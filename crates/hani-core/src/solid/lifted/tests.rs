@@ -7,7 +7,7 @@
 //! low plateau on a flat face along the grid, and for maps drawn at
 //! random.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use glam::{IVec3, Mat3, Vec3};
 use proptest::prelude::*;
@@ -360,7 +360,8 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
     };
     let mut judged = Judged::default();
     let (mut differs, mut inside) = (vec![false; cells], vec![false; cells]);
-    let mut dropped = std::collections::HashSet::new();
+    let mut dropped = HashSet::new();
+    let mut larger = HashSet::new();
     let voxels = touched.iter().flat_map(|coord| {
         let bricks = [before, shown, made].map(|volume| volume.brick(*coord));
         (0..BRICK_VOXELS).map(move |index| {
@@ -413,9 +414,11 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
         }
         judged.pieces += 1;
         let mut stands = false;
+        let mut piece = Vec::new();
         seen[start] = true;
         reached.push(start);
         while let Some(index) = reached.pop() {
+            piece.push(at(index));
             stands = stands || proud(before, shown, at(index), sign, PROUD - 0.01);
             for step in [IVec3::X, -IVec3::X, IVec3::Y, -IVec3::Y, IVec3::Z, -IVec3::Z] {
                 if let Some(next) = index_of(at(index) + step)
@@ -430,12 +433,23 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
         if !stands {
             judged.specks += 1;
         }
+        if piece.len() >= CRUMB {
+            larger.extend(piece);
+        }
     }
     judged.open_edges = made.export_mesh().1.boundary_edges;
     // What was dropped as a crumb is not missed.
     let mut crumbs = Vec::new();
     for piece in joined(dropped) {
-        if piece.len() < CRUMB {
+        let beside = || {
+            piece.iter().any(|voxel| {
+                (0..343).any(|way| {
+                    let step = IVec3::new(way % 7, way / 7 % 7, way / 49) - 3;
+                    step.length_squared() <= 9 && larger.contains(&(*voxel + step))
+                })
+            })
+        };
+        if piece.len() < CRUMB && beside() {
             crumbs.extend(piece.iter().map(|voxel| voxel.as_vec3()));
         } else if piece.iter().any(|voxel| proud(before, shown, *voxel, sign, PROUD + 0.01)) {
             judged.missing += piece.len();
@@ -1145,16 +1159,16 @@ fn risen(before: &Volume, shown: &Volume, seat: &Seat, lift: Lift) -> f32 {
 }
 
 /// Whether a low relief is kept turns on how far it truly rises, on bodies whose
-/// field is no distance too: the ball with a bump, a pit, a groove and a row of
+/// field is no distance too: the ball with a bump, a pit, a groove and rows of
 /// strokes in it (issue 316). It read the fields' difference, and kept films
 /// under a voxel on a groove and dropped others over it on a pit.
 #[test]
 fn a_film_is_kept_by_how_far_it_rises_on_a_shaped_body() {
     use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
-    let brushed = |kind, direction, passes: usize| {
+    let brushed = |kind, direction, passes: usize, radius| {
         let mut volume = ball();
         let mut scratch = BrushScratch::new();
-        let brush = Brush { kind, radius: 8.0, strength: 0.8, ..Brush::default() };
+        let brush = Brush { kind, radius, strength: 0.8, ..Brush::default() };
         for _ in 0..passes {
             for step in -6..=6 {
                 let out = Vec3::new(step as f32 * 0.06, 1.0, 0.0).normalize();
@@ -1169,9 +1183,10 @@ fn a_film_is_kept_by_how_far_it_rises_on_a_shaped_body() {
         ("a bump", stamped(1.5)),
         ("a narrow bump", stamped_as(3.0, 0.15, false)),
         ("a pit", stamped_as(6.0, 0.12, true)),
-        ("a groove", brushed(BrushKind::Draw, BrushDirection::Subtract, 1)),
-        ("a ridge", brushed(BrushKind::Draw, BrushDirection::Add, 3)),
-        ("a swelling", brushed(BrushKind::Inflate, BrushDirection::Add, 3)),
+        ("a groove", brushed(BrushKind::Draw, BrushDirection::Subtract, 1, 8.0)),
+        ("a ridge", brushed(BrushKind::Draw, BrushDirection::Add, 3, 8.0)),
+        ("a swelling", brushed(BrushKind::Inflate, BrushDirection::Add, 3, 8.0)),
+        ("a narrow swelling", brushed(BrushKind::Inflate, BrushDirection::Add, 3, 5.0)),
     ];
     let seats = [
         ("on top", Seat::on_top(20.0)),
@@ -1240,8 +1255,20 @@ fn a_map_of_its_own_is_met_at_its_sides() {
     let mut wrong = Vec::new();
     for kind in BuiltInMap::ALL {
         let relief = Relief::for_small_stamps(&kind.map()).expect("a shape");
-        for (turned, lift) in [(false, Lift::Added), (true, Lift::Taken)] {
-            let (_, _, made) = lift_of(&relief, &[Seat::on_top(32.0)], turned, lift);
+        // Aslant the band runs over the faces of bricks that are held.
+        let out = Vec3::new(0.35, 1.0, -0.2);
+        let seats = [
+            Seat::on_top(32.0),
+            Seat::on(out, Vec3::X, 14.0),
+            Seat::on(out, Vec3::Z, 18.6),
+            Seat::on(-out, Vec3::Y, 25.0),
+        ];
+        for (seat, (turned, lift)) in seats
+            .into_iter()
+            .flat_map(|seat| [(false, Lift::Added), (true, Lift::Taken)].map(|lift| (seat, lift)))
+        {
+            let half = seat.half;
+            let (_, _, made) = lift_of(&relief, &[seat], turned, lift);
             let (lo, hi) = made.world_bounds().expect("a body");
             let mut too_far = BTreeSet::new();
             for coord in made.brick_coords() {
@@ -1281,10 +1308,10 @@ fn a_map_of_its_own_is_met_at_its_sides() {
                 }
             }
             eprintln!(
-                "{kind:?}, {lift:?}: {too_far} voxels read too far, {missed} of {rays} rays missed"
+                "{kind:?} {half}, {lift:?}: {too_far} voxels read too far, {missed} of {rays} rays missed"
             );
-            if too_far > 0 || missed > 2 || rays < 500 {
-                wrong.push(format!("{kind:?}, {lift:?}: {too_far}, {missed} of {rays}"));
+            if too_far > 0 || missed > 2 || rays < 100 {
+                wrong.push(format!("{kind:?} {half}, {lift:?}: {too_far}, {missed} of {rays}"));
             }
         }
     }
@@ -1323,7 +1350,7 @@ fn pieces(volume: &Volume) -> Vec<usize> {
 }
 
 /// `left` in pieces, joined across faces.
-fn joined(mut left: std::collections::HashSet<IVec3>) -> Vec<Vec<IVec3>> {
+fn joined(mut left: HashSet<IVec3>) -> Vec<Vec<IVec3>> {
     let mut pieces = Vec::new();
     while let Some(from) = left.iter().next().copied() {
         left.remove(&from);
@@ -1339,5 +1366,38 @@ fn joined(mut left: std::collections::HashSet<IVec3>) -> Vec<Vec<IVec3>> {
     pieces
 }
 
-/// Fewer voxels than a piece of a body has: less is a crumb, and is dropped.
-const CRUMB: usize = 8;
+/// A piece of fewer voxels within three of one that has as many is a crumb of it,
+/// and is not lifted.
+const CRUMB: usize = 4;
+
+/// A small piece is a crumb only beside a larger one (the review of pull request
+/// 857). A ridge a voxel and a half across and two high at 45 degrees to the grid
+/// is nothing but pieces of a few voxels, and is lifted; and so is a spike of a
+/// voxel or two well away from a plateau.
+#[test]
+fn a_small_piece_by_itself_is_kept() {
+    let seat = Seat { centre: Vec3::new(64.0, 100.4, 64.0), ..Seat::on_top(20.0) };
+    let high = |far: f32, wide: f32, high: f32| high / 20.0 * (1.0 - (far / wide).powi(2)).max(0.0);
+    let ridge = VectorMap::from_fn(257, |u, v| {
+        let along = ((u + v) * 0.5_f32.sqrt()).abs();
+        let across = (u - v) * 0.5_f32.sqrt() * 20.0;
+        Vec3::new(0.0, 0.0, if along < 0.6 { high(across, 0.75, 2.0) } else { 0.0 })
+    });
+    let spike = VectorMap::from_fn(257, |u, v| {
+        let (u, v) = (u * 20.0, v * 20.0);
+        let mound = high(Vec3::new(u + 8.0, v, 0.0).length(), 6.0, 4.0);
+        Vec3::new(0.0, 0.0, mound + high(Vec3::new(u - 8.25, v, 0.0).length(), 1.0, 2.0))
+    });
+    for (name, map) in [("ridge", ridge), ("spike", spike)] {
+        let relief = Relief::for_small_stamps(&map).expect("a shape");
+        let (before, shown, made) = lift_on(&block(100.4), &relief, &[seat], false, Lift::Added);
+        let judged = judge(&before, &shown, &made, &[seat], Lift::Added);
+        let sizes = pieces(&made);
+        let small = sizes.iter().filter(|size| **size < CRUMB).count();
+        let larger = usize::from(name == "spike");
+        assert!(small > 0 && sizes.len() - small == larger, "{name}: {sizes:?}");
+        if let Err(fault) = sound(&judged) {
+            panic!("{name}: {fault}");
+        }
+    }
+}

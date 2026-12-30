@@ -692,7 +692,7 @@ the map is draped down it.
   far it is dragged, nor with Ctrl or Alt
   held, which turns it inside out to raise it. A part of a map that does
   rise by one is in the body wherever the surface under it lies, unless it
-  is a crumb of a few voxels.
+  is a crumb of up to three voxels beside a larger part.
 
 ## Preferences
 

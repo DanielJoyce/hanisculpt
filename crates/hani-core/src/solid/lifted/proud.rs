@@ -22,15 +22,20 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use super::{Bits, Built, PROUD, value_at, voxel_at};
-use crate::brick::{BRICK_VOXELS, Brick, BrickCoord};
+use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND, brick_index};
 use crate::cavity::{DIRECTIONS, face_tables};
 use crate::split::{NO_LABEL, Scratch, Sets, label_dense};
 use crate::volume::Volume;
 
-/// The fewest voxels a piece has. The lattice makes crumbs of one to three
-/// where the fringe of a map meets it aslant (issue 286); a bump 7 voxels
-/// across and a voxel and a third high is 24.
-const LEAST: u32 = 8;
+/// The fewest voxels of a piece that is kept beside a larger one. The lattice
+/// makes crumbs of one or two where the fringe of a map meets it aslant (issue
+/// 286), each within 2.9 voxels of a larger piece (measured, 25 crumbs of the maps
+/// that come with the application). By itself a piece as small is a detail, and is
+/// kept: a ridge a voxel and a half wide at 45 degrees is nothing but such.
+const LEAST: u32 = 4;
+
+/// How near a larger piece a crumb is, in voxels.
+const BESIDE: i32 = NARROW_BAND as i32;
 
 /// The body before the stroke and as it is now, read the way round that adds.
 struct Rise<'a> {
@@ -198,10 +203,56 @@ impl Pieces {
         let label = self.labels[slot][index];
         (label != NO_LABEL).then(|| self.whole[self.offsets[slot] + usize::from(label)] as usize)
     }
+
+    /// Which of the pieces that stand `proud` are of under [`LEAST`] voxels and
+    /// within [`BESIDE`] of one that is not.
+    fn crumbs(
+        &self,
+        built: &[Built],
+        slot_of: &FxHashMap<BrickCoord, usize>,
+        proud: &[bool],
+    ) -> Vec<bool> {
+        let mut crumbs = vec![false; self.sizes.len()];
+        if !(self.sizes.iter().zip(proud)).any(|(size, proud)| *proud && *size < LEAST) {
+            return crumbs;
+        }
+        let larger = |at: IVec3| {
+            let coord = BrickCoord::containing(at);
+            let local = (at - coord.origin()).to_array().map(|at| at as usize);
+            (slot_of.get(&coord))
+                .and_then(|slot| self.piece(*slot, brick_index(local[0], local[1], local[2])))
+                .is_some_and(|piece| proud[piece] && self.sizes[piece] >= LEAST)
+        };
+        let found: Vec<usize> = (built.par_iter().enumerate())
+            .flat_map_iter(|(slot, brick)| {
+                (0..BRICK_VOXELS).filter_map(move |index| {
+                    let piece = self.piece(slot, index)?;
+                    let small = proud[piece] && self.sizes[piece] < LEAST;
+                    small.then(|| (piece, voxel_at(brick.coord, index)))
+                })
+            })
+            .filter(|(_, at)| {
+                let reach = || -BESIDE..=BESIDE;
+                reach().any(|z| {
+                    reach().any(|y| {
+                        reach().any(|x| {
+                            let step = IVec3::new(x, y, z);
+                            step.length_squared() <= BESIDE * BESIDE && larger(*at + step)
+                        })
+                    })
+                })
+            })
+            .map(|(piece, _)| piece)
+            .collect();
+        for piece in found {
+            crumbs[piece] = true;
+        }
+        crumbs
+    }
 }
 
 /// For each voxel of each brick, whether it is in a piece that stands proud
-/// somewhere.
+/// somewhere and is no crumb of a larger one.
 pub(super) fn kept(
     volume: &Volume,
     built: &[Built],
@@ -218,7 +269,7 @@ pub(super) fn kept(
             let Some(piece) = pieces.piece(slot, index) else {
                 continue;
             };
-            if pieces.sizes[piece] < LEAST || proud[piece].load(Ordering::Relaxed) {
+            if proud[piece].load(Ordering::Relaxed) {
                 continue;
             }
             if rise.stands(voxel_at(brick.coord, index), sign * value_at(before, index)) {
@@ -226,13 +277,15 @@ pub(super) fn kept(
             }
         }
     });
+    let proud: Vec<bool> = proud.into_iter().map(AtomicBool::into_inner).collect();
+    let crumbs = pieces.crumbs(built, slot_of, &proud);
     (0..built.len())
         .into_par_iter()
         .map(|slot| {
             let mut kept = Bits::default();
             for index in 0..BRICK_VOXELS {
                 let piece = pieces.piece(slot, index);
-                if piece.is_some_and(|piece| proud[piece].load(Ordering::Relaxed)) {
+                if piece.is_some_and(|piece| proud[piece] && !crumbs[piece]) {
                     kept.set(index);
                 }
             }

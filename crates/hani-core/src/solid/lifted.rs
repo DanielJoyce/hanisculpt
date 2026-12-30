@@ -71,9 +71,10 @@
 //! voxel, each of which would be a crumb of its own. A piece, the voxels inside
 //! that reach each other across faces, is kept only if somewhere it **stands
 //! proud**: a point of it, or of the surface now beside it, has no point of the
-//! body before within [`PROUD`] (`lifted/proud.rs`). And it has more than a
-//! handful of voxels. So a relief that nowhere raises the surface by a voxel
-//! leaves nothing at all: a body with no brick in it.
+//! body before within [`PROUD`] (`lifted/proud.rs`). A piece of one to three
+//! voxels beside a larger one is a crumb of it, and is dropped. So a relief that
+//! nowhere raises the surface by a voxel leaves nothing at all: a body with no
+//! brick in it.
 //!
 //! That is a distance, and three rules before it were not. How deep a voxel
 //! came to be turns on where the surface lies between two planes of voxels
@@ -104,11 +105,13 @@
 //!   body is where the two fields differ by [`DIFFERS`], so a skirt that rises
 //!   by less is left off. On a grain of bumps 7 voxels across and under 2 high
 //!   it was 1.06 to 1.19 (issue 286);
-//! * no voxel near the result's surface reads three quarters of a voxel
-//!   further from it than it is.
+//! * a voxel within 2.25 voxels of the result's surface reads less than three
+//!   quarters of a voxel further from it than it is. Where two sides meet in one
+//!   voxel it can read more: 99 voxels of 9 bodies, of 240 seated at random, and
+//!   1.7 at the most (measured).
 //!
-//! What is NOT in the result is a relief that nowhere rises by a voxel, and a
-//! crumb of a few voxels: there the union is the body before.
+//! What is NOT in the result is a relief that nowhere rises by a voxel, and the
+//! crumbs: there the union is the body before.
 //!
 //! For a map whose displacement is not nought at the edge of its square
 //! the same hold. Its edge is a cliff the shape of the square in the body
@@ -191,9 +194,9 @@ impl Bits {
 struct Built {
     coord: BrickCoord,
     brick: Brick,
-    /// Whether a side of what was added is near enough to a voxel of it to be
-    /// told there.
-    side: bool,
+    /// The lowest and the highest voxel beside a side of what was added, each
+    /// way, if it has one.
+    side: Option<(IVec3, IVec3)>,
 }
 
 impl Built {
@@ -341,7 +344,7 @@ fn lift_brick(volume: &Volume, rises: &mut Rises, coord: BrickCoord, sign: f32) 
         return (before - now > DIFFERS && value < OUTSIDE).then_some(Built {
             coord,
             brick: Brick::Uniform(value),
-            side: false,
+            side: None,
         });
     }
     let (was, is) = (Lines(was), Lines(is));
@@ -352,7 +355,7 @@ fn lift_brick(volume: &Volume, rises: &mut Rises, coord: BrickCoord, sign: f32) 
     }
     let rises = &rises.0;
     let mut brick = Brick::dense_filled(OUTSIDE);
-    let mut sided = false;
+    let mut beside: Option<(IVec3, IVec3)> = None;
     for (line, values) in brick.make_dense().as_chunks_mut::<DIM>().0.iter_mut().enumerate() {
         let from = sample_at(IVec3::new(0, (line % DIM) as i32, (line / DIM) as i32));
         let (was, is) = (was.line(line), is.line(line));
@@ -369,11 +372,19 @@ fn lift_brick(volume: &Volume, rises: &mut Rises, coord: BrickCoord, sign: f32) 
         }
         for x in 0..DIM {
             let side = side(rises[from + x], steep[x].sqrt());
-            sided |= side > deep[x] && side < OUTSIDE && deep[x] < OUTSIDE;
+            // Within a voxel of it, where it is the surface and not the top or
+            // the root. Taken anywhere in the band, a map 240 voxels across was
+            // up to twice as long over it, for 87 voxels of 240 bodies that read
+            // too far in place of 99 (measured).
+            if side.abs() <= 1.0 && deep[x] < 1.0 {
+                let at = voxel_at(coord, line * DIM + x);
+                let (lo, hi) = beside.unwrap_or((at, at));
+                beside = Some((lo.min(at), hi.max(at)));
+            }
             values[x] = deep[x].max(side).clamp(INSIDE, OUTSIDE);
         }
     }
-    Some(Built { coord, brick, side: sided })
+    Some(Built { coord, brick, side: beside })
 }
 
 /// What the open stroke has added to `volume`, or taken from it, as a body
@@ -429,60 +440,45 @@ pub fn lifted(volume: &Volume, lift: Lift) -> Volume {
             Some(_) => {}
             None => {
                 made.insert_brick(coord, brick);
-                sides.extend(side.then_some(coord));
+                sides.extend(side);
             }
         }
     }
-    put_right(&mut made, sides);
+    put_right(&mut made, &sides);
     made.mark_everything_dirty();
     made
 }
 
-/// Make the bricks of `made` with a side in them, `sides`, tell distances in
-/// the band round it, and in the bricks beside them that it reaches into.
+/// Make the bricks of `made` that the band round a side reaches tell distances
+/// there, whether `made` holds them or not: `sides` are the boxes of voxels
+/// beside one, a box a brick.
 ///
 /// Those and no others: what is told from the top of what was added and from
 /// its root was told by the body it was lifted off, and is as good as it was
 /// there.
-fn put_right(made: &mut Volume, mut sides: Vec<BrickCoord>) {
+fn put_right(made: &mut Volume, sides: &[(IVec3, IVec3)]) {
+    let band = IVec3::splat(NARROW_BAND as i32);
     let mut reached = Vec::new();
-    for coord in &sides {
-        let Some(Brick::Dense(values)) = made.brick(*coord) else {
-            continue;
-        };
-        let around = (0..27).map(|way| IVec3::new(way % 3, way / 3 % 3, way / 9) - IVec3::ONE);
-        if around.into_iter().all(|way| made.brick(BrickCoord(coord.0 + way)).is_some()) {
-            continue;
-        }
-        let inside = (0..BRICK_VOXELS).filter(|index| values[*index] < 0.0);
-        let (lo, hi) = inside.fold((IVec3::MAX, IVec3::MIN), |(lo, hi), index| {
-            let at = voxel_at(*coord, index);
-            (lo.min(at), hi.max(at))
-        });
-        if lo.x > hi.x {
-            continue;
-        }
-        let band = IVec3::splat(NARROW_BAND as i32);
-        let (lo, hi) = (BrickCoord::containing(lo - band).0, BrickCoord::containing(hi + band).0);
+    for (lo, hi) in sides {
+        let lo = BrickCoord::containing(*lo - band).0;
+        let hi = BrickCoord::containing(*hi + band).0;
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    let beside = BrickCoord(IVec3::new(x, y, z));
-                    if made.brick(beside).is_none() {
-                        reached.push(beside);
-                    }
-                }
+                reached.extend((lo.x..=hi.x).map(|x| BrickCoord(IVec3::new(x, y, z))));
             }
         }
     }
     reached.sort_unstable();
     reached.dedup();
-    for coord in &reached {
-        made.insert_brick(*coord, Brick::dense_filled(OUTSIDE));
-    }
-    sides.extend(&reached);
-    sides.sort_unstable();
-    made.redistance_bricks(&sides, true);
+    reached.retain(|coord| match made.brick(*coord) {
+        None => {
+            made.insert_brick(*coord, Brick::dense_filled(OUTSIDE));
+            true
+        }
+        Some(Brick::Dense(_)) => true,
+        Some(Brick::Uniform(_)) => false,
+    });
+    made.redistance_bricks(&reached, true);
     for coord in reached {
         if made.brick(coord).and_then(Brick::is_collapsible) == Some(OUTSIDE) {
             made.take_brick(coord);
