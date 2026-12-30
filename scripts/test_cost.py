@@ -119,6 +119,42 @@ def written(kept_in, record):
         file.write(json.dumps(record) + "\n")
 
 
+def python_work():
+    import zlib
+
+    def loop():
+        total = 0
+        for i in range(120_000):
+            total = (total * 31 + i) & 0xFFFFFF
+        return total
+
+    def squeeze():
+        data = bytes((i * i >> 3) & 0xFF for i in range(4096)) * 24
+        return len(zlib.compress(data, 9)) + len(zlib.compress(data[::-1], 6))
+
+    for name, work in (("loop", loop), ("squeeze", squeeze)):
+        began = time.process_time()
+        work()
+        yield name, time.process_time() - began
+
+
+def probe(kept_in, by):
+    """Issue 881's probe: not to be kept."""
+    last = kept_in + ".last"
+    if os.path.exists(last) and time.time() - os.path.getmtime(last) < 3:
+        return
+    open(last, "w").close()
+    yard = dict(python_work())
+    began = os.times()
+    said = subprocess.run([os.environ["HANI_YARD"]], stdout=subprocess.PIPE, check=True, text=True).stdout
+    after = os.times()
+    yard["whole"] = after.children_user + after.children_system - began.children_user - began.children_system
+    yard.update((name, float(took)) for name, took in (line.split() for line in said.splitlines()))
+    with open("/proc/stat", encoding="utf-8") as file:
+        stat = file.readline().split()[1:]
+    written(kept_in, {"yard": yard, "at": time.time(), "by": by, "stat": stat})
+
+
 def run(binary, arguments, kept_in):
     """Runs a listing or a test as nextest asked, its output as it is, and
     writes down what it was. The exit status is the binary's."""
@@ -130,6 +166,7 @@ def run(binary, arguments, kept_in):
             names = [found[1] for found in map(LISTED.match, done.stdout.decode("utf-8", "replace").splitlines()) if found]
             written(kept_in, {"listing": name_of(binary), "ignored": "--ignored" in arguments, "tests": names})
         return done.returncode
+    probe(kept_in, name_of(binary))
     began = time.monotonic()
     child = subprocess.Popen([binary, *arguments])
     _, status, used = os.wait4(child.pid, 0)
@@ -153,6 +190,8 @@ def suites_of(records):
         return found.setdefault(name, {"passed": {}, "failed": [], "listed": None, "ignored": set()})
 
     for record in records:
+        if "yard" in record:
+            continue
         if "listing" in record:
             listed = suite(record["listing"])
             if record["ignored"]:
