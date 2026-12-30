@@ -4226,7 +4226,10 @@ set down.
 **Not done.** With three mirrors or more a move is 50 to 210 ms: the
 surface of many maps, and finding the size, 11 to 41 ms of it. The bound
 on the size is the same 67 million voxels, though nothing is copied now
-that would need it (issue 282). A map that leans far past its square has a
+that would need it: it bounds what a move costs. The size is found since
+issue 282 by walking up sizes a fiftieth apart instead of halving: at the
+largest on the test model 7.4 to 9.2 ms a move, where it was 7.1 to 7.6
+(`what_a_move_of_a_map_costs`, release, 4 processors, one run each). A map that leans far past its square has a
 finest level of up to 256 MB (arithmetic), which is kept until the library
 is read again; one that leans no further than its own half-width, about
 27 MB, and the Stud's is about 4.

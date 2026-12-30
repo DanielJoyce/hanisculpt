@@ -599,6 +599,15 @@ impl Heights {
         }
     }
 
+    /// The deepest and the highest ground there can be under a stamp of
+    /// `half` voxels from its middle to its edge: what fits on this fits on
+    /// any ([`Draped::samples`]), and nothing is measured to know it. As far
+    /// as is looked, and the last step of a ray.
+    pub fn worst(half: f32) -> Self {
+        let far = 1.0 + OUTSIDE / half;
+        Self { span: (-far, far), ..Self::flat() }
+    }
+
     /// The surface of `volume` **as it was before the open stroke**,
     /// measured from the plane through `centre` that `frame` spans (its
     /// `x` across the square, its `y` up it, its `z` out of it), over a
@@ -1369,6 +1378,33 @@ mod tests {
         assert!(top_at(&again, 0.0, 0.0) > 5.0, "the horn does not stand on the ball");
         again.begin_stroke();
         drop(again.end_stroke());
+    }
+
+    /// Whatever the ground, a stamp's box is no bigger than on the worst there
+    /// can be: on none, on a ball, inside a wall, turned every which way.
+    #[test]
+    fn no_ground_is_worse_than_the_worst() {
+        let mut wall = Volume::new(1.0);
+        wall.edit_voxels(IVec3::splat(-60), IVec3::new(70, 120, 120), |_, at, _| {
+            (at.x - 65.0).clamp(INSIDE, OUTSIDE)
+        });
+        let relief = Relief::for_small_stamps(&BuiltInMap::Horn.map()).expect("a shape");
+        for (which, body) in [Volume::new(1.0), ball(), wall].iter().enumerate() {
+            for half in [5.0, 31.0, 70.0] {
+                for turn in 0..12 {
+                    let turn = turn as f32 * 0.7;
+                    let frame = Mat3::from_euler(glam::EulerRot::XYZ, turn, turn * 1.7, turn);
+                    let samples = |heights: Heights| {
+                        Draped::on(&relief, &heights, CENTRE, frame, half, 1.0, false)
+                            .expect("a stamp")
+                            .samples(body)
+                    };
+                    let found = samples(Heights::under(body, &relief, CENTRE, frame, half));
+                    let worst = samples(Heights::worst(half));
+                    assert!(found <= worst, "body {which}, {half} at {turn}: {found} of {worst}");
+                }
+            }
+        }
     }
 
     /// A stamp whose box is more than one may be is not set down: it says

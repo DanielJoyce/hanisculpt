@@ -137,11 +137,14 @@ pub(super) fn laid_takes(last: Vec3, here: Vec3, radius: f32) -> bool {
     last.distance(here) >= radius * LAID_STEP
 }
 
-/// How many times the size of a map too big to stamp is halved toward the
-/// largest that can be: to a part in four thousand of what the drag asks
-/// for (arithmetic: two to the twelfth), which at the largest a drag may
-/// ask for is a sixteenth of a voxel. See [`Hani::held`].
-const HOLD_STEPS: usize = 12;
+/// How much larger each size a map is tried at is than the one before. See
+/// [`Hani::held`].
+const HOLD_RUNG: f32 = 1.02;
+
+/// How many times the gap between a size that fits and the next that does not
+/// is halved: to a part in three thousand of the size (arithmetic: a fiftieth
+/// over two to the sixth), under a tenth of a voxel.
+const HOLD_STEPS: usize = 6;
 
 /// Where one stamp of a map goes, in the gesture's own place or in a
 /// mirror, and the surface under it there. See [`Hani::drapes`].
@@ -1018,6 +1021,19 @@ impl Hani {
     /// large".
     fn drapes(&self, relief: &solid::Relief, seat: Placed) -> Option<Vec<Drape>> {
         let volume = self.doc.active_volume();
+        self.drapes_on(relief, seat, |centre, frame| {
+            Heights::under(volume, relief, centre, frame, seat.half)
+        })
+    }
+
+    /// [`Hani::drapes`] on what `ground` says is under each.
+    fn drapes_on(
+        &self,
+        relief: &solid::Relief,
+        seat: Placed,
+        ground: impl Fn(Vec3, glam::Mat3) -> Heights,
+    ) -> Option<Vec<Drape>> {
+        let volume = self.doc.active_volume();
         let turned = self.inserts.cut;
         let sides = self.framed_symmetry().twins(super::MIRROR_CENTRE);
         let mut samples = 0_i64;
@@ -1029,7 +1045,7 @@ impl Hani {
                 flip.direction(seat.frame.y_axis),
                 flip.direction(seat.frame.z_axis),
             );
-            let heights = Heights::under(volume, relief, centre, frame, seat.half);
+            let heights = ground(centre, frame);
             let drape = Drape { centre, frame, half: seat.half, heights };
             samples = samples.saturating_add(drape.samples(relief, volume, turned));
             if samples > hani_core::region::MAX_SAMPLES {
@@ -1057,25 +1073,37 @@ impl Hani {
     /// is added." With symmetry on, what fits is what the stamps of every
     /// mirror come to together ([`Hani::drapes`]).
     ///
-    /// The size is halved toward, [`HOLD_STEPS`] times between nothing and
-    /// what the drag asks for, each try measured as a stamp of that size
-    /// would be. So it is the largest that fits to within a part in four
-    /// thousand of the drag, and going on dragging the same way leaves it
-    /// where it is to within that.
+    /// **The largest below which every size tried fits.** Fitting is not all
+    /// one way: the surface is measured at points, and a hole narrower than
+    /// the space between them is met at some sizes and not at others. Halved
+    /// toward from what the drag asked for, the size held jumped by 23 voxels
+    /// as the drag went on by half of one (issue 282). So the sizes tried are
+    /// the same whatever is asked, each [`HOLD_RUNG`] of the last, and only
+    /// the gap to the first that does not fit is halved. One that would fit on
+    /// the worst ground there can be is not measured ([`Heights::worst`]).
     fn held(&self, relief: &solid::Relief, seat: Placed) -> (Placed, Vec<Drape>, bool) {
-        if let Some(drapes) = self.drapes(relief, seat) {
+        let voxel = self.doc.voxel_size();
+        let at = |half: f32| self.drapes(relief, Placed { half, ..seat });
+        let anywhere = |half: f32| {
+            let worst = |_, _| Heights::worst(half / voxel);
+            self.drapes_on(relief, Placed { half, ..seat }, worst).is_some()
+        };
+        let (mut fits, mut half) = (0.0, voxel);
+        while half < seat.half && (anywhere(half) || at(half).is_some()) {
+            (fits, half) = (half, half * HOLD_RUNG);
+        }
+        // The first that does not fit, or what is asked for if all under it do.
+        let mut too_big = half.min(seat.half);
+        if too_big == seat.half
+            && let Some(drapes) = at(seat.half)
+        {
             return (seat, drapes, false);
         }
-        let (mut fits, mut too_big) = (0.0_f32, seat.half);
-        let mut found = Vec::new();
         for _ in 0..HOLD_STEPS {
             let half = (fits + too_big) * 0.5;
-            match self.drapes(relief, Placed { half, ..seat }) {
-                Some(drapes) => (fits, found) = (half, drapes),
-                None => too_big = half,
-            }
+            *(if at(half).is_some() { &mut fits } else { &mut too_big }) = half;
         }
-        (Placed { half: fits, ..seat }, found, true)
+        (Placed { half: fits, ..seat }, at(fits).unwrap_or_default(), true)
     }
 
     /// Put the body in hand back as it was at the press and stamp the
@@ -2038,6 +2066,53 @@ mod tests {
             .map(|step| from - Vec2::new(step as f32 * 0.1, 0.0))
             .find(|pixel| asked_at(app, *pixel) >= voxels)
             .unwrap_or_else(|| panic!("no pixel of the row asks for {voxels} voxels"))
+    }
+
+    /// Issue 282: over a hole narrower than the space between the points the
+    /// surface is measured at, some sizes of a map fit and some smaller do
+    /// not. The size it is held at follows the drag, by no more than one of the
+    /// sizes tried is over the last, to the first tried that does not fit, and
+    /// stays there. It jumped by 23 voxels and let go again.
+    #[test]
+    fn the_size_a_map_is_held_at_does_not_jump_over_a_hole() {
+        let mut volume = Volume::new(1.0);
+        // Ground as wide as the largest asked for, a hole of 4 voxels through
+        // it at 100 from the press.
+        let (lo, hi) = (glam::IVec3::new(-290, -290, -4), glam::IVec3::new(290, 290, 1));
+        volume.edit_voxels(lo, hi, |_, at, _| {
+            at.z.max(4.0 - Vec2::new(at.x - 100.0, at.y).length()).clamp(-3.0, 3.0)
+        });
+        let mut app = app();
+        app.doc = hani_core::Document::from_volume(volume).into();
+        for kind in [BuiltInMap::Stud, BuiltInMap::Horn] {
+            let relief = maps::relief(MapOf::BuiltIn(kind)).expect("a shape");
+            let sizes = (300..=510).map(|half| {
+                let asked = half as f32 * 0.5;
+                let seat = Placed {
+                    form: solid::Form::Ball,
+                    centre: Vec3::ZERO,
+                    frame: glam::Mat3::IDENTITY,
+                    half: asked,
+                    deep: 1.0,
+                };
+                let (seat, drapes, held) = app.held(&relief, seat);
+                assert!(!drapes.is_empty() && drapes[0].half == seat.half, "{kind:?} at {asked}");
+                assert_eq!(held, seat.half < asked);
+                (asked, seat.half, held)
+            });
+            let sizes: Vec<_> = sizes.collect();
+            for pair in sizes.windows(2) {
+                let (before, after) = (pair[0], pair[1]);
+                assert!(
+                    (after.1 - before.1).abs() < before.1 * 0.02,
+                    "{kind:?}: {before:?}, then {after:?}"
+                );
+            }
+            // Held for good from the first size that does not fit and is tried.
+            let last = sizes.last().expect("sizes");
+            assert!(last.2 && (225.0..235.0).contains(&last.1), "{kind:?}: {last:?}");
+            assert!(sizes.iter().all(|(asked, _, held)| *held || *asked < last.1 + 0.5));
+        }
     }
 
     /// A map dragged far off the edge of the model, with the mirror on, is
