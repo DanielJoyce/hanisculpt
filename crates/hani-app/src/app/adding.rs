@@ -1106,15 +1106,14 @@ impl Hani {
         let mut field = self.brush_scratch.settle(self.doc.active_volume_mut());
         let volume: &mut Volume = &mut field;
         join.clear(volume);
-        for Drape { centre, frame, half, heights } in &drapes {
-            if let Some(stamp) =
+        let stamps: Vec<Draped<'_>> = (drapes.iter())
+            .filter_map(|Drape { centre, frame, half, heights }| {
                 Draped::on(&relief, heights, *centre, *frame, *half, voxel_size, turned)
-            {
-                // Each was found to fit, so none is refused.
-                let stamped = join.stamp(volume, &stamp);
-                debug_assert!(stamped.is_ok(), "a stamp that fits was refused");
-            }
-        }
+            })
+            .collect();
+        // Each was found to fit, so none is refused.
+        let stamped = join.stamp_all(volume, &stamps);
+        debug_assert!(stamped.is_ok(), "a stamp that fits was refused");
         self.remesh_dirty();
     }
 

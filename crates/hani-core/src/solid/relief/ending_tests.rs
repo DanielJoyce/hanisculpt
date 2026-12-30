@@ -185,3 +185,143 @@ fn a_map_over_the_end_is_undone_whole() {
     }
     assert_same_bits(&found, &slab(0, 70), "stamped over the end and undone");
 }
+
+/// Issue 719: a part of a map that lies wholly past the end of the model is
+/// not set down, and no trace of its band is left; the part that stands on the
+/// model is, to the bit what it is alone. By what is joined: a part as far out
+/// that an arm joins to the model stays.
+#[test]
+fn a_part_that_does_not_reach_the_body_is_not_set_down() {
+    let on = ([-0.5, 0.0, 0.3], [0.0, 0.0, 0.5]);
+    let past = ([0.65, 0.0, 0.25], [0.0, 0.0, 0.5]);
+    let alone = field_of(&stamped(slab(0, 70), &relief_of(&bumps(&[on])), false));
+    let both = field_of(&stamped(slab(0, 70), &relief_of(&bumps(&[on, past])), false));
+    let was = field_of(&slab(0, 70));
+    for voxel in voxels() {
+        let flat = (voxel.as_vec3() - MIDDLE).truncate() / HALF;
+        // Each bump is read off a level of its own map, so that near the one
+        // on the model the two agree to a rounding.
+        let (is, one) = (both.get(voxel), alone.get(voxel));
+        assert!((is - one).abs() < 0.01, "{voxel} is {is}, and {one} with the one bump");
+        if flat.x > 0.2 {
+            assert_eq!(is.to_bits(), was.get(voxel).to_bits(), "{voxel}: a trace of it is left");
+        }
+    }
+
+    // A ridge from the model out to it.
+    let arm = VectorMap::from_fn(65, |u, v| {
+        let bump = |u: f32, r: f32| (1.0 - Vec2::new(u, v).length() / r).max(0.0);
+        let ridge = if (-0.5..0.65).contains(&u) { 1.0 - v.abs() / 0.15 } else { 0.0 };
+        Vec3::Z * 0.5 * bump(u + 0.5, 0.3).max(bump(u - 0.65, 0.25)).max(ridge.max(0.0) * 0.6)
+    });
+    let armed = field_of(&stamped(slab(0, 70), &relief_of(&arm), false));
+    assert_eq!(pieces(&armed).len(), 1);
+    let far = IVec3::new(64 + 21, 64, MIDDLE.z as i32 + 5);
+    assert!(armed.get(far) < 0.0 && both.get(far) > 0.0, "{} {}", armed.get(far), both.get(far));
+}
+
+/// A map of separate grains over the end leaves one piece, wherever the end
+/// is, right way out and turned; and on open ground every grain is laid.
+#[test]
+fn separate_grains_are_laid_on_open_ground_and_none_hangs_past_an_end() {
+    let grain = VectorMap::from_fn(65, |u, v| {
+        let cell = |at: f32| (at * 4.0 + 0.5).rem_euclid(1.0) - 0.5;
+        let rise = 1.0 - Vec2::new(cell(u), cell(v)).length() / 0.35;
+        Vec3::Z * 0.3 * rise.max(0.0)
+    });
+    let relief = relief_of(&grain);
+    for end in [50, 58, 64, 70, 77, 84] {
+        for turned in [false, true] {
+            let found = pieces(&field_of(&stamped(slab(0, end), &relief, turned)));
+            assert_eq!(found.len(), 1, "the slab ends at {end}, turned {turned}: {found:?}");
+        }
+    }
+    // Forty-nine grains whole inside the square, each over the middle of its
+    // cell.
+    let laid = stamped(flat(), &relief, false);
+    for index in 0..49 {
+        let (u, v) = ((index % 7) as f32 / 4.0 - 0.75, (index / 7) as f32 / 4.0 - 0.75);
+        let at = MIDDLE + Vec3::new(u, v, 0.0) * HALF + Vec3::Z * 4.0;
+        assert!(laid.sample_world(at) < 0.0, "the grain at {u}, {v} was not laid");
+    }
+}
+
+/// Stamps set down together are looked at together: a part of one that only
+/// another joins to the body stays, whichever is first.
+#[test]
+fn a_part_another_stamp_joins_to_the_body_stays() {
+    let part = relief_of(&bumps(&[([0.65, 0.0, 0.25], [0.0, 0.0, 0.5])]));
+    let arm = relief_of(&VectorMap::from_fn(65, |u, v| {
+        let across = if (-0.5..0.65).contains(&u) { 1.0 - v.abs() / 0.15 } else { 0.0 };
+        Vec3::Z * 0.3 * across.max(0.0)
+    }));
+    let solid = |reliefs: &[&Relief]| {
+        let mut volume = slab(0, 70);
+        volume.begin_stroke();
+        let heights: Vec<Heights> = (reliefs.iter())
+            .map(|relief| Heights::under(&volume, relief, MIDDLE, Mat3::IDENTITY, HALF))
+            .collect();
+        let stamps: Vec<Draped<'_>> = (reliefs.iter().zip(&heights))
+            .map(|(relief, heights)| {
+                Draped::on(relief, heights, MIDDLE, Mat3::IDENTITY, HALF, 1.0, false)
+                    .expect("a stamp")
+            })
+            .collect();
+        Join::new().stamp_all(&mut volume, &stamps).expect("stamps this size fit");
+        // The top of the bump, over the arm's.
+        volume.sample_voxel(IVec3::new(64 + 21, 64, 31 + 12)) < 0.0
+    };
+    assert!(!solid(&[&part]), "a bump past the end was set down by itself");
+    assert!(solid(&[&part, &arm]) && solid(&[&arm, &part]), "the arm did not hold the bump");
+}
+
+/// Inside the body with no way out as near as is looked is no end of the
+/// model: a small stamp at the foot of a wall is on whole ground.
+#[test]
+fn the_foot_of_a_wall_is_no_end() {
+    let mut volume = flat();
+    let (lo, hi) = (IVec3::new(70, 0, 0), IVec3::new(127, 127, 100));
+    volume.edit_voxels(lo, hi, |_, position, _| {
+        (69.5 - position.x).max(position.z - 90.0).clamp(INSIDE, OUTSIDE)
+    });
+    let relief = relief_of(&BuiltInMap::Stud.map());
+    let heights = Heights::under(&volume, &relief, MIDDLE, Mat3::IDENTITY, 14.0);
+    assert!(heights.values.contains(&1.0), "the square is not under the wall");
+    assert!(heights.bare.is_empty(), "the wall is taken for an end of the model");
+}
+
+/// What a stamp over the end of a model costs, and what of it is the taking
+/// off of what does not reach the body. Run by hand, in a release build.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn what_a_map_over_the_end_costs() {
+    let grain = VectorMap::from_fn(129, |u, v| {
+        let cell = |at: f32| (at * 4.0 + 0.5).rem_euclid(1.0) - 0.5;
+        Vec3::Z * 0.3 * (1.0 - Vec2::new(cell(u), cell(v)).length() / 0.35).max(0.0)
+    });
+    for (way, map) in [("the stud", BuiltInMap::Stud.map()), ("grains", grain)] {
+        let relief = Relief::of(&map).expect("a shape");
+        for half in [32.0_f32, 64.0, 128.0] {
+            let mut volume = Volume::new(1.0);
+            let across = (half * 1.5) as i32;
+            let (lo, hi) = (IVec3::new(-across, -across, -30), IVec3::new(5, across, 0));
+            volume.edit_voxels(lo, hi, |_, position, _| position.z.clamp(INSIDE, OUTSIDE));
+            volume.begin_stroke();
+            let heights = Heights::under(&volume, &relief, Vec3::ZERO, Mat3::IDENTITY, half);
+            let stamp = Draped::on(&relief, &heights, Vec3::ZERO, Mat3::IDENTITY, half, 1.0, false)
+                .expect("a stamp");
+            let mut least = [f64::INFINITY; 2];
+            let mut join = Join::new();
+            for _ in 0..7 {
+                join.clear(&mut volume);
+                let began = std::time::Instant::now();
+                join.displace(&mut volume, &stamp).expect("it fits");
+                let set_down = began.elapsed().as_secs_f64() * 1.0e3;
+                super::super::loose::take_off(&mut volume);
+                let both = began.elapsed().as_secs_f64() * 1.0e3;
+                least = [least[0].min(set_down), least[1].min(both - set_down)];
+            }
+            println!("{way}, half {half}: {:.2} ms and {:.2} to take off", least[0], least[1]);
+        }
+    }
+}

@@ -42,7 +42,9 @@
 //! the ground is taken to go on level from what there is beside it. What the
 //! map raises there stands out past the end as it would on a model that went
 //! on, with an underside about two voxels under that ground ([`Draped`]'s
-//! `displaced`), and where the map does nothing nothing is set down.
+//! `displaced`), and where the map does nothing nothing is set down. A part
+//! that lies wholly past the end, joined to nothing, is taken off again
+//! (`solid/loose.rs`).
 //!
 //! # Up and down, and a difference
 //!
@@ -78,7 +80,7 @@
 //! What a voxel held before the stroke is read where the stroke's undo
 //! record has it ([`VoxelEdit::since`]), and only near what the stamp
 //! changes (`relief/coarse.rs`, issue 281). The bound is kept as one on what
-//! a move of a drag may cost, and whether it is still wanted is issue 282's.
+//! a move of a drag may cost.
 
 mod coarse;
 #[cfg(test)]
@@ -1069,9 +1071,32 @@ impl Join {
     /// A stamp whose box is more than one may be is not set down, and the
     /// body is as it was before the call: [`TooBig`], which
     /// [`Draped::fits`] says beforehand.
+    ///
+    /// What does not reach the body is not set down, where the model ends
+    /// under the stamp (`solid/loose.rs`). For stamps that are set down
+    /// together, one in each mirror, [`Join::stamp_all`]: what joins a part of
+    /// one may be another.
+    pub fn stamp(&mut self, volume: &mut Volume, stamp: &Draped<'_>) -> Result<(), TooBig> {
+        self.stamp_all(volume, std::slice::from_ref(stamp))
+    }
+
+    /// [`Join::stamp`] for each of `stamps`, or for none if one is too big.
+    pub fn stamp_all(&mut self, volume: &mut Volume, stamps: &[Draped<'_>]) -> Result<(), TooBig> {
+        if !stamps.iter().all(|stamp| stamp.fits(volume)) {
+            return Err(TooBig);
+        }
+        for stamp in stamps {
+            self.displace(volume, stamp)?;
+        }
+        if stamps.iter().any(|stamp| !stamp.heights.bare.is_empty()) {
+            super::loose::take_off(volume);
+        }
+        Ok(())
+    }
+
     #[contracts::debug_requires(volume.is_recording(), "a stamp displaces the body as it was before the stroke, which is the open stroke's undo record")]
     #[contracts::debug_ensures(ret.is_ok() || !old(stamp.fits(volume)), "a stamp is refused only for its size")]
-    pub fn stamp(&mut self, volume: &mut Volume, stamp: &Draped<'_>) -> Result<(), TooBig> {
+    fn displace(&mut self, volume: &mut Volume, stamp: &Draped<'_>) -> Result<(), TooBig> {
         let Some((lo, hi)) = stamp.reach(volume) else {
             return Ok(());
         };
