@@ -47,6 +47,7 @@ use glam::{IVec3, Vec3};
 use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::brush::behind::Twins;
 use crate::brush::compound::{Profile, Slope};
+use crate::brush::footprint::{Footprint, RowAtHand};
 use crate::brush::{Brush, BrushScratch, Stamp, Symmetry};
 use crate::mask::one_side::{BESIDE, OneSide, Share, SharesRound};
 use crate::mask::{PROTECTED, UNMASKED};
@@ -203,13 +204,12 @@ impl MaskStroke {
             return;
         }
         let voxel_size = volume.voxel_size();
-        let inverse_radius = 1.0 / brush.radius;
         let gain = crate::brush::gain(brush.strength, stamp.pressure);
         let extent = Vec3::splat(brush.radius);
         let (lo, hi) = volume.voxel_bounds(stamp.centre - extent, stamp.centre + extent);
         let pattern = brush.pattern.prepare(voxel_size, stamp);
         let middle = stamp.centre;
-        let radius_squared = brush.radius * brush.radius;
+        let print = Footprint::ball(middle, brush.radius, slope, gain);
         // Each brick with what the stroke has done to it, taken out for the
         // stamp and put back after it, as a stroke of paint does with its
         // coverage. A brick out of the ball is not reached, and one that is
@@ -235,32 +235,26 @@ impl MaskStroke {
                 side.of_bricks(volume, &bricks)
             }
         };
-        let mut visits: Vec<Visit<(Option<Held>, Share)>> = planned
+        let mut visits: Vec<Visit<(Option<Held>, Share, RowAtHand)>> = planned
             .into_iter()
             .zip(shares)
             .filter(|(_, share)| *share != Share::All(0))
             .map(|(visit, share)| {
                 let held = self.held.remove(&visit.coord);
-                visit.with((held, share))
+                visit.with((held, share, RowAtHand::new()))
             })
             .collect();
         let ball = (middle, brush.radius);
         volume.edit_mask_bricks(
             &mut visits,
             ball,
-            |(held, share), _, index, position, protection| {
-                let offset = position - middle;
-                if offset.length_squared() >= radius_squared {
-                    return protection;
-                }
+            |(held, share, row), voxel, index, position, protection| {
+                let weight = row.at(&print, voxel, index, voxel_size);
                 let share = share.at(index);
-                if share == 0 {
+                if weight <= 0.0 || share == 0 {
                     return protection;
                 }
-                let weight = slope.weight(offset.length() * inverse_radius)
-                    * gain
-                    * pattern.weight(position)
-                    * (f32::from(share) / 255.0);
+                let weight = weight * pattern.weight(position) * (f32::from(share) / 255.0);
                 let weight = byte_near(weight.clamp(0.0, 1.0) * 255.0);
                 if weight == 0 {
                     return protection;

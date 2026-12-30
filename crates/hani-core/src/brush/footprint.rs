@@ -1,25 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Where a layer's stamp reaches and how much of it each voxel has, a row of
-//! voxels at a time.
+//! Where a stamp of a layer or of the mask reaches and how much of it each
+//! voxel has, a row of voxels at a time.
 //!
-//! Most of the voxels in a layer's reach are not changed by the stamp that
-//! visits them: one stamp in the stroke gives a voxel the most, and the others
-//! find that out. So what a stamp of a layer costs is working out weights, and
-//! here a row of them is worked out in plain loops with nothing in them that
-//! depends on what the voxel holds, which the compiler does several at a time.
-//! It is the arithmetic of one voxel, in its order, so a row says what its
-//! voxels one by one would, to the bit: the tests hold it to that.
+//! In a stroke that keeps the most any stamp gave a voxel, most of the voxels
+//! in a stamp's reach are not changed by it: one stamp gives a voxel the most,
+//! and the others find that out. So what such a stamp costs is working out
+//! weights, and here a row of them is worked out in plain loops with nothing
+//! in them that depends on what the voxel holds, which the compiler does
+//! several at a time. It is the arithmetic of one voxel, in its order, so a
+//! row says what its voxels one by one would, to the bit: the tests hold it to
+//! that.
 
 use glam::{IVec3, Vec3};
 
-use super::super::{Shape, Slope};
+use super::compound::{Shape, Slope};
 use crate::brick::BRICK_DIM;
 
-/// What a stamp of a layer covers: a cylinder about its axis, cut off by a
+/// What a stamp covers. A mask's is a ball ([`Footprint::ball`]). A layer's is a cylinder about its axis, cut off by a
 /// ball, or for a stamp that carries a line on, that swept along its step.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Footprint {
+pub(crate) struct Footprint {
     pub centre: Vec3,
     /// Where the line came from, if the stamp carries one on.
     pub came_from: Option<Vec3>,
@@ -40,6 +41,20 @@ fn nearest_on(from: Vec3, to: Vec3, point: Vec3) -> Vec3 {
 }
 
 impl Footprint {
+    /// A stamp that fades with the distance from its middle, whichever way.
+    pub fn ball(centre: Vec3, radius: f32, slope: Slope, gain: f32) -> Self {
+        Footprint {
+            centre,
+            came_from: None,
+            // Across no surface: all of the way off is across.
+            normal: Vec3::ZERO,
+            within_squared: radius * radius,
+            inverse_radius: 1.0 / radius,
+            slope,
+            gain,
+        }
+    }
+
     /// How far a point is from the foot of it on the stroke's line, and across
     /// the surface from it and not from the centre: see the module
     /// documentation of `layer.rs`. The foot is the nearest point of this step
@@ -99,6 +114,33 @@ impl Footprint {
     }
 }
 
+/// The weights of the row of a brick that an edit is in, for one that is asked
+/// about its voxels one at a time and in order.
+#[derive(Debug)]
+pub(crate) struct RowAtHand {
+    /// Which row of its brick, and none before the first.
+    row: usize,
+    weights: [f32; BRICK_DIM],
+}
+
+impl RowAtHand {
+    pub fn new() -> Self {
+        RowAtHand { row: usize::MAX, weights: [0.0; BRICK_DIM] }
+    }
+
+    /// The weight `print` gives `voxel`, which is at `index` in its brick.
+    #[inline(always)]
+    pub fn at(&mut self, print: &Footprint, voxel: IVec3, index: usize, voxel_size: f32) -> f32 {
+        let (row, along) = (index / BRICK_DIM, index % BRICK_DIM);
+        if row != self.row {
+            let first = IVec3::new(voxel.x - along as i32, voxel.y, voxel.z);
+            print.weights(first, voxel_size, &mut self.weights);
+            self.row = row;
+        }
+        self.weights[along]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -139,6 +181,29 @@ mod tests {
             }
         };
         (curve.weight(along) * print.gain).max(0.0)
+    }
+
+    /// A ball's weight, as a brush that has no line and no facing works it out.
+    #[test]
+    fn a_ball_fades_with_the_distance_from_its_middle() {
+        let (centre, radius, gain) = (Vec3::new(3.2, -1.1, 0.4), 9.7, 0.6);
+        for plateau in [0.0, 0.4] {
+            let slope = Slope { shape: Shape::Smooth, plateau, steepness: 1.0 / (1.0 - plateau) };
+            let print = Footprint::ball(centre, radius, slope, gain);
+            let mut row = RowAtHand::new();
+            for index in 0..BRICK_DIM.pow(3) {
+                let [x, y, z] = [1, BRICK_DIM, BRICK_DIM.pow(2)].map(|by| index / by % BRICK_DIM);
+                let voxel = IVec3::new(x as i32, y as i32, z as i32);
+                let offset = voxel.as_vec3() * 0.5 - centre;
+                let want = if offset.length_squared() >= radius * radius {
+                    0.0
+                } else {
+                    slope.weight(offset.length() * (1.0 / radius)) * gain
+                };
+                let got = row.at(&print, voxel, index, 0.5);
+                assert_eq!(got.to_bits(), want.to_bits(), "at {voxel}: {got} and {want}");
+            }
+        }
     }
 
     proptest! {

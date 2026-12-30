@@ -177,8 +177,6 @@
 //! smoothed the ground and left the layer's own shape alone, so on a strip
 //! of clay, whose plane covers the ground, it still showed nothing.
 
-mod rows;
-
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -192,8 +190,8 @@ use super::super::skip::{Skipping, Stamped};
 use super::super::{BrushDirection, BrushScratch, PINCH_PULL_VOXELS, Stamp, Symmetry, admit};
 use super::{Compound, Frame, Side};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE, brick_index};
+use crate::brush::footprint::Footprint;
 use crate::volume::{BrickPreview, BrickVerdict, Held, Volume, VoxelEdit};
-use rows::Footprint;
 
 /// How far a push at full strength moves the surface in the middle of a
 /// layer, as a share of the brush's radius.
@@ -438,10 +436,11 @@ impl Reach {
         (self.index(coord), local_index(voxel, coord))
     }
 
-    /// Where the most a voxel has been given is kept.
+    /// Where the most each voxel of a brick has been given is kept, from the
+    /// one at `local` on.
     #[inline]
-    fn slot(&self, (brick, local): (usize, usize)) -> &AtomicU32 {
-        &self.bricks[brick].get_or_init(blank)[local]
+    fn slots(&self, (brick, local): (usize, usize)) -> &[AtomicU32] {
+        &self.bricks[brick].get_or_init(blank)[local..]
     }
 
     /// Keep what a stamp has laid on a voxel and how much of the way its
@@ -850,6 +849,7 @@ impl Compound {
                 return false;
             }
             let (brick, row): (usize, usize) = covering.place(first);
+            let slots = &covering.slots((brick, row))[..weights.len()];
             let mut changed = false;
             for (step, shaped) in weights.iter().enumerate().filter(|(_, shaped)| **shaped > 0.0) {
                 let voxel = first + IVec3::X * step as i32;
@@ -869,18 +869,17 @@ impl Compound {
                 // Only a stamp that gives the voxel more than any before it
                 // writes it, and what it writes is made from the field as
                 // it was before the stroke.
-                let place = (brick, row + step);
-                let most = covering.slot(place);
+                let most = &slots[step];
                 let given = f32::from_bits(most.load(RELAXED));
                 if if line { weight <= given + MORE } else { weight < given } {
                     continue;
                 }
                 let value = values[step];
                 let before = held.map_or(value, |held| held.at(local + IVec3::X * step as i32));
-                let (_, across) = print.off(position);
                 let mut held = before;
 
                 if warps {
+                    let (_, across) = print.off(position);
                     let mut from = position;
                     if actions.push != 0.0 {
                         from -= normal
@@ -953,7 +952,7 @@ impl Compound {
                 // What a brush that smooths has laid here, kept: the field
                 // will hold the smoothing of it.
                 if smooths {
-                    covering.lay(place, held, share);
+                    covering.lay((brick, row + step), held, share);
                 }
                 if held != value {
                     values[step] = held;
