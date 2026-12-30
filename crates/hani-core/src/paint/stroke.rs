@@ -316,7 +316,7 @@ pub struct PaintStroke {
     last: Option<End>,
     /// Where the model is its own mirror image: of the field and not of the
     /// stroke, so the next stroke has it as well.
-    twins: Twins,
+    pub(super) twins: Twins,
     scratch: CatchScratch,
 }
 

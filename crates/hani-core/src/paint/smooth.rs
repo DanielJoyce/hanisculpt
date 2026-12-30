@@ -48,9 +48,8 @@ use super::Finish;
 use super::field::{PaintField, PaintSlab, Rgba, stored};
 use super::layers::Blend;
 use super::mirror::Asks;
-use super::stroke::{Pressed, dab_box, dab_bricks, encode, light};
+use super::stroke::{PaintStroke, Pressed, dab_box, dab_bricks, encode, light};
 use crate::brick::{Brick, BrickCoord, brick_index};
-use crate::brush::behind::Twins;
 use crate::brush::facing::{on_its_side, speaks};
 use crate::brush::{Brush, Stamp, Symmetry, gain};
 use crate::mask::free;
@@ -255,7 +254,7 @@ struct Place<P> {
     mean: Film,
 }
 
-impl Brush {
+impl PaintStroke {
     /// Blend the active layer's paint together under one stamp, plus its
     /// twins where symmetry is on. The shape, the mask and every other layer
     /// are left as they are.
@@ -265,40 +264,44 @@ impl Brush {
     /// stamp by stamp. A step too small to change a byte changes nothing, so
     /// the last level or two of a difference stay, as they do under the
     /// mask's Blur.
+    ///
+    /// Of what a stroke holds it reads only where the model is its own mirror
+    /// image, which is found once and kept.
     #[debug_requires(
         volume.is_recording(),
         "paint is smoothed inside an undo stroke: that is where what was there is kept"
     )]
-    pub fn smooth_paint_symmetric(
-        &self,
+    pub fn smooth_symmetric(
+        &mut self,
         volume: &mut Volume,
+        brush: &Brush,
         stamp: &Stamp,
         symmetry: Symmetry,
         centre: Vec3,
     ) {
-        let gain = gain(self.strength, stamp.pressure);
-        if self.radius <= 0.0 || gain <= 0.0 || volume.paint().is_empty() {
+        let gain = gain(brush.strength, stamp.pressure);
+        if brush.radius <= 0.0 || gain <= 0.0 || volume.paint().is_empty() {
             return;
         }
         let layers = volume.layers();
         let varnish =
             layers.metas().get(layers.active()).is_some_and(|meta| meta.blend == Blend::Varnish);
         // Pressure is in the gain, once, and not in the reach as well.
-        let stamp = on_its_side(volume, &Stamp { pressure: 1.0, ..*stamp }, self.radius);
+        let stamp = on_its_side(volume, &Stamp { pressure: 1.0, ..*stamp }, brush.radius);
         let voxel_size = volume.voxel_size();
 
         // Every mean before any of them is written.
         let mut places = Vec::new();
         let mut visits: Vec<Visit<Reached>> = Vec::new();
         let mut visit_of: rustc_hash::FxHashMap<BrickCoord, usize> = Default::default();
-        let mut twins = Twins::default();
+        self.twins.start();
         for (flip, twin) in symmetry.twins(centre).stamps(&stamp) {
             let asks = Asks::of(&stamp, &twin, flip, voxel_size);
-            let pressed = Pressed::new(volume, self, &twin, &asks, &mut twins);
-            let Some(mean) = volume.mean_paint_under(self, &twin, &asks, &pressed, varnish) else {
+            let pressed = Pressed::new(volume, brush, &twin, &asks, &mut self.twins);
+            let Some(mean) = volume.mean_paint_under(brush, &twin, &asks, &pressed, varnish) else {
                 continue;
             };
-            for (coord, lo, hi) in dab_bricks(volume, self, &twin, &asks) {
+            for (coord, lo, hi) in dab_bricks(volume, brush, &twin, &asks) {
                 let at = *visit_of.entry(coord).or_insert_with(|| {
                     visits.push(Visit { coord, lo, hi, state: Reached::default() });
                     visits.len() - 1
@@ -309,9 +312,9 @@ impl Brush {
             }
             places.push(Place {
                 asks,
-                within: dab_box(volume, self, &asks),
+                within: dab_box(volume, brush, &asks),
                 pressed,
-                pattern: self.pattern.prepare(voxel_size, &asks.stamp),
+                pattern: brush.pattern.prepare(voxel_size, &asks.stamp),
                 mean,
             });
         }

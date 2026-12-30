@@ -109,6 +109,14 @@ impl Side {
         ((-cosine - ABOUT.0) / (ABOUT.1 - ABOUT.0)).clamp(0.0, 1.0)
     }
 
+    /// Whether a surface of this `slope` is more than 60 degrees from either way
+    /// of this side. Of two that are back to back, within 60 degrees or so, and
+    /// neither turned right about, one always is (arithmetic).
+    #[inline]
+    pub(crate) fn aslant(&self, slope: Vec3) -> bool {
+        slope.dot(self.footprint).min(slope.dot(self.point)) < 0.5 * slope.length()
+    }
+
     /// The way the surface under the whole footprint faces.
     pub(crate) fn way(self) -> Vec3 {
         self.footprint

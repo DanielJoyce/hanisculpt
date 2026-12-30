@@ -76,7 +76,7 @@ impl Touch {
         volume.begin_stroke();
         for stamp in stamps {
             if self == Touch::Smooth {
-                brush.smooth_paint_symmetric(volume, stamp, symmetry, middle);
+                stroke.smooth_symmetric(volume, &brush, stamp, symmetry, middle);
             } else {
                 stroke.stamp_symmetric(volume, &brush, stamp, &lay, symmetry, middle);
             }

@@ -126,6 +126,29 @@ fn the_back_of_a_fold_stays_bare() {
     }
 }
 
+/// The same of a sheet in sharp folds of 45 degrees, 4 mm high: the next flank
+/// is side on to the stamp and so is its back, and only the stamp's own back is
+/// turned further. That is enough to ask of (`Under::anything_to_ask`).
+#[test]
+fn the_back_of_the_next_flank_of_a_fold_stays_bare() {
+    const HALF: f32 = 0.3;
+    let fold = |at: Vec3| {
+        let along = at.x.rem_euclid(8.0);
+        (at.z + 2.0 - along.min(8.0 - along)) * std::f32::consts::FRAC_1_SQRT_2
+    };
+    let bare = solid(VOXEL, false, |at| fold(at).abs() - HALF, |_| BARE);
+    let mut backs = 0.0;
+    for step in 0..8 {
+        let from = Vec3::new(0.2 + 0.45 * step as f32, 0.1 * step as f32, 9.0);
+        let at = crate::raycast(&bare, from, -Vec3::Z, 20.0).expect("the sheet").position;
+        let mut volume = bare.duplicated(IVec3::ZERO);
+        Touch::Loaded.stroke(&mut volume, 3.0, &[on(at, bare.gradient_world(at))], Symmetry::OFF);
+        let near = |to: Vec3, _: Vec3| (to - at).length() < 2.0 && fold(to) < -HALF * 0.3;
+        backs += covered(&volume, near).0 / 8.0;
+    }
+    assert!(backs < 0.03, "{backs} of the backs");
+}
+
 /// The underside of a limb narrower than the brush is behind it, though the
 /// stamp gets there round both its sides and nowhere is it flat against the
 /// top: by one threshold on the angle it was painted.
@@ -207,20 +230,25 @@ fn the_back_of_a_leaf_takes_no_more_than_the_way_it_faces_says() {
     }
 }
 
-/// Five strokes down the middle of a leaf, of a brush as wide as it is, leave
-/// its back bare but by the rim.
+/// Five strokes down a leaf leave its back bare but by the rim: down its middle
+/// under a brush as wide as it is, and by its rim under a small one. There 0.07 of
+/// it is covered, and with `ABOUT` (`facing.rs`) from 0.5 to 0.65 it is 0.94.
 #[test]
 fn strokes_down_a_leaf_leave_its_back_bare() {
-    let mut volume = solid(VOXEL, false, leaf(1.2), |_| BARE);
-    let stamps: Vec<Stamp> =
-        (0..12).map(|step| from_above(&volume, step as f32 * 0.6 - 3.3, 0.0)).collect();
-    for _ in 0..5 {
-        Touch::Loaded.stroke(&mut volume, 4.0, &stamps, Symmetry::OFF);
-        let _ = volume.end_stroke();
+    for (y, radius, out) in [(0.0, 4.0, 0.7), (2.4, 2.0, 0.85)] {
+        let mut volume = solid(VOXEL, false, leaf(1.2), |_| BARE);
+        let stamps: Vec<Stamp> =
+            (0..12).map(|step| from_above(&volume, step as f32 * 0.6 - 3.3, y)).collect();
+        for _ in 0..5 {
+            Touch::Loaded.stroke(&mut volume, radius, &stamps, Symmetry::OFF);
+            let _ = volume.end_stroke();
+        }
+        let back = |at: Vec3, normal: Vec3| {
+            normal.z < -0.5 && at.z < 0.0 && at.y >= y && out_on_a_leaf(at) < out
+        };
+        let (back, _) = covered(&volume, back);
+        assert!(back < 0.2, "{back} of its back");
     }
-    let (back, _) =
-        covered(&volume, |at, normal| normal.z < -0.5 && at.z < 0.0 && out_on_a_leaf(at) < 0.7);
-    assert!(back < 0.05, "{back} of its back");
 }
 
 /// A plate the stamp does not get to and that is behind nothing takes what it
@@ -260,8 +288,9 @@ fn asked(volume: &Volume, stamp: &Stamp, radius: f32) -> Option<Behind> {
     under(volume, &bricks, at, (lo, hi), within).behind(&[stamp.surface], &mut Twins::default())
 }
 
-/// Ground with nothing turned away from the stamp is not asked about, so its
-/// paint is to the bit what the way it faces says.
+/// Ground with nothing turned away from the stamp is not asked about, nor is a
+/// flat wall, whose back is turned right about, so the paint is to the bit what
+/// the way each faces says.
 #[test]
 fn open_ground_is_not_asked_about() {
     let ball = solid(VOXEL, false, |at| at.length() - 10.0, |_| BARE);
@@ -273,6 +302,8 @@ fn open_ground_is_not_asked_about() {
     }
     assert!(asked(&flat, &on(Vec3::ZERO, Vec3::Z), 4.0).is_none());
     assert!(asked(&gentle, &on(Vec3::Z * 2.0, Vec3::Z), 4.0).is_none());
+    let wall = solid(VOXEL, false, |at| at.z.abs() - 0.5, |_| BARE);
+    assert!(asked(&wall, &on(Vec3::Z * 0.5, Vec3::Z), 4.0).is_none());
     let steep = solid(VOXEL, false, ridge(66.0), |_| BARE);
     assert!(asked(&steep, &along_a_flank(66.0, Quat::IDENTITY)[4], 3.0).is_some());
 }
@@ -380,6 +411,63 @@ fn a_twin_has_the_marks_it_would_work_out() {
         let worked_out = twins.known.len();
         assert!(if dented { worked_out > 1 } else { worked_out == 1 }, "{worked_out} times");
     }
+}
+
+/// What a twin asks of another stamp's marks is not the same question from
+/// somewhere else, of another side, or of the same place by a later stamp: each
+/// is worked out for itself, though the body is the same on both sides of x.
+#[test]
+fn marks_are_shared_of_one_question_alone() {
+    let pleats = |at: Vec3| {
+        let along = at.x.abs().rem_euclid(4.0);
+        (at.z.abs() - 1.0 - 1.25 * along.min(4.0 - along)) / 1.6
+    };
+    let volume = solid(VOXEL, false, pleats, |_| BARE);
+    let at = Vec3::new(1.2, 0.8, 2.5);
+    let side = |way: Vec3| {
+        super::super::facing::on_its_side(&volume, &on(at, way.normalize()), 0.5).surface
+    };
+    let (one, other) = (side(Vec3::new(-1.25, 0.0, 1.0)), side(Vec3::new(1.25, 0.0, 1.0)));
+    let across = VoxelFlip::of(Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO), VOXEL)
+        .expect("voxels to voxels");
+    // What a twin finds that follows one of `radius` over the plane of x.
+    let marks = |before: Option<f32>, at: Vec3, side: Side, again: bool| {
+        let mut twins = Twins::default();
+        let ask =
+            |twins: &mut Twins, flip: Option<VoxelFlip>, at: Vec3, side: Side, radius: f32| {
+                let (lo, hi) = volume.voxel_bounds(at - radius, at + radius);
+                let (a, b) = flip.map_or((lo, hi), |flip| (flip.image(lo), flip.image(hi)));
+                let (first, last) = (a.min(b), a.max(b));
+                let (from, to) = (BrickCoord::containing(first).0, BrickCoord::containing(last).0);
+                let bricks: Vec<_> = crate::paint::field::bricks_between(from, to)
+                    .map(|coord| (coord, first.max(coord.origin()), last.min(coord.max_voxel())))
+                    .collect();
+                let within = |to: Vec3, times: f32| to.distance(at) <= radius * times;
+                let found = Under { flip, ..under(&volume, &bricks, at, (lo, hi), within) }
+                    .behind(&[side], twins);
+                let mark = |voxel| found.as_ref().map(|behind| behind.mark(voxel));
+                bricks
+                    .iter()
+                    .flat_map(|(coord, lo, hi)| each(*coord, *lo, *hi))
+                    .map(|(voxel, _)| (voxel, mark(voxel)))
+                    .collect::<Vec<_>>()
+            };
+        if let Some(radius) = before {
+            ask(&mut twins, Some(across), Vec3::new(1.2, 0.8, 2.5), one, radius);
+        }
+        if again {
+            twins.start();
+        }
+        ask(&mut twins, None, at, side, 3.0)
+    };
+    let own = |at, side| marks(None, at, side, false);
+    let asked = |found: &[(IVec3, Option<Mark>)]| found.iter().any(|(_, mark)| mark.is_some());
+    assert!(asked(&own(at, one)) && own(at, one) != own(at, other), "the fixture");
+    // A plane between voxels: its twin is asked in the room, from its own place.
+    let beside = at + Vec3::Y * 5.0;
+    assert_eq!(marks(Some(3.0), beside, one, false), own(beside, one), "from another place");
+    assert_eq!(marks(Some(3.0), at, other, false), own(at, other), "of another side");
+    assert_eq!(marks(Some(1.0), at, one, true), own(at, one), "of an earlier stamp");
 }
 
 /// Smooth on the near side of a fold mixes no paint of its back in and leaves

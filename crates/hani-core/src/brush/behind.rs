@@ -28,8 +28,8 @@
 //! anything, a plate beside another, takes what it always did.
 //!
 //! None of it is asked of a stamp with no surface turned away from it in
-//! reach, which is nearly all of them, nor of one with nothing but surface
-//! turned right about ([`Under::behind`]).
+//! reach, which is nearly all of them, nor of one over a wall, whose surfaces
+//! face it or are turned right about ([`Under::behind`]).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -129,7 +129,8 @@ struct Known {
 }
 
 impl Twins {
-    /// Before the first twin of a stamp.
+    /// Before the first twin of a stamp: another stamp may be in the same place
+    /// with another radius, or after the shape has changed.
     pub(crate) fn start(&mut self) {
         self.known.clear();
     }
@@ -189,11 +190,12 @@ impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
 
     /// Whether the way the surfaces under the stamp face leaves anything to ask:
     /// one is turned away and not right about, or some are turned right about
-    /// and others toward it, which may be behind those. By the voxels beside
-    /// the surface: of the whole band they are a third.
+    /// and others are aslant ([`Side::aslant`]). Those lean toward the stamp and
+    /// may be behind: of a flat wall seen from the front there is none. By the
+    /// voxels beside the surface: of the whole band they are a third.
     fn anything_to_ask(&self, sides: &[Side]) -> bool {
         let voxel_size = self.volume.voxel_size();
-        let (toward, about) = (AtomicBool::new(false), AtomicBool::new(false));
+        let (aslant, about) = (AtomicBool::new(false), AtomicBool::new(false));
         let any = |(coord, lo, hi): &(BrickCoord, IVec3, IVec3)| {
             let Some(field @ Brick::Dense(values)) = self.volume.brick(*coord) else {
                 return false;
@@ -208,7 +210,10 @@ impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
                     let slope = self.volume.slope_in(field, voxel, row + along as usize);
                     let slope = self.asked_slope(slope);
                     let seen = if sides.iter().all(|side| side.takes(slope) >= 1.0) {
-                        Some(&toward)
+                        if !sides.iter().any(|side| side.aslant(slope)) {
+                            return false;
+                        }
+                        Some(&aslant)
                     } else {
                         (opposed(sides, slope) >= 1.0).then_some(&about)
                     };
@@ -222,7 +227,7 @@ impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
                         return true;
                     };
                     seen.store(true, Relaxed);
-                    toward.load(Relaxed) && about.load(Relaxed)
+                    aslant.load(Relaxed) && about.load(Relaxed)
                 })
             })
         };

@@ -46,15 +46,16 @@ the kind asked for is Varnish.
 ## Thin parts and edges
 
 A stroke of paint stays on the side of the model it is pressed on: the back of
-an ear, a cloak or a leaf keeps the paint it had, but for some near a very thin
-rim. It goes round an edge, on to a rim, over a low ridge and down its far side,
-or down the walls of a groove, as far as the brush reaches. Of a cloak in folds
-it takes the side you paint and the crests; where the folds are sharp, the far
-side of each wants a stroke of its own, and a little can reach the lining. The
-far side of a tall ridge steeper than about 55 degrees wants its own stroke too.
-Which way a pen leans makes no difference to that. A wall about one voxel thick
-can show some of the paint on its other side, or stay partly covered on the side
-you paint. *finer*, in RESOLUTION, gives such a part more voxels.
+an ear, a cloak or a leaf keeps the paint it had, but for some by a rim, where
+it is under about 2 mm thick. It goes round an edge, on to a rim, over a low
+ridge and down its far side, or down the walls of a groove, as far as the brush
+reaches. Of a cloak in folds it takes the side you paint and the crests; where
+the folds are sharp, the far side of each wants a stroke of its own, and a
+little can reach the lining. The far side of a tall ridge steeper than about 55
+degrees wants its own stroke too. Which way a pen leans makes no difference to
+that. A wall about one voxel thick can show some of the paint on its other side,
+or stay partly covered on the side you paint. *finer*, in RESOLUTION, gives such
+a part more voxels.
 
 ## Blending paint
 
