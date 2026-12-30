@@ -24,3 +24,15 @@
 # Every test to its end. The gate counts what failed, and CI shows it all:
 # a run that stopped at the first failure said nothing of the rest.
 fail-fast = false
+
+# The tests that make a virtual pen or puck pass when they skip, so what they
+# say is shown though they pass: whether a device was made (issue 321).
+[[profile.default.overrides]]
+filter = 'test(/(^|::)a_virtual_/)'
+success-output = "immediate"
+# One at a time: a reader under test looks at every device there is, and the
+# engine's pen is a pen to the application's.
+test-group = "devices"
+
+[test-groups]
+devices = { max-threads = 1 }

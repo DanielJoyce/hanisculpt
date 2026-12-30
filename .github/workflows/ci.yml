@@ -53,14 +53,18 @@ jobs:
         with:
           tool: cargo-nextest@0.9.154
 
-      # The stylus tests build a synthetic tablet with uinput. Best effort:
-      # if the runner will not allow it the test prints a skip and passes, which
-      # is why the local run is the one that counts for pen work.
+      # Three tests make a virtual device with uinput and read it back. The
+      # kernel makes a device's node for root alone, so a rule of udev's opens
+      # the nodes of theirs, by the names they give them, and no others. If
+      # this fails they skip, and "The virtual devices were read" says so.
       - name: Try to make uinput usable
         continue-on-error: true
         run: |
           sudo modprobe uinput || true
           sudo chmod 666 /dev/uinput || true
+          echo 'SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="HaniSculpt test *|hani-evdev test *", MODE="0666"' |
+            sudo tee /etc/udev/rules.d/99-hanisculpt-tests.rules
+          sudo udevadm control --reload
 
       # Each check below runs whatever failed before it, so that a slip in the
       # formatting or a lint does not hide what the tests say. The maintainer,
@@ -84,6 +88,13 @@ jobs:
       - name: Design guides
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 .claude/hooks/guide-on-read.py --check
+
+      # The gate's `floats` step is the same command: a scan of the property
+      # tests for a float range that proptest's own sampler fails on once in a
+      # while (issue 550). It builds nothing.
+      - name: No property test draws a float that proptest trips on
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: python3 scripts/float_ranges_test.py
 
       # What `scripts/gate.sh --changed` leaves out is what a change cannot
       # reach: a table of cases, and a scan of the crates' sources for files
@@ -179,6 +190,26 @@ jobs:
             echo "No test of tests/offscreen.rs passed."
             exit 1
           fi
+
+      # Issue 321. A test that makes a device passes when it skips, and a skip
+      # here is a check that has stopped checking. Each is asked for by its
+      # name, so that one deleted, ignored or renamed is missed as well. Not in
+      # the gate: it would make the devices on the desktop it runs from.
+      - name: The virtual devices were read
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          failed=0
+          for test in \
+            a_virtual_pen_is_read_back_as_it_was_described \
+            a_virtual_puck_is_found_and_drives_the_camera \
+            a_virtual_tablet_is_found_and_its_pressure_reaches_the_brush
+          do
+            if ! grep "running $test: " "$RUNNER_TEMP/tests.log"; then
+              echo "$test did not read a virtual device here."
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       # hani-core must stay free of UI, windowing and GPU dependencies. That
       # is what keeps the shell choice reversible: swapping Iced for something
