@@ -12,7 +12,7 @@ use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::mask::PROTECTED;
 use crate::mask::stroke::{MaskOp, MaskStroke};
 use crate::paint::catch::Sponge;
-use crate::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
+use crate::paint::stroke::{Catch, Lay, PaintStroke, Pigment};
 use crate::testing::tally::{Grid, counted};
 use crate::testing::{Marks, float_in, same_grids};
 use crate::{Brush, BrushDirection, BrushScratch, MirrorAxis, Stamp, Symmetry};
@@ -279,8 +279,8 @@ fn what_a_stamp_across_the_cores_costs() {
                 let mut volume = ball();
                 let mut stroke = PaintStroke::new();
                 let took = middle(pause, &mut |round| {
-                    let lays = Lays::Colour([round as u8 * 4, 30, 20]);
-                    let pigment = Pigment { lays, opacity: 0.8, mode: Mode::Paint };
+                    let colour = [round as u8 * 4, 30, 20];
+                    let pigment = Pigment { colour, opacity: 0.8, ..Pigment::PLAIN };
                     let lay = Lay { catch, seed: 1, ..Lay::loaded(pigment) };
                     stroke.begin();
                     stroke.stamp(&mut volume, &brush, &stamp, &lay);

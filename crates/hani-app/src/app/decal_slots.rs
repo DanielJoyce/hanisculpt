@@ -18,9 +18,11 @@
 //!   finish is put together through the layers a voxel at a time. So a dab
 //!   with a metallic slot lays that slot's pixels on a layer of their own
 //!   over the decal's layer, "Decal: Star, metallic" (or chrome), and the
-//!   rest on the decal's own; the next dab of the same picture on the same
-//!   decal layer lays on the same one while it is still there, shown and
-//!   unlocked. The layers made and the dab are one undo entry.
+//!   rest on the decal's own; the next dab on the same decal layer lays on
+//!   the same one while it is still there, shown and unlocked. A decal's
+//!   layers are known by what they are (`LayerMeta::decal`, `metal`,
+//!   `chrome`) and not by their names (issue 355). The layers made and the
+//!   dab are one undo entry.
 //! - **Kept.** What a picture's slots are set to is kept with it: beside
 //!   it in `decals/` (`Aquila.slots` for `Aquila.png`) for a picture taken
 //!   in, and in `decal-slots.conf` among the settings for the six that come
@@ -51,6 +53,8 @@ use crate::theme;
 pub(super) const BUILT_IN_FILE: &str = "decal-slots.conf";
 /// What a slot file beside a picture taken in ends with.
 pub(super) const SLOT_EXTENSION: &str = "slots";
+/// What the name of a decal's layer begins with, before its picture's.
+const NAMED: &str = "Decal: ";
 /// Swatches to a line.
 const ACROSS: usize = 4;
 
@@ -230,16 +234,50 @@ fn keep(
     }
 }
 
-/// The name a decal's metal layer takes when its metal is taken off by
-/// hand (LAYERS' *Metal*): its name less ", metallic" or ", chrome", which
-/// would say what it no longer is. Without it the next dab, on that layer
-/// chosen, made a second "Decal: ..., metallic" over it, one plain and
-/// one metal (the review of pull request 354). `None` for any other name.
-pub(super) fn unmetalled(name: &str) -> Option<String> {
-    if !name.starts_with("Decal") {
+/// What a decal's layer is called for its metal, after its picture's name.
+fn metal_word(metal: Metal) -> &'static str {
+    match metal {
+        Metal::No => "",
+        Metal::Flakes => ", metallic",
+        Metal::Chrome => ", chrome",
+    }
+}
+
+/// What a decal's layer is called where it is still called what a dab called
+/// it: "Decal: Star, metallic" for a metal one, and so on, so that LAYERS'
+/// *Metal* and *Chrome* leave no name that says what the layer is not.
+/// `None` for a layer no decal made, or one the user has named.
+pub(super) fn renamed_for_its_metal(meta: &LayerMeta) -> Option<String> {
+    if !meta.decal || !meta.name.starts_with(NAMED) {
         return None;
     }
-    name.strip_suffix(", metallic").or_else(|| name.strip_suffix(", chrome")).map(str::to_owned)
+    let picture = [Metal::Flakes, Metal::Chrome]
+        .into_iter()
+        .find_map(|metal| meta.name.strip_suffix(metal_word(metal)))
+        .unwrap_or(&meta.name);
+    Some(format!("{picture}{}", metal_word(Metal::of(meta))))
+}
+
+/// Whether a decal's colours can go on this layer: one a decal made, still
+/// holding colour. Its metal says which of the slots: none on the decal's
+/// own, and each kind on a layer of its own over it.
+pub(super) fn is_a_decals(meta: &LayerMeta, metal: Metal) -> bool {
+    meta.decal && meta.blend != Blend::Varnish && Metal::of(meta) == metal
+}
+
+/// A new layer over the active one for a decal of `picture`, made active:
+/// its own, or that of its slots of one metal. `None` when the stack is full.
+pub(super) fn add_decal_layer(
+    volume: &mut hani_core::Volume,
+    picture: &str,
+    metal: Metal,
+) -> Option<LayerId> {
+    let id = volume.add_layer(format!("{NAMED}{picture}{}", metal_word(metal)), Blend::Normal)?;
+    let at = volume.layers().active();
+    let meta = volume.layers().metas()[at].clone();
+    let (chrome, metal) = (metal == Metal::Chrome, metal != Metal::No);
+    volume.set_layer_meta(at, LayerMeta { metal, chrome, decal: true, ..meta });
+    Some(id)
 }
 
 /// A swatch's look: the colour flat, or with a sheen across it for metal,
@@ -361,52 +399,33 @@ impl Hani {
             if !held.paints.iter().any(|paint| paint.metal == metal) {
                 continue;
             }
-            let name = format!(
-                "Decal: {}, {}",
-                held.name,
-                if metal == Metal::Chrome { "chrome" } else { "metallic" }
-            );
-            let chrome = metal == Metal::Chrome;
             let layers = self.doc.active_volume().layers();
-            let metas = layers.metas();
-            let start = layers.active();
-            // One of the layers over the decal's own, while they are the
-            // decal's.
-            let there = metas
+            // One of the metal layers straight over the decal's own. Any
+            // other layer ends them, a second decal's own among them.
+            let there = layers
+                .metas()
                 .iter()
-                .skip(start + 1)
-                .take_while(|meta| meta.name.starts_with("Decal"))
-                .find(|meta| {
-                    meta.name == name
-                        && meta.metal
-                        && meta.chrome == chrome
-                        && meta.visible
-                        && !meta.locked
+                .skip(layers.active() + 1)
+                .take_while(|meta| {
+                    is_a_decals(meta, Metal::Flakes) || is_a_decals(meta, Metal::Chrome)
                 })
+                .find(|meta| is_a_decals(meta, metal) && meta.visible && !meta.locked)
                 .map(|meta| meta.id);
             let id = match there {
                 Some(id) => id,
-                None => {
-                    let volume = self.doc.active_volume_mut();
-                    match volume.add_layer(name, Blend::Normal) {
-                        Some(id) => {
-                            if let Some(at) = volume.layers().index_of(id) {
-                                let meta = volume.layers().metas()[at].clone();
-                                volume
-                                    .set_layer_meta(at, LayerMeta { metal: true, chrome, ..meta });
-                            }
-                            made = true;
-                            id
-                        }
-                        None => {
-                            self.status = format!(
-                                "a body holds {} layers at most: the metal went on as colour",
-                                hani_core::paint::layers::MAX_LAYERS
-                            );
-                            own
-                        }
+                None => match add_decal_layer(self.doc.active_volume_mut(), &held.name, metal) {
+                    Some(id) => {
+                        made = true;
+                        id
                     }
-                }
+                    None => {
+                        self.status = format!(
+                            "a body holds {} layers at most: the metal went on as colour",
+                            hani_core::paint::layers::MAX_LAYERS
+                        );
+                        own
+                    }
+                },
             };
             // Back to the decal's own, for the next to go over it.
             let volume = self.doc.active_volume_mut();
@@ -831,6 +850,114 @@ mod through_the_application {
             .filter(|(cell, _)| app.doc.active_volume().finish_at(*cell).flake > 0.9)
             .count();
         assert!(flakes > 10, "the outline is not a metallic's flakes: {flakes}");
+    }
+
+    /// The application with a star whose first slot is `metal`, dabbed once.
+    fn dabbed_in(metal: Metal) -> Hani {
+        let mut app = app();
+        update(&mut app, Message::Painting(PaintingMessage::Colour([212, 175, 55])));
+        app.painting.metal = metal;
+        update(&mut app, Message::Decal(DecalMessage::SlotGiven(0)));
+        dab(&mut app);
+        app
+    }
+
+    /// The names and metals of the layers over the first.
+    fn over_the_paint(app: &Hani) -> Vec<(String, Metal)> {
+        let metas = app.doc.active_volume().layers().metas();
+        metas.iter().skip(1).map(|meta| (meta.name.clone(), Metal::of(meta))).collect()
+    }
+
+    /// A decal finds its layers by what they are, whatever the user calls
+    /// them (issue 355): both renamed, the next dab lays on them; and a layer
+    /// of the user's own that is called as a decal's would be is not one,
+    /// neither to dab on nor to rename when its metal goes.
+    #[test]
+    fn a_decal_knows_its_layers_by_what_they_are_and_not_by_name() {
+        use crate::message::LayersMessage;
+        let mut app = dabbed_in(Metal::Flakes);
+        update(&mut app, Message::Layers(LayersMessage::Renamed(1, "Badge".into())));
+        update(&mut app, Message::Layers(LayersMessage::Renamed(2, "Gold, metallic".into())));
+        dab(&mut app);
+        let named = [("Badge", Metal::No), ("Gold, metallic", Metal::Flakes)]
+            .map(|(name, metal)| (name.to_string(), metal));
+        assert_eq!(over_the_paint(&app), named, "a second dab did not find the two");
+        update(&mut app, Message::Layers(LayersMessage::Metal(2, false)));
+        assert_eq!(over_the_paint(&app)[1].0, "Gold, metallic", "the user's name was changed");
+
+        // The slot given above was kept, and is there at this start.
+        let mut app = self::app();
+        update(&mut app, Message::Decal(DecalMessage::SlotsReset));
+        update(&mut app, Message::Layers(LayersMessage::Added));
+        let mine = "Decal: mine, metallic";
+        update(&mut app, Message::Layers(LayersMessage::Renamed(1, mine.into())));
+        update(&mut app, Message::Layers(LayersMessage::Metal(1, true)));
+        update(&mut app, Message::Layers(LayersMessage::Metal(1, false)));
+        dab(&mut app);
+        assert_eq!(
+            over_the_paint(&app),
+            [(mine.to_string(), Metal::No), ("Decal: Star".to_string(), Metal::No)]
+        );
+    }
+
+    /// A decal's metal layer changed by hand says what it is, and the next
+    /// dab leaves one layer of each kind (issue 355): chrome made plain metal
+    /// was still called chrome, and the next dab made a second of the name;
+    /// metal taken off and put on again lost its name, and the next dab made
+    /// a third layer.
+    #[test]
+    fn a_decals_metal_layer_changed_by_hand_is_called_what_it_is() {
+        use crate::message::LayersMessage;
+        let mut app = dabbed_in(Metal::Chrome);
+        update(&mut app, Message::Layers(LayersMessage::Chrome(2, false)));
+        dab(&mut app);
+        let names = |list: &[(&str, Metal)]| -> Vec<(String, Metal)> {
+            list.iter().map(|(name, metal)| (name.to_string(), *metal)).collect()
+        };
+        let (star, metallic, chrome) =
+            ("Decal: Star", "Decal: Star, metallic", "Decal: Star, chrome");
+        assert_eq!(
+            over_the_paint(&app),
+            names(&[(star, Metal::No), (chrome, Metal::Chrome), (metallic, Metal::Flakes)])
+        );
+
+        let mut app = dabbed_in(Metal::Flakes);
+        update(&mut app, Message::Layers(LayersMessage::Metal(2, false)));
+        update(&mut app, Message::Layers(LayersMessage::Metal(2, true)));
+        dab(&mut app);
+        assert_eq!(over_the_paint(&app), names(&[(star, Metal::No), (metallic, Metal::Flakes)]));
+    }
+
+    /// A decal's layers are its own after the document is saved and opened,
+    /// so that the next dab lays on them, whatever they are called.
+    #[test]
+    fn a_decals_layers_are_its_own_when_the_document_is_opened() {
+        use crate::message::LayersMessage;
+        use hani_core::project::{ProjectState, read, write};
+        let mut app = dabbed_in(Metal::Flakes);
+        update(&mut app, Message::Layers(LayersMessage::Renamed(1, "Badge".into())));
+        let mut bytes = Vec::new();
+        write(&mut bytes, &app.doc, &ProjectState::default()).expect("written");
+        let opened = read(&mut bytes.as_slice()).expect("read").0;
+        let was = over_the_paint(&app);
+        *app.doc = opened;
+        dab(&mut app);
+        assert_eq!(over_the_paint(&app), was, "the dab made layers of its own");
+    }
+
+    /// Another decal's own layer between ends the search: its metal is laid
+    /// over it, and not used by a decal under it.
+    #[test]
+    fn a_decal_does_not_lay_its_metal_over_another_decals_own_layer() {
+        use crate::message::LayersMessage;
+        let mut app = dabbed_in(Metal::Flakes);
+        // The first decal's own, copied under it: the copy is over the
+        // first, and so between that and the metal.
+        update(&mut app, Message::Layers(LayersMessage::Duplicated(1)));
+        update(&mut app, Message::Layers(LayersMessage::Chosen(1)));
+        dab(&mut app);
+        let metals: Vec<Metal> = over_the_paint(&app).into_iter().map(|(_, metal)| metal).collect();
+        assert_eq!(metals, [Metal::No, Metal::Flakes, Metal::No, Metal::Flakes]);
     }
 
     /// A picture eight flat colours cannot stand for is not slotted, shows

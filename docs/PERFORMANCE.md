@@ -7497,3 +7497,81 @@ stroke against 1127.
 **The aim of issue 238, 5 ms a frame, is not met.** What is left is the films'
 own arithmetic, about half of it the crease of a voxel and half its blend. The
 browser has one thread and was not measured.
+
+### What is behind the side a stamp is on (issues 706 and 773, 2026-12-29)
+
+Paint is asked for more than the way a surface faces where some of it is turned
+away from the stamp (`brush/behind.rs`). A ball of 400 voxels across, a wall 8
+voxels through, and a saw of ridges 34 voxels high on a deep block, 0.1 mm a
+voxel, one stamp a stroke; medians of 12, by turns with the rule as it was in one
+release build, in milliseconds. A container with 4 cores and no graphics card,
+under a load of 2.6 to 3.2. The mask is its brush with *Through* off.
+
+| | Loaded, before | After | Smooth, before | After | Mask, before | After |
+|---|---:|---:|---:|---:|---:|---:|
+| Ball, radius 12 voxels | 0.31 | 0.44 | 0.55 | 0.64 | 0.90 | 1.0 |
+| Ball, 48 | 2.5 | 2.9 | 3.8 | 4.1 | 7.7 | 8.0 |
+| Ball, 100 | 9.9 | 11.6 | 15.9 | 17.8 | 43.3 | 43.7 |
+| Wall, 12 | 0.32 | 0.43 | 0.51 | 0.62 | 1.1 | 1.2 |
+| Wall, 48 | 2.6 | 3.3 | 5.0 | 5.3 | 5.5 | 5.9 |
+| Wall, 100 | 10.9 | 12.9 | 19.3 | 22.0 | 23.9 | 25.4 |
+| Saw, 12 | 0.30 | 0.42 | 0.49 | 0.62 | 1.4 | 1.5 |
+| Saw, 48 | 3.6 | 19.8 | 6.1 | 21.6 | 8.9 | 24.5 |
+| Saw, 100 | 15.6 | 101 | 29.6 | 117 | 41.7 | 116 |
+
+With mirrors on, the second stamp of a loaded stroke, medians of 7 in the same
+build, on forms that are the same on both sides of x and of y:
+
+| Radius 48, then 100 | No mirror, before | After | X, before | After | X, Y and Z, before | After |
+|---|---:|---:|---:|---:|---:|---:|
+| Flat | 2.3, 8.4 | 2.8, 10.7 | 4.5, 16.5 | 6.2, 19.1 | 16.1, 68.4 | 23.3, 72.9 |
+| Wall of 8 voxels | 3.0, 14.4 | 3.8, 14.5 | 6.4, 23.6 | 8.3, 26.5 | 27.6, 105 | 34.1, 105 |
+| Ridges of 66 degrees | 4.8, 19.8 | 16.9, 63.4 | 10.2, 42.2 | 22.9, 96.1 | 38.6, 173 | 77.2, 325 |
+| Saw | 3.6, 13.9 | 20.8, 100 | 8.2, 30.9 | 27.6, 112 | 29.5, 119 | 72.0, 314 |
+
+The same of Smooth:
+
+| Radius 48, then 100 | No mirror, before | After | X, before | After | X, Y and Z, before | After |
+|---|---:|---:|---:|---:|---:|---:|
+| Flat | 3.3, 13.2 | 3.7, 13.9 | 5.8, 23.6 | 8.0, 25.7 | 17.4, 70.3 | 25.8, 78.1 |
+| Wall of 8 voxels | 4.9, 21.2 | 5.5, 26.0 | 11.2, 45.1 | 12.6, 45.9 | 42.6, 176 | 50.4, 179 |
+| Ridges of 66 degrees | 7.4, 30.8 | 16.7, 73.1 | 16.6, 66.0 | 29.6, 111 | 58.0, 242 | 92.7, 377 |
+| Saw | 5.8, 23.7 | 22.0, 98.3 | 12.5, 47.2 | 32.3, 131 | 46.0, 184 | 84.2, 344 |
+
+On open ground, and on a flat wall, it is one look at the way the surfaces face,
+at the voxels beside the surface alone. On the saw nearly half of what is under
+the brush is turned away, and the cost is the line let through the form from
+each cell of it: of 92 ms at 100 voxels some 10 were the way over the surface
+and 59 the rest (measured in the test profile). A mirror's twin has the answer
+of the first twin round which the model is the same to the bit, so it is worked
+out once for a form that is mirrored, and again for each twin where it is not.
+Whether it is, is found once for a brick and kept while the shape stays as it
+is: by the stroke, of paint, of Smooth and of the mask. **Not met:** 15 to 20 ms
+a stamp at a radius of 100 voxels on such shapes.
+
+**Tried on the way:** the first form asked each voxel by itself and took 109 ms
+on the wall at 48 and 464 at 100, and 1282 on the saw at 100. A cell of the
+drawn surface answering for the six or so voxels over it, the eight corners of a
+cell read from one brick, and what is wholly turned away and out of reach not
+asked at all brought it here.
+A flat wall was asked too, 32.7 ms a stamp at 100 voxels, until it was seen that
+of two surfaces back to back one is always more than 60 degrees from the stamp or
+turned right about and got to over one that is not.
+
+**The search for paint to carry on one core.** A few bricks shared out across the
+cores cost more than looking through them. A coated ball at 0.1 mm a voxel, three
+stamps of Draw and one search, medians of 40 by turns, load 1.5 to 2.7:
+
+| Radius, voxels | Bricks in the box | Shared out | One core |
+|---:|---:|---:|---:|
+| 3 | 1 | 0.12 ms | 0.01 ms |
+| 6 | 2 | 0.32 | 0.05 |
+| 9 | 8 | 0.61 | 0.33 |
+| 12 | 18 | 0.78 | 0.63 |
+| 18 | 27 | 1.29 | 1.39 |
+| 24 | 27 | 1.54 | 2.23 |
+| 48 | 125 | 3.5 | 7.1 |
+
+So it is shared out from 27 bricks. Stopping at a surface turned away costs
+the search nothing that shows up to a radius of 12 voxels, and 1.1 to 1.3 ms, 1.2
+to 1.5 and 2.7 to 3.2 at 18, 24 and 48.
