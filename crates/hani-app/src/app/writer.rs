@@ -65,11 +65,15 @@ pub(super) fn nobody_answered() -> Unsaved {
 pub(super) struct Writer {
     /// The write that last began, which waits for the one before it.
     last: Mutex<Option<LastWrite>>,
-    /// Let go when somebody begins to wait for the thread
+    /// Set, and let go, when somebody begins to wait for the thread
     /// (`test_support::busy_until_waited_for`).
     #[cfg(test)]
-    pub(super) until_waited_for: Mutex<Vec<super::test_support::LetGo>>,
+    pub(super) until_waited_for: Mutex<Vec<UntilWaitedFor>>,
 }
+
+/// Whether anybody has waited, and what the busy thread is held by.
+#[cfg(test)]
+pub(super) type UntilWaitedFor = (Arc<AtomicBool>, std::sync::mpsc::Sender<()>);
 
 #[derive(Debug)]
 struct LastWrite {
@@ -148,7 +152,11 @@ impl Writer {
     /// (`Hani::let_a_copy_go`, `Hani::settle_saves`).
     #[cfg(test)]
     pub(super) fn is_waited_for(&self) {
-        self.until_waited_for.lock().expect("the writer").clear();
+        // Said here and not by the thread let go: a change that encodes the
+        // copy itself (`Writing::encode_ahead`) goes on without that thread.
+        for (waited_for, _let_go) in self.until_waited_for.lock().expect("the writer").drain(..) {
+            waited_for.store(true, Ordering::Release);
+        }
     }
 
     fn take_the_last(&self) -> Option<LastWrite> {

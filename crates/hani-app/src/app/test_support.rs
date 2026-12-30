@@ -8,7 +8,7 @@
 use super::*;
 use hani_core::testing::NOTHING_WILL_COME;
 use iced::Vector;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::RecvTimeoutError;
 
 /// `update` returns a `Task` now. Tests do not run the iced runtime, so
@@ -180,29 +180,14 @@ impl std::io::Write for StuckDisk {
     }
 }
 
-/// What keeps the writing thread busy until it is dropped, which notes that it
-/// was: by whoever begins to wait, before they go on, and not by the thread,
-/// which may come to it later.
-#[derive(Debug)]
-pub(super) struct LetGo {
-    waited_for: std::sync::Arc<AtomicBool>,
-    _until: std::sync::mpsc::Sender<()>,
-}
-
-impl Drop for LetGo {
-    fn drop(&mut self) {
-        self.waited_for.store(true, Ordering::Release);
-    }
-}
-
 /// Keep the writing thread busy until somebody begins to wait for it, so that
 /// what has to wait for it can be seen to have waited: whether anybody has. A
 /// caller that does not wait finds it busy for as long as it looks.
 pub(super) fn busy_until_waited_for(app: &Hani) -> std::sync::Arc<AtomicBool> {
     let waited_for = std::sync::Arc::new(AtomicBool::new(false));
     let (until, let_go) = std::sync::mpsc::channel::<()>();
-    let until = LetGo { waited_for: waited_for.clone(), _until: until };
-    app.autosave.writer.until_waited_for.lock().expect("the writer").push(until);
+    let held = (waited_for.clone(), until);
+    app.autosave.writer.until_waited_for.lock().expect("the writer").push(held);
     let _ = app.autosave.writer.start("until waited for", move || {
         // A wait the writer is not told of ends too, and is seen as none.
         let _ = let_go.recv_timeout(NOTHING_WILL_COME);

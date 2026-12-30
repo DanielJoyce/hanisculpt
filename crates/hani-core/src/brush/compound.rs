@@ -99,6 +99,14 @@ pub const GATHER: f32 = 0.2;
 /// other side of the line.
 pub(super) const MOST_GATHER: f32 = 0.5;
 
+/// How far from where a voxel is a gather reads at most, in voxels: `share`
+/// of its distance from the line, which is at most `radius` voxels, and no
+/// further than `most`. It is not `share` of `most`: a light gather under a
+/// large brush reads as far as a hard one does.
+pub(super) fn gather_reach(radius: f32, share: f32, most: f32) -> f32 {
+    (radius * share.min(MOST_GATHER)).min(most)
+}
+
 /// The most of the middle of a stroke that may be flat. Less than all of
 /// it, so that a brush always has a rim that tapers and never a wall.
 pub const MOST_PLATEAU: f32 = 0.95;
@@ -632,9 +640,14 @@ impl Compound {
 
         // Two boxes: the one written is the brush's own reach, the one read
         // is that grown by however far the warps read from.
+        let gathered = gather_reach(
+            radius / voxel_size,
+            GATHER * gain * actions.gather.abs(),
+            PINCH_PULL_VOXELS,
+        );
         let reach_voxels = gain
-            * (actions.push.abs() * displacement
-                + (actions.pinch.abs() + actions.gather.abs()) * PINCH_PULL_VOXELS);
+            * (actions.push.abs() * displacement + actions.pinch.abs() * PINCH_PULL_VOXELS)
+            + gathered;
         let reach = reach_voxels * voxel_size;
         let extent = Vec3::splat(radius);
         let (lo, hi) = volume.voxel_bounds(centre - extent, centre + extent);
@@ -689,7 +702,7 @@ impl Compound {
             reach: radius,
             alone: actions.alone(direction),
             plane: actions.only_levels().then_some(Plane { point: plane_point, normal }),
-            covered: None,
+            layer: false,
         };
         let decide = |preview: &BrickPreview| verdict.of(preview);
 
@@ -801,6 +814,12 @@ impl Compound {
                         read = true;
                     }
                     if read {
+                        // Or the read is off the edge of the copy.
+                        debug_assert!(
+                            from.distance(position) <= reach * 1.001 + voxel_size * 1.0e-3,
+                            "a read {} off, of a reach of {reach}",
+                            from.distance(position)
+                        );
                         held = region.sample(from / voxel_size);
                     }
                 }
