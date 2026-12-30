@@ -2717,7 +2717,7 @@ mod tests {
 
     /// How far across a square, and as often as not by its side: a bound is
     /// shortest at the corners, where a point drawn evenly hardly ever is.
-    fn across() -> impl Strategy<Value = f32> {
+    fn part_across() -> impl Strategy<Value = f32> {
         prop_oneof![2 => -1.0_f32..1.0, 1 => Just(-0.99), 1 => Just(0.99)]
     }
 
@@ -2733,7 +2733,7 @@ mod tests {
             up in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
             radius in 1.0_f32..9.0,
             depth in 0.0_f32..20.0,
-            at in (across(), across(), 0.0_f32..1.0),
+            at in (part_across(), part_across(), 0.0_f32..1.0),
             before in (0_i32..4, 0_i32..4, 0_i32..4),
             after in (0_i32..4, 0_i32..4, 0_i32..4),
             place in 0_i32..BRICK_DIM as i32,
