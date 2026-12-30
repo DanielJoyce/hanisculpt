@@ -49,8 +49,7 @@ fn stamps() -> [Stamp; 2] {
 /// stamp: all of them, and as many as there are places.
 fn old_of(symmetry: Symmetry, stamp: &Stamp, name: &str) -> (Vec<Stamp>, Vec<Stamp>) {
     let places = symmetry.twins(CENTRE).len();
-    let all: Vec<Stamp> =
-        old_stamps(symmetry, CENTRE, stamp).into_iter().map(|(_, twin)| twin).collect();
+    let all: Vec<Stamp> = old_stamps(symmetry, CENTRE, stamp);
     if !repeats(name) {
         assert_eq!(all.len(), places, "{name}: the old loop repeated where nothing does");
     }
@@ -167,7 +166,7 @@ fn the_mask_walks_each_place_once() {
                     // Something to blur: the stamps raised with no symmetry.
                     let mut stroke = crate::mask::stroke::MaskStroke::new(MaskOp::Raise);
                     for stamp in stamps() {
-                        for (_, twin) in old_stamps(symmetry, CENTRE, &stamp) {
+                        for twin in old_stamps(symmetry, CENTRE, &stamp) {
                             let mut scratch = BrushScratch::new();
                             let s = Symmetry::OFF;
                             stroke.stamp(&brush, &mut volume, &twin, s, CENTRE, &mut scratch);
@@ -256,7 +255,7 @@ mod timing {
                         let started = Instant::now();
                         for stamp in stamps() {
                             if old {
-                                for (_, twin) in old_stamps(symmetry, CENTRE, &stamp) {
+                                for twin in old_stamps(symmetry, CENTRE, &stamp) {
                                     brush.apply(&mut volume, &twin, &mut scratch);
                                 }
                             } else {

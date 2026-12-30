@@ -181,7 +181,8 @@ proptest! {
     /// A finish laid over a finish leaves one of the two, metals among
     /// them, and never a third that a mix of their codes reads as (issue
     /// 434). Where it is the one laid, its coverage is what a colour's would
-    /// be, and where it is the other it has not moved (issue 509).
+    /// be, but never none of what is held, and where it is the other it has not
+    /// moved (issue 509).
     #[test]
     fn a_finish_over_a_finish_is_one_of_the_two(
         under in finish(),
@@ -204,7 +205,7 @@ proptest! {
         );
         let as_colour = laid(before, Pigment { colour: [0; 3], ..pigment }, Holds::Colour, amount);
         let turned = held == Some(over);
-        prop_assert_eq!(after[3], if turned { as_colour[3] } else { before[3] });
+        prop_assert_eq!(after[3], if turned { as_colour[3].max(1) } else { before[3] });
     }
 
     /// The opacity is a scale on the amount and nothing else.

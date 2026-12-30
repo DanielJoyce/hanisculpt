@@ -416,20 +416,21 @@ impl Solid for Step {
 /// [`crate::brush::Flip`]).
 #[derive(Clone, Copy)]
 pub struct Mirrored<'a> {
-    pub of: &'a dyn Solid,
-    pub flip: crate::brush::Flip,
+    of: &'a dyn Solid,
+    flip: crate::brush::Flip,
+    /// From a point of the copy to the point of the original it stands for.
+    back: crate::brush::Flip,
 }
 
-impl Mirrored<'_> {
-    /// The point of the original a point of the copy stands for.
-    fn across(&self, point: Vec3) -> Vec3 {
-        self.flip.source_of(point)
+impl<'a> Mirrored<'a> {
+    pub fn new(of: &'a dyn Solid, flip: crate::brush::Flip) -> Self {
+        Self { of, flip, back: flip.inverse() }
     }
 }
 
 impl Solid for Mirrored<'_> {
     fn distance(&self, point: Vec3) -> f32 {
-        self.of.distance(self.across(point))
+        self.of.distance(self.back.point(point))
     }
 
     fn lower(&self, points: &[Vec3], values: &mut [f32]) {
@@ -437,7 +438,7 @@ impl Solid for Mirrored<'_> {
         for (points, values) in points.chunks(AT_ONCE).zip(values.chunks_mut(AT_ONCE)) {
             let mut across = [Vec3::ZERO; AT_ONCE];
             for (across, point) in across.iter_mut().zip(points) {
-                *across = self.across(*point);
+                *across = self.back.point(*point);
             }
             self.of.lower(&across[..points.len()], values);
         }
@@ -1088,10 +1089,8 @@ mod tests {
             if let Some(lent) = &lent {
                 solids.push(lent);
             }
-            let mirrored = Mirrored {
-                of: solids[round % solids.len()],
-                flip: crate::brush::Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), CENTRE),
-            };
+            let across = crate::brush::Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), CENTRE);
+            let mirrored = Mirrored::new(solids[round % solids.len()], across);
             solids.push(&mirrored);
 
             for solid in solids {
@@ -1426,7 +1425,7 @@ mod tests {
         let point_like = Step { to: step.from, ..step };
         let ball = knob(6.0);
         let flip = crate::brush::Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), CENTRE + Vec3::X * 3.0);
-        let mirrored = Mirrored { of: &step, flip };
+        let mirrored = Mirrored::new(&step, flip);
         let points: Vec<Vec3> = (0..50)
             .map(|at| CENTRE + Vec3::new(at as f32 * 0.7 - 17.0, (at % 7) as f32, (at % 5) as f32))
             .collect();
@@ -1447,10 +1446,8 @@ mod tests {
     fn a_solid_in_a_mirror_is_on_the_other_side() {
         let knob = Placed::on(Form::Cone, Vec3::new(10.0, 2.0, 3.0), Vec3::X, Vec3::Y, 4.0, 1.0)
             .expect("a cone");
-        let twin = Mirrored {
-            of: &knob,
-            flip: crate::brush::Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO),
-        };
+        let across = crate::brush::Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO);
+        let twin = Mirrored::new(&knob, across);
         for probe in
             [Vec3::new(12.0, 2.0, 3.0), Vec3::new(17.0, 2.5, 3.0), Vec3::new(9.0, 9.0, 9.0)]
         {
@@ -1461,8 +1458,7 @@ mod tests {
         assert_eq!((twin_low.x, twin_high.x), (-high.x, -low.x));
         assert_eq!((twin_low.y, twin_high.y), (low.y, high.y));
         // No flip is no mirror.
-        let same =
-            Mirrored { of: &knob, flip: crate::brush::Flip::mirror(Vec3::ONE, Vec3::splat(7.0)) };
+        let same = Mirrored::new(&knob, crate::brush::Flip::mirror(Vec3::ONE, Vec3::splat(7.0)));
         assert_eq!(same.distance(Vec3::splat(1.0)), knob.distance(Vec3::splat(1.0)));
     }
 

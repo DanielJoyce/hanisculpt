@@ -354,6 +354,7 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BrickCoord;
     use crate::brick::Brick;
     use crate::testing::voxels_that_differ;
     use std::sync::LazyLock;
@@ -606,6 +607,39 @@ mod tests {
                         "{amount} at level {level}, the face at {top}: {held} at {z} and not {wanted}"
                     );
                 }
+            }
+        }
+    }
+
+    /// The same by more than a brick, which only a coarse form can carry, out and
+    /// in: the face where the bulk takes it past the brick beside, whose far
+    /// neighbour was left as it was (issue 874). All but the middle is
+    /// protected, for the time a bulk of a body this size takes.
+    #[test]
+    fn a_bulk_of_more_than_a_brick_moves_the_face_by_what_was_asked() {
+        for (top, amount) in [(123.0_f32, 45.0_f32), (164.0, -45.0)] {
+            let mut plate = Volume::new(1.0);
+            let half = Vec3::new(70.0, 70.0, top / 2.0);
+            let middle = Vec3::new(48.0, 48.0, top / 2.0);
+            plate.edit_box(middle - half - 4.0, middle + half + 4.0, |at, _| {
+                ((at - middle).abs() - half).max_element().clamp(INSIDE, OUTSIDE)
+            });
+            // Deep inside, bricks of one value, which a bulk can leave out.
+            for (x, y, z) in (0..36).map(|at| (at % 3, at / 3 % 3, 1 + at / 9)) {
+                if (z + 1) * 32 + 3 < top as i32 {
+                    plate.insert_brick(BrickCoord::new(x, y, z), Brick::Uniform(INSIDE));
+                }
+            }
+            let free = |at: i32| (32..64).contains(&at);
+            plate.edit_mask(IVec3::splat(-96), IVec3::splat(223), |voxel, _, _| {
+                if free(voxel.x) && free(voxel.y) { 0 } else { PROTECTED }
+            });
+            let pyramid = FormPyramid::build(&plate, 5);
+            let bulked = plate.bulked(&pyramid, 4, amount).expect("a bulk");
+            for z in 64..200 {
+                let wanted = (z as f32 - top - amount).clamp(INSIDE, OUTSIDE);
+                let held = bulked.sample_voxel(IVec3::new(48, 48, z));
+                assert!((held - wanted).abs() < 0.3, "by {amount}: {held} at {z}, not {wanted}");
             }
         }
     }

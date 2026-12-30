@@ -1260,6 +1260,8 @@ fn write_in(directory: &Path, preset: &Preset) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use hani_core::testing::Scratch;
+
     use super::*;
 
     /// A brush in a pack, kept to a file of its own that cannot be written,
@@ -1268,16 +1270,15 @@ mod tests {
     /// beside it would go, which fails for root too.
     #[test]
     fn a_brush_whose_write_fails_is_still_on_disk() {
-        let directory = scratch("brush-write-fails");
+        let directory = Scratch::new("brush-write-fails");
         let pack = Presets { list: vec![full("Crease"), full("Other")] };
         std::fs::write(directory.join("pack.brush"), pack.to_config()).unwrap();
         let _blocked = crate::files::InTheWay::of(&directory.join("crease.brush"));
         let why = write_in(&directory, &full("Crease")).expect_err("written through a folder");
         assert!(why.starts_with("crease.brush: "), "{why}");
-        let back = Presets::load_from(Some(&directory));
+        let back = Presets::load_from(Some(&*directory));
         assert_eq!(back, Presets::parse(&pack.to_config()), "a write that failed changed the pack");
         assert!(back.list.iter().any(|held| held.name == "Crease"), "the brush was lost");
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// A brush kept again, changed, whose write fails is its old self in
@@ -1286,7 +1287,7 @@ mod tests {
     /// by a folder where the file beside it would go.
     #[test]
     fn a_brush_kept_again_whose_write_fails_is_whole() {
-        let directory = scratch("brush-again-fails");
+        let directory = Scratch::new("brush-again-fails");
         let crease = made("Crease", Actions::CREASE);
         write_in(&directory, &crease).expect("writing");
         let file = directory.join("crease.brush");
@@ -1296,17 +1297,7 @@ mod tests {
         let why = write_in(&directory, &changed).expect_err("written through a folder");
         assert!(why.starts_with("crease.brush: "), "{why}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
-        assert_eq!(Presets::load_from(Some(&directory)).list, [crease]);
-        std::fs::remove_dir_all(&directory).ok();
-    }
-
-    /// A directory of this test's own, empty.
-    fn scratch(name: &str) -> PathBuf {
-        let directory =
-            crate::paths::Places::of_this_test().data_file(name).expect("a test's data folder");
-        std::fs::remove_dir_all(&directory).ok();
-        std::fs::create_dir_all(&directory).expect("scratch directory");
-        directory
+        assert_eq!(Presets::load_from(Some(&*directory)).list, [crease]);
     }
 
     /// Every setting a preset has, none of them at its default.
@@ -1817,7 +1808,7 @@ mod tests {
     /// it holds, is read too.
     #[test]
     fn a_brush_is_a_file_of_its_own() {
-        let directory = scratch("brush-files");
+        let directory = Scratch::new("brush-files");
         let there = || {
             let mut names: Vec<String> = files_in(&directory)
                 .iter()
@@ -1826,7 +1817,7 @@ mod tests {
             names.sort();
             names
         };
-        let load = || Presets::load_from(Some(&directory));
+        let load = || Presets::load_from(Some(&*directory));
         assert_eq!(load(), Presets::default(), "an empty directory is no brushes");
 
         let crease = made("Crease: FINE", Actions::CREASE);
@@ -1872,7 +1863,6 @@ mod tests {
         strike(&directory, "nobody").expect("striking a brush that is not there");
         assert_eq!(load().list.len(), 2);
         assert!(directory.join("notes.txt").is_file(), "a file that is no brush was touched");
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// What a brush's file is called is made of its name and is a name a

@@ -120,8 +120,13 @@ pub(super) struct Asks {
 }
 
 impl Asks {
-    pub(super) fn of(source: &Stamp, twin: &Stamp, flip: Flip, voxel: f32) -> Self {
-        let flip = VoxelFlip::of(flip, voxel);
+    /// Of `twin`, a copy of a stroke's own stamp `source`, or that stamp.
+    #[contracts::debug_requires(
+        source.twin == Flip::IDENTITY,
+        "a stamp a symmetry carried is no stroke's own"
+    )]
+    pub(super) fn of(source: &Stamp, twin: &Stamp, voxel: f32) -> Self {
+        let flip = VoxelFlip::of(twin.twin, voxel);
         Self { stamp: if flip.is_some() { *source } else { *twin }, flip }
     }
 

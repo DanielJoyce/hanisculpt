@@ -189,7 +189,7 @@ use super::super::reach::{LaidScratch, UNLAID, laid_margin};
 use super::super::skip::{Skipping, Stamped};
 use super::super::{BrushDirection, BrushScratch, PINCH_PULL_VOXELS, Stamp, Symmetry, admit};
 use super::{Compound, Frame, Side};
-use crate::brick::{BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE, brick_index};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE, brick_index};
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
 /// How far a push at full strength moves the surface in the middle of a
@@ -614,7 +614,7 @@ impl Compound {
         scratch: &mut BrushScratch,
         skipping: Skipping,
     ) {
-        for (which, (_, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
+        for (which, twin) in symmetry.twins(centre).stamps(stamp).enumerate() {
             self.lay_one(volume, &twin, tip, layer, which, scratch, skipping);
         }
     }
@@ -771,9 +771,7 @@ impl Compound {
         // the surface within the band of a voxel that far from where it
         // was, and such a voxel has to have been given its weight by every
         // stamp that reached it, or what it is smoothed by would hang on
-        // which stamp came first. (Held to a brick's width by the volume,
-        // which is short of this for a brush over 40 voxels at full
-        // strength.)
+        // which stamp came first.
         //
         // Asked of the widest stamp of the stroke and not of this one: a
         // voxel left out has not been given its weight, and a wider stamp
@@ -781,10 +779,24 @@ impl Compound {
         // ([`Layer::up_to`]). But at this stamp's gain: a stamp pressed
         // harder reads from further only where it weighs more than this one
         // can anywhere, and there it has the voxel either way.
+        //
+        // Smooth by itself asks no further than a brick away, though its blur
+        // is made over more from about 45 voxels up: at 100, asking in full
+        // made a stamp 130 ms and not 105. That is right to 0.00001 of a voxel
+        // for one dab, and not for a stroke whose size a pen changes, where it
+        // was seen to be out by up to 0.96 over two or three dabs and 2.17 over
+        // twelve (issue 874). What does anything else as well asks in full: its
+        // push takes the surface to bricks further off, and held to a brick it
+        // was out by up to 3.2 voxels.
         let widest = radius.max(layer.widest);
         let read_voxels = reads_to(widest).ceil() as i32 + 1;
-        let near = read_voxels
-            + if smooths { laid_margin(widest / voxel_size) + OUTSIDE as i32 } else { 0 };
+        let near = if smooths {
+            let blurred = read_voxels + laid_margin(widest / voxel_size) + OUTSIDE as i32;
+            let nothing_else = super::Actions { smooth: 0.0, ..actions }.is_nothing();
+            if nothing_else { blurred.min(BRICK_DIM as i32) } else { blurred }
+        } else {
+            read_voxels
+        };
         let within_squared = within * within;
         volume.edit_voxels_where(
             lo,
@@ -1983,7 +1995,7 @@ mod tests {
                 if !name.starts_with("sixteen") {
                     assert_eq!(twins.len(), places, "{name}: the old loop repeated");
                 }
-                for (which, (_, twin)) in twins[..places].iter().enumerate() {
+                for (which, twin) in twins[..places].iter().enumerate() {
                     compound.lay_one(volume, twin, None, layer, which, scratch, Skipping::On);
                 }
             });

@@ -45,6 +45,7 @@
 
 use glam::{Vec2, Vec3};
 
+use crate::paint::mirror::VoxelFlip;
 use crate::{Flip, Stamp};
 
 /// Which pattern is multiplied into the brush.
@@ -174,7 +175,11 @@ impl Pattern {
             voxel_size,
             back.direction(stamp.normal),
             back.direction(stamp.tangent),
-            Some(back),
+            Some(Back {
+                flip: back,
+                per_voxel: VoxelFlip::of(stamp.twin, voxel_size).map(|_| 1.0 / voxel_size),
+                voxel_size,
+            }),
         )
     }
 
@@ -185,7 +190,7 @@ impl Pattern {
         voxel_size: f32,
         normal: Vec3,
         tangent: Vec3,
-        back: Option<Flip>,
+        back: Option<Back>,
     ) -> Prepared {
         let (u_axis, v_axis) = if self.kind.follows_the_stroke() {
             // Comb along the stroke: u runs with the travel direction, v
@@ -215,6 +220,52 @@ impl Pattern {
     }
 }
 
+/// How far from a voxel, in voxels, a place read through a copy may lie and
+/// still be that voxel: far more than rounding leaves of it, and far less
+/// than any pattern shows.
+const OFF_A_VOXEL: f32 = 1e-3;
+
+/// Added and taken away again, leaves a number under 2^22 rounded to a whole
+/// one: f32 holds no fractions here.
+const ROUNDS: f32 = 1.5 * (1 << 23) as f32;
+
+/// What takes a position to where the stroke's own stamp reads the pattern.
+#[derive(Debug, Clone, Copy)]
+struct Back {
+    flip: Flip,
+    /// Voxels to a unit, where the copy takes voxels to voxels.
+    per_voxel: Option<f32>,
+    voxel_size: f32,
+}
+
+impl Back {
+    /// Where `position` is read. A voxel is read at the very place of the
+    /// voxel it is the image of: by the map alone it is read a rounding
+    /// beside it, for a frame's origin away from the middle of the room, and
+    /// there the edge of a pattern's cell may lie between the two (issue
+    /// 605). A place between voxels, which Smooth asks of, is as the map
+    /// has it; and so is every place where the frame is so far out, for the
+    /// size of a voxel, that rounding leaves it a thousandth of a voxel off:
+    /// some 60 mm out and further at the finest. `VoxelFlip::source` of the
+    /// position's own voxel misses fewer of those, and costs a tenth of a
+    /// stamp more (measured).
+    #[inline]
+    fn point(&self, position: Vec3) -> Vec3 {
+        let at = self.flip.point(position);
+        let Some(per_voxel) = self.per_voxel else {
+            return at;
+        };
+        let voxels = at * per_voxel;
+        // The nearest whole number, for less than `round` costs a voxel.
+        let voxel = (voxels + ROUNDS) - ROUNDS;
+        if (voxels - voxel).abs().max_element() < OFF_A_VOXEL {
+            voxel * self.voxel_size
+        } else {
+            at
+        }
+    }
+}
+
 /// A pattern with its per stamp constants already worked out.
 #[derive(Debug, Clone, Copy)]
 pub struct Prepared {
@@ -225,7 +276,7 @@ pub struct Prepared {
     v_axis: Vec3,
     /// For a stamp a symmetry carried, what takes a position to where the
     /// stroke's own stamp reads the pattern: see [`Pattern::prepare`].
-    back: Option<Flip>,
+    back: Option<Back>,
 }
 
 impl Prepared {

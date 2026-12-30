@@ -288,7 +288,7 @@ pub(crate) fn in_band(line: &[f32; DIM]) -> u32 {
 
 /// Which voxels of one line are solid.
 #[inline]
-pub(super) fn below_nought(line: &[f32; DIM]) -> u32 {
+pub(crate) fn below_nought(line: &[f32; DIM]) -> u32 {
     line_of(line, |voxels| four(voxels, Is::Below, 0.0))
 }
 
