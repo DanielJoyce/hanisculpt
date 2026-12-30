@@ -3497,7 +3497,8 @@ fn lit_frame(
     creases: bool,
 ) -> Vec<u8> {
     let flakes = hani_gpu::lights::FLAKE_SIZE;
-    sparkling_frame(harness, volume, camera, lights, creases, flakes)
+    let cavity = creases.then_some([0.6, 1.0, 0.0, 0.0]);
+    sparkling_frame(harness, volume, camera, lights, cavity, flakes)
 }
 
 /// [`lit_frame`], a metallic's flakes `flakes` millimetres across.
@@ -3506,13 +3507,13 @@ fn sparkling_frame(
     volume: Volume,
     camera: (glam::Mat4, glam::Mat4),
     lights: hani_gpu::LightBlock,
-    creases: bool,
+    cavity: Option<[f32; 4]>,
     flakes: f32,
 ) -> Vec<u8> {
     let mut volume = volume;
     let mut renderer = SculptRenderer::new(&harness.device, &harness.queue, TARGET_FORMAT);
     renderer.resize(&harness.device, WIDTH, HEIGHT);
-    if creases {
+    if cavity.is_some() {
         upload_all_with_cavity(&mut renderer, &harness.device, &harness.queue, &mut volume);
     } else {
         upload_all(&mut renderer, &harness.device, &harness.queue, &mut volume);
@@ -3523,7 +3524,7 @@ fn sparkling_frame(
         &Uniforms {
             view_projection: camera.1.to_cols_array_2d(),
             view: camera.0.to_cols_array_2d(),
-            cavity: if creases { [0.6, 1.0, 0.0, 0.0] } else { [0.0; 4] },
+            cavity: cavity.unwrap_or_default(),
             sparkle: [flakes, 0.0, 0.0, 0.0],
             lights,
             ..uniforms(MODEL_RADIUS * 3.0)
@@ -3541,13 +3542,19 @@ fn smooth_ball() -> Volume {
 /// Every pixel that shows the smooth ball away from its silhouette, with
 /// the point of it it shows.
 fn on_the_smooth_ball(view_projection: glam::Mat4, eye: Vec3) -> Vec<(u32, u32, Vec3)> {
+    facing_by(0.3, view_projection, eye)
+}
+
+/// [`on_the_smooth_ball`], out to where the ball faces the eye by `least`:
+/// one straight at it, and nought at its silhouette.
+fn facing_by(least: f32, view_projection: glam::Mat4, eye: Vec3) -> Vec<(u32, u32, Vec3)> {
     let mut out = Vec::new();
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
             let Some(point) = on_the_ball(view_projection, x, y) else {
                 continue;
             };
-            if point.normalize().dot((eye - point).normalize()) < 0.3 {
+            if point.normalize().dot((eye - point).normalize()) < least {
                 continue;
             }
             out.push((x, y, point));
@@ -3559,6 +3566,56 @@ fn on_the_smooth_ball(view_projection: glam::Mat4, eye: Vec3) -> Vec<(u32, u32, 
 fn pixel(frame: &[u8], x: u32, y: u32) -> [u8; 3] {
     let at = ((y * WIDTH + x) * 4) as usize;
     [frame[at], frame[at + 1], frame[at + 2]]
+}
+
+/// A frame is what the Rust model says it is: of the pixels `wanted` gives,
+/// with the colour each should be in linear light, all but `strays` in a
+/// thousand are within 2 levels of 255 of it in every channel. Said once for
+/// every test that holds the shader to `hani_gpu::lights`: one is a bar for
+/// a rounding, and a test that asks for more says what strays. On lavapipe
+/// not a pixel does where one is asked for.
+fn assert_is_the_twin(
+    what: &str,
+    frame: &[u8],
+    strays: usize,
+    wanted: impl Iterator<Item = (u32, u32, Vec3)>,
+) {
+    const LEVELS: u8 = 2;
+    let (mut of, mut near) = (0, 0);
+    let mut worst = (0, [0u8; 3], [0u8; 3]);
+    for (x, y, light) in wanted {
+        let wanted = hani_core::paint::srgb(light.to_array());
+        let got = pixel(frame, x, y);
+        let most = (0..3).map(|c| wanted[c].abs_diff(got[c])).max().unwrap_or(0);
+        of += 1;
+        near += usize::from(most <= LEVELS);
+        if most > worst.0 {
+            worst = (most, wanted, got);
+        }
+    }
+    let (most, wanted, got) = worst;
+    let said = format!(
+        "{what}: {near} of {of} pixels within {LEVELS} levels of the Rust model, the worst {most} \
+         off ({wanted:?} wanted, {got:?} drawn)"
+    );
+    eprintln!("{said}");
+    assert!(of > 10_000 && (of - near) * 1000 <= of * strays, "{said}");
+}
+
+/// A pixel, and the normal of the ball there in the world and in the view.
+fn normals<'a>(
+    points: &'a [(u32, u32, Vec3)],
+    view: &'a glam::Mat4,
+) -> impl Iterator<Item = (u32, u32, Vec3, Vec3)> + 'a {
+    points.iter().map(|(x, y, point)| {
+        let world = point.normalize();
+        (*x, *y, world, view.transform_vector3(world).normalize())
+    })
+}
+
+/// The mean lightness of the pixels of `points`.
+fn mean_luma(frame: &[u8], points: &[(u32, u32, Vec3)]) -> f32 {
+    points.iter().map(|(x, y, _)| pixel_luma(frame, *x, *y)).sum::<f32>() / points.len() as f32
 }
 
 fn pixel_luma(frame: &[u8], x: u32, y: u32) -> f32 {
@@ -3701,41 +3758,18 @@ fn the_rust_model_is_the_shaders() {
         sky: [0.9, 0.95, 1.0],
         ground: [0.5, 0.4, 0.3],
     };
-    let points = on_the_smooth_ball(camera.1, eye);
+    // Nearer the silhouette than the other tests go, where the rim is.
+    let points = facing_by(0.1, camera.1, eye);
     let mut compared = 0;
     for rig in [Rig::default(), fixed] {
         for material in Material::ALL {
             let block = hani_gpu::LightBlock::new(&rig, material);
             let frame = lit_frame(&mut harness, smooth_ball(), camera, block, false);
             let surface = material.surface();
-            let mut close = 0;
-            let mut worst = (0, [0u8; 3], [0u8; 3]);
-            for (x, y, point) in &points {
-                let world = point.normalize();
-                let normal = camera.0.transform_vector3(world).normalize();
-                let wanted = shade(&block, camera.0, &surface, normal, world, normal, 0.0);
-                let wanted = hani_core::paint::srgb(wanted.to_array());
-                let got = pixel(&frame, *x, *y);
-                let most = (0..3).map(|c| wanted[c].abs_diff(got[c])).max().unwrap_or(0);
-                close += usize::from(most <= 3);
-                if most > worst.0 {
-                    worst = (most, wanted, got);
-                }
-            }
-            eprintln!(
-                "{}: {close} of {} within 3 levels, the worst {} ({:?} wanted, {:?} drawn)",
-                material.label(),
-                points.len(),
-                worst.0,
-                worst.1,
-                worst.2
-            );
-            assert!(
-                close * 100 >= points.len() * 97,
-                "{}: only {close} of {} pixels are the Rust model's",
-                material.label(),
-                points.len()
-            );
+            let wanted = normals(&points, &camera.0).map(|(x, y, world, normal)| {
+                (x, y, shade(&block, camera.0, &surface, normal, world, normal, 0.0))
+            });
+            assert_is_the_twin(material.label(), &frame, 1, wanted);
             compared += 1;
         }
     }
@@ -3821,30 +3855,14 @@ fn a_varnish_over_a_bare_material_is_drawn_as_the_twin_and_keeps_a_metal() {
                 }
                 None => bare,
             };
-            let mut close = 0;
-            let mut total = 0.0;
-            for (x, y, point) in &points {
-                let world = point.normalize();
-                let normal = camera.0.transform_vector3(world).normalize();
-                let wanted = shade(&block, camera.0, &surface, normal, world, normal, 0.0);
-                let wanted = hani_core::paint::srgb(wanted.to_array());
-                let got = pixel(&frame, *x, *y);
-                close += usize::from((0..3).all(|c| wanted[c].abs_diff(got[c]) <= 3));
-                total += pixel_luma(&frame, *x, *y);
-            }
-            let mean = total / points.len() as f32;
-            eprintln!(
-                "{} under {}: {close} of {} pixels the twin's, mean lightness {mean:.1}",
-                material.label(),
-                finish.map_or("nothing", Finish::label),
-                points.len()
-            );
-            assert!(
-                close * 100 >= points.len() * 97,
-                "{}: {close} of {}",
-                material.label(),
-                points.len()
-            );
+            let wanted = normals(&points, &camera.0).map(|(x, y, world, normal)| {
+                (x, y, shade(&block, camera.0, &surface, normal, world, normal, 0.0))
+            });
+            let finish = finish.map_or("nothing", Finish::label);
+            let what = format!("{} under {finish}", material.label());
+            assert_is_the_twin(&what, &frame, 1, wanted);
+            let mean = mean_luma(&frame, &points);
+            eprintln!("{what}: mean lightness {mean:.1}");
             means.push(mean);
         }
         if material.surface().metal >= 1.0 {
@@ -3889,25 +3907,16 @@ fn paint_feathered_onto_a_metal_is_drawn_as_the_twin_and_lies_between() {
             let coat = Coat::Part(red, coverage, finish);
             let frame = lit_frame(&mut harness, coated(smooth_ball(), coat), camera, block, false);
             let share = f32::from(coverage) / 255.0;
-            let (mut close, mut total) = (0, 0.0);
-            for (x, y, point) in &points {
-                let world = point.normalize();
-                let normal = camera.0.transform_vector3(world).normalize();
-                let wanted =
+            let wanted = normals(&points, &camera.0).map(|(x, y, world, normal)| {
+                let lit =
                     painted_shade(&block, camera.0, &base, &top, share, normal, world, normal, 0.0);
-                let wanted = hani_core::paint::srgb(wanted.to_array());
-                let got = pixel(&frame, *x, *y);
-                close += usize::from((0..3).all(|c| wanted[c].abs_diff(got[c]) <= 3));
-                total += pixel_luma(&frame, *x, *y);
-            }
-            let mean = total / points.len() as f32;
-            eprintln!(
-                "red at {coverage} over pewter under {}: {close} of {} pixels the twin's, \
-                 mean lightness {mean:.1}",
-                finish.map_or("nothing", Finish::label),
-                points.len()
-            );
-            assert!(close * 100 >= points.len() * 97, "{close} of {}", points.len());
+                (x, y, lit)
+            });
+            let under = finish.map_or("nothing", Finish::label);
+            let what = format!("red at {coverage} over pewter under {under}");
+            assert_is_the_twin(&what, &frame, 1, wanted);
+            let mean = mean_luma(&frame, &points);
+            eprintln!("{what}: mean lightness {mean:.1}");
             means.push(mean);
         }
         let (high, low) = (means[0].max(means[3]), means[0].min(means[3]));
@@ -4061,16 +4070,18 @@ fn a_fixed_light_stays_on_the_model_and_a_camera_light_on_the_screen() {
 
 /// Chrome shows the horizon and a metallic paint does not: under the global
 /// light alone, a chrome ball has a row where the picture steps sharply
-/// from sky to ground, and a metallic ball has none. The metallic is drawn
-/// with its flakes a hundredth of a millimetre across, far below a pixel
-/// here and so faded out wholly, which is the very picture drawn before
-/// issue 367 at any size; since then each flake big enough to see reflects
-/// the sky or the ground by its own lean, and sparkles where the two meet,
-/// which `a_metallics_flakes_show_under_the_sky` holds and this does not.
+/// from sky to ground, and a metallic ball has none. Each flake of a
+/// metallic mirrors the sky or the ground by its own lean, and steps from
+/// its neighbours by as much as chrome's horizon does, so the two are told
+/// apart with each pixel the mean of those round it: that levels the flakes
+/// and leaves a line across the whole ball standing.
 #[test]
 fn chrome_shows_the_horizon_and_a_metallic_does_not() {
     use hani_core::paint::Finish;
     use hani_gpu::lights::{Material, Rig};
+    /// How far to every side a pixel is levelled: a flake of 0.2 mm is a
+    /// pixel and a half across here (arithmetic).
+    const ROUND: i32 = 4;
     let Some(mut harness) = Harness::new("chrome") else {
         return;
     };
@@ -4081,59 +4092,54 @@ fn chrome_shows_the_horizon_and_a_metallic_does_not() {
         &Rig::sky_only(0.6, [1.0, 1.0, 1.0], [1.0, 1.0, 1.0]),
         Material::Clay,
     );
+    let mut frame = |finish: Finish, name: &str| {
+        let ball = coated(smooth_ball(), Coat::Metal([200, 200, 205], finish));
+        let frame = lit_frame(&mut harness, ball, camera, block, false);
+        dump(name, &frame);
+        points
+            .iter()
+            .map(|(x, y, _)| ((*x as i32, *y as i32), pixel_luma(&frame, *x, *y)))
+            .collect::<std::collections::HashMap<_, _>>()
+    };
     // The largest step in lightness from one row to the next down each column
-    // of the ball: the median of the columns, and the most. The median is the
-    // horizon's: the most is one vertex's, which stood out of its neighbours
-    // until issue 178.
-    let steepest = |frame: &[u8]| {
-        let shown: std::collections::HashSet<(u32, u32)> =
-            points.iter().map(|(x, y, _)| (*x, *y)).collect();
+    // of the ball, each pixel the mean of the ball's `round` to every side:
+    // the median of the columns, and the most. The median is the horizon's.
+    let steepest = |shown: &std::collections::HashMap<(i32, i32), f32>, round: i32| {
+        let across = ((2 * round + 1) * (2 * round + 1)) as f32;
+        let levelled: std::collections::HashMap<_, _> = shown
+            .keys()
+            .filter_map(|(x, y)| {
+                let mut sum = 0.0;
+                for v in y - round..=y + round {
+                    for u in x - round..=x + round {
+                        sum += shown.get(&(u, v))?;
+                    }
+                }
+                Some(((*x, *y), sum / across))
+            })
+            .collect();
         let mut columns = std::collections::BTreeMap::new();
-        for (x, y, _) in &points {
-            if shown.contains(&(*x, y + 1)) {
-                let step = (pixel_luma(frame, *x, *y) - pixel_luma(frame, *x, y + 1)).abs();
+        for ((x, y), here) in &levelled {
+            if let Some(below) = levelled.get(&(*x, y + 1)) {
                 let steepest = columns.entry(*x).or_insert(0.0f32);
-                *steepest = steepest.max(step);
+                *steepest = steepest.max((here - below).abs());
             }
         }
         let mut steps: Vec<f32> = columns.into_values().collect();
         steps.sort_by(f32::total_cmp);
         (steps[steps.len() / 2], steps[steps.len() - 1])
     };
-    let silver = [200, 200, 205];
-    let chrome = lit_frame(
-        &mut harness,
-        coated(smooth_ball(), Coat::Metal(silver, Finish::Chrome)),
-        camera,
-        block,
-        false,
-    );
-    let metallic = sparkling_frame(
-        &mut harness,
-        coated(smooth_ball(), Coat::Metal(silver, Finish::Metallic)),
-        camera,
-        block,
-        false,
-        0.01,
-    );
-    let sparkling = lit_frame(
-        &mut harness,
-        coated(smooth_ball(), Coat::Metal(silver, Finish::Metallic)),
-        camera,
-        block,
-        false,
-    );
-    dump("horizon-chrome", &chrome);
-    dump("horizon-metallic", &metallic);
-    dump("horizon-metallic-flakes", &sparkling);
-    let ((sharp, _), (_, soft)) = (steepest(&chrome), steepest(&metallic));
+    let chrome = frame(Finish::Chrome, "horizon-chrome");
+    let metallic = frame(Finish::Metallic, "horizon-metallic");
+    let (sharp, _) = steepest(&chrome, 0);
+    let ((line, _), (_, none)) = (steepest(&chrome, ROUND), steepest(&metallic, ROUND));
     eprintln!(
-        "the steepest step down a column: chrome {sharp}, metallic {soft}, and {} with its \
-         flakes at 0.2 mm",
-        steepest(&sparkling).1
+        "the steepest step down a column: chrome {sharp}, and levelled {line}; a metallic \
+         levelled {none}"
     );
     assert!(sharp > 35.0, "chrome steps {sharp} levels from row to row in the median column");
-    assert!(soft < 20.0, "a metallic steps {soft} levels from row to row");
+    assert!(line > 8.0, "levelled, chrome's horizon steps {line}");
+    assert!(none < 5.0, "levelled, a metallic still steps {none} levels from row to row");
 }
 
 /// A metallic paint's sparkle is fixed to the surface: close in on a
@@ -4806,34 +4812,11 @@ fn the_rust_finish_is_the_shaders() {
             let colour = Vec3::from(hani_core::paint::linear([r, g, b]));
             let surface = Surface::paint(colour).finished(colour, finish);
             let frame = lit_frame(&mut harness, volume, camera, block, false);
-            let mut close = 0;
-            let mut worst = (0, [0u8; 3], [0u8; 3]);
-            for (x, y, point) in &points {
-                let world = point.normalize();
-                let normal = camera.0.transform_vector3(world).normalize();
-                let wanted = shade(&block, camera.0, &surface, normal, world, normal, 0.0);
-                let wanted = hani_core::paint::srgb(wanted.to_array());
-                let got = pixel(&frame, *x, *y);
-                let most = (0..3).map(|c| wanted[c].abs_diff(got[c])).max().unwrap_or(0);
-                close += usize::from(most <= 3);
-                if most > worst.0 {
-                    worst = (most, wanted, got);
-                }
-            }
-            eprintln!(
-                "half chrome{}: {close} of {} within 3 levels, the worst {} ({:?} wanted, {:?} \
-                 drawn)",
-                if varnished { " under gloss" } else { "" },
-                points.len(),
-                worst.0,
-                worst.1,
-                worst.2
-            );
-            assert!(
-                close * 100 >= points.len() * 97,
-                "only {close} of {} pixels are the Rust model's",
-                points.len()
-            );
+            let wanted = normals(&points, &camera.0).map(|(x, y, world, normal)| {
+                (x, y, shade(&block, camera.0, &surface, normal, world, normal, 0.0))
+            });
+            let what = if varnished { "half chrome under gloss" } else { "half chrome" };
+            assert_is_the_twin(what, &frame, 1, wanted);
             compared += 1;
         }
     }
@@ -4945,11 +4928,11 @@ fn a_larger_flake_is_a_coarser_sparkle() {
     let ball = || coated(smooth_ball(), Coat::Metal(gold, Finish::Metallic));
     let mut edges = Vec::new();
     for size in [0.05, 0.2, 1.0] {
-        let frame = sparkling_frame(&mut harness, ball(), close, block, false, size);
+        let frame = sparkling_frame(&mut harness, ball(), close, block, None, size);
         edges.push(flake_edges(&frame, close.1, eye));
     }
     let today = lit_frame(&mut harness, ball(), close, block, false);
-    let usual = sparkling_frame(&mut harness, ball(), close, block, false, 0.2);
+    let usual = sparkling_frame(&mut harness, ball(), close, block, None, 0.2);
     eprintln!(
         "share of neighbouring pixels across a flake edge: {:.4} at 0.05 mm, {:.4} at 0.2 mm, \
          {:.4} at 1.0 mm",
@@ -4977,7 +4960,7 @@ fn pictures_of_sparkle_sizes() {
     let ball = || coated(smooth_ball(), Coat::Metal(gold, Finish::Metallic));
     for size in [0.05, 0.2, 1.0] {
         for (view, camera, eye) in &cameras {
-            let frame = sparkling_frame(&mut harness, ball(), *camera, block, false, size);
+            let frame = sparkling_frame(&mut harness, ball(), *camera, block, None, size);
             eprintln!(
                 "{size} mm, {view}: {:.4} of neighbouring pixels across a flake edge",
                 flake_edges(&frame, camera.1, *eye)
@@ -4986,7 +4969,7 @@ fn pictures_of_sparkle_sizes() {
             let distance = eye.length();
             let shift = Vec3::new(0.3, 0.2, 0.0) * distance / 36.0;
             let moved = looking(*eye, shift, distance);
-            let there = sparkling_frame(&mut harness, ball(), moved, block, false, size);
+            let there = sparkling_frame(&mut harness, ball(), moved, block, None, size);
             dump(&format!("sparkle-{size}-{view}-moved"), &there);
             // How much of the ball keeps its colour when the camera moves:
             // each point of it seen from both places, within 8 levels.
@@ -5082,7 +5065,7 @@ fn a_metallics_flakes_show_under_the_sky() {
         let frames: Vec<Vec<u8>> = sizes
             .iter()
             .map(|size| {
-                sparkling_frame(&mut harness, ball(Finish::Metallic), close, block, false, *size)
+                sparkling_frame(&mut harness, ball(Finish::Metallic), close, block, None, *size)
             })
             .collect();
         for (size, frame) in sizes.iter().zip(&frames) {
@@ -5142,8 +5125,8 @@ fn kept_on_moving(
     let camera = looking(eye, Vec3::ZERO, distance);
     let shift = Vec3::new(0.3, 0.2, 0.0) * distance / 36.0;
     let moved = looking(eye, shift, distance);
-    let here = sparkling_frame(harness, volume(), camera, block, false, size);
-    let there = sparkling_frame(harness, volume(), moved, block, false, size);
+    let here = sparkling_frame(harness, volume(), camera, block, None, size);
+    let there = sparkling_frame(harness, volume(), moved, block, None, size);
     let (mut same, mut compared) = (0, 0);
     for (x, y, point) in on_the_smooth_ball(camera.1, eye) {
         let seen = moved.1.project_point3(point);
@@ -5197,107 +5180,140 @@ fn a_metallics_flakes_under_the_sky_do_not_shimmer() {
 }
 
 /// The shader's model of a metallic's flakes is the Rust model's: a gold
-/// ball close in, in a metallic paint and in one under a gloss varnish,
-/// under the Sky and under Studio, against `hani_gpu::lights::shade` handed
-/// the `glint` that `hani_gpu::flakes::glint` makes at the point of the
-/// ball each pixel shows. Pixels on a flake's edge are left out, where the
-/// mesh and the true sphere can fall in different cells, and 95 in a
-/// hundred of the rest are wanted within 3 levels: under a gloss varnish
-/// each flake mirrors the horizon sharply, and where the mesh's normal and
-/// the true sphere's put it a pixel apart the two disagree. With the
-/// reflection taken about the smooth normal on one side only, 37 in a
-/// hundred agree.
+/// ball, in a metallic paint, in one under a gloss varnish and in half a
+/// coat of one over bare resin, under the Sky and under Studio, against
+/// `hani_gpu::lights::painted_shade` handed the `glint` that
+/// `hani_gpu::flakes::glint` makes at the point of the ball each pixel
+/// shows. Close in, where a flake is many pixels, and with the whole ball in
+/// view and flakes under a pixel, where they are part faded. Pixels by a
+/// flake's edge are left out, where the mesh and the true sphere can fall in
+/// different cells.
 #[test]
 fn the_rust_model_is_the_shaders_on_a_metallics_flakes() {
     use hani_core::paint::Finish;
-    use hani_core::paint::finish::FinishAmounts;
-    use hani_gpu::lights::{FLAKE_SIZE, Material, Surface, shade};
+    use hani_core::paint::layers::{Blend, LayerMeta};
+    use hani_gpu::flakes::{glint, shown};
+    use hani_gpu::lights::{FLAKE_SIZE, Material, Surface, painted_shade};
     let Some(mut harness) = Harness::new("flakes twin") else {
         return;
     };
-    let (_, [(_, close, eye), ..]) = sparkle_scene();
+    let (_, [close, _, whole]) = sparkle_scene();
     let gold = [210, 170, 70];
-    let colour = Vec3::from(hani_core::paint::linear(gold));
-    let cell = |point: Vec3| (point / FLAKE_SIZE).floor().as_ivec3();
-    let mut inside = Vec::new();
-    for (x, y, point) in on_the_smooth_ball(close.1, eye) {
-        let right = on_the_ball(close.1, x + 1, y);
-        let below = on_the_ball(close.1, x, y + 1);
-        let left = x.checked_sub(1).and_then(|x| on_the_ball(close.1, x, y));
-        let above = y.checked_sub(1).and_then(|y| on_the_ball(close.1, x, y));
-        let (Some(right), Some(below), Some(left), Some(above)) = (right, below, left, above)
-        else {
-            continue;
-        };
-        if [right, below, left, above].iter().any(|near| cell(*near) != cell(point)) {
-            continue;
-        }
-        let footprint = ((right - point).abs() + (below - point).abs()).length();
-        inside.push((x, y, point, footprint));
-    }
-    let gloss = Finish::Gloss.roughness_and_metal().0;
-    let coats = [
-        ("metallic", Coat::Metal(gold, Finish::Metallic), FinishAmounts::pure(Finish::Metallic)),
-        (
-            "metallic under gloss",
-            Coat::VarnishedMetallic(gold, Finish::Gloss),
-            FinishAmounts {
-                coat: 1.0,
-                coat_roughness: gloss,
-                ..FinishAmounts::pure(Finish::Metallic)
-            },
-        ),
+    let metallic = || coated(smooth_ball(), Coat::Metal(gold, Finish::Metallic));
+    let under_gloss = || coated(smooth_ball(), Coat::VarnishedMetallic(gold, Finish::Gloss));
+    let half_a_coat = || {
+        let mut volume = smooth_ball();
+        volume.add_layer("Metal", Blend::Normal).expect("room");
+        let meta = volume.layers().metas()[1].clone();
+        volume.set_layer_meta(1, LayerMeta { metal: true, chrome: false, ..meta });
+        let reach = (MODEL_RADIUS / VOXEL_SIZE) as i32 + 24;
+        volume.edit_paint(IVec3::splat(-reach), IVec3::splat(reach), |_, _, _, _| {
+            [gold[0], gold[1], gold[2], 128]
+        });
+        volume
+    };
+    let balls: [(&str, &dyn Fn() -> Volume, bool); 3] = [
+        ("metallic", &metallic, false),
+        ("metallic under gloss", &under_gloss, false),
+        ("half a coat of metallic", &half_a_coat, true),
     ];
-    let mut compared = 0;
-    for (name, rig) in [("Sky", hani_gpu::rigs::sky()), ("Studio", hani_gpu::rigs::studio())] {
-        let block = hani_gpu::LightBlock::new(&rig, Material::Clay);
-        for (coat_name, coat, amounts) in &coats {
-            let amounts = FinishAmounts::from_bytes(amounts.to_bytes());
-            let surface = Surface::paint(colour).finished(colour, amounts);
-            let frame = lit_frame(&mut harness, coated(smooth_ball(), *coat), close, block, false);
-            let (mut near, mut leant) = (0, 0);
-            let mut worst = (0, [0u8; 3], [0u8; 3]);
-            for (x, y, point, footprint) in &inside {
-                let world = point.normalize();
-                let normal = close.0.transform_vector3(world).normalize();
-                let glint = hani_gpu::flakes::glint(
-                    normal,
-                    world,
-                    close.0,
-                    *point,
-                    FLAKE_SIZE,
-                    amounts.flake,
-                    *footprint,
-                );
-                leant += usize::from(glint.dot(normal) < 0.999);
-                let wanted = shade(&block, close.0, &surface, normal, world, glint, 0.0);
-                let wanted = hani_core::paint::srgb(wanted.to_array());
-                let got = pixel(&frame, *x, *y);
-                let most = (0..3).map(|c| wanted[c].abs_diff(got[c])).max().unwrap_or(0);
-                near += usize::from(most <= 3);
-                if most > worst.0 {
-                    worst = (most, wanted, got);
-                }
+    for ((view_name, camera, eye), size) in [(close, FLAKE_SIZE), (whole, 0.12)] {
+        let mut inside = Vec::new();
+        for (x, y, point) in on_the_smooth_ball(camera.1, eye) {
+            // Across the two by two pixels the card takes its differences in.
+            let (u, v) = (x & !1, y & !1);
+            let [Some(corner), Some(right), Some(below)] =
+                [(u, v), (u + 1, v), (u, v + 1)].map(|(x, y)| on_the_ball(camera.1, x, y))
+            else {
+                continue;
+            };
+            let from_edge = (point / size - (point / size).round()).abs().min_element();
+            if from_edge > 0.1 {
+                let footprint = ((right - corner).abs() + (below - corner).abs()).length();
+                inside.push((x, y, point, footprint));
             }
-            eprintln!(
-                "{coat_name} under {name}: {near} of {} within 3 levels, {leant} leant, the \
-                 worst {} ({:?} wanted, {:?} drawn)",
-                inside.len(),
-                worst.0,
-                worst.1,
-                worst.2
-            );
-            assert!(leant * 2 > inside.len(), "{coat_name} under {name}: only {leant} leant");
-            assert!(
-                near * 100 >= inside.len() * 95,
-                "{coat_name} under {name}: only {near} of {} pixels are the Rust model's",
-                inside.len()
-            );
-            compared += 1;
+        }
+        let fading = inside
+            .iter()
+            .filter(|(.., footprint)| (0.1..0.9).contains(&shown(size, *footprint)))
+            .count();
+        if size == FLAKE_SIZE {
+            assert_eq!(fading, 0, "close in, every flake is shown whole");
+        } else {
+            assert!(fading * 2 > inside.len(), "{fading} of {} fading", inside.len());
+        }
+        for (name, ball, part) in balls {
+            for (rig_name, rig) in
+                [("Sky", hani_gpu::rigs::sky()), ("Studio", hani_gpu::rigs::studio())]
+            {
+                let block = hani_gpu::LightBlock::new(&rig, Material::Resin([180, 60, 40]));
+                let mut volume = ball();
+                volume.take_dirty(&mut Vec::new());
+                // Every voxel of the surface is alike: read one.
+                let on = IVec3::new(0, (MODEL_RADIUS / VOXEL_SIZE) as i32, 0);
+                let [r, g, b, a] = volume.display_paint().at(on);
+                let amounts = volume.finish_at(on);
+                assert_eq!(part, (100..156).contains(&a), "{name}: a coverage of {a}");
+                assert_eq!(part, amounts.flake < 0.6, "{name}: {amounts:?}");
+                assert!(amounts.flake > 0.4, "{name}: {amounts:?}");
+                let colour = Vec3::from(hani_core::paint::linear([r, g, b]));
+                let base = block.surface().finished(colour, amounts);
+                let top = Surface::paint(colour).finished(colour, amounts);
+                let share = f32::from(a) / 255.0;
+                let frame = sparkling_frame(&mut harness, volume, camera, block, None, size);
+                let mut leant = 0;
+                let wanted = inside.iter().map(|(x, y, point, footprint)| {
+                    let world = point.normalize();
+                    let normal = camera.0.transform_vector3(world).normalize();
+                    let flake =
+                        glint(normal, world, camera.0, *point, size, amounts.flake, *footprint);
+                    leant += usize::from(flake.dot(normal) < 0.9999);
+                    let lit = painted_shade(
+                        &block, camera.0, &base, &top, share, normal, world, flake, 0.0,
+                    );
+                    (*x, *y, lit)
+                });
+                let what = format!("{name} under {rig_name}, {view_name}");
+                // A gloss mirrors the horizon as a line, and the mesh's
+                // normal and the sphere's are to either side of it in a few
+                // flakes: 139 of 34,098 pixels under the Sky with the whole
+                // ball in view (measured on lavapipe), and none close in.
+                let strays = if view_name == "whole" && amounts.coat > 0.0 { 8 } else { 1 };
+                assert_is_the_twin(&what, &frame, strays, wanted);
+                assert!(leant * 4 > inside.len(), "{what}: only {leant} leant");
+            }
         }
     }
-    assert_eq!(compared, 4);
-    assert!(inside.len() > 10_000, "only {} pixels inside a flake", inside.len());
+}
+
+/// Light let into a resin comes through where it is thin, as the Rust model
+/// has it: a ball of each material that lets light in, every edge on it
+/// taken for as thin as there is, with no shading of creases or edges.
+#[test]
+fn the_glow_of_a_thin_edge_is_the_rust_models() {
+    use hani_gpu::lights::{Material, shade};
+    let Some(mut harness) = Harness::new("glow twin") else {
+        return;
+    };
+    let toward = turned(20.0);
+    let camera = looking(toward, Vec3::ZERO, MODEL_RADIUS * 3.0);
+    let points = on_the_smooth_ball(camera.1, toward.normalize() * MODEL_RADIUS * 3.0);
+    let through = |material: &Material| material.surface().through != Vec3::ZERO;
+    let mut brighter = 0.0f32;
+    for material in Material::ALL.into_iter().filter(through) {
+        let block = hani_gpu::LightBlock::new(&hani_gpu::rigs::studio(), material);
+        // The signal of a ball this size is small and outward: by enough,
+        // it is an edge as thin as any.
+        let cavity = [0.0, 1.0e6, 0.0, 0.0];
+        let frame = sparkling_frame(&mut harness, smooth_ball(), camera, block, Some(cavity), 0.2);
+        let plain = lit_frame(&mut harness, smooth_ball(), camera, block, false);
+        let wanted = normals(&points, &camera.0).map(|(x, y, world, normal)| {
+            (x, y, shade(&block, camera.0, &material.surface(), normal, world, normal, 1.0))
+        });
+        assert_is_the_twin(&format!("{} glowing", material.label()), &frame, 1, wanted);
+        brighter = brighter.max(mean_luma(&frame, &points) - mean_luma(&plain, &points));
+    }
+    assert!(brighter > 5.0, "the glow is worth {brighter} levels at the most");
 }
 
 // Decals in slots of colour, 2026-11-28 (issue 216). Asked for by the

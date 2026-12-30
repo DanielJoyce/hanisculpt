@@ -584,12 +584,8 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
                 let seen = normalize((uniforms.view * vec4<f32>(tilted, 0.0)).xyz);
                 // Faded out as a flake shrinks below a pixel, where it would
                 // only shimmer: a smaller flake fades out nearer the eye.
-                // Wholly faded, a flake leaves `glint` the normal to the
-                // bit, and what it reflects as it was before issue 367.
                 let shown = clamp(flake_size * 1.5 / max(footprint, 1.0e-6) - 0.5, 0.0, 1.0);
-                if (shown > 0.0) {
-                    glint = normalize(mix(normal, seen, flake * shown));
-                }
+                glint = normalize(mix(normal, seen, flake * shown));
             }
         }
         // How thin the surface is here, from the edge signal: where light
