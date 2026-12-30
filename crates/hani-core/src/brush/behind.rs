@@ -184,6 +184,19 @@ impl Twins {
         self.known.clear();
         self.kept.start();
     }
+
+    /// What is held for the next stamp is let go: some megabytes under a wide
+    /// brush, and there may be no next. Where the model is its own mirror image
+    /// is small, and stays.
+    pub(crate) fn rest(&mut self) {
+        self.known = Vec::new();
+        self.kept = Kept::default();
+    }
+
+    /// How many bricks something is held of for the next stamp.
+    pub(crate) fn held(&self) -> usize {
+        self.kept.held()
+    }
 }
 
 /// Where a brush gets to: a rule of where a point is.
@@ -350,7 +363,6 @@ impl<W: Within> Under<'_, W> {
         let own = self.volume.brick(coord).filter(|field| can_hold_paint(field))?;
         let voxel_size = self.volume.voxel_size();
         let mut marks: Option<Box<[Mark; BRICK_VOXELS]>> = None;
-        backs.begin();
         // Whether the stamp gets to all the surface there is about these voxels:
         // then one that faces it needs no more asked.
         let (one, other) = (self.asked(lo), self.asked(hi));
@@ -358,22 +370,26 @@ impl<W: Within> Under<'_, W> {
         let all_there = field.holds(one.min(other) - round, one.max(other) + round)
             && reached.all_round(lo, hi, READ);
         let slope_of = |voxel, index| self.asked_slope(self.volume.slope_in(own, voxel, index));
-        let lean = backs.lean(|| Lean::of(own, coord, slope_of));
+        let mut lean = backs.begin(own);
         // What is asked of a block at once: whether it is passed over, and whether
         // the brush gets to all of it.
-        let block = |first: IVec3, lean: &Leans| {
-            if all_there && sides.iter().all(|side| side.takes_all(lean.lo, lean.hi)) {
-                return None;
-            }
+        let block = |first: IVec3, lean: &mut dyn FnMut() -> Leans| {
             let last = first + IVec3::splat(BLOCK as i32 - 1);
             let middle = (self.asked(first) + self.asked(last)).as_vec3() * 0.5;
             let round = (BLOCK - 1) as f32 * 0.5 * 3.0_f32.sqrt();
             match self.within.within_all(middle * voxel_size, round * voxel_size, 1.0) {
                 Some(false) => None,
-                all => Some(all.is_some()),
+                all => {
+                    // Asked only where the answer would do.
+                    let faces = all_there && {
+                        let Leans { lo, hi } = lean();
+                        sides.iter().all(|side| side.takes_all(lo, hi))
+                    };
+                    (!faces).then_some(all.is_some())
+                }
             }
         };
-        lean.each((lo, hi), coord, block, |voxel, index, all_within| {
+        lean.each((lo, hi), coord, slope_of, block, |voxel, index, all_within| {
             let slope = slope_of(voxel, index);
             let faces = sides.iter().all(|side| side.takes_all_of(slope));
             if faces && all_there || backs.silent(index) {
@@ -416,6 +432,7 @@ impl<W: Within> Under<'_, W> {
                 marks.get_or_insert_with(|| Box::new([CLEAR; BRICK_VOXELS]))[index] = mark;
             }
         });
+        backs.end(lean);
         marks
     }
 }
@@ -507,7 +524,8 @@ const BLOCKS: usize = BRICK_DIM / BLOCK;
 struct Lean {
     /// [`PaintField::paintable`], a row at a time.
     band: Bits,
-    blocks: Box<[Leans; BLOCKS * BLOCKS * BLOCKS]>,
+    /// `None` where no stamp has asked yet: a small one asks of a few.
+    blocks: Box<[Option<Leans>; BLOCKS * BLOCKS * BLOCKS]>,
 }
 
 /// The box round the slopes of a block's voxels, and nought of one with none.
@@ -517,8 +535,24 @@ struct Leans {
     hi: Vec3,
 }
 
+/// The box round the slopes of the voxels of `band` in the block whose first
+/// voxel is `first`, each by where it is in the brick and by its index.
+fn leans_of(band: &Bits, first: IVec3, slope: impl Fn(IVec3, usize) -> Vec3) -> Leans {
+    let mut leans: Option<Leans> = None;
+    for at in 0..(BLOCK * BLOCK) as i32 {
+        let (y, z) = (first.y + at % BLOCK as i32, first.z + at / BLOCK as i32);
+        let row = y as usize + z as usize * BRICK_DIM;
+        for x in (first.x..first.x + BLOCK as i32).filter(|x| band[row] >> x & 1 != 0) {
+            let slope = slope(IVec3::new(x, y, z), row * BRICK_DIM + x as usize);
+            let Leans { lo, hi } = leans.unwrap_or(Leans { lo: slope, hi: slope });
+            leans = Some(Leans { lo: lo.min(slope), hi: hi.max(slope) });
+        }
+    }
+    leans.unwrap_or_default()
+}
+
 impl Lean {
-    fn of(field: &Brick, coord: BrickCoord, slope: impl Fn(IVec3, usize) -> Vec3) -> Self {
+    fn of(field: &Brick) -> Self {
         let mut band = NO_BITS;
         for (row, bits) in band.iter_mut().enumerate() {
             *bits = match field {
@@ -530,28 +564,18 @@ impl Lean {
                 }
             };
         }
-        let mut blocks = Box::new([None; BLOCKS * BLOCKS * BLOCKS]);
-        let origin = coord.origin();
-        for index in voxels(&band) {
-            let place = [index, index / BRICK_DIM, index / (BRICK_DIM * BRICK_DIM)]
-                .map(|at| at % BRICK_DIM);
-            let slope = slope(origin + IVec3::from_array(place.map(|at| at as i32)), index);
-            let [x, y, z] = place.map(|at| at / BLOCK);
-            let leans = &mut blocks[x + (y + z * BLOCKS) * BLOCKS];
-            let Leans { lo, hi } = leans.unwrap_or(Leans { lo: slope, hi: slope });
-            *leans = Some(Leans { lo: lo.min(slope), hi: hi.max(slope) });
-        }
-        Self { band, blocks: Box::new(blocks.map(Option::unwrap_or_default)) }
+        Self { band, blocks: Box::new([None; BLOCKS * BLOCKS * BLOCKS]) }
     }
 
     /// Each voxel in the box that can hold paint, of the blocks of which `block`,
     /// given the first voxel of one, says something, and what that is.
     #[inline]
     fn each(
-        &self,
+        &mut self,
         (lo, hi): (IVec3, IVec3),
         coord: BrickCoord,
-        block: impl Fn(IVec3, &Leans) -> Option<bool>,
+        slope: impl Fn(IVec3, usize) -> Vec3,
+        block: impl Fn(IVec3, &mut dyn FnMut() -> Leans) -> Option<bool>,
         mut each: impl FnMut(IVec3, usize, bool),
     ) {
         const SIDE: i32 = BLOCK as i32;
@@ -574,8 +598,15 @@ impl Lean {
                         continue;
                     }
                     let first = IVec3::new(x as i32, y, z);
-                    let leans = &self.blocks[x + (y as usize + z as usize * BLOCKS) * BLOCKS];
-                    if let Some(whole) = block(origin + first * SIDE, leans) {
+                    let held = &mut self.blocks[x + (y as usize + z as usize * BLOCKS) * BLOCKS];
+                    let mut leans = || {
+                        *held.get_or_insert_with(|| {
+                            leans_of(&self.band, first * SIDE, |local, index| {
+                                slope(origin + local, index)
+                            })
+                        })
+                    };
+                    if let Some(whole) = block(origin + first * SIDE, &mut leans) {
                         asked |= along;
                         all |= if whole { along } else { 0 };
                     }

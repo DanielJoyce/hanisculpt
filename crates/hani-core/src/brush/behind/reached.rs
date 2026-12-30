@@ -131,15 +131,37 @@ pub(super) struct Shape {
 }
 
 impl Shape {
-    /// Of the bricks at `coords`, in their order.
-    fn of(&mut self, volume: &Volume, coords: &[BrickCoord]) -> Vec<Option<Arc<Drawn>>> {
-        let new: Vec<_> = coords
-            .par_iter()
-            .filter(|coord| !self.bricks.contains_key(coord))
-            .map(|coord| (*coord, drawn_in(volume, *coord, None).map(Arc::new)))
-            .collect();
-        self.bricks.extend(new);
-        coords.iter().map(|coord| self.bricks[coord].clone()).collect()
+    /// Of the bricks at `coords`, in their order, as if there were nothing past
+    /// the box `cut`. What is kept is of the whole shape: a brick that the box
+    /// cuts is read for this stamp alone, and no further than the box.
+    fn of(
+        &mut self,
+        volume: &Volume,
+        coords: &[BrickCoord],
+        cut: (IVec3, IVec3),
+    ) -> Vec<Option<Arc<Drawn>>> {
+        let whole = |coord: BrickCoord| {
+            let (first, last) = (coord.origin(), coord.max_voxel() + IVec3::ONE);
+            first.cmpge(cut.0).all() && last.cmple(cut.1).all()
+        };
+        let read = |coord: &BrickCoord| {
+            let whole = whole(*coord);
+            match self.bricks.get(coord) {
+                Some(kept) if whole => (kept.clone(), false),
+                _ => {
+                    let cut = (!whole).then_some(cut);
+                    (drawn_in(volume, *coord, cut).map(Arc::new), whole)
+                }
+            }
+        };
+        let read: Vec<_> = coords.par_iter().map(read).collect();
+        let new = coords.iter().zip(&read).filter(|(_, (_, new))| *new);
+        self.bricks.extend(new.map(|(coord, (drawn, _))| (*coord, drawn.clone())));
+        read.into_iter().map(|(drawn, _)| drawn).collect()
+    }
+
+    pub(super) fn held(&self) -> usize {
+        self.bricks.len()
     }
 
     /// Before a stamp and its twins.
@@ -187,20 +209,7 @@ impl Cells {
         let over = Over { flip, grid, coords: grid.coords().collect() };
         let mut bricks = vec![NO_BITS; over.coords.len()];
         let voxel = volume.voxel_size();
-        let mut drawn = shape.of(volume, &over.coords);
-        // What is kept is of the whole shape. The bricks the box cuts are read
-        // again, those the brush may get to.
-        drawn.par_iter_mut().zip(&over.coords).for_each(|(drawn, coord)| {
-            let (first, last) = (coord.origin(), coord.max_voxel() + IVec3::ONE);
-            if first.cmpge(cut.0).all() && last.cmple(cut.1).all() {
-                return;
-            }
-            let middle = (over.asked(first) + over.asked(last)).as_vec3() * 0.5 * voxel;
-            let round = BRICK_DIM as f32 * 0.5 * 3.0_f32.sqrt() * voxel;
-            if within.within_all(middle, round, BEYOND) != Some(false) {
-                *drawn = drawn_in(volume, *coord, Some(cut)).map(Arc::new);
-            }
-        });
+        let drawn = shape.of(volume, &over.coords, cut);
         // Asked of every cell first, across the cores: what is left is to follow
         // them.
         let open: Vec<Option<Box<Bits>>> = drawn
@@ -343,10 +352,18 @@ fn drawn_in(volume: &Volume, coord: BrickCoord, cut: Option<(IVec3, IVec3)>) -> 
     let (mut cells, mut across) = (NO_BITS, [NO_BITS; 3]);
     let mut rows = [[0_u64; BRICK_DIM + 1]; 2];
     let plane = |z: usize| std::array::from_fn(|y| solid(y, z));
-    rows[1] = plane(0);
-    for z in 0..BRICK_DIM {
+    // A cell a step before the box has corners in it.
+    let of = |axis: usize| match cut {
+        None => 0..BRICK_DIM,
+        Some((lo, hi)) => {
+            (lo[axis] - 1).clamp(0, dim) as usize..(hi[axis] + 1).clamp(0, dim) as usize
+        }
+    };
+    let (ys, zs) = (of(1), of(2));
+    rows[1] = plane(zs.start);
+    for z in zs {
         rows = [rows[1], plane(z + 1)];
-        for y in 0..BRICK_DIM {
+        for y in ys.clone() {
             let [own, up, on, both] = [rows[0][y], rows[0][y + 1], rows[1][y], rows[1][y + 1]];
             let mixed = |any: u64, all: u64| (any & !all) as u32;
             let row = y + z * BRICK_DIM;

@@ -17,14 +17,12 @@
 //!
 //! Held of the bricks under the last stamp and no more ([`Kept::start`]).
 
-use std::sync::Arc;
-
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 
 use super::reached::{Cells, Shape};
 use super::{Field, Lean, back_to_back};
-use crate::brick::{BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE};
+use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE};
 use crate::paint::mirror::VoxelFlip;
 use crate::surface::{self, Foot};
 use crate::volume::Volume;
@@ -69,6 +67,11 @@ impl Kept {
         }
         self.sides.retain(|(_, bricks)| !bricks.is_empty());
         self.shape.start();
+    }
+
+    /// How many bricks something is held of.
+    pub(super) fn held(&self) -> usize {
+        self.sides.iter().map(|(_, bricks)| bricks.len()).sum::<usize>() + self.shape.held()
     }
 
     /// What is held is of the shape of `volume` as it is.
@@ -123,7 +126,7 @@ pub(super) struct Backs {
     asked: bool,
     /// Which stamp this is, of those that have asked.
     stamp: u32,
-    lean: Option<Arc<Lean>>,
+    lean: Option<Lean>,
     /// Of each voxel, one of the numbers below, or two more than the place of
     /// what it is asked by in `held`.
     places: Option<Box<[u32; BRICK_VOXELS]>>,
@@ -238,14 +241,15 @@ pub(super) enum By {
 }
 
 impl Backs {
-    /// Which way its voxels lean, found by `find` the first time.
-    pub(super) fn lean(&mut self, find: impl FnOnce() -> Lean) -> Arc<Lean> {
-        Arc::clone(self.lean.get_or_insert_with(|| Arc::new(find())))
+    /// Before one stamp asks: which way its voxels lean, as far as that is
+    /// known, for [`Backs::end`] to have back.
+    pub(super) fn begin(&mut self, field: &Brick) -> Lean {
+        self.stamp += 1;
+        self.lean.take().unwrap_or_else(|| Lean::of(field))
     }
 
-    /// Before one stamp asks.
-    pub(super) fn begin(&mut self) {
-        self.stamp += 1;
+    pub(super) fn end(&mut self, lean: Lean) {
+        self.lean = Some(lean);
     }
 
     pub(super) fn places(&mut self) -> &mut [u32; BRICK_VOXELS] {

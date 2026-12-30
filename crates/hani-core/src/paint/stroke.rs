@@ -665,6 +665,17 @@ impl PaintStroke {
         self.last = None;
     }
 
+    /// The stroke has ended, or waits a while: what is kept from stamp to stamp
+    /// for speed is let go. A stamp laid after it is the same.
+    pub fn rest(&mut self) {
+        self.twins.rest();
+    }
+
+    /// How many bricks something is kept of for the next stamp.
+    pub fn held(&self) -> usize {
+        self.twins.held()
+    }
+
     /// How many bricks this stroke has laid paint in.
     pub fn bricks(&self) -> usize {
         self.coverage.len()

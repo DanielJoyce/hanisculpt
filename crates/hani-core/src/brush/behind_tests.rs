@@ -145,7 +145,7 @@ fn the_back_of_the_next_flank_of_a_fold_stays_bare() {
     };
     let bare = solid(VOXEL, false, |at| fold(at).abs() - HALF, |_| BARE);
     let mut backs = 0.0;
-    for step in 0..std::env::var("STEPS").map_or(8, |n| n.parse().unwrap()) {
+    for step in 0..8 {
         let from = Vec3::new(0.2 + 0.45 * step as f32, 0.1 * step as f32, 9.0);
         let at = crate::raycast(&bare, from, -Vec3::Z, 20.0).expect("the sheet").position;
         let mut volume = bare.duplicated(IVec3::ZERO);
@@ -714,6 +714,11 @@ fn a_stroke_has_the_marks_of_the_plain_rule() {
                 let stamp = super::super::facing::on_its_side(&volume, &stamp, radius);
                 let within = Reach { at: stamp.centre, axis: normal, radius, ball };
                 let sides = [stamp.surface];
+                // A stroke that waits keeps nothing meanwhile, and goes on the same.
+                if step == 2 {
+                    twins.rest();
+                    assert_eq!(twins.held(), 0);
+                }
                 twins.start();
                 for flip in copies() {
                     let (bricks, (lo, hi)) = within.boxes(&volume, flip);

@@ -83,6 +83,7 @@ impl Hani {
     /// and the symmetry.
     pub(super) fn catch_points(&mut self) -> hani_core::paint::catch::CatchMesh {
         if !self.shows_the_catch() {
+            self.dry_preview.scratch.rest();
             return Default::default();
         }
         let Some(centre) = self.hover else {
@@ -200,6 +201,45 @@ mod tests {
         update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
         update(&mut app, Message::PaintTouchChanged(TouchSetting::DryCatch(0.4)));
         assert_eq!(shown(&mut app), 0, "the middle of a face was tinted");
+    }
+
+    /// What a stamp keeps for the next is let go when there is none to come:
+    /// at the end of a stroke, and when the preview is not shown (issue 839).
+    #[test]
+    fn nothing_is_kept_for_a_stamp_that_does_not_come() {
+        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
+        update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
+        // A sheet so thin that what is behind it is asked.
+        let voxel = app.doc.voxel_size();
+        let half = Vec3::new(8.0, 8.0, voxel * 2.0);
+        let mut body = hani_core::Volume::new(voxel);
+        let reach = half + Vec3::splat(3.0);
+        body.edit_box(-reach, reach, move |position, _| {
+            let outside = position.abs() - half;
+            let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
+            (distance / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
+        });
+        app.doc.replace_active_volume(body);
+        app.hover = Some(Vec3::new(0.0, 0.0, half.z));
+        let previewed = |app: &mut Hani| {
+            app.add_catch_preview(&mut hani_gpu::OverlayBatch::default());
+            app.dry_preview.scratch.held()
+        };
+        assert!(previewed(&mut app) > 0, "the fixture: the preview keeps nothing");
+        update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
+        assert_eq!(previewed(&mut app), 0, "kept, with no preview shown");
+
+        use crate::message::{PointerButton, PointerEvent};
+        let size = iced::Vector::new(800.0, 600.0);
+        let at = |along: f32| iced::Vector::new(400.0 + along, 300.0);
+        let button = PointerButton::Left;
+        let press = PointerEvent::Pressed { button, position: at(0.0), size };
+        update(&mut app, Message::Pointer(press));
+        update(&mut app, Message::Pointer(PointerEvent::Moved { position: at(20.0), size }));
+        assert!(app.painting.stroke.held() > 0, "the fixture: the stroke keeps nothing");
+        update(&mut app, Message::Pointer(PointerEvent::Released { button }));
+        assert_eq!(app.painting.stroke.held(), 0, "kept, with the stroke at its end");
     }
 
     /// With the Sponge, the ring is tinted wherever the sponge would lay
