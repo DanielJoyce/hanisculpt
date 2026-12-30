@@ -14,8 +14,9 @@
 //!
 //! The live numbers are where they always were, and every reader reads
 //! them there: `Hani::brush`'s radius, falloff and strength, and
-//! `StudioState::round`, the Round shape the falloff can be in place of a
-//! curve. What this adds is whose each of them is ([`Owner`], one for each
+//! `StudioState::round` and `StudioState::plateau`, the Round shape the
+//! falloff can be in place of a curve and how much of its middle is flat.
+//! What this adds is whose each of them is ([`Owner`], one for each
 //! number: [`Owners`]) and a table of the numbers of every tool not in hand
 //! ([`Owned`]). When whose a number is changes, it is put away with the
 //! tool it was and the new tool's is brought out
@@ -54,6 +55,11 @@
 //! 333 ("the part shares it"). A row of stamps and a cable read no falloff
 //! and no strength, and those stay the brush's under them.
 //!
+//! A tool with a falloff has the whole cross-section of its own: the curve
+//! or the Round shape, and the flat middle, so that a flat middle set on
+//! Draw is not the mask's ([`Hani::profile_for`]). The paint tools take a
+//! curve alone, and no other shape is theirs ([`Owner::takes_a_profile`]).
+//!
 //! # A tool never set
 //!
 //! starts with what is in hand the first time it is: its radius and its
@@ -64,11 +70,18 @@
 //! then on they are its own. This is not a table of defaults for each
 //! tool (issue 444).
 //!
-//! # Not kept between runs
+//! # Not kept between documents, nor between runs
 //!
-//! The table starts empty at each run, as the strength table was seeded
-//! afresh. A document keeps the radius and strength in hand with its view
-//! (`Hani::apply_view`), which is the live tool's.
+//! The table starts empty at each run, and again with each document opened,
+//! begun or taken in ([`Hani::tools_start_afresh`], issue 579): a size is in
+//! millimetres, and one that was right for the model that went is not for the
+//! next. Until then a small model opened after a large one had Draw at the
+//! size its file kept and Smooth at the largest its lattice allows. The tool
+//! in hand keeps its numbers, but for the radius and strength a document
+//! keeps with its view, which are the live tool's (`Hani::apply_view`), and
+//! every other starts as a tool never set does. A sculpt opened again after
+//! an update is a file opened at the start of a run, and is no exception. The
+//! workbench is no other document, and what is set there is kept.
 
 use hani_core::brush::compound::{Profile, Shape};
 use hani_core::{Brush, BrushKind, FalloffCurve};
@@ -106,10 +119,21 @@ impl Owner {
         }
     }
 
-    /// Whether its falloff can be the Round shape: a field brush's, which
-    /// the dock offers the shapes for (`app/takes.rs`).
-    pub(super) fn takes_round(self) -> bool {
-        matches!(self, Self::Brush(kind) if kind != BrushKind::Move)
+    /// Whether its edge is a whole profile, the Round shape and a flat
+    /// middle among what it can be, and not a falloff curve alone: every
+    /// brush that shapes the field, Move among them, and the mask. The
+    /// controls offer what this says (`app/takes.rs`).
+    pub(super) fn takes_a_profile(self) -> bool {
+        matches!(self, Self::Brush(_) | Self::Mask)
+    }
+
+    /// The cross-section its stamp has with the numbers `own`.
+    fn profile(self, own: Own) -> Profile {
+        if !self.takes_a_profile() {
+            return Profile::of(own.falloff);
+        }
+        let shape = if own.round { Shape::Round } else { Shape::of(own.falloff) };
+        Profile { shape, plateau: own.plateau }
     }
 
     /// Its numbers the first time it is in hand, with `in_hand` in hand.
@@ -124,7 +148,13 @@ impl Owner {
             // Neither reads a strength, so neither is ever whose one is.
             Self::StampRow | Self::Cable => in_hand.strength,
         };
-        Own { round: in_hand.round && self.takes_round(), strength, ..in_hand }
+        let whole = self.takes_a_profile();
+        Own {
+            round: in_hand.round && whole,
+            plateau: if whole { in_hand.plateau } else { 0.0 },
+            strength,
+            ..in_hand
+        }
     }
 }
 
@@ -133,8 +163,10 @@ impl Owner {
 pub(crate) struct Own {
     pub radius: f32,
     pub falloff: FalloffCurve,
-    /// The Round shape in place of the curve. See `StudioState::profile`.
+    /// The Round shape in place of the curve.
     pub round: bool,
+    /// How much of the middle is flat.
+    pub plateau: f32,
     pub strength: f32,
 }
 
@@ -142,7 +174,7 @@ pub(crate) struct Own {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Owners {
     pub radius: Owner,
-    /// The falloff and the Round shape.
+    /// The falloff, the Round shape and the flat middle.
     pub falloff: Owner,
     pub strength: Owner,
 }
@@ -228,6 +260,7 @@ impl Hani {
             radius: self.brush.radius,
             falloff: self.brush.falloff,
             round: self.studio.round,
+            plateau: self.studio.plateau,
             strength: self.brush.strength,
         }
     }
@@ -245,6 +278,7 @@ impl Hani {
         if of.falloff == owner {
             own.falloff = live.falloff;
             own.round = live.round;
+            own.plateau = live.plateau;
         }
         if of.strength == owner {
             own.strength = live.strength;
@@ -264,6 +298,7 @@ impl Hani {
         if of.falloff == owner {
             self.brush.falloff = own.falloff;
             self.studio.round = own.round;
+            self.studio.plateau = own.plateau;
         }
         if of.strength == owner {
             self.brush.strength = own.strength;
@@ -275,7 +310,7 @@ impl Hani {
     /// heading.
     ///
     /// The radius brought out is held to what the document allows, which
-    /// a file opened while it was kept may have made smaller.
+    /// a finer detail set while it was kept may have made smaller.
     pub(super) fn settle_own(&mut self) {
         let now = self.owners();
         let was = self.owned.of;
@@ -288,6 +323,7 @@ impl Hani {
         owned.change(was.falloff, live, |own| {
             own.falloff = live.falloff;
             own.round = live.round;
+            own.plateau = live.plateau;
         });
         owned.change(was.strength, live, |own| own.strength = live.strength);
         // A tool never in hand starts with what is in hand, `live`, and is
@@ -302,6 +338,7 @@ impl Hani {
         if now.falloff != was.falloff {
             self.brush.falloff = falloff.falloff;
             self.studio.round = falloff.round;
+            self.studio.plateau = falloff.plateau;
         }
         if now.strength != was.strength {
             self.brush.strength = strength;
@@ -359,12 +396,13 @@ impl Hani {
             let size = size.clamp(MIN_RADIUS_MM, self.max_radius());
             self.set_own(owners.radius, |own| own.radius = size);
         }
-        let shape = preset.profile.shape;
+        let Profile { shape, plateau } = preset.profile;
         self.set_own(owners.falloff, |own| {
             if let Some(curve) = shape.curve() {
                 own.falloff = curve;
             }
             own.round = shape == Shape::Round;
+            own.plateau = super::studio::plateau_within(plateau);
         });
         if let Some(strength) = preset.strength {
             self.set_own(owners.strength, |own| own.strength = strength);
@@ -372,15 +410,32 @@ impl Hani {
     }
 
     /// The cross-section a stamp of `brush` has: the one in hand for the
-    /// brush in hand, and Smooth's own under Shift
-    /// ([`Hani::effective_brush`]).
+    /// brush in hand and for the mask, and Smooth's own under Shift
+    /// ([`Hani::effective_brush`]). What a stroke is laid with, and what the
+    /// ring shows of it (`app/overlay.rs`).
     pub(super) fn profile_for(&self, brush: Brush) -> Profile {
-        let round = if brush.kind == self.brush.kind {
-            self.studio.round
+        let owner = if brush.kind == self.brush.kind {
+            self.owned.of.falloff
         } else {
-            self.own(self.owner_of(brush.kind)).round
+            self.owner_of(brush.kind)
         };
-        self.studio.profile_of(brush.falloff, round)
+        owner.profile(Own { falloff: brush.falloff, ..self.own(owner) })
+    }
+
+    /// The cross-section in hand, which FALLOFF draws and sets.
+    pub(super) fn profile_in_hand(&self) -> Profile {
+        self.profile_of(self.owned.of.falloff)
+    }
+
+    /// The cross-section `owner` has, in hand or kept.
+    pub(super) fn profile_of(&self, owner: Owner) -> Profile {
+        owner.profile(self.own(owner))
+    }
+
+    /// Another document is in place: every tool but the one in hand starts
+    /// as one never set does. See the module's heading.
+    pub(super) fn tools_start_afresh(&mut self) {
+        self.owned.kept.clear();
     }
 
     /// The size of every tool not in hand, made `size` of what it was and

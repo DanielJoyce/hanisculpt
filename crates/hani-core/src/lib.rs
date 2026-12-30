@@ -26,6 +26,8 @@
 // (`allow-print-in-tests` in `clippy.toml`); anything else that prints on
 // purpose carries an `expect` with its reason.
 #![deny(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
+// A moment less a length of time can stop the program (issue 309).
+#![deny(clippy::unchecked_time_subtraction)]
 
 pub mod apron;
 pub mod body;

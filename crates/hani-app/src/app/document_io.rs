@@ -579,10 +579,9 @@ impl Hani {
         // the same thing whatever was opened.
         let longest = imported.report.longest_mm;
         if longest.is_finite() && longest > 0.0 {
+            // Every other tool starts from the size in hand, which is this
+            // one (`Hani::tools_start_afresh`).
             self.brush.radius = (longest / 20.0).clamp(MIN_RADIUS_MM, self.max_radius());
-            // Every other tool's size too, kept while it is not in hand
-            // (`app/tool_own.rs`).
-            self.sizes_kept(|_| longest / 20.0);
         }
         self.history.clear();
         self.project_path = None;

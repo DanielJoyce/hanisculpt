@@ -1385,8 +1385,8 @@ refused, by the rule of issue 442.
 Not done: the gizmo's snap has no control of its own (issue 350).
 Where a tool ought to read a parameter and does not, it is greyed and
 not mended: the airbrush and a decal are not mirrored, and a decal in
-its own colours takes no opacity (issue 448); Move and the mask take
-the falloff's curve and not the profile (issue 440).
+its own colours takes no opacity (issue 448). Move and the mask take the
+whole profile, the Round shape and the flat middle too (issue 440).
 `BrushStrengthChanged` and `FalloffChanged` are still taken with a part
 in hand: no control sends them, and the tests of pull request 331 that
 send them say so. The tests of `app/takes_tests.rs` record what each

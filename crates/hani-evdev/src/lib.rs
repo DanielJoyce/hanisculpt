@@ -28,6 +28,8 @@
 #![cfg(target_os = "linux")]
 // No prints outside the tests and no `dbg!`, as in the engine (issue 532).
 #![deny(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
+// A moment less a length of time can stop the program (issue 309).
+#![deny(clippy::unchecked_time_subtraction)]
 
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64")))]
 compile_error!(

@@ -3250,15 +3250,17 @@ impl Hani {
                 // which is the whole point of the mask having its own.
                 self.retool(|app| app.brush.kind = kind);
                 // A classic brush chosen is the classic brush wanted: with
-                // its own curve and not the Round shape, which no classic
-                // brush has. Its own, and not the mask's with the mask up.
-                // The paint brush and Move, which the rail takes up by
-                // this message too, are not classic brushes: each keeps
-                // the shape it was left with.
+                // its own curve and not the Round shape or a flat middle,
+                // which no classic brush has. Its own, and not the mask's
+                // with the mask up. The paint brush and Move, which the
+                // rail takes up by this message too, are not classic
+                // brushes: each keeps the shape it was left with.
                 self.studio.put_away();
-                let falloff = self.brush_owners().falloff;
-                if falloff.takes_round() {
-                    self.set_own(falloff, |own| own.round = false);
+                if !matches!(kind, BrushKind::Paint | BrushKind::Move) {
+                    self.set_own(self.brush_owners().falloff, |own| {
+                        own.round = false;
+                        own.plateau = 0.0;
+                    });
                 }
                 // And it is the one in hand as. See `app/keeping.rs`.
                 self.kept_as.from = None;
@@ -4381,6 +4383,10 @@ impl Hani {
 mod both_views_tests;
 #[cfg(test)]
 mod camera_tests;
+// A brush does what its ring shows (issue 440). See
+// `app/cross_section_tests.rs`.
+#[cfg(test)]
+mod cross_section_tests;
 #[cfg(test)]
 mod cut_tests;
 // What the common operations share of the engine's cost (issue 667). See

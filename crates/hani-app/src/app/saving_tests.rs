@@ -965,7 +965,7 @@ fn the_autosave_tick_waits_for_the_interval_and_for_the_stroke_to_end() {
 
     // Clean document: nothing to protect, so nothing is written however
     // long it has been.
-    app.last_autosave = Instant::now() - Duration::from_secs(600);
+    app.last_autosave = hani_core::testing::ago(Duration::from_secs(600));
     let _ = app.maybe_autosave();
     assert!(!wrote_a_net(&app), "a clean document was autosaved");
 
@@ -978,7 +978,7 @@ fn the_autosave_tick_waits_for_the_interval_and_for_the_stroke_to_end() {
 
     // Dirty and overdue, but mid-drag: a write here reads as a stutter in
     // the brush.
-    app.last_autosave = Instant::now() - Duration::from_secs(600);
+    app.last_autosave = hani_core::testing::ago(Duration::from_secs(600));
     press(&mut app, centre_of_viewport());
     let _ = app.maybe_autosave();
     assert!(!wrote_a_net(&app), "it autosaved in the middle of a stroke");
@@ -994,7 +994,7 @@ fn the_autosave_tick_waits_for_the_interval_and_for_the_stroke_to_end() {
 
     // Once the pointer has been still long enough, it writes, on another
     // thread. See `app/autosave.rs`.
-    app.last_activity = Instant::now() - Duration::from_secs(60);
+    app.last_activity = hani_core::testing::ago(Duration::from_secs(60));
     let _ = app.maybe_autosave();
     app.autosave.writer.settle_or_fail();
     assert!(wrote_a_net(&app), "an overdue autosave never happened after a pause");

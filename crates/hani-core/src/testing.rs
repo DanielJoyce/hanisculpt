@@ -53,6 +53,23 @@ pub mod tally {
 /// never answers fails a test by name, where it would hold the run for ever.
 pub const NOTHING_WILL_COME: std::time::Duration = std::time::Duration::from_secs(300);
 
+/// The moment `by` before now, for a test that says that something was long
+/// ago. A clock that began later than that, as it is on Windows and macOS on
+/// a machine just started, has no such moment, and taking it away would stop
+/// the test (issue 309): there it is the clock's first, near enough.
+pub fn ago(by: std::time::Duration) -> std::time::Instant {
+    let mut at = std::time::Instant::now();
+    if let Some(then) = at.checked_sub(by) {
+        return then;
+    }
+    let mut step = by / 2;
+    while step > std::time::Duration::from_millis(1) {
+        at = at.checked_sub(step).unwrap_or(at);
+        step /= 2;
+    }
+    at
+}
+
 /// A test's wait for what another thread does, in a loop that looks for it.
 pub struct Patience {
     what: &'static str,
@@ -607,6 +624,19 @@ mod tests {
             }
         }
         volume
+    }
+
+    /// A time longer than the clock has run is no moment of it, on any
+    /// machine: the longest there is stands for a machine just started.
+    #[test]
+    fn long_ago_is_a_moment_though_the_clock_is_younger() {
+        use std::time::{Duration, Instant};
+        assert_eq!(Instant::now().checked_sub(Duration::MAX), None, "the fixture is a real moment");
+        let then = ago(Duration::MAX);
+        assert!(then <= ago(Duration::from_secs(1)), "it is not long ago");
+        let before = Instant::now();
+        let then = ago(Duration::from_millis(5));
+        assert!(before.checked_sub(Duration::from_millis(5)).is_none_or(|early| then >= early));
     }
 
     proptest! {

@@ -534,8 +534,8 @@ fn an_autosave_waits_for_the_save_under_way() {
     let held = HeldBack::of(&it.app);
     it.save_to(&path);
     it.change();
-    it.app.last_autosave = Instant::now() - Duration::from_secs(600);
-    it.app.last_activity = Instant::now() - Duration::from_secs(60);
+    it.app.last_autosave = hani_core::testing::ago(Duration::from_secs(600));
+    it.app.last_activity = hani_core::testing::ago(Duration::from_secs(60));
     assert!(it.app.autosave_due().is_none(), "an autosave is due beside a save");
     update(&mut it.app, Message::Wake);
     assert!(!it.app.autosave.in_flight(), "an autosave began beside a save");

@@ -328,6 +328,10 @@ impl Hani {
         self.let_a_body_go = false;
         // And so was what it is kept as, and a question about its name.
         self.shelf.another_document();
+        // The sizes and strengths the tools were left at were for it too. Not
+        // in `replace_document`: a visit to the workbench is to set brushes
+        // up, and what is set there is for the document that waits.
+        self.tools_start_afresh();
         debug_assert_eq!(paid.units(), 0, "a release paid at a swap asked for a task");
     }
 

@@ -247,13 +247,13 @@ impl Thumbnails {
     /// Pretend the last change was so long ago that it settles in `time`.
     #[cfg(test)]
     pub fn settles_in(&mut self, time: Duration) {
-        self.last_change = Instant::now() + time - SETTLE;
+        self.last_change = hani_core::testing::ago(SETTLE) + time;
     }
 
     /// Pretend the last change was long ago, so a test does not have to sleep.
     #[cfg(test)]
     pub fn settle_now(&mut self) {
-        self.last_change = Instant::now() - SETTLE - Duration::from_millis(1);
+        self.last_change = hani_core::testing::ago(SETTLE + Duration::from_millis(1));
     }
 
     /// When the settle timer was last restarted.

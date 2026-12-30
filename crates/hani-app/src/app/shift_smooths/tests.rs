@@ -225,6 +225,58 @@ fn without_shift_the_same_drag_sets_it_down() {
     }
 }
 
+/// With Ctrl what is set down cuts, whatever brush is under it: also one
+/// with no opposite of its own (issue 440).
+///
+/// Before it the direction asked the brush alone, and with Smooth, Flatten
+/// or Move under it a part was added with Ctrl held as without.
+#[test]
+fn ctrl_cuts_with_what_is_set_down_whatever_brush_is_under_it() {
+    for kind in [BrushKind::Draw, BrushKind::Smooth, BrushKind::Flatten, BrushKind::Move] {
+        for what in every_kind(&opened()) {
+            // Stamp is greyed under Move.
+            if matches!((kind, what), (BrushKind::Move, InHand::Stamp { .. })) {
+                continue;
+            }
+            let mut app = opened();
+            update(&mut app, Message::BrushKindChanged(kind));
+            take_up(&mut app, what);
+            let control = |control| PointerEvent::Modifiers { shift: false, control, alt: false };
+            assert_eq!(app.stroke_direction(), BrushDirection::Add, "{what:?} over {kind:?}");
+            update(&mut app, Message::Pointer(control(true)));
+            assert_eq!(app.stroke_direction(), BrushDirection::Subtract, "{what:?} over {kind:?}");
+        }
+    }
+    // And the clay goes: a ball set down in the middle of the model.
+    let mut app = opened();
+    update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+    take_up(&mut app, InHand::Insert(Insert::Shape(Form::Ball)));
+    let before = crate::app::test_support::solid_voxels(&app);
+    let held = PointerEvent::Modifiers { shift: false, control: true, alt: false };
+    update(&mut app, Message::Pointer(held));
+    drag(&mut app, &across(), 1);
+    app.finish_placed();
+    assert!(crate::app::test_support::solid_voxels(&app) < before, "nothing was cut");
+}
+
+/// Shift with Ctrl is Shift: a smoothing has no opposite, whatever brush or
+/// part it is held over, and its ring does not go red (issue 440).
+#[test]
+fn shift_with_ctrl_smooths_as_shift_does() {
+    let stroked = |control: bool| {
+        let mut app = opened();
+        let held = PointerEvent::Modifiers { shift: true, control, alt: false };
+        update(&mut app, Message::Pointer(held));
+        assert_eq!(app.stroke_direction(), BrushDirection::Add, "Ctrl {control}");
+        drag(&mut app, &across(), 1);
+        app
+    };
+    let fresh = digest(&opened());
+    let (with, without) = (stroked(true), stroked(false));
+    assert_ne!(digest(&with), fresh, "Shift with Ctrl smoothed nothing");
+    assert!(same_field(&with, &without));
+}
+
 /// While Shift is held over an insert or the stamp, what is in hand is the
 /// Smooth brush on every surface that asks (`Hani::tool_in_hand`), with
 /// Smooth's name and no prompt of the thing in hand; let go, they come

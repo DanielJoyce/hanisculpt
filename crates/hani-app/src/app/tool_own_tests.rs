@@ -186,10 +186,12 @@ fn a_falloff_chosen_with_the_mask_leaves_the_brushs_round_shape() {
     let mut app = app();
     studio(&mut app, StudioMessage::RoundChosen);
     update(&mut app, Message::RailChosen(Rail::Mask));
-    assert!(!app.studio.round, "the mask came up with the brush's Round");
+    // Never in hand, it starts with the shape in hand, as any tool does.
+    assert_eq!(app.profile_in_hand().shape, Shape::Round);
     falloff(&mut app, FalloffCurve::Sharp);
+    assert_eq!(app.profile_in_hand().shape, Shape::Sharp);
     update(&mut app, Message::RailChosen(Rail::Brush));
-    assert_eq!(app.studio.profile(app.brush.falloff).shape, Shape::Round);
+    assert_eq!(app.profile_in_hand().shape, Shape::Round);
     update(&mut app, Message::RailChosen(Rail::Mask));
     assert_eq!(app.brush.falloff, FalloffCurve::Sharp, "the mask lost its falloff");
 }
@@ -349,8 +351,8 @@ fn an_s_drag_goes_on_from_the_tool_taken_up_under_it() {
     assert_eq!(app.brush.radius, draws, "Draw's radius moved after Smooth was taken up");
 }
 
-/// A file opened that allows a smaller brush than a kept tool was left at
-/// brings that tool out at the most the file allows: taken up, and under
+/// A finer detail set, which allows a smaller brush than a kept tool was
+/// left at, brings that tool out at the most it allows: taken up, and under
 /// Shift where the tool in hand reads no radius.
 ///
 /// With Smooth's own radius not held to the document under Shift, it
@@ -363,7 +365,10 @@ fn a_kept_size_is_held_to_the_document_it_is_brought_out_on() {
     assert_eq!(app.brush.radius, 16.0, "the lattice of the fixture allows less than 16 mm");
     kind(&mut app, BrushKind::Draw);
     radius(&mut app, 2.0);
-    app.put_document(hani_core::Document::from_volume(hani_core::Volume::new(0.05)));
+    // The lattice alone, and not by `Message::Resample`, which would work the
+    // whole ball out again at a fifth of the size: what is held is asked of
+    // the document in place, however it came to be so fine.
+    app.doc = hani_core::Document::from_volume(hani_core::Volume::new(0.05)).into();
     let most = app.max_radius();
     assert!(most < 16.0, "the document allows {most} mm");
     update(&mut app, Message::RailChosen(Rail::Cut));
@@ -371,7 +376,7 @@ fn a_kept_size_is_held_to_the_document_it_is_brought_out_on() {
     assert_eq!(app.effective_brush().radius, most, "Shift over the cut is Smooth's own, unheld");
     modifiers(&mut app, false, false, false);
     back_to_draw(&mut app);
-    assert_eq!(app.brush.radius, 2.0, "Draw's own lost at the swap");
+    assert_eq!(app.brush.radius, 2.0, "Draw's own was lost");
     kind(&mut app, BrushKind::Smooth);
     assert_eq!(app.brush.radius, most, "Smooth came out larger than the document allows");
 }

@@ -194,12 +194,14 @@ Rest the pointer on a button to see what it does.
   paint brush taken up in Sculpt keeps numbers apart from the one in
   Paint. A tool you have not used yet starts at the size and falloff in
   hand when you first pick it: what the ring shows, which is the mask's
-  while the mask is up. The mask's falloff is its own, and choosing
-  one with the mask in hand leaves the brush's Round alone. A brush of the palette sets the size and falloff of the
+  while the mask is up. The mask's falloff is its own, Round and the flat
+  middle with it, and choosing one with the mask in hand leaves the
+  brush's alone. A brush of the palette sets the size and falloff of the
   tool it becomes, and no other's. Amounts in EFFECT that make the brush
   another family's (Clay's turned to Draw's) bring out that family's
-  size, falloff and strength, and change no tool's. None of these are kept when the
-  application closes.
+  size, falloff and strength, and change no tool's. None of these are kept
+  when the application closes, and opening, beginning or importing another
+  sculpt starts every tool but the one in hand afresh, as one not used yet.
 - **[** and **]** change the brush size, and dragging with **S** or **U** held
   changes the size or the weight the bar shows: the strength, the mask's
   strength with the mask in hand, or the opacity in Paint. Each works

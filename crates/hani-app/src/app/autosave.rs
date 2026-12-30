@@ -477,7 +477,7 @@ mod tests {
         assert!(net_of(&app) == as_it_began, "the net is not the document as it began");
         assert!(!app.autosave_left_a_part(), "the part was left");
         assert!(app.unsaved, "an autosave is not a save");
-        app.last_activity = Instant::now() - Duration::from_secs(600);
+        app.last_activity = hani_core::testing::ago(Duration::from_secs(600));
         frame(&mut app);
         assert!(!app.autosave.in_flight(), "it began again at once");
     }
@@ -488,7 +488,7 @@ mod tests {
     fn with_nowhere_to_write_no_net_is_due() {
         let (mut app, _directory) = app("off");
         dab(&mut app, BrushKind::Draw);
-        app.last_activity = Instant::now() - Duration::from_secs(600);
+        app.last_activity = hani_core::testing::ago(Duration::from_secs(600));
         app.last_autosave = app.last_activity;
         assert!(app.autosave_due().is_some(), "the fixture owes no net");
         app.net = super::super::net::Net::off();
@@ -552,7 +552,7 @@ mod tests {
             assert!(!app.autosave_left_a_part(), "{how}: its part was left");
         }
 
-        app.last_activity = Instant::now() - Duration::from_secs(600);
+        app.last_activity = hani_core::testing::ago(Duration::from_secs(600));
         frame(&mut app);
         assert!(app.autosave.in_flight(), "the next pause did not begin it");
         app.autosave.writer.settle_or_fail();
@@ -921,7 +921,7 @@ mod tests {
     /// though the hand is long off the model, and the next is due an interval
     /// from the failure.
     fn waits_for_the_interval(app: &mut Hani, how: &str) {
-        let long_ago = Instant::now() - Duration::from_secs(600);
+        let long_ago = hani_core::testing::ago(Duration::from_secs(600));
         app.last_activity = long_ago;
         for _ in 0..3 {
             frame(app);

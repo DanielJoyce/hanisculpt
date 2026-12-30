@@ -119,9 +119,10 @@ pub(super) enum StampOf {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Preset {
     pub name: String,
-    /// The classic brush this one goes by: its key, its remembered
-    /// strength, and whether the invert key does anything. For a brush
-    /// with amounts of its own it is their [`Actions::family`].
+    /// The classic brush this one goes by: its key and whose numbers are
+    /// its own. For a brush with amounts of its own it is their
+    /// [`Actions::family`]. Whether Ctrl turns it round is what the amounts
+    /// say ([`Actions::is_directional`]).
     pub kind: BrushKind,
     /// What the brush does, where that is not what `kind` does.
     pub custom: Option<Actions>,

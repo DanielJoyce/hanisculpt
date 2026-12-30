@@ -8,6 +8,11 @@ use super::tool_own::Owner;
 use super::*;
 use crate::message::PaintTouch;
 
+/// How many locks of Move's one pointer event may use up. A masked drag
+/// with the widest flat middle needs two for the surface to keep up with
+/// the pointer, and every other fewer.
+const LOCKS_AN_EVENT: usize = 2;
+
 impl Hani {
     /// Count the stamps just laid into the frame being timed.
     fn count_stamps(&self) {
@@ -184,15 +189,7 @@ impl Hani {
             // Past the last early return, so the recorder opens on the body
             // that is about to be warped and not a moment sooner.
             self.arm_recorder();
-            let symmetry = self.framed_symmetry();
-            self.move_stroke.begin(
-                self.brush_scratch.settle(self.doc.active_volume_mut()),
-                &brush,
-                point,
-                symmetry,
-                MIRROR_CENTRE,
-            );
-            self.move_grab = Some(point);
+            self.lock_at(&brush, point);
         }
         let Some(grab) = self.move_grab else {
             return;
@@ -222,20 +219,33 @@ impl Hani {
         }
     }
 
-    /// Warp what is locked to `target`, and lock again if that used it up.
-    fn lay_the_drag(&mut self, grab: Vec3, target: Vec3, pressure: f32) {
-        let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
-        self.move_stroke.drag_to(volume, target, pressure);
+    /// Lock the field round `at` for Move, with the cross-section in hand.
+    fn lock_at(&mut self, brush: &Brush, at: Vec3) {
+        let profile = self.profile_for(*brush);
+        let symmetry = self.framed_symmetry();
+        self.move_stroke.begin_shaped(
+            self.brush_scratch.settle(self.doc.active_volume_mut()),
+            brush,
+            profile,
+            at,
+            symmetry,
+            MIRROR_CENTRE,
+        );
+        self.move_grab = Some(at);
+    }
 
+    /// Warp what is locked to `target`, and lock again if that used it up.
+    fn lay_the_drag(&mut self, mut grab: Vec3, target: Vec3, pressure: f32) {
         // Re-anchor once this lock has warped as far as it safely can, and let
         // the drag carry on from where the material now is.
         //
-        // Without this a gesture stops dead at `Brush::max_drag`, which is a
-        // quarter of the fold threshold and only a millimetre and a half for
-        // the default 3 mm brush -- the surface simply refuses to follow the
-        // cursor any further, which is exactly the "it does something, but not
-        // what I expected" complaint. The cap itself cannot just be raised: past
-        // the fold threshold a domain warp turns the field back through itself.
+        // Without this a gesture stops dead at `Brush::max_drag`, which is
+        // three quarters of the fold threshold and only a millimetre and a
+        // half for a 3 mm brush with the smooth curve -- the surface simply
+        // refuses to follow the cursor any further, which is exactly the "it
+        // does something, but not what I expected" complaint. The cap itself
+        // cannot just be raised: past the fold threshold a domain warp turns
+        // the field back through itself.
         // Chaining fold-safe warps gives unlimited reach without ever crossing
         // it. ZBrush can drag as far as it likes because it moves mesh vertices,
         // which stretch; a field has to be re-locked instead.
@@ -243,19 +253,20 @@ impl Hani {
         // Safe inside one stroke because `record_for_undo` captures a brick the
         // first time it is touched and not again, so a chain of locks is still
         // one undo entry.
-        if self.move_stroke.is_at_the_limit() {
-            let brush = self.effective_brush();
+        //
+        // More than one of them to an event, since the edge round a wide flat
+        // middle is steep and a lock of it short: with one alone the surface
+        // fell behind the pointer. No more than that, so that a flick across
+        // the screen does not hold the window; the events after it catch up.
+        for _ in 0..LOCKS_AN_EVENT {
+            let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
+            self.move_stroke.drag_to(volume, target, pressure);
+            if !self.move_stroke.is_at_the_limit() {
+                break;
+            }
             self.carry_paint_after_a_lock();
-            let carried = grab + self.move_stroke.applied();
-            let symmetry = self.framed_symmetry();
-            self.move_stroke.begin(
-                self.brush_scratch.settle(self.doc.active_volume_mut()),
-                &brush,
-                carried,
-                symmetry,
-                MIRROR_CENTRE,
-            );
-            self.move_grab = Some(carried);
+            grab += self.move_stroke.applied();
+            self.lock_at(&self.effective_brush(), grab);
         }
 
         self.perf.stamps = 1;
@@ -426,6 +437,7 @@ impl Hani {
         // kind, which it does not read, and Smooth's strength, which it must
         // not -- the mask keeps its own.
         let brush = self.brush;
+        let profile = self.profile_for(brush);
         let lean = self.pen_lean();
         let tangent = self.stroke.direction().unwrap_or(Vec3::ZERO);
 
@@ -443,8 +455,9 @@ impl Hani {
             // than settling solid nearly to it: `hani_core::mask_stroke`.
             let symmetry = self.framed_symmetry();
             if let Some(stroke) = &mut self.mask_stroke {
-                stroke.stamp(
+                stroke.stamp_shaped(
                     &brush,
+                    profile,
                     self.doc.active_volume_mut(),
                     &stamp,
                     symmetry,
@@ -700,8 +713,8 @@ impl Hani {
     /// [`Hani::stroke_touch`]. Over the paint brush taken up in Sculpt it is
     /// Sculpt's Smooth.
     ///
-    /// **And with Smooth's own falloff** (its Round shape too, in
-    /// [`Hani::profile_for`]), since each tool has its own (issue 446). The
+    /// **And with Smooth's own falloff** (its Round shape and flat middle
+    /// too, in [`Hani::profile_for`]), since each tool has its own (issue 446). The
     /// radius is the one exception, above.
     ///
     /// Over an insert, a cable or the stamp in Sculpt too. A stroke is what
@@ -712,7 +725,7 @@ impl Hani {
         // it was at its press. See `app/shift_smooths.rs`.
         let smoothing = self.smoothing();
         // With the mask up, Shift is the mask's Blur at the mask's own size,
-        // falloff and strength (`mask_stroke_to` strokes with `self.brush`),
+        // falloff and strength (`mask_to` strokes with `self.brush`),
         // so the ring shows those and none of Smooth's (the review of pull
         // request 574, T2).
         if !smoothing || self.tool == Tool::Mask {

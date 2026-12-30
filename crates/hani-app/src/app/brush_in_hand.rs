@@ -28,13 +28,14 @@
 //! brush file keeps of a brush (`Hani::preset_now`), and which kept brush
 //! it was taken up as.
 //!
-//! - **Its kind**, and with it its size, strength, falloff and round
-//!   cross-section, which are its kind's own and are taken back with it
+//! - **Its kind**, and with it its size, strength and falloff, the round
+//!   cross-section and the flat middle among it, which are its kind's own
+//!   and are taken back with it
 //!   (`app/tool_own.rs`, issue 446): with the mask up or not, since under
 //!   the mask the numbers in hand are the mask's and the brush's wait
 //!   with it.
-//! - **What it does and how its stroke goes:** the amounts of its own, the
-//!   plateau, building up, the dabs, the lead and the size from pressure.
+//! - **What it does and how its stroke goes:** the amounts of its own,
+//!   building up, the dabs, the lead and the size from pressure.
 //!   The lead and the size from pressure were one setting in every
 //!   workspace until this; a brush file keeps them, so they are the
 //!   brush's now, and Paint's brush has its own.
@@ -68,7 +69,7 @@
 //! # A part over the brush
 //!
 //! A part taken up puts away what of the brush would shape round it (the
-//! amounts of its own, the round, the plateau, the stamp and the rest:
+//! amounts of its own, the stamp and the rest:
 //! `StudioState::put_away`). That was the brush lost: Sculpt, Transform,
 //! Place, the gizmo, Sculpt, and Rivets came back as Draw with Stamp off.
 //! So the brush in hand when a part is taken up is held under it
@@ -118,13 +119,13 @@
 //! # The model changed size while a brush was kept
 //!
 //! A brush's size is in millimetres. A change of the working size scales
-//! the brush in hand with the model (`app/working_size.rs`), and a mesh
-//! taken in sets it to a twentieth of the mesh (`Hani::adopt_import`): the
-//! size of every other tool is scaled and set the same way
-//! ([`Hani::sizes_kept`]), or it would come back the size it was against a
-//! model that is not. A file opened sets the size in hand from the file
-//! and leaves the others, which are held to what the file's lattice allows
-//! when brought out (`Hani::settle_own`).
+//! the brush in hand with the model (`app/working_size.rs`), and the size of
+//! every other tool the same way ([`Hani::sizes_kept`]), or it would come
+//! back the size it was against a model that is not. Another document,
+//! opened, begun or taken in, starts every tool but the one in hand afresh
+//! ([`Hani::tools_start_afresh`], issue 579): the brush kept comes back with
+//! what it does, and with its size, falloff and strength as a brush first
+//! taken up has them.
 //!
 //! A stroke open on the way out is ended there, as letting go would end it,
 //! and the drag is let go: it does not go on in the workspace entered with
@@ -152,7 +153,6 @@ pub(super) struct Held {
     /// own (`app/tool_own.rs`).
     pub kind: BrushKind,
     pub custom: Option<hani_core::brush::compound::Actions>,
-    pub plateau: f32,
     pub build_up: bool,
     pub dabs: f32,
     pub lazy_px: f32,
@@ -177,7 +177,6 @@ impl Held {
         Self {
             kind: BrushKind::Paint,
             custom: None,
-            plateau: 0.0,
             build_up: true,
             dabs: 0.0,
             stamp_on: false,
@@ -195,7 +194,6 @@ impl Hani {
         Held {
             kind: self.brush.kind,
             custom: studio.custom,
-            plateau: studio.plateau,
             build_up: studio.build_up,
             dabs: studio.dabs,
             lazy_px: studio.lazy_px,
@@ -215,7 +213,6 @@ impl Hani {
         self.retool(|app| app.brush.kind = held.kind);
         let studio = &mut self.studio;
         studio.custom = held.custom;
-        studio.plateau = held.plateau;
         studio.build_up = held.build_up;
         studio.dabs = held.dabs;
         studio.lazy_px = held.lazy_px;

@@ -2,7 +2,7 @@
 
 //! What the application keeps that names a row, a layer or a point of the
 //! document, held past the thing it names (issues 360, 584, 346, 339 and
-//! 364).
+//! 364), and the tools' own sizes, which were for the model that went (579).
 //!
 //! The rows of every document are numbered from one, so a name kept past its
 //! document names a row of the next one. Each rule here is held on every
@@ -12,7 +12,7 @@
 use glam::{Vec2, Vec3};
 use hani_core::paint::layers::Blend;
 use hani_core::solid::Form;
-use hani_core::{BrushKind, Facing, NodeId, PrimitiveKind, Volume};
+use hani_core::{BrushKind, Facing, FalloffCurve, NodeId, PrimitiveKind, Volume};
 
 use super::adding::{Insert, PLACED};
 use super::booleans::BooleanMessage;
@@ -65,9 +65,11 @@ fn kept(name: &str) -> Kept {
 
 impl Road {
     /// The road taken with nothing unsaved. An import over more bodies than
-    /// one asks all the same, and is told to go on.
+    /// one asks all the same, as every road does over a stroke under way,
+    /// and is told to go on.
     fn take(self, app: &mut Hani, kept: &Kept) {
         app.unsaved = false;
+        let asks = self == Road::Import || app.has_a_body_in_hand();
         let documents = app.documents;
         let path = kept.path.clone();
         let message = match self {
@@ -95,7 +97,7 @@ impl Road {
             }
         };
         update(app, message);
-        if self == Road::Import && app.confirm.is_some() {
+        if asks && app.confirm.is_some() {
             update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
         }
         assert!(app.confirm.is_none(), "{self:?}: a card asked");
@@ -1240,7 +1242,7 @@ fn the_brush_under_a_part_let_go_comes_back() {
         assert_eq!((brush.2, brush.3, brush.4), (0.4, 0.7, false));
         let what = what(&app);
         update(&mut app, Message::Add(AddMessage::Chosen(Some(what))));
-        assert_eq!((app.studio.plateau, app.studio.dabs), (0.0, 0.0), "a part takes neither");
+        assert_eq!(app.studio.dabs, 0.0, "a part takes no dabs");
         (app, brush)
     };
     // The radius is held to what the document in place allows, and an import
@@ -1264,5 +1266,121 @@ fn the_brush_under_a_part_let_go_comes_back() {
         update(&mut app, Message::Workbench(WorkbenchMessage::Left));
         assert!(!app.on_the_bench() && !app.inserting(), "{which}");
         assert_eq!(set(&app), brush, "{which}: back from the bench");
+    }
+}
+
+/// A tool by its name, and how it is taken up.
+type Tooled = (&'static str, fn(&mut Hani));
+
+/// The tools of the test below, each taken up by the messages a person's
+/// clicks send, over whatever was in hand.
+const TOOLS: [Tooled; 5] = [
+    ("Draw", |app| take_a_brush(app, BrushKind::Draw)),
+    ("Smooth", |app| take_a_brush(app, BrushKind::Smooth)),
+    ("Move", |app| {
+        update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(app, Message::RailChosen(Rail::Move));
+    }),
+    ("the mask", |app| {
+        update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(app, Message::RailChosen(Rail::Mask));
+    }),
+    ("the paint brush", |app| update(app, Message::WorkspaceChosen(Workspace::Paint))),
+];
+
+fn take_a_brush(app: &mut Hani, kind: BrushKind) {
+    update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(app, Message::RailChosen(Rail::Brush));
+    update(app, Message::BrushKindChanged(kind));
+}
+
+/// Another document starts every tool but the one in hand afresh: at the size
+/// and falloff in hand, and its kind's own strength, as at the start of a run
+/// (issue 579). What the tools were left at over a large model was brought out
+/// over a small one. With each tool in hand at the swap in turn, on every
+/// road; and with the workbench gone to and left, which is no other document,
+/// each tool is as it was.
+#[test]
+fn the_tools_numbers_go_with_their_document() {
+    let kept = kept("579-tools");
+    let falloffs = [
+        FalloffCurve::Sharp,
+        FalloffCurve::Wide,
+        FalloffCurve::Linear,
+        FalloffCurve::Sharp,
+        FalloffCurve::Wide,
+    ];
+    let set_up = |last: usize| {
+        let mut app = with_ball(8.0);
+        // The one in hand at the swap last.
+        for at in (0..TOOLS.len()).map(|step| (last + 1 + step) % TOOLS.len()) {
+            TOOLS[at].1(&mut app);
+            update(&mut app, Message::BrushRadiusChanged(1.0 + at as f32 * 0.5));
+            update(&mut app, Message::BrushStrengthChanged(0.11 + at as f32 * 0.02));
+            update(&mut app, Message::FalloffChanged(falloffs[at]));
+        }
+        app
+    };
+    let numbers = |app: &Hani| (app.brush.radius, app.brush.falloff, app.brush.strength);
+    // One tool in hand at the swap on every road, and every tool on one.
+    let ways = (0..ROADS.len()).map(|at| (ROADS[at], at % TOOLS.len()));
+    let ways = ways.chain((0..TOOLS.len()).map(|last| (Road::Open, last)));
+    for (road, last) in ways {
+        let (held, _) = TOOLS[last];
+        for (at, (tool, take_up)) in TOOLS.iter().enumerate().filter(|(at, _)| *at != last) {
+            let mut app = set_up(last);
+            road.take(&mut app, &kept);
+            let (radius, falloff, _) = numbers(&app);
+            assert_eq!(falloff, falloffs[last], "{road:?}: {held} was in hand, and lost its own");
+            take_up(&mut app);
+            let (size, curve, strength) = numbers(&app);
+            let said = format!("{road:?} with {held} in hand: {tool}");
+            assert_eq!((size, curve), (radius, falloff), "{said}");
+            assert_ne!(strength, 0.11 + at as f32 * 0.02, "{said} kept its strength");
+        }
+    }
+    let mut app = set_up(0);
+    update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+    update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+    for (at, (tool, take_up)) in TOOLS.iter().enumerate() {
+        take_up(&mut app);
+        let left = (1.0 + at as f32 * 0.5, falloffs[at], 0.11 + at as f32 * 0.02);
+        assert_eq!(numbers(&app), left, "{tool}, back from the workbench");
+    }
+}
+
+/// A file opened in the middle of a stroke: the stroke ends on the document it
+/// was on, with the numbers it had, and the tools start afresh over the next.
+/// The brush in hand is one kept, changed, and a part is in hand over it.
+#[test]
+fn a_file_opened_in_the_middle_of_a_stroke_starts_the_tools_afresh() {
+    let kept = kept("579-stroke");
+    for part in [None, Some(Insert::Shape(Form::Ball))] {
+        let mut app = with_ball(8.0);
+        take_a_brush(&mut app, BrushKind::Smooth);
+        update(&mut app, Message::BrushRadiusChanged(3.5));
+        let at = |app: &Hani| {
+            let brushes = app.studio.presets.palette();
+            brushes.iter().position(|(brush, _)| brush.name == "Clay").expect("Clay")
+        };
+        let clay = at(&app);
+        update(&mut app, Message::Studio(StudioMessage::PresetChosen(clay)));
+        update(&mut app, Message::BrushRadiusChanged(1.5));
+        update(&mut app, Message::Add(AddMessage::Chosen(part)));
+        update(&mut app, pressed(CENTRE));
+        update(&mut app, moved([CENTRE[0] + 12.0, CENTRE[1]]));
+        assert!(app.has_a_body_in_hand(), "{part:?}: no stroke is under way");
+        Road::Open.take(&mut app, &kept);
+        assert!(!app.has_a_body_in_hand(), "{part:?}: the stroke went on over the next");
+        assert_eq!(app.brush.kind, BrushKind::Clay, "{part:?}");
+        assert_eq!(app.inserting(), part.is_some(), "{part:?}: a shape is no document's");
+        update(&mut app, released());
+        let radius = app.brush.radius;
+        assert_ne!(radius, 3.5);
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        assert_eq!((app.brush.kind, app.brush.radius), (BrushKind::Clay, radius), "{part:?}");
+        update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+        assert_eq!(app.brush.radius, radius, "{part:?}: Smooth kept the last model's size");
+        assert_eq!(app.brush.strength, BrushKind::Smooth.default_strength(), "{part:?}");
     }
 }

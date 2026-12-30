@@ -23,6 +23,10 @@
 // something broken -- which is the safe direction for a change that cannot be
 // tested from this machine.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// A moment less a length of time stops the program where the clock began
+// later than that, as it does on Windows and macOS soon after they start
+// (issue 309): `checked_sub`, and in a test `hani_core::testing::ago`.
+#![deny(clippy::unchecked_time_subtraction)]
 
 mod app;
 mod breadcrumbs;

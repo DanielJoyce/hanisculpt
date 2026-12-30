@@ -4,11 +4,13 @@
 //! and warps that copy by the whole drag at every pointer event, and
 //! [`Brush::max_drag`] is the furthest it may carry the surface.
 
+use contracts::debug_requires;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashSet;
 
+use super::compound::{Profile, Slope};
 use super::locked_fills::LockedFills;
-use super::{Brush, FalloffCurve, Skipping, Symmetry, Writable};
+use super::{Brush, Skipping, Symmetry, Writable};
 use crate::brick::BrickCoord;
 use crate::mask::{PROTECTED, UNMASKED, resolved};
 use crate::paint::drift::{DriftRegion, STRAY};
@@ -22,8 +24,8 @@ use crate::volume::{Bits, BrickPreview, BrickVerdict, Held, Volume};
 ///
 /// A domain warp folds the field back through itself once the displacement
 /// changes faster than the distance it is spread over, which happens at
-/// `radius / falloff.max_slope()` exactly. Backing off to three quarters of
-/// that keeps the warp comfortably invertible for every falloff curve, and
+/// `radius / profile.max_slope(..)` exactly. Backing off to three quarters of
+/// that keeps the warp comfortably invertible for every cross-section, and
 /// buys a property the reads depend on: the source of every voxel a Move
 /// touches stays inside the brush's own box, so the box that is read and the
 /// box that is written are the same one. See [`MoveStroke`].
@@ -42,15 +44,16 @@ pub(super) const MOVE_DRAG_MARGIN: f32 = 0.75;
 const MOVE_SETTLE_VOXELS: f32 = 0.25;
 
 impl Brush {
-    /// Furthest one Move gesture may carry the surface, in world units.
+    /// Furthest one lock of Move may carry the surface, in world units, on a
+    /// lattice of `voxel_size`, with the brush's own curve.
     ///
     /// The displacement is the drag times a falloff, so it changes by up to
-    /// `drag * falloff.max_slope() / radius` per unit of distance across the
-    /// brush. Once that reaches 1 the warp stops being invertible and the field
-    /// folds back through itself, which is a crease that no amount of narrow
-    /// band clamping catches. [`MOVE_DRAG_MARGIN`] backs off from that
-    /// threshold, giving half the radius for the default smooth falloff, three
-    /// quarters for the linear one and a quarter for the two steep cubics.
+    /// `drag * max_slope / radius` per unit of distance across the brush. Once
+    /// that reaches 1 the warp stops being invertible and the field folds back
+    /// through itself, which is a crease that no amount of narrow band clamping
+    /// catches. [`MOVE_DRAG_MARGIN`] backs off from that threshold, giving half
+    /// the radius for the default smooth falloff, three quarters for the linear
+    /// one and a quarter for the two steep cubics.
     ///
     /// It is not much of a restriction in practice, because this formulation
     /// saturates near there anyway: the source of a voxel is `p - drag * w(p)`,
@@ -60,9 +63,24 @@ impl Brush {
     /// user can see and work with. It does not tear, and it does not smear a
     /// rim value across the brush, because the cap is exactly what keeps every
     /// read inside the locked box.
-    pub fn max_drag(&self) -> f32 {
-        self.radius * MOVE_DRAG_MARGIN / self.falloff.max_slope()
+    pub fn max_drag(&self, voxel_size: f32) -> f32 {
+        max_drag(Profile::of(self.falloff), self.radius, voxel_size)
     }
+}
+
+/// [`Brush::max_drag`] of a cross-section that need not be a falloff curve.
+///
+/// A flat middle leaves the slope less of the radius to fall over, and the
+/// dome is upright at the rim, where no drag at all would be short enough if
+/// the field were read between the voxels. It is not: what may not fold is
+/// one voxel over the next, so the slope is asked over the width of a voxel
+/// ([`Profile::max_slope`]). That also means that a drag of three quarters of
+/// a voxel is always safe, and a brush of few voxels with a wide flat middle
+/// is not held below the least a gesture lays ([`MOVE_SETTLE_VOXELS`]).
+#[debug_requires(radius > 0.0 && voxel_size > 0.0, "a brush and a lattice of some size")]
+#[debug_ensures(ret > 0.0 && ret < radius.max(voxel_size), "a lock carries less than the brush")]
+pub(super) fn max_drag(profile: Profile, radius: f32, voxel_size: f32) -> f32 {
+    radius * MOVE_DRAG_MARGIN / profile.max_slope(voxel_size / radius)
 }
 
 /// One locked copy of the field: the gesture itself, or one of its mirrors.
@@ -239,7 +257,11 @@ pub struct MoveStroke {
     /// Locked with the anchors, so dragging the radius slider mid-gesture
     /// cannot invalidate the boxes that were snapshotted for it.
     brush: Brush,
+    /// The cross-section the gesture is spread over, locked as the brush is.
+    slope: Slope,
     max_drag: f32,
+    /// How long a drag uses the lock up. See [`MoveStroke::is_at_the_limit`].
+    limit: f32,
     /// The displacement already standing in the volume, so an event that has
     /// not moved the pointer is free.
     applied: Vec3,
@@ -278,8 +300,23 @@ impl MoveStroke {
     /// [`BrushScratch::settle`]: super::BrushScratch::settle
     pub fn begin(
         &mut self,
+        volume: Writable<'_>,
+        brush: &Brush,
+        at: Vec3,
+        symmetry: Symmetry,
+        centre: Vec3,
+    ) {
+        self.begin_shaped(volume, brush, Profile::of(brush.falloff), at, symmetry, centre);
+    }
+
+    /// [`MoveStroke::begin`] with a cross-section that is more than the
+    /// brush's own falloff curve: one with a flat middle, which is carried
+    /// whole.
+    pub fn begin_shaped(
+        &mut self,
         mut volume: Writable<'_>,
         brush: &Brush,
+        profile: Profile,
         at: Vec3,
         symmetry: Symmetry,
         centre: Vec3,
@@ -289,10 +326,18 @@ impl MoveStroke {
         self.end(&mut volume);
         let volume: &Volume = &volume;
         self.brush = *brush;
-        self.max_drag = brush.max_drag() * mask_drag_scale(volume);
+        self.slope = profile.slope();
+        self.max_drag = 0.0;
         if brush.radius <= 0.0 || brush.strength <= 0.0 {
             return;
         }
+        let voxel_size = volume.voxel_size();
+        self.max_drag = max_drag(profile, brush.radius, voxel_size) * mask_drag_scale(volume);
+        // As near to the cap as a drag can stop and the rest of the way be too
+        // short to lay: past it no event would move anything again, and the
+        // surface would stand where it was with the pointer gone on.
+        let left = (self.max_drag * 0.02).max(voxel_size * MOVE_SETTLE_VOXELS);
+        self.limit = self.max_drag - left;
 
         for flip in symmetry.twins(centre).iter() {
             let origin = flip.point(at);
@@ -318,10 +363,21 @@ impl MoveStroke {
                 .iter()
                 .any(|other| one.origin.distance(other.origin) < diameter)
         });
-        let read = Vec3::splat(brush.radius + if crowded { self.max_drag } else { 0.0 });
+        // A slope that is steeper than the drag allows for within the width of
+        // a voxel (the dome's at its rim) has places between the voxels that
+        // are read from past the rim, by less than a voxel.
+        let steepest = self.max_drag * profile.max_slope(0.0) / brush.radius;
+        let past = if crowded {
+            self.max_drag
+        } else if steepest >= 1.0 {
+            voxel_size
+        } else {
+            0.0
+        };
+        let read = Vec3::splat(brush.radius + past);
 
         // The furthest from itself that a voxel's paint can come.
-        let reach = (self.max_drag / volume.voxel_size()).ceil() as i32 + 1 + STRAY;
+        let reach = (self.max_drag / voxel_size).ceil() as i32 + 1 + STRAY;
         for (index, anchor) in self.anchors.iter().enumerate() {
             if self.locked.len() <= index {
                 self.locked.push(Locked::default());
@@ -668,7 +724,7 @@ impl MoveStroke {
             anchors: &self.anchors,
             drag: self.applied,
             inverse_radius: 1.0 / self.brush.radius,
-            falloff: self.brush.falloff,
+            slope: self.slope,
             cap: self.max_drag,
             voxel_size,
         }
@@ -691,7 +747,7 @@ impl MoveStroke {
     }
 
     fn at_the_limit(&self, drag: Vec3) -> bool {
-        self.max_drag > 0.0 && drag.length() >= self.max_drag * 0.98
+        self.max_drag > 0.0 && drag.length() >= self.limit
     }
 
     /// How far the surface has actually been carried so far, after the gain
@@ -719,9 +775,11 @@ impl MoveStroke {
 /// mask the gradient the warp actually applies is that of `w * free`, and
 /// `|grad(w * free)| <= |grad w| + |grad free|`. Halving the cap covers the
 /// second term exactly when the mask's own gradient is no steeper than the
-/// brush's falloff, which holds for any mask painted at a comparable radius
-/// and for any blurred one. It does not hold for a mask painted with a much
-/// smaller brush, which is why every path that writes the mask writes a
+/// brush's falloff, which holds for a mask painted at a comparable radius
+/// with the same cross-section, and for a blurred one. It does not hold for a
+/// mask painted with a much smaller brush, or with a flat middle so wide that
+/// its edge is a step (at a plateau of 0.95 the whole fall is in a twentieth
+/// of the radius), which is why every path that writes the mask writes a
 /// FEATHERED edge and never a step -- see [`crate::mask`].
 ///
 /// One bool probe per gesture, not per event: an unmasked body pays nothing and
@@ -736,7 +794,7 @@ struct Warp<'a> {
     anchors: &'a [MoveAnchor],
     drag: Vec3,
     inverse_radius: f32,
-    falloff: FalloffCurve,
+    slope: Slope,
     cap: f32,
     voxel_size: f32,
 }
@@ -752,7 +810,7 @@ impl Warp<'_> {
     #[inline]
     fn displacement(&self, position: Vec3) -> Option<Vec3> {
         let weight = |anchor: &MoveAnchor| {
-            self.falloff.weight(position.distance(anchor.origin) * self.inverse_radius)
+            self.slope.weight(position.distance(anchor.origin) * self.inverse_radius)
         };
         // The overwhelmingly common case, and the one the bound on the read box was
         // proved for. Kept separate so symmetry costs nothing when it is off.
@@ -810,7 +868,7 @@ impl Warp<'_> {
         let near = origin.clamp(box_min, box_max).distance(origin);
         let far = (origin - box_min).abs().max((origin - box_max).abs()).length();
         let weight =
-            |distance: f32| self.falloff.weight(distance * self.voxel_size * self.inverse_radius);
+            |distance: f32| self.slope.weight(distance * self.voxel_size * self.inverse_radius);
         let most = weight(near);
         if most <= 0.0 {
             return None;
@@ -855,7 +913,7 @@ impl Warp<'_> {
         let mut reached = false;
         for one in self.anchors {
             let near = one.origin.clamp(box_min, box_max).distance(one.origin);
-            let weight = self.falloff.weight(near * self.inverse_radius);
+            let weight = self.slope.weight(near * self.inverse_radius);
             if weight <= 0.0 {
                 continue;
             }
