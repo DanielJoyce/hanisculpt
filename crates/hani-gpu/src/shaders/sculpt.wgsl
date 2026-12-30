@@ -291,9 +291,8 @@ fn surrounding(r: vec3<f32>, roughness: f32) -> vec3<f32> {
 // A surface lit by the rig: `n` the normal in view space, `nw` in the world,
 // `glint` the normal what it reflects is taken about (a flake's, on a
 // metallic paint, and `n` itself everywhere else), `thin` how thin the
-// surface is here, 0..1. `hani_gpu::lights::shade` is this in Rust, and the
-// offscreen tests `the_rust_model_is_the_shaders` and
-// `the_rust_model_is_the_shaders_on_a_metallics_flakes` hold the two together.
+// surface is here, 0..1. `hani_gpu::lights::shade` is this in Rust, and every
+// offscreen test that calls `assert_is_the_twin` holds the two together.
 fn shade(s: Surface, n: vec3<f32>, nw: vec3<f32>, glint: vec3<f32>, thin: f32) -> vec3<f32> {
     let ground = uniforms.lights.ground.rgb;
     let hemisphere = mix(ground, uniforms.lights.sky.rgb, clamp(nw.y * 0.5 + 0.5, 0.0, 1.0));

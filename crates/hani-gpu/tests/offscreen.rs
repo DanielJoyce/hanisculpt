@@ -3761,7 +3761,7 @@ fn the_rust_model_is_the_shaders() {
     // Nearer the silhouette than the other tests go, where the rim is.
     let points = facing_by(0.1, camera.1, eye);
     let mut compared = 0;
-    for rig in [Rig::default(), fixed] {
+    for rig in [Rig::default(), fixed.clone()] {
         for material in Material::ALL {
             let block = hani_gpu::LightBlock::new(&rig, material);
             let frame = lit_frame(&mut harness, smooth_ball(), camera, block, false);
@@ -3774,6 +3774,25 @@ fn the_rust_model_is_the_shaders() {
         }
     }
     assert_eq!(compared, 10);
+
+    // And from the inside, where a face is seen from behind and is turned to
+    // the eye: from the ball's middle, each pixel's way out is its normal's
+    // way back.
+    let camera = looking(toward, -toward.normalize() * 10.0, 10.0);
+    let back = camera.1.inverse();
+    let block = hani_gpu::LightBlock::new(&fixed, Material::Clay);
+    let frame = lit_frame(&mut harness, smooth_ball(), camera, block, false);
+    let wanted = (0..HEIGHT).flat_map(|y| (0..WIDTH).map(move |x| (x, y))).map(|(x, y)| {
+        let ndc = Vec3::new(
+            (x as f32 + 0.5) / WIDTH as f32 * 2.0 - 1.0,
+            1.0 - (y as f32 + 0.5) / HEIGHT as f32 * 2.0,
+            1.0,
+        );
+        let world = -back.project_point3(ndc).normalize();
+        let normal = camera.0.transform_vector3(world).normalize();
+        (x, y, shade(&block, camera.0, &Material::Clay.surface(), normal, world, normal, 0.0))
+    });
+    assert_is_the_twin("Clay from the inside", &frame, 1, wanted);
     assert!(points.len() > 20_000);
 }
 
@@ -5201,21 +5220,34 @@ fn the_rust_model_is_the_shaders_on_a_metallics_flakes() {
     let gold = [210, 170, 70];
     let metallic = || coated(smooth_ball(), Coat::Metal(gold, Finish::Metallic));
     let under_gloss = || coated(smooth_ball(), Coat::VarnishedMetallic(gold, Finish::Gloss));
+    let half_laid = |volume: &mut Volume| {
+        let reach = (MODEL_RADIUS / VOXEL_SIZE) as i32 + 24;
+        volume.edit_paint(IVec3::splat(-reach), IVec3::splat(reach), |_, _, _, _| {
+            [gold[0], gold[1], gold[2], 128]
+        });
+    };
     let half_a_coat = || {
         let mut volume = smooth_ball();
         volume.add_layer("Metal", Blend::Normal).expect("room");
         let meta = volume.layers().metas()[1].clone();
         volume.set_layer_meta(1, LayerMeta { metal: true, chrome: false, ..meta });
-        let reach = (MODEL_RADIUS / VOXEL_SIZE) as i32 + 24;
-        volume.edit_paint(IVec3::splat(-reach), IVec3::splat(reach), |_, _, _, _| {
-            [gold[0], gold[1], gold[2], 128]
-        });
+        half_laid(&mut volume);
         volume
     };
-    let balls: [(&str, &dyn Fn() -> Volume, bool); 3] = [
-        ("metallic", &metallic, false),
-        ("metallic under gloss", &under_gloss, false),
-        ("half a coat of metallic", &half_a_coat, true),
+    let half_chrome = || {
+        let mut volume = metallic();
+        volume.add_layer("Chrome", Blend::Normal).expect("room");
+        let meta = volume.layers().metas()[2].clone();
+        volume.set_layer_meta(2, LayerMeta { metal: true, chrome: true, ..meta });
+        half_laid(&mut volume);
+        volume
+    };
+    // Each ball, how much of it is painted, and how much of it is flakes.
+    let balls: [(&str, &dyn Fn() -> Volume, f32, f32); 4] = [
+        ("metallic", &metallic, 1.0, 1.0),
+        ("metallic under gloss", &under_gloss, 1.0, 1.0),
+        ("half a coat of metallic", &half_a_coat, 0.5, 0.5),
+        ("metallic under half a coat of chrome", &half_chrome, 1.0, 0.5),
     ];
     for ((view_name, camera, eye), size) in [(close, FLAKE_SIZE), (whole, 0.12)] {
         let mut inside = Vec::new();
@@ -5242,7 +5274,7 @@ fn the_rust_model_is_the_shaders_on_a_metallics_flakes() {
         } else {
             assert!(fading * 2 > inside.len(), "{fading} of {} fading", inside.len());
         }
-        for (name, ball, part) in balls {
+        for (name, ball, painted, flaked) in balls {
             for (rig_name, rig) in
                 [("Sky", hani_gpu::rigs::sky()), ("Studio", hani_gpu::rigs::studio())]
             {
@@ -5253,13 +5285,12 @@ fn the_rust_model_is_the_shaders_on_a_metallics_flakes() {
                 let on = IVec3::new(0, (MODEL_RADIUS / VOXEL_SIZE) as i32, 0);
                 let [r, g, b, a] = volume.display_paint().at(on);
                 let amounts = volume.finish_at(on);
-                assert_eq!(part, (100..156).contains(&a), "{name}: a coverage of {a}");
-                assert_eq!(part, amounts.flake < 0.6, "{name}: {amounts:?}");
-                assert!(amounts.flake > 0.4, "{name}: {amounts:?}");
                 let colour = Vec3::from(hani_core::paint::linear([r, g, b]));
                 let base = block.surface().finished(colour, amounts);
                 let top = Surface::paint(colour).finished(colour, amounts);
                 let share = f32::from(a) / 255.0;
+                assert!((share - painted).abs() < 0.1, "{name}: painted by {share}");
+                assert!((amounts.flake - flaked).abs() < 0.1, "{name}: {amounts:?}");
                 let frame = sparkling_frame(&mut harness, volume, camera, block, None, size);
                 let mut leant = 0;
                 let wanted = inside.iter().map(|(x, y, point, footprint)| {
@@ -5278,7 +5309,11 @@ fn the_rust_model_is_the_shaders_on_a_metallics_flakes() {
                 // normal and the sphere's are to either side of it in a few
                 // flakes: 139 of 34,098 pixels under the Sky with the whole
                 // ball in view (measured on lavapipe), and none close in.
-                let strays = if view_name == "whole" && amounts.coat > 0.0 { 8 } else { 1 };
+                let strays = if amounts.coat > 0.0 && (view_name, rig_name) == ("whole", "Sky") {
+                    8
+                } else {
+                    1
+                };
                 assert_is_the_twin(&what, &frame, strays, wanted);
                 assert!(leant * 4 > inside.len(), "{what}: only {leant} leant");
             }
@@ -5314,6 +5349,55 @@ fn the_glow_of_a_thin_edge_is_the_rust_models() {
         brighter = brighter.max(mean_luma(&frame, &points) - mean_luma(&plain, &points));
     }
     assert!(brighter > 5.0, "the glow is worth {brighter} levels at the most");
+}
+
+/// The glow is by how thin an edge is, and an edge only: between none and
+/// all of it on a ball whose signal is taken for a small part of the most,
+/// and none in a hollow scooped out of the ball, however strong the signal.
+#[test]
+fn a_glow_grows_with_the_edge_and_is_not_in_a_hollow() {
+    use hani_core::solid::{Form, How, Join, Placed};
+    use hani_gpu::lights::Material;
+    let Some(mut harness) = Harness::new("glow by the edge") else {
+        return;
+    };
+    let toward = turned(20.0).normalize();
+    let camera = looking(toward, Vec3::ZERO, MODEL_RADIUS * 3.0);
+    let points = on_the_smooth_ball(camera.1, toward * MODEL_RADIUS * 3.0);
+    let block =
+        hani_gpu::LightBlock::new(&hani_gpu::rigs::studio(), Material::Resin([180, 60, 40]));
+    let mut by = |volume: Volume, signal: f32| {
+        let cavity = Some([0.0, signal, 0.0, 0.0]);
+        sparkling_frame(&mut harness, volume, camera, block, cavity, 0.2)
+    };
+    let [none, part, all] =
+        [0.0, 10.0, 1.0e6].map(|signal| mean_luma(&by(smooth_ball(), signal), &points));
+    eprintln!("a ball's mean lightness: {none} with no glow, {part} with part and {all} with all");
+    let share = (part - none) / (all - none);
+    assert!((0.1..0.9).contains(&share), "a part of the signal is {share} of the glow");
+
+    let scooped = || {
+        let mut volume = smooth_ball();
+        let at = toward * MODEL_RADIUS;
+        let scoop = Placed::on(Form::Ball, at, toward, Vec3::Y, 12.0, 0.0).expect("a ball");
+        volume.begin_stroke();
+        Join::new().add(&mut volume, &scoop, How { cut: true, ..How::ADD });
+        drop(volume.end_stroke());
+        volume
+    };
+    let (plain, glowing) = (by(scooped(), 0.0), by(scooped(), 1.0e6));
+    dump("glow-hollow", &glowing);
+    let differ = |keep: &dyn Fn(Vec3) -> bool| {
+        let kept: Vec<_> = points.iter().filter(|(.., point)| keep(*point)).collect();
+        let changed =
+            kept.iter().filter(|(x, y, _)| pixel(&plain, *x, *y) != pixel(&glowing, *x, *y));
+        (changed.count(), kept.len())
+    };
+    // Well inside the scoop's rim, and well outside it.
+    let (hollow, of) = differ(&|point| point.distance(toward * MODEL_RADIUS) < 4.0);
+    assert!(of > 500 && hollow == 0, "{hollow} of {of} pixels of the hollow glow");
+    let (ball, of) = differ(&|point| point.distance(toward * MODEL_RADIUS) > 16.0);
+    assert!(ball * 10 > of * 9, "only {ball} of {of} pixels of the ball round it glow");
 }
 
 // Decals in slots of colour, 2026-11-28 (issue 216). Asked for by the
