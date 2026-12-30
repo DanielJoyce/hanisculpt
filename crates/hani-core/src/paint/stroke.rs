@@ -54,6 +54,7 @@ use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 
 use crate::brick::{BRICK_VOXELS, BrickCoord, NARROW_BAND};
+use crate::brush::behind::{self, BEYOND, Behind, Twins, Under};
 use crate::brush::facing::{self, Side, on_its_side};
 use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::free;
@@ -63,7 +64,7 @@ use crate::volume::plan::Visit;
 use crate::paint::ball::field_read_within;
 use crate::paint::catch::{CatchScratch, Drybrush, Frame, Sponge, ball_for, raised, shut};
 use crate::paint::far_field::Region;
-use crate::paint::mirror::{Alike, Asks};
+use crate::paint::mirror::Asks;
 use crate::paint::{Finish, linear, srgb};
 use crate::surface;
 use crate::volume::Volume;
@@ -315,7 +316,7 @@ pub struct PaintStroke {
     last: Option<End>,
     /// Where the model is its own mirror image: of the field and not of the
     /// stroke, so the next stroke has it as well.
-    alike: Alike,
+    pub(super) twins: Twins,
     scratch: CatchScratch,
 }
 
@@ -442,6 +443,12 @@ impl Sweep {
     #[debug_requires(self.radius > 0.0, "a brush of some size")]
     #[debug_ensures(ret.0 >= 0.0 && (0.0..=1.0).contains(&ret.1), "a distance and a pressure")]
     fn reach(&self, position: Vec3) -> (f32, f32) {
+        self.reach_down(position, 1.0)
+    }
+
+    /// The same, of a brush that goes so many `times` as far up and down.
+    #[inline]
+    fn reach_down(&self, position: Vec3, times: f32) -> (f32, f32) {
         let offset = position - self.from;
         let across = offset - self.axis * offset.dot(self.axis);
         let t = (across.dot(self.along) * self.per_length).clamp(0.0, 1.0);
@@ -449,10 +456,27 @@ impl Sweep {
         let pressed = self.pressed.0 + (self.pressed.1 - self.pressed.0) * t;
         let gap = position - nearest;
         let depth = gap.dot(self.axis);
-        if depth.abs() > self.radius {
+        if depth.abs() > self.radius * times {
             return (2.0, pressed);
         }
         ((gap - self.axis * depth).length() / self.radius, pressed)
+    }
+
+    /// What is behind the side of the model the sweep is on, and each of
+    /// `sides` beside its own, over `bricks`: `None` where the way each
+    /// surface faces says all there is (`brush/behind.rs`).
+    fn behind(
+        &self,
+        volume: &Volume,
+        asks: &Asks,
+        bricks: &[(BrickCoord, IVec3, IVec3)],
+        sides: &[Side],
+        twins: &mut Twins,
+    ) -> Option<Behind> {
+        let (lo, hi) = Self { radius: self.radius * BEYOND, ..*self }.bounds(volume);
+        let within = |at: Vec3, times: f32| self.reach_down(at, times).0 <= 1.0;
+        let from = [self.from, self.to];
+        Under { volume, flip: asks.flip, bricks, from, lo, hi, within }.behind(sides, twins)
     }
 }
 
@@ -463,16 +487,27 @@ impl Sweep {
 /// the pattern, what the surface catches and the pigment's opacity. The catch
 /// preview asks it (`paint/catch.rs`, issue 240), and Smooth
 /// (`paint/smooth.rs`).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(crate) struct Pressed {
     sweep: Sweep,
     falloff: crate::brush::FalloffCurve,
+    behind: Option<Behind>,
 }
 
 impl Pressed {
-    pub fn new(brush: &Brush, stamp: &Stamp) -> Self {
-        let here = End::of(stamp);
-        Self { sweep: Sweep::between(here, here, brush.radius), falloff: brush.falloff }
+    /// `twin` set down on `volume`, asked as `asks` says.
+    pub(super) fn new(
+        volume: &Volume,
+        brush: &Brush,
+        twin: &Stamp,
+        asks: &Asks,
+        twins: &mut Twins,
+    ) -> Self {
+        let here = End::of(&asks.stamp);
+        let sweep = Sweep::between(here, here, brush.radius);
+        let bricks = dab_bricks(volume, brush, twin, asks);
+        let behind = sweep.behind(volume, asks, &bricks, &[sweep.side], twins);
+        Self { sweep, falloff: brush.falloff, behind }
     }
 
     /// How far the brush reaches a world position, 0..=1, whichever way the
@@ -484,13 +519,23 @@ impl Pressed {
         self.falloff.weight(across) * pressed
     }
 
-    /// What of a full touch goes on the voxel at `position`, 0..=1: the
-    /// reach, and none of it on a surface turned away from the stamp. The
-    /// `slope` of the field is asked for only within reach.
+    /// What of a full touch goes on `voxel`, 0..=1, asked at `position`: the
+    /// reach, and none of it on another side of the model than the stamp's.
+    /// The `slope` of the field is asked for only within reach.
     #[inline]
-    pub fn lays(&self, position: Vec3, slope: impl FnOnce() -> Vec3) -> f32 {
+    pub fn lays(&self, voxel: IVec3, position: Vec3, slope: impl FnOnce() -> Vec3) -> f32 {
         let reach = self.reach(position);
-        if reach <= 0.0 { 0.0 } else { reach * self.sweep.side.takes(slope()) }
+        if reach <= 0.0 {
+            return 0.0;
+        }
+        reach * behind::takes(self.behind.as_ref(), &self.sweep.side, voxel, slope())
+    }
+
+    /// How much `voxel` counts to a stamp that reads what is under it, for
+    /// all that the way it faces does not say.
+    #[inline]
+    pub fn before(&self, voxel: IVec3) -> f32 {
+        self.behind.as_ref().map_or(1.0, |behind| behind.before(voxel))
     }
 }
 
@@ -640,6 +685,7 @@ impl PaintStroke {
         let here = End::of(stamp);
         // The first stamp of a stroke is swept from itself.
         let from = self.last.unwrap_or(here);
+        self.twins.start();
         for (index, (flip, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
             // Where a twin is swept from is the mirror image of where the
             // stamp is.
@@ -699,7 +745,7 @@ impl PaintStroke {
         let moved_across =
             if sweep.per_length > 0.0 { sweep.per_length.recip().sqrt() } else { 0.0 };
         let per_reach = moved_across / (2.0 * radius * falloff_mean(brush.falloff)) * COAT as f32;
-        let Self { coverage, scratch, alike, .. } = self;
+        let Self { coverage, scratch, twins, .. } = self;
         // The box the stamp asked of lies in, and the one the paint goes in.
         let asked = sweep.bounds(volume);
         let (lo, hi) = asks.covers(asked);
@@ -714,13 +760,16 @@ impl PaintStroke {
             Catch::Raised(_) | Catch::Specks(_) => Some(ball_for(volume.voxel_size(), radius)),
         };
         let places: Vec<(BrickCoord, IVec3, IVec3)> = place.bricks(voxel_size, (lo, hi)).collect();
+        let sides = [sweep.side, dab.as_ref().map_or(sweep.side, |dab| dab.side)];
+        let behind = sweep.behind(volume, &asks, &places, &sides, twins);
+        let behind = behind.as_ref();
         // Of a twin, the bricks round which the model is the image of the
         // model it is carried from: there it reads the ball the stamp read.
         let images = match (ball, asks.flip) {
             (Some(ball), Some(flip)) => {
                 let within = field_read_within(voxel_size, ball) / voxel_size + NARROW_BAND + 2.0;
                 let bricks: Vec<BrickCoord> = places.iter().map(|place| place.0).collect();
-                alike.round(volume, flip, &bricks, within.ceil() as i32)
+                twins.alike.round(volume, flip, &bricks, within.ceil() as i32)
             }
             _ => vec![false; places.len()],
         };
@@ -781,12 +830,12 @@ impl PaintStroke {
                 if swept.max(dabbed) <= 0.0 {
                     return held;
                 }
-                // Nothing on a surface turned away from the brush, the path
-                // and the stamp at its end each asked by its own way.
+                // Nothing on another side of the model than the brush's, the
+                // path and the stamp at its end each asked by its own way.
                 let slope = asks.slope(slope.read());
-                swept *= sweep.side.takes(slope);
+                swept *= behind::takes(behind, &sweep.side, voxel, slope);
                 if let Some(dab) = &dab {
-                    dabbed *= dab.side.takes(slope);
+                    dabbed *= behind::takes(behind, &dab.side, voxel, slope);
                 }
                 let reach = swept.max(dabbed);
                 if reach <= 0.0 {
