@@ -300,6 +300,42 @@ fn a_size_held_down_by_a_fine_lattice_is_no_change_on_a_coarser() {
     assert_eq!(save_over(&app), None);
 }
 
+/// A brush kept at more than a finer lattice allows, set by hand to the
+/// most it does: that is what its tile gives, and no change.
+#[test]
+fn a_size_set_to_the_most_a_lattice_allows_stands_for_a_bigger_one_kept() {
+    let mut app = app_of_its_own();
+    choose(&mut app, "Clay");
+    size(&mut app, 20.0);
+    save(&mut app);
+    resampled_to(&mut app, 0.15);
+    let most = app.max_radius();
+    assert!(most < 20.0, "nothing holds it down");
+    size(&mut app, most);
+    assert_eq!(save_over(&app), None);
+    choose(&mut app, "Clay");
+    assert_eq!((app.brush.radius, says(&app, "Clay").0), (most, Some(20.0)));
+}
+
+/// Move and the mask go to a strength of 1, and a sculpt saved with one of
+/// them in hand at that opens at it.
+#[test]
+fn a_file_opens_at_the_whole_strength_it_was_saved_at() {
+    for rail in [Rail::Move, Rail::Mask] {
+        let mut app = app_of_its_own();
+        app.welcome = false;
+        update(&mut app, Message::RailChosen(rail));
+        update(&mut app, Message::BrushStrengthChanged(1.0));
+        let path = app.places.data_file("whole.hani").expect("a data directory");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        app.save_project(&path);
+        update(&mut app, Message::BrushStrengthChanged(0.5));
+        update(&mut app, Message::OpenRecent(path));
+        assert!(app.status.starts_with("opened"), "{}", app.status);
+        assert_eq!(app.brush.strength, 1.0, "{rail:?}");
+    }
+}
+
 /// A brush of one's own forgotten, in hand or put by, and another taken in
 /// under its name: that one is not what is in hand, and Save does not go
 /// over it.
