@@ -527,8 +527,8 @@ type Pictures = (HashMap<String, Picture>, u64);
 /// the first time it is asked for and kept. Asked for at another size, it is
 /// looked at again and the brush not run again. See the module
 /// documentation. One made without its model for want of memory is made
-/// again once there is more (`models::ready_to_picture`, issue 824). `most` pictures are kept, or this
-/// one alone.
+/// again once there is more (`models::ready_to_picture`, issue 824). `most`
+/// pictures are kept, or this one alone.
 pub(super) fn handle(preset: &Preset, room: ReadRoom, tall: usize, most: usize) -> Handle {
     static KEPT: LazyLock<Mutex<Pictures>> = LazyLock::new(Mutex::default);
     let drawn = |slab: &FieldRegion| {

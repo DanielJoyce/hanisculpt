@@ -578,11 +578,8 @@ fn a_press_takes_the_status_line_off_the_bar_and_does_not_erase_it() {
     };
     // A turn of the view, under the prompt of a part.
     let mut app = app();
-    refused(&mut app);
     choose(&mut app, Insert::Shape(Form::Ball));
-    // What taking the part up wrote over the refusal, as on `main`.
-    let before = app.status.clone();
-    assert!(!before.is_empty(), "the fixture: the status line is empty");
+    let before = refused(&mut app);
     let at = Vector::new(30.0, 30.0);
     move_to(&mut app, at);
     let right = PointerEvent::Pressed { button: PointerButton::Right, position: at, size: SIZE };
@@ -781,6 +778,19 @@ fn a_map_too_slight_at_its_largest_is_not_sent_further() {
     release(&mut app);
     assert_eq!(app.doc.body_count(), bodies, "the fixture set a body down");
     assert_eq!(shown(&app), TOO_SLIGHT);
+
+    // Held by the memory there is, and not by how big a stamp may be.
+    let mut app = self::app();
+    let bytes = charged(&app);
+    with_ceiling(&mut app, bytes);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    choose(&mut app, Insert::Map(MapOf::Named(name)));
+    move_to(&mut app, MIDDLE);
+    press(&mut app, MIDDLE);
+    move_to(&mut app, Vector::new(3000.0, 300.0));
+    assert_eq!(shown(&app), AT_ITS_LARGEST, "held by the memory");
+    release(&mut app);
+    assert_eq!(shown(&app), TOO_SLIGHT, "held by the memory");
 }
 
 /// A stamp made a row, by Along, brings the row's prompt over what was said
@@ -809,14 +819,34 @@ fn a_part_put_away_takes_its_instruction_with_it() {
             choose(&mut app, what);
             let prompt = app.prompt().expect("a prompt");
             update(&mut app, Message::WorkingSize(0.0));
-            assert_ne!(shown(&app), prompt, "the fixture's refusal");
+            let refusal = shown(&app);
+            assert_ne!(refusal, prompt, "the fixture's refusal");
             choose(&mut app, what);
             assert_eq!(shown(&app), prompt, "{what:?} in {space:?}, taken up again");
             update(&mut app, Message::Add(AddMessage::Chosen(None)));
             assert_eq!(app.prompt(), None);
             assert_ne!(shown(&app), prompt, "{what:?} in {space:?}");
+            assert_ne!(shown(&app), refusal, "{what:?} in {space:?}: said before it");
         }
     }
+}
+
+/// Measuring put away takes its instruction with it, by its button and by a
+/// part taken up over it, which showed it with the mask in hand (the second
+/// review of pull request 854).
+#[test]
+fn measuring_put_away_takes_its_instruction_with_it() {
+    let arm = |app: &mut Hani, on| update(app, Message::Measure(MeasureMessage::Armed(on)));
+    let mut app = app();
+    arm(&mut app, true);
+    let prompt = app.prompt().expect("measuring has a prompt");
+    assert_eq!(shown(&app), prompt);
+    arm(&mut app, false);
+    assert_eq!(shown(&app), "");
+    arm(&mut app, true);
+    choose(&mut app, Insert::Shape(Form::Ball));
+    app.tool = Tool::Mask;
+    assert_eq!((app.prompt(), shown(&app).as_str()), (None, ""));
 }
 
 /// The key of the brush in hand takes it up again, and the prompt is back:

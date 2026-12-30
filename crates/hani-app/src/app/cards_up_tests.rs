@@ -87,6 +87,54 @@ fn a_press_on_nothing_puts_a_card_away() {
     }
 }
 
+/// A press on the model under a card shuts the card and does no more, by the
+/// mouse and by a finger. A finger's is a press only as it lifts, or once it
+/// has moved or been held: with the card shut as it went down, it sculpted
+/// (the second review of pull request 854).
+#[test]
+fn a_press_on_the_model_under_a_card_only_shuts_it() {
+    if stands_down("a press on the model") {
+        return;
+    }
+    let on_the_model = Point::new(640.0, 420.0);
+    let gestures = [Gesture::Mouse, Gesture::Tap, Gesture::Drag];
+    // The point is on the model: with no card up each of them sculpts.
+    for (up, by) in
+        std::iter::once(None).chain(ALL.map(Some)).flat_map(|up| gestures.map(|by| (up, by)))
+    {
+        let mut app = with(up.unwrap_or(Up::Palette));
+        if up.is_none() {
+            app.studio.popup = None;
+        }
+        let mut window = super::pressing::Window::new(WINDOW);
+        match by {
+            Gesture::Mouse => {
+                window.press_at(&mut app, |app| app.view(), update, on_the_model);
+            }
+            Gesture::Tap => {
+                window.touch_at(&mut app, |app| app.view(), update, on_the_model);
+            }
+            Gesture::Drag => {
+                let to = on_the_model + iced::Vector::new(40.0, 0.0);
+                window.drag_a_finger(&mut app, |app| app.view(), update, on_the_model, to);
+            }
+        }
+        for _ in 0..4 {
+            update(&mut app, Message::Frame);
+        }
+        assert!(!app.a_card_is_up(), "{up:?} is up after {by:?}");
+        assert_eq!(app.history.can_undo(), up.is_none(), "{up:?}, {by:?}: whether it sculpted");
+    }
+}
+
+/// How a press is made.
+#[derive(Debug, Clone, Copy)]
+enum Gesture {
+    Mouse,
+    Tap,
+    Drag,
+}
+
 /// The card's own words pressed leave it up, and a menu's button shuts its
 /// own menu and opens another's in its place: shut by the press, it was
 /// opened again by the button.

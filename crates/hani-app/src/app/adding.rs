@@ -665,10 +665,7 @@ impl Hani {
                     self.hold_the_brush_under();
                 }
                 self.studio.put_away();
-                // What a press does is the prompt's to say, for as long as
-                // the part is in hand. Written in the status line as well, it
-                // was left there once the part was put away (issue 336).
-                self.unsay();
+                self.leave_it_to_the_prompt();
             }
             AddMessage::SeparateToggled(separate) => state.separate = separate,
             AddMessage::BlendChanged(voxels) => {
@@ -1108,7 +1105,12 @@ impl Hani {
         };
         let (seat, drapes, held) = match seat {
             Some(seat) => {
+                // At the largest an insert may be, for the memory there is,
+                // no more than at the largest a stamp may be, is a drag
+                // further (`add_to` holds it there).
+                let at_the_most = seat.half >= self.largest_insert_mm();
                 let (seat, drapes, held) = self.held(&relief, seat);
+                let held = held || at_the_most;
                 // With no size that fits there is nothing to set down.
                 ((!drapes.is_empty()).then_some(seat), drapes, held)
             }

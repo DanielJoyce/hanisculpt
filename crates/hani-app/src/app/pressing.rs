@@ -404,6 +404,24 @@ impl Window {
         self.passes(app, view, update, events, at)
     }
 
+    /// A finger put down at `from`, moved to `to` and lifted there.
+    pub(super) fn drag_a_finger<A>(
+        &mut self,
+        app: &mut A,
+        view: impl for<'a> Fn(&'a A) -> Element<'a, Message>,
+        update: impl FnMut(&mut A, Message),
+        from: Point,
+        to: Point,
+    ) -> Vec<Message> {
+        let id = iced::touch::Finger(1);
+        let events = [
+            Event::Touch(iced::touch::Event::FingerPressed { id, position: from }),
+            Event::Touch(iced::touch::Event::FingerMoved { id, position: to }),
+            Event::Touch(iced::touch::Event::FingerLifted { id, position: to }),
+        ];
+        self.passes(app, view, update, events, from)
+    }
+
     /// Each of `events`, with the pointer at `at`, in a pass of its own.
     fn passes<A>(
         &mut self,

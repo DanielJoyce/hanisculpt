@@ -865,8 +865,8 @@ at any of them. An `image` made from pixels of our own is sized in logical
 pixels and so follows, but its texture is made once at a fixed pixel count
 and iced stretches it, so each is made at the pixels the screen has and again
 when the factor changes ("The pixels a picture is made at", below). The
-viewport's bounds and pointer are in logical pixels. The head
-of `ui.rs` says it at length.
+viewport's bounds and pointer are in logical pixels. The head of `ui.rs` says
+it at length.
 
 **So the component does not apply the factor.** An icon in the wrong size
 was never a size asked for in the wrong unit; it was a drawing given too
@@ -895,8 +895,9 @@ a slider dragged and applied step by step. The palette's tiles, the insert
 brushes' models and the paint designer's picture were left at one size until
 issue 258: a tile keeps the slab its brush was run on and only looks at it
 again (`app/swatch.rs` has the measures), a model keeps the one picture at the
-size last asked for, and the designer keeps its last picture alone. A window moved to a screen of
-another density is heard by `Rescaled`; nothing else was done for it.
+size last asked for, and the designer keeps its last picture alone. A window
+moved to a screen of another density is heard by `Rescaled`; nothing else was
+done for it.
 
 **What a test holds, and what it does not.**
 `what_an_icon_button_asks_for_follows_the_factor_in_every_shape` holds

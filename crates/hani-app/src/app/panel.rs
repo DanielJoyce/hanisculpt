@@ -199,6 +199,10 @@ impl Hani {
             .height(Length::Fill)
             .style(theme::viewport_well);
 
+        // The view answers for the presses that reach it, and a finger's is
+        // one only when it lifts, moves or has been held (`app/touch.rs`):
+        // with the card shut as it went down, the tap that shut it sculpted.
+        let well = crate::ui::presses::keeps(well, &self.press_kept);
         // The scale bar and the measure, under the overlay's own buttons
         // and whatever menu is up. See `app/measure.rs`.
         let scene = stack![well, self.rulers(), self.measure_controls(), self.overlay()];

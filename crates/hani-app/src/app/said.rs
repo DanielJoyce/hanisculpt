@@ -186,8 +186,17 @@ impl Hani {
         }
     }
 
-    /// What was said is no longer to the point: undo or redo, after which it
-    /// may not be so, or a part taken up, the one in hand or another.
+    /// Something is taken up whose prompt says what a press does, a part or
+    /// the measure: the status line is the prompt's until something is said.
+    /// The instruction was written in it as well, and was left there once the
+    /// thing was put away (issue 336).
+    pub(super) fn leave_it_to_the_prompt(&mut self) {
+        self.unsay();
+        self.said.covered = None;
+        self.status.clear();
+    }
+
+    /// Undo or redo: what was said of what is undone is no longer so.
     pub(super) fn unsay(&mut self) {
         self.said.words = None;
     }
