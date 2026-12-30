@@ -716,8 +716,13 @@ fn a_small_ball_drawn_a_little_off_the_axis_is_solid() {
     assert!(app.revolve_profile_drawn().expect("the loop is up").closed, "a loop 32 px across");
 
     for radius in [8.0f32, 10.0, 13.0] {
-        for off in [20.0f32, 40.0, 100.0] {
+        for off in [5.0f32, 20.0, 40.0, 100.0] {
             for short in [4.0f32, 8.0, 12.0] {
+                // A small one that near, with that much of it wanting, is as
+                // much a ball's outline as a loop.
+                if off == 5.0 && short > radius {
+                    continue;
+                }
                 let (mut app, axis_x) = armed_with(true);
                 let turn = std::f32::consts::TAU - short / radius;
                 let middle = axis_x + off + radius;

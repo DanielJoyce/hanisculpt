@@ -213,9 +213,11 @@ pub fn ends_meet(path: &[Vec2]) -> bool {
 ///
 /// A small ball's outline drawn a little further off stays open too (issue
 /// 412): never further than [`CLOSE_REACH_PX`] from where it began, and with
-/// an end nearer the axis than its ends are to each other. A small loop let
-/// go a little short of its start has its ends near each other and closes,
-/// as one that has been further than the reach and come back does.
+/// an end nearer the axis than its ends are to each other, which are three
+/// quarters as far apart as any of it is from its first point, or more. A
+/// small loop let go a little short of its start has its ends near each
+/// other and closes, as one that has been further than the reach and come
+/// back does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OpenBeside {
     pub x: f32,
@@ -230,9 +232,9 @@ impl OpenBeside {
             return true;
         };
         let off = (first.x - self.x).abs().min((last.x - self.x).abs());
-        off <= self.reach
-            || off < first.distance(*last)
-                && path.iter().all(|point| point.distance(*first) <= CLOSE_REACH_PX)
+        let apart = first.distance(*last);
+        let furthest = path.iter().map(|point| point.distance(*first)).fold(0.0, f32::max);
+        off <= self.reach || off < apart && furthest <= CLOSE_REACH_PX && apart >= 0.75 * furthest
     }
 }
 
