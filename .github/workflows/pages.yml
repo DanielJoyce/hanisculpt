@@ -36,7 +36,13 @@ jobs:
       - name: Install the wasm target
         run: rustup target add wasm32-unknown-unknown
 
+      # A key of its own: `release.yml` has a job named `build` too, and the two
+      # had one cache between them, the desktop's (issue 810).
       - uses: Swatinem/rust-cache@v2
+        with:
+          # The flags are set in a step, where the cache's own key does not see
+          # them, and a cache once kept under a key is not kept again.
+          key: web-${{ hashFiles('scripts/web-flags.sh') }}
 
       - name: Install wasm-bindgen at the version Cargo.lock names
         run: |
