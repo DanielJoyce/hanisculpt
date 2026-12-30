@@ -2086,6 +2086,25 @@ mod tests {
         );
     }
 
+    /// A layer is told the whole width of the brush and not of the stamp a
+    /// light touch makes: what a narrow stamp may leave out hangs on how wide
+    /// one after it can be (`Layer::up_to`, issue 565).
+    #[test]
+    fn a_light_touch_tells_its_layer_how_wide_a_hard_one_would_be() {
+        let mut app = app();
+        update(&mut app, Message::Studio(StudioMessage::SizeFromPressureChanged(1.0)));
+        update(&mut app, Message::Studio(StudioMessage::BuildUpToggled(false)));
+        app.tablet.simulate(crate::tablet::PenState {
+            in_proximity: true,
+            pressure: 0.4,
+            eraser: false,
+            tilt: Vec2::ZERO,
+        });
+        stroke(&mut app);
+        assert!(app.studio.layer.bricks() > 0, "the stroke laid no layer");
+        assert_eq!(app.studio.layer.widest(), app.brush.radius);
+    }
+
     /// How far the surface under the middle of the viewport is from where a
     /// fresh ball has it, in millimetres, outward positive, found by walking
     /// along the line to the camera until the field changes sign.

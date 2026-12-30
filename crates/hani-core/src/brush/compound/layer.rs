@@ -302,6 +302,11 @@ impl Layer {
         self.widest = self.widest.max(radius);
     }
 
+    /// How wide a stamp of this stroke has been said to be able to be.
+    pub fn widest(&self) -> f32 {
+        self.widest
+    }
+
     /// How many bricks the stroke has covered any of.
     pub fn bricks(&self) -> usize {
         self.coverage.len()
