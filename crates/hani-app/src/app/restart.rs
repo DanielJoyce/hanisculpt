@@ -412,9 +412,10 @@ impl Hani {
         self.note_in_place(build);
         self.status = failure;
         self.the_answer_stands(LetGoFor::ARestart);
-        // With every change in a file, it was an export that failed: the restart
-        // would take the words of it away before they are read. The next start
-        // uses the build.
+        // With every change in a file, what failed was an export, or a save of
+        // what is in a file already: there is nothing to ask about, and the
+        // restart would take the words of it away before they are read. The
+        // next start uses the build.
         if self.confirm.is_some()
             || self.restart.install == Install::Leaving
             || !self.document_unsaved()

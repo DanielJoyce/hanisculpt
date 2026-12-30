@@ -1179,11 +1179,7 @@ mod export_tests {
             String::from_utf8_lossy(&std::fs::read(&path).expect("the file should be there"))
                 .into_owned();
 
-        // The default palette must still be the writer's own defaults. Asserted
-        // on the settings part rather than on the whole file's bytes, because
-        // the placement transform is read from the developer's own OrcaSlicer
-        // presets -- a byte comparison here would pass or fail depending on
-        // which printer the machine running the suite happens to have selected.
+        // The default palette must still be the writer's own defaults.
         for colour in hani_core::export::threemf::Filaments::default().colours {
             assert!(
                 written.contains(&format!("\"{colour}\"")),
@@ -1199,8 +1195,9 @@ mod export_tests {
     /// with no transform that was the plate's front-left corner with half the
     /// sculpt below z = 0 -- reported from OrcaSlicer against a real export on
     /// 2026-09-02. The centring half needs the user's plate size and is absent
-    /// on a machine with no OrcaSlicer; the drop onto the bed is unconditional
-    /// and is what this pins.
+    /// on a machine with no OrcaSlicer, as this test's is
+    /// (`an_export_is_centred_on_the_plate_of_the_slicer_it_finds` has one);
+    /// the drop onto the bed is unconditional and is what this pins.
     #[test]
     fn an_exported_model_sits_on_the_bed_rather_than_half_under_it() {
         let directory = Scratch::new("export-on-bed");

@@ -292,10 +292,9 @@ impl LongWork {
     }
 
     /// Have the thread of the one that runs end, as the application does.
-    pub(super) fn stop_at_the_close(&self) {
-        if let Some(running) = &self.running {
-            running.progress.stop();
-        }
+    /// Whether it will: not where it is past stopping.
+    pub(super) fn stop_at_the_close(&self) -> bool {
+        self.running.as_ref().is_none_or(|running| running.progress.stop())
     }
 
     /// The pool for a work about to begin, if there are threads for one.

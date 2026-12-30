@@ -35,7 +35,8 @@
 //!
 //! One left at the close is stopped, and its thread is given [`TO_CLEAR_UP`]
 //! to take its parts away: they are in a person's folder, which nothing sweeps
-//! later.
+//! later. One that is putting its files in place is let finish
+//! ([`TO_PUT_IN_PLACE`]).
 //!
 //! # In the browser
 //!
@@ -63,10 +64,16 @@ use super::writer::SyncedAsItGoes;
 use crate::files::{Links, Ready, Replacement, shown, shown_path};
 use crate::message::{ExportFormat, Message};
 use crate::palette::Palette;
+use crate::paths::Places;
 
 /// How long an export that is left as the window closes has to take away what
 /// it had written.
 const TO_CLEAR_UP: Duration = Duration::from_secs(1);
+
+/// How long one has that is putting its files in place by then, and cannot be
+/// stopped: some renames, which are short on a disk that answers. One that does
+/// not is not waited for longer than this.
+const TO_PUT_IN_PLACE: Duration = Duration::from_secs(5);
 
 /// The exports, as far as the window's closing has to do with them.
 #[derive(Default)]
@@ -128,7 +135,7 @@ impl Hani {
     /// The slicer is opened when the file is there, and not where none was
     /// written: the status line then says why.
     pub(super) fn hand_to_slicer(&mut self) {
-        let Some(slicer) = crate::slicer::find() else {
+        let Some(slicer) = crate::slicer::find(&self.places) else {
             self.status = "could not find OrcaSlicer: install it and try again".to_string();
             return;
         };
@@ -185,6 +192,7 @@ impl Hani {
             texture_size: self.texture_size,
             palette: self.palette.clone(),
             bare: self.bare_colour(),
+            places: self.places.clone(),
             steepest: self.overhang.shown.then_some(self.overhang.steepest),
             path: path.to_path_buf(),
         }
@@ -258,13 +266,17 @@ impl Hani {
     }
 
     /// The window closes, whatever is still being written: stop it, and give it
-    /// a moment to leave nothing behind.
+    /// a moment to leave nothing behind. One whose files are being put in place
+    /// is past stopping: it is let finish, so that no file is the new one beside
+    /// an older.
     pub(super) fn leave_the_export(&mut self) {
-        if let Some(export) = self.exports.under_way.take() {
+        let stopped = self.long_work.stop_at_the_close();
+        if let Some(export) = self.exports.under_way.take()
+            && stopped
+        {
             log::warn!("closed with {} not written", shown_path(&export.to));
         }
-        self.long_work.stop_at_the_close();
-        let by = Instant::now() + TO_CLEAR_UP;
+        let by = Instant::now() + if stopped { TO_CLEAR_UP } else { TO_PUT_IN_PLACE };
         for thread in std::mem::take(&mut self.exports.threads) {
             let _ = thread.recv_timeout(by.saturating_duration_since(Instant::now()));
         }
@@ -300,6 +312,8 @@ struct Export {
     palette: Palette,
     /// The colour of the surface nobody painted.
     bare: [u8; 3],
+    /// Where the slicer's presets are found.
+    places: Places,
     /// The steepest the printer manages, if the overhang view is on.
     steepest: Option<f32>,
     path: PathBuf,
@@ -359,17 +373,25 @@ impl Export {
             return Some(Err(format!("not exported, {why}")));
         }
         let paint = self.painted(&mut bodies, progress.stretch(meshed..painted))?;
-        let Self { doc, bodies: of, format, palette, steepest, path, .. } = self;
+        let Self { doc, bodies: of, format, palette, places, steepest, path, .. } = self;
         // What the person has changed since is no longer held twice.
         drop(doc);
 
         // Only a 3MF asks the user's OrcaSlicer presets, off the disk.
         let settings = (format == ExportFormat::ThreeMf)
-            .then(|| crate::slicer::project_settings_body(&palette))
+            .then(|| crate::slicer::project_settings_body(&places, &palette))
             .flatten();
+        let plate_centre = (format == ExportFormat::ThreeMf)
+            .then(|| crate::slicer::plate_centre(&places))
+            .flatten();
+        let project = threemf::Project {
+            filaments: palette.as_filaments(),
+            placement: threemf::Placement { plate_centre },
+            settings: settings.as_deref(),
+        };
         let steps =
             Steps::new(progress.stretch(painted..1000), about_bytes(format, &bodies, &paint));
-        let written = parts(format, &bodies, &paint, &palette, settings.as_deref(), &path, &steps);
+        let written = parts(format, &bodies, &paint, &project, &path, &steps);
         if let Err(why) = put_in_place(written, &path, progress)? {
             return Some(Err(why));
         }
@@ -436,27 +458,20 @@ impl Export {
         let filaments = self.palette.swatches();
         let bake = Bake { filaments: &filaments, unpainted: self.bare };
         let volume = |id| self.doc.volume(id).expect("the body was exported from it");
-        let steps = Steps::new(stretch, bodies.len());
+        let vertices = bodies.iter().map(|(_, mesh, _)| mesh.positions.len()).sum();
+        let steps = Steps::new(stretch, vertices);
         match self.format {
             ExportFormat::Stl | ExportFormat::Obj => Some(Painted::InTheMeshes),
             ExportFormat::Ply => {
                 let colours = bodies.iter().map(|(meta, mesh, _)| {
-                    steps.goes_on().then(|| {
-                        let colours = bake.vertex_colours(volume(meta.id), mesh);
-                        steps.step(1);
-                        colours
-                    })
+                    bake.vertex_colours_telling(volume(meta.id), mesh, &steps)
                 });
                 Some(Painted::Colours(colours.collect::<Option<_>>()?))
             }
             ExportFormat::ThreeMf => {
                 // What is painted prints in the filament nearest it.
                 for (meta, mesh, _) in bodies {
-                    if !steps.goes_on() {
-                        return None;
-                    }
-                    mesh.slots = bake.printed_slots(volume(meta.id), mesh);
-                    steps.step(1);
+                    mesh.slots = bake.printed_slots_telling(volume(meta.id), mesh, &steps)?;
                 }
                 Some(Painted::InTheMeshes)
             }
@@ -550,8 +565,7 @@ fn parts(
     format: ExportFormat,
     bodies: &[ExportedBody],
     paint: &Painted,
-    palette: &Palette,
-    settings: Option<&str>,
+    project: &threemf::Project<'_>,
     path: &Path,
     steps: &Steps<'_>,
 ) -> std::io::Result<Vec<Ready>> {
@@ -589,12 +603,7 @@ fn parts(
         // names the presets their slicer already has -- none of which the
         // geometry knows anything about.
         (ExportFormat::ThreeMf, _) => {
-            let project = threemf::Project {
-                filaments: palette.as_filaments(),
-                placement: threemf::Placement { plate_centre: crate::slicer::plate_centre() },
-                settings,
-            };
-            one(part(path, steps, |out| threemf::write_project(&named, &project, out))?)
+            one(part(path, steps, |out| threemf::write_project(&named, project, out))?)
         }
         (ExportFormat::Obj, _) => one(part(path, steps, |out| obj::write_all(&named, out))?),
         (ExportFormat::Stl, _) => one(part(path, steps, |out| stl::write_all(&named, out))?),

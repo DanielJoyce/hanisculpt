@@ -265,14 +265,18 @@ impl Hani {
                 return Some(question_card(title, text, [keep_waiting(wait)]));
             }
         };
-        // Lowered at the press of Save, so it is what came after.
-        let since = if self.document_marked() { " Changes made since are not saved." } else { "" };
         // An export is waited for by nothing but a close.
         let exporting = !self.saves.under_way() && !self.saves.any_left();
         let (title, now) = if exporting {
             ("Still exporting", "stops that")
         } else {
             ("Still saving", "may lose that work")
+        };
+        // Lowered at the press of Save, so it is what came after.
+        let since = if self.document_marked() && !exporting {
+            " Changes made since are not saved."
+        } else {
+            ""
         };
         Some(question_card(
             title,

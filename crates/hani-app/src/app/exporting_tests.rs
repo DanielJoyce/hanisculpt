@@ -545,6 +545,84 @@ fn a_close_can_be_told_not_to_wait_for_the_export() {
     assert!(files_in(&folder) == older, "it left something behind");
 }
 
+/// Begin a write to `folder` that is `held` once it has a part there, by
+/// whether it is past stopping, and ends a while after the close has begun.
+fn a_slow_write(app: &mut Hani, folder: &Path, past_stopping: bool) {
+    let path = target(folder, ExportFormat::Stl);
+    let (say, begun) = channel();
+    let to = path.clone();
+    let write = move |progress: &Progress| {
+        let ready = part(&to, &Steps::new(progress.whole(), 1), |out| out.write_all(b"new"));
+        assert!(!past_stopping || progress.commit());
+        say.send(()).expect("the test waits");
+        // What a slow disk would take. Nothing is decided by it: with the close
+        // not waiting it is what makes that seen.
+        std::thread::sleep(Duration::from_millis(100));
+        if past_stopping {
+            ready.expect("written").put().expect("put in place");
+        }
+        None
+    };
+    app.begin_writing(words_for(String::new(), String::new()), &path, write, Hani::say);
+    waited_for("the part", move || begun.recv()).expect("it was begun");
+    assert!(!no_part_in(folder), "there is no part");
+}
+
+/// The window does not close over a part that its export is about to take away.
+#[test]
+fn a_close_gives_a_stopped_export_the_time_to_clear_up() {
+    let folder = Scratch::new("export-clears-up");
+    let older = older_files(&folder, ExportFormat::Stl);
+    let mut app = with_ball(6.0);
+    a_slow_write(&mut app, &folder, false);
+    app.leave_the_export();
+    assert!(files_in(&folder) == older, "the window closed over a part");
+}
+
+/// Nor over files that are being put in place, which nothing can stop.
+#[test]
+fn a_close_lets_an_export_past_stopping_finish() {
+    let folder = Scratch::new("export-past-stopping");
+    older_files(&folder, ExportFormat::Stl);
+    let mut app = with_ball(6.0);
+    a_slow_write(&mut app, &folder, true);
+    app.leave_the_export();
+    assert_eq!(files_in(&folder)["model.stl"], b"new", "the window closed before it was there");
+    assert!(no_part_in(&folder));
+}
+
+/// What names the others is put in place last: seen by giving the OBJ the name
+/// of its own materials, where the last of the two is the one that stays.
+#[test]
+fn what_names_the_others_is_put_in_place_last() {
+    let folder = Scratch::new("export-order");
+    let mut app = painted_bodies();
+    let path = folder.join("model.mtl");
+    export_to(&mut app, ExportFormat::Textured, &path);
+    let there = std::fs::read_to_string(&path).expect("the file");
+    assert!(there.contains("mtllib model.mtl"), "the materials came after the model");
+}
+
+/// Stopped, a file is not begun, and one that is begun goes no further.
+#[test]
+fn a_stopped_file_is_not_written() {
+    let folder = Scratch::new("export-part-stopped");
+    let path = folder.join("model.stl");
+    let begun = Progress::default();
+    let steps = Steps::new(begun.whole(), 1);
+    let halfway = part(&path, &steps, |out| {
+        out.write_all(&[0; 100_000])?;
+        assert!(!no_part_in(&folder), "nothing was written to a part");
+        begun.stop();
+        out.write_all(&[0; 100_000])
+    });
+    assert!(halfway.is_err(), "it was written on");
+    assert!(files_in(&folder).is_empty());
+    let mut made = false;
+    let before = part(&path, &steps, |out| out.write_all(&[0; 100_000]).inspect(|()| made = true));
+    assert!(before.is_err() && !made, "it was begun once stopped");
+}
+
 /// With no threads, as in a browser, it is done at the press, and the next
 /// frame says so.
 #[test]

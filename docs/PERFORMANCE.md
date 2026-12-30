@@ -7037,8 +7037,9 @@ voxel 4,884,732:
 A frame here is what the application does for one and not the drawing of it: no
 picture is drawn in a test. The export and the frames share the machine's four
 threads, which is thought to be the two frames of 22.5 and 10.1 ms; it was not
-looked into. Nothing was made quicker: the whole is as long as it was, to within
-what two runs differ by. Nearly all of an export at *Standard* is the thinning
+looked into. Nothing was made quicker, nor meant to be. These are single runs,
+and the whole took from 25 % less (OBJ of the ball) to 25 % more (its STL) than
+the one call before; how far two runs of one build differ was not measured. Nearly all of an export at *Standard* is the thinning
 (timed by itself after, 5.9 s for the ball and 54.2 at a third of the voxel),
 whose first sweep over the edges is about four fifths of it and the next two
 most of the rest (a probe that is not kept, on balls of 20 mm at 0.25 and 0.12

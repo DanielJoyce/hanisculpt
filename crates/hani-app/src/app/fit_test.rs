@@ -57,7 +57,13 @@ fn write(
         Ok(made) => made,
         Err(why) => return Some(Err(format!("no fit test: {why}"))),
     };
+    if progress.is_stopped() {
+        return None;
+    }
     let (plate, plate_report) = made.plate.export_mesh();
+    if progress.is_stopped() {
+        return None;
+    }
     let peg = made.peg.as_ref().map(|peg| peg.export_mesh());
     // The same verdict an export of the model is held to: nothing is
     // written that would not print.

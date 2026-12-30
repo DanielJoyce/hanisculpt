@@ -36,9 +36,11 @@ replaced, turned or scaled: its new body comes beside whatever else you did
 meanwhile. An export, the fit test's and *Open in OrcaSlicer* among them, is
 written while you go on too, one at a time with the others. The file is of the
 model as it was when you asked for it, whatever you change, open or begin
-meanwhile; stopped or failed, it leaves the older file as it was. A line drawn for a cut or a revolve that is given up is gone; one
-kept up by *Edit* stays while another work has to end first. In the browser
-each is done at once, and there is no Stop.
+meanwhile. Nothing is put in place of an older file until every file of the
+export is written, its pictures too: stopped before that, or with the disk full,
+it leaves the older ones as they were. A line drawn for a cut or a revolve that
+is given up is gone; one kept up by *Edit* stays while another work has to end
+first. In the browser each is done at once, and there is no Stop.
 
 Rest the pointer on a button to see what it does.
 
@@ -805,7 +807,8 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   Quitting, *New*, *Open*, *Import* and a restart into an update wait for
   the save; if it fails, they do not go ahead. Quitting and that restart wait
   for an export as well, and the card below can end that: *Close without
-  waiting* leaves its file unwritten and the older one as it was.
+  waiting* stops it and leaves the older file as it was, unless the new one is
+  being put in its place just then, which is let finish.
 - **A disk that does not answer.** If a save has kept one of those waiting
   for five seconds, a card names what is not written, and you can *Keep
   waiting* or go on without it. *Close without waiting* leaves the last

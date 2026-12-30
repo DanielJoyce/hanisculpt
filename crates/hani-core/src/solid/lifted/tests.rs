@@ -1020,9 +1020,16 @@ fn lifts_what_it_added(case: &Lifting) -> TestCaseResult {
 /// The maps and seats [`whatever_the_map_what_is_lifted_is_what_it_added`]
 /// failed on, as they shrank: the first two when maps were held at their
 /// largest and a map's own body was lifted without its plate (pull request
-/// 280), the last three when a relief a voxel high was read at its surface
-/// (pull request 311). Their seeds drew them from the strategy before
-/// `float_in`, which draws others from the same seeds (issue 534).
+/// 280), the last three while a relief a voxel high came to be read at its
+/// surface (pull request 311), when the two surfaces were held to one voxel.
+/// They are held to two now ([`MOST_APART`]), and none of the last three
+/// fails for a relief read at the voxels alone: a bump a voxel high that is
+/// lost leaves the surface a voxel out. The first of those three is the bump of
+/// [`a_relief_that_rises_a_voxel_between_voxels_is_kept`], which holds that
+/// rule by asking for the body.
+///
+/// Their seeds drew them from the strategy before `float_in`, which draws
+/// others from the same seeds (issue 534).
 #[test]
 fn the_maps_once_lifted_wrong_lift_what_they_added() {
     for case in [

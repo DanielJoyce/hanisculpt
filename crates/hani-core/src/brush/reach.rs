@@ -1908,6 +1908,7 @@ mod past_tests;
 mod tests {
     use super::*;
     use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
+    use crate::testing::float_in;
 
     /// A ball of `radius` voxels at a voxel of one, off the lattice, with a
     /// half ball `across` voxels wide standing on its top when there is one.
@@ -2387,6 +2388,51 @@ mod tests {
         assert!(off * 10 < band, "{off} of {band} band voxels are off one by more than a tenth");
     }
 
+    /// The rule of [`a_smooth_stamp_only_blends_toward_its_targets`], of one
+    /// stamp.
+    fn only_blends_toward_its_targets(
+        strength: f32,
+        radius: f32,
+        pressure: f32,
+        angle: f32,
+        across: f32,
+    ) -> proptest::test_runner::TestCaseResult {
+        let (mut volume, centre) = ball(36.0, Some(across));
+        let towards = Vec3::new(angle.sin(), angle.cos(), 0.0);
+        let point = centre + towards * out_along(&volume, centre, towards);
+        let before = volume.duplicated(IVec3::ZERO);
+        let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add)
+            .with_pressure(pressure);
+        let brush = smooth(radius, strength);
+        brush.apply(&mut volume, &stamp, &mut BrushScratch::new());
+        let most = (radius * super::super::STAMP_FRACTION_OF_RADIUS).min(1.0);
+        let lo = (point - Vec3::splat(radius + 1.0)).floor().as_ivec3();
+        let hi = (point + Vec3::splat(radius + 1.0)).ceil().as_ivec3();
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    let at = IVec3::new(x, y, z);
+                    let was = before.sample_voxel(at);
+                    let now = volume.sample_voxel(at);
+                    let average = [IVec3::X, IVec3::Y, IVec3::Z]
+                        .iter()
+                        .map(|axis| {
+                            before.sample_voxel(at + *axis) + before.sample_voxel(at - *axis)
+                        })
+                        .sum::<f32>()
+                        / 6.0;
+                    let bound = (average - was).abs() + most + frame::FURTHER as f32 + 1e-4;
+                    proptest::prop_assert!(
+                        (now - was).abs() <= bound,
+                        "{at:?} moved {} past {bound}",
+                        (now - was).abs()
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
 
@@ -2398,43 +2444,23 @@ mod tests {
         /// it drew went 0.034 of a voxel past.
         #[test]
         fn a_smooth_stamp_only_blends_toward_its_targets(
-            strength in 0.05_f32..=1.0,
+            strength in float_in(0.05..=1.0),
             radius in 3.0_f32..=20.0,
-            pressure in 0.1_f32..=1.0,
+            pressure in float_in(0.1..=1.0),
             angle in -0.4_f32..=0.4,
             across in 2.0_f32..=12.0,
         ) {
-            let (mut volume, centre) = ball(36.0, Some(across));
-            let towards = Vec3::new(angle.sin(), angle.cos(), 0.0);
-            let point = centre + towards * out_along(&volume, centre, towards);
-            let before = volume.duplicated(IVec3::ZERO);
-            let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add)
-                .with_pressure(pressure);
-            let brush = smooth(radius, strength);
-            brush.apply(&mut volume, &stamp, &mut BrushScratch::new());
-            let most = (radius * super::super::STAMP_FRACTION_OF_RADIUS).min(1.0);
-            let lo = (point - Vec3::splat(radius + 1.0)).floor().as_ivec3();
-            let hi = (point + Vec3::splat(radius + 1.0)).ceil().as_ivec3();
-            for z in lo.z..=hi.z {
-                for y in lo.y..=hi.y {
-                    for x in lo.x..=hi.x {
-                        let at = IVec3::new(x, y, z);
-                        let was = before.sample_voxel(at);
-                        let now = volume.sample_voxel(at);
-                        let average = [IVec3::X, IVec3::Y, IVec3::Z]
-                            .iter()
-                            .map(|axis| before.sample_voxel(at + *axis) + before.sample_voxel(at - *axis))
-                            .sum::<f32>()
-                            / 6.0;
-                        let bound = (average - was).abs() + most + frame::FURTHER as f32 + 1e-4;
-                        proptest::prop_assert!(
-                            (now - was).abs() <= bound,
-                            "{at:?} moved {} past {bound}", (now - was).abs()
-                        );
-                    }
-                }
-            }
+            only_blends_toward_its_targets(strength, radius, pressure, angle, across)?;
         }
+    }
+
+    /// The two cases recorded, by pull requests 250 and 712: a strong stamp
+    /// near the top of the bump.
+    #[test]
+    fn a_strong_smooth_stamp_on_a_bump_only_blends_toward_its_targets() {
+        only_blends_toward_its_targets(0.8898832, 15.078482, 0.9193581, 0.0037036808, 5.644697)
+            .unwrap();
+        only_blends_toward_its_targets(0.9149479, 16.424265, 0.77932733, 0.0, 7.4335346).unwrap();
     }
 
     /// The whole body smoothed: the bump comes down, a protected part stays
@@ -2566,7 +2592,7 @@ mod tests {
             y in 0_i32..10,
             z in 0_i32..10,
             more in 0_i32..3,
-            width in 0.6_f32..4.0,
+            width in float_in(0.6..4.0),
             seed in 0_u32..1000,
             parallel in proptest::bool::ANY,
         ) {
