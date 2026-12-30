@@ -515,8 +515,8 @@ Not done in U4:
 - The `b` palette at the pointer shows the open workspace's groups; in
   Paint and Print it shows Sculpt's.
 - Each workspace's scroll position is not kept.
-- Tab cannot be seen working under Xvfb, which passes no keys; it is
-  tested through the key message.
+- Tab was not seen working on a screen; it is tested through the key
+  message.
 
 ### U5: drawn curves, and paint under a sculpt stroke
 

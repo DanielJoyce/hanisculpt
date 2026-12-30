@@ -158,6 +158,9 @@ fn drop_line<'a>(depth: u8) -> Element<'a, Message> {
     .into()
 }
 
+/// The Help menu's *Snip and report...*, on hover.
+pub(super) const SNIP_TIP: &str = "A picture of part of the window, marked up, for an issue";
+
 impl Hani {
     pub fn view(&self) -> Element<'_, Message> {
         let timed = self.phases.enter(super::phases::Phase::View);
@@ -929,7 +932,8 @@ impl Hani {
 
     /// [`Self::top_menu_panel`], in the browser build if `browser`: the File
     /// menu's *Open in OrcaSlicer* and *Check the printer*, and the Help
-    /// menu's *Check for updates*, are not drawn there (`app/in_browser.rs`).
+    /// menu's *Snip and report...*, *Check for updates* and the offer under
+    /// it, are not drawn there (`app/in_browser.rs`).
     /// The browser's own File items (the sculpts kept in the browser) are
     /// still by `cfg`, as they need what only the browser build has.
     pub(super) fn top_menu_panel_in(&self, which: TopMenu, browser: bool) -> Element<'_, Message> {
@@ -1203,15 +1207,18 @@ impl Hani {
                     "Every key and what it does",
                     Some(Message::ShortcutsOpened)
                 ),
-                // See `app/snip.rs`. Not in a browser, which has no
-                // screenshot to give it.
-                keyed(
-                    "Snip and report\u{2026}",
-                    "Ctrl ?",
-                    "A picture of part of the window, marked up, for an issue",
-                    (!cfg!(target_arch = "wasm32"))
-                        .then_some(Message::Snip(crate::message::SnipMessage::Started))
-                ),
+                // See `app/snip.rs`. An empty line of no height where it is
+                // not drawn, as below.
+                if drawn(Control::Snip, browser) {
+                    Element::from(keyed(
+                        "Snip and report\u{2026}",
+                        "Ctrl ?",
+                        SNIP_TIP,
+                        Some(Message::Snip(crate::message::SnipMessage::Started)),
+                    ))
+                } else {
+                    space::vertical().height(0).into()
+                },
                 // The version, the build (its ordinal and its commit), the
                 // licence and how fresh the update channel is were lines
                 // here; they are on the About card now, with the platform
@@ -1258,7 +1265,9 @@ impl Hani {
                 // `entry` borrows its label and a formatted one cannot outlive
                 // the call; the numbers are in the status line and on the card.
                 {
-                    let offer: Element<'_, Message> = if self.update_in_place().is_some() {
+                    let offer: Element<'_, Message> = if !drawn(Control::CheckForUpdates, browser) {
+                        space::vertical().height(0).into()
+                    } else if self.update_in_place().is_some() {
                         entry(
                             "Restart into the update",
                             "Start the build that is in place, and leave this one",
@@ -3268,7 +3277,7 @@ impl Hani {
         .unit(" mm")
         .tip("How long the model's longest side is")
         .typed_only()
-        .greyed_because(self.nothing_to_size())
+        .greyed(self.nothing_to_size())
     }
 
     /// Why the print size is greyed, when it is.

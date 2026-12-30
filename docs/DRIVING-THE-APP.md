@@ -56,21 +56,24 @@ screenshot you did not read is not evidence.
 
 ## In a container
 
-There is no compositor and no `/dev/uinput`, so it is Xvfb, Mesa's lavapipe
-and `xdotool`, with folders of its own for the settings:
+With no desktop, on a virtual screen: Xvfb, `xdotool` and ImageMagick, with
+Mesa's software Vulkan (`mesa-vulkan-drivers`) and `libxkbcommon-x11-0`,
+without which the window does not open. The three `XDG_` folders keep the run
+out of your own settings.
 
 ```bash
-Xvfb :9 -screen 0 1440x900x24 &
-export DISPLAY=:9 XDG_CONFIG_HOME=/tmp/h/c XDG_DATA_HOME=/tmp/h/d XDG_STATE_HOME=/tmp/h/s
-./target/release/hanisculpt &
-window=$(xdotool search --sync --onlyvisible --name HaniSculpt | head -1)
-xdotool windowfocus --sync "$window"     # without it no key arrives
-xdotool mousemove --window "$window" 420 418 click 1 key w
-import -window root /tmp/out.png
+DIR=$(mktemp -d)
+export DISPLAY=:77 XDG_CONFIG_HOME=$DIR/config XDG_DATA_HOME=$DIR/data XDG_STATE_HOME=$DIR/state
+Xvfb :77 -screen 0 1600x1000x24 &
+target/debug/hanisculpt &
+W=$(xdotool search --onlyvisible --name hanisculpt)
+xdotool windowsize $W 1600 1000
+xdotool windowfocus $W                  # or no key is heard: no window manager gives it the focus
+xdotool mousemove 700 500 key space     # the Space card, at the pointer
+import -window root $DIR/out.png
 ```
 
-No window manager runs, so nothing gives the window the focus by itself.
-There is no pen.
+Seen on 2026-12-30: keys, the pointer and the tips all answer.
 
 ## A pen
 

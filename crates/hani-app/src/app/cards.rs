@@ -23,6 +23,9 @@ use crate::theme;
 /// chosen (`app/view_lens.rs`).
 const LENS_KEY: &str = "";
 
+/// The snip's key, which a browser has no use for (`app/in_browser.rs`).
+const SNIP_KEY: &str = "Ctrl ?";
+
 /// Every key and held modifier, as the shortcuts card lists them: the key,
 /// and what it does. In the order a user meets them.
 const SHORTCUTS: [(&str, &str); 27] = [
@@ -52,7 +55,7 @@ const SHORTCUTS: [(&str, &str); 27] = [
     ("Tab", "Back to the mode before"),
     ("Ctrl comma", "Hide the body; with Alt, show every body"),
     ("?", "Help"),
-    ("Ctrl ?", "Snip a part of the window to report"),
+    (SNIP_KEY, "Snip a part of the window to report"),
 ];
 
 impl Hani {
@@ -96,12 +99,18 @@ impl Hani {
         .into()
     }
 
-    /// Every line of the shortcuts card, [`LENS_KEY`] the letter it is.
-    pub(super) fn shortcuts(&self) -> [(String, &'static str); SHORTCUTS.len()] {
+    /// Every line of the shortcuts card, [`LENS_KEY`] the letter it is, in
+    /// the browser build if `browser`, where there is no snip.
+    pub(super) fn shortcuts_in(&self, browser: bool) -> Vec<(String, &'static str)> {
+        use super::in_browser::{Control, drawn};
         let lens = self.settings.get(&crate::settings::PERSPECTIVE_KEY);
-        SHORTCUTS.map(|(key, what)| {
-            (if key == LENS_KEY { lens.to_string() } else { key.to_string() }, what)
-        })
+        SHORTCUTS
+            .into_iter()
+            .filter(|(key, _)| *key != SNIP_KEY || drawn(Control::Snip, browser))
+            .map(|(key, what)| {
+                (if key == LENS_KEY { lens.to_string() } else { key.to_string() }, what)
+            })
+            .collect()
     }
 
     /// Help, Keyboard shortcuts.
@@ -114,7 +123,7 @@ impl Hani {
             ]
             .spacing(theme::S3)
         };
-        let lines = self.shortcuts();
+        let lines = self.shortcuts_in(super::in_browser::BROWSER);
         let half = lines.len().div_ceil(2);
         let card = container(
             column![

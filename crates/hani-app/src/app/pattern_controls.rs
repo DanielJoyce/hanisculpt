@@ -57,7 +57,7 @@ impl Hani {
                 .step(0.05)
                 .shown(format!("{:.2}", pattern.scale_mm))
                 .unit(" mm")
-                .greyed_because(why),
+                .greyed(why),
                 crate::ui::number(
                     &self.drafts,
                     DEPTH_KEY,
@@ -68,7 +68,7 @@ impl Hani {
                 )
                 .step(0.02)
                 .shown(format!("{:.2}", pattern.depth))
-                .greyed_because(why),
+                .greyed(why),
             ]
             .spacing(theme::S1)
             .into(),

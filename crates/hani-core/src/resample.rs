@@ -28,6 +28,9 @@ use crate::region::floor_parts;
 use crate::tally::{self, Grid, Part};
 use crate::volume::Volume;
 
+/// The coarsest voxel a document is offered, in millimetres.
+pub const COARSEST_VOXEL_MM: f32 = 2.0;
+
 /// A field on a lattice of another size, each voxel where it was.
 pub(crate) struct Resized {
     pub from: f32,

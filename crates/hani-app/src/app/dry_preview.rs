@@ -65,12 +65,11 @@ impl Hani {
     /// layer that refuses paint, nor with the eyedropper armed, when a press
     /// takes a colour.
     pub(super) fn shows_the_catch(&self) -> bool {
-        self.tool_in_hand() == ToolInHand::PaintStroke
+        matches!(self.tool_in_hand(), ToolInHand::PaintStroke { .. })
             && self.effective_brush().kind == hani_core::BrushKind::Paint
             && matches!(self.stroke_touch(), PaintTouch::Drybrush | PaintTouch::Sponge)
             && self.drag.is_none()
             && self.hover.is_some()
-            && !self.painting.picking
             && self.why_no_paint().is_none()
     }
 

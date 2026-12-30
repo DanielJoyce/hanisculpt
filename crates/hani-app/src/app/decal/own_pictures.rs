@@ -125,29 +125,52 @@ fn gone(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Move the slots at `slots` to `new`, or with none away, and then do
+/// `picture`, the same to the picture they are of: both, or neither.
+fn with_the_slots(
+    slots: &Path,
+    new: Option<&Path>,
+    picture: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if !slots.exists() {
+        return picture();
+    }
+    let given = std::fs::read(slots).map_err(|why| why.to_string())?;
+    match new {
+        Some(new) => crate::files::moved(slots, new)?,
+        None => gone(slots)?,
+    }
+    picture().inspect_err(|_| {
+        let back = match new {
+            Some(new) => crate::files::moved(new, slots),
+            None => crate::files::write_replacing(slots, &given),
+        };
+        if let Err(why) = back {
+            log::warn!("the slots of a decal are not back at {}: {why}", slots.display());
+        }
+    })
+}
+
 /// Take the copy called `name` out of `directory`, with its slots: both, or
 /// neither. Where its file is gone already, what was kept beside it goes.
 pub(super) fn remove(directory: &Path, name: &str) -> Result<(), String> {
     let slots = own_file(directory, name);
-    let Some(path) = ours(directory, name)? else {
-        let stem = |copy: &Copied| Path::new(&copy.file).file_stem() == Some(name.as_ref());
-        let files: Vec<String> =
-            listed(directory).into_iter().filter(stem).map(|copy| copy.file).collect();
-        if !files.is_empty() {
-            gone(&slots)?;
-            strike(directory, &files);
+    let files = match ours(directory, name)? {
+        Some(path) => {
+            with_the_slots(&slots, None, || gone(&path))?;
+            vec![file_of(&path)]
         }
-        return Ok(());
+        None => {
+            let stem = |copy: &Copied| Path::new(&copy.file).file_stem() == Some(name.as_ref());
+            let copies = listed(directory).into_iter().filter(stem);
+            let files: Vec<String> = copies.map(|copy| copy.file).collect();
+            if !files.is_empty() {
+                gone(&slots)?;
+            }
+            files
+        }
     };
-    let given = std::fs::read(&slots).ok();
-    gone(&slots)?;
-    if let Err(why) = gone(&path) {
-        if let Some(given) = given {
-            crate::files::write_replacing(&slots, &given)?;
-        }
-        return Err(why);
-    }
-    strike(directory, &[file_of(&path)]);
+    strike(directory, &files);
     Ok(())
 }
 
@@ -160,6 +183,7 @@ pub(super) fn name_of(typed: &str) -> Result<String, String> {
 /// Call the copy `from` is `to`, and its slots with it: both, or neither.
 /// Never over another file, whatever its extension, and though the two names
 /// differ in their capitals alone.
+#[contracts::debug_requires(from != to, "the name it has would be taken off the list")]
 pub(super) fn rename(directory: &Path, from: &str, to: &str) -> Result<(), String> {
     let Some(path) = ours(directory, from)? else {
         return Err("its file is gone".to_string());
@@ -173,15 +197,32 @@ pub(super) fn rename(directory: &Path, from: &str, to: &str) -> Result<(), Strin
     // Listed under the new name first: a copy is on the list wherever a
     // rename stops.
     note(&new, &std::fs::read(&path).map_err(|why| why.to_string())?)?;
-    let moved = crate::files::moved(&path, &new).and_then(|()| {
-        if slots.exists()
-            && let Err(why) = crate::files::moved(&slots, &own_file(directory, to))
-        {
-            crate::files::moved(&new, &path)?;
-            return Err(why);
-        }
-        Ok(())
-    });
+    let moved =
+        with_the_slots(&slots, Some(&own_file(directory, to)), || crate::files::moved(&path, &new));
     strike(directory, &[file_of(if moved.is_ok() { &path } else { &new })]);
     moved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::test_support::Scratch;
+
+    /// Slots whose picture could be neither removed nor renamed are where
+    /// they were, as they were.
+    #[test]
+    fn slots_are_back_where_the_picture_stayed() {
+        let folder = Scratch::new("decal-slots-back");
+        let (slots, new) = (folder.join("Wolf.slots"), folder.join("Hawk.slots"));
+        std::fs::write(&slots, "as given").unwrap();
+        for to in [None, Some(new.as_path())] {
+            let refused = with_the_slots(&slots, to, || {
+                assert!(!slots.exists());
+                Err("in use".to_string())
+            });
+            assert_eq!(refused, Err("in use".to_string()));
+            assert_eq!(std::fs::read_to_string(&slots).unwrap(), "as given", "{to:?}");
+            assert!(!new.exists());
+        }
+    }
 }

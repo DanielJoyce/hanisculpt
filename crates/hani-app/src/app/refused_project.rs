@@ -19,6 +19,12 @@ pub(crate) const BY_AN_OLDER_BUILD: &str = "made by an older build";
 /// <file>: " or "could not write <file>: ". A refusal both a read and a
 /// write can give says what a file may hold, not what this build reads.
 pub(crate) fn words(error: &ProjectError) -> String {
+    words_where(error, (!super::in_browser::BROWSER).then(super::ceiling::most))
+}
+
+/// [`words`] where the memory ceiling can be raised as far as `most` bytes, or
+/// nowhere, as in a browser (`in_browser.rs`).
+fn words_where(error: &ProjectError, most: Option<u64>) -> String {
     match error {
         ProjectError::Io(error) => error.to_string(),
         ProjectError::NotAHaniFile => "this is not a HaniSculpt file".into(),
@@ -34,14 +40,14 @@ pub(crate) fn words(error: &ProjectError) -> String {
             "its bodies and masks come to about {}, past the {:.0} memory ceiling{}",
             Gigabytes::rounded_up(*bytes as f64),
             Gigabytes(*limit as f64),
-            what_to_do(None)
+            what_to_do(None, *bytes, *limit, most)
         ),
         ProjectError::TooMuchData { at: Charged::Section(section), bytes, limit } => format!(
             "with its {} it comes to about {}, past the {:.0} memory ceiling{}",
             section_words(*section),
             Gigabytes::rounded_up(*bytes as f64),
             Gigabytes(*limit as f64),
-            what_to_do(Some(*section))
+            what_to_do(Some(*section), *bytes, *limit, most)
         ),
         ProjectError::NodeCount { found, limit } => {
             format!("it claims {found} rows, and a document holds 1 to {limit}")
@@ -111,17 +117,26 @@ pub(super) fn section_words(section: Section) -> &'static str {
 /// the sizes, by what took it past (`None` for its bodies): a paint layer
 /// can be taken away or merged into another, and the ceiling can be raised
 /// in Preferences, which lets the same file through at once (issue 557).
-/// In a browser the ceiling cannot be set (`in_browser.rs`).
-fn what_to_do(section: Option<Section>) -> &'static str {
+/// Raising it is offered where `most`, what it can be raised to here, holds
+/// the `bytes` the document comes to, and where it does not that is said in
+/// its place (issue 607), unless it is as high as that already.
+fn what_to_do(section: Option<Section>, bytes: u64, limit: u64, most: Option<u64>) -> String {
     let layers = matches!(section, Some(Section::Paint | Section::Layers));
-    match (layers, super::in_browser::BROWSER) {
-        (true, false) => {
-            "; remove or merge paint layers, or raise the memory ceiling in Preferences"
+    let (past_any, raise) = match most {
+        Some(most) if limit >= most => (String::new(), None),
+        Some(most) if bytes > most => {
+            (format!(", and past the {:.0} it can be raised to here", Gigabytes(most as f64)), None)
         }
-        (false, false) => "; raise the memory ceiling in Preferences",
-        (true, true) => "; remove or merge paint layers",
-        (false, true) => "",
-    }
+        Some(_) => (String::new(), Some("raise the memory ceiling in Preferences")),
+        None => (String::new(), None),
+    };
+    let what = match (layers, raise) {
+        (true, Some(raise)) => format!("; remove or merge paint layers, or {raise}"),
+        (true, None) => "; remove or merge paint layers".to_string(),
+        (false, Some(raise)) => format!("; {raise}"),
+        (false, None) => String::new(),
+    };
+    past_any + &what
 }
 
 /// A tag read from a file: its letters where they are printable, and an
@@ -133,6 +148,42 @@ fn tag_words(tag: &[u8; 8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`super::words`] on a machine of 32 GB, whatever this one has.
+    fn words(error: &ProjectError) -> String {
+        words_where(error, Some(32 << 30))
+    }
+
+    /// A document that no ceiling this machine can be given would hold is not
+    /// told to raise it: to the byte, one that the largest would hold is
+    /// (issue 607).
+    #[test]
+    fn raising_the_ceiling_is_not_offered_past_what_it_can_be_raised_to() {
+        let said = |at, bytes| words(&ProjectError::TooMuchData { at, bytes, limit: 6 << 30 });
+        let most = 32u64 << 30;
+        assert_eq!(
+            said(Charged::Bodies, most),
+            "its bodies and masks come to about 32.0 GB, past the 6 GB memory ceiling; raise the \
+             memory ceiling in Preferences"
+        );
+        assert_eq!(
+            said(Charged::Bodies, most + 1),
+            "its bodies and masks come to about 32.1 GB, past the 6 GB memory ceiling, and past \
+             the 32 GB it can be raised to here"
+        );
+        assert_eq!(
+            said(Charged::Section(Section::Paint), most + 1),
+            "with its paint it comes to about 32.1 GB, past the 6 GB memory ceiling, and past the \
+             32 GB it can be raised to here; remove or merge paint layers"
+        );
+        // Raised as far as it goes already: the one size is said once.
+        let highest =
+            ProjectError::TooMuchData { at: Charged::Bodies, bytes: most + 1, limit: most };
+        assert!(words(&highest).ends_with(", past the 32 GB memory ceiling"));
+        let nowhere =
+            ProjectError::TooMuchData { at: Charged::Bodies, bytes: most, limit: 4 << 30 };
+        assert!(words_where(&nowhere, None).ends_with(" past the 4 GB memory ceiling"));
+    }
 
     /// The sentence the maintainer's ticket asks for, word for word.
     #[test]

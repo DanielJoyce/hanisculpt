@@ -725,10 +725,10 @@ fn a_close_held_at_the_question_waits_for_the_store_after_it() {
     browser.store("Mine");
     browser.taken("Mine");
     browser.tell(Message::CloseRequested(iced::window::Id::unique()));
-    assert_eq!(browser.it.app.close_offered_at(), None, "nothing is written yet");
+    assert_eq!(browser.it.app.offer_due_at(), None, "nothing is written yet");
     browser.tell(Message::Shelf(ShelfMessage::ReplaceTaken));
     assert!(browser.it.app.saves.under_way(), "{}", browser.status());
-    assert!(browser.it.app.close_offered_at().is_some(), "no way out will be offered");
+    assert!(browser.it.app.offer_due_at().is_some(), "no way out will be offered");
 }
 
 /// The question is what is drawn, names the sculpt, and its buttons send what

@@ -903,6 +903,8 @@ impl Hani {
             return;
         }
         self.keep_lighting();
+        // A film over bare surface is seen over the material.
+        self.settle_the_bare_colour();
     }
 
     /// Keep the setting now, if it has changed and not been kept: once it
@@ -911,10 +913,6 @@ impl Hani {
         if self.lighting.changed.take().is_none() {
             return;
         }
-        // A film over bare surface is seen over the material, and is put
-        // together again once the colour is still.
-        self.keep_pooling();
-        self.remesh_dirty();
         if let Err(why) = self.lighting.setting.keep_in(self.places.config_file(FILE).as_deref()) {
             self.status = crate::files::not_kept("the lighting", why);
         }

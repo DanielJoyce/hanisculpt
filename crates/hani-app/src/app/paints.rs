@@ -1021,6 +1021,7 @@ mod tests {
         update(&mut app, Message::Frame);
         assert_eq!(seen(&app), over_clay, "the film was put together during the drag");
         app.keep_lighting();
+        update(&mut app, Message::Frame);
         assert_ne!(seen(&app), over_clay, "the glaze is still over clay");
         update(&mut app, Message::Lighting(LightingMessage::Colour(Tint::Resin, [9, 9, 9])));
         update(&mut app, Message::Lighting(LightingMessage::Colour(Tint::Resin, bare)));
@@ -1029,8 +1030,10 @@ mod tests {
         let colours = ply_colours(&std::fs::read(&path).expect("the file"));
         assert!(colours.contains(&bare), "the export's bare surface is another colour");
         assert!(!colours.contains(&CLAY), "the export is still clay");
+        assert!(app.lighting_kept_at().is_some(), "the export kept the lighting, unsaid");
 
         update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        app.keep_lighting();
         update(&mut app, Message::Frame);
         assert!(app.doc.bodies_mut().all(|(_, volume)| volume.bare() == bare));
     }

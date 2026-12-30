@@ -29,8 +29,12 @@ pub(super) enum Control {
     /// INTERFACE SIZE, all of it.
     InterfaceSize,
     /// *Check for updates*, and *Offer it again* while a build is skipped;
-    /// the same tick on the welcome screen and in the Help menu.
+    /// the same tick on the welcome screen and in the Help menu, and the
+    /// Help menu's offer of a build.
     CheckForUpdates,
+    /// The Help menu's *Snip and report...*, and its key on the shortcuts
+    /// card.
+    Snip,
     /// *Welcome screen on startup*, and the welcome screen's own *Show this
     /// screen on startup*.
     WelcomeOnStartup,
@@ -50,12 +54,13 @@ pub(super) enum Control {
 
 impl Control {
     #[cfg(test)]
-    pub(super) const ALL: [Control; 11] = [
+    pub(super) const ALL: [Control; 12] = [
         Control::Pen,
         Control::TabletButtons,
         Control::SpaceMouse,
         Control::InterfaceSize,
         Control::CheckForUpdates,
+        Control::Snip,
         Control::WelcomeOnStartup,
         Control::WorkerThreads,
         Control::MemoryCeiling,
@@ -86,6 +91,8 @@ impl Control {
 /// - **CheckForUpdates**: no. `update::check` is inert in a browser (the
 ///   page is the build, `docs/WEB.md`), so no build is offered and none is
 ///   skipped, and the switch is not kept.
+/// - **Snip**: no. The picture is a screenshot, which iced reads back by
+///   waiting on a mapped buffer, and WebGPU refuses that (`app/snip.rs`).
 /// - **WelcomeOnStartup**: no. It is read once, as the application starts,
 ///   from `welcome.conf`, which the browser cannot keep: every start there
 ///   shows the welcome screen, whatever the switch said.
@@ -108,6 +115,7 @@ pub(super) fn drawn(control: Control, browser: bool) -> bool {
         | Control::TabletButtons
         | Control::SpaceMouse
         | Control::CheckForUpdates
+        | Control::Snip
         | Control::WelcomeOnStartup
         | Control::WorkerThreads
         | Control::MemoryCeiling

@@ -438,10 +438,13 @@ impl Hani {
         else {
             return;
         };
-        if typed.trim() == from {
+        // What a name cannot hold is dropped, and what is left may be the
+        // name it has.
+        let to = own_pictures::name_of(&typed);
+        if to.as_ref() == Ok(&from) {
             return;
         }
-        let renamed = own_pictures::name_of(&typed).and_then(|to| {
+        let renamed = to.and_then(|to| {
             let taken = |held: &Held| held.name.to_lowercase() == to.to_lowercase();
             if decal.own.iter().enumerate().any(|(other, held)| other != at && taken(held)) {
                 return Err(format!("{to} is another picture's name"));

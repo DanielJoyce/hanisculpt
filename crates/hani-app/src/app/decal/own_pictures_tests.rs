@@ -157,6 +157,21 @@ fn two_copies_of_one_picture_go_one_at_a_time() {
     assert!(files(&folder).is_empty(), "{}", last.status);
 }
 
+/// A name that is the picture's own once what it cannot hold is dropped
+/// changes nothing, and the picture is still ours at the next start.
+#[test]
+fn a_name_that_comes_out_the_same_is_no_rename() {
+    let (mut app, folder) = with_pictures(&["Eagle"]);
+    let name = "Eagle";
+    for typed in ["Eagle!", "Eagle.", " Eagle ", "Eagle"] {
+        rename(&mut app, typed);
+        let mut next = next_start(&app, name);
+        assert!(next.painting.decal.own[0].ours, "{typed:?}");
+        assert_eq!(files(&folder), ["Eagle.png"]);
+        rename(&mut next, "Eagle");
+    }
+}
+
 /// A name that differs in its capitals alone may be another file's.
 #[test]
 fn a_rename_in_other_capitals_is_never_over_another_file() {

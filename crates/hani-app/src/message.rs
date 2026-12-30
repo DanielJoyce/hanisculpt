@@ -1223,13 +1223,13 @@ pub enum ConfirmChoice {
     Cancel,
 }
 
-/// What the user answered to a close that waits long for a save
-/// (`app/close_waits.rs`).
+/// What the user answered to the card of something that waits long for a save
+/// (`app/save_waits.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CloseChoice {
-    /// Close now, whether or not it is ever written.
-    Close,
-    /// Close once it is written.
+pub enum WaitChoice {
+    /// Go on with what waits now, whether or not it is ever written.
+    GoOn,
+    /// Go on with it once it is written.
     Wait,
 }
 
@@ -1936,8 +1936,8 @@ pub enum Message {
     CloseRequested(iced::window::Id),
     /// An answer to the unsaved-work prompt.
     ConfirmAnswered(ConfirmChoice),
-    /// The answer to the card a close raises that waits long for a save.
-    CloseAnswered(CloseChoice),
+    /// The answer to the card of something that waits long for a save.
+    WaitAnswered(WaitChoice),
     /// A path chosen by the Save button *inside* the prompt. Separate from
     /// `SaveChosen` because this one continues to the pending action after a
     /// successful write, and must not after a failed one.

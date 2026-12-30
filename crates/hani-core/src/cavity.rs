@@ -746,7 +746,7 @@ fn dilate(grid: &mut Grid, faces: &[Vec<(usize, usize)>; 6]) {
 mod tests {
     use super::*;
     use crate::export::ExportMesh;
-    use crate::voxelise::{VoxeliseOptions, voxelise};
+    use crate::voxelise::{MAX_IMPORT_BYTES, VoxeliseOptions, voxelise};
     use glam::Vec3;
 
     /// An axis aligned box as a closed triangle soup, wound outward.
@@ -821,6 +821,7 @@ mod tests {
             coarsen_to_fit: false,
             refine_to_resolve: false,
             already_reserved: 0.0,
+            most_bytes: MAX_IMPORT_BYTES,
         }
     }
 

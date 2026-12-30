@@ -51,16 +51,21 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 mod lock;
+mod place;
 mod replacing;
 
 pub use lock::{Lock, NotLocked};
+pub use place::Place;
+#[cfg(test)]
+pub use place::silent::Silent;
+pub use replacing::{
+    Finished, Links, PutDown, Replacement, STALE, SetAside, Turn, keep, moved, not_kept,
+    put_over_own, replace, same_file, set_aside, sweep, sweep_at_start, takes_a_part,
+    write_replacing,
+};
 #[cfg(test)]
 pub(crate) use replacing::{
     InTheWay, Part, is_part, mark_read_only, part_of, parts_in, refused_write, this_process,
-};
-pub use replacing::{
-    Links, Replacement, STALE, SetAside, keep, moved, not_kept, put_over_own, replace, same_file,
-    set_aside, sweep, sweep_at_start, takes_a_part, write_replacing,
 };
 
 /// A picked file's bytes, or why there are none.

@@ -363,8 +363,9 @@ fn every_coat_is_refused_at_the_ceiling() {
 /// charge, laid on the coated ball and then over itself: the base coat,
 /// the zenithal and the varnish to the byte, since each lays every brick
 /// that can hold paint; the spongechop, with and without its contrast, never
-/// late and early by at most its two speckled layers over every such brick,
-/// which the sponge leaves partly bare (`app/coats.rs`, `coat_change`).
+/// late, and early by less than one layer over every such brick, for what its
+/// two speckled layers leave bare (`app/coats.rs`, `coat_change`). A whole
+/// layer asked for and not laid is past that (issue 607).
 #[test]
 fn every_coat_is_asked_what_it_adds() {
     use hani_core::paint::growth::PaintChange;
@@ -392,15 +393,15 @@ fn every_coat_is_asked_what_it_adds() {
                 assert_eq!(asked, added, "{what}");
                 continue;
             }
-            // Two layers over every paintable brick, on a stack already put
-            // together: what the sponge's two speckled layers may leave bare.
-            let two = PaintChange::Added {
-                metas: vec![LayerMeta::plain(0, "Two"); 2],
+            // One layer over every paintable brick, on a stack already put
+            // together.
+            let one = PaintChange::Added {
+                metas: vec![LayerMeta::plain(0, "One")],
                 laid: app.paintable(),
             };
-            let bare = app.doc.active_volume().paint_growth(&two);
+            let layer = app.doc.active_volume().paint_growth(&one);
             assert!(asked >= added, "the sponge was asked late: {what}");
-            assert!(asked - added <= bare, "the sponge was asked early past {bare}: {what}");
+            assert!(asked - added < layer, "the sponge was asked early past {layer}: {what}");
         }
     }
 }
@@ -465,6 +466,83 @@ fn a_fill_is_refused_at_the_ceiling() {
     let press: Vec<Message> = a_stroke().into_iter().take(2).chain(a_stroke().pop()).collect();
     refused_at_the_charge(refused, "the fill", &press);
     goes_through(through, "the fill", &press);
+}
+
+/// A fill the ceiling has no room for is poured once, with a copy being
+/// written or with none: only where the copy is what it had no room for is it
+/// worth running over the body again (issue 747).
+#[test]
+fn a_fill_past_the_ceiling_is_poured_once() {
+    let press: Vec<Message> = a_stroke().into_iter().take(2).chain(a_stroke().pop()).collect();
+    let mut app = coated_and_a_layer();
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+    update(&mut app, Message::Painting(PaintingMessage::FillLike(255)));
+    under_the_charge(&mut app, 0);
+    for message in press {
+        update(&mut app, message);
+    }
+    assert!(app.status.starts_with("no room for the fill: "), "{}", app.status);
+    assert_eq!(app.painting.pours, 1, "a refused fill was poured again");
+}
+
+/// A paint of the rack taken up, a varnish, a colour chosen on a Varnish layer:
+/// where the layer it wants is refused, the brush keeps what it had, and so
+/// does the rack, since a stroke would otherwise lay the new paint on the
+/// old one's layer (issue 607). Under the shipped ceiling each is taken up.
+#[test]
+fn a_paint_whose_layer_is_refused_is_not_taken_up() {
+    use crate::message::RackMessage;
+    use crate::paint_index::{Kind, index};
+    let of = |kind: Kind| {
+        let at = index().iter().position(|paint| paint.kind == kind).expect("in the index");
+        Message::Rack(RackMessage::Tried(at))
+    };
+    // A colour leaves a Varnish layer for one over it, which adds nothing to a
+    // stack that is put together already: what refuses that is a body with all
+    // the layers it holds.
+    let varnished = || {
+        let mut app = coated();
+        update(&mut app, of(Kind::Varnish));
+        assert!(app.painting.varnish, "{}", app.status);
+        update(&mut app, Message::Painting(PaintingMessage::Coated));
+        while app.doc.active_volume().layers().len() < hani_core::paint::layers::MAX_LAYERS {
+            update(&mut app, Message::Layers(LayersMessage::Added));
+        }
+        update(&mut app, Message::Layers(LayersMessage::Chosen(1)));
+        assert!(app.on_a_varnish_layer());
+        app.painting.varnish = true;
+        app
+    };
+    let colour = Message::Painting(PaintingMessage::Colour([1, 2, 3]));
+    let no_room = "no room for a new layer: ";
+    let full = "a body holds ";
+    let cases = [
+        (coated(), of(Kind::Wash), no_room),
+        (coated(), of(Kind::Contrast), no_room),
+        (coated(), of(Kind::Metallic), no_room),
+        (coated(), of(Kind::Stain), no_room),
+        (coated(), of(Kind::Varnish), no_room),
+        (varnished(), colour, full),
+        (varnished(), Message::Painting(PaintingMessage::Channel(1, 7)), full),
+    ];
+    for (mut app, message, why) in cases {
+        app.painting.rack.chosen = Some(0);
+        under_the_charge(&mut app, 0);
+        let (held, before) = (app.on_the_brush(), kept(&app));
+        update(&mut app, message.clone());
+        assert!(app.status.starts_with(why), "{message:?}: {}", app.status);
+        assert_eq!(app.on_the_brush(), held, "{message:?} was refused and stayed in hand");
+        assert_eq!(app.painting.rack.chosen, Some(0), "{message:?} was refused and stayed lit");
+        assert_eq!(kept(&app), before);
+
+        with_ceiling(&mut app, hani_core::project::MAX_DOCUMENT_BYTES);
+        if why == full {
+            update(&mut app, Message::Layers(LayersMessage::Deleted(2)));
+            update(&mut app, Message::Layers(LayersMessage::Chosen(1)));
+        }
+        update(&mut app, message.clone());
+        assert_ne!(app.on_the_brush(), held, "{message:?} was not taken up: {}", app.status);
+    }
 }
 
 /// The words of a stroke refused at its press: what the document comes to,

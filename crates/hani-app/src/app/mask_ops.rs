@@ -7,6 +7,7 @@
 use super::apart::Said;
 use super::long_work::Words;
 use super::*;
+use hani_core::project::charged_mask;
 
 /// Past this, a generator is slow enough to be worth saying so out loud.
 const SLOW: std::time::Duration = std::time::Duration::from_millis(100);
@@ -314,7 +315,7 @@ impl Hani {
                 self.mask_amount = 0.0;
                 return;
             }
-            self.make_room_to_change(self.doc.active_volume().mask().bytes() as u64);
+            self.make_room_to_change(charged_mask(self.doc.active_volume().mask()));
             let snapshot = self.doc.active_volume_mut().take_mask();
             self.mask_grab = Some(MaskGrab { body, filter, snapshot });
         } else {
@@ -368,10 +369,10 @@ impl Hani {
     /// and refusing the one verb that GIVES the memory back would trap a user
     /// with a mask they cannot remove at exactly the moment they need to.
     fn refuse_the_filter(&self, filter: MaskFilter) -> Option<String> {
-        let mask = self.doc.active_volume().mask();
-        let (why, _coarser) = mask.would_fit(
-            mask.bytes(),
-            self.doc_stats.resident_bytes,
+        let volume = self.doc.active_volume();
+        let (why, _coarser) = volume.mask().would_fit(
+            charged_mask(volume.mask()),
+            self.charged(),
             self.doc.voxel_size(),
             self.ceiling,
         )?;
@@ -381,7 +382,7 @@ impl Hani {
     // ------------------------------------------------- the generated masks
 
     /// The recipe a generator button means, with the sliders as they stand.
-    fn recipe_for(&self, which: MaskGenerator) -> MaskRecipe {
+    pub(super) fn recipe_for(&self, which: MaskGenerator) -> MaskRecipe {
         match which {
             MaskGenerator::Cavity => MaskRecipe::Cavity { feature_mm: self.mask_feature_mm },
             MaskGenerator::Smoothness => {
@@ -441,7 +442,7 @@ impl Hani {
             return;
         }
 
-        self.make_room_to_change(mask.bytes() as u64);
+        self.make_room_to_change(charged_mask(&mask));
         let previous = self.doc.active_volume_mut().replace_mask(mask);
         self.commit_whole_mask(body, previous, format!("{} on {name}", recipe.done()));
         if elapsed > SLOW {
@@ -462,8 +463,8 @@ impl Hani {
         let volume = self.doc.active_volume();
         let extra = volume.generated_mask_demand(recipe);
         let (why, _coarser) = volume.mask().would_fit(
-            extra,
-            self.doc_stats.resident_bytes,
+            extra as u64,
+            self.charged(),
             self.doc.voxel_size(),
             self.ceiling,
         )?;
@@ -2060,15 +2061,14 @@ mod mask_verb_tests {
     /// measured 0.0565 mm dragon, from one button press. `History::trim` keeps
     /// a single over-budget entry by design, so the undo budget cannot save it.
     ///
-    /// The document is driven to the ceiling by writing `doc_stats`, which is
-    /// the number the guard reads and the only way to reach a six-gigabyte
-    /// document in a unit test.
+    /// The ceiling is brought down to the document, which is the only way to
+    /// have the two meet in a unit test.
     #[test]
     fn a_filter_that_would_not_fit_is_refused_and_never_runs() {
         let mut app = masked();
         let before = stored_mask(&app);
         let entries = app.history.stats().undo_entries;
-        app.doc_stats.resident_bytes = MAX_VOLUME_BYTES as usize;
+        app.ceiling = app.charged();
 
         update(&mut app, Message::MaskAmountChanged(1.0));
         assert_eq!(stored_mask(&app), before, "the filter ran after the guard refused it");
@@ -2092,12 +2092,12 @@ mod mask_verb_tests {
     #[test]
     fn clear_still_works_with_the_document_at_the_memory_ceiling() {
         let mut app = masked();
-        app.doc_stats.resident_bytes = MAX_VOLUME_BYTES as usize;
+        app.ceiling = app.charged();
         update(&mut app, Message::MaskCleared);
         assert!(app.doc.active_volume().mask().is_free(), "Clear was refused at the ceiling");
 
         let mut app = masked();
-        app.doc_stats.resident_bytes = MAX_VOLUME_BYTES as usize;
+        app.ceiling = app.charged();
         update(&mut app, Message::MaskInverted);
         assert!(app.doc.active_volume().mask().inverted(), "Invert was refused at the ceiling");
     }
@@ -2387,14 +2387,13 @@ mod mask_generator_tests {
     /// allocator.
     ///
     /// The ceiling cannot be reached by building a document (six gigabytes of
-    /// resident bricks is six gigabytes of real allocation), so what is moved
-    /// here is the number the guard is asked about, which is the same thing
-    /// `hani_core::split`'s own refusal test does with its guard.
+    /// bricks is six gigabytes of real allocation), so it is the ceiling that
+    /// is moved here.
     #[test]
     fn a_generated_mask_that_would_not_fit_is_refused_before_it_runs() {
         let mut app = app();
-        // Everything but a few megabytes of the ceiling is already spoken for.
-        app.doc_stats.resident_bytes = MAX_VOLUME_BYTES as usize - 4 * 1024 * 1024;
+        // Everything but a hundred kilobytes of the ceiling is spoken for.
+        app.ceiling = app.charged() + 100 * 1024;
         let entries = app.history.stats().undo_entries;
 
         update(&mut app, Message::MaskGenerated(MaskGenerator::Smoothness));

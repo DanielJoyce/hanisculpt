@@ -25,7 +25,7 @@ use web_time::Instant;
 
 use glam::Vec3;
 use hani_core::Volume;
-use hani_core::voxelise::{VoxeliseOptions, voxelise};
+use hani_core::voxelise::{MAX_IMPORT_BYTES, VoxeliseOptions, voxelise};
 
 /// The reference model: a sphere the size of the one the application seeds.
 const MODEL_RADIUS_MM: f32 = 30.0;
@@ -129,6 +129,7 @@ fn main() {
             coarsen_to_fit: false,
             refine_to_resolve: false,
             already_reserved: 0.0,
+            most_bytes: MAX_IMPORT_BYTES,
         };
         let (built, taken) = timed(|| voxelise(&read_stl, &options));
         let (volume, voxel_report) = built.expect("the fixture should voxelise");
@@ -172,6 +173,7 @@ fn main() {
         coarsen_to_fit: false,
         refine_to_resolve: false,
         already_reserved: 0.0,
+        most_bytes: MAX_IMPORT_BYTES,
     };
     let (rebuilt, _) = voxelise(&read_stl, &options).expect("the fixture should voxelise");
     let (again, again_report) = rebuilt.export_mesh();
