@@ -48,5 +48,4 @@ pub fn build_number() -> Option<u64> {
 }
 
 #[cfg(test)]
-#[path = "build_stamp_tests.rs"]
 mod tests;

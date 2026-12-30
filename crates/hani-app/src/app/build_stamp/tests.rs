@@ -10,7 +10,7 @@ use std::process::Command;
 
 use crate::app::test_support::Scratch;
 
-#[path = "../../build.rs"]
+#[path = "../../../build.rs"]
 #[allow(dead_code, reason = "its `main` is cargo's to run")]
 mod script;
 
