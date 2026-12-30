@@ -531,8 +531,14 @@ impl AddState {
         }
     }
 
+    /// Whether what is set down takes away, where the invert key asks for it:
+    /// a body of its own takes nothing away, whatever is held.
+    fn takes_away(&self, asked: bool) -> bool {
+        asked && !self.separate
+    }
+
     fn how(&self) -> How {
-        How { cut: self.cut && !self.separate, blend: self.blend }
+        How { cut: self.takes_away(self.cut), blend: self.blend }
     }
 }
 
@@ -1013,11 +1019,11 @@ impl Hani {
     /// Whether what is drawn now takes away: a drag's as it was begun, and
     /// one along a sketch by the invert key as it would be at Apply.
     pub(super) fn preview_cuts(&self) -> bool {
-        if self.inserts.press.is_some() {
+        self.inserts.takes_away(if self.inserts.press.is_some() {
             self.inserts.cut
         } else {
             self.stroke_direction() == BrushDirection::Subtract
-        }
+        })
     }
 
     /// A cable in hand set down along `points` at once, as a drag that
@@ -1043,7 +1049,9 @@ impl Hani {
         state.cut = direction == BrushDirection::Subtract;
         self.arm_recorder();
         self.inserts.join.begin();
-        if what == Insert::Laid {
+        // A body of its own is made from the pieces, and nothing shows them in
+        // the body in hand meanwhile, as a drag does.
+        if what == Insert::Laid && !self.inserts.separate {
             for piece in pieces {
                 self.inserts.pieces.push(piece);
                 self.add_piece(piece);
@@ -1287,7 +1295,7 @@ impl Hani {
             name: hani_core::name_that_fits(&name).to_string(),
             on: self.doc.active(),
             separate: !placed,
-            cut: self.inserts.cut,
+            cut: self.inserts.takes_away(self.inserts.cut),
             blend: self.inserts.blend,
         };
         // A model takes longer than a frame. See `app/set_down.rs`.

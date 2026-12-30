@@ -14,7 +14,12 @@
 disallowed-types = [
     { path = "wgpu::Instance", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493); the application asks iced, whose instance it draws with (issue 507)" },
 ]
+# `testing::device` gives `None` where there is no adapter and leaves the rest
+# to who asked: a test that returned there would pass having drawn nothing,
+# on CI as well (issue 483). Not every crate has the module, and without
+# `test-support` none has: `allow-invalid`.
 disallowed-methods = [
+    { path = "hani_gpu::testing::device", reason = "`hani_gpu::testing::device_or_skip` fails where an adapter is required and there is none (issue 483)", allow-invalid = true },
     { path = "wgpu::Instance::new", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493); the application asks iced, whose instance it draws with (issue 507)" },
     { path = "std::io::stdout", reason = "a print written by hand, which `print_stdout` does not see (issue 542); use `log::`" },
     { path = "std::io::stderr", reason = "a print written by hand, which `print_stderr` does not see (issue 542); use `log::`" },

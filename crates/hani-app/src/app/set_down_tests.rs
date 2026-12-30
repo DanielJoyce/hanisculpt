@@ -132,6 +132,26 @@ fn a_model_let_go_is_drawn_until_it_lands_as_one_step() {
     assert_eq!((app.doc.node_count(), solid_voxels(&app)), (before.1, before.2));
 }
 
+/// A model that is to be a body of its own is not drawn as one that takes
+/// away, while it is on its way, with the invert key held.
+#[test]
+fn a_model_that_will_be_its_own_body_is_not_drawn_as_a_cut() {
+    for (separate, cuts) in [(true, false), (false, true)] {
+        let mut app = with_a_gear("Gear with Ctrl");
+        update(&mut app, Message::Add(AddMessage::SeparateToggled(separate)));
+        let held = PointerEvent::Modifiers { shift: false, control: true, alt: false };
+        update(&mut app, Message::Pointer(held));
+        dragged_out(&mut app, 40.0);
+        let held = let_go(&mut app);
+        let shown = app.on_its_way().map(|(shown, cut)| (shown.len(), cut));
+        assert!(
+            shown.is_some_and(|(triangles, cut)| triangles > 0 && cut == cuts),
+            "separate {separate}: {shown:?}"
+        );
+        land(&mut app, held);
+    }
+}
+
 /// What is done to the body meanwhile is kept, under the model in the history:
 /// the first undo takes the model, and the second the stroke.
 #[test]

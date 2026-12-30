@@ -43,8 +43,9 @@ pollster.workspace = true
 proptest.workspace = true
 # For `benches/uploads.rs`, which fills a staging buffer across the cores.
 rayon.workspace = true
-# The version wgpu already brings, for one test: that the sculpt shader
-# translates to the GLSL ES 3.00 the browser build's WebGL2 runs.
+# The version wgpu already brings, for two tests: that the sculpt shader
+# translates to the GLSL ES 3.00 the browser build's WebGL2 runs, and that
+# each shader's uniform block is the struct that fills it.
 naga = { version = "27", features = ["wgsl-in", "glsl-out"] }
 
 [[bench]]
