@@ -504,6 +504,31 @@ fn an_offer_refused_as_too_old_is_not_offered_again() {
     assert_eq!(app.update_failure.as_deref(), Some("too old"));
 }
 
+/// Where what is installed cannot be read as an install fails, nothing says
+/// that the update is too old: it stays on offer, and so does its download.
+#[test]
+fn an_offer_stays_where_the_floor_cannot_be_read() {
+    let scratch = Scratch::new("restart-floor-unread");
+    let state = crate::paths::state_file("update.state").expect("a test's state folder");
+    std::fs::create_dir_all(state.parent().expect("a folder")).expect("the state folder");
+    for damaged in [false, true] {
+        let (mut app, _) = installing(&scratch);
+        let refusal = if damaged {
+            std::fs::write(&state, "garbage").expect("the state file");
+            crate::update::Refusal::FloorUnreadable
+        } else {
+            // A folder of its name is there and cannot be read as a file.
+            std::fs::create_dir(&state).expect("a folder in its place");
+            crate::update::Refusal::FloorNotRead(String::new())
+        };
+        let floor = crate::update::floor().expect_err("the floor was read");
+        assert_eq!(std::mem::discriminant(&floor), std::mem::discriminant(&refusal));
+        update(&mut app, Message::UpdateInstalled(Id::unique(), Err("held".to_string())));
+        assert!(app.offer.is_some() && app.downloaded_update.is_some(), "{floor}");
+        let _ = std::fs::remove_dir(&state).or_else(|_| std::fs::remove_file(&state));
+    }
+}
+
 /// A damaged record of what was installed is said on the welcome card as well
 /// as on the status line, which the card is over at a start.
 #[test]

@@ -431,8 +431,11 @@ impl Hani {
                 // install again, and the card offers the download.
                 self.downloaded_update = self.downloaded_update.take().filter(|it| it.exists());
                 // And one that may not be installed any more, for another
-                // copy installed as new a one, is not on offer.
-                if self.offer.as_ref().is_some_and(|offer| offer.still_admitted().is_err()) {
+                // copy installed as new a one, is not on offer. A floor that
+                // cannot be read just now says nothing of that.
+                use crate::update::Refusal::{BelowFloor, EpochBelowFloor};
+                let admitted = self.offer.as_ref().map(crate::update::Offer::still_admitted);
+                if matches!(admitted, Some(Err(BelowFloor { .. } | EpochBelowFloor { .. }))) {
                     self.offer = None;
                     self.downloaded_update = None;
                 }
