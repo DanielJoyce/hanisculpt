@@ -139,7 +139,10 @@ impl Hani {
                     let under = self.brush_under();
                     let held = if matches!(under.kind, BrushKind::Move | BrushKind::Paint) {
                         let was = self.rail_last_brush.0.take();
-                        was.map(|was| super::brush_in_hand::Held { from: under.from, ..was })
+                        was.map(|was| super::brush_in_hand::Held {
+                            part_from: under.part_from,
+                            ..was
+                        })
                     } else {
                         Some(under)
                     };
@@ -147,6 +150,11 @@ impl Hani {
                 }
                 let task = to_sculpt(self);
                 let kind = if chosen == Rail::Move { BrushKind::Move } else { BrushKind::Paint };
+                // In hand already, under the mask or as the workspace gave
+                // it back, it stays the kept brush it was taken up as.
+                if self.brush.kind == kind && !self.inserting() {
+                    return task;
+                }
                 iced::Task::batch([task, self.update(Message::BrushKindChanged(kind))])
             }
             Rail::Mask => self.update(Message::ToolChanged(Tool::Mask)),
@@ -324,11 +332,7 @@ mod tests {
         // A brush of the palette other than the first, so coming back to
         // the first would not pass for coming back to it.
         drop(app.update(Message::Studio(StudioMessage::PresetChosen(3))));
-        let held = {
-            let now = app.preset_now(String::new());
-            let palette = app.studio.presets.palette();
-            Hani::lit(&palette, &now)
-        };
+        let held = app.lit();
         assert_eq!(held, Some(3));
         // The brush under the modes: what the rail lights when a mode is
         // put down again.
@@ -356,11 +360,7 @@ mod tests {
         }
         press(&mut app, Rail::Paint);
         press(&mut app, Rail::Brush);
-        let back = {
-            let now = app.preset_now(String::new());
-            let palette = app.studio.presets.palette();
-            Hani::lit(&palette, &now)
-        };
+        let back = app.lit();
         assert_eq!(back, Some(3), "Brush did not bring back the brush in hand");
     }
 

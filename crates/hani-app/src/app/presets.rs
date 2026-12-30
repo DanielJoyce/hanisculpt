@@ -81,10 +81,11 @@ use super::adding::{DEFAULT_BLEND, Kind, LIFT_RANGE, MAP, MODELS, SAG_RANGE, Set
 use super::maps::MapOf;
 use super::models::{MOST_MODELS, Model, SIMPLE_SHAPES, simple_shapes};
 use super::studio::{ALONG_RANGE, HEIGHT_RANGE, LAZY_RANGE, SIZE_RANGE};
-use super::{MAX_STRENGTH, MIN_RADIUS_MM, MIN_STRENGTH};
+use super::{MIN_RADIUS_MM, MIN_STRENGTH, most_strength};
 use crate::paths::Places;
 
 mod new_name;
+pub(super) use new_name::Arriving;
 
 /// The directory the brushes are in, under the data directory.
 const DIRECTORY: &str = "brushes";
@@ -264,6 +265,7 @@ impl Preset {
             self.kind = actions.family();
             self.custom = (Actions::of(self.kind) != Some(actions)).then_some(actions);
         }
+        self.strength = self.strength.map(|strength| strength.min(most_strength(self.kind)));
         let plateau = self.profile.plateau;
         self.profile.plateau =
             if plateau.is_finite() { plateau.clamp(0.0, MOST_PLATEAU) } else { 0.0 };
@@ -341,7 +343,13 @@ impl Preset {
     /// change of it**: with the third gear of *Gears* in hand, the brush in
     /// hand is still *Gears*, lit on the palette and not "changed".
     fn adds_as(&self, now: &Preset) -> bool {
-        match (self.add, now.add) {
+        // Baked in or a body of its own is the mode's to say and not the
+        // brush's (`app/workspace.rs`), so it is not asked about.
+        let mine = self
+            .add
+            .zip(now.add)
+            .map_or(self.add, |(mine, theirs)| Some(Setup { separate: theirs.separate, ..mine }));
+        match (mine, now.add) {
             (Some(mine), Some(theirs))
                 if mine.what.is_model()
                     && theirs.what.is_model()
@@ -524,7 +532,7 @@ impl Preset {
                 "studio" => crease |= named("Crease"),
                 "size" => self.size_mm = number(MIN_RADIUS_MM..=BIGGEST_MM).or(self.size_mm),
                 "strength" => {
-                    self.strength = number(MIN_STRENGTH..=MAX_STRENGTH).or(self.strength);
+                    self.strength = number(MIN_STRENGTH..=f32::MAX).or(self.strength);
                 }
                 "falloff" => {
                     if let Some(shape) = Shape::ALL.into_iter().find(|shape| named(shape.label())) {
@@ -1024,11 +1032,8 @@ impl Presets {
     /// A name used twice is one brush, the later line's.
     pub fn parse(text: &str) -> Self {
         let mut presets = Self::default();
-        for (key, value) in crate::paths::entries(text) {
-            let Some(name) = named(key) else {
-                continue;
-            };
-            presets.put(Preset::plain(&name).take(value));
+        for preset in lines_of(text) {
+            presets.put(preset);
         }
         presets
     }
@@ -1098,7 +1103,9 @@ impl Presets {
         self.taken(places).numbered(name)
     }
 
-    fn taken(&self, places: &Places) -> new_name::Taken {
+    /// The names a new brush may not have, on this palette or in the files
+    /// of `places`.
+    pub fn taken(&self, places: &Places) -> new_name::Taken {
         new_name::Taken::of(self, places.data_file(DIRECTORY).as_deref())
     }
 
@@ -1135,6 +1142,13 @@ impl Presets {
         };
         strike(&directory, name)
     }
+}
+
+/// The brushes of the text of a file, one a line in the order they are
+/// written, two of one name both among them.
+pub(super) fn lines_of(text: &str) -> impl Iterator<Item = Preset> + '_ {
+    crate::paths::entries(text)
+        .filter_map(|(key, value)| Some(Preset::plain(&named(key)?).take(value)))
 }
 
 /// Whether one name comes before another on the palette: by its letters
@@ -1651,7 +1665,7 @@ mod tests {
 
         let preset = read("size:900, strength:7, lazy:-4, pressure:3, stamp:Dome, height:55");
         assert_eq!(preset.size_mm, Some(BIGGEST_MM));
-        assert_eq!(preset.strength, Some(MAX_STRENGTH));
+        assert_eq!(preset.strength, Some(most_strength(BrushKind::Draw)));
         assert_eq!(preset.lazy_px, *LAZY_RANGE.start());
         assert_eq!(preset.size_from_pressure, *SIZE_RANGE.end());
         assert_eq!(preset.stamp, Some((StampOf::BuiltIn(BuiltIn::Dome), *HEIGHT_RANGE.end())));
@@ -1937,7 +1951,8 @@ mod tests {
                 assert!(
                     preset
                         .strength
-                        .is_none_or(|strength| (MIN_STRENGTH..=MAX_STRENGTH).contains(&strength)),
+                        .is_none_or(|strength| (MIN_STRENGTH..=most_strength(preset.kind))
+                            .contains(&strength)),
                     "{text:?}"
                 );
                 assert!(LAZY_RANGE.contains(&preset.lazy_px), "{text:?}");
@@ -2031,7 +2046,7 @@ mod tests {
                 shape in prop::sample::select(Shape::ALL.to_vec()),
                 plateau in -0.5_f32..1.5,
                 size_mm in prop::option::of(MIN_RADIUS_MM..=BIGGEST_MM),
-                strength in prop::option::of(hani_core::testing::float_in(MIN_STRENGTH..=MAX_STRENGTH)),
+                strength in prop::option::of(hani_core::testing::float_in(MIN_STRENGTH..=1.0)),
                 stamp in stamp(),
                 tip in stamp(),
                 build_up in any::<bool>(),

@@ -21,6 +21,7 @@ use proptest::test_runner::TestCaseResult;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::super::picture_in_hand::Bench;
+use super::super::presets::{Preset, Presets};
 use super::super::row_tests::{CENTRE, app, drag, line, moved, pressed, released, set, update};
 use super::super::test_support::digest;
 use super::super::{Hani, Insert, MapName, Tool};
@@ -198,7 +199,7 @@ fn a_kept_stamp_with_the_star_picked_over_it_comes_back_whole() {
     let left = whole(&app);
     assert!(left.stamp_on);
     let name = app.live_brush_name();
-    assert_eq!(name, "STAMP");
+    assert_eq!(name, "RIVETS, CHANGED");
     enter(&mut app, Workspace::Paint);
     enter(&mut app, Workspace::Sculpt);
     assert_eq!(whole(&app), left);
@@ -540,7 +541,8 @@ fn a_kept_brush_forgotten_while_away() {
     set(&mut app, StudioMessage::PresetRemoved(mine));
     assert!(app.studio.presets.palette().iter().all(|(preset, _)| preset.name != "My clay"));
     enter(&mut app, Workspace::Sculpt);
-    assert_eq!(whole(&app), left, "forgotten");
+    // All but the name, which another brush may now be given.
+    assert_eq!(whole(&app), Whole { from: None, ..left }, "forgotten");
     assert_eq!(changed_from(&app).as_deref(), Some("Clay"));
 }
 
@@ -567,9 +569,9 @@ fn a_kept_brush_restored_while_away() {
     assert_eq!(app.studio.lazy_px, 0.0, "Revert did not take up Clay as it came");
 }
 
-/// A kept brush written over while away, here by a file of a brush of its
-/// name imported in Paint: the brush comes back as it was left, still taken up
-/// as that name.
+/// A kept brush written over while away, here on the disk by hand and read
+/// again in Paint: the brush comes back as it was left, still taken up as
+/// that name.
 #[test]
 fn a_kept_brush_written_over_while_away() {
     let mut app = app();
@@ -578,9 +580,9 @@ fn a_kept_brush_written_over_while_away() {
     update(&mut app, Message::BrushRadiusChanged(5.5));
     let left = whole(&app);
     enter(&mut app, Workspace::Paint);
-    let file = ("mine.brush".to_string(), "My clay = brush:Draw, size:2\n".to_string());
-    set(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
-    assert_eq!(app.status, "imported 1: My clay");
+    let written = Preset { size_mm: Some(2.0), ..Preset::plain("My clay") };
+    Presets::write(&app.places, &written).expect("the brush is written");
+    set(&mut app, StudioMessage::BrushesReloaded);
     let at = named(&app, "My clay");
     assert_eq!(app.studio.presets.palette()[at].0.size_mm, Some(2.0), "it was not written over");
     enter(&mut app, Workspace::Sculpt);
@@ -630,10 +632,9 @@ fn the_rail_takes_nothing_up_from_the_palette_on_the_way_back() {
     choose(&mut app, &first);
     let kind = app.brush.kind;
     assert_ne!(kind, BrushKind::Clay);
-    // A version of it that says its strength, which only a file does:
-    // Save leaves the strength to the hand, as the first brush does.
-    let file = ("first.brush".to_string(), format!("{first} = brush:{first}, strength:0.31\n"));
-    set(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
+    // A version of it that says its strength.
+    update(&mut app, Message::BrushStrengthChanged(0.31));
+    update(&mut app, Message::Keep(KeepMessage::Save));
     assert_eq!(app.studio.presets.palette()[0].0.strength, Some(0.31), "{}", app.status);
     update(&mut app, Message::BrushStrengthChanged(0.93));
     choose(&mut app, "Clay");
@@ -1064,8 +1065,8 @@ fn a_step() -> impl Strategy<Value = Step> {
 /// or with a part in hand the one this test saw in hand before the part
 /// was taken up over it, with its kind's numbers as they are now (a shape
 /// shares the brush's size, and the falloff and strength set with a part
-/// in hand are the brush's) and the kept brush it is in hand as, which is
-/// the hand's. `None` where the test cannot say: under the part of a brush
+/// in hand are the brush's) and the kept brush the hand is in hand as: the
+/// brush's own, since no step here keeps a part as a brush. `None` where the test cannot say: under the part of a brush
 /// of the palette that adds, which is that brush.
 fn seen(app: &Hani, under: &Option<Whole>) -> Option<Whole> {
     if app.inserting() {
@@ -1263,11 +1264,11 @@ fn finds_its_brush_as_it_was_left(steps: Vec<Step>) -> TestCaseResult {
                 let shaping = app.bench() == Bench::Shaping;
                 if matches!(rail, Rail::Move | Rail::Paint) && !away && shaping {
                     // Move or Paint under a part is not a brush to come back
-                    // to: the one kept before it stays, in hand as the part.
+                    // to: the one kept before it stays, as the brush it was.
                     let under = before.clone();
                     kept = Some(match under {
                         Some(under) if matches!(under.kind, BrushKind::Move | BrushKind::Paint) => {
-                            kept.flatten().map(|was| Whole { from: under.from, ..was })
+                            kept.flatten()
                         }
                         under => under,
                     });

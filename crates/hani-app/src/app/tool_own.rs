@@ -91,6 +91,8 @@ use super::presets::Preset;
 use super::{Hani, MAX_MASK_STRENGTH, MIN_RADIUS_MM, Tool};
 use crate::message::PaintTouch;
 
+mod since_taken;
+
 /// Whose a radius, a falloff or a strength is: a tool, as a person would
 /// name one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,12 +198,15 @@ pub(crate) struct Owned {
     /// Within [`Hani::retool`], or a message ([`Hani::hold_own`]): nothing
     /// is settled until it is done.
     held: bool,
+    /// What the numbers were when the brush in hand was taken up. See
+    /// `app/tool_own/since_taken.rs`.
+    first: Vec<since_taken::First>,
 }
 
 impl Owned {
     /// The table at the start, with the live numbers `of`'s.
     pub(crate) fn new(of: Owners) -> Self {
-        Self { of, kept: Vec::new(), held: false }
+        Self { of, kept: Vec::new(), held: false, first: Vec::new() }
     }
 
     /// `owner`'s numbers as last put away, if it has been in hand.
@@ -231,7 +236,7 @@ impl Hani {
         let cable = self.inserts.what.is_some_and(|what| what.is_cable());
         let radius = if cable || self.placing_a_cable() {
             Owner::Cable
-        } else if self.stamping() && self.studio.stamp_along > 0.0 {
+        } else if self.stamps_in_a_row() {
             Owner::StampRow
         } else {
             brush
@@ -312,9 +317,17 @@ impl Hani {
     /// The radius brought out is held to what the document allows, which
     /// a finer detail set while it was kept may have made smaller.
     pub(super) fn settle_own(&mut self) {
+        if self.owned.held {
+            return;
+        }
+        self.settle_whose();
+        self.note_the_first();
+    }
+
+    fn settle_whose(&mut self) {
         let now = self.owners();
         let was = self.owned.of;
-        if now == was || self.owned.held {
+        if now == was {
             return;
         }
         let live = self.live_own();
@@ -333,7 +346,8 @@ impl Hani {
         let strength = owned.change(now.strength, live, |_| {}).strength;
         owned.of = now;
         if now.radius != was.radius {
-            self.brush.radius = radius.clamp(MIN_RADIUS_MM, self.max_radius());
+            self.brush.radius = self.fitted(radius);
+            self.first_is_fitted(now.radius);
         }
         if now.falloff != was.falloff {
             self.brush.falloff = falloff.falloff;
@@ -433,9 +447,16 @@ impl Hani {
     }
 
     /// Another document is in place: every tool but the one in hand starts
-    /// as one never set does. See the module's heading.
+    /// as one never set does. See the module's heading. The kept brush a tool
+    /// was in hand as is not changed by it, nor by a change made over the
+    /// document that went (`app/tool_own/since_taken.rs`).
     pub(super) fn tools_start_afresh(&mut self) {
+        let of = self.owned.of;
         self.owned.kept.clear();
+        for first in &mut self.owned.first {
+            first.radius.take_if(|_| first.owner != of.radius);
+            first.strength.take_if(|_| first.owner != of.strength);
+        }
     }
 
     /// The size of every tool not in hand, made `size` of what it was and
@@ -445,6 +466,9 @@ impl Hani {
         let most = self.max_radius();
         for (_, own) in &mut self.owned.kept {
             own.radius = size(own.radius).clamp(MIN_RADIUS_MM, most);
+        }
+        for first in &mut self.owned.first {
+            first.radius = first.radius.map(|radius| size(radius).clamp(MIN_RADIUS_MM, most));
         }
     }
 

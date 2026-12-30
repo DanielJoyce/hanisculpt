@@ -285,7 +285,8 @@ impl Hani {
         self.camera = camera;
         self.refresh_camera_lattice();
         self.brush.radius = view.brush_radius.clamp(MIN_RADIUS_MM, self.max_radius());
-        self.brush.strength = view.brush_strength.clamp(MIN_STRENGTH, MAX_STRENGTH);
+        self.brush.strength = view.brush_strength.clamp(MIN_STRENGTH, self.max_strength());
+        self.numbers_set_by_a_file();
         // The planes are each body's own and kept with it. See
         // `app/symmetry_frame.rs`.
         self.refuse_mirrors_the_body_does_not_straddle("turned off");
@@ -582,6 +583,8 @@ impl Hani {
             // Every other tool starts from the size in hand, which is this
             // one (`Hani::tools_start_afresh`).
             self.brush.radius = (longest / 20.0).clamp(MIN_RADIUS_MM, self.max_radius());
+            // Nobody's hand set it: the kept brush in hand is not changed.
+            self.sizes_kept(|_| longest / 20.0);
         }
         self.history.clear();
         self.project_path = None;

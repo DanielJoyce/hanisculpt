@@ -271,7 +271,7 @@ file made and taken away again meanwhile is not seen by either.
 - **Tests get state folders of their own.** The application's tests could
   read and delete the maintainer's real crash report and rename a real
   autosave (issue 194). `cargo-serial.sh` points the three XDG directories
-  at a temporary folder for `cargo test`.
+  at a temporary folder for a test run.
 - **A run leaves nothing in the temporary directory.** On 2026-12-17 the
   tests' own folders, 2,234 of them and 8.4 GB, filled the temporary
   volume's quota, and every shell of every session failed (issue 528).

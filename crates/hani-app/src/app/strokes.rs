@@ -104,7 +104,9 @@ impl Hani {
     pub(crate) fn max_strength(&self) -> f32 {
         match self.tool {
             Tool::Mask => MAX_MASK_STRENGTH,
-            Tool::Sculpt | Tool::Cut | Tool::Part | Tool::Transform | Tool::Look => MAX_STRENGTH,
+            Tool::Sculpt | Tool::Cut | Tool::Part | Tool::Transform | Tool::Look => {
+                super::most_strength(self.brush.kind)
+            }
         }
     }
 

@@ -17,12 +17,14 @@ use hani_core::{BrushKind, Facing, FalloffCurve, NodeId, PrimitiveKind, Volume};
 use super::adding::{Insert, PLACED};
 use super::booleans::BooleanMessage;
 use super::row_tests::{CENTRE, SIZE, drag, line, moved, pressed, released};
-use super::test_support::{Scratch, digest, imported_with, solid_voxels, update, with_ball};
+use super::test_support::{
+    Scratch, app_of_its_own_over, digest, imported_with, solid_voxels, update, with_ball,
+};
 use super::workbench::Piece;
 use super::{CubeMenu, Hani, Tool};
 use crate::message::{
     AddMessage, AfterFetch, ConfirmChoice, FacingMessage, HollowMessage, ImportPayload,
-    LayersMessage, MeasureMessage, Message, PaintMode, PaintingMessage, PanelSection,
+    KeepMessage, LayersMessage, MeasureMessage, Message, PaintMode, PaintingMessage, PanelSection,
     PointerButton, PointerEvent, RackMessage, Rail, ShelfMessage, StudioMessage, WorkbenchMessage,
     Workspace,
 };
@@ -93,6 +95,7 @@ impl Road {
                 let mut read = imported_with(None);
                 read.volume.seed_sphere(Vec3::ZERO, 6.0);
                 read.volume.mark_everything_dirty();
+                read.report.longest_mm = 12.0;
                 Message::ImportLoaded(ImportPayload::new(Ok(read)))
             }
         };
@@ -1383,4 +1386,192 @@ fn a_file_opened_in_the_middle_of_a_stroke_starts_the_tools_afresh() {
         assert_eq!(app.brush.radius, radius, "{part:?}: Smooth kept the last model's size");
         assert_eq!(app.brush.strength, BrushKind::Smooth.default_strength(), "{part:?}");
     }
+}
+
+/// A changed Clay with a ball kept over it as a brush of its own: the hand
+/// is that brush, and Clay is under it, changed.
+fn a_part_kept_over_a_changed_clay() -> Hani {
+    let mut app = app_of_its_own_over(8.0);
+    app.welcome = false;
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    let clay = app.studio.presets.palette().iter().position(|(held, _)| held.name == "Clay");
+    update(&mut app, Message::Studio(StudioMessage::PresetChosen(clay.expect("Clay"))));
+    update(&mut app, Message::Studio(StudioMessage::LazyChanged(9.0)));
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+    keep_as(&mut app, "My part");
+    assert_eq!(in_hand_as(&app), ("My part".to_string(), false), "{}", app.status);
+    app
+}
+
+/// *Save as new*, under `name`.
+fn keep_as(app: &mut Hani, name: &str) {
+    for message in [
+        KeepMessage::SaveAsOpened,
+        KeepMessage::SaveAsNamed(name.to_string()),
+        KeepMessage::SaveAsKept,
+    ] {
+        update(app, Message::Keep(message));
+    }
+}
+
+/// The kept brush in hand, and whether it is changed.
+fn in_hand_as(app: &Hani) -> (String, bool) {
+    let taken = app.taken_up();
+    let taken = taken.unwrap_or_else(|| panic!("no kept brush in hand: {}", app.status));
+    (taken.preset.name, taken.changed)
+}
+
+/// A part kept as a brush, put away by another document or by the workbench
+/// and not by hand, wherever it is remembered: Clay under it is Clay still,
+/// and changed; and the next part over it is not the one that went. A
+/// document takes with it a body lent in the kept part's place, which is no
+/// brush to keep.
+#[test]
+fn the_brush_under_a_kept_part_let_go_is_the_brush_it_was() {
+    let clay = || ("Clay".to_string(), true);
+    let is_clay = |app: &mut Hani, case: &str| {
+        assert!(!app.inserting(), "{case}");
+        assert_eq!((in_hand_as(app), app.studio.lazy_px), (clay(), 9.0), "{case}");
+        update(app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+        let next = app.taken_up().map(|taken| taken.preset.name);
+        assert_ne!(next.as_deref(), Some("My part"), "{case}: taken for the one that went");
+        update(app, Message::Add(AddMessage::Chosen(None)));
+        assert_eq!(in_hand_as(app), clay(), "{case}: after another part");
+    };
+    let kept = kept("360-kept-under");
+    let places = [Lent::InHand, Lent::InSculpt]
+        .into_iter()
+        .chain([Rail::Move, Rail::Paint].map(Lent::ByTheRail));
+    for place in places {
+        for road in ROADS {
+            let mut app = a_part_kept_over_a_changed_clay();
+            let lent = Insert::Body(app.doc.active());
+            update(&mut app, Message::Add(AddMessage::Chosen(Some(lent))));
+            assert_eq!(app.inserts.what, Some(lent), "{}", app.status);
+            match place {
+                Lent::InHand => {}
+                Lent::InSculpt => update(&mut app, Message::WorkspaceChosen(Workspace::Paint)),
+                Lent::ByTheRail(rail) => update(&mut app, Message::RailChosen(rail)),
+            }
+            road.take(&mut app, &kept);
+            update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+            update(&mut app, Message::RailChosen(Rail::Brush));
+            is_clay(&mut app, &format!("{road:?}, {place:?}"));
+        }
+    }
+    let mut app = a_part_kept_over_a_changed_clay();
+    update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+    assert!(app.on_the_bench());
+    is_clay(&mut app, "onto the bench");
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+    update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+    assert!(!app.on_the_bench());
+    is_clay(&mut app, "back from the bench");
+}
+
+/// A part kept as a brush in Transform, a body lent in its place, and the
+/// document gone from another workspace: the part Place then has in hand is
+/// not the kept one, which *Save* would write it over.
+#[test]
+fn a_kept_parts_name_does_not_pass_to_another_part() {
+    let kept = kept("360-kept-name");
+    for road in ROADS {
+        for lent in [false, true] {
+            let mut app = app_of_its_own_over(8.0);
+            app.welcome = false;
+            update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+            update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Cone)))));
+            keep_as(&mut app, "My cone");
+            if lent {
+                let body = Insert::Body(app.doc.active());
+                update(&mut app, Message::Add(AddMessage::Chosen(Some(body))));
+            }
+            update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+            road.take(&mut app, &kept);
+            update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+            update(&mut app, Message::RailChosen(Rail::Place));
+            let cone = app.inserts.what == Some(Insert::Shape(Form::Cone));
+            assert_eq!(cone, !lent, "{road:?}");
+            let as_the_cone = app.kept_as.from.as_deref() == Some("My cone");
+            assert_eq!(as_the_cone, !lent, "{road:?}, {:?} in hand", app.inserts.what);
+        }
+    }
+}
+
+/// A kept brush put by, its size and strength moved, is not in hand as
+/// changed over another document: the numbers a hand moved went with the one
+/// that was here, and what the tool starts with there no hand set, which
+/// *Save* would write over the brush's own (issues 579 and 819). Put by in
+/// each way there is: the other bench open, Move over it, and the mask, whose
+/// own size is moved while it waits.
+#[test]
+fn a_kept_brush_put_by_is_not_changed_by_another_document() {
+    let kept = kept("579-kept-brush");
+    for road in ROADS {
+        for away in [Rail::Paint, Rail::Move, Rail::Mask] {
+            for by_workspace in [false, true] {
+                let case = format!("{road:?}, {away:?}, by the workspace {by_workspace}");
+                if by_workspace && away != Rail::Paint {
+                    continue;
+                }
+                let mut app = app_of_its_own_over(8.0);
+                app.welcome = false;
+                update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+                update(&mut app, Message::BrushRadiusChanged(2.5));
+                take_a_brush(&mut app, BrushKind::Clay);
+                keep_as(&mut app, "My clay");
+                let says = |app: &Hani| {
+                    let kept = app.taken_up().expect("a kept brush").preset;
+                    (kept.size_mm, kept.strength)
+                };
+                let said = says(&app);
+                assert_eq!(said.0, Some(2.5), "{case}: the fixture's brush says no size");
+                update(&mut app, Message::BrushRadiusChanged(1.25));
+                update(&mut app, Message::BrushStrengthChanged(0.11));
+                assert_eq!(in_hand_as(&app), ("My clay".to_string(), true), "{case}");
+                if by_workspace {
+                    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+                } else {
+                    update(&mut app, Message::RailChosen(away));
+                }
+                road.take(&mut app, &kept);
+                let unchanged = ("My clay".to_string(), false);
+                if away == Rail::Mask {
+                    assert_eq!(in_hand_as(&app), unchanged, "{case}: under the mask");
+                    update(&mut app, Message::BrushRadiusChanged(1.75));
+                    update(&mut app, Message::BrushStrengthChanged(0.4));
+                    assert_eq!(in_hand_as(&app), unchanged, "{case}: the mask's size moved");
+                }
+                if by_workspace {
+                    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+                }
+                update(&mut app, Message::RailChosen(Rail::Brush));
+                assert_eq!(in_hand_as(&app), unchanged, "{case}");
+                assert_eq!(app.brush.strength, BrushKind::Clay.default_strength(), "{case}");
+                // Something else of it changed and saved leaves them be.
+                update(&mut app, Message::Studio(StudioMessage::LazyChanged(7.0)));
+                update(&mut app, Message::Keep(KeepMessage::Save));
+                assert_eq!((says(&app), app.studio.lazy_px), (said, 7.0), "{case}: saved");
+                // And a hand that moves one from here changes it.
+                update(&mut app, Message::BrushStrengthChanged(0.13));
+                assert_eq!(in_hand_as(&app), ("My clay".to_string(), true), "{case}: moved");
+            }
+        }
+    }
+}
+
+/// A mesh taken in sets the size in hand to a twentieth of itself: that is no
+/// change of the kept brush in hand, which *Save* would write it over.
+#[test]
+fn a_mesh_taken_in_does_not_change_the_kept_brush_in_hand() {
+    let kept = kept("579-import");
+    let mut app = app_of_its_own_over(8.0);
+    app.welcome = false;
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    take_a_brush(&mut app, BrushKind::Clay);
+    update(&mut app, Message::BrushRadiusChanged(2.5));
+    keep_as(&mut app, "My clay");
+    Road::Import.take(&mut app, &kept);
+    assert_ne!(app.brush.radius, 2.5, "the fixture's mesh leaves the size as it was");
+    assert_eq!(in_hand_as(&app), ("My clay".to_string(), false));
 }
