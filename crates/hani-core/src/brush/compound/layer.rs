@@ -189,7 +189,7 @@ use super::super::reach::{LaidScratch, UNLAID, laid_margin};
 use super::super::skip::{Skipping, Stamped};
 use super::super::{BrushDirection, BrushScratch, PINCH_PULL_VOXELS, Stamp, Symmetry, admit};
 use super::{Compound, Frame, Side};
-use crate::brick::{BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE, brick_index};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE, brick_index};
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
 /// How far a push at full strength moves the surface in the middle of a
@@ -783,10 +783,23 @@ impl Compound {
         // ([`Layer::up_to`]). But at this stamp's gain: a stamp pressed
         // harder reads from further only where it weighs more than this one
         // can anywhere, and there it has the voxel either way.
+        //
+        // Smooth by itself asks no further than a brick away, though its blur
+        // is made over more from about 45 voxels up: at 100, asking in full
+        // made a stamp 130 ms and not 105. That is right to 0.00001 of a voxel
+        // for one dab, and not for a stroke whose size a pen changes, where it
+        // was seen to be out by up to 0.96 (issue 874). What does anything else
+        // as well asks in full: its push takes the surface to bricks further
+        // off, and held to a brick it was out by up to 3.2 voxels.
         let widest = radius.max(layer.widest);
         let read_voxels = reads_to(widest).ceil() as i32 + 1;
-        let near = read_voxels
-            + if smooths { laid_margin(widest / voxel_size) + OUTSIDE as i32 } else { 0 };
+        let near = if smooths {
+            let blurred = read_voxels + laid_margin(widest / voxel_size) + OUTSIDE as i32;
+            let nothing_else = super::Actions { smooth: 0.0, ..actions }.is_nothing();
+            if nothing_else { blurred.min(BRICK_DIM as i32) } else { blurred }
+        } else {
+            read_voxels
+        };
         let within_squared = within * within;
         volume.edit_voxels_where(
             lo,

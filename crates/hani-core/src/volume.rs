@@ -3767,39 +3767,29 @@ mod tests {
     /// gets past them (issue 874).
     #[test]
     fn a_narrowed_brick_covers_exactly_what_the_neighbour_that_differs_can_reach() {
-        // One differing neighbour at a time, all 124 of them. The realistic
+        // One differing neighbour at a time, all 342 up to three bricks off. The realistic
         // case below cannot pin this down: around a real surface several
         // neighbours differ at once, and the bounding box of their slabs hides
         // a slab that is a voxel short on one face, or a corner neighbour that
         // never gets looked at.
-        for dz in -2..=2 {
-            for dy in -2..=2 {
-                for dx in -2..=2 {
+        let middle = BrickCoord::new(4, 4, 4);
+        let mut volume = Volume::new(1.0);
+        // The brick and all within four of it hold one value, so the only
+        // thing that can reach into it is the one made dense below.
+        for at in 0..9 * 9 * 9 {
+            let coord = BrickCoord::new(at % 9, at / 9 % 9, at / 81);
+            volume.insert_brick(coord, Brick::Uniform(INSIDE));
+        }
+        for dz in -3..=3 {
+            for dy in -3..=3 {
+                for dx in -3..=3 {
                     let offset = IVec3::new(dx, dy, dz);
                     if offset == IVec3::ZERO {
                         continue;
                     }
+                    let other = BrickCoord(middle.0 + offset);
+                    volume.insert_brick(other, Brick::dense_filled(OUTSIDE));
                     for reach in [1, 2, 7, 32, 33, 45, 64, 65, 70] {
-                        let middle = BrickCoord::new(3, 3, 3);
-                        let mut volume = Volume::new(1.0);
-                        // The brick and all within three of it hold one value,
-                        // so the only thing that can reach into it is the one
-                        // made dense below.
-                        for z in 0..7 {
-                            for y in 0..7 {
-                                for x in 0..7 {
-                                    volume.insert_brick(
-                                        BrickCoord::new(x, y, z),
-                                        Brick::Uniform(INSIDE),
-                                    );
-                                }
-                            }
-                        }
-                        volume.insert_brick(
-                            BrickCoord(middle.0 + offset),
-                            Brick::dense_filled(OUTSIDE),
-                        );
-
                         let mut planned = Plan::default();
                         volume.plan_visits(
                             middle.origin(),
@@ -3814,7 +3804,6 @@ mod tests {
                         );
 
                         // The neighbour, grown by the reach, over the brick.
-                        let other = BrickCoord(middle.0 + offset);
                         let want_lo = middle.origin().max(other.origin() - reach);
                         let want_hi = middle.max_voxel().min(other.max_voxel() + reach);
                         if want_lo.cmpgt(want_hi).any() {
@@ -3834,6 +3823,7 @@ mod tests {
                              brick to {want_lo:?}..{want_hi:?}"
                         );
                     }
+                    volume.insert_brick(other, Brick::Uniform(INSIDE));
                 }
             }
         }

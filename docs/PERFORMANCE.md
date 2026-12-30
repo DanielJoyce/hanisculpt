@@ -8095,7 +8095,8 @@ it however far the edit reads, and so was left as it was where something two bri
 reached into it. It is asked about as many as the reach crosses. The other way, to visit
 such a brick whole, was built and measured beside it. `what_a_layer_costs` with these
 sizes, a dozen stamps in a row on a ball of 150, milliseconds a stamp, best of three,
-two runs of each, 4 processors:
+two runs of each, three threads (what `scripts/cargo-serial.sh test` gives one; one
+thread takes about three times as long):
 
 | Brush | Size, strength | Before (wrong) | Asked as far as it reads | Visited whole |
 |---|---|---:|---:|---:|
@@ -8103,12 +8104,21 @@ two runs of each, 4 processors:
 | Draw | 84, 0.8 | 48.9 to 49.8 | 52.8 to 53.0 | 57.9 to 58.4 |
 | Draw | 100, 0.8 | 73.9 to 76.1 | 84.9 to 85.4 | 96.1 to 96.5 |
 | Clay | 100, 0.8 | 57.6 to 59.0 | 58.1 to 59.1 | 59.1 to 59.2 |
-| Smooth | 48, 0.3 | 17.0 | 17.6 to 18.1 | 18.4 to 18.5 |
-| Smooth | 84, 0.8 | 61.1 to 62.9 | 68.1 to 68.2 | 71.4 to 71.9 |
-| Smooth | 100, 0.8 | 105.0 to 105.5 | 129.9 to 134.7 | 127.3 to 133.6 |
 | Draw with half a smooth | 100, 0.8 | 158.4 to 161.2 | 188.7 to 190.2 | 179.5 to 189.6 |
 
-An edit that reads no more than a brick away asks what it asked. A layer that smooths
-reads past one from a size of about 45 voxels, and from 88 away at 100 (the width its blur
-is made over), and pays for it, though the most it was seen to be out by was 0.000006 of a
-voxel (250 random strokes, against nothing skipped).
+An edit that reads no more than a brick away asks what it asked. The blur of a layer
+that smooths is made over more than that from a size of about 45 voxels, and over 88 at
+100. How far such a layer has to ask was counted against the same strokes with nothing
+skipped, 300 of them, of one or two dabs whose size a pen changes:
+
+| The blur's part of the reach | Strokes that differ | Most, voxels |
+|---|---:|---:|
+| In full | 0 | 0 |
+| All of it cut to a brick, as before | 10 | 2.4 |
+| The larger of the push and a brick | 9 | 3.2 |
+| The push, and a brick more for the blur | 1 | 0.000002 |
+
+and 1.9 for the last of them in 400 of two or three dabs. So a layer that smooths and
+does anything else asks in full. Smooth by itself is left as it was, at a brick: in full
+it was 129.9 to 134.7 ms at 100 and 0.8, and 105.0 to 105.5 as it is. It is out by up to
+0.96 of a voxel in those 400, and by 0.00001 where one dab is all there is.

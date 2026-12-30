@@ -183,8 +183,8 @@ pub(crate) fn visits_of(lo: IVec3, hi: IVec3) -> impl Iterator<Item = Visit> {
 /// whoever makes many.
 #[derive(Debug)]
 pub(crate) struct Plan<V> {
-    /// One entry per brick of the edit's box, plus a ring around it for an
-    /// edit that has a reach: `Some(v)` when every voxel of that brick holds
+    /// One entry per brick of the edit's box, plus as many rings around it as
+    /// the edit's reach can cross: `Some(v)` when every voxel of that brick holds
     /// `v`. Laid out with X fastest, from the grown box's minimum brick.
     pub fills: Vec<Option<V>>,
     /// The lowest brick of that grid and how many bricks it is each way.
