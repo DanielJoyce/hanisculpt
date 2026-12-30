@@ -14,8 +14,8 @@
 //! guard every link does (`links.rs`). Parsed when Help opens, not at start.
 //!
 //! Opened by the `?` in the title bar, before the window buttons, and by the
-//! Help menu; closed by its own button or Escape. The keyboard's `?` stays
-//! the card of keys.
+//! Help menu, and by the keyboard's `?`; closed by its own button or Escape.
+//! The card of keys is in the Help menu (issue 269).
 //!
 //! The pages are tabs across the top, each with a line on hover saying what
 //! it covers, and a search box finds the sections of every page that say

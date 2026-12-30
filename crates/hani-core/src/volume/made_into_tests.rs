@@ -25,6 +25,7 @@ fn settings(volume: &Volume) -> Vec<(&'static str, u32)> {
     let Volume {
         pooling,
         pooling_reach,
+        bare,
         voxel_size: _,
         drift: _,
         bricks: _,
@@ -42,7 +43,12 @@ fn settings(volume: &Volume) -> Vec<(&'static str, u32)> {
         field_touched: _,
         scratch: _,
     } = volume;
-    vec![("pooling", pooling.to_bits()), ("pooling_reach", pooling_reach.to_bits())]
+    let [red, green, blue] = *bare;
+    vec![
+        ("pooling", pooling.to_bits()),
+        ("pooling_reach", pooling_reach.to_bits()),
+        ("bare", u32::from_be_bytes([0, red, green, blue])),
+    ]
 }
 
 /// Two balls apart, one of them masked over on a side, with every setting
@@ -57,6 +63,7 @@ fn body() -> Volume {
     );
     body.set_pooling(3.0);
     body.set_pooling_reach(4.0);
+    body.set_bare([92, 138, 88]);
     for ((name, set), (_, usual)) in settings(&body).into_iter().zip(settings(&Volume::new(0.5))) {
         assert_ne!(set, usual, "the fixture leaves {name} as it is on a new body");
     }
@@ -126,6 +133,7 @@ fn a_body_made_from_another_keeps_what_was_set_on_it() {
     let mut empty = Volume::new(0.5);
     empty.set_pooling(3.0);
     empty.set_pooling_reach(4.0);
+    empty.set_bare([92, 138, 88]);
     for (road, made) in [
         ("an empty one resampled", empty.resampled(0.25)),
         ("an empty one scaled", empty.warped(place(1.2))),

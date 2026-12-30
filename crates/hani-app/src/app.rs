@@ -1988,9 +1988,20 @@ fn key_event(
         // A key held is one press, but for the few that are meant to go on:
         // `viewport::acts_while_held` says which.
         iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-            key, modifiers, repeat, ..
-        }) => (!repeat || crate::viewport::acts_while_held(&key, modifiers))
-            .then_some(Message::KeyPressed { key, modifiers }),
+            key,
+            modified_key,
+            modifiers,
+            repeat,
+            ..
+        }) => {
+            // The key comes without its modifiers, a shifted slash as "/",
+            // and "?" is over another key on another layout: it is told by
+            // what it types.
+            let question = matches!(&modified_key, iced::keyboard::Key::Character(c) if c == "?");
+            let key = if question { modified_key } else { key };
+            (!repeat || crate::viewport::acts_while_held(&key, modifiers))
+                .then_some(Message::KeyPressed { key, modifiers })
+        }
         // The window moved to a screen of another density, or the system's
         // factor changed: the pictures made at the pixels there were are
         // made again. See `Hani::picture_pixels`.
@@ -2281,8 +2292,8 @@ impl Hani {
         app.replay_from_environment();
         app.begin_lending();
         let mut boot = Vec::new();
-        // **Asked whether the welcome screen is up or not**, unlike the
-        // articles. The user who most needs to hear that their build is stale
+        // **Asked whether the welcome screen is up or not.**
+        // The user who most needs to hear that their build is stale
         // is the one who turned the welcome screen off, and the answer goes to
         // the status line as well as the card.
         //
@@ -2336,11 +2347,11 @@ impl Hani {
                             // Stop revert -> notify -> update -> crash -> revert
                             // becoming a loop with a network fetch per cycle.
                             app.update_settings.skip_build = Some(pending.build);
-                            crate::update::store(&app.update_settings);
                             app.status = format!(
                                 "build {} would not start, so the build you had is back",
                                 pending.build
                             );
+                            app.keep_update_settings();
                         }
                         Err(why) => app.status = why.to_string(),
                     },
@@ -2385,10 +2396,7 @@ impl Hani {
         app.update_settings = settings.clone();
         let floor = crate::update::floor();
         let running = build_number();
-        let welcome_up = app.welcome;
-        if settings.when != crate::update::When::Never
-            && (settings.when == crate::update::When::Always || welcome_up)
-        {
+        if settings.when == crate::update::When::Always {
             boot.push(Task::perform(
                 async move { crate::update::check(running, &settings, floor).ok().flatten() },
                 Message::UpdateChecked,
@@ -3046,6 +3054,7 @@ impl Hani {
             },
             message => (message, None),
         };
+        self.settle_the_bare_colour_for(&message);
         if self.renaming.is_some() && !keeps_the_rename_open(&message) {
             self.commit_rename();
         }
@@ -3229,7 +3238,9 @@ impl Hani {
                 // A finger held still on the model. See `app/touch.rs`.
                 self.touch_held();
                 // A body made since is given the pooling. See `app/pooling.rs`.
-                self.keep_pooling();
+                if self.keep_pooling() {
+                    self.remesh_dirty();
+                }
                 // The shape read in the background: what arrived filed, and
                 // stamps and films that waited on it laid. See
                 // `app/shape_reading.rs`.
@@ -3351,6 +3362,8 @@ impl Hani {
                 self.put_the_cards_away();
             }
             Message::KeyPut(key) => self.put_on_key(key),
+            Message::KeyCleared => self.clear_key(),
+            Message::KeysReset => self.reset_keys(),
             Message::PreferencesOpened => {
                 self.top_menu = None;
                 self.preferences = true;
@@ -3502,14 +3515,9 @@ impl Hani {
             }
             Message::UpdateInstallRequested(id) => return self.install_requested(id),
             Message::UpdateCheckSet(on) => {
-                // `Always` rather than `Welcome` when switched back on, matching
-                // the default settled 2026-08-30: the person who most needs to
-                // hear their build is stale is the one who turned the welcome
-                // screen off, so tying the check to that screen would silence it
-                // for exactly them.
                 self.update_settings.when =
                     if on { crate::update::When::Always } else { crate::update::When::Never };
-                crate::update::store(&self.update_settings);
+                self.keep_update_settings();
                 // Turning it off also clears what a past check said. Leaving the
                 // card up would be an update notice on a screen whose switch
                 // now reads "off", which is the sort of thing that gets filed as
@@ -3520,7 +3528,9 @@ impl Hani {
             }
             Message::WelcomeOnStartupSet(show) => {
                 self.welcome_on_startup = show;
-                crate::welcome::set_on_startup(show);
+                if let Err(why) = crate::welcome::set_on_startup(show) {
+                    self.status = crate::files::not_kept("the welcome screen's setting", why);
+                }
             }
             Message::SymmetryAxisToggled(axis) => self.toggle_mirror(axis),
             // See `app/radial.rs`.
@@ -3623,7 +3633,9 @@ impl Hani {
                         // thing the user pressed a button to get.
                         let mut said = match self.palette.save(&self.places) {
                             Ok(()) => format!("synced {loaded} filament{}", plural(loaded)),
-                            Err(why) => format!("synced, but not saved: {why}"),
+                            Err(why) => {
+                                format!("synced; {}", crate::files::not_kept("the filaments", why))
+                            }
                         };
                         // Never a silent partial sync: an empty head is left
                         // alone deliberately, and the user should hear which.
@@ -4289,10 +4301,19 @@ impl Hani {
             // is not an error and must leave everything alone.
             Message::OpenRequested => return self.guard(PendingAction::Open),
             Message::OpenRecent(path) => return self.guard(PendingAction::OpenRecent(path)),
+            Message::RecentForgotten(path) => {
+                let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+                self.status = match self.recent.take_off(&path) {
+                    Ok(()) => format!("{} is off the recent files", crate::files::shown(name)),
+                    Err(why) => crate::files::not_kept("the recent files", why),
+                };
+            }
             Message::RecentCleared => {
-                self.recent.clear();
                 self.top_menu = None;
-                self.status = "recent files cleared".to_string();
+                self.status = match self.recent.clear() {
+                    Ok(()) => "recent files cleared".to_string(),
+                    Err(why) => crate::files::not_kept("the recent files", why),
+                };
             }
             Message::RecoverAutosave => return self.guard(PendingAction::RecoverAutosave),
             // Asks nothing: it touches no document, only a net left by

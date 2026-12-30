@@ -259,7 +259,7 @@ sudo usermod -aG input $USER
 
 **All three, as of the open beta**, with the honest caveat that they are not
 equally finished. Linux is where this is built and used every day. Windows and
-macOS compile, pass the same suite and are published from the same commit, but
+macOS are built and pass the same suite at each release, but
 have had far less time in front of real hardware; [What works on which
 platform](#what-works-on-which-platform) says exactly where each one stands
 rather than leaving you to find out.
@@ -353,8 +353,8 @@ information ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
 ### What works on which platform
 
 **This is an open beta and it is not the same beta everywhere.** Linux is where
-it is built and used every day; Windows and macOS compile, pass the suite, and
-have had far less time on real hardware. Nothing below is a surprise anyone
+it is built and used every day; Windows and macOS are built and tested at each
+release, and have had far less time on real hardware. Nothing below is a surprise anyone
 should have to discover for themselves.
 
 | | Linux | Windows | macOS |
@@ -530,10 +530,9 @@ true of it too, and what it adds is this.
 - **The panel's width.** The gap between the viewport and the panel on
   the right is a handle: dragged, the panel is 276 to 640 wide, and a
   double click puts it back. Kept in `settings.conf`.
-- **Help in the application.** The **?** in the title bar opens four
-  pages, what HaniSculpt is, getting around, how it works, and lighting
-  and materials, in tabs with
-  a search across them. They are Markdown files in
+- **Help in the application.** The **?** in the title bar, or the **?**
+  key, opens five pages, what HaniSculpt is, getting around, how it works,
+  paints, and lighting and materials, in tabs with a search across them. They are Markdown files in
   [`docs/help/`](docs/help/), so they read the same here. Each heading of
   the panel says what it is for when the pointer rests on it.
 - **Every block of the panel folds.** The groups of brushes and parts, the
@@ -640,7 +639,9 @@ true of it too, and what it adds is this.
   own, so you can paint over it or wash it. Six pictures come with the
   application, and *Picture…* takes in a PNG or JPEG of up to 64 MB,
   8192 pixels a side and 256 MB once decoded and, on the desktop, keeps a copy, with a number after
-  its name when a different picture has that name.
+  its name when a different picture has that name. The one chosen is renamed
+  in the field under them (type and press Enter) and deleted by *Remove*; a
+  picture you put in the folder yourself is left alone.
   A picture of a few flat colours is read as up to eight slots, shown as
   swatches: press one to give that slot the paint in hand (take up a rack
   paint, then press the swatch), and the decal is dabbed in those colours;
@@ -861,11 +862,12 @@ trilinear interpolation, which is honest work rather than waste.
 | render, all 5435 bricks drawn | 1.13 ms | 16 ms |
 | volume plus mesh | 1027 MB | well under 3 GB |
 
-`cargo bench -p hani-core` is a **gate, not a report**: it exits non-zero when
-a budget is blown, and the build fails with it. Measure on an idle machine: the
+`cargo bench -p hani-core` is a **gate, not a report**, when it is run
+here: it exits non-zero when a budget is blown. CI runs it for information, its
+machines being shared. Measure on an idle machine: the
 fast-drag row sits close enough to its budget that a busy desktop decides it.
 
-On the studio branch there is more to measure with, and a record of what was
+There is more to measure with, and a record of what was
 measured: phase timings behind the Info toggle, a stroke that can be recorded
 and replayed for a table of what it cost (`HANI_RECORD`, `HANI_REPLAY`),
 a stroke timed with no window, and fifteen operations side by side. See
@@ -1017,7 +1019,7 @@ stamp it lays, several to a frame. This also makes the pen work at all under
 GNOME, which turns a pen into a mouse for no window.
 
 What each of the pen's buttons does, and each of the tablet's own buttons
-that the compositor reports, is chosen in Preferences' TABLET BUTTONS (`src/pen/buttons.rs`,
+that the compositor reports, is chosen in Preferences' TABLET BUTTONS (`src/devices/pen/buttons.rs`,
 `src/app/pen_buttons.rs`, issue 222): the right or the middle button,
 nothing, one of the presses a SpaceMouse button can be, or smoothing or
 carving while it is held. With Preferences open a press lights the button's
@@ -1076,7 +1078,7 @@ cargo run --release -p hani-app -- --spacemouse
 
 ### The icon set
 
-Twenty-one icons on a 24×24 grid, drawn as canvas paths. The files in
+Icons on a 24×24 grid, drawn as canvas paths. The files in
 `assets/icons/` are **generated** from the drawings in
 `crates/hani-app/src/icon.rs`, so they cannot drift from what the application
 draws; `docs/icons.html` shows the whole set at the three sizes it ships at.
@@ -1162,8 +1164,7 @@ I build this with AI assistance. Code, tests, docs.
 
 I direct it and review what comes out. Every change passes the same gates
 whatever wrote it: `cargo fmt`, `cargo clippy` with `-D warnings`, the full
-test suite, and a performance benchmark that exits non-zero when a budget is
-blown. No exceptions.
+test suite. No exceptions. A performance benchmark says when a budget is blown.
 
 The reasoning lives in the repo rather than in my head. Commit messages record
 what was tried and rejected, and [`docs/`](docs/) carries the design documents.
@@ -1217,8 +1218,7 @@ path is a working reference to check it against.
 
 AGPL-3.0-only. See [LICENSE](LICENSE).
 
-Every dependency is permissively licensed: 309 crates, all MIT, Apache-2.0,
-BSD, ISC, Zlib, Unlicense, CC0, CDLA-Permissive or Unicode-3.0. Exactly one
+Every dependency is permissively licensed. Exactly one
 names the GPL at all: `self_cell` is `Apache-2.0 OR GPL-2.0-only`, a choice,
 and it is taken under Apache-2.0. Nothing about the AGPL here is inherited.
 [NOTICE.md](NOTICE.md) has the full accounting and how to re-check it.

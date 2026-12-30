@@ -76,12 +76,8 @@ pub(super) struct Kept {
 }
 
 fn keep(places: &crate::paths::Places, kept: Kept) -> Result<(), String> {
-    let path = places.config_file(FILE).ok_or("no settings directory")?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
-    }
-    std::fs::write(path, written(kept.pooling, kept.reach, kept.sparkle))
-        .map_err(|why| why.to_string())
+    let text = written(kept.pooling, kept.reach, kept.sparkle);
+    crate::files::keep(places.config_file(FILE).as_deref(), &text)
 }
 
 impl Hani {
@@ -129,14 +125,22 @@ impl Hani {
             sparkle: painting.sparkle,
         };
         if let Err(why) = keep(&self.places, kept) {
-            self.status = format!("the pooling was not kept: {why}");
+            self.status = crate::files::not_kept("the pooling", why);
         }
     }
 
-    /// Give every body the pooling in hand, where one has another: run on
-    /// every frame, so that a body made since is given it. A comparison a
-    /// body when nothing changed.
-    pub(super) fn keep_pooling(&mut self) {
+    /// The colour of the surface nobody painted, as the material in hand
+    /// shows it.
+    pub(super) fn bare_colour(&self) -> [u8; 3] {
+        self.lighting.setting.material().colour()
+    }
+
+    /// Give every body the pooling in hand, where one has another, and the
+    /// colour of the bare surface with it unless that is still changing:
+    /// run on every frame, so that a body made since is given them. A
+    /// comparison a body when nothing changed. Whether a body took the
+    /// colour, whose films are then to be drawn again.
+    pub(super) fn keep_pooling(&mut self) -> bool {
         let (pooling, reach) = (self.painting.pooling, self.painting.pooling_reach);
         for (_, volume) in self.doc.bodies_mut() {
             if volume.pooling() != pooling {
@@ -145,6 +149,44 @@ impl Hani {
             if volume.pooling_reach() != reach {
                 volume.set_pooling_reach(reach);
             }
+        }
+        // Not at each step of a drag of the colour: a film over a whole
+        // body takes over half a second to put together again.
+        self.lighting_kept_at().is_none() && self.keep_bare_colour()
+    }
+
+    /// Give every body the colour a film over bare surface is seen over.
+    /// Whether one had another.
+    fn keep_bare_colour(&mut self) -> bool {
+        let bare = self.bare_colour();
+        let mut changed = false;
+        for (_, volume) in self.doc.bodies_mut().filter(|(_, volume)| volume.bare() != bare) {
+            volume.set_bare(bare);
+            changed = true;
+        }
+        changed
+    }
+
+    /// Put the films together over the colour as it is now, still or not:
+    /// before `message` is done, if a person did it and it is not a change
+    /// of the lighting itself. A merge of layers or of bodies, a flatten and
+    /// an export keep what the films look like, so none may find them over
+    /// the colour of before. Not for what closes the window, which would
+    /// wait for nothing.
+    pub(super) fn settle_the_bare_colour_for(&mut self, message: &Message) {
+        let kind = message.class();
+        if self.lighting_kept_at().is_some()
+            && kind.done_by_a_person()
+            && kind != super::message_class::Class::LetsTheDocumentGo
+            && !matches!(message, Message::Lighting(_))
+        {
+            self.settle_the_bare_colour();
+        }
+    }
+
+    pub(super) fn settle_the_bare_colour(&mut self) {
+        if self.keep_bare_colour() {
+            self.remesh_dirty();
         }
     }
 

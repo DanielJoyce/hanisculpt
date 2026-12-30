@@ -231,11 +231,7 @@ fn a_rename_writes_the_new_file_before_it_takes_the_old_away() {
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
     let blocked = in_the_way("Skin.rack");
     rack(&mut app, RackMessage::Renamed("Skin".to_string()));
-    assert!(
-        app.status.starts_with("the racks were not saved: Skin.rack: "),
-        "said {:?}",
-        app.status
-    );
+    assert!(app.status.starts_with("the racks not kept: Skin.rack: "), "said {:?}", app.status);
     assert_eq!(read("Inks.rack"), Some(empty("Inks")), "the old file went first");
     drop(blocked);
     rack(&mut app, RackMessage::Renamed("Skin".to_string()));
@@ -250,7 +246,7 @@ fn a_rack_whose_write_fails_is_whole() {
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
     let _blocked = in_the_way("Inks.rack");
     rack(&mut app, RackMessage::Added(black()));
-    assert!(app.status.starts_with("the racks were not saved: Inks.rack: "), "{}", app.status);
+    assert!(app.status.starts_with("the racks not kept: Inks.rack: "), "{}", app.status);
     assert_eq!(read("Inks.rack"), Some(empty("Inks")));
 }
 
@@ -279,7 +275,7 @@ fn the_racks_not_saved_are_saved_with_the_next_and_the_words_go() {
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
     let blocked = in_the_way("Inks.rack");
     rack(&mut app, RackMessage::Added(black()));
-    let said = "the racks were not saved: Inks.rack: ";
+    let said = "the racks not kept: Inks.rack: ";
     assert!(app.status.starts_with(said), "{}", app.status);
     // Which is in hand is written, and the rack is not saved for that.
     rack(&mut app, RackMessage::Chosen(1));
@@ -318,7 +314,7 @@ fn a_close_saves_the_racks_an_earlier_write_could_not() {
     rack(&mut app, RackMessage::Added(black()));
     app.status = "diagnostics copied".to_string();
     drop(app.flush_settings());
-    assert!(app.status.starts_with("the racks were not saved: Inks.rack"), "{}", app.status);
+    assert!(app.status.starts_with("the racks not kept: Inks.rack"), "{}", app.status);
     drop(blocked);
     drop(app.flush_settings());
     assert!(read("Inks.rack").is_some_and(|text| text.contains("Black")), "it is lost");
