@@ -66,7 +66,9 @@ what they leave on average. Orange is paint that would be added. Where the same
 colour is already whole there is nothing to add, so there is no tint. Blue is
 paint that would come off, with *Erase* or an inverted stroke. With a mirror or a
 radial symmetry on, every side is tinted. A layer that is locked or hidden takes
-no paint, and shows none.
+no paint, and shows none, and there is no tint while the eyedropper is armed. Varnish
+over another finish is tinted for all that is laid, though one light press may
+gather unseen and not turn it yet.
 
 ## Blending paint
 

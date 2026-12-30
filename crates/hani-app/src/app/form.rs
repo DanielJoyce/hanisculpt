@@ -24,7 +24,7 @@ use hani_core::{Change, Entry, FormPyramid, Volume};
 use iced::Element;
 use iced::widget::column;
 
-use super::Hani;
+use super::{BodyInHand, Hani};
 use crate::message::{FormMessage, Message};
 use crate::theme;
 
@@ -150,7 +150,7 @@ impl Hani {
             landed.mark_where_it_was(stale);
         }
         let change = Change::WholeVolume { body, volume: Box::new(previous) };
-        self.commit(Entry::new(vec![change]), done);
+        self.commit(Entry::new(vec![change]), BodyInHand::Stays, done);
         self.thumbs.geometry_changed(body);
         self.remesh_dirty();
         true

@@ -198,8 +198,8 @@ pub(crate) struct Alike {
 impl Alike {
     /// For each box of voxels in `places`, whether the field in it and for
     /// `within` voxels round it is `flip`'s image of the field where it comes
-    /// from. What is not is taken a box a
-    /// brick, so a place may be refused for a voxel a little further.
+    /// from. What is not is held as one box in each brick, so a place may be
+    /// refused for a voxel a little further off.
     pub(crate) fn round(
         &mut self,
         volume: &Volume,

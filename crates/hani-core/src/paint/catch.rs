@@ -295,13 +295,12 @@ impl Drybrush {
         (self.margin(raised, facing, bristle, load) / DRY_RAMP).clamp(0.0, 1.0)
     }
 
-    /// What [`Drybrush::amount`] lays at a point on average over the bristles,
-    /// which fall evenly in 0..1 over the surface: what the catch preview
-    /// shows, since which bristle falls where is drawn afresh each stroke. The
+    /// What [`Drybrush::amount`] lays at a point over the bristles, which fall
+    /// evenly in 0..1 over the surface: what the catch preview shows is its
+    /// mean, since which bristle falls where is drawn afresh each stroke. The
     /// amount at the middle bristle is not it: an edge the middle one just
     /// misses is caught by nearly half of them.
-    #[debug_ensures((0.0..=1.0).contains(&ret), "a share of a full touch")]
-    pub fn expected(&self, raised: f32, facing: f32, load: f32) -> f32 {
+    fn drawn(&self, raised: f32, facing: f32, load: f32) -> Drawn {
         // The margin before its floor on what is asked, and that floor's.
         let bare = Self { streak: 0.0, ..*self };
         let floor = Self { catch: 1.0, ..bare };
@@ -309,21 +308,81 @@ impl Drybrush {
         let reach = floor.margin(raised, facing, 0.5, load) + DRY_FLOOR;
         let middle = reach - (1.0 - self.catch.clamp(0.0, 1.0));
         let spread = self.streak.clamp(0.0, 1.0) * 0.5;
-        mean_held((middle - spread) / DRY_RAMP, (middle + spread) / DRY_RAMP, most)
+        Drawn {
+            from: (middle - spread) / DRY_RAMP,
+            to: (middle + spread) / DRY_RAMP,
+            most,
+            of: 1.0,
+        }
     }
 }
 
-/// The mean of a number that falls evenly between `from` and `to`, held to
-/// 0..=`most` (arithmetic).
-fn mean_held(from: f32, to: f32, most: f32) -> f32 {
-    if to - from < 1e-3 {
-        return ((from + to) * 0.5).clamp(0.0, most);
+/// How much is laid at a point where that hangs on which bristle or speck
+/// falls there: `of` times a number that falls evenly between `from` and `to`,
+/// held to 0..=`most`.
+#[derive(Debug, Clone, Copy)]
+struct Drawn {
+    from: f32,
+    to: f32,
+    most: f32,
+    of: f32,
+}
+
+impl Drawn {
+    /// The same wherever the bristles and the specks fall.
+    fn always(amount: f32) -> Self {
+        Self { from: amount, to: amount, most: 1.0, of: 1.0 }
     }
-    let below = |at: f32| {
-        let held = at.clamp(0.0, most);
-        held * held * 0.5 + most * (at - held).max(0.0)
-    };
-    ((below(to) - below(from)) / (to - from)).clamp(0.0, most)
+
+    /// On average over the bristles or the specks (arithmetic).
+    #[debug_ensures((0.0..=1.0).contains(&ret), "a share of a full touch")]
+    fn mean(self) -> f32 {
+        let Self { from, to, most, of } = self;
+        if to - from < 1e-3 {
+            return of * ((from + to) * 0.5).clamp(0.0, most);
+        }
+        let below = |at: f32| {
+            let held = at.clamp(0.0, most);
+            held * held * 0.5 + most * (at - held).max(0.0)
+        };
+        of * ((below(to) - below(from)) / (to - from)).clamp(0.0, most)
+    }
+
+    /// How often no more than `amount` is laid.
+    fn within(self, amount: f32) -> f32 {
+        let Self { from, to, most, of } = self;
+        if amount >= of * most {
+            return 1.0;
+        }
+        let at = amount / of;
+        if to - from < 1e-3 {
+            return f32::from(u8::from((from + to) * 0.5 <= at));
+        }
+        ((at - from) / (to - from)).clamp(0.0, 1.0)
+    }
+
+    /// The most of several on average, where the bristles or the specks of
+    /// each fall on their own: more than the most of their averages, which was
+    /// 0.39 of a coat short at a vertex where eight sponges meet (the review of
+    /// pull request 849). It is what is laid at the
+    /// least, and past that how often any of them lays more.
+    #[debug_ensures((0.0..=1.0).contains(&ret), "a share of a full touch")]
+    fn most_of(all: &[Self]) -> f32 {
+        const STEPS: u8 = 16;
+        if let [one] = all {
+            return one.mean();
+        }
+        let greatest = |end: fn(&Self) -> f32| {
+            all.iter().map(|one| one.of * end(one).clamp(0.0, one.most)).fold(0.0, f32::max)
+        };
+        let (least, most) = (greatest(|one| one.from), greatest(|one| one.to));
+        let step = (most - least) / f32::from(STEPS);
+        let more: f32 = (0..STEPS)
+            .map(|at| least + (f32::from(at) + 0.5) * step)
+            .map(|amount| 1.0 - all.iter().map(|one| one.within(amount)).product::<f32>())
+            .sum();
+        (least + more * step).clamp(0.0, 1.0)
+    }
 }
 
 impl Sponge {
@@ -362,19 +421,18 @@ impl Sponge {
         ((share * (1.0 + SPECK_RIM) - speck) / SPECK_RIM).clamp(0.0, 1.0)
     }
 
-    /// What [`Sponge::amount`] lays at a point on average over the specks,
-    /// which fall evenly in 0..1 over the surface: what the catch preview
-    /// shows, since which speck falls where is drawn afresh each stroke.
-    /// The share itself for a smooth sponge; for a speckled one, the
-    /// amount's ramp over the specks.
-    #[debug_ensures((0.0..=1.0).contains(&ret), "a share of a full touch")]
-    pub fn expected(&self, raised: f32, under: f32, facing: f32) -> f32 {
+    /// What [`Sponge::amount`] lays at a point over the specks, which fall
+    /// evenly in 0..1 over the surface: what the catch preview shows is its
+    /// mean, since which speck falls where is drawn afresh each stroke. The
+    /// share itself for a smooth sponge; for a speckled one, the amount's ramp
+    /// over the specks.
+    fn drawn(&self, raised: f32, under: f32, facing: f32) -> Drawn {
         let share = self.share(raised, under, facing).clamp(0.0, 1.0);
         if self.foam == Foam::Smooth {
-            return share;
+            return Drawn::always(share);
         }
         let top = share * (1.0 + SPECK_RIM);
-        mean_held((top - 1.0) / SPECK_RIM, top / SPECK_RIM, 1.0)
+        Drawn { from: (top - 1.0) / SPECK_RIM, to: top / SPECK_RIM, most: 1.0, of: 1.0 }
     }
 }
 
@@ -491,8 +549,9 @@ struct PreviewScratch {
     /// anything there.
     feet: Vec<Asked>,
     /// What each of `feet` lays.
-    laid: Vec<f32>,
-    /// The most that is laid on each voxel, and then what it changes.
+    laid: Vec<Drawn>,
+    /// The most that is laid on each voxel on average, and then what it
+    /// changes.
     most: Vec<f32>,
     /// Each vertex in the brick: where it is in `vertices`.
     seen: Vec<u32>,
@@ -600,7 +659,7 @@ impl Volume {
     /// Where on the surface one `dab` of a drybrush would leave paint, and
     /// how much, asked as a stroke asks it ([`Drybrush::amount`]), with a
     /// full load and no direction of travel: what the brush catches whichever
-    /// way it is drawn, on average over its bristles ([`Drybrush::expected`]).
+    /// way it is drawn, on average over its bristles.
     /// See [`CatchMesh`].
     ///
     /// Asked for by the maintainer on 2026-11-25: "dry brushes need to show
@@ -612,16 +671,15 @@ impl Volume {
         dry: Drybrush,
         scratch: &mut CatchScratch,
     ) -> CatchMesh {
-        self.would_catch(dab, scratch, |up, _, _| dry.expected(up, 0.5, 1.0))
+        self.would_catch(dab, scratch, |up, _, _| dry.drawn(up, 0.5, 1.0))
     }
 
     /// Where on the surface one `dab` of a sponge would leave paint, and
     /// how much: more on what stands up, less in a recess out of its ball's
     /// reach by as little as its foam gives, and less on what faces from
     /// the light. The specks themselves are laid from a seed each stroke
-    /// draws afresh, so what is shown is what they lay on average
-    /// ([`Sponge::expected`]) and not where each will fall. See
-    /// [`CatchMesh`].
+    /// draws afresh, so what is shown is what they lay on average and not
+    /// where each will fall. See [`CatchMesh`].
     ///
     /// Asked for by the maintainer on 2026-11-27, beside the drybrush's.
     pub fn sponge_would_catch(
@@ -631,7 +689,7 @@ impl Volume {
         scratch: &mut CatchScratch,
     ) -> CatchMesh {
         self.would_catch(dab, scratch, |up, under, normal| {
-            sponge.expected(up, under, normal.dot(sponge.light))
+            sponge.drawn(up, under, normal.dot(sponge.light))
         })
     }
 
@@ -676,7 +734,7 @@ impl Volume {
         &self,
         dab: &Dab,
         scratch: &mut CatchScratch,
-        amount: impl Fn(f32, f32, Vec3) -> f32 + Sync,
+        drawn: impl Fn(f32, f32, Vec3) -> Drawn + Sync,
     ) -> CatchMesh {
         use rayon::prelude::*;
         let voxel_size = self.voxel_size();
@@ -882,18 +940,19 @@ impl Volume {
             .with_min_len(256)
             .map(|Asked { rolled_at, normal, reach, pattern, .. }| {
                 let rolled = relief.rolled(*rolled_at * voxel_size, ball);
-                let thinned =
-                    (pattern * amount(raised(rolled), shut(rolled), *normal)).clamp(0.0, 1.0);
-                (reach * thinned).clamp(0.0, 1.0)
+                let drawn = drawn(raised(rolled), shut(rolled), *normal);
+                Drawn { of: (reach * pattern).clamp(0.0, 1.0), ..drawn }
             })
             .collect_into_vec(laid);
         // Where two of them meet a stroke keeps the most, and lays that over
-        // what is there.
+        // what is there. Those of one voxel are beside each other.
         most.clear();
         most.resize(under.len(), 0.0);
-        for (asked, laid) in feet.iter().zip(laid.iter()) {
-            let most = &mut most[asked.voxel as usize];
-            *most = most.max(*laid);
+        let mut from = 0;
+        for one in feet.chunk_by(|one, next| one.voxel == next.voxel) {
+            let to = from + one.len();
+            most[one[0].voxel as usize] = Drawn::most_of(&laid[from..to]);
+            from = to;
         }
         let holds = self.layers().active_holds();
         for (most, under) in most.iter_mut().zip(under.iter()) {
@@ -1289,6 +1348,8 @@ mod tests {
         use crate::paint::stroke::{Catch, Lay, PaintStroke};
         use crate::surface::fixtures as shapes;
         const DABS: u32 = 160;
+        let radial = Symmetry::OFF.with_radial(8, MirrorAxis::Y);
+        let across = Symmetry::OFF.with_axis(MirrorAxis::X, true);
         let ball = || shapes::ball(Vec3::new(0.13, 0.31, 0.07), 6.0);
         let over = |volume: &Volume, x: f32, z: f32| {
             crate::raycast(volume, Vec3::new(x, 20.0, z), -Vec3::Y, 40.0)
@@ -1296,11 +1357,16 @@ mod tests {
                 .position
         };
         let cases = [
-            ("a box's edge", cube(), Vec3::new(HALF, HALF, 0.0)),
-            ("a ball", ball(), over(&ball(), 1.0, 0.5)),
-            ("the horns", shapes::horns(), over(&shapes::horns(), 2.6, 1.0)),
+            ("a box's edge", cube(), Vec3::new(HALF, HALF, 0.0), Symmetry::OFF),
+            ("a ball", ball(), over(&ball(), 1.0, 0.5), Symmetry::OFF),
+            ("the horns", shapes::horns(), over(&shapes::horns(), 2.6, 1.0), Symmetry::OFF),
+            // Eight that lie over each other, and two half over their plane. By
+            // the most of their averages, the first was 0.17 short of a
+            // drybrush at a vertex.
+            ("the horns, eight about", shapes::horns(), over(&shapes::horns(), 2.6, 1.0), radial),
+            ("a box's edge, two", cube(), Vec3::new(1.5, HALF, HALF), across),
         ];
-        for (name, mut volume, centre) in cases {
+        for (name, mut volume, centre, symmetry) in cases {
             for (touch, catch) in [
                 ("drybrush", Catch::Raised(Drybrush::default())),
                 (
@@ -1309,7 +1375,7 @@ mod tests {
                 ),
                 ("sponge", Catch::Specks(Sponge::default())),
             ] {
-                let dab = Dab::plain(&volume, centre, 3.0);
+                let dab = Dab { symmetry, ..Dab::plain(&volume, centre, 3.0) };
                 let mut scratch = CatchScratch::new();
                 let shown = match catch {
                     Catch::Raised(dry) => volume.drybrush_would_catch(&dab, dry, &mut scratch),
@@ -1320,7 +1386,14 @@ mod tests {
                 for seed in 0..DABS {
                     let lay = Lay { catch, seed, origin: centre, ..Lay::loaded(dab.pigment) };
                     volume.begin_stroke();
-                    PaintStroke::new().stamp(&mut volume, &dab.brush, &dab.stamp, &lay);
+                    PaintStroke::new().stamp_symmetric(
+                        &mut volume,
+                        &dab.brush,
+                        &dab.stamp,
+                        &lay,
+                        dab.symmetry,
+                        dab.centre,
+                    );
                     for (laid, at) in laid.iter_mut().zip(&shown.points) {
                         *laid += coverage(&volume, *at) / DABS as f32;
                     }
@@ -1340,6 +1413,36 @@ mod tests {
                 assert!(apart <= 0.01, "a {touch} over {name}: {apart} apart on the whole");
             }
         }
+    }
+
+    /// The preview is of the shape as it is, worked out in the background or
+    /// not: a stroke changes it, and with that undone it is what it was.
+    #[test]
+    fn the_preview_follows_the_shape_and_its_undo() {
+        use crate::paint::background_tests::in_background;
+        let edge = Vec3::new(HALF, HALF, 0.0);
+        let follow = || {
+            let mut volume = cube();
+            let shown = |volume: &mut Volume| {
+                let dab = Dab::plain(volume, edge, 3.0);
+                let mut scratch = CatchScratch::new();
+                drop(volume.sponge_would_catch(&dab, Sponge::PLAIN, &mut scratch));
+                volume.finish_relief();
+                volume.sponge_would_catch(&dab, Sponge::PLAIN, &mut scratch)
+            };
+            let before = shown(&mut volume);
+            assert!(!before.is_empty(), "the fixture");
+            volume.begin_stroke();
+            volume.edit_box(edge - 4.0, edge + 4.0, |at, held| {
+                held.max((1.2 - at.distance(edge + Vec3::Z * 1.5)) / VOXEL)
+            });
+            let edit = volume.end_stroke().expect("the edge was cut");
+            assert_ne!(shown(&mut volume), before, "a cut in the edge is not seen");
+            volume.apply_edit(edit);
+            assert_eq!(shown(&mut volume), before, "the cut is seen after its undo");
+        };
+        follow();
+        in_background(follow);
     }
 
     /// The coverage the mesh shows at a vertex at `at`.

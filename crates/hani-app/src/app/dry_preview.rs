@@ -62,13 +62,15 @@ impl Hani {
     /// the model, with no stroke under way. Not with another tool over the
     /// paint brush, the mask's among them (issue 585), and not under Shift,
     /// which blends paint in Paint and smooths the shape in Sculpt. Nor on a
-    /// layer that refuses paint.
+    /// layer that refuses paint, nor with the eyedropper armed, when a press
+    /// takes a colour.
     pub(super) fn shows_the_catch(&self) -> bool {
         self.tool_in_hand() == ToolInHand::PaintStroke
             && self.effective_brush().kind == hani_core::BrushKind::Paint
             && matches!(self.stroke_touch(), PaintTouch::Drybrush | PaintTouch::Sponge)
             && self.drag.is_none()
             && self.hover.is_some()
+            && !self.painting.picking
             && self.why_no_paint().is_none()
     }
 
@@ -285,8 +287,9 @@ mod tests {
 
     /// A press of the pen is shown as hard as it is, and on the other side of
     /// a mirror as well; what is painted already is shown as nothing to paint
-    /// and, to an eraser, as what it takes off, in its own tint; and a layer
-    /// that is locked or hidden shows nothing.
+    /// and, to an eraser or under Ctrl, as what it takes off, in its own tint;
+    /// and a layer that is locked or hidden shows nothing, nor does an armed
+    /// eyedropper.
     #[test]
     fn the_catch_shows_what_a_press_would_change() {
         use super::super::test_support::with_ball;
@@ -345,8 +348,18 @@ mod tests {
         let all = glam::IVec3::splat(80);
         app.doc.active_volume_mut().edit_paint(-all, all, |_, _, _, _| [r, g, b, 255]);
         assert_eq!(tint(&mut app), None, "its own colour was shown to be laid again");
+        for (control, shown) in [(true, Some(TAKEN)), (false, None)] {
+            let held =
+                crate::message::PointerEvent::Modifiers { shift: false, control, alt: false };
+            update(&mut app, Message::Pointer(held));
+            assert_eq!(tint(&mut app), shown, "Ctrl {control}, over its own colour");
+        }
         update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Erase)));
         assert_eq!(tint(&mut app), Some(TAKEN));
+        for armed in [true, false] {
+            update(&mut app, Message::Painting(PaintingMessage::PickArmed));
+            assert_eq!(tint(&mut app).is_none(), armed, "with the eyedropper armed: {armed}");
+        }
         for message in [LayersMessage::Locked(0), LayersMessage::Shown(0)] {
             update(&mut app, Message::Layers(message.clone()));
             assert_eq!(tint(&mut app), None, "shown on a layer after {message:?}");

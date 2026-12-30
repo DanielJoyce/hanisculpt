@@ -23,6 +23,7 @@ use iced::{Element, Task};
 use super::Hani;
 use crate::message::{Message, ReferenceMessage};
 use crate::theme;
+use crate::ui::Field;
 
 /// A picture taken in: its name, the file's bytes, and its texels.
 pub type Taken = (String, Arc<[u8]>, Arc<ReferencePicture>);
@@ -143,7 +144,7 @@ impl Hani {
                 ))
                 .into();
         };
-        let keys = drafts_keys(plane);
+        let field = |name| Field::of(name, plane as u64);
         let send = |make: fn(f32) -> ReferenceMessage| move |value| Message::Reference(make(value));
         let mm = |value: f32| format!("{value:.0} mm");
         block = block
@@ -164,7 +165,7 @@ impl Hani {
             .push(
                 crate::ui::number(
                     &self.drafts,
-                    keys[0],
+                    field("reference.opacity"),
                     "Opacity",
                     reference.opacity,
                     0.0..=1.0,
@@ -176,7 +177,7 @@ impl Hani {
             .push(
                 crate::ui::number(
                     &self.drafts,
-                    keys[1],
+                    field("reference.width"),
                     "Width",
                     reference.width,
                     1.0..=2000.0,
@@ -188,7 +189,7 @@ impl Hani {
             .push(
                 crate::ui::number(
                     &self.drafts,
-                    keys[2],
+                    field("reference.across"),
                     "Across",
                     reference.centre[0],
                     -1000.0..=1000.0,
@@ -200,7 +201,7 @@ impl Hani {
             .push(
                 crate::ui::number(
                     &self.drafts,
-                    keys[3],
+                    field("reference.up"),
                     "Up",
                     reference.centre[1],
                     -1000.0..=1000.0,
@@ -212,7 +213,7 @@ impl Hani {
             .push(
                 crate::ui::number(
                     &self.drafts,
-                    keys[4],
+                    field("reference.depth"),
                     "Depth",
                     reference.depth,
                     -1000.0..=1000.0,
@@ -421,33 +422,6 @@ impl Hani {
     }
 }
 
-/// The drafts keys of one plane's five numbers.
-fn drafts_keys(plane: Plane) -> [&'static str; 5] {
-    match plane {
-        Plane::Front => [
-            "reference.front.opacity",
-            "reference.front.width",
-            "reference.front.across",
-            "reference.front.up",
-            "reference.front.depth",
-        ],
-        Plane::Side => [
-            "reference.side.opacity",
-            "reference.side.width",
-            "reference.side.across",
-            "reference.side.up",
-            "reference.side.depth",
-        ],
-        Plane::Top => [
-            "reference.top.opacity",
-            "reference.top.width",
-            "reference.top.across",
-            "reference.top.up",
-            "reference.top.depth",
-        ],
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -572,6 +546,22 @@ mod tests {
         }
     }
 
+    /// What is typed for one plane's picture is not shown under another's.
+    #[test]
+    fn a_number_typed_for_a_picture_is_that_picture_s() {
+        let mut app = app();
+        let mut drawn = Vec::new();
+        for plane in [Plane::Front, Plane::Side] {
+            let message = ReferenceMessage::Loaded(plane, Some(Ok(taken(40, 20))));
+            update(&mut app, Message::Reference(message));
+            update(&mut app, Message::Reference(ReferenceMessage::Editing(plane)));
+            let numbers = crate::ui::numbers_drawn_by(|| drop(app.references_panel()));
+            drawn.push(numbers.iter().map(|number| number.field).collect::<Vec<_>>());
+        }
+        assert!(!drawn[0].is_empty(), "no number of a picture is drawn");
+        assert!(drawn[0].iter().all(|field| !drawn[1].contains(field)), "{drawn:?}");
+    }
+
     /// Issue 774: a picture lined up with the model is so at the new size.
     #[test]
     fn a_new_working_size_scales_the_reference_pictures() {
@@ -587,8 +577,7 @@ mod tests {
         let (centre, depth, width) = place(&app);
         let voxel = app.doc.voxel_size();
         let shown = app.shared.reference_quads();
-        app.working_size_field = "30".into();
-        update(&mut app, Message::WorkingSizeCommitted);
+        update(&mut app, Message::WorkingSize(30.0));
         let factor = app.doc.voxel_size() / voxel;
         assert!((factor - 1.0).abs() > 0.1, "the fixture did not change size");
         let (centre_now, depth_now, width_now) = place(&app);
@@ -621,8 +610,7 @@ mod tests {
         let shown = format!("{:?}", app.shared.reference_quads());
         update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
         let voxel = app.doc.voxel_size();
-        app.working_size_field = "30".into();
-        update(&mut app, Message::WorkingSizeCommitted);
+        update(&mut app, Message::WorkingSize(30.0));
         assert_ne!(app.doc.voxel_size(), voxel, "the fixture did not change size");
         update(&mut app, Message::Workbench(WorkbenchMessage::Left));
         assert_eq!(format!("{:?}", app.shared.reference_quads()), shown);

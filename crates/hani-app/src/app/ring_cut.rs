@@ -845,10 +845,8 @@ impl Hani {
     ///
     /// The way, *See-through*, *Split in two*, *Part with pegs*, *Drop* and
     /// *Flat*. The pegs' shape and size were here too, the size a number
-    /// drawn twice under one draft key (issue 348); they are PARTING KEY's
-    /// alone now, beside PART, with the key's kind, depth and clearance and
-    /// the fit test. *See-through* is a number in both places, so each has
-    /// a draft key of its own.
+    /// drawn twice; they are PARTING KEY's alone now, beside PART, with the
+    /// key's kind, depth and clearance and the fit test.
     pub(super) fn ring_cut_controls<'a>(&'a self, inline: bool) -> Vec<Element<'a, Message>> {
         let mut controls: Vec<Element<'a, Message>> = vec![crate::ui::segmented_tips(
             [
@@ -868,7 +866,7 @@ impl Hani {
         };
         let see_through = crate::ui::number(
             &self.drafts,
-            see_through_key(inline),
+            SEE_THROUGH_KEY,
             "See-through",
             self.ring_cut.see_through,
             0.0..=1.0,
@@ -909,12 +907,8 @@ impl Hani {
     }
 }
 
-/// The draft key of *See-through* on the bar (`inline`) and in PART: one
-/// each, so that what is typed in one is not shown in the other, as it was
-/// when both were `ring.see_through` (issue 348).
-pub(super) fn see_through_key(inline: bool) -> &'static str {
-    if inline { "ring.see_through" } else { "part.see_through" }
-}
+/// The draft key of *See-through*, on the bar and in PART.
+pub(super) const SEE_THROUGH_KEY: &str = "ring.see_through";
 
 /// How closely a ring is fitted: roughly while it is dragged, exactly when
 /// it is let go. See [`Hani::fit_the_ring_as`].
@@ -2086,18 +2080,12 @@ pub(super) mod tests {
     /// *Split in two*, *Part with pegs* and *Drop*, five, in both. The
     /// pegs' shape and size were on the bar too, and the size under the
     /// draft key `ring.peg` beside PARTING KEYS' `key.radius`; they are
-    /// PARTING KEY's alone. *See-through* is drawn in both, under a key of
-    /// each's own (issue 348).
+    /// PARTING KEY's alone.
     #[test]
     fn part_s_bar_has_no_number_of_the_key_s() {
         let app = armed_with_a_cut();
         assert!(app.ring_cut.proposal.is_some());
         assert_eq!(app.ring_cut_controls(true).len(), 5, "the bar is not what PART says");
         assert_eq!(app.ring_cut_controls(false).len(), 5);
-        assert_ne!(see_through_key(true), see_through_key(false), "one draft in two places");
-        assert!(
-            !["key.radius", "key.depth", "key.clearance"].contains(&see_through_key(true)),
-            "the bar's number shares PARTING KEY's draft"
-        );
     }
 }
