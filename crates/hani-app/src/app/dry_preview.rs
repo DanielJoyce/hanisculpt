@@ -210,9 +210,11 @@ mod tests {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
         update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
-        // A sheet so thin that what is behind it is asked.
+        // A sheet with its edges and its back under the brush: what is behind it is
+        // asked, and there is an edge to catch.
         let voxel = app.doc.voxel_size();
-        let half = Vec3::new(8.0, 8.0, voxel * 2.0);
+        let half = Vec3::new(2.0, 2.0, voxel * 2.0);
+        app.brush.radius = 4.0;
         let mut body = hani_core::Volume::new(voxel);
         let reach = half + Vec3::splat(3.0);
         body.edit_box(-reach, reach, move |position, _| {
@@ -221,7 +223,7 @@ mod tests {
             (distance / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
         });
         app.doc.replace_active_volume(body);
-        app.hover = Some(Vec3::new(0.0, 0.0, half.z));
+        app.hover = Some(Vec3::new(half.x * 0.5, 0.0, half.z));
         let previewed = |app: &mut Hani| {
             app.add_catch_preview(&mut hani_gpu::OverlayBatch::default());
             app.dry_preview.scratch.held()
