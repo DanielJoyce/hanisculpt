@@ -19,10 +19,10 @@
 //!   they were, so a line that grows looks only under what it has newly
 //!   reached; it is looked at afresh for each new sketch.
 //! * **A frame's worth to a frame**: the look under a line just closed, or
-//!   after the view rests, is longer than a frame (about 200 to 250 ms
-//!   on the starting ball at 1080p, `docs/PERFORMANCE.md`), so it is done
+//!   after the view rests, is longer than a frame (`docs/PERFORMANCE.md`), so it is done
 //!   [`LOOK_PIECE`] rays at a time for as long as the frame has
-//!   (`Sketching::look_budget`, a row of stamps' `A_FRAMES_WORTH`), the line
+//!   (`Sketching::look_budget`, a row of stamps' `A_FRAMES_WORTH`, from when
+//!   the frame began on the shading, the cutter in it), the line
 //!   drawn alone until it is done, and frames asked for until then
 //!   (`Why::Look`); a frame that spent half its budget on the look leaves
 //!   the shading to the next. Not on a thread with a copy of the bodies, as
@@ -36,20 +36,25 @@
 //!   the line alone until the view rests, and looks once then.
 //! * **What goes**: at each move the cutter is built by
 //!   `Hani::closed_cutter`, the one rule the cut and the mask apply, and
-//!   each point seen is asked of it ([`Sweep::takes`]). A point with no
+//!   each point seen is asked of it, and of its twins through the mirror
+//!   planes, which are cut with it ([`Sweep::takes`]). A point with no
 //!   surface under it is not shaded, for nothing there goes. For the cut, a
 //!   point its body's mask spares ([`hani_core::mask::masked`], the line the
 //!   mask draws) is not shaded either, for the cut leaves it.
+//! * **An open line** goes at every depth, so the region of the glass its
+//!   cut takes is what is shaded, the very one; the surface seen is looked
+//!   at only for what a mask spares of it, which is traced as below and left
+//!   out ([`Hani::open_shading`]).
 //! * **The region**: marching squares trace the edge between points taken
-//!   and not, across each side of a cell where the cutter's value is
-//!   nothing, read between its two ends; outlines filled even-odd. The edge
+//!   and not, across each side of a cell where what goes stops between its
+//!   two ends, found by halving; outlines filled even-odd. The edge
 //!   is never more than a step from where it is (arithmetic: it lies on the
 //!   side of a cell whose ends disagree), and on a smooth surface far less.
 
 use super::*;
 use crate::app::cutting::nearest_surface_of;
 use crate::app::sketching::ViewAxes;
-use hani_core::{Projection, Side, Sweep};
+use hani_core::{Projection, RayBody, Side, Sweep};
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,12 +67,10 @@ use web_time::Instant;
 pub(super) const STEP_PX: f32 = 4.0;
 
 /// Points looked at together on every core, between which the frame asks
-/// whether it has time for more: 256 rays, about 0.45 ms on the starting
-/// ball at 1080p on twelve cores and 0.9 ms on the review's finer one (the
-/// whole look, about 230 and 450 ms in `docs/PERFORMANCE.md`, over the 509
-/// pieces of its window: arithmetic), so a frame overruns its budget by
-/// little; and on one core, in the browser, about twelve times that.
-const LOOK_PIECE: usize = 256;
+/// whether it has time for more: 256 rays, a quarter to half a millisecond at
+/// 1080p on four cores and about a millisecond on one (`docs/PERFORMANCE.md`),
+/// so a frame overruns its budget by little.
+pub(super) const LOOK_PIECE: usize = 256;
 
 /// Steps the window is grown by on every side, so that each cell on the
 /// edge of what is taken has both its ends looked at.
@@ -90,8 +93,8 @@ enum Shows {
     Unlooked,
     /// No surface under it.
     Nothing,
-    /// The first surface under it, on the body at this place among those
-    /// of [`Looked::bodies`] that are there.
+    /// The first surface under it, on the body at this place among
+    /// [`Hani::drawn_ray_bodies`].
     Surface(Vec3, usize),
 }
 
@@ -99,7 +102,7 @@ enum Shows {
 /// column `i` and row `j` being the pixel `(i, j) * STEP_PX`, as far as it
 /// has been looked at.
 #[derive(Debug)]
-struct Seen {
+pub(super) struct Seen {
     looked: Looked,
     columns: usize,
     rows: usize,
@@ -108,7 +111,7 @@ struct Seen {
 
 /// A box of the grid, its first and last column and row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Window {
+pub(super) struct Window {
     columns: (usize, usize),
     rows: (usize, usize),
 }
@@ -121,12 +124,6 @@ impl Window {
     fn height(&self) -> usize {
         self.rows.1 - self.rows.0 + 1
     }
-
-    /// The column and row of each point, row by row.
-    fn points(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
-        (self.rows.0..=self.rows.1)
-            .flat_map(move |j| (self.columns.0..=self.columns.1).map(move |i| (i, j)))
-    }
 }
 
 impl Seen {
@@ -134,6 +131,26 @@ impl Seen {
         let columns = (looked.size.x / STEP_PX).ceil().max(0.0) as usize + 1;
         let rows = (looked.size.y / STEP_PX).ceil().max(0.0) as usize + 1;
         Seen { looked, columns, rows, points: vec![Shows::Unlooked; columns * rows] }
+    }
+
+    /// The next points of `window` not looked at, at most [`LOOK_PIECE`], by
+    /// their places in the grid, from row `from` on, which is left at the
+    /// row they end in: the rows before it are then all looked at.
+    fn unlooked(&self, window: Window, from: &mut usize) -> Vec<usize> {
+        let mut piece = Vec::with_capacity(LOOK_PIECE);
+        for row in *from..=window.rows.1 {
+            *from = row;
+            let first = row * self.columns + window.columns.0;
+            for (at, shows) in self.points[first..first + window.width()].iter().enumerate() {
+                if *shows == Shows::Unlooked {
+                    piece.push(first + at);
+                    if piece.len() == LOOK_PIECE {
+                        return piece;
+                    }
+                }
+            }
+        }
+        piece
     }
 
     /// The grid's points under the pixels from `low` to `high`, grown by
@@ -177,9 +194,10 @@ impl SeenCache {
         self.owe(false);
     }
 
-    /// Whether the last drawing of a closed sketch left points under its
-    /// shading unlooked at, so that it showed the line alone: frames are
-    /// asked for until it is finished (`Why::Look`).
+    /// Whether the last drawing of a sketch left points under its shading
+    /// unlooked at, so that a closed line was shown alone, and an open one with
+    /// what the mask spares: frames are asked for until it is finished
+    /// (`Why::Look`).
     pub(super) fn owed(&self) -> bool {
         self.owed.load(Ordering::Relaxed)
     }
@@ -213,19 +231,36 @@ impl std::fmt::Debug for SeenCache {
     }
 }
 
-/// The points of a window, what each shows and whether the cutter takes
-/// it: what the edge is traced over.
-struct Patch {
+/// The points of a window and whether each is taken: what the edge is traced
+/// over.
+struct Patch<'a> {
+    seen: &'a Seen,
     window: Window,
-    points: Vec<Option<Vec3>>,
     taken: Vec<bool>,
 }
 
-impl Patch {
-    /// The point seen at column `i` and row `j` of the grid, nothing off
-    /// the window.
-    fn at(&self, i: i32, j: i32) -> Option<Vec3> {
-        self.index(i, j).and_then(|index| self.points[index])
+impl<'a> Patch<'a> {
+    /// `seen` over `window`, a point taken where it shows a surface that
+    /// `takes` takes.
+    fn of(seen: &'a Seen, window: Window, takes: impl Fn(Vec3, usize) -> bool + Sync) -> Self {
+        let mut taken = vec![false; window.width() * window.height()];
+        taken.par_chunks_mut(window.width()).enumerate().for_each(|(row, taken)| {
+            let first = (window.rows.0 + row) * seen.columns + window.columns.0;
+            for (taken, shows) in taken.iter_mut().zip(&seen.points[first..]) {
+                *taken = matches!(*shows, Shows::Surface(at, body) if takes(at, body));
+            }
+        });
+        Patch { seen, window, taken }
+    }
+
+    /// The surface seen at column `i` and row `j` of the grid, and the body
+    /// it is on; nothing off the window.
+    fn at(&self, i: i32, j: i32) -> Option<(Vec3, usize)> {
+        self.index(i, j)?;
+        match self.seen.points[j as usize * self.seen.columns + i as usize] {
+            Shows::Surface(at, body) => Some((at, body)),
+            Shows::Unlooked | Shows::Nothing => None,
+        }
     }
 
     fn is_taken(&self, i: i32, j: i32) -> bool {
@@ -242,8 +277,9 @@ impl Patch {
 impl Hani {
     /// What a closed `line` takes, with `flip` and `through`, as outlines in
     /// pixels filled by the even-odd rule: each surface point seen that its
-    /// cutter takes and, with `mask_spares`, that its body's mask does not
-    /// spare. Nothing for a line the cut refuses.
+    /// cutter takes, or the cutter's twin through a mirror, and, with
+    /// `mask_spares`, that its body's mask does not spare. Nothing for a line
+    /// the cut refuses.
     pub(super) fn closed_shading(
         &self,
         line: &[Vec2],
@@ -251,59 +287,115 @@ impl Hani {
         through: bool,
         mask_spares: bool,
     ) -> Vec<Vec<Vec2>> {
+        let began = Instant::now();
         let Ok((sweep, _)) = self.closed_cutter(line, flip, through) else {
             return Vec::new();
         };
-        let Some(axes) = self.view_axes() else {
+        let twins = self.framed_symmetry().twins(MIRROR_CENTRE);
+        let mut sweeps: Vec<Sweep> =
+            twins.copies().iter().map(|flip| sweep.mirrored(*flip)).collect();
+        sweeps.push(sweep);
+        self.over_what_is_seen(&sweeps, began, |seen, window, bodies| {
+            let goes = |at: Vec3, body: usize| {
+                sweeps.iter().any(|sweep| sweep.takes(at))
+                    && !(mask_spares && spared_by_mask(bodies[body].volume(), at))
+            };
+            let patch = Patch::of(seen, window, goes);
+            // Between two points of the surface the edge is where what goes
+            // stops on the straight line from the one to the other.
+            trace(&patch, |here, there| match (here.1, there.1) {
+                (Some((from, body)), Some((to, _))) => {
+                    crossed(|along| goes(from.lerp(to, along), body))
+                }
+                _ => 0.5,
+            })
+        })
+        .unwrap_or_default()
+    }
+
+    /// What an open `line` takes, with `flip`, as outlines in pixels filled
+    /// by the even-odd rule: the region of the glass its cut takes, the same
+    /// one, and, with `mask_spares`, less the surface seen that its body's
+    /// mask spares. That is the region whole until the look at a masked body
+    /// is done, and while the view moves: it is right but for the mask, which
+    /// is drawn on the body.
+    pub(super) fn open_shading(
+        &self,
+        line: &[Vec2],
+        flip: bool,
+        mask_spares: bool,
+    ) -> Vec<Vec<Vec2>> {
+        let began = Instant::now();
+        let masked = |body: &NodeId| self.doc.volume(*body).is_some_and(|v| !v.mask().is_free());
+        if !mask_spares || self.view_moving() || !self.drawn_bodies().iter().any(masked) {
+            return self.open_region(line, flip).into_iter().collect();
+        }
+        let Some((region, sweep)) = self.open_sweep(line, flip) else {
             return Vec::new();
         };
+        let (camera, size) = (self.camera, self.viewport_size);
+        let spared =
+            self.over_what_is_seen(std::slice::from_ref(&sweep), began, |seen, window, bodies| {
+                let stays = |at: Vec3, body: usize| {
+                    spared_by_mask(bodies[body].volume(), at) && sweep.takes(at)
+                };
+                let patch = Patch::of(seen, window, stays);
+                // Where it is the region that ends between two points, the edge
+                // is the region's own, on the glass: even-odd would shade what
+                // reached past it.
+                let within = |pixel: Vec2| {
+                    let (origin, ray) = camera.ray_through_pixel(pixel, size);
+                    sweep.takes(origin + ray)
+                };
+                trace(&patch, |here, there| {
+                    if within(here.0) == within(there.0) {
+                        0.5
+                    } else {
+                        crossed(|along| within(here.0.lerp(there.0, along)))
+                    }
+                })
+            });
+        std::iter::once(region).chain(spared.unwrap_or_default()).collect()
+    }
+
+    /// `shade` over what is seen under the part of the view that `sweeps`
+    /// can take any of, looked at as far as it has not been
+    /// ([`Hani::look`]). `None` while that look is under way: a frame is
+    /// then owed. Nothing to shade where no body is under them. `began` is
+    /// when the frame's work on the shading did, so that the cutter is
+    /// within the look's budget.
+    pub(super) fn over_what_is_seen(
+        &self,
+        sweeps: &[Sweep],
+        began: Instant,
+        shade: impl FnOnce(&Seen, Window, &[RayBody<'_>]) -> Vec<Vec<Vec2>>,
+    ) -> Option<Vec<Vec<Vec2>>> {
+        let axes = self.view_axes()?;
         let looked = Looked {
             frame: axes,
             size: self.viewport_size,
             revision: self.history.revision(),
             bodies: self.drawn_bodies(),
         };
-        let volumes: Vec<&hani_core::Volume> =
-            looked.bodies.iter().filter_map(|body| self.doc.volume(*body)).collect();
+        let bodies = self.drawn_ray_bodies();
         let mut kept = self.sketch.seen.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        if kept.as_ref().is_none_or(|seen| seen.looked != looked) {
-            *kept = Some(Seen::new(looked));
+        if kept.as_ref().is_some_and(|seen| seen.looked != looked) {
+            *kept = None;
         }
-        let Some(seen) = kept.as_mut() else {
-            return Vec::new();
-        };
-        let Some((low, high)) = self.shading_window(&axes, &sweep, &volumes) else {
-            return Vec::new();
-        };
-        let Some(window) = seen.window(low, high) else {
-            return Vec::new();
-        };
-        if !self.look(seen, window, &volumes) {
-            self.sketch.seen.owe(true);
-            return Vec::new();
-        }
-        let columns = seen.columns;
-        let shows: Vec<Shows> =
-            window.points().map(|(i, j)| seen.points[j * columns + i]).collect();
-        let points: Vec<Option<Vec3>> = shows
+        let seen = kept.get_or_insert_with(|| Seen::new(looked));
+        let window = sweeps
             .iter()
-            .map(|shows| match shows {
-                Shows::Surface(at, _) => Some(*at),
-                Shows::Unlooked | Shows::Nothing => None,
-            })
-            .collect();
-        let taken: Vec<bool> = shows
-            .par_iter()
-            .map(|shows| match *shows {
-                Shows::Surface(at, body) => {
-                    sweep.takes(at)
-                        && !(mask_spares
-                            && volumes.get(body).is_some_and(|volume| spared_by_mask(volume, at)))
-                }
-                Shows::Unlooked | Shows::Nothing => false,
-            })
-            .collect();
-        trace(&Patch { window, points, taken }, &sweep)
+            .filter_map(|sweep| self.shading_window(&axes, sweep, &bodies))
+            .reduce(|one, other| (one.0.min(other.0), one.1.max(other.1)))
+            .and_then(|(low, high)| seen.window(low, high));
+        let Some(window) = window else {
+            return Some(Vec::new());
+        };
+        if !self.look(seen, window, &bodies, began) {
+            self.sketch.seen.owe(true);
+            return None;
+        }
+        Some(shade(seen, window, &bodies))
     }
 
     /// The pixels the shading of `sweep` can be in, low and high corners:
@@ -314,7 +406,7 @@ impl Hani {
         &self,
         axes: &ViewAxes,
         sweep: &Sweep,
-        volumes: &[&hani_core::Volume],
+        bodies: &[RayBody<'_>],
     ) -> Option<(Vec2, Vec2)> {
         let frame = sweep.frame();
         // The prism's box across, in the sweep's frame; along it, any depth.
@@ -328,10 +420,8 @@ impl Hani {
         // A corner nearer the eye than the near plane is taken at it.
         let nearest = self.camera.near() - (frame.origin - axes.eye).dot(axes.forward);
         let mut window: Option<(Vec2, Vec2)> = None;
-        for volume in volumes {
-            let Some((low, high)) = volume.world_bounds() else {
-                continue;
-            };
+        for body in bodies {
+            let (low, high) = body.bounds();
             let (mut least, mut most) =
                 (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
             for index in 0..8 {
@@ -376,47 +466,54 @@ impl Hani {
     }
 
     /// Look at the points of `window` not yet looked at, the first surface
-    /// of `volumes` under each, on every core, [`LOOK_PIECE`] at a time for
-    /// as long as the frame has (`Sketching::look_budget`), and at least
-    /// one piece. Whether the shading can be drawn in this frame: every
-    /// point of the window looked at, and, with a budget, no more than half
-    /// of it spent on the look, for the shading costs a few milliseconds
-    /// more (`docs/PERFORMANCE.md`); else the frame after draws it.
-    fn look(&self, seen: &mut Seen, window: Window, volumes: &[&hani_core::Volume]) -> bool {
+    /// of `bodies` under each, on every core, [`LOOK_PIECE`] at a time for
+    /// as long as the frame has (`Sketching::look_budget`, counted from
+    /// `began`), and at least one piece. Whether the shading can be drawn in
+    /// this frame: every point of the window looked at, and, with a budget, no
+    /// more than half of it spent on the look, for the shading costs a few
+    /// milliseconds more (`docs/PERFORMANCE.md`); else the frame after draws
+    /// it.
+    fn look(
+        &self,
+        seen: &mut Seen,
+        window: Window,
+        bodies: &[RayBody<'_>],
+        began: Instant,
+    ) -> bool {
         let columns = seen.columns;
-        let unlooked: Vec<usize> = window
-            .points()
-            .map(|(i, j)| j * columns + i)
-            .filter(|index| seen.points[*index] == Shows::Unlooked)
-            .collect();
         let camera = self.camera;
         let size = seen.looked.size;
         let reach = camera.reach();
-        let began = Instant::now();
         let spent = |part: u32| {
             self.sketch.look_budget.is_some_and(|budget| began.elapsed() >= budget / part)
         };
-        for (count, piece) in unlooked.chunks(LOOK_PIECE).enumerate() {
-            if count > 0 && spent(1) {
+        let mut from = window.rows.0;
+        let mut looked_at_any = false;
+        loop {
+            let piece = seen.unlooked(window, &mut from);
+            if piece.is_empty() {
+                return !looked_at_any || !spent(2);
+            }
+            if looked_at_any && spent(1) {
                 return false;
             }
+            looked_at_any = true;
             let shown: Vec<Shows> = piece
                 .par_iter()
                 .map(|index| {
                     let pixel =
                         Vec2::new((index % columns) as f32, (index / columns) as f32) * STEP_PX;
                     let (origin, ray) = camera.ray_through_pixel(pixel, size);
-                    match nearest_surface_of(volumes, origin, ray, reach) {
+                    match nearest_surface_of(bodies, origin, ray, reach) {
                         Some((enter, body)) => Shows::Surface(origin + ray * enter, body),
                         None => Shows::Nothing,
                     }
                 })
                 .collect();
-            for (index, shows) in piece.iter().zip(shown) {
-                seen.points[*index] = shows;
+            for (index, shows) in piece.into_iter().zip(shown) {
+                seen.points[index] = shows;
             }
         }
-        unlooked.is_empty() || !spent(2)
     }
 }
 
@@ -446,13 +543,21 @@ type CellSide = (i32, i32, bool);
 /// where one chord ends and the next begins, and following the chords
 /// closes each outline. Where a cell's four sides all cross, its two taken
 /// corners are kept apart.
-fn trace(patch: &Patch, sweep: &Sweep) -> Vec<Vec<Vec2>> {
+///
+/// `along` is how far from the one end of a side to the other the edge
+/// crosses it, asked of the two with the pixel of each and what is seen
+/// there.
+fn trace(patch: &Patch, along: impl Fn(End, End) -> f32) -> Vec<Vec<Vec2>> {
     let mut crossing: HashMap<CellSide, usize> = HashMap::new();
     let mut points: Vec<Vec2> = Vec::new();
     let mut next: Vec<usize> = Vec::new();
+    let end = |(i, j): (i32, i32)| (Vec2::new(i as f32, j as f32) * STEP_PX, patch.at(i, j));
     let mut place = |side: CellSide| -> usize {
         *crossing.entry(side).or_insert_with(|| {
-            points.push(crossed(patch, sweep, side));
+            let (i, j, across) = side;
+            let here = end((i, j));
+            let there = end(if across { (i + 1, j) } else { (i, j + 1) });
+            points.push(here.0.lerp(there.0, along(here, there)));
             next.push(usize::MAX);
             points.len() - 1
         })
@@ -462,7 +567,15 @@ fn trace(patch: &Patch, sweep: &Sweep) -> Vec<Vec<Vec2>> {
     let (first_row, last_row) = (window.rows.0 as i32, window.rows.1 as i32);
     let mut chords: Vec<(usize, usize)> = Vec::new();
     for j in first_row - 1..=last_row {
+        // The cell's two corners at its left are the last one's at its right.
+        let mut left = (false, false);
         for i in first_column - 1..=last_column {
+            let right = (patch.is_taken(i + 1, j), patch.is_taken(i + 1, j + 1));
+            let was = std::mem::replace(&mut left, right);
+            // Most cells are all taken or all not, and no edge is in them.
+            if was.0 == was.1 && was == right {
+                continue;
+            }
             // Round the cell: from each corner to the next, and the side
             // walked.
             let walk = [
@@ -477,9 +590,6 @@ fn trace(patch: &Patch, sweep: &Sweep) -> Vec<Vec<Vec2>> {
                 if was != is {
                     crossings.push((side, is));
                 }
-            }
-            if crossings.is_empty() {
-                continue;
             }
             // Begin at a way in, so the crossings run in, out, in, out.
             let first_in = crossings.iter().position(|(_, into)| *into).unwrap_or(0);
@@ -513,19 +623,21 @@ fn trace(patch: &Patch, sweep: &Sweep) -> Vec<Vec<Vec2>> {
     outlines
 }
 
-/// Where along `side` the edge crosses, in pixels: where the cutter's value
-/// is nothing, read straight between the side's two ends where both have a
-/// surface under them, and halfway along where either has none.
-fn crossed(patch: &Patch, sweep: &Sweep, side: CellSide) -> Vec2 {
-    let (i, j, across) = side;
-    let (other_i, other_j) = if across { (i + 1, j) } else { (i, j + 1) };
-    let along = match (patch.at(i, j), patch.at(other_i, other_j)) {
-        (Some(from), Some(to)) => {
-            let (here, there) = (sweep.value(from), sweep.value(to));
-            let fall = here - there;
-            if fall.abs() > f32::EPSILON { (here / fall).clamp(0.0, 1.0) } else { 0.5 }
-        }
-        _ => 0.5,
-    };
-    Vec2::new(i as f32, j as f32).lerp(Vec2::new(other_i as f32, other_j as f32), along) * STEP_PX
+/// An end of a side of a cell: its pixel, and the surface seen there with
+/// the body it is on.
+type End = (Vec2, Option<(Vec3, usize)>);
+
+/// Halvings of a side to find where the edge crosses it: to a sixty-fourth
+/// of [`STEP_PX`], a sixteenth of a pixel (arithmetic).
+const EDGE_HALVINGS: u32 = 6;
+
+/// How far along from 0 to 1 `holds` stops being what it is at 0.
+fn crossed(holds: impl Fn(f32) -> bool) -> f32 {
+    let first = holds(0.0);
+    let (mut near, mut far) = (0.0, 1.0);
+    for _ in 0..EDGE_HALVINGS {
+        let middle = 0.5 * (near + far);
+        if holds(middle) == first { near = middle } else { far = middle }
+    }
+    0.5 * (near + far)
 }

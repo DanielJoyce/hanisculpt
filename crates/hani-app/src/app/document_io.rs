@@ -675,207 +675,6 @@ impl Hani {
         self.rebuild_everything();
         self.refresh_overlay();
     }
-
-    /// Weld every visible body and write them all out to a chosen path.
-    ///
-    /// Refuses to write anything that would not print. A slicer given a mesh
-    /// with holes either rejects it or fills it wrong, and finding that out
-    /// after a failed print is worse than being told here.
-    ///
-    /// **The refusal happens before a file is begun.** Everything is welded
-    /// and validated into memory, the verdict is taken, and only then is
-    /// the file written, by the one writer, beside the last export and
-    /// renamed over it, so that a refusal or a failure leaves the last good
-    /// export as it was.
-    ///
-    /// **The status line names how many bodies were omitted, unconditionally
-    /// -- including when the answer is none.** The eye is one bit in a
-    /// forty-byte node record with no integrity check of any kind, and it is
-    /// the bit that decides whether a part reaches the printer: a single
-    /// flipped bit is a perfectly legal value that loads without error. The
-    /// brick stream is defended by a checked distance decode and the node table
-    /// is defended by nothing, so this line is the whole of that defence and it
-    /// costs one format string. Making it conditional -- "only say it when
-    /// something was hidden" -- would mean silence is ambiguous between
-    /// "nothing was hidden" and "the count was never computed", which is
-    /// exactly the reading it exists to prevent.
-    ///
-    /// `saved_visibility` and never `display_visibility`: a view mode must not
-    /// decide what reaches a print.
-    pub(super) fn export(&mut self, format: ExportFormat, path: &std::path::Path) {
-        let started = Instant::now();
-        // The films over the material's colour as it is now, if it was
-        // changed this moment.
-        self.settle_the_bare_colour();
-        let mut visible = Vec::new();
-        self.doc.saved_visibility(&mut visible);
-        // Decimated or not, what comes back is welded, validated and judged
-        // by the same verdict below. A decimated body that would not print is
-        // handed back at full density by the decimator itself, and says so.
-        let (mut bodies, decimated) = match self.export_detail.tolerance_mm() {
-            None => (self.doc.export_bodies(&visible), None),
-            Some(tolerance_mm) => {
-                let spec = hani_core::export::decimate::DecimateSpec::within(tolerance_mm);
-                let (bodies, reports) = self.doc.export_bodies_decimated(&visible, spec);
-                let total = hani_core::export::decimate::DecimateReport::summed(&reports);
-                (bodies, Some(total))
-            }
-        };
-        let omitted = self.doc.body_count().saturating_sub(bodies.len());
-
-        // Per body, never over the union: a document whose second body is
-        // empty sums to a printable report while half the print is missing.
-        if let Err(why) = hani_core::export::document_verdict(&bodies) {
-            self.status = format!("not exported, {why}");
-            log::error!("refusing to export: {why}");
-            return;
-        }
-
-        // Paints are worked out on screen and stored nowhere, and a file has
-        // to hold something: a colour a vertex for a PLY, a filament a
-        // triangle for a 3MF. See `app/paints.rs`.
-        let colours = self.bake_for(format, &mut bodies);
-
-        let summary =
-            hani_core::MeshReport::summed(bodies.iter().map(|(_, _, report)| *report)).summary();
-        let parts: Vec<(&str, &hani_core::ExportMesh)> =
-            bodies.iter().map(|(meta, mesh, _)| (meta.name.as_str(), mesh)).collect();
-
-        let filaments = self.palette.as_filaments();
-        // Read once, here, rather than inside the writer: both of these walk the
-        // user's OrcaSlicer presets off disk, which is not something an export
-        // writer should be doing per body.
-        let placement = hani_core::export::threemf::Placement {
-            plate_centre: crate::slicer::plate_centre(&self.places),
-        };
-        let settings = crate::slicer::project_settings_body(&self.places, &self.palette);
-        // By the one writer: the file before it is left as it was by a
-        // failure. In a browser, a download. See `files.rs`.
-        let write = || {
-            crate::files::replace(path, |file| {
-                match format {
-                    ExportFormat::Stl => hani_core::export::stl::write_all(&parts, file)?,
-                    ExportFormat::Obj => hani_core::export::obj::write_all(&parts, file)?,
-                    // The 3MF carries the user's own filament slots, sits on their
-                    // bed, and names the presets their slicer already has -- none of
-                    // which the geometry knows anything about.
-                    ExportFormat::ThreeMf => hani_core::export::threemf::write_project(
-                        &parts,
-                        &hani_core::export::threemf::Project {
-                            filaments: filaments.clone(),
-                            placement,
-                            settings: settings.as_deref(),
-                        },
-                        file,
-                    )?,
-                    ExportFormat::Textured => self.write_textured(&bodies, path, file)?,
-                    ExportFormat::Glb => self.write_glb(&bodies, file)?,
-                    ExportFormat::Ply => {
-                        let coloured: Vec<hani_core::export::ply::Coloured<'_>> = bodies
-                            .iter()
-                            .zip(&colours)
-                            .map(|((_, mesh, _), colours)| hani_core::export::ply::Coloured {
-                                mesh,
-                                colours,
-                            })
-                            .collect();
-                        hani_core::export::ply::write_all(&coloured, file)?;
-                    }
-                }
-                Ok(())
-            })
-        };
-
-        match write() {
-            Ok(()) => {
-                let bytes = crate::files::size(path);
-                // STL has nowhere to put an object boundary, so several bodies
-                // arrive in a slicer as one part. Said here rather than
-                // discovered after slicing.
-                let fused = matches!(format, ExportFormat::Stl) && parts.len() > 1;
-                // No silent fallback. Without the user's presets the file still
-                // opens, but OrcaSlicer invents a machine named after it and
-                // displaces whatever printer they had selected -- which looks
-                // like the application broke their slicer rather than like a
-                // setting that could not be read.
-                let unbound = matches!(format, ExportFormat::ThreeMf) && settings.is_none();
-                // What the decimation did, in the decimator's own words, or
-                // nothing at all for a full export: the line an existing
-                // export writes is unchanged.
-                let decimation =
-                    decimated.map(|report| format!("; {}", report.summary())).unwrap_or_default();
-                // And how much of it overhangs, when the overhang view is
-                // on and so somebody is asking. See `app/overhang.rs`.
-                let decimation = format!("{decimation}{}", self.overhang_summary(&bodies));
-                self.status = format!(
-                    "exported {} of {} bodies; {omitted} hidden{}: {summary}{decimation} to {} \
-                     ({:.1} MB, {:.0} ms){}",
-                    parts.len(),
-                    self.doc.body_count(),
-                    if fused { " (STL fuses them into one part)" } else { "" },
-                    crate::files::shown_path(path),
-                    bytes as f64 / (1024.0 * 1024.0),
-                    started.elapsed().as_secs_f64() * 1000.0,
-                    if unbound {
-                        ". No printer named: pick your machine in OrcaSlicer, then export again"
-                    } else {
-                        ""
-                    }
-                );
-                log::info!("{}", self.status);
-            }
-            Err(error) => {
-                self.status =
-                    format!("could not write {}: {error}", crate::files::shown_path(path));
-                log::error!("{}", self.status);
-            }
-        }
-    }
-
-    /// Export the sculpt to a staging file and open it in OrcaSlicer.
-    ///
-    /// A staging path under the state directory rather than a dialog: this is a
-    /// handoff and not a save, the file is the slicer's input rather than the
-    /// user's document, and asking where to put something they will not look
-    /// for again is a question with no useful answer.
-    ///
-    /// 3MF rather than STL, because it carries units. An STL does not, so a
-    /// slicer has to guess millimetres, and every slicer guessing right is a
-    /// convention rather than a guarantee.
-    ///
-    /// Runs on the update thread, like `export` already does. The export itself
-    /// is the slow half and it is the same work the Export buttons do.
-    pub(super) fn hand_to_slicer(&mut self) {
-        let Some(slicer) = crate::slicer::find(&self.places) else {
-            self.status = "could not find OrcaSlicer: install it and try again".to_string();
-            return;
-        };
-        let Some(staged) = self.places.state_file("handoff.3mf") else {
-            self.status = "could not work out where to put the file".to_string();
-            return;
-        };
-        if let Some(parent) = staged.parent()
-            && let Err(error) = std::fs::create_dir_all(parent)
-        {
-            self.status = format!("could not make {}: {error}", crate::files::shown_path(parent));
-            return;
-        }
-
-        self.export(ExportFormat::ThreeMf, &staged);
-        // `export` refuses a model that would not print, and says so in the
-        // status. Handing the slicer a file that was never written would
-        // replace that message with a less useful one.
-        if !staged.is_file() || self.status.contains("not exported") {
-            return;
-        }
-
-        match crate::slicer::open(&slicer, &staged) {
-            Ok(()) => {
-                self.status = format!("opened in {}", crate::files::shown_path(&slicer));
-            }
-            Err(why) => self.status = format!("could not open the slicer: {why}"),
-        }
-    }
 }
 
 /// Why a project was not put in place of the document. The words are on the
@@ -1162,7 +961,7 @@ mod export_tests {
         let mut app = app_with_bodies(12);
         hide(&mut app, 4);
 
-        app.export(ExportFormat::Obj, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Obj, &path);
 
         assert!(
             app.status.contains("exported 11 of 12 bodies; 1 hidden"),
@@ -1206,7 +1005,7 @@ mod export_tests {
             ExportDetail::Full,
             "a fresh application should not decimate"
         );
-        app.export(ExportFormat::Stl, &full);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &full);
         assert!(app.status.contains("exported 1 of 1 bodies"), "{}", app.status);
         assert!(
             !app.status.contains("within"),
@@ -1216,7 +1015,7 @@ mod export_tests {
 
         update(&mut app, Message::ExportDetailChanged(ExportDetail::Draft));
         assert_eq!(app.export_detail, ExportDetail::Draft, "the setting did not arrive");
-        app.export(ExportFormat::Stl, &draft);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &draft);
         assert!(app.status.contains("exported 1 of 1 bodies"), "{}", app.status);
         assert!(
             app.status.contains("triangles, within") && app.status.contains("mm of the sculpt"),
@@ -1242,7 +1041,7 @@ mod export_tests {
         let path = directory.join("one.stl");
         let mut app = app();
 
-        app.export(ExportFormat::Stl, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &path);
 
         assert!(
             app.status.contains("exported 1 of 1 bodies; 0 hidden"),
@@ -1282,7 +1081,7 @@ mod export_tests {
             "the fixture is not actually hiding anything on screen"
         );
 
-        app.export(ExportFormat::Obj, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Obj, &path);
 
         assert!(
             app.status.contains("exported 11 of 12 bodies; 1 hidden"),
@@ -1323,7 +1122,7 @@ mod export_tests {
         let path = directory.join("one.stl");
         let mut app = app();
 
-        app.export(ExportFormat::Stl, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &path);
         let written = std::fs::read(&path).expect("the file should be there");
 
         let (mesh, report) = app.doc.active_volume().export_mesh();
@@ -1351,7 +1150,7 @@ mod export_tests {
             crate::palette::SlotColour::read("#123456").expect("a colour");
         app.palette.slots[1].material = crate::palette::SlotText::clean("PETG").unwrap();
 
-        app.export(ExportFormat::ThreeMf, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::ThreeMf, &path);
         let written =
             String::from_utf8_lossy(&std::fs::read(&path).expect("the file should be there"))
                 .into_owned();
@@ -1375,7 +1174,7 @@ mod export_tests {
         let path = directory.join("plain.3mf");
         let mut app = app();
 
-        app.export(ExportFormat::ThreeMf, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::ThreeMf, &path);
         let written =
             String::from_utf8_lossy(&std::fs::read(&path).expect("the file should be there"))
                 .into_owned();
@@ -1405,7 +1204,7 @@ mod export_tests {
         let path = directory.join("placed.3mf");
         let mut app = app();
 
-        app.export(ExportFormat::ThreeMf, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::ThreeMf, &path);
         let written =
             String::from_utf8_lossy(&std::fs::read(&path).expect("the file should be there"))
                 .into_owned();
@@ -1451,7 +1250,7 @@ mod export_tests {
         let path = directory.join("three.stl");
         let mut app = app_with_bodies(3);
 
-        app.export(ExportFormat::Stl, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &path);
         assert!(app.status.contains("exported 3 of 3 bodies"), "{}", app.status);
         assert!(
             app.status.contains("STL fuses them into one part"),
@@ -1477,7 +1276,7 @@ mod export_tests {
         let empty = app.doc.nodes()[1].id;
         *app.doc.volume_mut(empty).expect("a body") = Volume::new(1.0);
 
-        app.export(ExportFormat::Obj, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Obj, &path);
 
         assert!(app.status.starts_with("not exported"), "reported: {}", app.status);
         assert!(app.status.contains("Body 2"), "the refusal must name the body: {}", app.status);
@@ -1501,7 +1300,9 @@ mod export_tests {
         let blocked = crate::files::InTheWay::of(&path);
 
         let mut app = app_with_bodies(1);
-        app.export(ExportFormat::Stl, &path);
+        // What is in the way is in the way of this thread's parts.
+        app.long_work.threads = false;
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &path);
 
         assert!(app.status.contains("could not"), "reported: {}", app.status);
         assert_eq!(std::fs::read(&path).unwrap(), b"the previous export, which must survive");
@@ -1521,7 +1322,7 @@ mod export_tests {
         }
         let why = crate::files::refused_write(&path).expect("a file marked read-only");
         let mut app = app_with_bodies(1);
-        app.export(ExportFormat::Stl, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &path);
 
         assert!(app.status.contains(&why), "reported: {}", app.status);
         assert_eq!(std::fs::read(&path).unwrap(), b"an export its person marked read-only");

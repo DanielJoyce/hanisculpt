@@ -182,6 +182,7 @@ use glam::{DMat3, DVec3, IVec3, Vec3};
 
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, NARROW_BAND};
 use crate::export::{ExportMesh, MeshReport};
+use crate::progress::{Progress, Steps, Stretch};
 use crate::volume::Volume;
 
 /// The loosest tolerance that can be verified, in voxels. See the module
@@ -369,7 +370,17 @@ impl Volume {
         &self,
         spec: DecimateSpec,
     ) -> (ExportMesh, MeshReport, DecimateReport) {
-        let (dense, dense_report) = self.export_mesh();
+        self.export_mesh_decimated_telling(spec, Progress::default().whole())
+            .expect("nobody stops it")
+    }
+
+    /// [`Volume::export_mesh_decimated`]. `None` if it was stopped.
+    pub(crate) fn export_mesh_decimated_telling(
+        &self,
+        spec: DecimateSpec,
+        stretch: Stretch<'_>,
+    ) -> Option<(ExportMesh, MeshReport, DecimateReport)> {
+        let (dense, dense_report) = self.export_mesh_telling(stretch.share(0..5, 100))?;
         if !dense_report.is_printable() {
             // Nothing below is entitled to assume a manifold, and a mesh that
             // would not print is refused by the caller either way.
@@ -380,10 +391,10 @@ impl Volume {
                 vertices_after: dense.positions.len(),
                 ..DecimateReport::default()
             };
-            return (dense, dense_report, report);
+            return Some((dense, dense_report, report));
         }
-        let (mesh, report) = dense.decimated(self, spec);
-        keep_what_prints((dense, dense_report), mesh, report)
+        let (mesh, report) = dense.decimated_telling(self, spec, stretch.share(5..100, 100))?;
+        Some(keep_what_prints((dense, dense_report), mesh, report))
     }
 }
 
@@ -398,22 +409,8 @@ impl crate::body::Document {
         visible: &[bool],
         spec: DecimateSpec,
     ) -> (Vec<crate::export::ExportedBody>, Vec<DecimateReport>) {
-        assert_eq!(
-            visible.len(),
-            self.node_count(),
-            "the visibility mask is indexed by node position and must cover every node"
-        );
-        let mut bodies = Vec::new();
-        let mut reports = Vec::new();
-        for (node, _) in self.nodes().iter().zip(visible).filter(|(_, shown)| **shown) {
-            let Some(volume) = node.volume() else {
-                continue;
-            };
-            let (mesh, mesh_report, report) = volume.export_mesh_decimated(spec);
-            bodies.push((node.meta(), mesh, mesh_report));
-            reports.push(report);
-        }
-        (bodies, reports)
+        self.export_bodies_telling(visible, Some(spec), Progress::default().whole())
+            .expect("nobody stops it")
     }
 }
 
@@ -471,6 +468,16 @@ impl ExportMesh {
     /// [`Volume::export_mesh`] produces and [`ExportMesh::validate`] checks;
     /// [`Volume::export_mesh_decimated`] is the entry point that makes sure.
     pub fn decimated(&self, volume: &Volume, spec: DecimateSpec) -> (ExportMesh, DecimateReport) {
+        self.decimated_telling(volume, spec, Progress::default().whole()).expect("nobody stops it")
+    }
+
+    /// [`ExportMesh::decimated`]. `None` if it was stopped.
+    fn decimated_telling(
+        &self,
+        volume: &Volume,
+        spec: DecimateSpec,
+        stretch: Stretch<'_>,
+    ) -> Option<(ExportMesh, DecimateReport)> {
         let voxel = volume.voxel_size();
         // Asked of what was passed, before the clamp: `f32::min` returns the
         // other operand for a NaN, so clamping first would turn "no tolerance
@@ -489,15 +496,15 @@ impl ExportMesh {
             ..DecimateReport::default()
         };
         if tolerance <= 0.0 || self.triangles.is_empty() {
-            return (self.clone(), report);
+            return Some((self.clone(), report));
         }
 
         let mut work = Simplifier::new(self, volume, tolerance * WORKING_SHARE);
-        work.settle_onto_the_field();
-        report.dense_deviation_mm = work.measure().0;
-        work.run(spec.target_triangles.unwrap_or(0), &mut report);
-        let mesh = work.finish(&mut report);
-        (mesh, report)
+        work.settle_onto_the_field(stretch.share(0..1, 100))?;
+        report.dense_deviation_mm = work.measure(stretch.share(1..4, 100))?.0;
+        work.run(spec.target_triangles.unwrap_or(0), &mut report, stretch.share(4..99, 100))?;
+        let mesh = work.finish(&mut report, stretch.share(99..100, 100))?;
+        Some((mesh, report))
     }
 }
 
@@ -739,9 +746,13 @@ impl<'a> Simplifier<'a> {
     /// So the mesh is first put where the judge is looking. One Newton step
     /// along the gradient, and not taken where it would flip or flatten a
     /// triangle.
-    fn settle_onto_the_field(&mut self) {
+    fn settle_onto_the_field(&mut self, stretch: Stretch<'_>) -> Option<()> {
+        let steps = Steps::new(stretch, self.positions.len());
         let mut around = std::mem::take(&mut self.around_keep);
         for vertex in 0..self.positions.len() as u32 {
+            if !steps.goes_on_to(vertex as usize) {
+                return None;
+            }
             self.around(vertex, &mut around);
             // A few steps and not one. On a smooth surface the first lands;
             // at a corner the gradient turns within a voxel, and a single
@@ -781,6 +792,7 @@ impl<'a> Simplifier<'a> {
         // Every vertex now stands on the sculpt, or as near as it is going
         // to, and so is the first point of the sculpt it answers for.
         self.witness = self.positions.iter().map(|position| [*position; WITNESSES]).collect();
+        Some(())
     }
 
     /// The furthest from the field that any sample across a triangle reads,
@@ -824,10 +836,14 @@ impl<'a> Simplifier<'a> {
 
     /// The furthest any live triangle's samples, or any of its corners, reads
     /// from the field, and how many triangles that was.
-    fn measure(&mut self) -> (f32, usize) {
+    fn measure(&mut self, stretch: Stretch<'_>) -> Option<(f32, usize)> {
+        let steps = Steps::new(stretch, self.triangles.len());
         let mut worst: f32 = 0.0;
         let mut measured = 0;
         for index in 0..self.triangles.len() {
+            if !steps.goes_on_to(index) {
+                return None;
+            }
             let triangle = self.triangles[index];
             if triangle[0] == DEAD {
                 continue;
@@ -846,10 +862,15 @@ impl<'a> Simplifier<'a> {
                 measured += 1;
             }
         }
-        (worst, measured)
+        Some((worst, measured))
     }
 
-    fn run(&mut self, target_triangles: usize, report: &mut DecimateReport) {
+    fn run(
+        &mut self,
+        target_triangles: usize,
+        report: &mut DecimateReport,
+        stretch: Stretch<'_>,
+    ) -> Option<()> {
         let mut last_threshold = 0.0;
         for sweep in 0..MAX_SWEEPS {
             let threshold = self.tolerance * RAMP.get(sweep).copied().unwrap_or(1.0);
@@ -858,7 +879,21 @@ impl<'a> Simplifier<'a> {
             let sweep = sweep as i32;
             let before = self.alive_vertices;
 
+            // Measured of balls of two voxels at three tolerances
+            // (`docs/PERFORMANCE.md`): the first sweep is about eight tenths of
+            // it, the next two the most of the rest, and the others too short
+            // to tell.
+            let share = match sweep {
+                0 => 0..80,
+                1 => 80..92,
+                2 => 92..98,
+                _ => 98..100,
+            };
+            let steps = Steps::new(stretch.share(share, 100), self.triangles.len());
             'triangles: for index in 0..self.triangles.len() {
+                if !steps.goes_on_to(index) {
+                    return None;
+                }
                 for slot in 0..3 {
                     let triangle = self.triangles[index];
                     if triangle[0] == DEAD {
@@ -884,7 +919,7 @@ impl<'a> Simplifier<'a> {
                             self.apply(collapse, sweep);
                             if self.alive_triangles <= target_triangles {
                                 report.sweeps = sweep as usize + 1;
-                                return;
+                                return Some(());
                             }
                         }
                         // Counted only at the full tolerance, or every edge
@@ -911,6 +946,7 @@ impl<'a> Simplifier<'a> {
                 break;
             }
         }
+        Some(())
     }
 
     /// Whether the edge `a`-`b` may be collapsed at `threshold`, and to where.
@@ -1293,11 +1329,11 @@ impl<'a> Simplifier<'a> {
     }
 
     /// Pack what is left into a mesh, and measure it.
-    fn finish(mut self, report: &mut DecimateReport) -> ExportMesh {
+    fn finish(mut self, report: &mut DecimateReport, stretch: Stretch<'_>) -> Option<ExportMesh> {
         let mut remap = vec![NONE; self.positions.len()];
         let mut mesh = ExportMesh::default();
         let mut normal_sums: Vec<Vec3> = Vec::new();
-        let (worst, measured) = self.measure();
+        let (worst, measured) = self.measure(stretch)?;
 
         for triangle in &self.triangles {
             if triangle[0] == DEAD {
@@ -1340,7 +1376,7 @@ impl<'a> Simplifier<'a> {
         report.vertices_after = mesh.positions.len();
         report.max_deviation_mm = worst;
         report.measured_triangles = measured;
-        mesh
+        Some(mesh)
     }
 }
 
@@ -1554,7 +1590,7 @@ mod tests {
     /// decimator with a discrepancy it did not make.
     fn sculpt_points(dense: &ExportMesh, volume: &Volume, every: usize) -> Vec<Vec3> {
         let mut work = Simplifier::new(dense, volume, 1.0);
-        work.settle_onto_the_field();
+        work.settle_onto_the_field(Progress::default().whole()).expect("nobody stops it");
         work.positions.iter().step_by(every).copied().collect()
     }
 

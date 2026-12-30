@@ -125,25 +125,6 @@ impl Hani {
         [overhang::limit(self.overhang.steepest), plate]
     }
 
-    /// What an export says about overhangs: how much of what it wrote
-    /// overhangs, or nothing at all with the view off, which leaves the
-    /// line an export writes as it was.
-    pub(super) fn overhang_summary(&self, bodies: &[hani_core::ExportedBody]) -> String {
-        if !self.overhang.shown {
-            return String::new();
-        }
-        let lowest = bodies.iter().filter_map(|(_, mesh, _)| mesh.lowest()).reduce(f32::min);
-        let Some(lowest) = lowest else {
-            return String::new();
-        };
-        let (limit, plate) = (overhang::limit(self.overhang.steepest), overhang::plate(lowest));
-        let found = bodies
-            .iter()
-            .map(|(_, mesh, _)| mesh.overhangs(limit, plate))
-            .fold(Overhangs::default(), Overhangs::and);
-        format!("; {}", found.summary(self.overhang.steepest))
-    }
-
     /// The switch, and under it, when it is on, the one setting.
     pub(super) fn overhang_panel(&self) -> Element<'_, Message> {
         let changed = |message: OverhangMessage| Message::Overhang(message);
@@ -171,6 +152,21 @@ impl Hani {
         }
         panel.into()
     }
+}
+
+/// What an export says about overhangs with the view on: how much of what it
+/// wrote overhangs past `steepest`.
+pub(super) fn summary(bodies: &[hani_core::ExportedBody], steepest: f32) -> String {
+    let lowest = bodies.iter().filter_map(|(_, mesh, _)| mesh.lowest()).reduce(f32::min);
+    let Some(lowest) = lowest else {
+        return String::new();
+    };
+    let (limit, plate) = (overhang::limit(steepest), overhang::plate(lowest));
+    let found = bodies
+        .iter()
+        .map(|(_, mesh, _)| mesh.overhangs(limit, plate))
+        .fold(Overhangs::default(), Overhangs::and);
+    format!("; {}", found.summary(steepest))
 }
 
 #[cfg(test)]
@@ -370,12 +366,12 @@ mod tests {
         // (Not a path with the word in it: the status names the path.)
         let path = directory.join("ball.stl");
         let mut app = app();
-        app.export(ExportFormat::Stl, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         assert!(!app.status.contains("overhang"), "{}", app.status);
 
         set(&mut app, OverhangMessage::Shown(true));
-        app.export(ExportFormat::Stl, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &path);
         // A ball 30 mm in radius past 45 degrees: the cap under the line
         // where it leans that far, (1 - sin 45) / 2 = 14.6% of a sphere,
         // less the 0.3 mm of it that stands on the plate, 0.5%.
@@ -386,7 +382,7 @@ mod tests {
         );
         // Past 60: 6.7%, less the same.
         set(&mut app, OverhangMessage::Steepest(60.0));
-        app.export(ExportFormat::Stl, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &path);
         assert!(
             app.status.contains("overhangs past 60 degrees, 6% of the surface"),
             "{}",

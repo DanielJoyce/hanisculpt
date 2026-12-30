@@ -1056,6 +1056,12 @@ impl Layers {
         (out, f(active_paint))
     }
 
+    /// Take what `other`, the same layers, was put together to.
+    pub(crate) fn put_together_as(&mut self, other: &Layers) {
+        self.composite = other.composite.clone();
+        self.finish = other.finish.clone();
+    }
+
     /// The same layers, every one empty: what a body rebuilt by a pass
     /// that fills each layer from its source starts from.
     pub(crate) fn emptied(&self) -> Layers {

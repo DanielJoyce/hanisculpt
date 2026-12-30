@@ -59,12 +59,12 @@ use std::ops::Range;
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
-use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND};
+use crate::brick::{BRICK_VOXELS, Brick, BrickCoord};
 use crate::mesh::{BrickMesh, MeshedAhead};
 use crate::progress::{Progress, Steps, Stretch};
 #[cfg(test)]
 use crate::project::MAX_VOLUME_BYTES;
-use crate::raycast::{Hit, raycast};
+use crate::raycast::{Hit, RayBody};
 use crate::tally::{self, Part};
 use crate::undo::Change;
 use crate::volume::{Volume, VolumeStats};
@@ -555,6 +555,19 @@ impl Document {
     #[contracts::debug_ensures(ret.node_count() == self.node_count())]
     #[contracts::debug_ensures(ret.active() == self.active())]
     pub fn snapshot(&self) -> Document {
+        self.copied_by(|volume| volume.duplicated(IVec3::ZERO))
+    }
+
+    /// [`Document::snapshot`] with the paint of each body as it is seen beside
+    /// its layers, for what reads that and not the layers: an export on another
+    /// thread ([`Document::export_bodies`], `paint::bake`), whose colours and
+    /// finishes are then those of this document, to the bit.
+    #[contracts::debug_ensures(ret.node_count() == self.node_count())]
+    pub fn snapshot_as_seen(&self) -> Document {
+        self.copied_by(Volume::duplicated_as_seen)
+    }
+
+    fn copied_by(&self, copy: impl Fn(&Volume) -> Volume) -> Document {
         // Every field by name, so that one added to the document is asked about
         // here by the compiler.
         let Self { voxel_size, nodes, active, next_id, booleans, frames } = self;
@@ -562,10 +575,7 @@ impl Document {
             voxel_size: *voxel_size,
             nodes: nodes
                 .iter()
-                .map(|node| {
-                    let volume = node.volume().map(|volume| volume.duplicated(IVec3::ZERO));
-                    Node::from_meta(node.meta(), volume)
-                })
+                .map(|node| Node::from_meta(node.meta(), node.volume().map(&copy)))
                 .collect(),
             active: *active,
             next_id: *next_id,
@@ -1566,14 +1576,33 @@ impl Document {
             if !visible.get(index).copied().unwrap_or(false) {
                 continue;
             }
-            // Never further than the nearest hit so far. A body behind one
-            // already found cannot win, and the march is the expensive part.
-            let reach = best.map_or(far, |(_, hit)| hit.distance);
-            if let Some(hit) = self.march(node, origin, direction, reach) {
-                best = Some((node.id, hit));
-            }
+            best = self.nearer(best, node.id, origin, direction, far);
         }
         best
+    }
+
+    /// The nearer of `best`, the nearest hit so far, and what the ray meets of
+    /// body `id` within `far`.
+    ///
+    /// The march ends at the nearest hit so far: a body behind it cannot win,
+    /// and the march is the expensive part. It ends `A_TIE` of a voxel short
+    /// of it, so that where two bodies have one surface, as a copy has with
+    /// what it was made from, the first asked keeps it and rounding does not
+    /// choose.
+    pub fn nearer(
+        &self,
+        best: Option<(NodeId, Hit)>,
+        id: NodeId,
+        origin: Vec3,
+        direction: Vec3,
+        far: f32,
+    ) -> Option<(NodeId, Hit)> {
+        /// Of a voxel: more than two marches to one surface differ by.
+        const A_TIE: f32 = 0.02;
+        let Some(node) = self.node(id) else { return best };
+        let voxel = node.volume().map_or(0.0, Volume::voxel_size);
+        let reach = best.map_or(far, |(_, hit)| hit.distance - A_TIE * voxel);
+        self.march(node, origin, direction, reach).map(|hit| (id, hit)).or(best)
     }
 
     /// The surface one named body's ray meets, gated and advanced exactly as
@@ -1590,14 +1619,7 @@ impl Document {
 
     /// One body: the box test, the advance, and the march.
     fn march(&self, node: &Node, origin: Vec3, direction: Vec3, far: f32) -> Option<Hit> {
-        let volume = node.volume()?;
-        let entry = ray_meets_box(origin, direction, node.bounds()?, far)?;
-        // Backed off a narrow band, because that is the width of the only part
-        // of the field that carries a distance: a surface sitting against the
-        // box face has to be bracketed from outside it to be found at all.
-        let start = (entry - NARROW_BAND * volume.voxel_size()).max(0.0);
-        let hit = raycast(volume, origin + direction * start, direction, far - start)?;
-        Some(Hit { distance: hit.distance + start, ..hit })
+        RayBody::new(node.volume()?, node.bounds()?).hit(origin, direction, far)
     }
 
     /// What is DRAWN: the pick gate, the panel's muted names, and every
@@ -2135,46 +2157,6 @@ pub fn drop_refusal(
     None
 }
 
-/// Where a ray enters a world space box, or `None` when it never does inside
-/// `far`.
-///
-/// Zero for a ray that starts inside, which is what a caller wants: the march
-/// begins where it already is.
-///
-/// **Written out per axis rather than as the branchless reciprocal form, and
-/// the reason is a failure this had before it had a test.** The usual trick
-/// multiplies by `1 / direction` and leans on `f32::min` discarding the NaN
-/// that `0 * infinity` produces. That works only while the other operand is
-/// finite: a ray running exactly along a box face gives NaN against `+infinity`
-/// on the same axis, `min` keeps the infinity, and the box is reported as
-/// missed by a ray that grazes it. Three explicit branches cost nothing
-/// measurable beside the sphere trace they are protecting and cannot be wrong
-/// that way.
-fn ray_meets_box(
-    origin: Vec3,
-    direction: Vec3,
-    (low, high): (Vec3, Vec3),
-    far: f32,
-) -> Option<f32> {
-    let mut enters = 0.0_f32;
-    let mut leaves = far;
-    for axis in 0..3 {
-        if direction[axis] == 0.0 {
-            // Parallel to this pair of faces: the ray is either between them
-            // for its whole length or it never meets the box at all.
-            if origin[axis] < low[axis] || origin[axis] > high[axis] {
-                return None;
-            }
-            continue;
-        }
-        let to_low = (low[axis] - origin[axis]) / direction[axis];
-        let to_high = (high[axis] - origin[axis]) / direction[axis];
-        enters = enters.max(to_low.min(to_high));
-        leaves = leaves.min(to_low.max(to_high));
-    }
-    (enters <= leaves).then_some(enters)
-}
-
 /// Whether two world space boxes share any volume at all.
 ///
 /// Touching counts as meeting: the boxes come from brick extents, and two
@@ -2689,6 +2671,34 @@ mod tests {
         for (_, volume) in doc.bodies() {
             assert_eq!(volume.voxel_size(), 0.25, "a body was left on the old lattice");
         }
+    }
+
+    /// A copy as it is seen has the colour and the finish the document has over
+    /// every voxel, which any other copy has not until it is meshed.
+    #[test]
+    fn a_copy_as_it_is_seen_has_the_documents_colours_and_finishes() {
+        use crate::paint::layers::Blend;
+        let mut doc = Document::new(1.0);
+        let volume = doc.active_volume_mut();
+        volume.seed_sphere(Vec3::ZERO, 8.0);
+        let all = IVec3::splat(12);
+        volume.edit_paint(-all, all, |_, _, _, _| [200, 40, 30, 255]);
+        volume.add_layer("Wash", Blend::Wash).expect("room");
+        volume.edit_paint(-all, all, |_, _, _, _| [20, 30, 90, 180]);
+        volume.add_layer("Varnish", Blend::Varnish).expect("room");
+        volume.edit_paint(-all, all, |_, _, _, _| crate::paint::Finish::Gloss.coat(255));
+        volume.take_dirty(&mut Vec::new());
+        let seen = |doc: &Document| -> Vec<_> {
+            let volume = doc.active_volume();
+            (-9..9)
+                .map(|x| IVec3::new(x, 0, 0))
+                .map(|at| (volume.display_paint().at(at), format!("{:?}", volume.finish_at(at))))
+                .collect()
+        };
+        let there = seen(&doc);
+        assert!(there.iter().any(|(colour, _)| colour[3] > 0), "nothing is painted");
+        assert_eq!(seen(&doc.snapshot_as_seen()), there);
+        assert_ne!(seen(&doc.snapshot()), there, "any copy has them");
     }
 
     /// Bodies rebuilt from the document while it goes on being looked at: it
@@ -4147,6 +4157,42 @@ mod tests {
         assert_eq!(body, far, "approaching from behind picked the wrong body");
     }
 
+    /// And with the nearer one marched second, to the hit on the first: solid
+    /// to its brick's face, it is a step's length or less in front.
+    #[test]
+    fn the_pick_returns_the_nearer_of_two_filled_bodies_met_second() {
+        let filled_from = |low: f32| {
+            let mut volume = Volume::new(1.0);
+            let low = Vec3::new(0.0, 0.0, low);
+            volume.edit_box(low, Vec3::splat(31.0), |_, _| crate::brick::INSIDE);
+            volume
+        };
+        for behind in [1.0, 2.0, 3.0] {
+            let mut doc = Document::from_volume(filled_from(behind));
+            let near = doc.add_body("Body 2", filled_from(0.0));
+            for back in 0..20 {
+                let from = Vec3::new(16.0, 16.0, -20.0 - back as f32 * 0.17);
+                let picked = doc.pick(from, Vec3::Z, 100.0, &all_shown(&doc));
+                let body = picked.map(|(body, _)| body);
+                assert_eq!(body, Some(near), "{behind} in front, from {}", from.z);
+            }
+        }
+    }
+
+    /// Where a copy has the surface of what it was made from, the press is the
+    /// first body's, wherever the ray begins.
+    #[test]
+    fn a_surface_two_bodies_share_is_the_first_one_s() {
+        let (mut doc, first, _) = two_balls();
+        let copy = doc.volume(first).expect("a ball").shape_only();
+        doc.add_body("Copy", copy);
+        for step in 0..200 {
+            let from = Vec3::new(step as f32 * 0.035, 1.3, 200.0 - step as f32 * 0.17);
+            let picked = doc.pick(from, Vec3::NEG_Z, 1000.0, &all_shown(&doc));
+            assert_eq!(picked.map(|(body, _)| body), Some(first), "from {from}");
+        }
+    }
+
     /// Hiding is a draw-time skip, so a hidden body is not on screen -- and a
     /// press that carved one would set `unsaved`, push a history entry, pay a
     /// remesh and change not one pixel.
@@ -4237,34 +4283,6 @@ mod tests {
             .pick(eye, Vec3::NEG_Z, 1000.0, &shown)
             .expect("the same gate, reached the same way the pointer reaches it");
         assert_eq!(picked, body);
-    }
-
-    /// A ray running exactly along a box face is where the branchless slab test
-    /// used to answer "misses" for a ray that hits, and it is why
-    /// [`ray_meets_box`] is written out per axis.
-    #[test]
-    fn the_box_test_survives_a_ray_lying_in_the_plane_of_a_face() {
-        let box_ = (Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0));
-        // Along +X at exactly y = -1 and z = -1, which is an edge of the box.
-        let along = ray_meets_box(Vec3::new(-10.0, -1.0, -1.0), Vec3::X, box_, 100.0);
-        assert_eq!(along, Some(9.0), "a ray along an edge was refused");
-
-        assert_eq!(ray_meets_box(Vec3::ZERO, Vec3::X, box_, 100.0), Some(0.0), "inside is zero");
-        assert_eq!(
-            ray_meets_box(Vec3::new(-10.0, 5.0, 0.0), Vec3::X, box_, 100.0),
-            None,
-            "a ray passing above the box was admitted"
-        );
-        assert_eq!(
-            ray_meets_box(Vec3::new(-10.0, 0.0, 0.0), Vec3::X, box_, 5.0),
-            None,
-            "a box past `far` was admitted"
-        );
-        assert_eq!(
-            ray_meets_box(Vec3::new(10.0, 0.0, 0.0), Vec3::X, box_, 100.0),
-            None,
-            "a box behind the ray was admitted"
-        );
     }
 
     /// The box a camera is held to follows the bricks both ways, once
