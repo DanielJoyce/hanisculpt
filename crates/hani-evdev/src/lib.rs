@@ -454,6 +454,7 @@ pub mod uinput {
     //! A virtual device, made through `/dev/uinput`, for tests and for
     //! `poke`, and what the tests that make one ask and say.
 
+    use std::ffi::OsString;
     use std::io::Write as _;
 
     use super::*;
@@ -462,16 +463,16 @@ pub mod uinput {
     pub const VARIABLE: &str = "HANI_TEST_UINPUT";
 
     /// Whether the test called `test` may make a virtual device: only when
-    /// [`VARIABLE`] is `1` (issue 194). When it may not, says so, and how to
-    /// ask.
+    /// `set`, what the test reads [`VARIABLE`] to be, is `1` (issue 194). When
+    /// it may not, says so, and how to ask.
     ///
     /// On a desktop where `/dev/uinput` is writable, which membership of the
     /// `input` group or a seat's ACL makes it, the device is a real one: the
     /// session's compositor sees it, and the running application, if there is
     /// one, adopts it. CI sets the variable, on a runner that is thrown away
     /// after.
-    pub fn asked_for(test: &str) -> bool {
-        let asked = std::env::var_os(VARIABLE).is_some_and(|value| value == "1");
+    pub fn asked_for(test: &str, set: Option<OsString>) -> bool {
+        let asked = set.is_some_and(|value| value == "1");
         if !asked {
             skipping(
                 test,
@@ -715,8 +716,8 @@ mod tests {
     /// event read from it.
     #[test]
     fn a_virtual_pen_is_read_back_as_it_was_described() {
-        use uinput::{UinputAbsSetup, VirtualDevice, asked_for, running, skipping};
-        if !asked_for(PEN_TEST) {
+        use uinput::{UinputAbsSetup, VARIABLE, VirtualDevice, asked_for, running, skipping};
+        if !asked_for(PEN_TEST, std::env::var_os(VARIABLE)) {
             return;
         }
         let mut keys = AttributeSet::<KeyCode>::new();

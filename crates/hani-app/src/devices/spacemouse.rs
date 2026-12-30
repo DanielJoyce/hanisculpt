@@ -1863,7 +1863,7 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 mod uinput_tests {
     use super::*;
-    use hani_evdev::uinput::{VirtualDevice, asked_for, running, skipping};
+    use hani_evdev::uinput::{VARIABLE, VirtualDevice, asked_for, running, skipping};
     use hani_evdev::{AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode};
     use std::time::Duration;
 
@@ -1962,7 +1962,7 @@ mod uinput_tests {
     #[test]
     fn a_virtual_puck_is_found_and_drives_the_camera() {
         const TEST: &str = "a_virtual_puck_is_found_and_drives_the_camera";
-        if !asked_for(TEST) {
+        if !asked_for(TEST, std::env::var_os(VARIABLE)) {
             return;
         }
         let Some(mut device) = build("HaniSculpt test puck", &puck_axes(), 2) else {

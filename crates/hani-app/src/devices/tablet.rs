@@ -1727,7 +1727,7 @@ mod tests {
 mod uinput_tests {
     use super::*;
     use glam::Vec2;
-    use hani_evdev::uinput::{VirtualDevice, asked_for, running, skipping};
+    use hani_evdev::uinput::{VARIABLE, VirtualDevice, asked_for, running, skipping};
     use hani_evdev::{
         AbsInfo, AbsoluteAxisCode, AttributeSet, EventType, InputEvent, KeyCode, UinputAbsSetup,
     };
@@ -1842,7 +1842,7 @@ mod uinput_tests {
     #[test]
     fn a_virtual_tablet_is_found_and_its_pressure_reaches_the_brush() {
         const TEST: &str = "a_virtual_tablet_is_found_and_its_pressure_reaches_the_brush";
-        if !asked_for(TEST) {
+        if !asked_for(TEST, std::env::var_os(VARIABLE)) {
             return;
         }
         let Some(mut stylus) = build("HaniSculpt test stylus", true) else {
