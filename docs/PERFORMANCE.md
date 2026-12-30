@@ -7973,3 +7973,29 @@ was 57 and 64 ms for the Stud.
 
 **Not done:** the Shingle at 240 voxels is 31 to 32 ms more, over the 20 a release was
 given: whole bricks are solved, where only the band about a side needs it.
+
+### Dabs of a layer in any order (2026-12-30, issue 384)
+
+Not a change made for speed. A dab has a voxel when it gives it more by however
+little, and not by a ten thousandth, so a few more are written at a brush's rim.
+`what_a_layer_costs`, whose stamps are dabs, milliseconds a stamp, both versions built
+first and run in turn, three times each, 4 processors:
+
+| Brush | Voxels | Before | After |
+|---|---:|---:|---:|
+| Draw | 12 | 0.73 to 0.80 | 0.73 to 0.75 |
+| Draw | 48 | 11.2 to 11.4 | 9.4 to 11.6 |
+| Clay | 48 | 9.6 to 11.5 | 8.5 to 11.7 |
+| Smooth | 24 | 7.3 to 7.6 | 7.6 to 7.8 |
+| Smooth | 48 | 29.8 to 32.6 | 32.9 to 35.3 |
+| Draw with half a smooth | 48 | 40.3 to 41.0 | 41.9 to 43.6 |
+
+The other rows are within what they differ by from run to run. A stroke that is a line
+has the rule it had, and what it leaves is the same to the bit (36 strokes).
+
+Equal dabs on one spot cost more: each gives every voxel what the last gave it, to
+the bit, and so is worked out in full, where before all but the first were passed
+over. Twenty of them, milliseconds a stamp, by a probe of the review of pull request
+871 (best of three or four, load 3.6 to 3.9): Draw at 48, 4.7 before and 10.9 after;
+Draw at 100, 33 and 77; Draw with half a smooth at 100, 45 and 103. In a row of spaced
+dabs at 100: Draw 61.8 and 62.8, Clay 61.9 and 67.8.

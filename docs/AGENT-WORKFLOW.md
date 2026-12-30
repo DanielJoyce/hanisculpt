@@ -116,14 +116,17 @@ paths it sees, and which ways of reading a file it does not.
 
 `--tests` builds only the test binaries that have a test of a NAME, and its
 line names the crates left out for having none. Which those are,
-`scripts/gate_names.py` reads from the sources. What it reads wrongly does not
-pass: every NAME must have run a test, and any gate fails a step that ran a
-test the script did not read. Clippy has type-checked the tests that were not
-built.
+`scripts/gate_names.py` reads from the sources. A NAME that ran no test fails,
+and so does a step that ran a test the script did not read. One way to be
+wrong is left: a NAME that is in a test the script reads and in one it does
+not, where the second is in a binary left out. CI asks the script of every
+test there is, so such a test is found there. Clippy has type-checked the
+tests that were not built.
 
 A gate with `--changed` or `--tests` fails if a file was written while it
-ran, though it was put back; the whole gate says so and does not fail. A
-file made and taken away again meanwhile is not seen by either.
+ran, though it was put back, or a folder was moved away and back; the whole
+gate says so and does not fail. A file made and taken away again meanwhile is
+not seen by either, nor a folder moved and then written in.
 
 ## Why each rule
 
