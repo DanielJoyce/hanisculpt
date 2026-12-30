@@ -1422,6 +1422,7 @@ impl Volume {
     /// `mask` is a parameter and never `self.mask`, which is what lets this
     /// iterate one field while dirtying the volume that is about to hold it.
     fn mark_mask_bricks_dirty(&mut self, mask: &MaskField) {
+        self.dirty.expect(mask.brick_coords().len());
         for coord in mask.brick_coords() {
             self.dirty.mesh_alone(coord.origin(), coord.max_voxel());
         }
@@ -2007,6 +2008,7 @@ impl Volume {
     /// This is a load time operation, used after seeding or opening a model.
     /// It is proportional to the whole volume and so must never run per frame.
     pub fn mark_everything_dirty(&mut self) {
+        self.dirty.expect(self.bricks.len());
         for coord in self.bricks.keys() {
             self.dirty.unwritten(coord.origin(), coord.max_voxel());
         }
@@ -3286,6 +3288,12 @@ impl Volume {
             Some(Brick::Uniform(value)) => Some(*value),
             Some(Brick::Dense(_)) => None,
         }
+    }
+
+    /// Room for `count` more bricks, taken at once: a map grown as they come
+    /// is held twice over at its last doubling.
+    pub(crate) fn expect_bricks(&mut self, count: usize) {
+        self.bricks.reserve(count);
     }
 
     /// Put a brick in directly. Used when building a volume from another one.

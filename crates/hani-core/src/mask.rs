@@ -618,13 +618,9 @@ impl MaskField {
 
     /// Put one brick's stored entry back exactly as it was.
     ///
-    /// The undo side of [`MaskField::edit_brick`], and the writer the project
-    /// reader uses too -- those two are the only callers that hand over a whole
-    /// brick, and they want the same thing: bytes that were stored somewhere
-    /// else, put back untouched. Polarity is NOT applied: an entry recorded
-    /// from this map is stored bytes, and the polarity it was read under is
-    /// carried separately -- by the undo entry in one case and by the file's
-    /// `mask_flags` in the other.
+    /// The undo side of [`MaskField::edit_brick`]. Polarity is NOT applied: an
+    /// entry recorded from this map is stored bytes, and the polarity it was
+    /// read under is carried separately, by the undo entry.
     pub(crate) fn restore_brick(&mut self, coord: BrickCoord, brick: Option<MaskBrick>) {
         self.touch();
         match brick {
@@ -741,7 +737,7 @@ impl MaskField {
     /// two masks byte for byte instead of sampling the cells it happened to
     /// think of -- which is exactly the difference between catching an undo
     /// that restores most of a mask and not catching it.
-    pub fn brick_coords(&self) -> impl Iterator<Item = BrickCoord> + '_ {
+    pub fn brick_coords(&self) -> impl ExactSizeIterator<Item = BrickCoord> + '_ {
         self.bricks.keys().copied()
     }
 
@@ -1100,7 +1096,7 @@ impl MaskField {
     /// The revision is carried forward and not reset, so that a resample or a
     /// rotation cannot hand a body a fresh mask wearing a stamp its cache has
     /// already seen. See the field.
-    fn successor(&self, bricks: impl Into<KeptBricks<MaskBrick>>) -> MaskField {
+    pub(crate) fn successor(&self, bricks: impl Into<KeptBricks<MaskBrick>>) -> MaskField {
         MaskField { bricks: bricks.into(), inverted: self.inverted, revision: self.revision + 1 }
     }
 

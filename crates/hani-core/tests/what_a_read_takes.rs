@@ -3,10 +3,10 @@
 //! What reading a project takes of the machine's memory at its height, for
 //! each kind of brick, against what the document is charged (issue 557).
 //!
-//! The files are of bricks of one value: 17 bytes and less in the file, some
-//! 28 charged, and so the ones where what a map or a section takes beside the
-//! bricks weighs the most. Counted at the allocator. One test, in a binary of
-//! its own, since the allocator is the whole process's.
+//! All but the last are of bricks of one value: 17 bytes and less in the file,
+//! some 28 charged, and so the ones where what a map takes beside the bricks
+//! weighs the most. Counted at the allocator. One test, in a binary of its
+//! own, since the allocator is the whole process's.
 
 mod counting;
 
@@ -81,12 +81,15 @@ fn section(of: Section, bytes: Vec<u8>) -> Vec<u8> {
 
 #[test]
 fn a_read_takes_little_beside_what_it_is_charged() {
+    // Each a little over what was measured, and under what it was with a
+    // section held whole while it was decoded and the maps grown as the bricks
+    // came: 7.2, 5.9, 9.4, 6.8 and 2.3 times the charge.
     let cases = [
-        ("a body", file(1, BRICKS, 0, &[]), 9.0),
-        ("eight bodies", file(8, BRICKS / 8 + 1, 0, &[]), 9.0),
-        ("a mask", file(1, 0, BRICKS, &[]), 9.0),
-        ("paint", file(1, 0, 0, &section(Section::Paint, paint(BRICKS, false))), 9.0),
-        ("whole paint", file(1, 0, 0, &section(Section::Paint, paint(100, true))), 9.0),
+        ("a body", file(1, BRICKS, 0, &[]), 6.0),
+        ("eight bodies", file(8, BRICKS / 8 + 1, 0, &[]), 5.8),
+        ("a mask", file(1, 0, BRICKS, &[]), 8.0),
+        ("paint", file(1, 0, 0, &section(Section::Paint, paint(BRICKS, false))), 3.5),
+        ("whole paint", file(1, 0, 0, &section(Section::Paint, paint(100, true))), 1.05),
     ];
     for (what, file, bound) in cases {
         let read = || read_under(&mut &file[..], Some(file.len() as u64), MAX_DOCUMENT_BYTES);

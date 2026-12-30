@@ -509,7 +509,7 @@ impl PaintField {
     }
 
     /// A field made from this one, of `bricks`.
-    fn successor(&self, bricks: impl Into<KeptBricks<PaintBrick>>) -> PaintField {
+    pub(crate) fn successor(&self, bricks: impl Into<KeptBricks<PaintBrick>>) -> PaintField {
         PaintField { bricks: bricks.into(), revision: self.revision + 1 }
     }
 

@@ -41,6 +41,11 @@ impl Dirty {
         }
     }
 
+    /// Room for `count` bricks to be marked, taken at once.
+    pub(crate) fn expect(&mut self, count: usize) {
+        self.bricks.reserve(count.saturating_sub(self.bricks.len()));
+    }
+
     /// As [`Dirty::changed`], where nothing was written: what is there is only
     /// to be meshed again.
     pub(crate) fn unwritten(&mut self, lo: IVec3, hi: IVec3) {
