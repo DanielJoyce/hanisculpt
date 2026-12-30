@@ -8,7 +8,7 @@
 use super::*;
 use hani_core::testing::NOTHING_WILL_COME;
 use iced::Vector;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::RecvTimeoutError;
 
 /// `update` returns a `Task` now. Tests do not run the iced runtime, so
@@ -179,13 +179,12 @@ impl std::io::Write for StuckDisk {
 /// caller that does not wait finds it busy for as long as it looks.
 pub(super) fn busy_until_waited_for(app: &Hani) -> std::sync::Arc<AtomicBool> {
     let waited_for = std::sync::Arc::new(AtomicBool::new(false));
-    let at_the_end = waited_for.clone();
     let (until, let_go) = std::sync::mpsc::channel::<()>();
-    app.autosave.writer.until_waited_for.lock().expect("the writer").push(until);
+    let held = (waited_for.clone(), until);
+    app.autosave.writer.until_waited_for.lock().expect("the writer").push(held);
     let _ = app.autosave.writer.start("until waited for", move || {
         // A wait the writer is not told of ends too, and is seen as none.
-        let told = let_go.recv_timeout(NOTHING_WILL_COME) != Err(RecvTimeoutError::Timeout);
-        at_the_end.store(told, Ordering::Release);
+        let _ = let_go.recv_timeout(NOTHING_WILL_COME);
     });
     waited_for
 }
