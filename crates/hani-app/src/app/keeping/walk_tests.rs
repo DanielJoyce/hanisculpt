@@ -93,7 +93,8 @@ fn choose(app: &mut Hani, name: &str) {
 
 fn take(app: &mut Hani, step: Step, file: &std::path::Path) {
     match step {
-        Step::Size(size) => update(app, Message::BrushRadiusChanged(size)),
+        // As far as the slider goes.
+        Step::Size(size) => update(app, Message::BrushRadiusChanged(app.fitted(size))),
         Step::Strength(strength) => update(app, Message::BrushStrengthChanged(strength)),
         Step::Choose(name) => choose(app, name),
         Step::ChooseOwn => {
@@ -287,7 +288,11 @@ proptest! {
             let set = |number: usize, now: f32| {
                 by_hand[number].iter().any(|set| set.brush == kept.name && set.is_in_hand(now))
             };
-            let set = (set(0, now.size), set(1, now.strength));
+            // A size the document holds down stands for the one the brush
+            // says, and is what its tile gives.
+            let held_to = kept.size_mm.map(|size| app.fitted(size));
+            let is = |said: Option<f32>, now: f32| said.is_some_and(|said| near(said, now));
+            let set = (set(0, now.size) && !is(held_to, now.size), set(1, now.strength));
             written_is_in_hand(kept.size_mm, saved.size_mm, now.size, moved.0 && !set.0)?;
             written_is_in_hand(kept.strength, saved.strength, now.strength, moved.1 && !set.1)?;
 
@@ -321,9 +326,8 @@ proptest! {
                 }
             }
             // What a person set is told for as long as it is in hand.
-            let is = |said: Option<f32>, now: f32| said.is_some_and(|said| near(said, now));
             for (set, said, now) in [
-                (set.0 && !fresh, kept.size_mm, now.size),
+                (set.0 && !fresh, held_to, now.size),
                 (set.1 && !fresh, kept.strength, now.strength),
             ] {
                 prop_assert!(!set || changed || is(said, now), "{now} set, untold after {step:?}");
@@ -335,7 +339,7 @@ proptest! {
             if !before.taken.changed {
                 match step {
                     Step::Size(_) if !near(before.size, now.size) => {
-                        prop_assert!(changed || is(kept.size_mm, now.size));
+                        prop_assert!(changed || is(held_to, now.size));
                     }
                     Step::Strength(_) if !near(before.strength, now.strength) => {
                         prop_assert!(changed || is(kept.strength, now.strength));
