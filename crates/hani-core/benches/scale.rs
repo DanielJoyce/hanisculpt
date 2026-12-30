@@ -58,7 +58,7 @@ fn mesh_all(volume: &mut Volume) -> FullMesh {
 
     let mut meshes = vec![BrickMesh::default(); dirty.len()];
     let started = Instant::now();
-    volume.mesh_bricks(&dirty, &mut meshes);
+    volume.mesh_bricks_drawn(&dirty, false, &mut meshes);
     let milliseconds = millis(started);
 
     FullMesh {
@@ -246,7 +246,7 @@ fn main() {
         volume.take_dirty(&mut dirty);
         let mut remesh_buffers = vec![BrickMesh::default(); dirty.len()];
         let remesh_start = Instant::now();
-        volume.mesh_bricks(&dirty, &mut remesh_buffers);
+        volume.mesh_bricks_drawn(&dirty, false, &mut remesh_buffers);
         let remesh_ms = millis(remesh_start);
 
         // Mesh memory as the renderer actually holds it, from the real counts.
