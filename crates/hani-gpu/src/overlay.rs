@@ -130,6 +130,21 @@ pub struct OverlayUniforms {
     pub _pad2: u32,
 }
 
+/// The most vertices one overlay buffer may hold on a device with `limits`,
+/// whole lines and whole triangles both. What is past it is not drawn: a
+/// buffer over the limit is a panic (issue 592).
+fn most_vertices(limits: &wgpu::Limits) -> usize {
+    let most = (limits.max_buffer_size / size_of::<OverlayVertex>() as u64) as usize;
+    most - most % 6
+}
+
+/// How many vertices a buffer that is to hold `needed` grows to: the next
+/// power of two, or `most` where that is over it.
+fn grown_to(needed: usize, most: usize) -> usize {
+    debug_assert!(needed <= most, "{needed} vertices, and {most} is the most");
+    needed.next_power_of_two().min(most)
+}
+
 /// A vertex buffer that grows to fit and never shrinks.
 ///
 /// Overlay geometry is rebuilt every frame but its size barely changes, so
@@ -158,6 +173,19 @@ impl GrowBuffer {
     }
 
     fn write(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, vertices: &[OverlayVertex]) {
+        let most = most_vertices(&device.limits());
+        if vertices.len() > most {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                log::warn!(
+                    "{}: {} vertices, and this device takes {most}; the rest are not drawn. \
+                     Said once.",
+                    self.label,
+                    vertices.len()
+                );
+            });
+        }
+        let vertices = &vertices[..vertices.len().min(most)];
         self.len = vertices.len();
         if vertices.is_empty() {
             return;
@@ -165,7 +193,7 @@ impl GrowBuffer {
         if vertices.len() > self.capacity {
             // Doubling rather than exact fit, so a slowly growing overlay does
             // not reallocate every frame.
-            self.capacity = vertices.len().next_power_of_two();
+            self.capacity = grown_to(vertices.len(), most);
             self.buffer = Self::allocate(device, self.label, self.capacity);
         }
         queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(vertices));
@@ -400,5 +428,26 @@ impl OverlayRenderer {
     /// Vertices drawn last frame, for the debug overlay.
     pub fn vertex_count(&self) -> usize {
         self.lines.len + self.surfaces.len + self.on_surface.len
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A buffer never grows over what the device allows, which is a panic, and
+    /// always to what it is to hold; and the most is whole lines and whole
+    /// triangles.
+    #[test]
+    fn a_buffer_grows_no_larger_than_the_device_allows() {
+        let limits = wgpu::Limits::default();
+        let most = most_vertices(&limits);
+        assert_eq!((most % 2, most % 3), (0, 0));
+        for needed in [1, 255, 257, most / 2, most / 2 + 1, most - 1, most] {
+            let capacity = grown_to(needed, most);
+            assert!(capacity >= needed, "{needed} do not fit in {capacity}");
+            let size = (capacity * size_of::<OverlayVertex>()) as u64;
+            assert!(size <= limits.max_buffer_size, "{needed} vertices take {size} bytes");
+        }
     }
 }

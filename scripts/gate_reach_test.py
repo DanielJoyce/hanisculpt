@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.dont_write_bytecode = True  # no scripts/__pycache__
@@ -712,6 +713,10 @@ class WhatDiffers(ARepository):
 
         first, _ = touched()
         for folder in ("crates", "crates/hani-core", "crates/hani-core/src", "."):
+            # A file system's clock moves by the kernel's tick, 10 ms at the
+            # longest: two folders moved within one have the same time, and
+            # neither is the later.
+            time.sleep(0.02)
             whole = os.path.normpath(os.path.join(self.root, folder))
             os.rename(whole, whole + ".away")
             os.rename(whole + ".away", whole)

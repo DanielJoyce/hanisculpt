@@ -36,12 +36,11 @@
 //!
 //! **The tube is drawn as the sketch is**: while it is drawn, while it is
 //! up in Edit, and while a knot is dragged, from what it would set down at
-//! Apply ([`Hani::cable_line`] and [`Hani::preview_cable`], the very points
-//! and radius Apply joins), swept along the path and mirrored as symmetry
-//! asks; and red with the invert key down. Made again only when what it is
-//! made from has changed ([`Sketched`]): the sketch, the view, the
-//! settings, the symmetry or the document. What it does not show is the
-//! soft join to the body, as for every insert.
+//! Apply ([`Hani::cable_line`] and [`Hani::preview_cable`]): the surface of
+//! the very pieces Apply joins, mirrored as symmetry asks, with the soft
+//! join to the body; and red, without it, with the invert key down. Made
+//! again only when what it is made from has changed ([`Sketched`]): the
+//! sketch, the view, the settings, the symmetry or the document.
 //!
 //! Apply sets the cable down as one gesture and one undo entry
 //! ([`Hani::lay_cable`]); Escape puts the line away and adds nothing.
@@ -104,6 +103,9 @@ pub(super) struct Sketched {
     start: End,
     end: End,
     what: Insert,
+    blend: f32,
+    separate: bool,
+    cuts: bool,
     symmetry: Symmetry,
     body: NodeId,
     revision: u64,
@@ -237,6 +239,9 @@ impl Hani {
             start: self.inserts.start,
             end: self.inserts.end,
             what: self.inserts.what?,
+            blend: self.inserts.blend,
+            separate: self.inserts.separate,
+            cuts: self.preview_cuts(),
             symmetry: self.framed_symmetry(),
             body: self.doc.active(),
             revision: self.history.revision(),
