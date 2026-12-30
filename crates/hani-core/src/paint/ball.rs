@@ -208,7 +208,7 @@ fn reach_for(radius_mm: f32, spacing: f32) -> f32 {
 }
 
 /// The lattice a ball of `radius_mm` is read on.
-fn lattice_of(voxel: f32, radius_mm: f32) -> Lattice {
+pub(crate) fn lattice_of(voxel: f32, radius_mm: f32) -> Lattice {
     let spacing = spacing_of(voxel, lattice_for(voxel, radius_mm));
     Lattice::new(voxel, spacing, reach_for(radius_mm, spacing))
 }
