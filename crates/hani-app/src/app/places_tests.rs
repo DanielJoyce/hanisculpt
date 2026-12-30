@@ -10,6 +10,7 @@
 
 use super::test_support::*;
 use super::*;
+use crate::message::StudioMessage;
 use crate::paths::Places;
 use std::path::{Path, PathBuf};
 
@@ -170,7 +171,8 @@ fn a_test_build_leaves_the_users_files_alone() {
 /// process of its own. Ignored, and does nothing unless that test started
 /// it: in the shared process the environment it is given is not its own.
 ///
-/// It builds the application as every test does, saves, and clears a
+/// It builds the application as every test does, keeps a brush, saves one
+/// that came and takes one in from a file, saves, and clears a
 /// skipped build, which writes `update.conf` through the free functions of
 /// `crate::paths`. And it checks the folder those give a test build, with
 /// the same canaries in it, so that the fence on them is not all that
@@ -191,6 +193,22 @@ fn built_by_a_test_in_a_process_of_its_own() {
     std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
     app.save_project(&saved);
     update(&mut app, Message::Kept(KeptMessage::SkipCleared));
+    // Brushes by the three roads that write one: they are under the test's
+    // own folder, so they were written, and not in the user's.
+    update(&mut app, Message::Studio(StudioMessage::PresetNamed("Canary".into())));
+    update(&mut app, Message::Studio(StudioMessage::PresetSaved));
+    update(&mut app, Message::Studio(StudioMessage::LazyChanged(12.0)));
+    update(&mut app, Message::Keep(crate::message::KeepMessage::Save));
+    assert_eq!(app.status, "brush saved: Canary");
+    let file = ("finch.brush".to_string(), "Finch = brush:Clay\n".to_string());
+    update(&mut app, Message::Studio(StudioMessage::BrushImported(Some(vec![Ok(file)]))));
+    let brushes = app.places.data_file("brushes").expect("a test's places are never none");
+    assert!(brushes.starts_with(crate::paths::test_root()), "{}", brushes.display());
+    let kept: Vec<_> = everything_under(&brushes)
+        .into_iter()
+        .filter_map(|(path, _)| Some(path.file_name()?.to_str()?.to_string()))
+        .collect();
+    assert_eq!(kept.len(), 2, "{kept:?}");
 
     // Only what was planted: the save and the cleared skip write files of
     // their own under the same root, which is what it is for.

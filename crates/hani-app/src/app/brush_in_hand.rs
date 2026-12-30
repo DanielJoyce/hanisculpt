@@ -76,11 +76,12 @@
 //! not change it: put away, the brush comes back as it was
 //! ([`Hani::put_the_part_away`]), and the workspace left, it is
 //! the brush under that is kept ([`Hani::brush_under`]). A shape shares the
-//! brush's size; a cable has a thickness of its own (issue 446). The kept
-//! brush it says it is is the hand's; what else is changed with a part in
-//! hand goes with the part. The stamp taken up, or amounts of the
-//! brush's own, put the part away first and are taken up on the brush
-//! under it, so that a part and a stamp are never in hand at once.
+//! brush's size; a cable has a thickness of its own (issue 446). Each is in
+//! hand as a kept brush of its own, which differ once a part is kept over a
+//! brush; what is changed with a part in hand goes with the part. The stamp
+//! taken up, or amounts of the brush's own, put the part away first and are
+//! taken up on the brush under it, so that a part and a stamp are never in
+//! hand at once.
 //!
 //! It is the one mechanism for both workspaces: it is in
 //! `Hani::add_changed`, which every part taken up goes through, Transform's
@@ -89,7 +90,7 @@
 //! brushes is put away there as it was, since the brush is changed then.
 //!
 //! None of it is kept in a file: a restart begins with the application's
-//! brush in both.
+//! brush in both, Draw as it was last saved ([`Hani::palette_at_start`]).
 //!
 //! # A change of workspace
 //!
@@ -164,6 +165,11 @@ pub(super) struct Held {
     pub picture: InHand,
     /// The kept brush it was taken up as. See `app/keeping.rs`.
     pub from: Option<String>,
+    /// The part that was over it, where it was left with one, and the kept
+    /// brush that part was in hand as: the same, but for a part kept as a
+    /// brush of its own. No other part is in hand as it, and the one it was
+    /// may go with its document (`app/flush.rs`).
+    pub part_from: Option<(Insert, String)>,
 }
 
 impl Held {
@@ -183,6 +189,7 @@ impl Held {
             stamp_on: false,
             picture: InHand::default(),
             from: None,
+            part_from: None,
             ..shaping.clone()
         }
     }
@@ -205,6 +212,7 @@ impl Hani {
             stamp_along: studio.stamp_along,
             picture: studio.in_hand(),
             from: self.kept_as.from.clone(),
+            part_from: None,
         }
     }
 
@@ -233,12 +241,12 @@ impl Hani {
     }
 
     /// The brush of the bench that is open, whole: the one in hand, or the
-    /// one under the part in hand if there is a part. The kept brush it is
-    /// in hand as is the hand's, the part's and the brush's under it alike.
+    /// one under the part in hand if there is a part.
     pub(super) fn brush_under(&self) -> Held {
         match &self.studio.under_part {
             Some(under) if self.inserting() => {
-                Held { from: self.kept_as.from.clone(), ..under.clone() }
+                let part_from = self.inserts.what.zip(self.kept_as.from.clone());
+                Held { part_from, ..under.clone() }
             }
             _ => self.brush_held(),
         }
@@ -251,21 +259,46 @@ impl Hani {
         self.studio.under_part = Some(self.brush_held());
     }
 
+    /// The palette brush `name` is what is in hand, and the brush under its
+    /// part, if it has one, is its own.
+    pub(super) fn in_hand_as(&mut self, name: &str) {
+        self.kept_as.from = Some(name.to_string());
+        if self.inserting()
+            && let Some(under) = &mut self.studio.under_part
+        {
+            under.from = Some(name.to_string());
+        }
+    }
+
+    /// Whether the part in hand is over a brush held under it.
+    pub(super) fn part_over_a_brush(&self) -> bool {
+        self.inserting() && self.studio.under_part.is_some()
+    }
+
+    /// The palette as it is kept, read when the application starts, and the
+    /// brush it starts with taken up as that one is kept: Draw saved at a
+    /// size is in hand at that size.
+    pub(super) fn palette_at_start(&mut self) {
+        self.studio.presets = super::presets::Presets::load(&self.places);
+        if let Some(at) = self.start_brush_kept_otherwise() {
+            let status = std::mem::take(&mut self.status);
+            drop(self.studio_changed(crate::message::StudioMessage::PresetChosen(at)));
+            self.status = status;
+        }
+    }
+
     /// The part in hand, if there is one, put away: the brush under it comes
-    /// back as it was taken up over, with its own size, but for the kept
-    /// brush it is in hand as, which is the hand's ([`Hani::brush_under`]).
-    /// By a person's hand, by a swap of the document (`app/flush.rs`), by
-    /// the workbench and for another of Transform's tools
-    /// (`Hani::put_the_part_down_for_a_tool`) alike.
+    /// back as it was taken up over, with its own size and as the kept brush
+    /// it was. By a person's hand, by a swap of the document
+    /// (`app/flush.rs`), by the workbench and for another of Transform's
+    /// tools (`Hani::put_the_part_down_for_a_tool`) alike.
     pub(super) fn put_the_part_away(&mut self) {
         if !self.inserting() {
             return;
         }
         self.inserts.put_away();
         if let Some(under) = self.studio.under_part.take() {
-            let from = self.kept_as.from.clone();
             self.take_back(&under);
-            self.kept_as.from = from;
         }
     }
 
@@ -274,11 +307,18 @@ impl Hani {
     fn take_back_under(&mut self, held: &Held) {
         if self.inserting() {
             self.studio.under_part = Some(held.clone());
-            self.kept_as.from = held.from.clone();
+            self.kept_as.from = self.part_in_hand_as(held).or_else(|| held.from.clone());
             self.kept_as.took_up();
         } else {
             self.take_back(held);
         }
+    }
+
+    /// The kept brush the part in hand was in hand as over `held`, if it is
+    /// the part that was.
+    fn part_in_hand_as(&self, held: &Held) -> Option<String> {
+        let (part, from) = held.part_from.as_ref()?;
+        (self.inserts.what == Some(*part)).then(|| from.clone())
     }
 
     /// Take a brush kept whole up again with the part that was in hand
@@ -292,9 +332,30 @@ impl Hani {
     ) -> iced::Task<Message> {
         self.take_back_under(held);
         match part {
-            Some(part) => self.update(Message::Add(AddMessage::Chosen(Some(part)))),
+            Some(part) => {
+                let task = self.update(Message::Add(AddMessage::Chosen(Some(part))));
+                if let Some(from) = self.part_in_hand_as(held) {
+                    self.kept_as.from = Some(from);
+                }
+                task
+            }
             None => iced::Task::none(),
         }
+    }
+
+    /// A kept brush is gone from the palette: no brush in hand or put by was
+    /// taken up as it any more, so that another given its name later is not
+    /// taken for it, and written over by *Save*.
+    pub(super) fn forget_the_gone(&mut self) {
+        let palette = self.studio.presets.palette();
+        let gone = |name: &String| palette.iter().all(|(held, _)| held.name != *name);
+        let put_by =
+            [&mut self.studio.other, &mut self.studio.under_part, &mut self.rail_last_brush.0];
+        for held in put_by.into_iter().flatten() {
+            held.from.take_if(|name| gone(name));
+            held.part_from.take_if(|(_, name)| gone(name));
+        }
+        self.kept_as.from.take_if(|name| gone(name));
     }
 
     /// A brush taken up from the palette in Transform is the shaping

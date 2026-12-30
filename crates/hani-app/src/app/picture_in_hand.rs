@@ -171,10 +171,18 @@ impl Hani {
     /// with Move or the mask in hand (issue 443): Stamp is greyed for them,
     /// and kept, and a stroke stays the stroke the rail lights.
     pub(super) fn stamping(&self) -> bool {
-        self.studio.stamp_on
-            && self.offers_stamp()
-            && self.tool == super::Tool::Sculpt
-            && self.brush.kind != hani_core::BrushKind::Move
+        self.stamps() && self.tool == super::Tool::Sculpt
+    }
+
+    /// Whether the brush in hand is one that stamps, whichever tool is up
+    /// over it.
+    fn stamps(&self) -> bool {
+        self.studio.stamp_on && self.offers_stamp() && self.brush.kind != hani_core::BrushKind::Move
+    }
+
+    /// Whether it is one that lays its stamps in a row.
+    pub(super) fn stamps_in_a_row(&self) -> bool {
+        self.stamps() && self.studio.stamp_along > 0.0
     }
 
     /// The part of a studio message that is a bench's own, taken here

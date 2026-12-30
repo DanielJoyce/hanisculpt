@@ -343,9 +343,16 @@ Rest the pointer on a button to see what it does.
   - What is drawn is the cable's centre and radius; the *Soft join*
     where it meets the model is not drawn.
 - **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere puts them away. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
-- A brush changed from the one on the palette says so beside its name.
+- A brush changed from the one on the palette says so beside its name,
+  which goes on being the name of the brush *Save* writes over: Draw with
+  *Stamp* turned on is *Draw, changed*.
   *Save* keeps the change in it, *Save as new…* keeps it under a new name,
-  and *Revert* puts the brush back as it was kept. A new brush needs a
+  and *Revert* puts the brush back as it was kept. Most brushes that come
+  with the application say nothing of their size or strength, and take up
+  the ones in hand. Change either after taking such a brush up and it is a
+  change like any other: *Save* gives the brush that size or strength as its
+  own, and *Revert* puts back the one it was taken up at. The application
+  starts with Draw as it was last saved. A new brush needs a
   name no brush has, in capitals or not: with one that is taken nothing
   is kept, and the name stays to be changed. *Save* never turns a
   brush into another kind (one that shapes the surface, sets down a part,
@@ -354,11 +361,17 @@ Rest the pointer on a button to see what it does.
   it under the part's own name. *Revert* takes Draw back up.
   A brush that came with the application and was saved over comes back
   as it came with *Restore the one that came with it*, under the palette.
+- *Import*, under *+ Add a brush*, takes in brush files and writes over no
+  brush of yours. A brush you already have, the same in every setting, is
+  passed over. One that has the name of another brush and differs from it
+  comes in under the name with a number, *Clay 2*, and the status line says
+  how many were renamed.
 - Brushes you keep under names of their own are under *Yours* on the
   palette. One saved over a brush that came with the application stays
   in that brush's place, its name marked `*`. In Transform *Yours* shows
   your brushes that add, a part kept there among them; your sculpting
-  brushes are under it in Sculpt.
+  brushes are under it in Sculpt, and *+ Add a brush* is greyed in
+  Transform until a part is in hand.
 - A brush can lay a picture across its tip, or press one as a stamp. *Add a
   picture…* takes in a PNG or JPEG of your own, up to 64 MB, 8192
   pixels a side and 256 MB once decoded: bright is high. It is kept and listed with the others from then on, and a brush
