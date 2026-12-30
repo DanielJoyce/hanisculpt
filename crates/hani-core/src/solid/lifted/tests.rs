@@ -1313,6 +1313,10 @@ fn a_map_of_its_own_is_met_at_its_sides() {
         {
             let half = seat.half;
             let (_, _, made) = lift_of(&relief, &[seat], turned, lift);
+            let empty = |coord: &BrickCoord| {
+                made.brick(*coord).and_then(Brick::is_collapsible) == Some(OUTSIDE)
+            };
+            assert_eq!(made.brick_coords().filter(empty).count(), 0, "{kind:?}: empty bricks");
             let (lo, hi) = made.world_bounds().expect("a body");
             let mut too_far = BTreeSet::new();
             for coord in made.brick_coords() {

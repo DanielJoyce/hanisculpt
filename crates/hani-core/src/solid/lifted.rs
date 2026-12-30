@@ -106,9 +106,10 @@
 //!   by less is left off. On a grain of bumps 7 voxels across and under 2 high
 //!   it was 1.06 to 1.19 (issue 286);
 //! * a voxel within 2.25 voxels of the result's surface reads less than three
-//!   quarters of a voxel further from it than it is. Where two sides meet in one
-//!   voxel it can read more: 99 voxels of 9 bodies, of 240 seated at random, and
-//!   1.7 at the most (measured).
+//!   quarters of a voxel further from it than it is. It can read up to about
+//!   two more where two sides meet in one voxel, or in a brick no side comes
+//!   within a voxel of: 163 voxels of 23 bodies, of 720 seated at random
+//!   (measured).
 //!
 //! What is NOT in the result is a relief that nowhere rises by a voxel, and the
 //! crumbs: there the union is the body before.

@@ -30,7 +30,8 @@ use crate::volume::Volume;
 /// The fewest voxels of a piece that is kept beside a larger one. The lattice
 /// makes crumbs of one or two where the fringe of a map meets it aslant (issue
 /// 286), each within 2.9 voxels of a larger piece (measured, 25 crumbs of the maps
-/// that come with the application). By itself a piece as small is a detail, and is
+/// that come with the application; on 72 other bodies three lay 5 to 7 off, and
+/// are kept). By itself a piece as small is a detail, and is
 /// kept: a ridge a voxel and a half wide at 45 degrees is nothing but such.
 const LEAST: u32 = 4;
 

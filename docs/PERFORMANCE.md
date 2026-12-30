@@ -7862,10 +7862,11 @@ from 6 ms to 2. How far a point is off the body before is 1 to 2 ms.
 With the redistance left out a release is 12 to 21 ms at 240, no more than before. A
 ray meets the body as well then, but on a ball of radius 40 with maps 64 across 164
 to 936 voxels a map read over 0.75 of a voxel further than they are. With it, 240
-bodies seated at random have 99 such voxels between them, in 9 bodies, 1.7 at the
-most; the first cut had 383, in 30. Those left are where two sides meet in a voxel,
-which is where the pass starts from, or in a brick no side comes within a voxel of. A
-side taken anywhere in the band leaves 87, in 6, and was 57 and 64 ms for the Stud.
+bodies seated at random have 99 such voxels between them, in 9 bodies; the first cut
+had 383, in 30. Of 480 at other seats 64, in 14, and 2.0 at the most. Those left are
+where two sides meet in a voxel, which is where the pass starts from, or in a brick no
+side comes within a voxel of. A side taken anywhere in the band leaves 87, in 6, and
+was 57 and 64 ms for the Stud.
 
 **Not done:** the Shingle at 240 voxels is 31 to 32 ms more, over the 20 a release was
 given: whole bricks are solved, where only the band about a side needs it.
