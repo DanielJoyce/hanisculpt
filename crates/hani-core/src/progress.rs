@@ -157,6 +157,12 @@ impl<'a> Steps<'a> {
         self.goes_on()
     }
 
+    /// The rest of a loop of `of` small pieces that asked
+    /// [`Steps::goes_on_to`] for each and is through: what it had not told yet.
+    pub fn through(&self, of: usize) {
+        self.step(of - of.saturating_sub(1) / IN_ONE_GO * IN_ONE_GO);
+    }
+
     /// How many steps were told, which may be more than there were.
     #[cfg(test)]
     pub(crate) fn done(&self) -> usize {
