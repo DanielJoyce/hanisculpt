@@ -159,6 +159,13 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: cargo check --release --workspace --tests
 
+      # How fast this runner is, which the caps on test time go by: a small
+      # fixed piece of work that the test step below times now and then
+      # (scripts/yardstick.rs, issue 881).
+      - name: The yardstick for the caps
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: rustc --edition 2021 -O -D warnings -o "$RUNNER_TEMP/yardstick" scripts/yardstick.rs
+
       # Every package's tests, each test a process of its own under cargo-nextest
       # (.config/nextest.toml): one that crashes its process fails alone and by
       # name. Until 2026-12-29 the renderer's tests ran in a step of their own,
@@ -182,6 +189,7 @@ jobs:
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: scripts/test_cost.py run
           HANI_TEST_COST: ${{ runner.temp }}/test-cost
+          HANI_YARDSTICK: ${{ runner.temp }}/yardstick
         run: |
           log="$RUNNER_TEMP/tests.log"
           cargo nextest run --workspace 2>&1 | tee "$log"
@@ -235,8 +243,8 @@ jobs:
           echo "hani-core is clean"
 
       # Issue 650. The caps are in scripts/test_cost.py, which says what may be
-      # done about a step that fails here. Not in the gate: a cap is for these
-      # runners' processors. It runs when a test failed too, and says so.
+      # done about a step that fails here. Not in the gate, whose machine has other
+      # work beside. It runs when a test failed too, and says so.
       - name: What the tests cost
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         env:

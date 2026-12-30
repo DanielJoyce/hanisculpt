@@ -52,7 +52,7 @@ CASES = [
     # Documents and the agents' tools.
     (["README.md", "docs/STUDIO-PLAN.md", "docs/images/hani-paint.jpg"], FREE),
     ([".claude/skills/land/SKILL.md", ".claude/hooks/guard-bash.py", "LICENSE"], FREE),
-    (["scripts/test_cost.py", "scripts/test_cost_test.py"], FREE),
+    (["scripts/test_cost.py", "scripts/test_cost_test.py", "scripts/yardstick.rs"], FREE),
     (["scripts/float_ranges.py", "scripts/float_ranges_test.py"], FREE),
     (["changelog.d/720.md", "scripts/changelog.py", "scripts/changelog_test.py"], FREE),
     (["scripts/draft_release.py", "scripts/draft_release_test.py"], FREE),

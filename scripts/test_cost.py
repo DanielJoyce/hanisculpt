@@ -10,10 +10,11 @@
                                               the caps below
 
 `run` is a cargo runner. CI sets it for its test step, with the file to write
-to:
+to and the yardstick, which it has built from `scripts/yardstick.rs`:
 
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="scripts/test_cost.py run"
     HANI_TEST_COST=/some/file
+    HANI_YARDSTICK=/some/program
 
 cargo-nextest (`.config/nextest.toml`) starts each test in a process of its
 own through it, as `BINARY --exact NAME ...`, and each listing of a binary's
@@ -24,11 +25,13 @@ process, which waiting behind other work does not add to. A binary's is the
 sum of its tests'. A test that keeps four processors busy for a second has
 four.
 
-**The caps are for GitHub's runners alone.** Processor time is a matter of the
-processor too: the same commit's engine tests took 544 to 588 s on one of
-GitHub's models and 781 and 810 s on another. So a cap is written for `REFERENCE`, and
-`MACHINES` has what each other model takes of it. Nothing holds the caps on a
-desktop, whose processor is another again and is shared with other work.
+**The caps go by how fast the runner is.** Processor time is a matter of the
+processor too: one commit's tests took seven tenths more on one of GitHub's
+runners than on another, and runners of one model differ by a third. So now and
+then, before it starts a test, `run` times the yardstick, a small fixed piece of
+work, and the caps are for a runner on which the middle of those times is
+`USUAL`: one that takes twice as long over it has twice the cap (issue 881).
+Nothing holds the caps on a desktop, which is shared with other work.
 
 **A cap is a ratchet.** Tests got faster: lower it, in the same pull request.
 Tests need more: raising it is a line in a pull request that says why.
@@ -46,47 +49,52 @@ a test that did not run, is a fault.
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
 import time
 from typing import NamedTuple
 
-# The one place for the numbers. Seconds of processor time on REFERENCE, each
-# tests' last usual figure and 30 in a hundred over it: GitHub's runners of one
-# model differ by up to 34 in a hundred, and less room than that had gone red with
-# every test passing (docs/PERFORMANCE.md, "The caps, and how far runners of one
-# model differ", which has the figures and the caps before these). So a cap here
-# finds tests that cost a third more, not a tenth: the growth between is seen in
-# what each job says it took. Every binary named here must have run. One that is
-# not named is held to OTHERS.
+# The yardstick's milliseconds on the runner that the caps are written for:
+# about the middle of what GitHub's take, 20 to 35.
+USUAL = 25.0
+# Seconds between one reading of the yardstick and the next, which keeps it
+# under 5 s of a run, and the fewest readings the caps are held by. The middle of
+# 20 is within 2 in a hundred of the middle of them all.
+EVERY = 6.0
+READINGS = 20
+
+
+class Cap(NamedTuple):
+    """Seconds of processor time where the yardstick takes USUAL, and how many
+    of them do not go by it."""
+
+    seconds: float
+    fixed: float = 0.0
+
+    def on(self, yardstick):
+        return self.fixed + (self.seconds - self.fixed) * yardstick / USUAL
+
+
+# The one place for the numbers. Each is 12 to 15 in a hundred over what the
+# tests took, against the yardstick, in eight jobs of one commit on four models
+# of processor, and under every cap there was before it (docs/PERFORMANCE.md, "A
+# yardstick for the caps"). So a cap finds tests that cost a seventh more. The
+# offscreen tests are lavapipe's work, which differs less from runner to runner
+# than the yardstick does. Every binary named here must have run. One that is not
+# named is held to OTHERS.
 CAPS = {
-    "hanisculpt": 1300,
-    "hani_core": 600,
-    "offscreen": 170,
-    "hostile_meshes": 28,
+    "hanisculpt": Cap(1125),
+    "hani_core": Cap(575),
+    "offscreen": Cap(183, fixed=28),
+    "hostile_meshes": Cap(25),
 }
-OTHERS = 7
+OTHERS = Cap(7)
 
 # One test, in the same seconds, and those let over it: the test, its own
-# limit, and why. A test that is renamed or gone takes its line here with it.
-A_TEST = 35
+# limit as a Cap, and why. A test that is renamed or gone takes its line here with it.
+A_TEST = Cap(30)
 LET_OVER = {}
-
-REFERENCE = "Intel(R) Xeon(R) 6975P-C"
-# What a model takes for each second of the reference, by binary; ANY for those
-# not named. On a model that is not here the caps are doubled, and CI shows a
-# warning that asks for its row.
-ANY = "any"
-MACHINES = {
-    REFERENCE: {ANY: 1.0},
-    "AMD EPYC 9V74 80-Core Processor": {"hanisculpt": 1.02, "hani_core": 1.10, ANY: 1.27},
-    "AMD EPYC 7763 64-Core Processor": {"hanisculpt": 1.22, "hani_core": 1.40, ANY: 1.44},
-    "INTEL(R) XEON(R) PLATINUM 8573C": {"hanisculpt": 1.30, "hani_core": 1.30, ANY: 1.24},
-    "Intel(R) Xeon(R) 6973P-C": {"hanisculpt": 1.22, "hani_core": 1.19, ANY: 1.25},
-    "AMD EPYC 9V45 96-Core Processor": {"hanisculpt": 0.80, "hani_core": 0.82, ANY: 1.05},
-    "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz": {"hanisculpt": 1.45, "hani_core": 1.58, ANY: 1.38},
-}
-UNKNOWN = {ANY: 2.0}
 
 # A line of a terse listing: a test's name and what it is.
 LISTED = re.compile(r"^(\S+): (?:test|benchmark)$")
@@ -104,11 +112,6 @@ class Suite(NamedTuple):
     ignored: set
 
 
-def factor_of(suite, model):
-    factors = MACHINES.get(model, UNKNOWN)
-    return factors.get(suite, factors[ANY])
-
-
 def name_of(binary):
     """`hani_core` of `.../deps/hani_core-8d9629eb84791c44`."""
     return re.sub(r"-[0-9a-f]{16}$", "", os.path.basename(binary))
@@ -119,43 +122,20 @@ def written(kept_in, record):
         file.write(json.dumps(record) + "\n")
 
 
-def python_work():
-    import zlib
-
-    def loop():
-        total = 0
-        for i in range(120_000):
-            total = (total * 31 + i) & 0xFFFFFF
-        return total
-
-    def squeeze():
-        data = bytes((i * i >> 3) & 0xFF for i in range(4096)) * 24
-        return len(zlib.compress(data, 9)) + len(zlib.compress(data[::-1], 6))
-
-    for name, work in (("loop", loop), ("squeeze", squeeze)):
-        began = time.process_time()
-        work()
-        yield name, time.process_time() - began
-
-
-def probe(kept_in, by):
-    """Issue 881's probe: not to be kept."""
-    last = kept_in + ".last"
-    if os.path.exists(last) and time.time() - os.path.getmtime(last) < 3:
+def read_yardstick(yardstick, kept_in):
+    """Times the yardstick, if it was not timed within EVERY, and writes down
+    what it took. Tests that start together may each time it, which does no
+    harm."""
+    last = kept_in + ".yardstick"
+    if os.path.exists(last) and time.time() - os.path.getmtime(last) < EVERY:
         return
-    open(last, "w").close()
-    yard = dict(python_work())
-    began = os.times()
-    said = subprocess.run([os.environ["HANI_YARD"]], stdout=subprocess.PIPE, check=True, text=True).stdout
-    after = os.times()
-    yard["whole"] = after.children_user + after.children_system - began.children_user - began.children_system
-    yard.update((name, float(took)) for name, took in (line.split() for line in said.splitlines()))
-    with open("/proc/stat", encoding="utf-8") as file:
-        stat = file.readline().split()[1:]
-    written(kept_in, {"yard": yard, "at": time.time(), "by": by, "stat": stat})
+    with open(last, "w", encoding="utf-8"):
+        pass
+    done = subprocess.run([yardstick], stdout=subprocess.PIPE, check=True)
+    written(kept_in, {"yardstick": float(done.stdout)})
 
 
-def run(binary, arguments, kept_in):
+def run(binary, arguments, kept_in, yardstick=None):
     """Runs a listing or a test as nextest asked, its output as it is, and
     writes down what it was. The exit status is the binary's."""
     if "--list" in arguments:
@@ -166,7 +146,8 @@ def run(binary, arguments, kept_in):
             names = [found[1] for found in map(LISTED.match, done.stdout.decode("utf-8", "replace").splitlines()) if found]
             written(kept_in, {"listing": name_of(binary), "ignored": "--ignored" in arguments, "tests": names})
         return done.returncode
-    probe(kept_in, name_of(binary))
+    if yardstick:
+        read_yardstick(yardstick, kept_in)
     began = time.monotonic()
     child = subprocess.Popen([binary, *arguments])
     _, status, used = os.wait4(child.pid, 0)
@@ -190,7 +171,7 @@ def suites_of(records):
         return found.setdefault(name, {"passed": {}, "failed": [], "listed": None, "ignored": set()})
 
     for record in records:
-        if "yard" in record:
+        if "yardstick" in record:
             continue
         if "listing" in record:
             listed = suite(record["listing"])
@@ -208,16 +189,22 @@ def suites_of(records):
     ]
 
 
-def hold(suites, model):
+def yardstick_of(records):
+    """The middle of the yardstick's readings, or None if they are too few to
+    go by."""
+    readings = [record["yardstick"] for record in records if "yardstick" in record]
+    return statistics.median(readings) if len(readings) >= READINGS else None
+
+
+def hold(suites, yardstick, model):
     """What to say of the suites, and what is wrong with them."""
     said = [f"processor: {model}"]
     wrong = []
-    if model not in MACHINES:
-        said.append(
-            f"::warning title=The caps on test time::no row of MACHINES in scripts/test_cost.py for"
-            f" '{model}', so the caps were doubled; its row is each figure below over the one measured"
-            f" on {REFERENCE}"
-        )
+    if yardstick is None:
+        wrong.append(f"the yardstick was read fewer than {READINGS} times, so how fast this runner is is not known")
+        yardstick = USUAL
+    else:
+        said.append(f"yardstick: {yardstick:.1f} ms, where the caps are written for {USUAL:.0f}")
     for name in CAPS:
         if not any(suite.name == name and suite.passed for suite in suites):
             wrong.append(f"{name}: its tests did not run")
@@ -227,7 +214,7 @@ def hold(suites, model):
     for suite in suites:
         if not suite.passed and not suite.failed and suite.name not in CAPS:
             continue
-        cap = CAPS.get(suite.name, OTHERS) * factor_of(suite.name, model)
+        cap = CAPS.get(suite.name, OTHERS).on(yardstick)
         said.append(
             f"{suite.name}: {suite.processor:.0f} s of processor time, cap {cap:.0f} s here"
             f" ({len(suite.passed)} passed, {len(suite.ignored)} ignored)"
@@ -252,7 +239,7 @@ def hold(suites, model):
             )
             wrong += [f"    {took:6.1f} s  {test}" for test, took in slowest[:20]]
         for test, took in sorted(suite.passed.items(), key=lambda test: -test[1]):
-            limit = (LET_OVER[test][0] if test in LET_OVER else A_TEST) * factor_of(suite.name, model)
+            limit = (LET_OVER[test][0] if test in LET_OVER else A_TEST).on(yardstick)
             if took > limit / 2:
                 said.append(f"    {took:5.1f} s, limit {limit:.0f} s here  {test}")
             if took > limit:
@@ -275,12 +262,12 @@ def main(arguments):
     if not kept_in:
         sys.exit("test_cost: HANI_TEST_COST names no file")
     if len(arguments) >= 2 and arguments[0] == "run":
-        sys.exit(run(arguments[1], arguments[2:], kept_in))
+        sys.exit(run(arguments[1], arguments[2:], kept_in, os.environ.get("HANI_YARDSTICK")))
     if arguments != ["hold"]:
         sys.exit("test_cost: run BINARY ARGS..., or hold")
     with open(kept_in, encoding="utf-8") as file:
-        suites = suites_of(json.loads(line) for line in file)
-    said, wrong = hold(suites, model_of_processor())
+        records = [json.loads(line) for line in file]
+    said, wrong = hold(suites_of(records), yardstick_of(records), model_of_processor())
     print("\n".join(said))
     if wrong:
         print("\nThe caps are in scripts/test_cost.py, which says what may be done about them.")
