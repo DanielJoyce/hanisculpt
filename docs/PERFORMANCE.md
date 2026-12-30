@@ -7789,7 +7789,10 @@ ms:
 
 The first stamp of a stroke has nothing kept, and is as it was at 100 voxels: 96 to
 103 ms on the saw and 93 to 109 now. At 12 it is dearer, 1.5 to 1.7 ms and 2.9 to
-3.6 now, as what is kept is found of whole bricks. HELD
+3.6 now, as what is kept is found of whole bricks. Held of
+the bricks under the last stamp, until the next: 62 MB on the saw at 100 voxels and
+75 on the ridges, and 124 and 151 with X and Y (counted), besides 16 KB a brick with
+surface in it for the rows of cells (arithmetic).
 
 **Where the time went:** of some 95 ms in the question on the saw at 100 voxels 19
 were what is reached, on one core. The rest was some 300 ms of processor time, of
