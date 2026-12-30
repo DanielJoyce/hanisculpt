@@ -95,18 +95,13 @@ pub(super) const TOO_BIG_TO_PRESS: &str = "that stamp is too big to press: drag 
 /// How tall a brush's picture is drawn on its button, in pixels.
 const SWATCH_HEIGHT: f32 = 24.0;
 
-/// How wide the palette at the pointer is, and roughly how tall its
-/// heading and each of its rows come out: only to keep it on the screen,
-/// so being a little out costs nothing.
+/// How wide the palette at the pointer is.
 const POPUP_WIDTH: f32 = 450.0;
 
 /// How many brushes there are to a row of the palette at the pointer.
 /// Five, where the panel has room for three: at three, the brushes that
 /// come with the application were taller than a small window.
 const POPUP_ACROSS: usize = 5;
-const POPUP_HEAD: f32 = 44.0;
-pub(super) const POPUP_ROW: f32 = 25.0 + SWATCH_HEIGHT;
-pub(super) const POPUP_GROUP: f32 = 18.0;
 
 /// The most steps taken along the pointer's ray to find the surface as it
 /// was before a stroke. See [`Hani::layer_aim`].
@@ -501,10 +496,9 @@ impl Hani {
                 let over_the_view = self
                     .cursor
                     .filter(|at| (0.0..=size.x).contains(&at.x) && (0.0..=size.y).contains(&at.y));
-                self.studio.popup = match self.studio.popup {
-                    Some(_) => None,
-                    None => Some(over_the_view.unwrap_or(size / 2.0)),
-                };
+                let open = self.studio.popup.is_none();
+                self.put_the_cards_away();
+                self.studio.popup = open.then(|| over_the_view.unwrap_or(size / 2.0));
                 return Task::none();
             }
             StudioMessage::BrushImportRequested => {
@@ -1515,40 +1509,11 @@ impl Hani {
             .collect()
     }
 
-    /// How many rows the palette at the pointer has, and how many headings
-    /// over them: each group offered in the open workspace in rows of its
-    /// own. See `app/offered.rs`.
-    pub(super) fn popup_rows(&self) -> (usize, usize) {
-        let groups = self.offered();
-        let rows = groups.iter().map(|group| group.places.len().div_ceil(POPUP_ACROSS)).sum();
-        (rows, groups.len())
-    }
-
-    /// Roughly how tall the palette at the pointer comes out: its heading,
-    /// its rows, and a heading for each group of them.
-    pub(super) fn popup_height(&self) -> f32 {
-        let (rows, headings) = self.popup_rows();
-        POPUP_HEAD
-            + rows as f32 * POPUP_ROW
-            + headings as f32 * POPUP_GROUP
-            + self.popup_models_height(POPUP_WIDTH)
-    }
-
-    /// Where the palette at the pointer goes, given where the pointer was:
-    /// its top left, so that it is under the pointer and on the screen.
-    pub(super) fn popup_corner(&self, at: Vec2) -> Vec2 {
-        let height = self.popup_height();
-        Vec2::new(
-            (at.x - POPUP_WIDTH / 2.0).min(self.viewport_size.x - POPUP_WIDTH).max(0.0),
-            (at.y - height / 2.0).min(self.viewport_size.y - height).max(0.0),
-        )
-    }
-
     /// The palette at the pointer: every brush, a short move from where
     /// the hand already is. ZBrush's `b`. Choosing one puts it away, and
     /// so does a press anywhere else, Escape, or `b` again.
     pub(super) fn palette_popup(&self) -> Option<Element<'_, Message>> {
-        let corner = self.popup_corner(self.studio.popup?);
+        let at = self.studio.popup?;
         // The open mode's palette: brushes, parts, the paint's touches.
         // Print has none. See `app/workspace.rs`.
         let (title, body): (&str, Element<'_, Message>) =
@@ -1582,16 +1547,16 @@ impl Hani {
             };
         let card = column![text(title).size(theme::HEADING_SIZE).color(theme::TEXT_MUTE), body]
             .spacing(theme::S2);
-        Some(
-            container(
-                container(card)
-                    .padding(theme::S3)
-                    .width(Length::Fixed(POPUP_WIDTH))
-                    .style(theme::menu_card),
-            )
-            .padding(iced::Padding { left: corner.x, top: corner.y, ..iced::Padding::ZERO })
-            .into(),
-        )
+        // By the size it comes out at. See `app/at_pointer.rs`.
+        Some(super::at_pointer::card(
+            container(card)
+                .padding(theme::S3)
+                .width(Length::Fixed(POPUP_WIDTH))
+                .style(theme::menu_card),
+            iced::Point::new(at.x, at.y),
+            super::at_pointer::centred,
+            &self.press_kept,
+        ))
     }
 
     /// Which picture is in hand, for the stamp to press or to lay across
@@ -3930,16 +3895,6 @@ mod tests {
         update(&mut app, Message::Pointer(PointerEvent::Moved { position: off, size: SIZE }));
         update(&mut app, toggle);
         assert_eq!(app.studio.popup, Some(Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0)));
-
-        // Wherever it is asked for, all of it is on the screen.
-        for at in
-            [Vec2::ZERO, Vec2::new(SIZE.x, SIZE.y), Vec2::new(SIZE.x, 0.0), Vec2::new(400.0, 300.0)]
-        {
-            let corner = app.popup_corner(at);
-            let height = app.popup_height();
-            assert!(corner.x >= 0.0 && corner.x + POPUP_WIDTH <= SIZE.x, "{at}: {corner}");
-            assert!(corner.y >= 0.0 && corner.y + height <= SIZE.y, "{at}: {corner}");
-        }
     }
 
     /// Brush files taken in are brushes kept: every brush of every file,

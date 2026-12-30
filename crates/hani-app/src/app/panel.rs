@@ -162,7 +162,8 @@ impl Hani {
     pub fn view(&self) -> Element<'_, Message> {
         let timed = self.phases.enter(super::phases::Phase::View);
         self.drafts.begin_view();
-        let built = self.build_view();
+        let elsewhere = self.a_card_is_up().then_some(Message::PressedElsewhere);
+        let built = crate::ui::presses::whole(self.build_view(), &self.press_kept, elsewhere);
         // While the dock's handle is held, what follows the pointer over
         // the whole window. See `app/dock_width.rs`. A stack whether it is
         // held or not: the interface is the stack's first child either
@@ -198,6 +199,8 @@ impl Hani {
             .height(Length::Fill)
             .style(theme::viewport_well);
 
+        // The view answers for the presses that reach it.
+        let well = crate::ui::presses::keeps(well, &self.press_kept);
         // The scale bar and the measure, under the overlay's own buttons
         // and whatever menu is up. See `app/measure.rs`.
         let scene = stack![well, self.rulers(), self.measure_controls(), self.overlay()];
@@ -272,7 +275,7 @@ impl Hani {
             // Over everything, and offset down past the bar it drops from.
             Some(which) => stack![
                 body,
-                container(self.top_menu_panel(which))
+                container(crate::ui::presses::keeps(self.top_menu_panel(which), &self.press_kept))
                     .padding(Padding { top: 40.0, ..Padding::ZERO }),
                 self.resize_frame(),
             ]
@@ -370,7 +373,7 @@ impl Hani {
         let menus = TopMenu::ALL.into_iter().fold(
             row![].spacing(theme::S2).align_y(Alignment::Center),
             |assembled, menu| {
-                assembled.push(crate::ui::side_tip(
+                let button = crate::ui::side_tip(
                     button(text(menu.label()).size(theme::TEXT_SIZE_SMALL))
                         .padding(theme::PAD_BUTTON)
                         .style(if self.top_menu == Some(menu) {
@@ -381,7 +384,9 @@ impl Hani {
                         .on_press(Message::TopMenuToggled(menu)),
                     // See `app/tips.rs`.
                     super::tips::top_menu(menu),
-                ))
+                );
+                // Pressed with a menu open, it shuts it or opens its own.
+                assembled.push(crate::ui::presses::keeps(button, &self.press_kept))
             },
         );
 
@@ -1721,6 +1726,8 @@ impl Hani {
         super::at_pointer::card(
             container(body).padding(theme::S4).width(Length::Fixed(WIDTH)).style(theme::menu_card),
             iced::Point::new(menu.at.x, menu.at.y),
+            super::at_pointer::corner,
+            &self.press_kept,
         )
     }
 
@@ -1836,6 +1843,8 @@ impl Hani {
         super::at_pointer::card(
             container(body).padding(theme::S4).width(Length::Fixed(WIDTH)).style(theme::menu_card),
             iced::Point::new(at.x, at.y),
+            super::at_pointer::corner,
+            &self.press_kept,
         )
     }
 

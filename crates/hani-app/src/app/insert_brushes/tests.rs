@@ -228,7 +228,6 @@ fn the_model_in_hand_is_chosen_from_the_row_and_taken_out() {
     update(&mut app, Message::Studio(StudioMessage::PaletteToggled));
     assert!(app.studio.popup.is_some());
     drop(app.palette_popup().expect("the palette at the pointer"));
-    assert!(app.popup_models_height(450.0) > 0.0);
     send(&mut app, ModelsMessage::Chosen(Model::Kept(bevel)));
     assert_eq!(app.inserts.what, Some(Insert::Model(bevel)));
     assert!(app.studio.popup.is_none());

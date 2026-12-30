@@ -107,6 +107,8 @@ pub mod named;
 pub mod drafts;
 // The field a number is typed in. See `ui/entry.rs`.
 mod entry;
+// A press anywhere but on a card that is up. See `ui/presses.rs`.
+pub mod presses;
 
 pub use drafts::{Draft, Drafts, Field, Surface};
 

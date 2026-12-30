@@ -549,17 +549,6 @@ impl Hani {
     pub(super) fn popup_models(&self) -> Element<'_, Message> {
         self.model_row().unwrap_or_else(|| column![].into())
     }
-
-    /// Roughly how tall [`Hani::popup_models`] comes out across `width`.
-    pub(super) fn popup_models_height(&self, width: f32) -> f32 {
-        let Some(group) = self.inserts.group_in_hand() else {
-            return 0.0;
-        };
-        let tile = PICTURE_WIDTH as f32 + PAD * 2.0 + theme::S1;
-        let across = ((width - theme::S3 * 2.0) / tile).floor().max(1.0) as usize;
-        let rows = group.models.len().div_ceil(across);
-        rows as f32 * (PICTURE_HEIGHT as f32 + PAD * 2.0 + theme::S1) + theme::S2
-    }
 }
 
 #[cfg(test)]

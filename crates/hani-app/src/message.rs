@@ -1740,6 +1740,9 @@ pub enum Message {
     /// Put the brush whose key row is up on this key, 0 for the key 1.
     KeyPut(usize),
     KeyMenuClosed,
+    /// A press that landed neither on the view nor on the card or menu that
+    /// is up, which goes. See `ui/presses.rs`.
+    PressedElsewhere,
     PreferencesOpened,
     PreferencesClosed,
     /// Help, Keyboard shortcuts: every key and held modifier, on a card.

@@ -859,6 +859,7 @@ impl Message {
             | Message::KeyMenuOpened(..)
             | Message::KeyPut(..)
             | Message::KeyMenuClosed
+            | Message::PressedElsewhere
             | Message::PreferencesOpened
             | Message::PreferencesClosed
             | Message::ShortcutsOpened
