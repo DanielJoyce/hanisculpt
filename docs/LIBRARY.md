@@ -42,9 +42,9 @@ picture and a map may both be called `Ear`.
 **What comes with the application** (the six pictures, the three maps) is
 in the library too, under its fixed names: `library::built_in(kind, name)`
 finds it, and a name of one of them, in any capitals, is refused for taking
-in, for renaming either way and for removing. `picture`, which a brush
-file uses for "the picture in hand", is refused as a height's name, as it
-was. They are worked out, not kept, so they have no file and no line.
+in and for renaming either way. `picture`, which a brush file uses for
+"the picture in hand", is refused as a height's name, as it was. They are
+worked out, not kept, so they have no file and no line.
 
 ### On disk
 
@@ -105,7 +105,7 @@ brush-pictures = 2048 1764331200123456789 9f86d081...0a08 Brick.png
 maps = 12987 1764331200987654321 - Horn.exr
 ```
 
-### Taking in, renaming, removing
+### Taking in and renaming
 
 - **Taking in** bytes under a name: refused if the name is a built-in's.
   New bytes are a new item; bytes the library has are that item, and the
@@ -116,10 +116,9 @@ maps = 12987 1764331200987654321 - Horn.exr
 - **Renaming** makes the new name the label and keeps the old one finding
   the item, so a brush that named it still does. A name another item has
   is refused.
-- **Removing** takes out the item, all its names and its file.
 
-Rename and remove are there for the one picker (stage 3) and are not
-reached from the interface yet.
+Renaming is reached for a model alone; the one picker (stage 3) is to
+reach it for the rest, and brings removing with it.
 
 Every change re-reads the index before it writes it, so two windows of
 the application open at once lose nothing of each other's but what they
@@ -227,7 +226,7 @@ cost more, and Windows and macOS.
 - Property tests: the same bytes taken in any number of times under any
   names are one item, and every name finds it, held for the session and on
   disk; an index written and read back is the same index, unknown keys and
-  blocks included; any interleaving of take in, rename and remove leaves
+  blocks included; any interleaving of take in and rename leaves
   the index and the files agreeing and matches a plain model of names and
   bytes; a name of a built-in, in any capitals, is refused and changes
   nothing; the browser's SHA-256 is the desktop's on any bytes.
@@ -244,8 +243,8 @@ cost more, and Windows and macOS.
 
 - Decals are not in the library yet (stage 2, after #216). A body kept as
   a shape is stage 5, below.
-- No picker shows the library as one; rename and remove are not reached
-  from the interface (stage 3).
+- No picker shows the library as one, and nothing takes an item out of it
+  (stage 3).
 - A brush file names an item by name only, as before (stage 4). An item
   taken in again under a new name lists under its first name, and a brush
   saved with it then says that name.

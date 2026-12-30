@@ -681,3 +681,50 @@ fn a_twin_has_again_only_what_was_kept_for_its_copy() {
     // Control: what is behind is asked, and has a say.
     assert!(told > 20 && kept.held() > 0, "it had a say for {told} twins");
 }
+
+/// A twin on a body that is not its own image takes of each voxel what the
+/// stamp takes of the voxel it is the image of, on the body turned round: what
+/// is behind it is asked through its copy, and not where the stamp is.
+#[test]
+fn a_twin_takes_what_the_stamp_takes_of_the_image_of_the_body() {
+    let folds = |at: Vec3| 3.0 * (at.x * 0.5 + at.y * 0.25 + 0.4).sin();
+    let sheet =
+        |at: Vec3| ((at.z - folds(at)).abs() * 0.6 - 1.5).max(at.abs().max_element() - 22.0);
+    let radius = 7.0 * VOXEL;
+    let own = solid(sheet);
+    let at = Vec3::new(-2.0, 1.5, 0.0);
+    let at = at + Vec3::Z * (folds(at) + 2.5);
+    let stamp = OneSide::found(&own, &on(at, own.gradient_world(at * VOXEL)), radius);
+    // Of a voxel, how much is taken; `plain` leaves out what is behind.
+    let shares = |volume: &Volume, stamp: &Stamp, twin: &Stamp, plain: bool| {
+        let mut side = OneSide::of(volume, stamp, twin, radius, &mut Twins::default());
+        if plain {
+            side.behind = None;
+        }
+        let bricks: Vec<BrickCoord> = bricks_between(IVec3::splat(-2), IVec3::splat(1)).collect();
+        let shares = side.of_bricks(volume, &bricks);
+        move |voxel: IVec3| {
+            let coord = BrickCoord::containing(voxel);
+            let [x, y, z] = (voxel - coord.origin()).to_array().map(|at| at as usize);
+            let place = bricks.iter().position(|one| *one == coord).expect("one of them");
+            shares[place].at(brick_index(x, y, z))
+        }
+    };
+    let of_stamp = shares(&own, &stamp, &stamp, false);
+    let symmetry = Symmetry::X.with_radial(4, MirrorAxis::Z);
+    for twin in symmetry.twins(Vec3::ZERO).stamps(&stamp).skip(1) {
+        let flip = VoxelFlip::of(twin.twin, VOXEL).expect("voxels to voxels");
+        let back = twin.twin.inverse();
+        let image = solid(|at| sheet(back.point(at)));
+        let of_twin = shares(&image, &stamp, &twin, false);
+        let plain = shares(&image, &stamp, &twin, true);
+        let (mut told, mut wrong) = (0, 0);
+        for voxel in voxels().filter(|voxel| voxel.abs().max_element() < 14) {
+            let there = flip.image(voxel);
+            told += usize::from(of_twin(there) != plain(there));
+            wrong += usize::from(of_twin(there) != of_stamp(voxel));
+        }
+        assert!(told > 50, "what is behind had a say of {told} voxels");
+        assert_eq!(wrong, 0, "by {:?}", twin.twin);
+    }
+}

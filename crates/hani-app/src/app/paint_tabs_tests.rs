@@ -138,7 +138,7 @@ fn coat_the_bodys_opacity_is_drawn_with_the_mask_in_hand() {
     assert_eq!(opacity(&app), [true], "live on a Varnish layer, where nothing reads it");
     update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
     assert_eq!(opacity(&app), [false]);
-    app.touch.kind = PaintTouch::Smooth;
+    app.catch.kind = PaintTouch::Smooth;
     assert_eq!(opacity(&app), [true], "live under Smooth, with the coat greyed");
 }
 
@@ -167,13 +167,13 @@ fn a_varnish_greys_the_opacity_it_does_not_read() {
         assert_eq!(app.why_greyed(super::takes::Greyable::Weight), why::VARNISH_UNWEIGHED);
     }
     app.painting.mode = PaintMode::Paint;
-    app.touch.kind = PaintTouch::Decal;
+    app.catch.kind = PaintTouch::Decal;
     app.painting.decal.as_stamp = true;
     app.painting.varnish = false;
     assert_eq!(weight(&app), live, "a stamp in a colour");
     app.painting.varnish = true;
     assert_eq!(weight(&app), greyed, "a stamp of the varnish");
-    app.touch.kind = PaintTouch::Smooth;
+    app.catch.kind = PaintTouch::Smooth;
     assert_eq!(weight(&app), live, "Smooth's strength");
 }
 

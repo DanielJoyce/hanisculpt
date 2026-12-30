@@ -535,12 +535,8 @@ impl Hani {
                 stroke.smooth_symmetric(volume, &brush, &stamp, symmetry, MIRROR_CENTRE);
                 continue;
             }
-            // A loaded brush is upstream's stamp, reached through the coat;
-            // a drybrush or a sponge is the same stamp asked one more
-            // question per voxel. See `app/paints.rs`.
-            let coat = self.coat_for(centre, start && index == 0);
             // A stamp of the colour brush. See `app/painting.rs`.
-            self.lay_colour(&brush, &stamp, coat, direction, start && index == 0);
+            self.lay_colour(&brush, &stamp, direction, start && index == 0);
         }
 
         self.perf.stamps = self.stamp_centres.len();

@@ -422,28 +422,6 @@ impl Library {
         self.save()
     }
 
-    /// Take the item `name` finds out of the library, every name of it and
-    /// its file.
-    #[debug_ensures(ret.is_err() || self.find(kind, name).is_none())]
-    // Not reached from the interface until the one picker (issue 215,
-    // stage 3) removes.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn remove(&mut self, kind: Kind, name: MapName) -> Result<(), String> {
-        if let Some(why) = refused(kind, name.as_str()) {
-            return Err(why);
-        }
-        self.reload();
-        self.writable()?;
-        let at = self
-            .index
-            .find(kind, name)
-            .ok_or_else(|| format!("there is no {} called {}", kind.label(), name.as_str()))?;
-        let gone = self.index.items.remove(at);
-        self.save()?;
-        self.forget_files(vec![gone]);
-        Ok(())
-    }
-
     /// The item of `kind` that `name` finds, whichever of its names it is.
     pub fn find(&self, kind: Kind, name: MapName) -> Option<&Item> {
         self.index.find(kind, name).map(|at| &self.index.items[at])

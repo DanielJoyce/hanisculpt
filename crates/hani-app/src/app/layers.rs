@@ -389,7 +389,7 @@ impl Hani {
     pub(super) fn lays_a_finish(&self) -> bool {
         // In the Decal touch a stamp is laid in the colour in hand, unless
         // the varnish is in hand (`app/decal.rs`).
-        let decal = self.touch.kind == crate::message::PaintTouch::Decal;
+        let decal = self.catch.kind == crate::message::PaintTouch::Decal;
         self.painting.mode != crate::message::PaintMode::Erase
             && self.on_a_varnish_layer()
             && (!decal || self.painting.varnish)
