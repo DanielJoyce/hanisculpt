@@ -129,13 +129,11 @@ struct Judged {
     /// Voxels inside it that are outside the body shown by a voxel or
     /// more.
     outside: usize,
-    /// Voxels the stroke raised, outside the body before and more than a
-    /// voxel inside the body shown, that are not inside it, nor in a crumb of
-    /// under [`CRUMB`]. Nought by the
-    /// body's own rule, which keeps any piece with such a voxel in it (the
-    /// review of pull request 280 said so of the rule before this one, and
-    /// it is so of this one): it holds the bookkeeping across bricks, and
-    /// what can fail is `apart`.
+    /// Voxels of the pieces of what the stroke raised that are not in it and
+    /// stand a voxel off the body before all the same ([`proud`]), crumbs of
+    /// under [`CRUMB`] left out. It was a count of voxels that had been outside
+    /// and are more than a voxel inside by the field now, which on a thin ring at
+    /// the edge of a square reads over a voxel where the surface rose less.
     missing: usize,
     /// Pieces of it that nowhere stand a voxel off the body before: see
     /// [`proud`], which finds how far by itself and not by the body's own rule
@@ -309,9 +307,10 @@ fn met_from(now: &dyn Fn(Vec3) -> f32, voxel: IVec3) -> Vec<Vec3> {
 }
 
 /// Whether `voxel` of what was lifted, or the surface shown on a line from it to
-/// one of the 26 beside it, is [`PROUD`] off the body before, over [`SPREAD`]
-/// ways. A hundredth of a voxel is let go: a top falls between the lines too.
-fn proud(before: &Volume, shown: &Volume, voxel: IVec3, sign: f32) -> bool {
+/// one of the 26 beside it, is over `most` voxels off the body before, over
+/// [`SPREAD`] ways. Asked of a hundredth less or more than [`PROUD`]: a top falls
+/// between the lines too.
+fn proud(before: &Volume, shown: &Volume, voxel: IVec3, sign: f32, most: f32) -> bool {
     let now = |at: Vec3| sign * shown.sample_world(at);
     let was = |at: Vec3| sign * before.sample_world(at);
     let at = voxel.as_vec3();
@@ -320,7 +319,6 @@ fn proud(before: &Volume, shown: &Volume, voxel: IVec3, sign: f32) -> bool {
         let down = (-before.gradient_world(point) * sign).try_normalize();
         let far = down.and_then(|down| crossing(&was, point, down, 0.0, FAR_APART));
         let far = far.unwrap_or(FAR_APART);
-        let most = PROUD - 0.01;
         was(point) > 0.0 && far > most && nearer(&was, point, far) > most
     })
 }
@@ -418,7 +416,7 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
         seen[start] = true;
         reached.push(start);
         while let Some(index) = reached.pop() {
-            stands = stands || proud(before, shown, at(index), sign);
+            stands = stands || proud(before, shown, at(index), sign, PROUD - 0.01);
             for step in [IVec3::X, -IVec3::X, IVec3::Y, -IVec3::Y, IVec3::Z, -IVec3::Z] {
                 if let Some(next) = index_of(at(index) + step)
                     && inside[next]
@@ -435,19 +433,14 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
     }
     judged.open_edges = made.export_mesh().1.boundary_edges;
     // What was dropped as a crumb is not missed.
-    let raised = dropped.clone();
     let mut crumbs = Vec::new();
     for piece in joined(dropped) {
         if piece.len() < CRUMB {
             crumbs.extend(piece.iter().map(|voxel| voxel.as_vec3()));
+        } else if piece.iter().any(|voxel| proud(before, shown, *voxel, sign, PROUD + 0.01)) {
+            judged.missing += piece.len();
         }
     }
-    judged.missing = (raised.iter())
-        .filter(|voxel| {
-            sign * before.sample_voxel(**voxel) >= 0.0 && sign * shown.sample_voxel(**voxel) < -1.0
-        })
-        .filter(|voxel| !crumbs.contains(&voxel.as_vec3()))
-        .count();
     (judged.apart, judged.lines) = apart(before, shown, made, &crumbs, seats, lift);
     judged
 }
@@ -477,7 +470,7 @@ fn sound(judged: &Judged) -> Result<(), String> {
     let faults = [
         (judged.plate, "voxels of a plate where the map did nothing"),
         (judged.outside, "voxels outside the body the drag showed"),
-        (judged.missing, "voxels the map raised by more than a voxel are missing"),
+        (judged.missing, "voxels of pieces the map raised by more than a voxel are missing"),
         (judged.specks, "pieces the map nowhere raised by more than a voxel"),
         (judged.open_edges, "open edges in its mesh"),
     ];
@@ -1018,6 +1011,18 @@ fn the_maps_once_lifted_wrong_lift_what_they_added() {
             half: 12.0,
             twin: false,
             turned: false,
+            taken: true,
+        },
+        // A ring at the edge of the square that rises under a voxel, and by the
+        // field now is over one (pull request 857).
+        Lifting {
+            bumps: vec![Bump { at: (0.0, 0.0), wide: 0.12, high: 0.06, lean: (0.0, 0.0) }],
+            rim: 0.040_055_864,
+            out: (0.872_578_74, 0.267_463_54, 0.034_861_084),
+            toward: (-0.826_874_85, 0.282_715_35, -0.124_666_795),
+            half: 31.227_524,
+            twin: false,
+            turned: true,
             taken: true,
         },
         // With crumbs dropped, one of two voxels here that is 3.6 deep.
