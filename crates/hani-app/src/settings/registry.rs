@@ -12,7 +12,7 @@
 use crate::paths::Places;
 
 use super::backend::File;
-use super::value::{Most, Value};
+use super::value::{FreeLetter, Most, Value};
 
 /// The settings a person chooses, in the configuration directory: one
 /// file, a line a setting, each key headed by what it belongs to.
@@ -222,6 +222,15 @@ registry! {
         file: SETTINGS,
         key: "mask.through",
         default: true,
+        range: (),
+    }
+
+    /// The key that switches the view's projection. O for orthographic, as
+    /// Blender's numpad 5 is no key a laptop has. `app/view_lens.rs`.
+    PERSPECTIVE_KEY: FreeLetter = {
+        file: SETTINGS,
+        key: "view.perspective_key",
+        default: FreeLetter::O,
         range: (),
     }
 

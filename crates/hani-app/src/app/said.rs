@@ -102,13 +102,13 @@ pub(super) struct Said {
 /// the pointer moving or turning the wheel, the modifier keys, and answers
 /// that come back by themselves.
 pub(super) fn is_an_action(message: &Message) -> bool {
-    message.class().is_an_action
+    message.class().is_an_action()
 }
 
 /// A press or a release on the view, of the mouse or a finger: what it
 /// says wins even where it changed what is in hand.
 pub(super) fn is_a_press_or_release(message: &Message) -> bool {
-    message.class().is_a_press_or_release
+    message.class().is_a_press_or_release()
 }
 
 /// A prompt that says the drag going on is held at its largest. It is the

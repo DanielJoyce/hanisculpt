@@ -15,7 +15,8 @@
 //!    allocates the missing ones and edits their voxels.
 //! 4. The edit marks those bricks and their apron neighbours dirty, and
 //!    snapshots their prior contents for undo on first touch.
-//! 5. The caller meshes only the dirty bricks with [`Volume::mesh_brick`].
+//! 5. The caller meshes only the dirty bricks, with [`Volume::mesh_drawn`] to draw
+//!    them and [`Volume::mesh_brick`] to export them.
 //!
 //! Every step is proportional to what the brush touched and not to the size of
 //! the model. That is the property the whole design exists to protect.

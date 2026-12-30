@@ -120,7 +120,7 @@ impl<'a> Archive<'a> {
         let declared: u64 = entries.iter().map(|entry| entry.uncompressed_size).sum();
         if declared > MAX_UNCOMPRESSED_BYTES {
             return Err(ImportError::Malformed(format!(
-                "it declares that it unpacks to {:.1} GB, over the {:.0} GB limit -- either it is \
+                "it declares that it unpacks to {:.1} GB, over the {:.0} GB limit: either it is \
                  corrupt or it is built to exhaust memory",
                 declared as f64 / (1024.0 * 1024.0 * 1024.0),
                 MAX_UNCOMPRESSED_BYTES as f64 / (1024.0 * 1024.0 * 1024.0),

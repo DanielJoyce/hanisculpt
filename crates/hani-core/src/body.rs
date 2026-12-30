@@ -60,14 +60,14 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND};
-use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, MeshedAhead};
+use crate::mesh::{BrickMesh, MeshedAhead};
 use crate::progress::{Progress, Steps, Stretch};
 #[cfg(test)]
 use crate::project::MAX_VOLUME_BYTES;
 use crate::raycast::{Hit, raycast};
 use crate::tally::{self, Part};
 use crate::undo::Change;
-use crate::volume::{PARALLEL_MESH_THRESHOLD, Volume, VolumeStats};
+use crate::volume::{Volume, VolumeStats};
 
 /// Which node, for as long as the document lives.
 ///
@@ -160,6 +160,12 @@ struct BodyCache {
     /// until something recomputes it in full, which costs a few marches that
     /// miss and cannot cost a hit.
     bounds: Option<(Vec3, Vec3)>,
+    /// The box of the bricks this body holds, no larger, as it was when last
+    /// measured ([`Document::measure`]): what a camera is held to, which must
+    /// be the same for a body worked on as for the same body read from a file.
+    measured: Option<(Vec3, Vec3)>,
+    /// Bricks have changed since [`Self::measured`].
+    changed: bool,
 }
 
 impl BodyCache {
@@ -168,6 +174,7 @@ impl BodyCache {
     /// Grows only. See [`BodyCache::bounds`] for why that direction is the safe
     /// one and what it costs.
     fn take_in(&mut self, coord: BrickCoord, voxel_size: f32) {
+        self.changed = true;
         let low = coord.origin().as_vec3() * voxel_size;
         let high = coord.max_voxel().as_vec3() * voxel_size;
         self.bounds = Some(match self.bounds {
@@ -179,8 +186,9 @@ impl BodyCache {
 
 impl BodyData {
     fn new(volume: Volume) -> Self {
-        let cache = BodyCache { bounds: volume.world_bounds() };
-        Self { volume, cache }
+        let mut data = Self { volume, cache: BodyCache::default() };
+        data.recompute_bounds();
+        data
     }
 
     /// Recompute the box from scratch, for the operations that rewrite the
@@ -190,7 +198,8 @@ impl BodyData {
     /// need it: each of them changes where an unchanged brick sits in the
     /// world, so growing the old box would be growing the wrong box.
     fn recompute_bounds(&mut self) {
-        self.cache.bounds = self.volume.world_bounds();
+        let bounds = self.volume.world_bounds();
+        self.cache = BodyCache { bounds, measured: bounds, changed: false };
     }
 
     /// The body at `factor` times its size, no voxel changed.
@@ -374,6 +383,12 @@ impl Node {
     #[inline]
     pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
         self.body.as_ref().and_then(|data| data.cache.bounds)
+    }
+
+    /// The box of this row's bricks, no larger, as [`Document::measure`] last
+    /// found it.
+    pub fn measured(&self) -> Option<(Vec3, Vec3)> {
+        self.body.as_ref().and_then(|data| data.cache.measured)
     }
 
     /// Everything about this row except its field.
@@ -1358,6 +1373,29 @@ impl Document {
         })
     }
 
+    /// Take the box of each body whose bricks changed since the last time: a
+    /// walk of its brick map, 0.26 ms at 72,084 bricks (measured, a release
+    /// build). For [`Document::measured_bounds`]; asked after a remesh, not for
+    /// each stamp. A brick changed since is seen once [`Document::take_dirty`]
+    /// has handed it over, and not before.
+    pub fn measure(&mut self) {
+        for data in self.nodes.iter_mut().filter_map(|node| node.body.as_mut()) {
+            if data.cache.changed {
+                data.cache.measured = data.volume.world_bounds();
+                data.cache.changed = false;
+            }
+        }
+    }
+
+    /// The box round every body, visible or not, as [`Document::measure`] last
+    /// found it. Unlike [`Document::world_bounds`] it shrinks with the model,
+    /// and is the same for the same document read from a file.
+    pub fn measured_bounds(&self) -> Option<(Vec3, Vec3)> {
+        self.nodes.iter().filter_map(Node::measured).reduce(
+            |(low, high), (other_low, other_high)| (low.min(other_low), high.max(other_high)),
+        )
+    }
+
     /// How big the BIGGEST SINGLE body is: the largest half-diagonal of any one
     /// row's box, or `None` when the document holds no geometry.
     ///
@@ -1612,15 +1650,15 @@ impl Document {
     /// Mesh one batch of dirty bricks drawn from anywhere in the document.
     ///
     /// **The batching is the point, and it is why this is not a loop over
-    /// bodies at the call site.** [`Volume::mesh_bricks`] decides between the
-    /// serial and the parallel path on the number of coordinates *in one call*
-    /// ([`PARALLEL_MESH_THRESHOLD`]). Eight bodies with three dirty bricks each,
+    /// bodies at the call site.** `mesh::each_of` decides between the
+    /// serial and the parallel path on the number of coordinates *in one call*.
+    /// Eight bodies with three dirty bricks each,
     /// meshed body by body, is eight calls that each fall under the threshold:
     /// twenty-four bricks all on one core on a twenty-four thread machine, with
     /// nothing anywhere reporting it. Taking `(body, coord)` pairs makes that
     /// decision once, over the real total.
     ///
-    /// **Every pair is dispatched through that body's [`Volume::mesh_brick`],
+    /// **Every pair is dispatched through that body's [`Volume::mesh_drawn`],
     /// which gathers its own apron.** This is the first new entry point into
     /// the meshing path since the apron rule was written and therefore the
     /// first place the rule is at risk: a brick meshed against an apron
@@ -1633,39 +1671,25 @@ impl Document {
     /// what releases its slot in the renderer's pool rather than leaving the
     /// triangles on screen.
     pub fn mesh_dirty(&self, work: &[(NodeId, BrickCoord)], out: &mut [BrickMesh]) {
-        assert_eq!(work.len(), out.len(), "one output mesh per dirty brick");
-        let _meshing = tally::during(Part::Meshing);
-
-        if work.len() < PARALLEL_MESH_THRESHOLD {
-            let mut scratch = KeptScratch::take();
-            for ((body, coord), mesh) in work.iter().zip(out.iter_mut()) {
-                self.mesh_one(*body, *coord, &mut scratch, mesh);
-            }
-            return;
-        }
-
-        out.par_iter_mut().zip(work.par_iter()).for_each_init(
-            KeptScratch::take,
-            |scratch, (mesh, (body, coord))| {
-                self.mesh_one(*body, *coord, scratch, mesh);
-            },
-        );
+        self.mesh_batch(work, false, out);
     }
 
-    /// One brick of one body, through the only path from voxels to triangles.
-    fn mesh_one(
+    /// [`Document::mesh_dirty`], with the crease shading or without: each
+    /// brick as the window draws it, through the only path from voxels to
+    /// triangles.
+    pub(crate) fn mesh_batch(
         &self,
-        body: NodeId,
-        coord: BrickCoord,
-        scratch: &mut MeshScratch,
-        out: &mut BrickMesh,
+        work: &[(NodeId, BrickCoord)],
+        cavity: bool,
+        out: &mut [BrickMesh],
     ) {
-        match self.volume(body) {
-            Some(volume) => volume.mesh_brick(coord, scratch, out),
+        let _meshing = tally::during(Part::Meshing);
+        crate::mesh::each_of(work, out, |(body, coord), scratch, mesh| match self.volume(*body) {
+            Some(volume) => volume.mesh_drawn(*coord, cavity, scratch, mesh),
             // A boolean group's result, painted from its rows. See
             // `result_paint.rs`.
-            None => self.mesh_result(body, coord, false, scratch, out),
-        }
+            None => self.mesh_result(*body, *coord, cavity, scratch, mesh),
+        });
     }
 
     /// Scale the whole document in world space, without touching a voxel.
@@ -2392,7 +2416,7 @@ impl GrowthGuard {
     pub fn no_room_for(&self, bytes: f64, vertices: f64) -> Option<(String, f32)> {
         let (why, fit) = self.shortfall(bytes, vertices)?;
         let workable = (fit.sqrt() * Self::MARGIN) as f32;
-        Some((format!("{why} -- {:.0}% of that size would fit", workable * 100.0), workable))
+        Some((format!("{why}. {:.0}% of that size would fit", workable * 100.0), workable))
     }
 
     /// [`GrowthGuard::no_room_for`] for an add that has **no size lever**.
@@ -2546,10 +2570,15 @@ mod tests {
 
         // The same bricks meshed one body at a time, which is what the batch
         // has to agree with.
-        let mut scratch = MeshScratch::new();
+        let mut scratch = crate::mesh::MeshScratch::new();
         for ((body, coord), batch) in work.iter().zip(batched.iter()) {
             let mut alone = BrickMesh::default();
-            doc.volume(*body).expect("a live body").mesh_brick(*coord, &mut scratch, &mut alone);
+            doc.volume(*body).expect("a live body").mesh_drawn(
+                *coord,
+                false,
+                &mut scratch,
+                &mut alone,
+            );
             assert_eq!(alone.vertices, batch.vertices, "{body:?} {coord:?} meshed differently");
             assert_eq!(alone.indices, batch.indices, "{body:?} {coord:?} meshed differently");
         }
@@ -2567,7 +2596,10 @@ mod tests {
         doc.active_volume_mut().seed_sphere(Vec3::ZERO, 10.0);
         let mut work = Vec::new();
         doc.take_dirty(&mut work);
-        assert!(work.len() > PARALLEL_MESH_THRESHOLD, "the fixture must reach the parallel path");
+        assert!(
+            work.len() > crate::mesh::PARALLEL_MESH_THRESHOLD,
+            "the fixture must reach the parallel path"
+        );
 
         let mut parallel = vec![BrickMesh::default(); work.len()];
         doc.mesh_dirty(&work, &mut parallel);
@@ -4216,6 +4248,34 @@ mod tests {
             None,
             "a box behind the ray was admitted"
         );
+    }
+
+    /// The box a camera is held to follows the bricks both ways, once
+    /// measured, and is the one a document made of the same field has. The
+    /// box of the pick gate only grows.
+    #[test]
+    fn the_measured_box_follows_a_body_that_grows_and_is_carved() {
+        let mut volume = Volume::new(0.5);
+        volume.seed_sphere(Vec3::ZERO, 8.0);
+        let mut doc = Document::from_volume(volume);
+        let mut dirty = Vec::new();
+        doc.take_dirty(&mut dirty);
+        let grown = |doc: &mut Document| doc.active_volume_mut().seed_sphere(Vec3::ZERO, 40.0);
+        let carved = |doc: &mut Document| {
+            let plane = crate::clip::ClipPlane::new(Vec3::ZERO, Vec3::X).unwrap();
+            doc.active_volume_mut().clip_convex(&[plane]);
+        };
+        for change in [&grown as &dyn Fn(&mut Document), &carved] {
+            let before = doc.measured_bounds();
+            change(&mut doc);
+            doc.take_dirty(&mut dirty);
+            doc.measure();
+            let now = doc.measured_bounds();
+            assert_ne!(now, before, "the change moved no side of the box");
+            // Which is what a body made anew, or read from a file, starts with.
+            assert_eq!(now, doc.active_volume().world_bounds());
+        }
+        assert_ne!(doc.world_bounds(), doc.measured_bounds(), "the pick gate's box shrank");
     }
 
     /// The cache is what the gate reads, so a body that has grown since it was

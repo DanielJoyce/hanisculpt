@@ -377,9 +377,11 @@ impl Hani {
         }
     }
 
-    /// Bytes to the computer as a file of that name: a download.
+    /// Bytes to the computer as a file of that name: a download. The desktop
+    /// has no control for it, and its tests write in their own data folder.
     fn hand_over(&mut self, file: &str, bytes: &[u8]) {
-        let written = crate::files::replace(std::path::Path::new(file), |out| out.write_all(bytes));
+        let to = self.places.data_file(file).unwrap_or_else(|| file.into());
+        let written = crate::files::replace(&to, |out| out.write_all(bytes));
         self.status = match written {
             Ok(()) => format!("saved {} to the computer", crate::files::shown(file)),
             Err(error) => format!("could not save {}: {error}", crate::files::shown(file)),

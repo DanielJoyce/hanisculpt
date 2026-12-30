@@ -6,13 +6,6 @@
 use super::*;
 use proptest::prelude::*;
 
-/// Where a world point lands, in pixels of a view `size` big.
-fn to_pixels(camera: &OrbitCamera, size: Vec2, point: Vec3) -> Vec2 {
-    let clip = camera.view_projection(size.x / size.y) * point.extend(1.0);
-    let ndc = Vec2::new(clip.x / clip.w, clip.y / clip.w);
-    Vec2::new((ndc.x + 1.0) * 0.5 * size.x, (1.0 - ndc.y) * 0.5 * size.y)
-}
-
 /// A 40 mm ball framed, through the reference lens, either way.
 fn model(orthographic: bool) -> OrbitCamera {
     let mut camera = OrbitCamera::framing(Vec3::new(3.0, -1.0, 2.0), 40.0);
@@ -62,7 +55,7 @@ fn along_the_sight_line(
     let (origin, direction) =
         camera.ray(OrbitCamera::ndc_from_pixels(pixel, size), size.x / size.y);
     let point = origin + direction * along * camera.reach();
-    (point, to_pixels(camera, size, point), direction, origin)
+    (point, camera.pixel_of(point, size).expect("in front of the eye"), direction, origin)
 }
 
 /// How far off its pixel a point along a sight line may be drawn,
@@ -159,8 +152,10 @@ fn a_pixel_is_what_world_per_pixel_says_at_any_depth() {
         for (ahead, aside) in [(0.0, 0.0), (-30.0, 12.0), (30.0, -20.0), (-60.0, 0.0)] {
             let point = camera.target + camera.forward() * ahead + camera.right() * aside;
             let per_pixel = camera.world_per_pixel(point, SIZE.y);
-            let span = to_pixels(&camera, SIZE, point + camera.right() * per_pixel * 10.0)
-                - to_pixels(&camera, SIZE, point);
+            let span = camera
+                .pixel_of(point + camera.right() * per_pixel * 10.0, SIZE)
+                .expect("in front of the eye")
+                - camera.pixel_of(point, SIZE).expect("in front of the eye");
             assert!(
                 (span.length() - 10.0).abs() < 1.0e-2,
                 "ten pixels at {ahead} mm ahead were {span} ({orthographic})"
@@ -180,12 +175,12 @@ fn the_anchor_stays_under_the_pointer_orthographic() {
         let mut camera = model(true);
         let anchor =
             camera.target + camera.right() * right + camera.up() * up + camera.forward() * ahead;
-        let before = to_pixels(&camera, SIZE, anchor);
+        let before = camera.pixel_of(anchor, SIZE).expect("in front of the eye");
         for _ in 0..200 {
             camera.zoom_by_about(OrbitCamera::zoom_factor(1.0), anchor);
         }
         assert!((camera.distance - camera.min_distance()).abs() < 1.0e-6, "not at the floor");
-        let after = to_pixels(&camera, SIZE, anchor);
+        let after = camera.pixel_of(anchor, SIZE).expect("in front of the eye");
         assert!(before.distance(after) < 1.0e-2, "the anchor slid from {before} to {after}");
     }
 }
@@ -199,14 +194,17 @@ fn the_switch_keeps_the_size_and_gives_the_view_back() {
     camera.set_lens(Lens::of_degrees(25.0));
     let (left, matrix) = (camera, camera.view_projection(SIZE.x / SIZE.y));
     let span = |camera: &OrbitCamera| {
-        to_pixels(camera, SIZE, camera.target + camera.right() * 10.0)
-            - to_pixels(camera, SIZE, camera.target)
+        camera.pixel_of(camera.target + camera.right() * 10.0, SIZE).expect("in front of the eye")
+            - camera.pixel_of(camera.target, SIZE).expect("in front of the eye")
     };
     camera.set_lens(camera.lens().orthographic(true));
     assert!(camera.orthographic);
     assert_eq!((camera.target, camera.distance), (left.target, left.distance));
     assert!((span(&camera) - span(&left)).length() < 1.0e-3);
-    assert!(to_pixels(&camera, SIZE, camera.target).distance(SIZE * 0.5) < 1.0e-3);
+    assert!(
+        camera.pixel_of(camera.target, SIZE).expect("in front of the eye").distance(SIZE * 0.5)
+            < 1.0e-3
+    );
     camera.set_lens(camera.lens().orthographic(false));
     let fields =
         |c: &OrbitCamera| (c.target, c.distance, c.yaw, c.pitch, c.roll, c.fov_y, c.orthographic);
@@ -278,4 +276,49 @@ fn an_orthographic_view_holds_the_content_at_any_zoom() {
         camera.zoom_by_about(OrbitCamera::zoom_factor(1.0), camera.target);
     }
     assert!((camera.distance - camera.min_distance()).abs() < 1.0e-6);
+}
+
+/// Framed through any lens, a ball is whole in the view and fills a good
+/// part of it, and orthographic as much of it at every angle: by the sine
+/// it was 80% at 45 degrees and 61% at 90 (issue 420).
+#[test]
+fn a_framed_ball_fills_the_view_at_any_field_of_view() {
+    for degrees in [10.0, 45.0, 90.0] {
+        for orthographic in [false, true] {
+            let lens = Lens::of_degrees(degrees).orthographic(orthographic);
+            let camera = OrbitCamera::framing_through(Vec3::new(3.0, -1.0, 2.0), 40.0, lens);
+            // The ball's rim as it is seen, over the view's edge.
+            let across = if orthographic {
+                40.0 / camera.half_height()
+            } else {
+                let rim = (40.0 / camera.distance).asin().tan();
+                rim / (camera.fov_y * 0.5).tan()
+            };
+            let case = format!("{degrees} degrees, orthographic {orthographic}: {across}");
+            assert!((0.7..0.95).contains(&across), "{case}");
+            assert!(!orthographic || (across - 1.0 / 1.15).abs() < 1.0e-4, "{case}");
+        }
+    }
+}
+
+/// The zoom's floor and ceiling are the distances they are at the widest
+/// field of view, either way: the target is in the view at both, and the
+/// way back from each is open.
+#[test]
+fn the_zooms_ends_hold_at_ninety_degrees() {
+    for orthographic in [false, true] {
+        let mut camera = model(orthographic);
+        camera.set_lens(Lens::of_degrees(90.0).orthographic(orthographic));
+        for (notch, end) in [(3.0, camera.min_distance()), (-3.0, camera.max_distance())] {
+            for _ in 0..200 {
+                camera.zoom_by_about(OrbitCamera::zoom_factor(notch), camera.target);
+            }
+            let off = (camera.distance / end - 1.0).abs();
+            assert!(off < 1.0e-5, "{} and not {end}, orthographic {orthographic}", camera.distance);
+            let clip = camera.view_projection(SIZE.x / SIZE.y) * camera.target.extend(1.0);
+            assert!((0.0..=1.0).contains(&(clip.z / clip.w)), "the target is clipped at {end}");
+            camera.zoom_by_about(OrbitCamera::zoom_factor(-notch), camera.target);
+            assert!((camera.distance / end - 1.0).abs() > 0.1, "stuck at {end}");
+        }
+    }
 }

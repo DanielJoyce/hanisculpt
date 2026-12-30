@@ -301,6 +301,8 @@ pub enum LensMessage {
     Perspective(bool),
     /// The key: the other projection.
     Flipped,
+    /// The letter of that key, chosen.
+    KeyChosen(crate::settings::FreeLetter),
 }
 
 /// How wide the dock is. See `app/dock_width.rs`.

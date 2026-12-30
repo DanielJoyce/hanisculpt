@@ -181,7 +181,7 @@ fn grew<T: PartialEq>(was: (T, usize), is: (T, usize)) -> bool {
 /// Whether a message can add a row: neither the frame nor the pointer
 /// moving does, and they are most of the messages there are.
 pub(super) fn may_add_rows(message: &Message) -> bool {
-    message.class().may_add_rows
+    message.class().may_add_rows()
 }
 
 #[cfg(test)]

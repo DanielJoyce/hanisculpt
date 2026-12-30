@@ -90,7 +90,7 @@ use crate::ui::{Field, Release};
 /// picture, the wheel, a modifier or lock key alone, a device's wake or
 /// sample, or an answer that came back.
 pub(super) fn done_by_a_person(message: &Message) -> bool {
-    message.class().done_by_a_person
+    message.class().done_by_a_person()
 }
 
 impl PendingAction {

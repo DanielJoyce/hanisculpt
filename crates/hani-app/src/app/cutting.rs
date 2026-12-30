@@ -215,7 +215,7 @@ impl Hani {
             .iter()
             .map(|corner| map.map(*corner).abs().max_element())
             .fold(0.0, f32::max);
-        let near = self.camera.near().max(1.0e-3);
+        let near = self.camera.near();
         for body in self.drawn_bodies() {
             let Some((low, high)) = self.doc.volume(body).and_then(|volume| volume.world_bounds())
             else {

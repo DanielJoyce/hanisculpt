@@ -126,6 +126,12 @@ pub struct OrbitCamera {
     /// Half the diagonal of the content's brick box. Sets the far plane, the
     /// pick reach and how far out the camera may go.
     pub content_radius: f32,
+    /// How far the target is from the middle of a model that grew smaller
+    /// round it, and nothing while the target is inside it. The view and its
+    /// picks reach that much further, and the zoom goes out no further.
+    /// Written by the application alone (`Hani::refresh_camera_lattice`,
+    /// `Hani::contain_target`).
+    pub target_outside: f32,
 }
 
 impl Default for OrbitCamera {
@@ -140,6 +146,7 @@ impl Default for OrbitCamera {
             orthographic: false,
             voxel_size: 0.25,
             content_radius: 1.0,
+            target_outside: 0.0,
         }
     }
 }
@@ -157,7 +164,8 @@ impl OrbitCamera {
     /// Far enough that the sphere subtends most of the vertical field, with
     /// a little air around it: the sine of half the angle and not its
     /// tangent, so that the near side of the sphere, which a wide angle
-    /// draws larger, still fits.
+    /// draws larger, still fits. Orthographic, no side is drawn larger, and
+    /// the view is as much higher than the sphere at any field of view.
     pub fn framing_through(target: Vec3, radius: f32, lens: Lens) -> Self {
         let mut camera = Self {
             target,
@@ -165,7 +173,9 @@ impl OrbitCamera {
             orthographic: lens.orthographic,
             ..Default::default()
         };
-        camera.distance = radius / (camera.fov_y * 0.5).sin() * 1.15;
+        let half = camera.fov_y * 0.5;
+        let filled = if camera.orthographic { half.tan() } else { half.sin() };
+        camera.distance = radius / filled * 1.15;
         camera.content_radius = radius.max(1.0e-4);
         camera
     }
@@ -315,9 +325,10 @@ impl OrbitCamera {
 
     /// How far either side of the target the content is allowed for. The
     /// target is kept inside the content's own ball
-    /// (`Hani::contain_target`), so all of it is well within.
+    /// (`Hani::contain_target`), so all of it is well within; or it is
+    /// [`Self::target_outside`] until the next gesture.
     fn content_reach(&self) -> f32 {
-        self.content_radius * 4.0
+        self.content_radius * 4.0 + self.target_outside
     }
 
     /// How far either side of the target an orthographic view draws: to the
@@ -328,7 +339,11 @@ impl OrbitCamera {
     /// a box 6 m deep is told apart to under a thousandth of a millimetre
     /// (arithmetic).
     fn drawn_reach(&self) -> f32 {
-        self.content_radius * 6.0 + self.target.length() * 3.0 + self.half_height() + SCENERY_MM
+        self.content_radius * 6.0
+            + self.target_outside
+            + self.target.length() * 3.0
+            + self.half_height()
+            + SCENERY_MM
     }
 
     /// The depth along the view at which sight lines start: the eye in
@@ -400,6 +415,19 @@ impl OrbitCamera {
             self.depth(point).max(self.near()) * (self.fov_y * 0.5).tan()
         };
         2.0 * half / viewport_height.max(1.0)
+    }
+
+    /// Where `point` is drawn on a viewport of `size` pixels, or nothing for
+    /// a point behind the eye, where the perspective divide would fold it
+    /// back onto the picture at a plausible and wrong place. The other way
+    /// round from [`Self::ray`].
+    pub fn pixel_of(&self, point: Vec3, size: Vec2) -> Option<Vec2> {
+        let clip = self.view_projection(size.x / size.y.max(1.0)) * point.extend(1.0);
+        if clip.w <= 1.0e-6 {
+            return None;
+        }
+        let ndc = clip.truncate() / clip.w;
+        Some(Vec2::new((ndc.x + 1.0) * 0.5 * size.x, (1.0 - ndc.y) * 0.5 * size.y))
     }
 
     /// The camera's frame for drawing on the picture, or nothing for a
