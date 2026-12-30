@@ -5,11 +5,11 @@
 //!
 //! Asked for by the maintainer on 2026-11-28, of the boolean groups'
 //! not-done list: "continue on those gaps". A result is a field and
-//! nothing else (`combine.rs`), so it meshed bare. Its paint is worked out
-//! here, at the vertices of each brick as it is meshed, from the rows: the
+//! nothing else (`combine.rs`), so it meshed bare. Its paint and its finish
+//! are worked out here, at the vertices of each brick as it is meshed, from the rows: the
 //! base's paint, then each added row's where that row has material, which
 //! is what [`crate::Document::bake_boolean`] does to the voxels (a merge's
-//! `union_paint_from`); a cut or a kept face is
+//! `union_paint_from`, `paint/joined.rs`); a cut or a kept face is
 //! bare, as a bake leaves it. A nested combining folder stands for its own
 //! result's paint, worked out the same way; a plain folder for the union of
 //! its shown children's.
@@ -21,34 +21,28 @@
 //! What `body.rs` holds for this: the mesher's lookup hands a result here
 //! (`mesh_one`).
 
-use glam::{IVec3, Vec3};
+use glam::IVec3;
 
-use crate::body::{Document, NodeId};
+use crate::body::{Document, Node, NodeId};
 use crate::brick::BrickCoord;
 use crate::combine::BoolOp;
 use crate::mesh::{BrickMesh, MeshScratch, within_cells};
-use crate::paint::field::Rgba;
+use crate::paint::field::{self, BARE, Rgba};
+use crate::paint::finish;
+use crate::volume::corners::{CORNERS, corners_at_cells};
 
-/// What a row paints at each cell, and whether it has material there.
-struct RowPaint {
-    rgba: Vec<Rgba>,
-    material: Vec<bool>,
+/// What a cell's eight voxels look like, in the order of [`CORNERS`]: their
+/// paint, and the finish on it. The voxels, and not what a vertex among them
+/// is drawn with, since a bake is of voxels: a vertex across the edge of a
+/// row's paint is a blend of two rows', as it is of the baked body.
+#[derive(Clone, Copy)]
+struct Look {
+    rgba: [Rgba; 8],
+    finish: [Rgba; 8],
 }
 
-impl RowPaint {
-    fn bare(cells: usize) -> Self {
-        Self { rgba: vec![[0; 4]; cells], material: vec![false; cells] }
-    }
-
-    /// Where `row` has material, its paint over this.
-    fn add(&mut self, row: RowPaint) {
-        for index in 0..self.material.len() {
-            if row.material[index] {
-                self.rgba[index] = row.rgba[index];
-                self.material[index] = true;
-            }
-        }
-    }
+impl Look {
+    const BARE: Self = Self { rgba: [BARE; 8], finish: [BARE; 8] };
 }
 
 impl Document {
@@ -67,68 +61,105 @@ impl Document {
             return;
         };
         result.mesh_drawn(coord, cavity, scratch, out);
-        if out.vertices.is_empty() || !self.has_paint_under(folder) {
+        if out.vertices.is_empty()
+            || !self.any_body_under(folder, |volume| {
+                !volume.display_paint().is_empty() || volume.shows_a_finish()
+            })
+        {
             return;
         }
         within_cells(scratch.apron.samples(), &scratch.surface_nets, &mut scratch.within);
-        out.paint = self.row_paint(folder, coord, &out.cells, &scratch.within).rgba;
+        let looks = self.row_looks(folder, coord, &out.cells);
+        let at = || looks.iter().zip(scratch.within.iter().copied());
+        out.paint = at().map(|(look, within)| field::blended(look.rgba, within)).collect();
+        if self.any_body_under(folder, crate::Volume::shows_a_finish) {
+            out.finish = at().map(|(look, within)| finish::blended(look.finish, within)).collect();
+            finish::none_if_bare(&mut out.finish);
+        }
         debug_assert_eq!(out.paint.len(), out.vertices.len());
     }
 
-    /// Whether any body in a folder is painted.
-    fn has_paint_under(&self, folder: NodeId) -> bool {
-        self.subtree_of(folder).is_some_and(|range| {
-            let mut bodies = self.nodes()[range].iter().filter_map(|node| node.volume());
-            bodies.any(|volume| !volume.display_paint().is_empty())
-        })
+    /// Whether any body in a folder is so.
+    fn any_body_under(&self, folder: NodeId, so: impl Fn(&crate::Volume) -> bool) -> bool {
+        self.subtree_of(folder)
+            .is_some_and(|range| self.nodes()[range].iter().filter_map(Node::volume).any(so))
     }
 
-    /// What a row paints at each of `cells`, a vertex being `within` each: a
-    /// body its own paint, as it is drawn by itself
-    /// ([`crate::Volume::mesh_brick`]), a combining folder the fold of its
-    /// rows', a plain folder the union of its shown children's.
-    fn row_paint(
-        &self,
-        id: NodeId,
-        coord: BrickCoord,
-        cells: &[IVec3],
-        within: &[Vec3],
-    ) -> RowPaint {
+    /// The rows a folder's look is made of, first to last, and how each
+    /// joins.
+    fn rows_of(&self, folder: NodeId) -> Vec<(NodeId, BoolOp)> {
+        if self.combines(folder) {
+            return self.operands(folder);
+        }
+        let shown = |child: &NodeId| self.node(*child).is_some_and(|node| node.visible);
+        let children = self.children_of(folder).into_iter().filter(shown);
+        children.map(|child| (child, BoolOp::Add)).collect()
+    }
+
+    /// What a row looks like at the corners of each of `cells`: a body as it
+    /// is drawn by itself ([`crate::Volume::mesh_brick`]), a combining folder
+    /// the fold of its rows', a plain folder the union of its shown
+    /// children's.
+    fn row_looks(&self, id: NodeId, coord: BrickCoord, cells: &[IVec3]) -> Vec<Look> {
+        let mut looks = vec![Look::BARE; cells.len()];
         let Some(node) = self.node(id) else {
-            return RowPaint::bare(cells.len());
+            return looks;
         };
         if let Some(volume) = node.volume() {
-            let mut rgba = Vec::with_capacity(cells.len());
-            volume.display_paint().rgba_weighted_at_cells(coord, cells, within, &mut rgba);
-            let material = cells.iter().map(|cell| volume.has_material_at(*cell)).collect();
-            return RowPaint { rgba, material };
+            let mut at = 0;
+            corners_at_cells(volume.display_paint().bricks(), coord, cells, |corners| {
+                looks[at].rgba = corners;
+                at += 1;
+            });
+            if volume.shows_a_finish() {
+                let mut at = 0;
+                corners_at_cells(volume.layers().finish().bricks(), coord, cells, |corners| {
+                    looks[at].finish = corners;
+                    at += 1;
+                });
+            }
+            return looks;
         }
-        let rows: Vec<(NodeId, BoolOp)> = if self.combines(id) {
-            self.operands(id)
-        } else {
-            self.children_of(id)
-                .into_iter()
-                .filter(|child| self.node(*child).is_some_and(|node| node.visible))
-                .map(|child| (child, BoolOp::Add))
-                .collect()
-        };
-        let mut painted = RowPaint::bare(cells.len());
-        for (index, (row, op)) in rows.into_iter().enumerate() {
+        for (index, (row, op)) in self.rows_of(id).into_iter().enumerate() {
             match (index, op) {
                 // The base: its paint, all of it.
-                (0, _) => painted = self.row_paint(row, coord, cells, within),
-                (_, BoolOp::Add) => painted.add(self.row_paint(row, coord, cells, within)),
+                (0, _) => looks = self.row_looks(row, coord, cells),
+                // An added row's where it has material and is painted.
+                (_, BoolOp::Add) => {
+                    let theirs = self.row_looks(row, coord, cells);
+                    for ((look, theirs), cell) in looks.iter_mut().zip(theirs).zip(cells) {
+                        for (corner, step) in CORNERS.into_iter().enumerate() {
+                            let (rgba, finish) = (theirs.rgba[corner], theirs.finish[corner]);
+                            if (rgba, finish) != (BARE, BARE)
+                                && self.row_has_material_at(row, *cell + step)
+                            {
+                                (look.rgba[corner], look.finish[corner]) = (rgba, finish);
+                            }
+                        }
+                    }
+                }
                 // A cut or kept face is bare: what was painted stays where
                 // the base still is.
                 (_, BoolOp::Cut | BoolOp::Keep) => {}
             }
         }
-        painted
+        looks
+    }
+
+    /// Whether a row has material at a voxel: a body, a combining folder's
+    /// result, or any shown row of a plain folder.
+    fn row_has_material_at(&self, id: NodeId, voxel: IVec3) -> bool {
+        if let Some(volume) = self.volume(id).or_else(|| self.boolean_result(id)) {
+            return volume.has_material_at(voxel);
+        }
+        self.rows_of(id).into_iter().any(|(row, _)| self.row_has_material_at(row, voxel))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use glam::Vec3;
+
     use super::*;
     use crate::combine::BoolState;
     use crate::volume::Volume;
@@ -183,6 +214,50 @@ mod tests {
             }
         }
         best.1
+    }
+
+    /// A result shows its rows' metal, chrome and varnish, and what its bake
+    /// holds is drawn the same: they were lost in both (issue 243).
+    #[test]
+    fn a_result_has_the_finishes_its_bake_has() {
+        use crate::paint::Finish;
+        use crate::paint::layers::{Blend, LayerMeta};
+        use crate::paint::stroke::Pigment;
+        let (mut doc, folder) = group();
+        let base = doc.children_of(folder)[0];
+        let boss = doc.children_of(folder)[1];
+        let volume = doc.volume_mut(boss).expect("the added ball");
+        let meta = volume.layers().metas()[0].clone();
+        volume.set_layer_meta(0, LayerMeta { metal: true, ..meta });
+        let volume = doc.volume_mut(base).expect("the base");
+        volume.add_layer("Varnish", Blend::Varnish).expect("room");
+        volume.coat(Pigment { finish: Finish::Gloss, ..Pigment::PLAIN });
+        let mut dirty = Vec::new();
+        doc.refresh_booleans(&mut dirty);
+        doc.take_dirty(&mut dirty);
+
+        let finish_at = |doc: &Document, id: NodeId, at: Vec3| {
+            let volume = doc.volume(id).or_else(|| doc.boolean_result(id)).expect("a field");
+            let work: Vec<(NodeId, BrickCoord)> =
+                volume.brick_coords().map(|coord| (id, coord)).collect();
+            let mut out = vec![BrickMesh::default(); work.len()];
+            doc.mesh_dirty(&work, &mut out);
+            let vertices = out.iter().flat_map(|mesh| {
+                let bare = std::iter::repeat([0; 4]);
+                mesh.vertices.iter().zip(mesh.finish.iter().copied().chain(bare))
+            });
+            let far = |vertex: &crate::Vertex| Vec3::from(vertex.position).distance(at);
+            let nearest = vertices.min_by(|one, other| far(one.0).total_cmp(&far(other.0)));
+            nearest.expect("a surface").1
+        };
+        let places = [Vec3::new(0.0, 6.0, 0.0), Vec3::new(10.0, 0.0, 0.0), Vec3::NEG_X * 3.0];
+        let live = places.map(|at| finish_at(&doc, folder, at));
+        assert!(live[0][2] > 200 && live[0][0] == 0, "the varnished base: {:?}", live[0]);
+        assert!(live[1][0] > 200 && live[1][2] == 0, "the metal ball: {:?}", live[1]);
+        assert!(live[2][0] == 0 && live[2][2] < 50, "the cut face: {:?}", live[2]);
+        let _ = doc.bake_boolean(folder).expect("baked");
+        doc.take_dirty(&mut dirty);
+        assert_eq!(places.map(|at| finish_at(&doc, base, at)), live, "the bake draws another");
     }
 
     /// The base's paint where it shows, an added row's where it shows, a

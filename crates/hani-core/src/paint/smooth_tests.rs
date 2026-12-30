@@ -10,6 +10,7 @@ use super::*;
 use crate::brush::{BrushDirection, BrushKind};
 use crate::mask::PROTECTED;
 use crate::paint::field::BARE;
+use crate::paint::layers::Blend;
 use crate::pattern::{Pattern, PatternKind};
 use crate::testing::{assert_same_bits, float_in};
 
@@ -361,7 +362,7 @@ proptest! {
 #[test]
 #[ignore = "a measurement, not a claim: run by hand, in release"]
 fn what_a_stamp_of_smooth_costs() {
-    use crate::paint::stroke::{Lay, Lays, Mode, PaintStroke, Pigment};
+    use crate::paint::stroke::{Lay, Mode, PaintStroke, Pigment};
     for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 12.0), (0.1, 10.0)] {
         let mut volume = Volume::new(voxel);
         volume.seed_sphere(Vec3::ZERO, 30.0);
@@ -391,9 +392,10 @@ fn what_a_stamp_of_smooth_costs() {
         });
         let loaded = time_of(&mut volume, &mut |volume| {
             let lay = Lay::loaded(Pigment {
-                lays: Lays::Colour([200, 30, 20]),
+                colour: [200, 30, 20],
                 opacity: 0.8,
                 mode: Mode::Paint,
+                ..Pigment::PLAIN
             });
             PaintStroke::new().stamp(volume, &brush, &stamp, &lay);
         });

@@ -14,10 +14,9 @@
 //! **Asked by which brick it is and never by what is in it.** That is a
 //! pointer a brick, and it says no where a copy happens to hold the same.
 //!
-//! What a mesh is made of besides the field: a result shows no mask and no
-//! finish (`result_paint.rs`), so a row that has either there does not hand
-//! its mesh on. It shows the rows' paint, which where one row reaches is that
-//! row's. Creases are worked out of the field, no further off than the reach.
+//! What a mesh is made of besides the field: a result shows no mask, so a row
+//! that has any there does not hand its mesh on. It shows the rows' paint and
+//! finish (`result_paint.rs`), which where one row reaches are that row's. Creases are worked out of the field, no further off than the reach.
 //! Where a row stands and how it is tinted is the renderer's, by whose mesh it
 //! is, and is in no mesh.
 
@@ -80,8 +79,7 @@ impl Document {
                 continue;
             }
             match self.volume(row) {
-                Some(volume) if !volume.shows_a_finish() => out.push((row, volume)),
-                Some(_) => {}
+                Some(volume) => out.push((row, volume)),
                 None => self.added_rows(row, out),
             }
         }

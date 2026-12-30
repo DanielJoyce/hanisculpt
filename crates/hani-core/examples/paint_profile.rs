@@ -15,7 +15,7 @@
 use std::time::Instant;
 
 use glam::Vec3;
-use hani_core::paint::stroke::{Lay, Lays, Mode, PaintStroke, Pigment};
+use hani_core::paint::stroke::{Lay, Mode, PaintStroke, Pigment};
 use hani_core::{BrickMesh, Brush, BrushDirection, BrushKind, Stamp, Volume};
 fn main() {
     let mut volume = Volume::new(0.0625);
@@ -26,7 +26,7 @@ fn main() {
     for radius in [2.0_f32, 5.0, 10.0] {
         let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
         let pigment =
-            Pigment { lays: Lays::Colour([180, 40, 30]), opacity: 0.8, mode: Mode::Paint };
+            Pigment { colour: [180, 40, 30], opacity: 0.8, mode: Mode::Paint, ..Pigment::PLAIN };
         let mut stroke = PaintStroke::new();
         volume.begin_stroke();
         stroke.begin();

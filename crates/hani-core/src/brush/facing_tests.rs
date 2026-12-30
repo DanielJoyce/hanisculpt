@@ -14,7 +14,7 @@ use crate::paint::Finish;
 use crate::paint::catch::{Drybrush, Sponge};
 use crate::paint::field::{BARE, PaintField, Rgba};
 use crate::paint::layers::Blend;
-use crate::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
+use crate::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
 use crate::testing::float_in;
 use crate::volume::Volume;
 use crate::volume::plan::{Visit, visits_of};
@@ -44,16 +44,21 @@ impl Touch {
     fn stroke(self, volume: &mut Volume, radius: f32, stamps: &[Stamp], symmetry: Symmetry) {
         let brush = Brush { kind: BrushKind::Paint, radius, strength: 1.0, ..Brush::default() };
         let mode = if self == Touch::Erase { Mode::Erase } else { Mode::Paint };
-        let lays = match self {
-            Touch::Varnish => Lays::Finish(Finish::Gloss),
-            _ => Lays::Colour([250, 240, 10]),
-        };
         let catch = match self {
             Touch::Drybrush => Catch::Raised(Drybrush { streak: 0.0, ..Drybrush::default() }),
             Touch::Sponge => Catch::Specks(Sponge::default()),
             _ => Catch::All,
         };
-        let lay = Lay { catch, seed: 7, ..Lay::loaded(Pigment { lays, opacity: 1.0, mode }) };
+        let lay = Lay {
+            catch,
+            seed: 7,
+            ..Lay::loaded(Pigment {
+                colour: [250, 240, 10],
+                finish: Finish::Gloss,
+                opacity: 1.0,
+                mode,
+            })
+        };
         let mut stroke = PaintStroke::new();
         volume.begin_stroke();
         for stamp in stamps {

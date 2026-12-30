@@ -302,6 +302,13 @@ fn every_layer(app: &Hani) -> Vec<Laid> {
 
 /// A dab of the built-in Hazard stamp across the middle of the view.
 fn stamp_hazard(app: &mut Hani) {
+    use crate::message::{PointerButton, PointerEvent};
+    drag_hazard(app);
+    update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+}
+
+/// The same with the button still down.
+fn drag_hazard(app: &mut Hani) {
     use crate::message::{DecalMessage, DecalPick, PointerButton, PointerEvent};
     use hani_core::paint::decal::BuiltInPicture;
     update(app, Message::PaintTouchChosen(PaintTouch::Decal));
@@ -312,7 +319,6 @@ fn stamp_hazard(app: &mut Hani) {
     update(app, Message::Pointer(pressed));
     let to = Vector { x: CENTRE.x + 40.0, y: CENTRE.y };
     update(app, Message::Pointer(PointerEvent::Moved { position: to, size: SIZE }));
-    update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
 }
 
 /// Found in review: a gloss varnish taken up, then the Decal touch and
@@ -347,6 +353,52 @@ fn a_stamp_with_a_varnish_in_hand_stamps_the_finish_on_its_layer() {
             );
         }
     }
+}
+
+/// A decal is drawn, while it is dragged, only where it will lay: nothing on
+/// a masked model, half as strongly under half a mask, a stamped varnish as
+/// well as a colour; and over a whole coat of another finish, nothing under
+/// half a mask, where the varnish there keeps the surface (issue 509).
+#[test]
+fn a_decal_is_drawn_as_it_will_be_laid() {
+    // The strongest cell drawn of a stamp dragged over a model masked so.
+    let drawn = |finish: bool, over: Option<Finish>, protection: u8| {
+        let mut app = varnish_in_hand();
+        if let Some(over) = over {
+            let whole = hani_core::paint::stroke::Pigment { finish: over, ..Default::default() };
+            app.doc.active_volume_mut().coat(whole);
+        }
+        app.doc
+            .active_volume_mut()
+            .edit_mask(IVec3::splat(-400), IVec3::splat(400), |_, _, _| protection);
+        if !finish {
+            let red = crate::message::PaintingMessage::Colour([170, 40, 35]);
+            update(&mut app, Message::Painting(red));
+        }
+        drag_hazard(&mut app);
+        assert_eq!(app.stamps_a_finish(), finish, "the fixture");
+        app.painting.decal.gesture_preview().iter().map(|colour| colour[3]).fold(0.0, f32::max)
+    };
+    for finish in [false, true] {
+        let open = drawn(finish, None, 0);
+        assert!(open > 0.8, "a finish: {finish}, drawn at {open} with no mask");
+        let half = drawn(finish, None, 128);
+        assert!((half - open * 0.5).abs() < 0.03, "a finish: {finish}, {half} of {open}");
+        assert_eq!(drawn(finish, None, 255), 0.0, "a finish: {finish}, on a masked model");
+    }
+    assert!(drawn(true, Some(Finish::Matte), 0) > 0.8);
+    assert_eq!(drawn(true, Some(Finish::Matte), 160), 0.0, "drawn where the matte stays");
+}
+
+/// *Runs over paint within* says what it means on a Varnish layer.
+#[test]
+fn the_fills_likeness_says_what_it_is_on_a_varnish_layer() {
+    let mut app = varnish_in_hand();
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+    let tips = crate::ui::tips_drawn_by(|| {
+        drop(app.fill_likeness(iced::widget::Column::new()));
+    });
+    assert!(tips.iter().any(|tip| tip.contains("On a Varnish layer")), "{tips:?}");
 }
 
 /// A paint of the rack taken up in the Decal touch, over the Varnish layer

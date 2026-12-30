@@ -11,7 +11,7 @@
 //! by [`hani_core::History::revision`].
 
 use hani_core::paint::growth::PaintChange;
-use hani_core::paint::layers::{Blend, LayerId, LayerMeta};
+use hani_core::paint::layers::{Blend, Holds, LayerId, LayerMeta};
 use hani_core::{Change, Entry, NodeId};
 use iced::widget::{button, checkbox, column, pick_list, row, text, text_input};
 use iced::{Alignment, Element, Length};
@@ -62,7 +62,7 @@ pub(super) enum Metal {
 
 impl Metal {
     /// What a layer is.
-    fn of(meta: &LayerMeta) -> Self {
+    pub(super) fn of(meta: &LayerMeta) -> Self {
         match (meta.metal, meta.chrome) {
             (false, _) => Metal::No,
             (true, false) => Metal::Flakes,
@@ -84,6 +84,26 @@ impl Hani {
 
     pub(super) fn layers_changed(&mut self, message: LayersMessage) {
         let body = self.doc.active();
+        let metas = self.doc.active_volume().layers().metas();
+        // A setting set to what it is changes nothing: no undo entry, and
+        // the document is not marked changed.
+        let set = set_by(&message, &metas);
+        if set.as_ref().is_some_and(|(at, meta)| metas[*at] == *meta) {
+            return;
+        }
+        // The menu offers none of these; a layer painted while it is open is
+        // still asked.
+        if let Some((at, meta)) = &set
+            && !metas[*at]
+                .blends(self.doc.active_volume().layer_is_painted(*at))
+                .contains(&meta.blend)
+        {
+            self.status = match metas[*at].holds() {
+                Holds::Colour => "a layer with paint on it cannot be made a Varnish".to_string(),
+                Holds::Finish => "a Varnish layer with a finish on it stays one".to_string(),
+            };
+            return;
+        }
         let before = match message {
             LayersMessage::Added | LayersMessage::Duplicated(_) => {
                 let layers = self.doc.active_volume().layers();
@@ -94,15 +114,13 @@ impl Hani {
             }
             _ => self.before(false),
         };
-        let metas = self.doc.active_volume().layers().metas();
         let len = metas.len();
-        let meta_of = |index: usize| metas.get(index).cloned();
         let was = self.layer_in_hand();
         // What the change would add to the document, asked before it is
         // made (issue 557, `app/ceiling.rs`). A layer settled or put
         // together by a blend can compose more than it did; a merge, a
         // delete and a flatten bring the charge down or keep it.
-        if let Some((what, change)) = layer_growth(&message, meta_of)
+        if let Some((what, change)) = layer_growth(&message, set.as_ref())
             && self.no_room_to_paint(what, &change)
         {
             return;
@@ -128,71 +146,28 @@ impl Hani {
                     // Not an edit: which layer is active is where the brush
                     // goes, as which body is active is. A Varnish layer
                     // chosen puts the varnish in hand, its finish COATS'.
-                    let varnish = meta_of(index).is_some_and(|meta| meta.blend == Blend::Varnish);
+                    let varnish = metas.get(index).is_some_and(|meta| meta.blend == Blend::Varnish);
                     volume.set_active_layer(index);
                     self.painting.varnish = varnish;
                     return;
                 }
-                LayersMessage::Shown(index) => {
-                    let Some(meta) = meta_of(index) else { return };
-                    volume.set_layer_meta(index, LayerMeta { visible: !meta.visible, ..meta });
-                    None
-                }
-                LayersMessage::Locked(index) => {
-                    let Some(meta) = meta_of(index) else { return };
-                    volume.set_layer_meta(index, LayerMeta { locked: !meta.locked, ..meta });
-                    None
-                }
-                LayersMessage::Blended(index, blend) => {
-                    let Some(meta) = meta_of(index) else { return };
-                    volume.set_layer_meta(index, LayerMeta { blend, ..meta });
-                    None
-                }
-                LayersMessage::Opacity(index, opacity) => {
-                    let Some(meta) = meta_of(index) else { return };
-                    gesture = Some((meta.id, Gesture::Opacity));
-                    let opacity = opacity.clamp(0.0, 1.0);
-                    volume.set_layer_meta(index, LayerMeta { opacity, ..meta });
-                    None
-                }
-                // The same road as a blend: one undo entry of the settings,
-                // the bricks put together again, and no refusal on a
-                // locked layer, which a blend and an opacity have none of
-                // either (issue 270, piece 4). A Varnish layer's finish is
-                // its strokes' (`hani_core::paint::finish`), which a flag
-                // does not change, so it is refused there as greyed.
-                LayersMessage::Metal(index, on) => {
-                    let Some(meta) = meta_of(index) else { return };
-                    if meta.metal == on || meta.blend == Blend::Varnish {
-                        return;
-                    }
-                    // A decal's metal layer made plain says so in its name,
-                    // in the same entry (see `decal_slots::unmetalled`).
-                    let name = match on {
-                        false => super::decal_slots::unmetalled(&meta.name),
-                        true => None,
-                    }
-                    .unwrap_or_else(|| meta.name.clone());
-                    // Chrome is nothing without metal, and a file keeps
-                    // none without it (`hani_core::paint::layer_file`).
-                    volume.set_layer_meta(
-                        index,
-                        LayerMeta { metal: on, chrome: on && meta.chrome, name, ..meta },
-                    );
-                    None
-                }
-                LayersMessage::Chrome(index, on) => {
-                    let Some(meta) = meta_of(index) else { return };
-                    if !meta.metal || meta.chrome == on || meta.blend == Blend::Varnish {
-                        return;
-                    }
-                    volume.set_layer_meta(index, LayerMeta { chrome: on, ..meta });
-                    None
-                }
-                LayersMessage::Renamed(index, name) => {
-                    let Some(meta) = meta_of(index) else { return };
-                    gesture = Some((meta.id, Gesture::Name));
-                    volume.set_layer_meta(index, LayerMeta { name, ..meta });
+                // The same road for every setting: one undo entry, the bricks
+                // put together again, and no refusal on a locked layer, since
+                // the lock is its paint's (issue 270, piece 4).
+                LayersMessage::Shown(_)
+                | LayersMessage::Locked(_)
+                | LayersMessage::Blended(..)
+                | LayersMessage::Opacity(..)
+                | LayersMessage::Metal(..)
+                | LayersMessage::Chrome(..)
+                | LayersMessage::Renamed(..) => {
+                    let Some((index, meta)) = set else { return };
+                    gesture = match message {
+                        LayersMessage::Opacity(..) => Some((meta.id, Gesture::Opacity)),
+                        LayersMessage::Renamed(..) => Some((meta.id, Gesture::Name)),
+                        _ => None,
+                    };
+                    volume.set_layer_meta(index, meta);
                     None
                 }
                 LayersMessage::Raised(index) => {
@@ -505,6 +480,8 @@ impl Hani {
                     blend,
                     metal: keep_metal != Metal::No,
                     chrome: keep_metal == Metal::Chrome,
+                    // It is the paint's now, and no longer a decal's.
+                    decal: false,
                     ..meta.clone()
                 },
             );
@@ -635,10 +612,11 @@ impl Hani {
         }
 
         let meta = &metas[active];
+        let blends = meta.blends(self.doc.active_volume().layer_is_painted(active));
         let blend = row![
             text("Blend").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
             crate::ui::tip(
-                pick_list(Blend::ALL, Some(meta.blend), move |blend| {
+                pick_list(blends, Some(meta.blend), move |blend| {
                     send(LayersMessage::Blended(active, blend))
                 })
                 .text_size(theme::LABEL_SIZE)
@@ -790,18 +768,66 @@ impl MetalBoxes {
     }
 }
 
+/// The layer a message sets, and what it is once set: the one place that
+/// says what a setting does. The layer as it was where the message changes
+/// nothing: a blend chosen again, which the menu sends, and a metal box
+/// pressed where it is greyed. `None` for a message that sets no layer, or
+/// one that is not there.
+fn set_by(message: &LayersMessage, metas: &[LayerMeta]) -> Option<(usize, LayerMeta)> {
+    let at = match *message {
+        LayersMessage::Shown(at)
+        | LayersMessage::Locked(at)
+        | LayersMessage::Blended(at, _)
+        | LayersMessage::Opacity(at, _)
+        | LayersMessage::Metal(at, _)
+        | LayersMessage::Chrome(at, _)
+        | LayersMessage::Renamed(at, _) => at,
+        LayersMessage::Added
+        | LayersMessage::Chosen(_)
+        | LayersMessage::Raised(_)
+        | LayersMessage::Lowered(_)
+        | LayersMessage::Duplicated(_)
+        | LayersMessage::MergedDown(_)
+        | LayersMessage::Deleted(_)
+        | LayersMessage::Flattened => return None,
+    };
+    let mut meta = metas.get(at)?.clone();
+    // A Varnish layer's finish is its strokes', which a flag does not
+    // change, so both boxes are refused there as greyed.
+    let boxes = MetalBoxes::of(&meta);
+    match message {
+        LayersMessage::Shown(_) => meta.visible = !meta.visible,
+        LayersMessage::Locked(_) => meta.locked = !meta.locked,
+        LayersMessage::Blended(_, blend) => meta.blend = *blend,
+        LayersMessage::Opacity(_, opacity) => meta.opacity = opacity.clamp(0.0, 1.0),
+        LayersMessage::Metal(_, on) if boxes.metal_live => {
+            // Chrome is nothing without metal, and a file keeps none
+            // without it (`hani_core::paint::layer_file`).
+            (meta.metal, meta.chrome) = (*on, *on && meta.chrome);
+        }
+        LayersMessage::Chrome(_, on) if boxes.chrome_live => meta.chrome = *on,
+        LayersMessage::Renamed(_, name) => meta.name.clone_from(name),
+        _ => {}
+    }
+    // A decal's layer says in its name what its metal is.
+    if Metal::of(&meta) != Metal::of(&metas[at])
+        && let Some(name) = super::decal_slots::renamed_for_its_metal(&meta)
+    {
+        meta.name = name;
+    }
+    Some((at, meta))
+}
+
 /// What a message of the layers would do to the paint's charge, as
 /// [`hani_core::paint::growth::PaintChange`], with the words for its
 /// refusal: a layer added or copied, and a setting that can make the stack
-/// compose more (a blend, metal, shown, opacity). `None` for a message
-/// that cannot add to the document.
+/// compose more (a blend, metal, shown, opacity), `set` being what
+/// [`set_by`] says it makes. `None` for a message that cannot add to the
+/// document.
 fn layer_growth(
     message: &LayersMessage,
-    meta_of: impl Fn(usize) -> Option<LayerMeta>,
+    set: Option<&(usize, LayerMeta)>,
 ) -> Option<(&'static str, PaintChange)> {
-    let setting = |index: usize, change: &dyn Fn(LayerMeta) -> LayerMeta| {
-        meta_of(index).map(|meta| ("the layer's setting", PaintChange::Meta(index, change(meta))))
-    };
     match *message {
         LayersMessage::Added => Some((
             "a new layer",
@@ -810,15 +836,13 @@ fn layer_growth(
         LayersMessage::Duplicated(index) => {
             Some(("a copy of the layer", PaintChange::Duplicated(index)))
         }
-        LayersMessage::Shown(index) => {
-            setting(index, &|meta| LayerMeta { visible: !meta.visible, ..meta })
+        LayersMessage::Shown(_)
+        | LayersMessage::Blended(..)
+        | LayersMessage::Opacity(..)
+        | LayersMessage::Metal(..) => {
+            let (index, meta) = set?.clone();
+            Some(("the layer's setting", PaintChange::Meta(index, meta)))
         }
-        LayersMessage::Blended(index, blend) => setting(index, &|meta| LayerMeta { blend, ..meta }),
-        LayersMessage::Opacity(index, opacity) => {
-            let opacity = opacity.clamp(0.0, 1.0);
-            setting(index, &|meta| LayerMeta { opacity, ..meta })
-        }
-        LayersMessage::Metal(index, on) => setting(index, &|meta| LayerMeta { metal: on, ..meta }),
         _ => None,
     }
 }
@@ -1332,5 +1356,99 @@ mod tests {
         assert!(!boxes.metal && !boxes.metal_live, "a Varnish layer shows metal: {boxes:?}");
         layers(&mut app, LayersMessage::Blended(0, Blend::Normal));
         assert_eq!(finish(&app, 0), (true, false), "the metal was lost under the varnish");
+    }
+
+    /// The boxes as LAYERS draws them, pressed: *Metal* sends its message
+    /// and *Chrome* only with it, and on a Varnish layer neither sends one
+    /// (issue 355: only what the row asks was tested, not the row).
+    #[test]
+    fn the_metal_boxes_drawn_are_the_ones_said() {
+        use super::super::pressing::{Screen, stands_down};
+        if stands_down("LAYERS' Metal and Chrome") {
+            return;
+        }
+        let mut app = self::app();
+        let press = |app: &Hani, label: &str| Screen::of(app.layers_panel()).press(label);
+        let metal = press(&app, "Metal");
+        assert!(matches!(metal[..], [Message::Layers(LayersMessage::Metal(0, true))]), "{metal:?}");
+        assert!(press(&app, "Chrome").is_empty(), "Chrome is live without Metal");
+        layers(&mut app, LayersMessage::Metal(0, true));
+        layers(&mut app, LayersMessage::Chrome(0, true));
+        let metal = press(&app, "Metal");
+        assert!(
+            matches!(metal[..], [Message::Layers(LayersMessage::Metal(0, false))]),
+            "Metal is not drawn ticked: {metal:?}"
+        );
+        let chrome = press(&app, "Chrome");
+        assert!(
+            matches!(chrome[..], [Message::Layers(LayersMessage::Chrome(0, false))]),
+            "Chrome is not drawn ticked: {chrome:?}"
+        );
+        layers(&mut app, LayersMessage::Blended(0, Blend::Varnish));
+        for label in ["Metal", "Chrome"] {
+            let said = press(&app, label);
+            assert!(said.is_empty(), "{label} is live on a Varnish layer: {said:?}");
+        }
+    }
+
+    /// A layer with paint on it is not made a Varnish, nor one with a finish
+    /// on it a layer of colour: the menu does not offer it, and it is refused
+    /// if it is asked. A bare layer is made either.
+    #[test]
+    fn a_painted_layer_goes_on_holding_what_it_does() {
+        use crate::message::PaintingMessage;
+        let mut app = self::app();
+        let blend = |app: &Hani| meta(app, 0).blend;
+        let offered = |app: &Hani| {
+            let volume = app.doc.active_volume();
+            meta(app, 0).blends(volume.layer_is_painted(0))
+        };
+        assert_eq!(offered(&app), Blend::ALL);
+        update(&mut app, Message::Painting(PaintingMessage::Coated));
+        assert!(!offered(&app).contains(&Blend::Varnish));
+        let revision = app.history.revision();
+        layers(&mut app, LayersMessage::Blended(0, Blend::Varnish));
+        assert_eq!((blend(&app), app.history.revision()), (Blend::Normal, revision));
+        assert!(app.status.contains("cannot be made a Varnish"), "{}", app.status);
+        layers(&mut app, LayersMessage::Blended(0, Blend::Wash));
+        assert_eq!(blend(&app), Blend::Wash, "one blend of colour for another");
+
+        let mut app = self::app();
+        layers(&mut app, LayersMessage::Blended(0, Blend::Varnish));
+        update(&mut app, Message::Painting(PaintingMessage::Coated));
+        assert_eq!(offered(&app), [Blend::Varnish]);
+        layers(&mut app, LayersMessage::Blended(0, Blend::Normal));
+        assert_eq!(blend(&app), Blend::Varnish);
+        assert!(app.status.contains("stays one"), "{}", app.status);
+    }
+
+    /// A setting set to what it is already writes no undo entry and leaves
+    /// the document unchanged: the menu of blends sends the one it shows when
+    /// it is pressed again (issue 355).
+    #[test]
+    fn a_setting_set_to_what_it_is_changes_nothing() {
+        let mut app = self::app();
+        layers(&mut app, LayersMessage::Blended(0, Blend::Wash));
+        layers(&mut app, LayersMessage::Opacity(0, 1.0));
+        layers(&mut app, LayersMessage::Metal(0, true));
+        let is = meta(&app, 0);
+        app.unsaved = false;
+        let revision = app.history.revision();
+        for same in [
+            LayersMessage::Blended(0, Blend::Wash),
+            LayersMessage::Opacity(0, 1.0),
+            LayersMessage::Opacity(0, 7.0),
+            LayersMessage::Metal(0, true),
+            LayersMessage::Chrome(0, false),
+            LayersMessage::Renamed(0, is.name.clone()),
+            LayersMessage::Shown(9),
+        ] {
+            layers(&mut app, same.clone());
+            assert_eq!(app.history.revision(), revision, "{same:?} wrote an entry");
+            assert!(!app.unsaved, "{same:?} marked the document");
+        }
+        assert_eq!(meta(&app, 0), is);
+        layers(&mut app, LayersMessage::Opacity(0, 0.5));
+        assert!(app.unsaved && app.history.revision() != revision, "a change was not kept");
     }
 }

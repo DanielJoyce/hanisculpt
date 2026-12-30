@@ -22,7 +22,8 @@ use super::Finish;
 use super::catch::Sponge;
 use super::field::{BARE, PaintBrick, PaintField, Rgba, stored};
 use super::file::{PaintFileError, encode};
-use super::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment, laid};
+use super::layers::Holds;
+use super::stroke::{Catch, Lay, Mode, PaintStroke, Pigment, laid};
 use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::brush::{Brush, BrushDirection, BrushKind, Stamp};
 use crate::orientation::AxisRotation;
@@ -47,16 +48,29 @@ fn finish() -> impl Strategy<Value = Finish> {
     prop::sample::select(Finish::ALL.to_vec())
 }
 
-fn lays() -> impl Strategy<Value = Lays> {
-    prop_oneof![any::<[u8; 3]>().prop_map(Lays::Colour), finish().prop_map(Lays::Finish)]
+fn holds() -> impl Strategy<Value = Holds> {
+    prop::sample::select(vec![Holds::Colour, Holds::Finish])
+}
+
+/// A layer of either kind, and what a voxel of it may hold: on a Varnish
+/// layer what some passes of finishes leave, one gathering over another
+/// among it.
+fn held() -> impl Strategy<Value = (Holds, Rgba)> {
+    let passes = prop::collection::vec((finish(), 0.0_f32..=1.0), 0..4);
+    prop_oneof![
+        rgba().prop_map(|rgba| (Holds::Colour, rgba)),
+        passes.prop_map(|passes| {
+            let lay = |held, (finish, amount)| {
+                laid(held, Pigment { finish, ..Pigment::PLAIN }, Holds::Finish, amount)
+            };
+            (Holds::Finish, passes.into_iter().fold(BARE, lay))
+        }),
+    ]
 }
 
 fn pigment() -> impl Strategy<Value = Pigment> {
-    (lays(), 0.0_f32..=1.0, mode()).prop_map(|(lays, opacity, mode)| Pigment {
-        lays,
-        opacity,
-        mode,
-    })
+    (any::<[u8; 3]>(), finish(), 0.0_f32..=1.0, mode())
+        .prop_map(|(colour, finish, opacity, mode)| Pigment { colour, finish, opacity, mode })
 }
 
 /// A brick of paint: one value, or a scatter of voxels over one value.
@@ -112,23 +126,26 @@ proptest! {
     /// Nothing laid is what was there, to the bit: no amount of it, or no
     /// opacity.
     #[test]
-    fn nothing_laid_changes_nothing(before in rgba(), pigment in pigment()) {
-        prop_assert_eq!(laid(before, pigment, 0.0), before);
-        prop_assert_eq!(laid(before, Pigment { opacity: 0.0, ..pigment }, 1.0), before);
+    fn nothing_laid_changes_nothing((holds, before) in held(), pigment in pigment()) {
+        prop_assert_eq!(laid(before, pigment, holds, 0.0), before);
+        prop_assert_eq!(laid(before, Pigment { opacity: 0.0, ..pigment }, holds, 1.0), before);
     }
 
     /// What is laid is stored as paint is stored, and coverage moves one
     /// way: paint never takes any off, an eraser never adds any
     /// and never changes the colour of what it leaves.
     #[test]
-    fn coverage_moves_one_way(before in rgba(), pigment in pigment(), amount in 0.0_f32..=1.0) {
-        let after = laid(before, pigment, amount);
+    fn coverage_moves_one_way((holds, before) in held(), pigment in pigment(), amount in 0.0_f32..=1.0) {
+        let after = laid(before, pigment, holds, amount);
         prop_assert_eq!(after, stored(after));
         match pigment.mode {
             Mode::Erase => {
                 prop_assert!(after[3] <= before[3]);
                 if after[3] > 0 {
-                    prop_assert_eq!(&after[..3], &before[..3]);
+                    match holds {
+                        Holds::Colour => prop_assert_eq!(&after[..3], &before[..3]),
+                        Holds::Finish => prop_assert_eq!(Finish::held(after), Finish::held(before)),
+                    }
                 }
             }
             Mode::Paint => prop_assert!(after[3] >= before[3]),
@@ -138,13 +155,13 @@ proptest! {
     /// More of a stroke is never less of its effect on the coverage.
     #[test]
     fn more_is_never_less(
-        before in rgba(),
+        (holds, before) in held(),
         pigment in pigment(),
         one in 0.0_f32..=1.0,
         other in 0.0_f32..=1.0,
     ) {
-        let less = laid(before, pigment, one.min(other))[3];
-        let more = laid(before, pigment, one.max(other))[3];
+        let less = laid(before, pigment, holds, one.min(other))[3];
+        let more = laid(before, pigment, holds, one.max(other))[3];
         match pigment.mode {
             Mode::Erase => prop_assert!(more <= less),
             Mode::Paint => prop_assert!(more >= less),
@@ -154,13 +171,14 @@ proptest! {
     /// All of a paint, at full opacity, is the paint: whatever was there.
     #[test]
     fn a_full_coat_is_the_colour(before in rgba(), colour in any::<[u8; 3]>()) {
-        let all = laid(before, Pigment { lays: Lays::Colour(colour), opacity: 1.0, mode: Mode::Paint }, 1.0);
+        let all = laid(before, Pigment { colour, opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN }, Holds::Colour, 1.0);
         prop_assert_eq!(all, [colour[0], colour[1], colour[2], 255]);
     }
 
     /// A finish laid over a finish leaves one of the two, metals among
     /// them, and never a third that a mix of their codes reads as (issue
-    /// 434); its coverage is what a colour's would be.
+    /// 434). Where it is the one laid, its coverage is what a colour's would
+    /// be, and where it is the other it has not moved (issue 509).
     #[test]
     fn a_finish_over_a_finish_is_one_of_the_two(
         under in finish(),
@@ -170,8 +188,8 @@ proptest! {
         amount in 0.0_f32..=1.0,
     ) {
         let before = under.coat(coverage);
-        let pigment = Pigment { lays: Lays::Finish(over), opacity, mode: Mode::Paint };
-        let after = laid(before, pigment, amount);
+        let pigment = Pigment { finish: over, opacity, mode: Mode::Paint, ..Pigment::PLAIN };
+        let after = laid(before, pigment, Holds::Finish, amount);
         let held = Finish::held(after);
         prop_assert!(
             held.is_none() || held == Finish::held(before) || held == Some(over),
@@ -181,15 +199,16 @@ proptest! {
             after[3] == 0 || held.is_some(),
             "{:?} over {:?} at {} left coverage {} and no finish", over, before, amount * opacity, after[3]
         );
-        let as_colour = laid(before, Pigment { lays: Lays::Colour([0; 3]), ..pigment }, amount);
-        prop_assert_eq!(after[3], as_colour[3]);
+        let as_colour = laid(before, Pigment { colour: [0; 3], ..pigment }, Holds::Colour, amount);
+        let turned = held == Some(over);
+        prop_assert_eq!(after[3], if turned { as_colour[3] } else { before[3] });
     }
 
     /// The opacity is a scale on the amount and nothing else.
     #[test]
-    fn opacity_scales_the_amount(before in rgba(), pigment in pigment(), amount in 0.0_f32..=1.0) {
+    fn opacity_scales_the_amount((holds, before) in held(), pigment in pigment(), amount in 0.0_f32..=1.0) {
         let at_full = Pigment { opacity: 1.0, ..pigment };
-        prop_assert_eq!(laid(before, pigment, amount), laid(before, at_full, amount * pigment.opacity));
+        prop_assert_eq!(laid(before, pigment, holds, amount), laid(before, at_full, holds, amount * pigment.opacity));
     }
 
     /// Paint comes back from a file's section as it went in, for any
@@ -352,16 +371,16 @@ proptest! {
         one in rgba(),
         other in rgba(),
         tolerance in any::<u8>(),
-        lays in lays(),
+        holds in holds(),
     ) {
-        let alike = |one, other, tolerance| super::fill::alike(one, other, tolerance, lays);
+        let alike = |one, other, tolerance| super::fill::alike(one, other, tolerance, holds);
         prop_assert!(alike(one, one, tolerance));
         prop_assert_eq!(alike(one, other, tolerance), alike(other, one, tolerance));
         if alike(one, other, tolerance) {
             prop_assert!(alike(one, other, tolerance.saturating_add(1)));
         }
         prop_assert!(alike(one, other, 255));
-        if tolerance == 0 && alike(one, other, 0) && matches!(lays, Lays::Colour(_)) {
+        if tolerance == 0 && alike(one, other, 0) && holds == Holds::Colour {
             prop_assert_eq!(one, other);
         }
     }
@@ -530,7 +549,7 @@ fn walked_either_way(
     // Walked back again it lays more where the first way was thin, and
     // never more than a coat: where the first way laid a coat, the
     // second leaves it be. See `paint/stroke.rs`.
-    let coat = laid(under, pigment, 1.0);
+    let coat = laid(under, pigment, Holds::Colour, 1.0);
     let thicker = |was: u8, now: u8| match pigment.mode {
         Mode::Erase => now <= was,
         Mode::Paint => now >= was,
@@ -560,11 +579,11 @@ fn walked_either_way(
 /// the colour brush came to the panel, in pull request 25, as it shrank:
 /// two stamps of the least pressure, a black at 0.415 opacity, over bare
 /// paint. Its seed drew it from the strategy before `float_in`, which
-/// draws another from the same seed (issue 534). The pigment was written
-/// `colour: [0, 0, 0]` then; it is `Lays::Colour` now.
+/// draws another from the same seed (issue 534).
 #[test]
 fn a_black_two_stamp_path_is_the_same_paint_walked_either_way() {
-    let pigment = Pigment { lays: Lays::Colour([0, 0, 0]), opacity: 0.41530663, mode: Mode::Paint };
+    let pigment =
+        Pigment { colour: [0, 0, 0], opacity: 0.41530663, mode: Mode::Paint, ..Pigment::PLAIN };
     walked_either_way(&[(0.0, 0.0, 0.1), (0.0, -3.6066175, 0.1)], 1.0, pigment, Catch::All, [0; 4])
         .unwrap();
 }

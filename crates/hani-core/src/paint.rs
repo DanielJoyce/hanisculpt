@@ -29,6 +29,9 @@ pub mod flatten;
 pub mod growth;
 #[cfg(test)]
 mod growth_tests;
+pub(crate) mod joined;
+#[cfg(test)]
+mod joined_tests;
 pub mod layer_file;
 #[cfg(test)]
 mod layer_tests;
@@ -44,6 +47,7 @@ mod properties;
 pub mod smooth;
 pub mod spray;
 pub mod stroke;
+mod varnish;
 
 /// How glossy a paint is. A varnish layer's finish is drawn and exported
 /// (`paint/layers.rs`, stage 6 of `docs/PAINT-RACK.md`). Where the stack's layers meet, the surface's
@@ -100,14 +104,16 @@ impl Finish {
         code.checked_sub(1).and_then(Self::from_byte)
     }
 
-    /// The finish a voxel of a Varnish layer holds: its code, where it has
-    /// any coverage.
+    /// The finish a voxel of a Varnish layer holds, `None` where it holds
+    /// none: the one reader of it (`paint/varnish.rs`). What of another has
+    /// gathered over it is not seen.
     pub(crate) fn held(rgba: field::Rgba) -> Option<Self> {
-        if rgba[3] == 0 { None } else { Self::from_code(rgba[0]) }
+        varnish::Varnished::read(rgba).map(|held| held.finish)
     }
 
-    /// A voxel of a Varnish layer holding this finish at `coverage`: its
-    /// code and nothing else, bare at none. [`Finish::held`] reads it back.
+    /// A voxel of a Varnish layer holding this finish at `coverage` and
+    /// nothing gathered over it, bare at none. [`Finish::held`] reads it
+    /// back.
     pub(crate) fn coat(self, coverage: u8) -> field::Rgba {
         field::stored([self.code(), 0, 0, coverage])
     }

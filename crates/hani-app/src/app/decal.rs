@@ -29,7 +29,7 @@ use std::sync::{Arc, LazyLock};
 
 use glam::Vec2;
 use hani_core::paint::decal::{BuiltInPicture, Dab, Picture};
-use hani_core::paint::stroke::Lays;
+
 use hani_core::{Change, Entry, NodeId};
 use iced::widget::{button, column, row, text};
 use iced::{Element, Length, Task};
@@ -538,6 +538,7 @@ impl Hani {
             (Some(slots), None) => Some((slots, held.inks_on(0))),
             _ => None,
         };
+        let finish = self.stamps_a_finish();
         let volume = self.doc.active_volume();
         let voxel = volume.voxel_size();
         let along = dab.along.normalize_or_zero();
@@ -585,10 +586,18 @@ impl Hani {
                     Vec2::new((i as f32 + 0.5) / cells as f32, (j as f32 + 0.5) / cells as f32);
                 let (colour, amount) = match &slotted {
                     Some((slots, inks)) => dab.shows_slots(slots, inks, middle),
-                    None => match dab.shows(picture, middle) {
-                        (Lays::Colour(colour), amount) => (colour, amount),
-                        (Lays::Finish(_), amount) => (FINISH_SHOWN, amount),
-                    },
+                    None => dab.shows(picture, middle),
+                };
+                // Of the voxel at the middle of the cell: the mask holds a
+                // dab off, and a finish shows only where it takes over.
+                let on = ((a + b + c + d) * 0.25 + along * voxel) / voxel;
+                let on = on.round().as_ivec3();
+                let free = hani_core::mask::free(volume.mask().at(on));
+                let (colour, amount) = if finish {
+                    let before = volume.paint().at(on);
+                    (FINISH_SHOWN, dab.shows_finish(picture, middle, before, free))
+                } else {
+                    (colour, amount * free)
                 };
                 if amount < 0.02 {
                     continue;
@@ -625,20 +634,16 @@ impl Hani {
             return false;
         }
         let name = self.painting.decal.held().name.clone();
-        self.doc
-            .active_volume_mut()
-            .add_layer(format!("Decal: {name}"), hani_core::paint::layers::Blend::Normal)
-            .is_some()
+        let volume = self.doc.active_volume_mut();
+        super::decal_slots::add_decal_layer(volume, &name, super::layers::Metal::No).is_some()
     }
 
     /// Whether the active layer is not a decal's own, so that a dab makes
     /// one over it (`Hani::decal_layer`).
     fn wants_a_decal_layer(&self) -> bool {
-        use hani_core::paint::layers::Blend;
         let layers = self.doc.active_volume().layers();
         let active = &layers.metas()[layers.active()];
-        // A Varnish layer holds finishes, never a decal's colours.
-        !(active.name.starts_with("Decal") && !active.metal && active.blend != Blend::Varnish)
+        !super::decal_slots::is_a_decals(active, super::layers::Metal::No)
     }
 
     /// Whether the layers a dab may make, its own and its metal slots'

@@ -30,6 +30,9 @@ use rustc_hash::{FxHashMap, FxHasher};
 
 use crate::body::{Document, Node, NodeId};
 use crate::brick::{Brick, BrickCoord, INSIDE, OUTSIDE};
+use crate::paint::flatten::TooManyLayers;
+use crate::paint::joined::{Added, Brings};
+use crate::paint::layers::{LayerId, LayerMeta};
 use crate::tally::{self, Grid, Part};
 use crate::undo::Change;
 use crate::volume::Volume;
@@ -340,6 +343,16 @@ pub enum BakeRefusal {
     Hidden,
     /// There is nothing in it.
     Empty,
+    /// The body it makes, or one on the way to it, would hold more layers of
+    /// paint than a body does.
+    Layers(TooManyLayers),
+}
+
+/// The layers of a body rows are being joined into, before any is.
+struct Joined {
+    metas: Vec<LayerMeta>,
+    active: LayerId,
+    brings: Brings,
 }
 
 impl Document {
@@ -683,9 +696,40 @@ impl Document {
         if !self.nodes()[range].iter().any(Node::is_body) {
             return Err(BakeRefusal::Empty);
         }
+        self.layers_once_joined(folder).map_err(BakeRefusal::Layers)?;
         let mut changes = Vec::new();
         self.collapse(folder, &mut changes);
         Ok(changes)
+    }
+
+    /// The layers of the body [`Document::collapse`] makes of a row, with the
+    /// one in hand, and what that body would bring into another: the most
+    /// there can be. `None` of a row with no body in it. Refused where any
+    /// body on the way would come to more layers than one holds.
+    fn layers_once_joined(&self, row: NodeId) -> Result<Option<Joined>, TooManyLayers> {
+        if let Some(volume) = self.volume(row) {
+            let layers = volume.layers();
+            let (metas, active) = (layers.metas(), layers.active_id());
+            return Ok(Some(Joined { metas, active, brings: volume.brings() }));
+        }
+        let combines = self.combines(row);
+        let mut base: Option<Joined> = None;
+        for child in self.children_of(row) {
+            let Some(joining) = self.layers_once_joined(child)? else {
+                continue;
+            };
+            let adds = !combines || self.bool_state(child).op == BoolOp::Add;
+            match &mut base {
+                None => base = Some(joining),
+                Some(base) if adds => {
+                    base.metas = joining.brings.into_stack(&base.metas, base.active)?;
+                    base.brings = base.brings.and(joining.brings);
+                }
+                // A cut and a keep leave the paint as it is.
+                Some(_) => {}
+            }
+        }
+        Ok(base)
     }
 
     /// Collapse one folder into its first body, recursing into folders
@@ -717,22 +761,29 @@ impl Document {
             .collect();
 
         let mut removed = Vec::new();
+        let mut added = None;
         self.volume_mut(base)?.begin_stroke();
         for (operand, op, soft) in ops {
             let at = self.index_of(operand)?;
             let node = self.remove(at);
             if let (Some(from), Some(into)) = (node.volume(), self.volume_mut(base)) {
-                match op {
-                    BoolOp::Add if soft <= 0.0 => drop(into.union_from(from)),
+                let more = match op {
+                    BoolOp::Add if soft <= 0.0 => into.union_telling(from, None).added,
                     BoolOp::Add => {
                         into.combine_from(from, op, soft);
-                        into.union_paint_from(from, None);
+                        into.union_paint_from(from, None)
                     }
-                    BoolOp::Cut | BoolOp::Keep => into.combine_from(from, op, soft),
-                }
+                    BoolOp::Cut | BoolOp::Keep => {
+                        into.combine_from(from, op, soft);
+                        None
+                    }
+                };
+                added = Added::and(added, more);
             }
             removed.push(Change::NodeRemoved { at, node: Box::new(node) });
         }
+        // Before the stroke's, as a merge has it (`Document::take_merged`).
+        changes.extend(added.map(|added: Added| added.change(base)));
         if let Some(edit) = self.volume_mut(base)?.end_stroke().filter(|edit| !edit.is_empty()) {
             changes.push(Change::Bricks { body: base, edit });
         }
