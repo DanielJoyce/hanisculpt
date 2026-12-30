@@ -622,7 +622,6 @@ impl Work {
             }
             self.asked.retain(|asked| !asked.chunks.is_empty());
         }
-        self.note_ball(radius);
     }
 
     /// Let go what is being copied to be sent off, and ask for it again.
@@ -644,6 +643,10 @@ impl Work {
         self.running.retain(|(_, chunks)| !chunks.is_empty());
     }
 
+    /// A stamp or a film reads by this ball. Asked where one does, and not
+    /// where chunks are asked for: what is asked for ahead of need goes from
+    /// the last ball to the first, and noted as it was asked for, the ball
+    /// in the hand was the one let go.
     fn note_ball(&mut self, radius: f32) {
         self.balls.retain(|held| *held != radius);
         self.balls.push(radius);
@@ -688,7 +691,7 @@ impl ReliefCache {
 
 /// How many balls a body remembers paint asked for, and so how many closings
 /// are kept: the pooling's ball and the brushes' last few.
-const MOST_BALLS: usize = 4;
+pub(super) const MOST_BALLS: usize = 4;
 
 /// How many chunks are worked out first where there is a time to be done
 /// by, to tell the pace from ([`Relief::cover_until`]).
@@ -883,6 +886,12 @@ impl Volume {
         self.relief_cache().work().is_busy()
     }
 
+    /// How many balls' closings are kept.
+    #[cfg(test)]
+    pub(super) fn balls_kept(&self) -> usize {
+        self.relief_cache().take().map_or(0, |relief| relief.closings.len())
+    }
+
     /// How many bricks wait to be put together again.
     #[cfg(test)]
     pub(super) fn films_waiting(&self) -> usize {
@@ -958,6 +967,8 @@ impl Volume {
                 closing.file(built, since);
             }
             relief.rebuild_stale(self);
+            let work = cache.work();
+            Relief::keep_only(self.kept_relief(&mut kept), &work.balls, self.pooling_reach());
         }
         self.restack_waiting(None);
     }

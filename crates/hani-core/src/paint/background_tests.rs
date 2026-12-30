@@ -10,7 +10,7 @@ use glam::{IVec3, Vec3};
 
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, Stamp, Symmetry};
-use crate::paint::ball::{Relief, relief_in_background, set_relief_in_background};
+use crate::paint::ball::{MOST_BALLS, Relief, relief_in_background, set_relief_in_background};
 use crate::paint::catch::{Drybrush, Sponge};
 use crate::paint::field::Rgba;
 use crate::paint::layers::Blend;
@@ -199,6 +199,73 @@ fn the_end_of_a_sculpt_stroke_sends_its_relief_off_and_it_comes_back_fresh() {
         }
     }
     assert_eq!(worst, 0.0, "sent off and worked out whole differ by {worst}");
+}
+
+/// Twelve brush sizes, one a tenth larger than the last, and the fixture's
+/// middle, where each is read.
+fn sizes() -> impl Iterator<Item = f32> {
+    (0..12).map(|step| 0.3 * 1.1_f32.powi(step))
+}
+const MIDDLE: (Vec3, Vec3) = (Vec3::splat(-0.2), Vec3::splat(0.2));
+
+/// Read by a ball of `radius` as a stamp does in the background: asked, and
+/// asked again each frame until it is ready.
+fn wait_for(volume: &mut Volume, radius: f32) {
+    let patience = Patience::with("the relief of one ball");
+    while !volume.relief_ready(radius, MIDDLE.0, MIDDLE.1) {
+        volume.pump_relief();
+        patience.wait();
+    }
+}
+
+/// A brush size dragged from end to end keeps the closings of the last few
+/// balls beside the pooling's, on either road, and the last of them can be
+/// read (issue 557: each size of the drag kept one of its own for as long as
+/// the shape did not change).
+#[test]
+fn a_sweep_of_the_brush_size_keeps_the_last_few_balls() {
+    let last = sizes().last().expect("twelve");
+    let mut at_once = rods();
+    wash(&mut at_once);
+    for radius in sizes() {
+        drop(at_once.relief_near(radius, MIDDLE.0, MIDDLE.1));
+        assert!(at_once.balls_kept() <= MOST_BALLS + 1, "{} balls kept", at_once.balls_kept());
+    }
+    assert!(at_once.relief_near(last, MIDDLE.0, MIDDLE.1).covers(last, MIDDLE.0, MIDDLE.1));
+
+    let mut volume = rods();
+    wash(&mut volume);
+    in_background(|| {
+        for radius in sizes() {
+            wait_for(&mut volume, radius);
+            // The one asked for has its place before the oldest is let go.
+            assert!(volume.balls_kept() <= MOST_BALLS + 2, "{} balls kept", volume.balls_kept());
+        }
+        settle(&mut volume);
+        volume.finish_relief();
+        assert!(volume.balls_kept() <= MOST_BALLS + 1, "{} balls kept", volume.balls_kept());
+        assert!(volume.relief_ready(last, MIDDLE.0, MIDDLE.1), "the last was let go");
+    });
+}
+
+/// Entering Paint asks ahead for the whole body by every ball remembered and
+/// by the pooling's, and keeps the ball in the hand: its first stamp finds it
+/// ready, wherever it is laid.
+#[test]
+fn the_ball_in_the_hand_is_ready_once_all_that_was_asked_ahead_is() {
+    let mut volume = rods();
+    wash(&mut volume);
+    in_background(|| {
+        for radius in sizes().take(MOST_BALLS) {
+            wait_for(&mut volume, radius);
+        }
+        let hand = sizes().nth(MOST_BALLS - 1).expect("one of the twelve");
+        // The pooling's ball is a new one, to be worked out with the rest.
+        volume.set_pooling_reach(0.7);
+        volume.ask_relief_ahead();
+        settle(&mut volume);
+        assert!(volume.relief_ready(hand, LOW, HIGH), "the first stamp waits");
+    });
 }
 
 /// A light ground all over the fixture, and a dark wash at one end of it.
