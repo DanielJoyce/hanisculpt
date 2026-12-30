@@ -456,6 +456,52 @@ fn a_shape_undone_is_not_forgotten_in_transform() {
     assert!(waits(&app), "Transform had the shape forgotten");
 }
 
+/// Nor is it joined on the way out with Place still in hand, to whichever
+/// workspace: the part is Transform's until it is put away. In Sculpt again
+/// the shape waits, and is joined as any other.
+#[test]
+fn a_shape_that_waits_is_left_alone_on_the_way_out_of_transform() {
+    for to in [Workspace::Sculpt, Workspace::Paint, Workspace::Print] {
+        let (mut app, _) = one_remembered();
+        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        let entries = app.history.stats().undo_entries;
+        update(&mut app, Message::RailChosen(Rail::Place));
+        assert!(app.inserting(), "Place took nothing up: {}", app.status);
+        update(&mut app, Message::WorkspaceChosen(to));
+        assert!(!app.inserting(), "{to:?}: the part came along");
+        assert_eq!(app.doc.node_count(), 3, "{to:?}: joined unasked");
+        assert_eq!(app.history.stats().undo_entries, entries, "{to:?}: an entry unasked");
+
+        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+        assert!(waits(&app), "{to:?}: the shape is forgotten in its folder");
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        assert_eq!(app.doc.node_count(), 1, "{to:?}: {}", app.status);
+    }
+}
+
+/// And one undone in Transform is not forgotten on that way out: redone in
+/// Sculpt, it waits again.
+#[test]
+fn a_shape_undone_in_transform_waits_once_it_is_redone_in_sculpt() {
+    let (mut app, _) = one_remembered();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::RailChosen(Rail::Place));
+    let mut steps = 0;
+    while app.doc.node_count() > 1 {
+        update(&mut app, Message::Undo);
+        steps += 1;
+    }
+    assert!(app.inserting(), "the undo put Place down: {}", app.status);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    for _ in 0..steps {
+        update(&mut app, Message::Redo);
+    }
+    assert_eq!(app.doc.node_count(), 3, "{}", app.status);
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+    assert!(waits(&app), "the way out of Transform had the shape forgotten");
+}
+
 /// Leaving Sculpt is an insert put away, for Transform too, and though Place
 /// is what Transform takes up on the way in: the shape is joined.
 #[test]
