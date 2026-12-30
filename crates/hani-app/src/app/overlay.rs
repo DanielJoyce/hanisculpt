@@ -42,10 +42,12 @@ impl Hani {
         // Mask mode never selects -- see the press dispatch -- so the ring must
         // not say a press would.
         let masking = (self.tool == Tool::Mask).then(|| self.mask_op());
+        let brush = self.effective_brush();
         cursor::build(
             &mut batch,
             volume,
-            &self.effective_brush(),
+            &brush,
+            self.profile_for(brush),
             self.framed_symmetry(),
             MIRROR_CENTRE,
             self.hover,

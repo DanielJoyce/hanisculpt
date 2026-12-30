@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! A stroke under a symmetry carries the image of its pattern to each
-//! twin (issue 432): on a body the symmetry maps to itself, what every
-//! writer that honours a pattern leaves is its own image under every copy
-//! of the symmetry. Mirrors, turns, and both together.
+//! A stroke under a symmetry carries the image of its pattern (issue 432)
+//! and of the picture on its tip (issue 593) to each twin: on a body the
+//! symmetry maps to itself, what every writer that honours them leaves is
+//! its own image under every copy of the symmetry. Mirrors, turns, and both
+//! together, and from the stroke's first stamp, which has no tangent.
 //!
 //! The writers: the classic brushes (with a held Smooth's frame), a brush
-//! of actions, a layer, the mask's Raise and Blur, and paint. Move and a
-//! picture pressed in take no pattern.
+//! of actions (with a held Smooth's frame), a layer, the mask's Raise and
+//! Blur, and paint. Move and a picture pressed in take no pattern, and only
+//! a brush of actions has a tip.
 
 use glam::{IVec3, Vec3};
 
+use super::alpha::Alpha;
 use super::compound::{Actions, Compound, Layer, Profile};
 use crate::mask::stroke::MaskStroke;
 use crate::paint::stroke::{Lay, Mode, PaintStroke, Pigment};
@@ -40,17 +43,24 @@ enum Writer {
     /// A Smooth whose frame is ended by the caller, as the studio's are.
     HeldSmooth,
     Actions,
+    /// A brush of the one action Smooth, its frame ended by the caller: its
+    /// stamps are kept, tip and all, and laid when the frame ends.
+    HeldActions,
     Layer,
     Mask(MaskOp),
     Paint,
 }
 
-const WRITERS: [Writer; 9] = [
+/// The writers that a tip's picture is laid by.
+const TIPPED: [Writer; 3] = [Writer::Actions, Writer::HeldActions, Writer::Layer];
+
+const WRITERS: [Writer; 10] = [
     Writer::Classic(BrushKind::Draw),
     Writer::Classic(BrushKind::Inflate),
     Writer::Classic(BrushKind::Clay),
     Writer::HeldSmooth,
     Writer::Actions,
+    Writer::HeldActions,
     Writer::Layer,
     Writer::Mask(MaskOp::Raise),
     Writer::Mask(MaskOp::Blur),
@@ -58,15 +68,35 @@ const WRITERS: [Writer; 9] = [
 ];
 
 /// A short stroke on the ball, out along `towards`: three stamps, about
-/// two voxels from first to last.
+/// two voxels from first to last. The first has not travelled, and has no
+/// tangent.
 fn stroke(towards: Vec3) -> Vec<Stamp> {
-    let side = towards.cross(Vec3::new(0.3, 1.0, -0.2)).normalize();
+    stroke_along(towards, towards.cross(Vec3::new(0.3, 1.0, -0.2)).normalize())
+}
+
+/// [`stroke`], drawn towards `side`.
+fn stroke_along(towards: Vec3, side: Vec3) -> Vec<Stamp> {
     (0..3)
         .map(|step| {
             let out = (towards + side * (step as f32 * 0.03)).normalize();
-            Stamp::new(CENTRE + out * BALL, out, BrushDirection::Add).with_tangent(side)
+            let stamp = Stamp::new(CENTRE + out * BALL, out, BrushDirection::Add);
+            if step == 0 { stamp } else { stamp.with_tangent(side) }
         })
         .collect()
+}
+
+/// A picture that is its own image under no reflection and no turn: higher
+/// to the right than to the left, and to the top than to the bottom, by
+/// different amounts.
+fn lopsided() -> Alpha {
+    const SIZE: usize = 24;
+    let heights: Vec<f32> = (0..SIZE * SIZE)
+        .map(|index| {
+            let (column, row) = ((index % SIZE) as f32, (index / SIZE) as f32);
+            0.1 + (0.6 * column + 0.25 * (SIZE as f32 - row)) / SIZE as f32
+        })
+        .collect();
+    Alpha::from_heights(SIZE, SIZE, &heights).expect("a square of finite heights")
 }
 
 /// A mask the symmetries all map to itself, for Blur to blur: shells of
@@ -80,6 +110,18 @@ fn shells(volume: &mut Volume) {
 
 /// `stamps` laid by `writer` with `pattern` under `symmetry`.
 fn laid(writer: Writer, pattern: Pattern, symmetry: Symmetry, stamps: &[Stamp]) -> Volume {
+    laid_with(writer, pattern, None, symmetry, stamps)
+}
+
+/// [`laid`], with a picture on the tip of a writer that takes one.
+fn laid_with(
+    writer: Writer,
+    pattern: Pattern,
+    tip: Option<&Alpha>,
+    symmetry: Symmetry,
+    stamps: &[Stamp],
+) -> Volume {
+    assert!(tip.is_none() || TIPPED.contains(&writer), "{writer:?} takes no tip");
     let mut volume = ball();
     if writer == Writer::Mask(MaskOp::Blur) {
         shells(&mut volume);
@@ -87,8 +129,9 @@ fn laid(writer: Writer, pattern: Pattern, symmetry: Symmetry, stamps: &[Stamp]) 
     volume.begin_stroke();
     let mut scratch = BrushScratch::new();
     let classic = |kind| Brush { kind, radius: RADIUS, strength: 0.6, pattern, ..Brush::default() };
+    let made_of = if writer == Writer::HeldActions { BrushKind::Smooth } else { BrushKind::Draw };
     let compound = Compound {
-        actions: Actions::of(BrushKind::Draw).expect("Draw is a mix of actions"),
+        actions: Actions::of(made_of).expect("a mix of actions"),
         radius: RADIUS,
         strength: 0.6,
         profile: Profile::default(),
@@ -103,7 +146,7 @@ fn laid(writer: Writer, pattern: Pattern, symmetry: Symmetry, stamps: &[Stamp]) 
     let mut paint = PaintStroke::new();
     paint.begin();
     let red = Pigment { colour: [200, 30, 20], opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
-    if writer == Writer::HeldSmooth {
+    if matches!(writer, Writer::HeldSmooth | Writer::HeldActions) {
         scratch.smooth_by_frames(true);
     }
     for stamp in stamps {
@@ -118,13 +161,13 @@ fn laid(writer: Writer, pattern: Pattern, symmetry: Symmetry, stamps: &[Stamp]) 
                 CENTRE,
                 &mut scratch,
             ),
-            Writer::Actions => {
-                compound.apply_symmetric(&mut volume, stamp, None, symmetry, CENTRE, &mut scratch)
+            Writer::Actions | Writer::HeldActions => {
+                compound.apply_symmetric(&mut volume, stamp, tip, symmetry, CENTRE, &mut scratch)
             }
             Writer::Layer => compound.lay_symmetric(
                 &mut volume,
                 stamp,
-                None,
+                tip,
                 symmetry,
                 CENTRE,
                 &mut layer,
@@ -366,6 +409,107 @@ fn every_writer_under_every_symmetry_carries_the_image_of_its_pattern() {
     assert!(wrong.is_empty(), "off the image:\n{}", wrong.join("\n"));
 }
 
+/// The picture on a tip lies on each copy as its image there, under every
+/// symmetry, alone and together with a pattern (issue 593). The frame it is
+/// read by was made of the copy's own normal and tangent by a cross product,
+/// which a reflection turns over: under X alone, 1458 voxels of this stroke
+/// by a brush of actions were off their image, by up to 0.21 of a voxel.
+#[test]
+fn every_tip_under_every_symmetry_is_carried_as_its_image() {
+    let picture = lopsided();
+    let (a, b, c) = (0.85, 0.5, 0.35);
+    let ways = [(a, b, c), (a, c, b), (b, a, c), (b, c, a), (c, a, b), (c, b, a)];
+    let mut wrong = Vec::new();
+    for (name, symmetry) in symmetries() {
+        let stamps = ways
+            .iter()
+            .map(|&(x, y, z)| stroke(Vec3::new(x, y, z).normalize()))
+            .find(|stamps| nearest_copy(symmetry, stamps) > CLEAR)
+            .unwrap_or_else(|| panic!("no stroke clear of its copies under {name}"));
+        for writer in TIPPED {
+            for pattern in
+                [Pattern::default(), Pattern { kind: PatternKind::Hair, scale_mm: 4.7, depth: 0.8 }]
+            {
+                let volume = laid_with(writer, pattern, Some(&picture), symmetry, &stamps);
+                // Control: the picture did something here.
+                let plain = laid(writer, pattern, symmetry, &stamps);
+                assert!(
+                    differs(writer, &volume, &plain, &stamps) > 20,
+                    "{writer:?} under {name}: the picture changed nothing"
+                );
+                let (count, most) =
+                    off_its_image(writer, &volume, symmetry, &stamps, tolerance(writer));
+                if count > 0 {
+                    let kind = pattern.kind;
+                    wrong.push(format!("{writer:?} {kind} under {name}: {count}, by {most}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "off the image:\n{}", wrong.join("\n"));
+}
+
+/// The first stamp of a stroke has no tangent, and which way round its
+/// picture lies is a choice: the same choice, carried, on every copy.
+#[test]
+fn a_tip_that_has_not_travelled_is_carried_as_its_image() {
+    let picture = lopsided();
+    let mut wrong = Vec::new();
+    for axis in MirrorAxis::ALL {
+        let symmetry = Symmetry::OFF.with_axis(axis, true);
+        let first = &stroke(Vec3::new(0.62, 0.5, 0.6).normalize())[..1];
+        assert_eq!(first[0].tangent, Vec3::ZERO);
+        for writer in TIPPED {
+            let volume = laid_with(writer, Pattern::default(), Some(&picture), symmetry, first);
+            let (count, most) = off_its_image(writer, &volume, symmetry, first, tolerance(writer));
+            if count > 0 {
+                wrong.push(format!("{writer:?} across {}: {count}, by {most}", axis.label()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "off the image:\n{}", wrong.join("\n"));
+}
+
+/// A stroke on the plane itself: the stamp and its copy lie one over the
+/// other, and what the two leave is its own image across the plane, to
+/// within what the order of the two makes of it with no picture at all
+/// ([`nearest_copy`]; nothing for a stroke along the plane, and at most
+/// 0.018 of a voxel here for one drawn off it).
+#[test]
+fn a_tip_on_the_plane_leaves_its_own_image() {
+    let picture = lopsided();
+    let mut wrong = Vec::new();
+    for axis in MirrorAxis::ALL {
+        let symmetry = Symmetry::OFF.with_axis(axis, true);
+        let off = match axis {
+            MirrorAxis::X => Vec3::X,
+            MirrorAxis::Y => Vec3::Y,
+            MirrorAxis::Z => Vec3::Z,
+        };
+        // Out along the plane, and drawn along it and then across it.
+        let towards = (Vec3::new(0.62, 0.5, 0.6) * (Vec3::ONE - off)).normalize();
+        for side in [towards.cross(off), off] {
+            let stamps = stroke_along(towards, side);
+            for writer in TIPPED {
+                let plain = laid(writer, Pattern::default(), symmetry, &stamps);
+                let (_, order) =
+                    off_its_image(writer, &plain, symmetry, &stamps, tolerance(writer));
+                let volume =
+                    laid_with(writer, Pattern::default(), Some(&picture), symmetry, &stamps);
+                let allowed = tolerance(writer) + order;
+                let (count, most) = off_its_image(writer, &volume, symmetry, &stamps, allowed);
+                if count > 0 {
+                    wrong.push(format!(
+                        "{writer:?} across {} drawn {side}: {count}, by {most} (plain {order})",
+                        axis.label()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "off the image:\n{}", wrong.join("\n"));
+}
+
 /// A pattern with a feature size of 0 or less is off (`Pattern::is_off`):
 /// every writer lays with it, mirrored or not, exactly what it lays with
 /// no pattern at all, as each writer's own check did before the twin was
@@ -436,6 +580,33 @@ proptest::proptest! {
         let (count, most) = off_its_image(writer, &volume, *symmetry, &stamps, tolerance(writer));
         proptest::prop_assert_eq!(
             count, 0, "{:?} {} under {}: off its image by {} at most", writer, kind, name, most
+        );
+    }
+
+    /// The same of the picture on a tip, with a pattern beside it and
+    /// without, and of a stroke drawn any way across the ball.
+    #[test]
+    fn a_tip_under_any_symmetry_is_carried_as_its_image(
+        writer in 0..TIPPED.len(),
+        depth in proptest::option::of(float_in(0.3..=1.0)),
+        which in 0..symmetries().len(),
+        towards in proptest::array::uniform3(float_in(0.1..=1.0)),
+        turned in float_in(0.0..=std::f32::consts::TAU),
+    ) {
+        let writer = TIPPED[writer];
+        let (name, symmetry) = &symmetries()[which];
+        let towards = Vec3::from(towards).normalize();
+        let side = glam::Quat::from_axis_angle(towards, turned) * towards.any_orthonormal_vector();
+        let stamps = stroke_along(towards, side);
+        proptest::prop_assume!(nearest_copy(*symmetry, &stamps) > CLEAR);
+        let pattern = match depth {
+            Some(depth) => Pattern { kind: PatternKind::Hair, scale_mm: 4.7, depth },
+            None => Pattern::default(),
+        };
+        let volume = laid_with(writer, pattern, Some(&lopsided()), *symmetry, &stamps);
+        let (count, most) = off_its_image(writer, &volume, *symmetry, &stamps, tolerance(writer));
+        proptest::prop_assert_eq!(
+            count, 0, "{:?} {} under {}: off its image by {} at most", writer, pattern.kind, name, most
         );
     }
 }

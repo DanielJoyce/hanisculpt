@@ -62,7 +62,7 @@ use super::alpha::Alpha;
 use super::reach::{Further, Touch};
 use super::skip::{Alone, Plane, Skipping, Stamped};
 use super::{
-    BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, FalloffCurve, MAX_STAMP_VOXELS,
+    BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, FalloffCurve, Flip, MAX_STAMP_VOXELS,
     PINCH_PULL_VOXELS, STAMP_FRACTION_OF_RADIUS, Stamp, Symmetry, admit,
 };
 use crate::brick::{INSIDE, OUTSIDE};
@@ -259,6 +259,26 @@ impl Actions {
             && self.smooth == 0.0
     }
 
+    /// Whether a pinch or a gather is all these amounts do. Only then does
+    /// the invert key turn one round, into a spread: see the module
+    /// documentation.
+    pub(super) fn only_pinches(self) -> bool {
+        self.push == 0.0 && self.inflate == 0.0 && self.smooth == 0.0 && self.level == 0.0
+    }
+
+    /// Whether a stroke of these amounts laid the other way does anything
+    /// else: whether the invert key turns the brush round. As the kernel
+    /// reads the direction, action by action, and the one place that says
+    /// so: `the_invert_key_turns_what_says_it_turns` holds it to that.
+    pub fn is_directional(self) -> bool {
+        // Every field named, so that a new action is asked here.
+        let Actions { push, inflate, pinch, gather, smooth: _, level, plane, side } = self;
+        push != 0.0
+            || inflate != 0.0
+            || ((pinch != 0.0 || gather != 0.0) && self.only_pinches())
+            || (level != 0.0 && (plane != 0.0 || side != Side::Both))
+    }
+
     /// What the classic brush of this kind does, or nothing for the two
     /// that are not brushes on the field: Move, which drags the surface
     /// with the pointer, and Paint, which writes no distances at all.
@@ -274,16 +294,11 @@ impl Actions {
         }
     }
 
-    /// The classic brush these amounts are nearest to: the one whose key,
-    /// whose remembered strength and whose answer to "does the invert key
-    /// do anything" a brush made of them goes by.
-    ///
-    /// The last is the one that has to be right. A brush with no push, no
-    /// inflation and no pinch, which levels to the plane under it from
-    /// both sides or not at all, has no opposite, and its family is one of
-    /// the two classic brushes that have none ([`BrushKind::is_directional`]).
-    /// `a_brush_of_a_family_with_no_opposite_has_none` holds that to the
-    /// kernel.
+    /// The classic brush these amounts are nearest to: the one whose key
+    /// and whose remembered strength a brush made of them goes by. Whether
+    /// the invert key turns it round is not the family's to say: a pinch
+    /// that also smooths is of Pinch's family and has no opposite
+    /// ([`Actions::is_directional`]).
     #[debug_ensures(Actions::of(ret).is_some(), "a family is a brush on the field")]
     pub fn family(&self) -> BrushKind {
         if self.push != 0.0 {
@@ -411,10 +426,33 @@ impl Profile {
         self.slope().weight(distance)
     }
 
+    /// Steepest the weight changes between two places `apart`, as a share of
+    /// the radius: the change over the distance. With `apart` nought it is the
+    /// slope itself, which the dome has no end to at its rim.
+    ///
+    /// Only a displacement spread over the profile needs it
+    /// ([`MoveStroke`](super::MoveStroke)), which folds where it changes faster
+    /// than the distance.
+    #[debug_requires(apart >= 0.0, "a distance")]
+    #[debug_ensures(ret > 0.0, "a profile falls somewhere")]
+    pub fn max_slope(self, apart: f32) -> f32 {
+        let Slope { shape, steepness, .. } = self.slope();
+        // The same distance as a share of what the plateau leaves.
+        let share = apart * steepness;
+        let own = match shape.curve() {
+            Some(curve) => curve.max_slope(),
+            // From one place on the dome to the rim, where it is steepest.
+            None if share < 1.0 => ((2.0 - share) / share).sqrt(),
+            None => 1.0 / share,
+        };
+        // No two weights are further apart than one and nought.
+        (own * steepness).min(1.0 / apart)
+    }
+
     /// This profile made ready for a stamp: the plateau brought into its
     /// range and the division it implies done, once and not at every voxel.
     #[inline]
-    pub(super) fn slope(self) -> Slope {
+    pub(crate) fn slope(self) -> Slope {
         let plateau =
             if self.plateau.is_finite() { self.plateau.clamp(0.0, MOST_PLATEAU) } else { 0.0 };
         Slope { shape: self.shape, plateau, steepness: 1.0 / (1.0 - plateau) }
@@ -425,18 +463,24 @@ impl Profile {
 /// voxel in its box, and asked the plain way (bring the plateau into range,
 /// divide, choose) it was a third of what a stamp cost: measured.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Slope {
+pub(crate) struct Slope {
     pub(super) shape: Shape,
     pub(super) plateau: f32,
     /// One over what is left of the radius past the plateau.
     pub(super) steepness: f32,
 }
 
+impl Default for Slope {
+    fn default() -> Self {
+        Profile::default().slope()
+    }
+}
+
 impl Slope {
     /// With no plateau this is the distance as it came, to the bit: nothing
     /// taken from it and one multiplied into it.
     #[inline(always)]
-    pub(super) fn weight(&self, distance: f32) -> f32 {
+    pub(crate) fn weight(&self, distance: f32) -> f32 {
         let along = ((distance - self.plateau) * self.steepness).max(0.0);
         match self.shape {
             Shape::Smooth => FalloffCurve::Smooth.weight(along),
@@ -610,12 +654,6 @@ impl Compound {
         // from somewhere else, and the one that reads its neighbours, need a
         // copy of it; the other two write from the voxel's own value.
         let reads = WARPS || SMOOTHS;
-        let pinch_alone = actions.push == 0.0
-            && actions.inflate == 0.0
-            && actions.smooth == 0.0
-            && actions.level == 0.0;
-        // Pinch turns into spread under the invert key only when it is all
-        // the brush does. See the module documentation.
         // Which way the stroke is going, laid into the surface: what a
         // gather draws toward the line of. Nothing for a stamp that has
         // not travelled.
@@ -623,8 +661,10 @@ impl Compound {
             let lying = stamp.tangent - normal * stamp.tangent.dot(normal);
             lying.try_normalize()
         };
+        // Pinch turns into spread under the invert key only when it is all
+        // the brush does. See the module documentation.
         let pinch_turn = match direction {
-            BrushDirection::Subtract if pinch_alone => -1.0,
+            BrushDirection::Subtract if actions.only_pinches() => -1.0,
             _ => 1.0,
         };
         // The plane: under the brush, or held off it along the normal, on
@@ -921,12 +961,30 @@ struct Frame {
 }
 
 impl Frame {
+    /// Of a stamp a symmetry carried, the frame of the stroke's own stamp,
+    /// carried by the same copy ([`Stamp::twin`]), as
+    /// [`crate::pattern::Pattern::prepare`] reads a pattern: so that each
+    /// copy lays the mirror or turned image of the picture. Made afresh from
+    /// the copy's own normal and tangent it is not that: a reflection turns
+    /// a cross product over, and the direction taken for a stamp that has
+    /// not travelled is not the image of the one the stroke's stamp takes
+    /// (issue 593).
     fn of(stamp: &Stamp) -> Self {
-        let out = stamp.normal.normalize_or(Vec3::Z);
+        if stamp.twin == Flip::IDENTITY {
+            return Self::across(stamp.normal, stamp.tangent);
+        }
+        let back = stamp.twin.inverse();
+        let own = Self::across(back.direction(stamp.normal), back.direction(stamp.tangent));
+        Self { along: stamp.twin.direction(own.along), across: stamp.twin.direction(own.across) }
+    }
+
+    /// Across a surface facing `normal`, for a stroke going along `tangent`.
+    fn across(normal: Vec3, tangent: Vec3) -> Self {
+        let out = normal.normalize_or(Vec3::Z);
         // The stroke's direction, laid into the surface. A stamp that has
         // not travelled has none: then any direction across the surface
         // does, and the same one each time.
-        let lying = stamp.tangent - out * stamp.tangent.dot(out);
+        let lying = tangent - out * tangent.dot(out);
         let along = if lying.length_squared() > 1e-12 {
             lying.normalize()
         } else {
@@ -2387,20 +2445,10 @@ mod tests {
         }
 
         proptest! {
-            /// Every brush has a family, and the family of anything that
-            /// moves the surface one way has an opposite.
+            /// Every brush has a family, which is a brush on the field.
             #[test]
             fn every_brush_has_a_family(actions in loose()) {
-                let actions = actions.legal();
-                let family = actions.family();
-                prop_assert!(Actions::of(family).is_some());
-                let one_way = actions.push != 0.0
-                    || actions.inflate != 0.0
-                    || actions.pinch != 0.0
-                    || actions.gather != 0.0
-                    || (actions.level != 0.0
-                        && (actions.side != Side::Both || actions.plane != 0.0));
-                prop_assert_eq!(family.is_directional(), one_way);
+                prop_assert!(Actions::of(actions.legal().family()).is_some());
             }
 
             /// Any amounts at all are brought to what a brush can be, and
@@ -2438,19 +2486,34 @@ mod tests {
             // Each case stamps a ball: fewer of them.
             #![proptest_config(ProptestConfig::with_cases(32))]
 
-            /// A brush whose family is a classic brush with no opposite
-            /// has none itself: the invert key changes nothing it does.
-            /// The application asks the family whether to invert at all,
-            /// so a family that said "no opposite" of a brush that has one
-            /// would be a brush that cannot be turned round.
+            /// The invert key turns round the brushes that say it does, and
+            /// no other: stamped on a slope both ways, the fields differ
+            /// where [`Actions::is_directional`] says that they do and are
+            /// the same to the bit where it says not. In stamps that build
+            /// up, and in one layer (issue 440). An amount too small to
+            /// show is not drawn, nor a plane so far off the surface that
+            /// there is nothing between the two to level.
             #[test]
-            fn a_brush_of_a_family_with_no_opposite_has_none(
-                smooth in 0.0_f32..=1.0,
-                level in 0.0_f32..=1.0,
-                radius in 4.0_f32..12.0,
+            fn the_invert_key_turns_what_says_it_turns(
+                parts in proptest::array::uniform6(prop_oneof![Just(0.0_f32), 0.3_f32..=1.0]),
+                turned in proptest::array::uniform4(any::<bool>()),
+                plane in prop_oneof![Just(0.0_f32), float_in(0.1..=0.4), float_in(-0.4..=-0.1)],
+                side in prop_oneof![Just(Side::Both), Just(Side::Fill), Just(Side::Cut)],
+                radius in 6.0_f32..12.0,
             ) {
-                let actions = Actions { smooth, level, ..Actions::default() };
-                prop_assert!(!actions.family().is_directional());
+                let [push, inflate, pinch, gather, smooth, level] = parts;
+                let signed = |amount: f32, turned: bool| if turned { -amount } else { amount };
+                let actions = Actions {
+                    push: signed(push, turned[0]),
+                    inflate: signed(inflate, turned[1]),
+                    pinch: signed(pinch, turned[2]),
+                    gather: signed(gather, turned[3]),
+                    smooth,
+                    level,
+                    plane,
+                    side,
+                }
+                .legal();
                 let compound = Compound {
                     actions,
                     radius,
@@ -2460,24 +2523,35 @@ mod tests {
                 };
                 let towards = stroke()[0];
                 let at = CENTRE + towards * RADIUS;
-                let (mut added, mut taken) = (ball(), ball());
-                for (volume, direction) in [
-                    (&mut added, BrushDirection::Add),
-                    (&mut taken, BrushDirection::Subtract),
-                ] {
-                    let stamp = Stamp::new(at, towards, direction).with_tangent(Vec3::Z);
-                    compound.apply(volume, &stamp, None, &mut BrushScratch::new());
-                }
-                for z in 20..80 {
-                    for y in 20..80 {
-                        for x in 20..80 {
-                            let voxel = glam::IVec3::new(x, y, z);
-                            prop_assert_eq!(
-                                added.sample_voxel(voxel).to_bits(),
-                                taken.sample_voxel(voxel).to_bits()
+                // The normal leans off the ball's, so that there is
+                // something on both sides of the plane.
+                let normal = (towards + Vec3::new(0.2, 0.5, -0.3)).normalize();
+                for in_a_layer in [false, true] {
+                    let [added, taken] = DIRECTIONS.map(|direction| {
+                        let mut volume = ball();
+                        let stamp = Stamp::new(at, normal, direction).with_tangent(Vec3::Z);
+                        let scratch = &mut BrushScratch::new();
+                        if in_a_layer {
+                            volume.begin_stroke();
+                            compound.lay_symmetric(
+                                &mut volume,
+                                &stamp,
+                                None,
+                                Symmetry::OFF,
+                                Vec3::ZERO,
+                                &mut Layer::default(),
+                                scratch,
                             );
+                        } else {
+                            compound.apply(&mut volume, &stamp, None, scratch);
                         }
-                    }
+                        volume
+                    });
+                    prop_assert_eq!(
+                        crate::testing::voxels_that_differ(&added, &taken).0 != 0,
+                        actions.is_directional(),
+                        "{:?}, in a layer {}", actions, in_a_layer
+                    );
                 }
             }
 

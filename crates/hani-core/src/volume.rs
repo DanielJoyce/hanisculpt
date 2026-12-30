@@ -2206,6 +2206,23 @@ impl Volume {
         region: &mut FieldRegion,
         brick_at: impl Fn(BrickCoord) -> Option<&'a Brick> + Sync,
     ) {
+        Self::copy_box(lo, hi, region, brick_at, |brick, from, row| match brick {
+            None => row.fill(OUTSIDE),
+            Some(Brick::Uniform(value)) => row.fill(*value),
+            Some(Brick::Dense(data)) => row.copy_from_slice(&data[from..from + row.len()]),
+        });
+    }
+
+    /// The copy itself, of the field or of the mask: `held` finds what is at
+    /// a brick, once for each plane of it, and `lay` writes a run along X of
+    /// it, from the index in the brick it is given.
+    fn copy_box<B>(
+        lo: IVec3,
+        hi: IVec3,
+        region: &mut FieldRegion,
+        held: impl Fn(BrickCoord) -> B + Sync,
+        lay: impl Fn(&B, usize, &mut [f32]) + Sync,
+    ) {
         /// Samples in the box below which the copy stays on one core.
         const PARALLEL_SNAPSHOT_THRESHOLD: usize = 8 * BRICK_VOXELS;
 
@@ -2238,24 +2255,16 @@ impl Volume {
                     }
 
                     let run = (to_x - from_x + 1) as usize;
-                    let brick = brick_at(coord);
+                    let brick = held(coord);
 
                     for wy in from_y..=to_y {
                         let start = ((from_x - lo.x) + (wy - lo.y) * size.x) as usize;
-                        let destination = &mut slab[start..start + run];
-
-                        match brick {
-                            None => destination.fill(OUTSIDE),
-                            Some(Brick::Uniform(value)) => destination.fill(*value),
-                            Some(Brick::Dense(data)) => {
-                                let source = brick_index(
-                                    (from_x - brick_lo.x) as usize,
-                                    (wy - brick_lo.y) as usize,
-                                    (wz - brick_lo.z) as usize,
-                                );
-                                destination.copy_from_slice(&data[source..source + run]);
-                            }
-                        }
+                        let from = brick_index(
+                            (from_x - brick_lo.x) as usize,
+                            (wy - brick_lo.y) as usize,
+                            (wz - brick_lo.z) as usize,
+                        );
+                        lay(&brick, from, &mut slab[start..start + run]);
                     }
                 }
             }
@@ -3073,55 +3082,21 @@ impl Volume {
     /// own rule, so the average is available at every voxel of the core box
     /// without a bounds check at the rim.
     pub fn snapshot_mask(&self, lo: IVec3, hi: IVec3, region: &mut FieldRegion) {
-        let _copying = tally::during(Part::Copying);
-        let lo = lo - IVec3::ONE;
-        let hi = hi + IVec3::ONE;
-        let size = hi - lo + IVec3::ONE;
         let mask = &self.mask;
-        let values = region.resize(lo, hi);
-        tally::copied(|| size_of_val(&*values));
-
-        let b_min = BrickCoord::containing(lo).0;
-        let b_max = BrickCoord::containing(hi).0;
-        for bz in b_min.z..=b_max.z {
-            for by in b_min.y..=b_max.y {
-                for bx in b_min.x..=b_max.x {
-                    let coord = BrickCoord::new(bx, by, bz);
-                    // **Resolved once per brick and not once per voxel.** The
-                    // slab exists precisely so a hot loop does no map lookups,
-                    // and a per-voxel `at` here would be 3.5 million probes on
-                    // the box an r80 brush snapshots.
-                    let slab = mask.slab(coord);
-                    let uniform = slab.fill().map(|byte| mask.resolve(byte) as f32);
-                    let origin = coord.origin();
-                    let from = lo.max(origin);
-                    let to = hi.min(coord.max_voxel());
-                    if from.cmpgt(to).any() {
-                        continue;
-                    }
-                    for z in from.z..=to.z {
-                        for y in from.y..=to.y {
-                            for x in from.x..=to.x {
-                                let index =
-                                    (x - lo.x) + (y - lo.y) * size.x + (z - lo.z) * size.x * size.y;
-                                let local = IVec3::new(x, y, z) - origin;
-                                values[index as usize] = match uniform {
-                                    Some(value) => value,
-                                    None => {
-                                        let byte = slab.byte_at(brick_index(
-                                            local.x as usize,
-                                            local.y as usize,
-                                            local.z as usize,
-                                        ));
-                                        mask.resolve(byte) as f32
-                                    }
-                                };
-                            }
-                        }
-                    }
+        let read = |byte| f32::from(mask.resolve(byte));
+        Self::copy_box(
+            lo,
+            hi,
+            region,
+            |coord| mask.slab(coord),
+            |slab, from, row| match slab {
+                MaskSlab::Dense(data) => {
+                    let bytes = &data[from..from + row.len()];
+                    row.iter_mut().zip(bytes).for_each(|(value, &byte)| *value = read(byte));
                 }
-            }
-        }
+                _ => row.fill(read(slab.byte_at(from))),
+            },
+        );
     }
 
     /// Whether paint at `cell` is on THIS body's surface: the cell is in

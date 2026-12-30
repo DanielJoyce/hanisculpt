@@ -178,7 +178,6 @@ fn what_reads_the_body_finds_the_line_laid_whole() {
     update(&mut app, Message::Redo);
     assert!(body_bytes(&app) == reference, "undo: it was not the whole line");
 
-    let (middle, _) = super::sketch_stroke_tests::ball(&app);
     let does: [(&str, Message); 6] = [
         ("save", Message::SaveChosen(Some(path.clone()))),
         ("workspace", Message::WorkspaceChosen(Workspace::Paint)),
@@ -188,8 +187,9 @@ fn what_reads_the_body_finds_the_line_laid_whole() {
         (
             "a press",
             Message::Pointer(PointerEvent::Pressed {
-                button: PointerButton::Right,
-                position: vector(middle),
+                button: PointerButton::Left,
+                // Off the model, where it lays nothing.
+                position: vector(Vec2::splat(2.0)),
                 size: SIZE,
             }),
         ),
@@ -218,9 +218,9 @@ fn a_press_on_a_frame_and_a_close_find_the_line_laid_whole() {
         let mut app = owing(Setup::Brush);
         let entries = app.history.stats().undo_entries;
         if press {
-            // Off the model, where it turns the view and lays nothing.
+            // Off the model, where it lays nothing.
             let position = vector(Vec2::splat(2.0));
-            let button = PointerButton::Right;
+            let button = PointerButton::Left;
             app.on_pointer(PointerEvent::Pressed { button, position, size: SIZE });
         } else {
             drop(app.end_gestures());

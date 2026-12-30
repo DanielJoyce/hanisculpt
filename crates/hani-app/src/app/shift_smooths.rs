@@ -167,13 +167,34 @@ impl Hani {
     }
 
     /// Which way a stroke of the brush in hand begun as `begun` goes. Some
-    /// brushes have no opposite.
+    /// brushes have no opposite, and one of those goes the one way there is,
+    /// its ring with it.
     pub(super) fn direction_begun(&self, begun: Begun) -> BrushDirection {
-        if begun.inverted && self.brush.kind.is_directional() {
+        if begun.inverted && self.turns_round(begun) {
             BrushDirection::Subtract
         } else {
             BrushDirection::Add
         }
+    }
+
+    /// Whether a stroke begun as `begun` has an opposite. The brush in hand
+    /// by what it is made of, and not by the classic brush it goes by: a
+    /// pinch that also smooths goes by Pinch and has none (issue 440). An
+    /// insert, a cable and the stamp have one whatever brush is under them,
+    /// and a smoothing of the shape has none whatever brush it is held over.
+    fn turns_round(&self, begun: Begun) -> bool {
+        if self.bench() == Bench::Painting {
+            return self.brush.kind.is_directional();
+        }
+        if begun.smooths != Smooths::No {
+            return false;
+        }
+        self.inserting()
+            || self.stamping()
+            || match self.studio.custom {
+                Some(actions) => actions.is_directional(),
+                None => self.brush.kind.is_directional(),
+            }
     }
 
     /// What a stroke of the mask does: raise, lower or blur. The stroke

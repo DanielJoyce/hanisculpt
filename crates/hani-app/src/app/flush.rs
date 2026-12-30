@@ -328,6 +328,8 @@ impl Hani {
     pub(super) fn put_document(&mut self, doc: Document) {
         // Nobody wants a crash net of what goes. See `app/autosave.rs`.
         self.give_up_autosave();
+        // Nor the rest of a drag on it. See `app/rows.rs`.
+        self.drop_the_drag_owed();
         let (_, paid) = self.replace_document(|_| doc.into());
         // An answer that let the document go was about the one that went.
         self.let_go = None;
@@ -335,6 +337,10 @@ impl Hani {
         self.let_a_body_go = false;
         // And so was what it is kept as, and a question about its name.
         self.shelf.another_document();
+        // The sizes and strengths the tools were left at were for it too. Not
+        // in `replace_document`: a visit to the workbench is to set brushes
+        // up, and what is set there is for the document that waits.
+        self.tools_start_afresh();
         debug_assert_eq!(paid.units(), 0, "a release paid at a swap asked for a task");
     }
 

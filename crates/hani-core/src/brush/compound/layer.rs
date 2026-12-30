@@ -694,12 +694,8 @@ impl Compound {
         layer.last[which] = Some(centre);
         let line = layer.line;
 
-        let pinch_alone = actions.push == 0.0
-            && actions.inflate == 0.0
-            && actions.smooth == 0.0
-            && actions.level == 0.0;
         let pinch_turn = match direction {
-            BrushDirection::Subtract if pinch_alone => -1.0,
+            BrushDirection::Subtract if actions.only_pinches() => -1.0,
             _ => 1.0,
         };
         let plane_point = if actions.plane != 0.0 {

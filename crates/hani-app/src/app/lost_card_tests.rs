@@ -77,7 +77,7 @@ fn the_hook_keeps_what_is_in_no_file() {
 fn the_hook_says_how_it_went() {
     let scratch = Scratch::new("card-says");
     let mut app = lending_over(&scratch);
-    app.lost_card.lends_since = Instant::now().checked_sub(SOON + Duration::from_secs(1));
+    app.lost_card.lends_since = Some(hani_core::testing::ago(SOON + Duration::from_secs(1)));
     with_an_update(&mut app, &scratch);
     pressed(&mut app);
     // A folder where the net goes.
@@ -280,7 +280,7 @@ fn what_was_asked_of_the_old_window_closes_the_new() {
 fn a_card_lost_as_the_window_goes_starts_nothing() {
     let scratch = Scratch::new("card-leaving");
     let mut app = lending_over(&scratch);
-    app.lost_card.lends_since = Instant::now().checked_sub(SOON + Duration::from_secs(1));
+    app.lost_card.lends_since = Some(hani_core::testing::ago(SOON + Duration::from_secs(1)));
     with_an_update(&mut app, &scratch);
     pressed(&mut app);
     pointer(&mut app, PointerEvent::Released { button: PointerButton::Left });

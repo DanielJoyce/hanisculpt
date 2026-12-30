@@ -129,8 +129,8 @@ impl Hani {
     }
 
     /// How the tool's edge falls away, drawn as `on` says: the five shapes
-    /// of a profile for a brush on the field, upstream's four curves for
-    /// the mask, Move and the paint brush (`Takes::falloff`).
+    /// of a profile for the mask and every brush that shapes the field, and
+    /// upstream's four curves for the paint brush (`Takes::falloff`).
     pub(super) fn falloff_choice(&self, offers: Edge, on: State) -> Option<Element<'_, Message>> {
         let greyed = self.greyed_why(on.drawn()?, Greyable::Falloff);
         if offers == Edge::Curves {
@@ -144,7 +144,7 @@ impl Hani {
             ));
         }
         use hani_core::brush::compound::Shape;
-        let live = self.studio.profile(self.brush.falloff).shape;
+        let live = self.profile_in_hand().shape;
         let shapes = Shape::ALL.map(|shape| (shape, shape.label(), super::tips::profile(shape)));
         Some(crate::ui::segmented_unless(
             shapes,
