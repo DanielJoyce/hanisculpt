@@ -256,19 +256,45 @@ pub(crate) fn find(places: &Places) -> Option<PathBuf> {
     candidates.into_iter().find(|path| path.is_file())
 }
 
-/// What orders AppImages by their names, the newest greatest: one that names
-/// no version, which is how the one a user keeps is called, then by version,
-/// a number at a time, so that 2.10 is after 2.9, then by the rest of the
-/// name, where `-beta` is before the release.
-fn age_of(image: &Path) -> (bool, Vec<u64>, PathBuf) {
+/// What orders AppImages by their names, the newest greatest, a field at a
+/// time from the first.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Age {
+    /// `OrcaSlicer.AppImage` and nothing more: how the one a user keeps is
+    /// called.
+    plain: bool,
+    /// A number at a time, so that 2.10 is after 2.9. A name without one, as
+    /// `OrcaSlicer_nightly`, has none, which is before any.
+    version: Vec<u64>,
+    /// Nothing follows the version, as `-beta` would.
+    release: bool,
+    /// The letters of what follows, and then its numbers, so that `-rc10` is
+    /// after `-rc2`, and either after `_beta`.
+    stage: String,
+    build: Vec<u64>,
+    path: PathBuf,
+}
+
+fn age_of(image: &Path) -> Age {
+    let numbers = |text: &str| -> Vec<u64> {
+        text.split(|c: char| !c.is_ascii_digit()).filter_map(|part| part.parse().ok()).collect()
+    };
     let name = image.file_stem().and_then(|name| name.to_str()).unwrap_or_default();
-    // Numbers with a dot between them: `Ubuntu2404` in a name is not one.
+    // The last numbers with a dot between them: `Ubuntu2404` is none, and
+    // `Ubuntu24.04` stands before the version.
     let version = name
-        .split(|letter: char| !(letter.is_ascii_digit() || letter == '.'))
-        .map(|piece| piece.split('.').filter_map(|part| part.parse().ok()).collect())
-        .find(|parts: &Vec<u64>| parts.len() > 1)
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .rfind(|piece| numbers(piece).len() > 1)
         .unwrap_or_default();
-    (version.is_empty(), version, image.to_path_buf())
+    let after = name.rsplit_once(version).map_or("", |(_, after)| after);
+    Age {
+        plain: name == "OrcaSlicer",
+        version: numbers(version),
+        release: after.is_empty(),
+        stage: after.to_lowercase().chars().filter(char::is_ascii_alphabetic).collect(),
+        build: numbers(after),
+        path: image.to_path_buf(),
+    }
 }
 
 // --- Where the plate is ------------------------------------------------------

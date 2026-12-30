@@ -352,6 +352,17 @@ def constants(text):
     return out
 
 
+def is_a_sum(words):
+    """Whether a sign stands outside the brackets of an end, so that one put
+    before it is of its first part alone: `-a + b` is not `-(a + b)`."""
+    depth = 0
+    for word in words:
+        depth += (word in PAIR) - (word in ENDS)
+        if depth == 0 and word in ("+", "-"):
+            return True
+    return False
+
+
 def ends_of(toks, dots, close):
     """The tokens on each side of the `..` at `dots`."""
     begin, depth = dots, 0
@@ -512,7 +523,7 @@ class Source:
         if low_is == 0:
             return begin, end, "from zero"
         words = [[word for _, word, _ in side] for side in (low, high)]
-        if words[0] == ["-", *words[1]]:
+        if words[0] == ["-", *words[1]] and not is_a_sum(words[1]):
             return begin, end, "as far below zero as above"
         if low_is is None or high_is is None or trips(low_is, high_is, kind):
             return begin, end, None
@@ -530,8 +541,8 @@ class Source:
                     return "asked what it contains"
                 if word(end + 2) in ("map", "flat_map", "filter", "rev", "step_by"):
                     return "counted through"
-        if bracket == "[" and re.match(r"[\w)\]]", word(opened - 1) or ""):
-            return "an index"
+        if bracket == "[" and re.match(r"[\w)\]]", word(opened - 1) or "") and word(opened - 1) not in WORDS:
+            return "an index"  # And not an array of strategies: `x in [low..high, ..]`.
         if word(begin - 1) == "in":
             loop = begin - 2
             while word(loop) not in ("for", "in", "{", "}", ";", "|", None):

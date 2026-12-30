@@ -53,14 +53,18 @@ jobs:
         with:
           tool: cargo-nextest@0.9.154
 
-      # The stylus tests build a synthetic tablet with uinput. Best effort:
-      # if the runner will not allow it the test prints a skip and passes, which
-      # is why the local run is the one that counts for pen work.
+      # Three tests make a virtual device with uinput and read it back. The
+      # kernel makes a device's node for root alone, so a rule of udev's opens
+      # the nodes of theirs, by the names they give them, and no others. If
+      # this fails they skip, and "The virtual devices were read" says so.
       - name: Try to make uinput usable
         continue-on-error: true
         run: |
           sudo modprobe uinput || true
           sudo chmod 666 /dev/uinput || true
+          echo 'SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="HaniSculpt test *|hani-evdev test *", MODE="0666"' |
+            sudo tee /etc/udev/rules.d/99-hanisculpt-tests.rules
+          sudo udevadm control --reload
 
       # Each check below runs whatever failed before it, so that a slip in the
       # formatting or a lint does not hide what the tests say. The maintainer,
@@ -184,6 +188,18 @@ jobs:
           if ! python3 scripts/gate_names.py --ran "$log" |
               awk -F'\t' '$1 == "PASS" && $2 == "hani-gpu::offscreen" { ran = 1 } END { exit !ran }'; then
             echo "No test of tests/offscreen.rs passed."
+            exit 1
+          fi
+
+      # Issue 321. A test that makes a device passes when it skips, and a skip
+      # here is a check that has stopped checking. Not in the gate: it would
+      # make the devices on the desktop it runs from.
+      - name: The virtual devices were read
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          log="$RUNNER_TEMP/tests.log"
+          if grep "skipping a_virtual_" "$log" || ! grep "running a_virtual_" "$log"; then
+            echo "A test made no virtual device here, or could not read it."
             exit 1
           fi
 

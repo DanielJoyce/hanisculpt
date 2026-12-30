@@ -31,15 +31,21 @@ const ROADS: [(&str, &[&str]); 3] = [
     (
         "linux",
         &[
-            // An AppImage with no version in its name, then the highest
-            // version; then the native packages; then the flatpaks, the
-            // user's own before the system's and the id of today before the
-            // one before it.
+            // The AppImage called that and no more, then the highest
+            // version, a release before what led to it, then any other name;
+            // then the native packages; then the flatpaks, the user's own
+            // before the system's and the id of today before the one before
+            // it.
             "home/Applications/OrcaSlicer.AppImage",
             "home/Applications/OrcaSlicer_V2.10.0.AppImage",
             "home/Applications/OrcaSlicer_V2.4.0.AppImage",
-            "home/Applications/OrcaSlicer_V2.4.0-beta.AppImage",
-            "home/Applications/OrcaSlicer_Linux_Ubuntu2404_V2.3.1.AppImage",
+            "home/Applications/OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.4.0.AppImage",
+            "home/Applications/OrcaSlicer_V2.4.0-RC10.AppImage",
+            "home/Applications/OrcaSlicer_V2.4.0-rc2.AppImage",
+            "home/Applications/OrcaSlicer_V2.4.0_beta.AppImage",
+            "home/Applications/OrcaSlicer_Ubuntu24.04_V2.3.1.AppImage",
+            "home/Applications/OrcaSlicer_nightly.AppImage",
+            "home/Applications/OrcaSlicer_V2.AppImage",
             "usr/bin/orca-slicer",
             "usr/local/bin/orca-slicer",
             "home/.local/share/flatpak/exports/bin/com.orcaslicer.OrcaSlicer",

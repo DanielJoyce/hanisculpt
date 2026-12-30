@@ -649,6 +649,25 @@ pub mod uinput {
             }
             Ok(nodes.into_iter())
         }
+
+        /// The event node of this device once this process can open it, which
+        /// is some three seconds' wait at most: the kernel makes the node for
+        /// root alone, and udev then gives it its permissions.
+        ///
+        /// None is a fact about the machine, for a test to skip over: write
+        /// access to `/dev/uinput` is enough to make a device, and its node
+        /// may be root's for all that. **A node this process can open and a
+        /// reader still missed is a fault of the reader.**
+        pub fn readable_node(&mut self) -> Option<PathBuf> {
+            let nodes: Vec<PathBuf> = self.enumerate_dev_nodes_blocking().ok()?.flatten().collect();
+            for _ in 0..30 {
+                if let Some(node) = nodes.iter().find(|node| File::open(node).is_ok()) {
+                    return Some(node.clone());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            None
+        }
     }
 
     impl Drop for VirtualDevice {
@@ -736,15 +755,12 @@ mod tests {
             skipping(PEN_TEST, "cannot make a uinput device here");
             return;
         };
-        let Some(Ok(node)) = pen.enumerate_dev_nodes_blocking().unwrap().next() else {
-            skipping(PEN_TEST, "the device has no node here");
-            return;
-        };
-        let Ok(mut device) = Device::open(&node) else {
+        let Some(node) = pen.readable_node() else {
             skipping(PEN_TEST, "the device's node cannot be read here");
             return;
         };
         running(PEN_TEST);
+        let mut device = Device::open(&node).unwrap();
         assert_eq!(device.name(), Some("hani-evdev test pen"));
         assert!(device.supported_keys().is_some_and(|keys| keys.contains(KeyCode::BTN_TOOL_PEN)));
         let range = device

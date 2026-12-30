@@ -1919,44 +1919,14 @@ mod uinput_tests {
 
     /// The scanner rescans every two seconds and udev takes a moment to apply
     /// permissions to a freshly created node.
-    fn wait_for(predicate: impl FnMut() -> bool) -> bool {
-        polled(120, predicate)
-    }
-
-    /// Poll until `predicate` holds, up to `times` polls a tenth of a second
-    /// apart.
-    fn polled(times: u32, mut predicate: impl FnMut() -> bool) -> bool {
-        for _ in 0..times {
+    fn wait_for(mut predicate: impl FnMut() -> bool) -> bool {
+        for _ in 0..120 {
             if predicate() {
                 return true;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         false
-    }
-
-    /// Whether this process can actually OPEN the node of a device it created.
-    ///
-    /// This is what tells "the scanner is broken" apart from "this machine
-    /// cannot do the test", and the two are indistinguishable at the assertion
-    /// itself. Two things have to go right and only the first is obvious:
-    ///
-    /// 1. Write access to `/dev/uinput`, which is enough to CREATE a device --
-    ///    so `build` succeeds and the earlier skip never fires.
-    /// 2. Read access to the `/dev/input/eventN` node udev then makes for it,
-    ///    which is what the scanner opens. On a CI runner the node appears and
-    ///    is owned by root, so opening it fails and no scanner however correct
-    ///    could ever have seen the device. (Checking only that the node EXISTS
-    ///    is not enough, and was measured not to be: it came back true on the
-    ///    runner and the test failed anyway.)
-    ///
-    /// **A node this process cannot open is a fact about the machine and is
-    /// worth skipping over; a node it CAN open that the scanner still missed is
-    /// a real failure and must stay one.**
-    fn can_read_own_node(device: &mut VirtualDevice) -> bool {
-        device
-            .enumerate_dev_nodes_blocking()
-            .is_ok_and(|nodes| nodes.flatten().any(|path| std::fs::File::open(path).is_ok()))
     }
 
     #[test]
@@ -1980,14 +1950,13 @@ mod uinput_tests {
             build("HaniSculpt test mouse", &[RelativeAxisCode::REL_X, RelativeAxisCode::REL_Y], 3);
 
         // Asked first, and not after twelve seconds of waiting for a scanner
-        // that could never have seen the device (issue 195). Three seconds
-        // for udev to give the new node its permissions.
-        if !polled(30, || can_read_own_node(&mut device)) {
+        // that could never have seen the device (issue 195).
+        if device.readable_node().is_none() {
             skipping(
                 TEST,
                 "the virtual puck was created but its /dev/input node cannot be opened by \
                  this process, so nothing could have seen it. That needs udev and \
-                 membership of the input group, which a CI container has not got.",
+                 membership of the input group.",
             );
             return;
         }

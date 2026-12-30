@@ -1115,7 +1115,8 @@ The tests worth knowing about:
   `hani-evdev`'s pen test they are the three that make a real device on the
   desktop the tests run from, and **no test makes a device unless asked**:
   without `HANI_TEST_UINPUT=1` the three print that they skipped, and still
-  count as passed. CI sets it. To run them:
+  count as passed. CI sets it, opens the devices' nodes with a rule of udev's,
+  and fails if one of the three skips. To run them:
 
   ```fish
   env HANI_TEST_UINPUT=1 scripts/cargo-serial.sh nextest run --workspace a_virtual_
