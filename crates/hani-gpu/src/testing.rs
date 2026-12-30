@@ -191,7 +191,9 @@ struct Made {
 /// wgpu counts a device's handles and does not say the count. But a device
 /// owns the callback it is given for its loss, and drops it when it goes
 /// itself, so while what the callback holds is alive the device is. A test
-/// that sets a callback of its own takes this one's place, and is not asked.
+/// that sets a callback of its own takes this one's place, and is not asked;
+/// nor is one that destroys its device and polls it, since wgpu lets go of the
+/// callback once it has called it.
 struct Last(Weak<()>);
 
 impl Last {
@@ -278,11 +280,8 @@ pub fn device() -> Option<TestDevice> {
 /// says neither yes nor no, whether there is one or not.
 #[expect(clippy::disallowed_methods, reason = "this is the door clippy.toml sends a test to")]
 pub fn device_or_skip(what: &str) -> Option<TestDevice> {
-    let required = adapter_required();
     let device = device();
-    if device.is_none() {
-        stand_down(what, required);
-    }
+    no_adapter(device.is_some(), what);
     device
 }
 
@@ -291,20 +290,27 @@ pub fn device_or_skip(what: &str) -> Option<TestDevice> {
 /// nothing or no variable is no, and any other value is refused.
 pub const REQUIRE_ADAPTER: &str = "HANI_REQUIRE_ADAPTER";
 
-/// What a test that needs an adapter does when it found none: the one rule
-/// for every such test of the workspace (issue 483).
+/// Whether a test that needs an adapter must return for want of one, where
+/// `found` is whether it found one: the one rule for every such test of the
+/// workspace (issue 483).
 ///
-/// It says "skipping the {what} test" and returns, so that a person on a
-/// machine with no adapter can still run the tests. Where [`REQUIRE_ADAPTER`]
-/// is `1` it fails instead, with a sentence that says why: a test that
-/// returns early passes having asserted nothing, and `cargo test` keeps back
-/// what a passing test prints, so a skip there is a green tick nobody reads.
+/// With none it says "skipping the {what} test" and the test returns, so
+/// that a person on a machine with no adapter can still run the tests. Where
+/// [`REQUIRE_ADAPTER`] is `1` it fails instead, with a sentence that says
+/// why: a test that returns early passes having asserted nothing, and
+/// `cargo test` keeps back what a passing test prints, so a skip there is a
+/// green tick nobody reads.
 ///
 /// # Panics
 ///
-/// Where [`REQUIRE_ADAPTER`] is `1`, or says neither yes nor no.
-pub fn no_adapter(what: &str) {
-    stand_down(what, adapter_required());
+/// Where [`REQUIRE_ADAPTER`] is `1` and none was found, or says neither yes
+/// nor no, whether one was or not.
+pub fn no_adapter(found: bool, what: &str) -> bool {
+    let required = adapter_required();
+    if !found {
+        stand_down(what, required);
+    }
+    !found
 }
 
 fn adapter_required() -> bool {

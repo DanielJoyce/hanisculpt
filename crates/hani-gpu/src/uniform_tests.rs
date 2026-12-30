@@ -88,6 +88,9 @@ impl fmt::Display for Member {
 /// A block as one of the two sides has it, its members by their offsets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Block {
+    /// What the whole is: a struct, or a vector or an array that is bound
+    /// with no struct round it, which has no members to tell it by.
+    kind: String,
     size: usize,
     members: Vec<Member>,
 }
@@ -95,7 +98,7 @@ struct Block {
 impl Block {
     /// As Rust lays `T` out.
     fn of<T: Told>() -> Self {
-        Self { size: size_of::<T>(), members: T::members() }
+        Self { kind: T::kind(), size: size_of::<T>(), members: T::members() }
     }
 
     /// Where the shader, `self`, disagrees with the struct that fills it:
@@ -116,8 +119,9 @@ impl Block {
                 }
             }
         }
-        (self.size != written.size).then(|| {
-            format!("the shader's block is {} bytes, and Rust's {}", self.size, written.size)
+        let whole = |block: &Self| format!("{}, {} bytes", block.kind, block.size);
+        ((&self.kind, self.size) != (&written.kind, written.size)).then(|| {
+            format!("the shader's block is {}, and Rust's {}", whole(self), whole(written))
         })
     }
 }
@@ -268,7 +272,8 @@ fn blocks_of(shader: &str, source: &str) -> Vec<(String, Block)> {
             let mut members = Vec::new();
             read_members(&module, variable.ty, "", 0, &mut members);
             let size = module.types[variable.ty].inner.size(module.to_ctx()) as usize;
-            (variable.name.clone().unwrap_or_default(), Block { size, members })
+            let kind = kind_of(&module, variable.ty);
+            (variable.name.clone().unwrap_or_default(), Block { kind, size, members })
         })
         .collect()
 }
@@ -507,7 +512,7 @@ fn a_block_that_is_not_the_struct_is_said_by_its_member() {
             "a block longer than its members",
             "inner: Inner,\n",
             "@size(48) inner: Inner,\n",
-            "the shader's block is 192 bytes, and Rust's 176",
+            "the shader's block is a struct, 192 bytes, and Rust's a struct, 176 bytes",
         ),
         (
             "a block nothing is told of",
@@ -518,5 +523,32 @@ fn a_block_that_is_not_the_struct_is_said_by_its_member() {
     ] {
         let said = said_of(from, to);
         assert!(said.contains(says), "{what} said {said:?}, without {says:?}");
+    }
+}
+
+/// A block with no struct round it has no members: it is held by its own
+/// type, and not by its size alone.
+#[test]
+fn a_block_that_is_no_struct_is_held_by_its_type() {
+    let said_of = |bound: &str, line: Line| {
+        let source = format!(
+            "struct One {{ one: vec4<u32>, }}\n@group(0) @binding(0) var<uniform> bare: {bound};\n"
+        );
+        faults(&[("bare.wgsl".to_string(), source)], &[line]).join("\n")
+    };
+    let vector: Line = ("bare.wgsl", "bare", Block::of::<[f32; 4]>);
+    let two: Line = ("bare.wgsl", "bare", Block::of::<[[f32; 4]; 2]>);
+    assert_eq!(said_of("vec4<f32>", vector), "");
+    assert_eq!(said_of("array<vec4<f32>, 2>", two), "");
+    for (bound, line, reads, writes) in [
+        ("vec4<u32>", vector, "vec4<u32>, 16 bytes", "vec4<f32>, 16 bytes"),
+        ("vec4<i32>", vector, "vec4<i32>, 16 bytes", "vec4<f32>, 16 bytes"),
+        ("mat2x4<f32>", two, "mat2x4<f32>, 32 bytes", "array<vec4<f32>, 2> every 16 bytes"),
+        ("array<One, 2>", two, "array<a struct, 2> every 16 bytes", "array<vec4<f32>, 2> every"),
+    ] {
+        let says = format!("bare.wgsl, `bare`: the shader's block is {reads}");
+        let said = said_of(bound, line);
+        assert!(said.starts_with(&says), "{bound} said {said:?}");
+        assert!(said.contains(&format!("and Rust's {writes}")), "{bound} said {said:?}");
     }
 }

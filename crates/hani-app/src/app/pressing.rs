@@ -105,11 +105,7 @@ thread_local! {
 /// }
 /// ```
 pub(super) fn stands_down(what: &str) -> bool {
-    if shared().is_some() {
-        return false;
-    }
-    hani_gpu::testing::no_adapter(what);
-    true
+    hani_gpu::testing::no_adapter(shared().is_some(), what)
 }
 
 /// The application's renderer, held for one screen.
@@ -548,6 +544,25 @@ mod tests {
         )]
         let beside = hani_gpu::testing::device();
         assert!(beside.is_some(), "no device beside iced's");
+    }
+
+    /// A value of `HANI_REQUIRE_ADAPTER` that says neither yes nor no is
+    /// refused by a test that presses as by one that draws, with an adapter
+    /// or without (issue 483): one of them, run by a harness of its own.
+    #[test]
+    fn a_wrong_value_of_the_variable_is_refused_by_a_test_that_presses() {
+        let run = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+            .args([
+                "--exact",
+                "app::pressing::tests::a_press_reaches_the_button_it_names_and_no_other",
+            ])
+            .args(["--nocapture"])
+            .env(hani_gpu::testing::REQUIRE_ADAPTER, "true")
+            .output()
+            .expect("the test binary runs");
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert!(!run.status.success(), "it passed: {said}");
+        assert!(said.contains("HANI_REQUIRE_ADAPTER is \"true\": set it to 1"), "{said}");
     }
 
     /// The helper on a view of its own making: each button sends its own,
