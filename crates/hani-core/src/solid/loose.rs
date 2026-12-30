@@ -191,33 +191,48 @@ fn parts_of(volume: &Volume) -> (Vec<Part>, FxHashMap<BrickCoord, usize>) {
 const BAND: i32 = NARROW_BAND as i32 + 1;
 
 /// The voxels of the brick within the band of any of `bits`, those of it and
-/// of the 26 round it.
-fn near(bits: &[Option<Lines>; 27]) -> Lines {
+/// of the 26 round it: along X, then Z, then Y, so that each line is read once.
+fn near(bits: &[Option<&Lines>; 27]) -> Lines {
+    const REACH: usize = BAND as usize;
+    const WIDE: usize = DIM + 2 * REACH;
+    // Which brick, 0 to 2, and which line of it, `at` is of a run that begins
+    // [`REACH`] lines before the brick.
+    let split = |at: usize| ((at + DIM - REACH) / DIM, (at + DIM - REACH) % DIM);
     let mut lines = none();
-    let dim = DIM as i32;
-    // The line at `y` and `z`, which may be in a brick beside, and the bits of
-    // the lines before and after it.
-    let line = |y: i32, z: i32| {
-        let row = (y.div_euclid(dim) + 1) * 3 + (z.div_euclid(dim) + 1) * 9;
-        let index = (y.rem_euclid(dim) + z.rem_euclid(dim) * dim) as usize;
-        [0, 1, 2].map(|x| bits[(row + x) as usize].as_ref().map_or(0, |lines| lines[index]))
-    };
-    // Along Z and X for each line that may be asked for, and then along Y.
-    let wide = |y: i32, z: i32| {
-        let [before, here, after] = (z - BAND..=z + BAND)
-            .map(|z| line(y, z))
-            .fold([0; 3], |a, b| [a[0] | b[0], a[1] | b[1], a[2] | b[2]]);
-        (1..=BAND).fold(here, |found, step| {
-            found | here << step | here >> step | before >> (dim - step) | after << (dim - step)
-        })
-    };
-    for z in 0..dim {
-        let wide: Vec<u32> = (-BAND..dim + BAND).map(|y| wide(y, z)).collect();
-        for (y, around) in wide.windows(2 * BAND as usize + 1).enumerate() {
-            lines[y + z as usize * DIM] = around.iter().fold(0, |all, line| all | line);
+    if bits.iter().all(Option::is_none) {
+        return lines;
+    }
+    let mut along_x = vec![[0_u32; WIDE]; WIDE];
+    for (z, plane) in along_x.iter_mut().enumerate() {
+        let (brick_z, z) = split(z);
+        for (y, line) in plane.iter_mut().enumerate() {
+            let (brick_y, y) = split(y);
+            let row = brick_y * 3 + brick_z * 9;
+            let [before, here, after] =
+                [0, 1, 2].map(|x| bits[row + x].map_or(0, |lines| lines[y + z * DIM]));
+            *line = (1..=REACH).fold(here, |found, step| {
+                let (up, down) = (here << step, here >> step);
+                found | up | down | before >> (DIM - step) | after << (DIM - step)
+            });
+        }
+    }
+    for (planes, lines) in along_x.windows(2 * REACH + 1).zip(lines.chunks_mut(DIM)) {
+        let wide: [u32; WIDE] =
+            std::array::from_fn(|y| planes.iter().fold(0, |all, plane| all | plane[y]));
+        for (line, around) in lines.iter_mut().zip(wide.windows(2 * REACH + 1)) {
+            *line = around.iter().fold(0, |all, line| all | line);
         }
     }
     lines
+}
+
+/// The brick at `coord` and the 26 round it.
+fn around(coord: BrickCoord) -> [BrickCoord; 27] {
+    std::array::from_fn(|index| {
+        let index = index as i32;
+        let step = IVec3::new(index % 3, index / 3 % 3, index / 9) - IVec3::ONE;
+        BrickCoord(coord.0 + step)
+    })
 }
 
 /// Take what the open stroke has set down, and is not joined to the body as it
@@ -232,21 +247,25 @@ pub(super) fn take_off(volume: &mut Volume) {
     if loose.is_empty() {
         return;
     }
-    let around = |coord: BrickCoord| {
-        std::array::from_fn::<_, 27, _>(|index| {
-            let index = index as i32;
-            let step = IVec3::new(index % 3, index / 3 % 3, index / 9) - IVec3::ONE;
-            BrickCoord(coord.0 + step)
-        })
-    };
-    let put_back: FxHashMap<BrickCoord, Lines> = (parts.par_iter())
+    let reached: Vec<&Part> = (parts.par_iter())
         .filter(|part| around(part.coord).iter().any(|coord| loose.contains_key(coord)))
+        .collect();
+    // What the body has in the bricks round those that the stroke did not write.
+    let mut unwritten: Vec<BrickCoord> = (reached.iter())
+        .flat_map(|part| around(part.coord))
+        .filter(|coord| !slot_of.contains_key(coord) && volume.brick(*coord).is_some())
+        .collect();
+    unwritten.sort_unstable_by_key(|coord| coord.0.to_array());
+    unwritten.dedup();
+    let unwritten: FxHashMap<BrickCoord, Lines> =
+        unwritten.into_par_iter().map(|coord| (coord, solid(volume.brick(coord)))).collect();
+    let put_back: FxHashMap<BrickCoord, Lines> = (reached.par_iter())
         .map(|part| {
             let bricks = around(part.coord);
-            let mut lines = near(&bricks.map(|coord| loose.get(&coord).cloned()));
+            let mut lines = near(&bricks.map(|coord| loose.get(&coord)));
             let stays = near(&bricks.map(|coord| match slot_of.get(&coord) {
-                Some(slot) => Some(parts[*slot].joined.clone()),
-                None => volume.brick(coord).map(|brick| solid(Some(brick))),
+                Some(slot) => Some(&parts[*slot].joined),
+                None => unwritten.get(&coord),
             }));
             let own = loose.get(&part.coord);
             for (index, line) in lines.iter_mut().enumerate() {
@@ -254,6 +273,7 @@ pub(super) fn take_off(volume: &mut Volume) {
             }
             (part.coord, lines)
         })
+        .filter(|(_, lines)| lines.iter().any(|line| *line != 0))
         .collect();
     let (low, high) = (put_back.keys()).fold((IVec3::MAX, IVec3::MIN), |(low, high), coord| {
         (low.min(coord.origin()), high.max(coord.max_voxel()))
@@ -266,7 +286,11 @@ pub(super) fn take_off(volume: &mut Volume) {
             true => BrickVerdict::Whole,
             false => BrickVerdict::Skip,
         },
-        |_, _: Held<'_>, _: &mut [u32; DIM * DIM]| {},
+        |coord, _: Held<'_>, leave: &mut [u32; DIM * DIM]| {
+            for (leave, back) in leave.iter_mut().zip(put_back[&coord].iter()) {
+                *leave |= !back;
+            }
+        },
         PutBack(&put_back),
     );
 }
