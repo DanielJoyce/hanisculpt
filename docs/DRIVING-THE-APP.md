@@ -62,6 +62,7 @@ without which the window does not open. The three `XDG_` folders keep the run
 out of your own settings.
 
 ```bash
+DIR=$(mktemp -d)
 export DISPLAY=:77 XDG_CONFIG_HOME=$DIR/config XDG_DATA_HOME=$DIR/data XDG_STATE_HOME=$DIR/state
 Xvfb :77 -screen 0 1600x1000x24 &
 target/debug/hanisculpt &

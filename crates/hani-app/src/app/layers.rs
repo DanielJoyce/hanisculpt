@@ -72,6 +72,11 @@ impl Metal {
     }
 }
 
+/// Why Metal and Chrome are greyed on a Varnish layer, on hover.
+const VARNISH_IS_ITS_FINISH: &str = "A varnish layer's metal is its finish's";
+/// Why Chrome is greyed on a layer that is no metal.
+const NO_METAL_TO_MIRROR: &str = "Only a metal is a mirror: turn Metal on";
+
 impl Hani {
     /// What `before` should be for a change of this kind, now.
     fn before(&self, whole: bool) -> Before {
@@ -711,8 +716,9 @@ impl Hani {
         // The chosen layer's metal (issue 270, piece 4). A paint of the
         // rack taken up may set them again: see `suit_the_layer`.
         let boxes = MetalBoxes::of(meta);
+        let metal_greyed = (!boxes.metal_live).then_some(VARNISH_IS_ITS_FINISH);
         let metal = row![
-            crate::ui::tip(
+            crate::ui::tip_unless(
                 checkbox(boxes.metal)
                     .label("Metal")
                     .style(theme::tick)
@@ -723,8 +729,9 @@ impl Hani {
                     )
                     .text_size(theme::LABEL_SIZE),
                 "The layer's paint is metal, with flakes; a varnish layer's is its finish's",
+                metal_greyed,
             ),
-            crate::ui::tip(
+            crate::ui::tip_unless(
                 checkbox(boxes.chrome)
                     .label("Chrome")
                     .style(theme::tick)
@@ -735,6 +742,7 @@ impl Hani {
                     )
                     .text_size(theme::LABEL_SIZE),
                 "The layer's metal is a mirror, with no flakes: with Metal on",
+                metal_greyed.or((!boxes.chrome_live).then_some(NO_METAL_TO_MIRROR)),
             ),
         ]
         .spacing(theme::S4)

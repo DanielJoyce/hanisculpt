@@ -901,6 +901,10 @@ impl Hani {
         let in_hand = self.tool_in_hand();
         let reads = in_hand.reads();
         match (control, in_hand) {
+            // All but the colour, which it sets, and Through, no brush's.
+            (control, T::Picking) if !matches!(control, G::Colour | G::Through) => {
+                why::PICKS_A_COLOUR
+            }
             (G::Radius | G::Weight | G::Falloff, T::MaskShape) => why::SHAPE_HAS_NO_BRUSH,
             (G::Pattern | G::PatternNumber, T::MaskShape) => why::SHAPE_LAYS_NO_PATTERN,
             (G::Weight | G::Falloff, T::Shape | T::Cable) => why::PART_HAS_NO_BRUSH,
@@ -909,20 +913,6 @@ impl Hani {
             (G::Radius, T::Fill) => why::FILL_HAS_NO_RADIUS,
             (G::Radius, T::Stamp) => why::STAMP_HAS_NO_RADIUS,
             (G::Weight, T::Decal { as_stamp: false }) => why::OWN_COLOURS_UNWEIGHED,
-            (
-                G::Radius
-                | G::Weight
-                | G::Falloff
-                | G::Pattern
-                | G::PatternNumber
-                | G::Effect
-                | G::Lazy
-                | G::SizeFromPressure
-                | G::Stamp
-                | G::Symmetry
-                | G::StrokeShape,
-                T::Picking,
-            ) => why::PICKS_A_COLOUR,
             (
                 G::Lazy,
                 T::Field { laid: true }

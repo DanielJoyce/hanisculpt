@@ -1843,3 +1843,23 @@ fn a_greyed_number_says_why_all_over() {
         assert!(all_over, "greyed, its reason is on the label alone, inline {inline}");
     }
 }
+
+/// What trails a greyed number has one tip over it and not two: Print
+/// size's *set*, with no model to size.
+#[test]
+fn what_trails_a_greyed_number_has_its_own_tip_alone() {
+    if stands_down("the tips of what trails a number") {
+        return;
+    }
+    let mut app = app();
+    let empty = hani_core::Volume::new(app.doc.voxel_size());
+    let body = app.doc.active();
+    app.doc.replace_volume(body, empty);
+    app.refresh_model_radius();
+    let mut screen = Screen::of(app.print_size_panel());
+    let set = screen.words().into_iter().find(|(word, _)| word == "set").expect("no set").1;
+    let tips = screen.tips();
+    let over: Vec<_> = tips.iter().filter(|(_, at)| at.contains(set.center())).collect();
+    assert_eq!(over.len(), 1, "over set: {over:?}");
+    assert_eq!(tips.len(), 2, "the number's reason is gone: {tips:?}");
+}

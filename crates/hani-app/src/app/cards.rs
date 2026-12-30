@@ -100,7 +100,7 @@ impl Hani {
     }
 
     /// Every line of the shortcuts card, [`LENS_KEY`] the letter it is, in
-    /// the browser build if `browser`, where the snip's key does nothing.
+    /// the browser build if `browser`, where there is no snip.
     pub(super) fn shortcuts_in(&self, browser: bool) -> Vec<(String, &'static str)> {
         use super::in_browser::{Control, drawn};
         let lens = self.settings.get(&crate::settings::PERSPECTIVE_KEY);

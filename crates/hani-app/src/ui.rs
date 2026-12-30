@@ -1195,7 +1195,8 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
         let greyed = why.is_some();
         // A live number's tip is on its label, clear of the field and the
         // slider that are being used; a greyed one's reason is on all of it,
-        // as on any other greyed control.
+        // as on any other greyed control, but what trails it, which has a tip
+        // of its own.
         let whole = |number: Element<'a, Message>| match why {
             Some(why) => tip(number, why),
             None => number,
@@ -1272,22 +1273,33 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             slide.into()
         };
         if inline {
-            let mut line = row![label, slide, field].spacing(theme::S2).align_y(Alignment::Center);
-            if let Some(trailing) = trailing {
-                line = line.push(trailing);
-            }
-            return whole(line.into());
+            let line = row![label, slide, field].spacing(theme::S2).align_y(Alignment::Center);
+            return trailed(whole(line.into()), trailing);
         }
-        let mut top = row![label, Space::new().width(Length::Fill), field]
+        let top = row![label, Space::new().width(Length::Fill), field]
             .align_y(Alignment::Center)
             .spacing(theme::S2);
-        if let Some(trailing) = trailing {
-            top = top.push(trailing);
+        match (with_slider, trailing) {
+            (false, trailing) => trailed(whole(top.into()), trailing),
+            (true, None) => whole(column![top, slide].spacing(theme::S1).into()),
+            // The slider is under both, so it says the reason by itself.
+            (true, trailing) => column![trailed(whole(top.into()), trailing), whole(slide)]
+                .spacing(theme::S1)
+                .into(),
         }
-        if !with_slider {
-            return whole(top.into());
+    }
+}
+
+/// `number` with `trailing` beside it, where there is one.
+fn trailed<'a>(
+    number: Element<'a, Message>,
+    trailing: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    match trailing {
+        Some(trailing) => {
+            row![number, trailing].spacing(theme::S2).align_y(Alignment::Center).into()
         }
-        whole(column![top, slide].spacing(theme::S1).into())
+        None => number,
     }
 }
 

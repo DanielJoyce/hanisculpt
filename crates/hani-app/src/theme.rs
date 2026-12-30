@@ -672,3 +672,20 @@ pub fn body_thumbnail(_theme: &iced::Theme) -> iced::widget::container::Style {
         ..Default::default()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::widget::checkbox::Status;
+
+    /// A greyed tick's label is dimmed, ticked or not, and a live one's is not.
+    #[test]
+    fn a_greyed_tick_s_label_is_dimmed() {
+        let label = |status| tick(&iced::Theme::Dark, status).text_color;
+        for is_checked in [true, false] {
+            assert_eq!(label(Status::Disabled { is_checked }), Some(TEXT_MUTE));
+            assert_eq!(label(Status::Active { is_checked }), None);
+            assert_eq!(label(Status::Hovered { is_checked }), None);
+        }
+    }
+}
