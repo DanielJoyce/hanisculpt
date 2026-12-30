@@ -74,7 +74,7 @@
 use hani_core::combine::{BoolOp, BoolState, MOST_BLEND_HALVES};
 use hani_core::{Change, Entry, NodeId, Volume};
 
-use super::Hani;
+use super::{BodyInHand, Hani};
 use crate::message::Workspace;
 
 /// A shape placed: the three rows it was left as, the body and the shape in
@@ -87,6 +87,12 @@ pub(super) struct Placed {
 }
 
 impl Placed {
+    /// One made by hand, for a test of what comes after.
+    #[cfg(test)]
+    pub(super) fn of(folder: NodeId, body: NodeId, shape: NodeId) -> Self {
+        Self { folder, body, shape }
+    }
+
     fn rows(self) -> [NodeId; 3] {
         [self.folder, self.body, self.shape]
     }
@@ -155,7 +161,8 @@ impl Hani {
         if cut {
             changes.extend(self.bake_folder(folder));
             let from = self.body_name(target);
-            self.commit(Entry::new(changes), format!("cut {name} from {from}"));
+            let in_hand = BodyInHand::Was(target);
+            self.commit(Entry::new(changes), in_hand, format!("cut {name} from {from}"));
             self.status = format!("{name} cut from the body");
             self.remesh_dirty();
             // The rows changed: see `finish_placed`.
@@ -163,7 +170,7 @@ impl Hani {
             self.refresh_overlay();
             return;
         }
-        self.commit(Entry::new(changes), format!("placed {name}"));
+        self.commit(Entry::new(changes), BodyInHand::Was(target), format!("placed {name}"));
         self.inserts.placed.push(Placed { folder, body: target, shape: id });
         // Sculpt's rail has no Transform tool to move it with (issue 269).
         self.status = format!("{name} placed, adding: joined when done");
@@ -233,6 +240,8 @@ impl Hani {
         if !self.joins_here() {
             return;
         }
+        // A shape may have been taken in hand to be moved, and it goes.
+        let in_hand = self.doc.active();
         let mut changes = Vec::new();
         let mut name = String::new();
         for placed in self.inserts.placed.clone().into_iter().rev() {
@@ -246,7 +255,7 @@ impl Hani {
         if changes.is_empty() {
             return;
         }
-        self.commit(Entry::new(changes), name);
+        self.commit(Entry::new(changes), BodyInHand::Was(in_hand), name);
         self.remesh_dirty();
         // **The bake changes the rows**: the folder and the shape go, the
         // body stays. What is drawn, and the mask a pick reads, are indexed

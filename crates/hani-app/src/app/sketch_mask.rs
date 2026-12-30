@@ -36,7 +36,7 @@ use iced::widget::container;
 use super::cutting::Depth;
 use super::shift_smooths::Begun;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
-use super::{Hani, Tool};
+use super::{BodyInHand, Hani, Tool};
 use crate::message::{Message, SketchMessage};
 use crate::settings::{Described, MASK_FEATHER, MASK_THROUGH};
 use crate::sketch::Shape;
@@ -139,7 +139,7 @@ impl Hani {
         // An open line always goes through and has no depth to give, so
         // only a closed shape says how deep.
         let how_deep = if region.is_some() { depth.words() } else { String::new() };
-        self.commit(Entry::new(changes), format!("{verb} {where_} on {on}"));
+        self.commit(Entry::new(changes), BodyInHand::Stays, format!("{verb} {where_} on {on}"));
         self.status = format!("{verb} {where_} on {on}{mirrored}{how_deep}");
     }
 

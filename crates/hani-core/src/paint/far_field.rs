@@ -57,6 +57,7 @@
 
 use std::sync::Arc;
 
+use contracts::debug_requires;
 use glam::{IVec3, Vec3, Vec4};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -767,15 +768,20 @@ pub(crate) struct Closing {
     /// since: read until they are worked out again, and not counted as
     /// covering anything.
     stale: FxHashSet<IVec3>,
-    /// By chunk, the count of [`Closing::invalidate`] calls when it was last
-    /// made stale: a chunk worked out from a field taken before then is
-    /// filed and kept stale.
-    stale_at: FxHashMap<IVec3, u64>,
-    invalidations: u64,
+    /// By chunk, held or not, the relief's count of changes to the shape
+    /// when the last of them came near it: what is worked out from a field
+    /// taken before then is not fresh. Of a chunk not held too, as it may be
+    /// one that is being worked out (issue 813).
+    changed_at: FxHashMap<IVec3, u64>,
+    /// The same count when this was made: which chunks changed before then
+    /// is not known here, so that what was sent off before then, for one of
+    /// this ball that was let go, is not fresh.
+    made_at: u64,
 }
 
 impl Closing {
-    pub(crate) fn new(lattice: Lattice, radius_mm: f32) -> Self {
+    /// Nothing worked out yet, after `changes` changes to the shape.
+    pub(crate) fn new(lattice: Lattice, radius_mm: f32, changes: u64) -> Self {
         Self {
             lattice,
             radius: radius_mm,
@@ -785,8 +791,8 @@ impl Closing {
             across: lattice.across + 0.71 * lattice.spacing,
             chunks: FxHashMap::default(),
             stale: FxHashSet::default(),
-            stale_at: FxHashMap::default(),
-            invalidations: 0,
+            changed_at: FxHashMap::default(),
+            made_at: changes,
         }
     }
 
@@ -810,38 +816,39 @@ impl Closing {
         self.missing(region).next().is_none()
     }
 
-    /// How many invalidations there have been: what a chunk worked out now
-    /// is filed against.
-    pub(crate) fn invalidations(&self) -> u64 {
-        self.invalidations
-    }
-
-    /// File chunks worked out from the field as it was when there had been
-    /// `since` invalidations. One made stale after that is kept stale.
+    /// File chunks worked out from the field as it was after `since` changes
+    /// to the shape. One the shape has changed near since is filed stale, to
+    /// be read until it is worked out again; or let go, if it was worked out
+    /// again already.
     pub(crate) fn file(&mut self, chunks: Vec<(IVec3, ClosingChunk)>, since: u64) {
         for (chunk, data) in chunks {
-            self.chunks.insert(chunk, Arc::new(data));
-            if self.stale_at.get(&chunk).is_none_or(|at| *at <= since) {
+            let changed_at = self.changed_at.get(&chunk).map_or(self.made_at, |at| *at);
+            if changed_at <= since {
                 self.stale.remove(&chunk);
-                self.stale_at.remove(&chunk);
+            } else if self.chunks.contains_key(&chunk) && !self.stale.contains(&chunk) {
+                continue;
+            } else {
+                self.stale.insert(chunk);
             }
+            self.chunks.insert(chunk, Arc::new(data));
         }
     }
 
-    /// Every chunk held whose nodes can have changed with a change to the
-    /// field in `changed`: kept to be read until worked out again.
-    pub(crate) fn invalidate(&mut self, changed: &[Region]) {
-        self.invalidations += 1;
+    /// The shape changed in `changed`, the `at`th change to it: every chunk
+    /// held whose nodes can have changed with it is kept to be read until
+    /// worked out again.
+    #[debug_requires(at > self.made_at, "each change has a number of its own")]
+    pub(crate) fn invalidate(&mut self, changed: &[Region], at: u64) {
         let by = influence(self.lattice, self.radius);
-        let at = self.invalidations;
-        let held: FxHashSet<IVec3> = changed
+        let near: FxHashSet<IVec3> = changed
             .iter()
             .flat_map(|region| chunks_meeting(region.grown(by), self.lattice.spacing))
-            .filter(|chunk| self.chunks.contains_key(chunk))
             .collect();
-        for chunk in held {
-            self.stale.insert(chunk);
-            self.stale_at.insert(chunk, at);
+        for chunk in near {
+            if self.chunks.contains_key(&chunk) {
+                self.stale.insert(chunk);
+            }
+            self.changed_at.insert(chunk, at);
         }
     }
 
@@ -1600,6 +1607,36 @@ mod tests {
         assert!(far.distance(Vec3::splat(9.0)).is_none(), "far off reads a distance");
     }
 
+    /// A chunk is filed as fresh as the shape it was worked out from: from
+    /// before a change it is stale, whether one was held when the shape
+    /// changed or not, and never lies over one worked out since (issue 813).
+    #[test]
+    fn a_chunk_is_filed_as_fresh_as_what_it_was_worked_out_from() {
+        let lattice = Lattice::new(0.125, 0.25, 1.0 + 1.5 * 0.25);
+        let read = |radius: f32| {
+            let mut volume = Volume::new(0.125);
+            volume.seed_sphere(Vec3::ZERO, radius);
+            volume.take_dirty(&mut Vec::new());
+            build_chunks(&volume, lattice, 1.0, &[IVec3::ZERO])
+        };
+        let here = Region { lo: Vec3::splat(0.1), hi: Vec3::splat(0.2) };
+        let mut closing = Closing::new(lattice, 1.0, 0);
+        // Nothing is held yet when the shape changes the first time.
+        closing.invalidate(&[here], 1);
+        closing.file(read(1.0), 0);
+        assert_eq!(closing.stale_chunks(), [IVec3::ZERO], "from before the change");
+        closing.file(read(2.0), 1);
+        assert!(closing.stale_chunks().is_empty(), "from after it");
+        let kept = closing.chunks[&IVec3::ZERO].clone();
+        closing.file(read(1.0), 0);
+        assert!(closing.stale_chunks().is_empty(), "a late one made a fresh one stale");
+        assert!(Arc::ptr_eq(&kept, &closing.chunks[&IVec3::ZERO]), "a late one over a fresh one");
+        // A ball first asked for after the change knows of none before it.
+        let mut later = Closing::new(lattice, 1.0, 1);
+        later.file(read(2.0), 0);
+        assert_eq!(later.stale_chunks(), [IVec3::ZERO], "older than the ball's first asking");
+    }
+
     /// A closing worked out a stamp's width at a time reads what one worked
     /// out all at once reads: no seam where two chunks meet. (Round two's
     /// charts showed one at every chunk face: the convexity's stencil read
@@ -1619,7 +1656,7 @@ mod tests {
         let lattice = Lattice::new(voxel, 0.25, radius + 1.5 * 0.25);
         let all = Region { lo: Vec3::new(-4.5, -2.0, -4.5), hi: Vec3::new(4.5, 2.0, 4.5) };
         let read = |parts: usize| {
-            let mut closing = Closing::new(lattice, radius);
+            let mut closing = Closing::new(lattice, radius, 0);
             // A stamp's worth at a time, as a stroke asks, along x.
             let wide = (all.hi.x - all.lo.x) / parts as f32;
             for step in 0..parts {

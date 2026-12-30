@@ -241,6 +241,7 @@ impl Hani {
         let channels = super::colour_field::channels(
             &self.drafts,
             ["designer.red", "designer.green", "designer.blue"],
+            0,
             designer.base,
             |channel, level| Message::Designer(DesignerMessage::Channel(channel, level)),
         );

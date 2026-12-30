@@ -16,10 +16,11 @@ use hani_core::{Change, Entry, NodeId};
 use iced::widget::{button, checkbox, column, pick_list, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
-use super::Hani;
+use super::{BodyInHand, Hani};
 use crate::icon;
 use crate::message::{LayersMessage, Message, PanelSection};
 use crate::theme;
+use crate::ui::Field;
 
 /// A gesture on one layer that is one undo entry however many messages it
 /// takes.
@@ -330,7 +331,7 @@ impl Hani {
                 Change::LayersAdded { body, ids, active }
             }
         };
-        self.commit(Entry::new(vec![change]), name);
+        self.commit(Entry::new(vec![change]), BodyInHand::Stays, name);
         self.painting.layers.going =
             going.map(|(body, layer, kind)| (body, layer, kind, self.history.revision()));
     }
@@ -629,7 +630,7 @@ impl Hani {
         .align_y(Alignment::Center);
         let opacity = crate::ui::number(
             &self.drafts,
-            "layer.opacity",
+            opacity_field(self.doc.active(), meta.id),
             "Layer opacity",
             meta.opacity,
             0.0..=1.0,
@@ -767,6 +768,12 @@ impl MetalBoxes {
             chrome_live: takes && meta.metal,
         }
     }
+}
+
+/// The field a layer's opacity is typed in. The layers of each body are
+/// numbered from one, so a layer is told by its body too.
+pub(super) fn opacity_field(body: NodeId, layer: LayerId) -> Field {
+    Field::of("layer.opacity", u64::from(body.0) << 32 | u64::from(layer))
 }
 
 /// The layer a message sets, and what it is once set: the one place that

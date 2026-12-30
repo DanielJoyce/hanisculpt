@@ -94,7 +94,6 @@ impl Hani {
         self.unsaved = false;
         self.status = String::new();
         self.rebuild_everything();
-        self.refresh_detail_advice();
         // After the rebuild, which sizes a Dynamic brush to the new model.
         self.refresh_overlay();
     }
@@ -604,7 +603,6 @@ impl Hani {
         self.recent.record(path);
         self.publish_camera();
         self.rebuild_everything();
-        self.refresh_detail_advice();
         self.refresh_overlay();
     }
 
@@ -688,7 +686,6 @@ impl Hani {
         self.orient_prompt = imported.resting_up.filter(|up| *up != hani_core::Facing::Up);
         self.publish_camera();
         self.rebuild_everything();
-        self.refresh_detail_advice();
         self.refresh_overlay();
     }
 

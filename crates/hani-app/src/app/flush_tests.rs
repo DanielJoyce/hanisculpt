@@ -72,7 +72,7 @@ fn a_close_mid_drag_keeps_the_width_held() {
 /// (`ui.rs`): the step, and its release owed.
 fn pooling_step(pooling: f32) -> Message {
     Message::FieldSet(
-        "paint.pooling",
+        "paint.pooling".into(),
         Box::new(Message::Painting(PaintingMessage::Pooling(pooling))),
         crate::ui::Release::Owed(Box::new(Message::Painting(PaintingMessage::PoolingKept))),
     )
@@ -93,7 +93,7 @@ fn a_close_pays_a_slider_not_let_go() {
     for path in &written {
         std::fs::remove_file(path).expect("a file of this test's own");
     }
-    update(&mut app, Message::FieldReleased("paint.pooling"));
+    update(&mut app, Message::FieldReleased("paint.pooling".into()));
     assert!(files(&app).is_empty(), "paid twice: {:?}", files(&app));
 }
 
@@ -104,8 +104,8 @@ fn a_close_pays_a_slider_not_let_go() {
 fn nothing_owed_writes_nothing() {
     let mut app = app_of_its_own();
     let before = files(&app);
-    update(&mut app, Message::FieldReleased("paint.pooling"));
-    update(&mut app, Message::FieldReleased("spacemouse.deadzone"));
+    update(&mut app, Message::FieldReleased("paint.pooling".into()));
+    update(&mut app, Message::FieldReleased("spacemouse.deadzone".into()));
     close(&mut app);
     assert_eq!(files(&app), before, "a close with nothing owed wrote");
 
@@ -144,7 +144,8 @@ fn the_puck_s_numbers_entered_are_kept() {
     let mut app = app_of_its_own();
     for (which, typed) in [(0, "40"), (1, "300"), (2, "2"), (3, "0.5"), (4, "3")] {
         let key = app.spacemouse_numbers()[which].key();
-        update(&mut app, Message::FieldEdited(key, typed.to_string()));
+        let typing = app.spacemouse_numbers()[which].typing(typed);
+        update(&mut app, typing);
         let entered = app.spacemouse_numbers()[which].submitted();
         update(&mut app, entered);
         let kept = crate::devices::spacemouse::Config::load(&app.places);
@@ -183,15 +184,18 @@ fn a_step_of_another_number_keeps_the_first() {
     let mut app = app_of_its_own();
     update(&mut app, pooling_step(2.5));
     let deadzone = Message::FieldSet(
-        "spacemouse.deadzone",
+        "spacemouse.deadzone".into(),
         Box::new(Message::SpaceMouse(SpaceMouseSetting::Deadzone(40.0))),
         crate::ui::Release::Owed(Box::new(Message::SpaceMouse(SpaceMouseSetting::Save))),
     );
     update(&mut app, deadzone.clone());
     assert_eq!(pooling::kept(&app.places).pooling, 2.5, "the first number was not kept");
-    assert_eq!(app.owed.keys().copied().collect::<Vec<_>>(), ["spacemouse.deadzone"]);
+    assert_eq!(
+        app.owed.keys().map(|field| field.name).collect::<Vec<_>>(),
+        ["spacemouse.deadzone"]
+    );
     update(&mut app, deadzone);
-    assert!(app.owed.contains_key("spacemouse.deadzone"), "a number's own step paid it");
+    assert!(app.owed.contains_key(&"spacemouse.deadzone".into()), "a number's own step paid it");
 }
 
 /// The rebuild banner's button is the next thing done: a slider's step

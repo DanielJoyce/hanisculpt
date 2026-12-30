@@ -82,7 +82,7 @@ use super::dropped_drag::Ending;
 use super::lost_card::Lendable;
 use super::{Document, DragKind, Hani, PendingAction};
 use crate::message::Message;
-use crate::ui::Release;
+use crate::ui::{Field, Release};
 
 /// Whether a person did `message` now, so that it pays what the numbers
 /// other than its own owe: a press, a key that is not a modifier, a
@@ -114,8 +114,8 @@ impl PendingAction {
 impl Hani {
     /// A number set under `key`: its draft let go, and what its release
     /// owes held for later or handed back to be paid now.
-    pub(super) fn field_set(&mut self, key: &'static str, release: Release) -> Option<Message> {
-        self.drafts.remove(key);
+    pub(super) fn field_set(&mut self, key: Field, release: Release) -> Option<Message> {
+        self.drafts.drop_draft(key);
         match release {
             Release::Nothing => None,
             Release::Owed(released) => {
@@ -125,7 +125,7 @@ impl Hani {
             Release::Now(released) => {
                 // Entered in the middle of a drag of its slider: the release
                 // the drag owed is this one.
-                self.owed.remove(key);
+                self.owed.remove(&key);
                 Some(*released)
             }
         }
@@ -215,10 +215,10 @@ impl Hani {
     }
 
     /// Pay every release owed but `own`'s.
-    fn pay_what_is_owed_but(&mut self, own: Option<&'static str>) -> Task<Message> {
+    fn pay_what_is_owed_but(&mut self, own: Option<Field>) -> Task<Message> {
         let mut others = std::mem::take(&mut self.owed);
         if let Some(own) = own
-            && let Some(still) = others.remove(own)
+            && let Some(still) = others.remove(&own)
         {
             self.owed.insert(own, still);
         }
@@ -290,6 +290,8 @@ impl Hani {
         self.body_picked();
         self.row_drag = None;
         self.soft_drag.put_the_joins_away();
+        // What was typed for a number of it.
+        self.drafts.drop_all();
         // The setting of a layer that further messages would join.
         self.painting.layers = super::layers::LayersHeld::default();
         // The mask card is keyed on `(body, mask revision)`, and a mask read
@@ -298,6 +300,10 @@ impl Hani {
         // and a mask brick count would then hit each other's cache and the
         // card would stand there naming the wrong percentage.
         self.mask_card = None;
+        // So is the overhang view's plate, on the history's count and the
+        // bounds: the workbench's history counts from nothing as this one
+        // did, and the bounds are to a whole brick.
+        self.overhang.plate = None;
         // The ring's point on the surface, and the body it was on: the next
         // move of the pointer finds them again.
         self.hover = None;

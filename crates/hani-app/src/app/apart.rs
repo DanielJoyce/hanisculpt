@@ -9,8 +9,8 @@
 use hani_core::progress::Stretch;
 use hani_core::{NodeId, TakenApart, TakingApart};
 
-use super::Hani;
 use super::long_work::{Of, Words, made_then_meshed};
+use super::{BodyInHand, Hani};
 
 /// How much of it, in thousandths, is the dividing: the rest is the meshes. By
 /// `what_the_operations_take` (`app/engine_profile.rs`).
@@ -86,12 +86,12 @@ impl Hani {
         not_done: &str,
         in_hand: NodeId,
     ) {
-        let still_in_hand = self.doc.active() == in_hand;
+        let before_it = self.doc.active();
         let Some(apart) = self.doc.take_apart(apart) else {
             self.status = format!("{not_done}: there is no room for its parts any more");
             return;
         };
-        if still_in_hand {
+        if before_it == in_hand {
             self.doc.set_active(apart.bodies[0]);
         }
         self.let_go_of([source]);
@@ -101,7 +101,7 @@ impl Hani {
             None => says.done.clone(),
         };
         // After the split's own line, so an eviction wins the status.
-        self.commit(apart.entry, says.done);
+        self.commit(apart.entry, BodyInHand::Was(before_it), says.done);
 
         // Part with a ring proposed on the body, and the ring goes with it
         // (`Hani::drop_the_ring`).

@@ -4849,10 +4849,12 @@ starts an application costs about 0.1 s more than it did: under `cargo
 test` the starting ball and its meshes were made once for the run
 (`app/starting_ball.rs`, issue 631) and every later start took copies,
 where each process now makes them for itself. Callgrind of one such test,
-`m_enters_and_leaves_mask_mode_and_leaves_the_brush_alone`, has 65 in a
-hundred of its instructions in `MeshedAhead::of` meshing the ball. Some
-1,700 tests start an application, which at 0.1 s each is about the 229 s
-that the application's tests gained (arithmetic).
+`m_enters_and_leaves_mask_mode_and_leaves_the_brush_alone` with one rayon
+thread, has 65 in a hundred of its instructions in `MeshedAhead::of`
+meshing the ball. That overstated it, and so did "some 1,700 tests", said
+here at first: 1,451 tests start an application over the ball, and keeping
+its meshes on disk took 63 s of the 229 (below, "The starting ball's meshes
+on disk").
 
 **Where the clock is won.** The tests that draw had waited for one another
 within their binary, by the turn of `hani_gpu::testing` (issues 493 and
@@ -4915,6 +4917,42 @@ Not done: the ball is meshed again by every test that starts an
 application. Meshing it lazily, or reading it from where a first process
 left it, would take most of the 229 s back; neither was tried here. Issue
 840 holds it.
+
+### The starting ball's meshes on disk (2026-12-30)
+
+Issue 840. Each test process meshed the starting ball again (above, "A
+process a test"); the meshes are now kept in a file beside the test binary,
+stamped with the binary's path, length and time, made by one process under
+a lock and read by the rest (`app/starting_ball/on_disk.rs`).
+
+**What was measured, and with what.** The same container, four tests and
+four rayon threads at a time, the application's tests, one run each way:
+main at 2b87512 against this change, processor time summed
+over each test process's `wait4`, as `scripts/test_cost.py` reads it.
+
+| | tests | processor time | nextest's clock |
+|---|---|---|---|
+| main | 2,523 | 800 s | 236 s |
+| the meshes on disk | 2,530 | 735 s | 220 s |
+
+The 1,451 tests that start an application over the ball took 575 s for 638,
+0.045 s a test at the median; the other 1,072 took 161 s for 162. The file
+is 18.7 MB.
+
+**Where a start goes now.** Callgrind of the same test with the file in
+place, one rayon thread: 181 million instructions, against 586 million.
+
+| | share |
+|---|---|
+| the six built-in decals read into their slots (`Slots::read`, `BUILT_IN`) | 27 in a hundred |
+| seeding the ball (`Volume::seed_sphere`) | 23 |
+| the starter rack's paint index (`Rack::starter`) | 13 |
+| reading the meshes from the file | 12 |
+| copying the kept meshes into the application | 10 |
+
+Each of the first three is made once a process. The 166 s the application's
+tests still cost over `cargo test` are mostly these and the start of a
+process; issue 850 holds them.
 
 ### Where the common operations' time goes (2026-12-23, issue 667)
 

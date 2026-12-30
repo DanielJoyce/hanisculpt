@@ -416,7 +416,7 @@ impl Hani {
             // The body's symmetry goes with it. See `app/symmetry_frame.rs`.
             changes.extend(self.move_frames(&[body], gizmo.placement));
             let name = format!("moved {}", self.body_name(body));
-            self.commit(hani_core::Entry::new(changes), name);
+            self.commit(hani_core::Entry::new(changes), BodyInHand::Stays, name);
             return;
         }
 

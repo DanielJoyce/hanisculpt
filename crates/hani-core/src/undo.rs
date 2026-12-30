@@ -86,6 +86,8 @@ use crate::paint::field::Rgba;
 use crate::paint::layers::LayerId;
 use crate::volume::Volume;
 
+#[cfg(test)]
+mod hand_tests;
 mod packing;
 
 use packing::{Away, Sides};
@@ -729,22 +731,52 @@ pub struct Entry {
     serial: u64,
     stroke_bytes: usize,
     reclaim_bytes: usize,
+    /// Where the operation moved the hand, if it did.
+    hand: Option<Hand>,
+}
+
+/// The body in hand before an operation and the one after it. Two different
+/// bodies: an operation that leaves the hand where it was has none of these,
+/// and undoing it does not move the hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Hand {
+    before: NodeId,
+    after: NodeId,
+}
+
+impl Hand {
+    fn moved(before: NodeId, after: NodeId) -> Option<Self> {
+        (before != after).then_some(Self { before, after })
+    }
 }
 
 impl Entry {
     /// Both byte counts are summed once, here, because a `NodeRemoved` costs a
     /// walk of a whole brick map to measure and the budget asks for it on every
     /// push, trim and eviction.
+    ///
+    /// An operation that may put another body in hand says so as well, with
+    /// [`Entry::with_hand_from`].
     pub fn new(changes: Vec<Change>) -> Self {
         let stroke_bytes = changes.iter().map(Change::stroke_bytes).sum();
         let reclaim_bytes = changes.iter().map(Change::reclaim_bytes).sum();
-        Self { changes, name: String::new(), serial: 0, stroke_bytes, reclaim_bytes }
+        Self { changes, name: String::new(), serial: 0, stroke_bytes, reclaim_bytes, hand: None }
     }
 
     /// This entry, called `name`. Its undo and its redo keep the name.
     #[must_use]
     pub fn named(self, name: impl Into<String>) -> Self {
         Self { name: name.into(), ..self }
+    }
+
+    /// The entry of an operation that began with `before` in hand and has left
+    /// `doc` as it is now: an undo puts `before` in hand again, and a redo the
+    /// body that is in hand now (issue 811). Where they are the same body the
+    /// undo does not move the hand.
+    #[must_use]
+    pub fn with_hand_from(mut self, before: NodeId, doc: &Document) -> Self {
+        self.hand = Hand::moved(before, doc.active());
+        self
     }
 
     /// The common case: one stroke, on one body.
@@ -787,6 +819,16 @@ impl Entry {
     #[inline]
     fn holds_a_body(&self) -> bool {
         self.changes.iter().any(|change| matches!(change, Change::NodeRemoved { .. }))
+    }
+
+    /// Whether it adds a row to the document or takes one away, which is what
+    /// can put another body in hand: see [`Entry::with_hand_from`].
+    #[must_use]
+    pub fn changes_rows(&self) -> bool {
+        let of_rows = |change: &Change| {
+            matches!(change, Change::NodeAdded { .. } | Change::NodeRemoved { .. })
+        };
+        self.changes.iter().any(of_rows)
     }
 
     /// Whether any of it is of what a body is made of. See
@@ -852,31 +894,41 @@ impl Entry {
     /// works through why, and why the two halves of that sentence are not
     /// interchangeable.
     ///
-    /// The body in hand stays in hand. If it is one this takes out of the
-    /// document, the first that this puts there is in hand after it: the body
-    /// that was split for its parts, and the first of them for that body (issue
-    /// 802).
+    /// **The hand goes back to where it was before the operation**, whichever
+    /// body has been taken up since, if the operation moved it
+    /// ([`Entry::with_hand_from`]). Otherwise it stays where it is. The one
+    /// case left is a body in hand that this takes out of the document: the
+    /// first that this puts there is in hand after it, or the nearest row if
+    /// it puts none ([`Document::remove`]), and the inverse gives it back.
+    #[contracts::debug_ensures(doc.volume(doc.active()).is_some())]
     fn apply(self, doc: &mut Document) -> Self {
         let in_hand = doc.active();
+        let hand = self.hand;
         let mut inverses = Vec::with_capacity(self.changes.len());
         for change in self.changes.into_iter().rev() {
             inverses.push(change.apply(doc));
         }
-        let put_there = |id: NodeId| {
-            inverses
-                .iter()
-                .any(|change| matches!(change, Change::NodeAdded { id: at, .. } if *at == id))
-        };
-        let next = if doc.volume(in_hand).is_some() {
+        let next = if let Some(hand) = hand {
+            Some(hand.before)
+        } else if doc.volume(in_hand).is_some() {
             Some(in_hand)
         } else {
+            let put_there = |id: NodeId| {
+                inverses
+                    .iter()
+                    .any(|change| matches!(change, Change::NodeAdded { id: at, .. } if *at == id))
+            };
             let mut bodies = doc.bodies().map(|(id, _)| id);
             bodies.find(|id| put_there(*id))
         };
-        if let Some(next) = next {
+        if let Some(next) = next.filter(|id| doc.volume(*id).is_some()) {
             doc.set_active(next);
         }
-        Self::new(inverses).named(self.name)
+        let hand = match hand {
+            Some(Hand { before, after }) => Hand::moved(after, before),
+            None => Hand::moved(in_hand, doc.active()),
+        };
+        Self { hand, ..Self::new(inverses).named(self.name) }
     }
 }
 
