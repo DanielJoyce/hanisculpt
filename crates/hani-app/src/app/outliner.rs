@@ -3590,7 +3590,7 @@ mod body_panel_tests {
     /// **The vertex ceiling judges the BODY being copied, not the document.**
     ///
     /// Every other duplicate test runs on a one-body document, where the body's
-    /// share of the document's resident bytes is degenerately 1.0 and the
+    /// share of the document's dense bricks is degenerately 1.0 and the
     /// apportionment in `no_room_to_duplicate` is invisible -- a constant 1.0,
     /// an inverted ratio, or no apportionment at all all pass. This one is the
     /// only thing that reads it, so read its header before touching that line.
@@ -3608,6 +3608,10 @@ mod body_panel_tests {
     ///   overflow is silently missing geometry, which is the whole reason
     ///   `GrowthGuard` exists.
     ///
+    /// The small body is painted, on layer over layer: that makes its bytes many
+    /// times what they were and not its mesh, so a share worked out from bytes
+    /// refuses it here (issue 557).
+    ///
     /// The large body is refused FIRST and the small one second, because
     /// admitting a copy grows `doc_stats` and every share after it moves. The
     /// order is the fixture, not a preference.
@@ -3620,20 +3624,30 @@ mod body_panel_tests {
         // Inside a single brick: the point of the fixture is that the two
         // bodies cost visibly different amounts.
         small.seed_sphere(Vec3::new(112.0, 16.0, 16.0), 3.0);
+        for layer in 0..12 {
+            small.add_layer("Coat", hani_core::paint::layers::Blend::Normal).expect("room");
+            let rgba = [9 * layer, 0, 0, 255];
+            small.edit_paint(glam::IVec3::ZERO, glam::IVec3::splat(200), |_, _, _, _| rgba);
+        }
         let mut doc = Document::from_volume(large);
         let small_id = doc.add_body("Small", small);
         let large_id = doc.nodes()[0].id;
         app.doc = doc.into();
         app.rebuild_everything();
 
-        let bytes = |app: &Hani, id| app.doc.volume(id).expect("the body").stats().resident_bytes;
-        let large_bytes = bytes(&app, large_id) as f64;
-        let small_bytes = bytes(&app, small_id) as f64;
-        let total = app.doc_stats.resident_bytes as f64;
+        let stats = |app: &Hani, id| app.doc.volume(id).expect("the body").stats();
+        let (large_stats, small_stats) = (stats(&app, large_id), stats(&app, small_id));
+        let (large_bricks, small_bricks) =
+            (large_stats.dense_bricks as f64, small_stats.dense_bricks as f64);
+        let total = app.doc_stats.dense_bricks as f64;
         assert!(
-            small_bytes * 3.0 < large_bytes,
+            small_bricks * 3.0 < large_bricks,
             "the fixture's two bodies must differ enough to tell their shares apart: \
-             {small_bytes} against {large_bytes}"
+             {small_bricks} against {large_bricks}"
+        );
+        assert!(
+            small_stats.resident_bytes > large_stats.resident_bytes,
+            "the small body's paint is not most of the document's bytes"
         );
 
         // Halfway between the two copies' costs, so that exactly one of them
@@ -3641,8 +3655,8 @@ mod body_panel_tests {
         // someone would have to re-derive.
         let reserved: u64 = 8_000_000;
         let cost = |body: f64| reserved as f64 * (body / total);
-        let headroom = (cost(small_bytes) + cost(large_bytes)) / 2.0;
-        assert!(cost(small_bytes) < headroom && headroom < cost(large_bytes));
+        let headroom = (cost(small_bricks) + cost(large_bricks)) / 2.0;
+        assert!(cost(small_bricks) < headroom && headroom < cost(large_bricks));
         let capacity: u64 = 20_000_000;
         app.shared.set_stats_for_tests(hani_gpu::PoolStats {
             vertices_reserved: reserved,

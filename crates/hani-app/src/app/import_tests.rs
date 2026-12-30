@@ -295,6 +295,18 @@ fn an_import_is_made_to_fit_the_ceiling_that_is_set() {
     assert!(held <= free / 2, "{held} bytes under a ceiling of {}", free / 2);
     let beside = charge(free, free / 2);
     assert!(beside <= free / 2, "{beside} bytes beside pictures of {}", free / 2);
+
+    // The machine is asked what it can spare, as for a project opened: what it
+    // says is held to no lower than a gibibyte, and a mesh of that is not for
+    // a test.
+    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let mut app = app();
+    with_spare(&mut app, || {
+        ASKED.store(true, std::sync::atomic::Ordering::Relaxed);
+        None
+    });
+    document_io::mesh_to_import(path.clone(), 0.5, app.read_room(), 0).expect("it is made");
+    assert!(ASKED.load(std::sync::atomic::Ordering::Relaxed), "the machine was not asked");
 }
 
 /// What a mesh may come to is under the ceiling with the pictures that stay,
