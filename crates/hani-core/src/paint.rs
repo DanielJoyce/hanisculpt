@@ -9,6 +9,8 @@
 //! is kept in and the light it is shaded and exported in.
 
 #[cfg(test)]
+mod background_order_tests;
+#[cfg(test)]
 mod background_tests;
 pub mod bake;
 pub mod ball;

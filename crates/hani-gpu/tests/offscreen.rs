@@ -372,7 +372,7 @@ fn upload_dirty_as(
     let mut filled = 0;
     volume.take_dirty(&mut dirty);
     for &coord in &dirty {
-        volume.mesh_brick(coord, &mut scratch, &mut mesh);
+        volume.mesh_drawn(coord, false, &mut scratch, &mut mesh);
         if !mesh.indices.is_empty() {
             filled += 1;
         }
@@ -1093,6 +1093,92 @@ fn overlay_geometry_draws_in_front_and_is_hidden_behind() {
     assert!(ring_pixels > 200, "the ring barely drew: {ring_pixels} pixels");
     // A ring is a rim, not a disc: it must cover far less than a filled quad.
     assert!(ring_pixels < changed, "the ring covered as much as a filled quad");
+}
+
+/// The ball and a ring lying on it, in both views: the ball covers what it
+/// should, a ring on its near side shows as well with Perspective off as on,
+/// and one on its far side is hidden. The box an orthographic view draws is
+/// some 6 m deep in the application, so it is here, and the bias that pulls
+/// a line off the surface is one for both (issue 420).
+#[test]
+fn a_ring_on_the_ball_shows_alike_in_both_views() {
+    let Some(harness) = Harness::new("orthographic render") else {
+        return;
+    };
+    let distance = MODEL_RADIUS * 3.0;
+    // As high at the target as the perspective view is.
+    let half = distance * (45f32.to_radians() * 0.5).tan();
+    let aspect = WIDTH as f32 / HEIGHT as f32;
+    let orthographic = glam::camera::rh::proj::directx::orthographic(
+        -half * aspect,
+        half * aspect,
+        -half,
+        half,
+        distance - 3_000.0,
+        distance + 3_000.0,
+    ) * view_matrix(distance);
+    let mut renderer = SculptRenderer::new(&harness.device, &harness.queue, TARGET_FORMAT);
+    renderer.resize(&harness.device, WIDTH, HEIGHT);
+    let mut volume = Volume::new(VOXEL_SIZE);
+    volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS);
+    upload_all(&mut renderer, &harness.device, &harness.queue, &mut volume);
+
+    let toward_eye = Vec3::new(0.45, 0.35, 1.0).normalize();
+    let right = toward_eye.cross(Vec3::Y).normalize();
+    let up = right.cross(toward_eye).normalize();
+    // A circle of the ball itself, half its radius across, on either side.
+    let (across, along) = (MODEL_RADIUS * 0.5, MODEL_RADIUS * 0.75_f32.sqrt());
+    let mut near_side = Vec::new();
+    for (view, view_projection) in
+        [("perspective", view_projection(distance)), ("orthographic", orthographic)]
+    {
+        let uniforms =
+            Uniforms { view_projection: view_projection.to_cols_array_2d(), ..uniforms(distance) };
+        renderer.write_uniforms(&harness.queue, &uniforms);
+        renderer.write_overlay(
+            &harness.device,
+            &harness.queue,
+            &OverlayBatch::default(),
+            view_projection,
+        );
+        let bare = harness.frame(&renderer);
+        dump(view, &bare);
+        if view == "orthographic" {
+            let radius = 0.5 * MODEL_RADIUS * HEIGHT as f32 / half;
+            let disc = std::f32::consts::PI * radius * radius;
+            let lit = coverage(&bare).0 as f32;
+            assert!((lit / disc - 1.0).abs() < 0.02, "{lit} pixels lit, and the ball is {disc}");
+        }
+        for side in [1.0, -1.0] {
+            let at = |step: i32| {
+                let turn = step as f32 / 256.0 * std::f32::consts::TAU;
+                toward_eye * (along * side) + (right * turn.cos() + up * turn.sin()) * across
+            };
+            let mut ring = OverlayBatch::default();
+            for step in 0..256 {
+                ring.push_line(at(step), at(step + 1), [1.0, 0.1, 0.0, 1.0]);
+            }
+            renderer.write_overlay(&harness.device, &harness.queue, &ring, view_projection);
+            let frame = harness.frame(&renderer);
+            dump(&format!("{view}-ring-{side}"), &frame);
+            let (before, after) = (bare.as_chunks::<4>().0, frame.as_chunks::<4>().0);
+            let drawn = before.iter().zip(after).filter(|(a, b)| a[..3] != b[..3]).count() as f32;
+            println!("{view} {side}: {drawn} pixels of the ring");
+            if side > 0.0 {
+                near_side.push(drawn);
+            } else {
+                assert_eq!(drawn, 0.0, "{view}: a ring behind the ball shows through it");
+            }
+        }
+    }
+    let [perspective, orthographic] = near_side[..] else { unreachable!("two views") };
+    assert!(perspective > 100.0, "the ring barely drew: {perspective} pixels");
+    // Perspective draws the near side larger, and so the ring longer.
+    let longer = distance / (distance - along);
+    assert!(
+        orthographic * longer > perspective,
+        "{orthographic} pixels of a ring that shows {perspective} in perspective"
+    );
 }
 
 /// An imported model has to actually be visible.
@@ -2422,8 +2508,7 @@ fn upload_all_with_cavity(
     let mut measured = 0;
     volume.take_dirty(&mut dirty);
     for &coord in &dirty {
-        volume.mesh_brick(coord, &mut scratch, &mut mesh);
-        volume.cavity_at_vertices(coord, scratch.apron(), &mut mesh);
+        volume.mesh_drawn(coord, true, &mut scratch, &mut mesh);
         measured += mesh.cavity.len();
         renderer.upload_brick(device, queue, SlotKey { body: THE_ONLY_BODY, coord }, &mesh);
     }
@@ -3999,19 +4084,24 @@ fn chrome_shows_the_horizon_and_a_metallic_does_not() {
         &Rig::sky_only(0.6, [1.0, 1.0, 1.0], [1.0, 1.0, 1.0]),
         Material::Clay,
     );
+    // The largest step in lightness from one row to the next down each column
+    // of the ball: the median of the columns, and the most. The median is the
+    // horizon's: the most is one vertex's, which stood out of its neighbours
+    // until issue 178.
     let steepest = |frame: &[u8]| {
-        // The largest step in lightness from one row to the next, down
-        // every column of the ball.
         let shown: std::collections::HashSet<(u32, u32)> =
             points.iter().map(|(x, y, _)| (*x, *y)).collect();
-        let mut steepest = 0.0f32;
+        let mut columns = std::collections::BTreeMap::new();
         for (x, y, _) in &points {
             if shown.contains(&(*x, y + 1)) {
                 let step = (pixel_luma(frame, *x, *y) - pixel_luma(frame, *x, y + 1)).abs();
-                steepest = steepest.max(step);
+                let steepest = columns.entry(*x).or_insert(0.0f32);
+                *steepest = steepest.max(step);
             }
         }
-        steepest
+        let mut steps: Vec<f32> = columns.into_values().collect();
+        steps.sort_by(f32::total_cmp);
+        (steps[steps.len() / 2], steps[steps.len() - 1])
     };
     let silver = [200, 200, 205];
     let chrome = lit_frame(
@@ -4039,13 +4129,13 @@ fn chrome_shows_the_horizon_and_a_metallic_does_not() {
     dump("horizon-chrome", &chrome);
     dump("horizon-metallic", &metallic);
     dump("horizon-metallic-flakes", &sparkling);
-    let (sharp, soft) = (steepest(&chrome), steepest(&metallic));
+    let ((sharp, _), (_, soft)) = (steepest(&chrome), steepest(&metallic));
     eprintln!(
         "the steepest step down a column: chrome {sharp}, metallic {soft}, and {} with its \
          flakes at 0.2 mm",
-        steepest(&sparkling)
+        steepest(&sparkling).1
     );
-    assert!(sharp > 50.0, "chrome steps at most {sharp} levels from row to row");
+    assert!(sharp > 35.0, "chrome steps {sharp} levels from row to row in the median column");
     assert!(soft < 20.0, "a metallic steps {soft} levels from row to row");
 }
 

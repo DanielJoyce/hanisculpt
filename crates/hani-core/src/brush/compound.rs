@@ -989,7 +989,10 @@ mod tests {
     use crate::brush::{Brush, MaskOp, MirrorAxis};
     use crate::mask::PROTECTED;
     use crate::pattern::PatternKind;
-    use crate::testing::{assert_marked_where_drawn_differently, assert_same_field, meshes};
+    use crate::testing::{
+        Kept, assert_marked_no_more_than, assert_marked_where_drawn_differently, assert_same_field,
+        meshes,
+    };
     use glam::IVec3;
     use std::cmp::Reverse;
     use std::collections::HashSet;
@@ -1512,6 +1515,7 @@ mod tests {
     fn settled_voxels_change_nothing_a_compound_brush_writes() {
         let mut settled_some = 0;
         let drawn_before = meshes(&ball());
+        let start = Kept::of(&ball());
         let several = [
             Actions { push: 0.6, pinch: 0.5, ..Actions::NOTHING },
             Actions { smooth: 0.5, gather: 0.4, ..Actions::NOTHING },
@@ -1557,7 +1561,10 @@ mod tests {
                 assert_eq!(with_dirty, without_dirty, "{what}: different bricks to remesh");
                 // And what the marks are for: no brick is left with the
                 // mesh it had that the stamps changed, the crease shading
-                // with the rest.
+                // with the rest; and none is meshed again that reads nothing
+                // they changed.
+                let reached = start.boxes(&without).reached();
+                assert_marked_no_more_than(&reached, &without_dirty, &what);
                 for (volume, dirty, way) in
                     [(&with, &with_dirty, "settled"), (&without, &without_dirty, "none settled")]
                 {

@@ -3,7 +3,7 @@
 //! What each guard of `update` answers for every message there is (issue
 //! 426).
 //!
-//! `update_once` asks thirteen questions of a message before it does what
+//! `update_once` asks fourteen questions of a message before it does what
 //! the message says: whether it keeps an armed gizmo, closes the welcome
 //! card or the File menu, keeps a rename open, is somebody's action, is
 //! done by a person now, is a press or a release, lets owed rows or
@@ -165,10 +165,10 @@ walk! {
     Message::TopMenuToggled(_) => Message::TopMenuToggled(TopMenu::File),
     Message::DiagnosticsCopied => Message::DiagnosticsCopied,
     Message::IssueOpened => Message::IssueOpened,
-    Message::FieldEdited(..) => Message::FieldEdited("radius", String::new()),
-    Message::FieldSet(..) => Message::FieldSet("radius", Box::new(Message::Undo), crate::ui::Release::Nothing),
-    Message::FieldReleased(_) => Message::FieldReleased("radius"),
-    Message::FieldDropped(_) => Message::FieldDropped("radius"),
+    Message::FieldEdited(..) => Message::FieldEdited("radius".into(), crate::ui::Draft { typed: String::new(), over: 0.0 }),
+    Message::FieldSet(..) => Message::FieldSet("radius".into(), Box::new(Message::Undo), crate::ui::Release::Nothing),
+    Message::FieldReleased(_) => Message::FieldReleased("radius".into()),
+    Message::FieldDropped(_) => Message::FieldDropped("radius".into()),
     Message::RailChosen(_) => Message::RailChosen(Rail::Brush),
     Message::WorkspaceChosen(_) => Message::WorkspaceChosen(Workspace::Sculpt),
     Message::WorkspaceBack => Message::WorkspaceBack,
@@ -279,8 +279,8 @@ walk! {
     Message::FitTestChosen(_) => Message::FitTestChosen(None),
     Message::LinkUnopened(_) => Message::LinkUnopened(String::new()),
     Message::Resample(_) => Message::Resample(0.5),
-    Message::WorkingSizeTyped(_) => Message::WorkingSizeTyped(String::new()),
-    Message::WorkingSizeCommitted => Message::WorkingSizeCommitted,
+    Message::WorkingSize(_) => Message::WorkingSize(30.0),
+    Message::WorkingSizeSet => Message::WorkingSizeSet,
     Message::TitleBarDragged => Message::TitleBarDragged,
     Message::TitleBarDoubleClicked => Message::TitleBarDoubleClicked,
     Message::WindowMinimise => Message::WindowMinimise,
@@ -437,6 +437,7 @@ fn what_keeps_the_gizmo_armed() {
                 | Message::SizingEnded(_)
                 | Message::MaskPeekEnded
                 | Message::CameraFramedOnActive
+                | Message::Lens(_)
                 | Message::SaveAnswered
                 | Message::Shelf(ShelfMessage::Saved { .. })
         )

@@ -1127,8 +1127,8 @@ fn each_range_is_the_one_its_number_holds_to() {
 
         let range = carried(&said.weight.number.range);
         for (typed, end) in [("1000", *range.end()), ("-1000", *range.start())] {
-            let key = app.weight(State::Live).expect("a weight").key();
-            app.drafts.insert(key, typed.to_string());
+            let typing = app.weight(State::Live).expect("a weight").typing(typed);
+            update(&mut app, typing);
             let submitted = app.weight(State::Live).expect("a weight").submitted();
             update(&mut app, submitted);
             let now = match said.weight.shown {
@@ -1239,7 +1239,7 @@ fn live_keys(screen: &mut Screen<'_>, labels: &[&str]) -> Vec<&'static str> {
         for point in below.chain(beside).collect::<Vec<_>>() {
             for said in screen.press_at(point) {
                 if let Message::FieldSet(key, ..) = said {
-                    live.push(key);
+                    live.push(key.name);
                 }
             }
         }

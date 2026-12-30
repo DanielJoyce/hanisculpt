@@ -245,6 +245,16 @@ pub(super) fn with_ball(radius_mm: f32) -> Hani {
     Hani::with_tablet_over(crate::tablet::Tablet::inert(), radius_mm)
 }
 
+/// The starting ball of `app` seen through the other projection or the same,
+/// framed as an application that opened under it frames it. The lens is
+/// kept, and the next [`app`] of the thread opens under it: with the
+/// projection changed and no more, a view would be at the distance of
+/// whichever test, or case of a property, went before.
+pub(super) fn ball_seen(app: &mut Hani, orthographic: bool) {
+    update(app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
+    app.open_under(app.camera.lens(), MODEL_RADIUS_MM);
+}
+
 /// Give `app` a memory ceiling of `bytes` in place of the one set in
 /// Preferences (`app/ceiling.rs`), for every door that asks it: Save, the
 /// autosave, Open, Recover, a model, and every road that grows the
@@ -401,7 +411,7 @@ pub(super) fn split_the_mask_off(app: &mut Hani) {
 /// (which sends no release at all): the step, and its release owed.
 pub(super) fn amount_step(amount: f32) -> Message {
     Message::FieldSet(
-        "mask.amount",
+        "mask.amount".into(),
         Box::new(Message::MaskAmountChanged(amount)),
         crate::ui::Release::Owed(Box::new(Message::MaskAmountReleased)),
     )
@@ -606,4 +616,9 @@ pub(super) fn with_an_update(app: &mut Hani, folder: &Scratch) {
 /// session left, which `Hani::offers_a_net` asks.
 pub(super) fn wrote_a_net(app: &Hani) -> bool {
     app.net.written().is_some_and(std::path::Path::is_file)
+}
+
+/// `typed` in the field of a number that is `over`, and not entered.
+pub(super) fn typed_in(field: impl Into<crate::ui::Field>, typed: &str, over: f32) -> Message {
+    Message::FieldEdited(field.into(), crate::ui::Draft { typed: typed.to_string(), over })
 }

@@ -841,7 +841,7 @@ impl Hani {
         let edit = self.doc.active_volume_mut().end_stroke();
         let name = self.stroke_name(edit.as_ref());
         if let Some(entry) = self.stroke_entry(body, edit) {
-            self.commit(entry, name);
+            self.commit(entry, BodyInHand::Stays, name);
             // Inside the guard on purpose: a press and release that never
             // touched the model produces no edit, and must not raise a
             // "discard your work?" prompt on the way out.

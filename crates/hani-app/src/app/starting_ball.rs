@@ -15,18 +15,23 @@
 //! with the kept ones (measured in the dev profile, on four threads; issue
 //! 631).
 //!
-//! **What is kept lasts as long as its process.** Under `cargo test` that was
-//! the whole suite's run, some 4,600 starts. Under cargo-nextest, which the
-//! tests run under since 2026-12-29, each test is a process: the first start
-//! of a test makes the ball and its meshes, and only the later starts of that
-//! same test (a document closed and opened, an application started twice)
-//! take copies. docs/PERFORMANCE.md, "A process a test", has what that
-//! costs.
+//! **The meshes are kept on disk, the ball in memory.** Under cargo-nextest,
+//! which the tests run under since 2026-12-29, each test is a process, and
+//! what is kept in memory lasts one test. 1,451 tests start an application
+//! over this ball, and each meshed it again. So the meshes are kept in a
+//! file beside the test binary, which one process makes and the rest read
+//! (`on_disk.rs`, issue 840): 0.045 s of processor time a test less, 63 s
+//! over the run (docs/PERFORMANCE.md, "The starting ball's meshes on
+//! disk"). The ball itself is still seeded in each process; keeping its
+//! 40 MB on disk was not tried.
 
 use glam::Vec3;
 use hani_core::Volume;
 
 use super::Hani;
+
+#[cfg(test)]
+mod on_disk;
 
 /// A ball about the origin, every brick of it to be meshed.
 pub(super) fn ball(voxel_size: f32, radius_mm: f32) -> Volume {
@@ -90,9 +95,15 @@ mod tests {
         let (voxel_size, body) = (app.doc.voxel_size(), app.doc.active());
         is_the_usual(voxel_size, app.model_radius).then(|| {
             let kept = USUAL.get_or_init(|| {
-                let mut ball = seeded(voxel_size, MODEL_RADIUS_MM);
-                MeshedAhead::of(&mut [(body, &mut ball)], false, Progress::default().whole())
-                    .expect("nobody stops it")
+                let mesh = || {
+                    let mut ball = seeded(voxel_size, MODEL_RADIUS_MM);
+                    MeshedAhead::of(&mut [(body, &mut ball)], false, Progress::default().whole())
+                        .expect("nobody stops it")
+                };
+                match super::on_disk::this_build() {
+                    Some((path, stamp)) => super::on_disk::read_or_made(&path, &stamp, body, mesh),
+                    None => mesh(),
+                }
             });
             let meshes = kept.meshes.iter().map(|(_, coord, mesh)| (body, *coord, mesh.clone()));
             MeshedAhead { cavity: kept.cavity, meshes: meshes.collect() }

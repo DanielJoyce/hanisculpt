@@ -21,7 +21,8 @@
 //! is the one direction in which a length there is not foreshortened. It
 //! is right for whatever is at that depth and a little out for what is
 //! nearer or further, and it says "at the middle of the view" under it so
-//! that nobody takes it for more.
+//! that nobody takes it for more. Under an orthographic view it is right at
+//! every depth.
 //!
 //! The measure has no such caveat: it is the distance between two points
 //! in the model's own millimetres, whatever the view.
@@ -157,25 +158,11 @@ pub(super) fn measured_length(millimetres: f32) -> String {
     format!("{millimetres:.2} mm")
 }
 
-/// Where a point of the model is on a viewport of `size` pixels, or
-/// nothing for a point behind the eye.
-///
-/// The other way round from [`OrbitCamera::ray`]:
-/// `a_point_is_drawn_where_its_ray_came_from` holds the two together.
-pub(super) fn to_pixels(camera: &OrbitCamera, point: Vec3, size: Vec2) -> Option<Vec2> {
-    let clip = camera.view_projection(size.x / size.y.max(1.0)) * point.extend(1.0);
-    if clip.w <= 1.0e-6 {
-        return None;
-    }
-    let ndc = clip.truncate() / clip.w;
-    Some(Vec2::new((ndc.x + 1.0) * 0.5 * size.x, (1.0 - ndc.y) * 0.5 * size.y))
-}
-
 /// How many pixels a millimetre is at the point the view turns about,
 /// measured across the view.
 pub(super) fn px_per_mm(camera: &OrbitCamera, size: Vec2) -> Option<f32> {
-    let at = to_pixels(camera, camera.target, size)?;
-    let beside = to_pixels(camera, camera.target + camera.right(), size)?;
+    let at = camera.pixel_of(camera.target, size)?;
+    let beside = camera.pixel_of(camera.target + camera.right(), size)?;
     Some(at.distance(beside))
 }
 
@@ -255,7 +242,7 @@ impl<Message> canvas::Program<Message> for Rulers {
         // it once both ends are down.
         if let Some((from, to, fixed)) = self.line
             && let (Some(a), Some(b)) =
-                (to_pixels(&self.camera, from, size), to_pixels(&self.camera, to, size))
+                (self.camera.pixel_of(from, size), self.camera.pixel_of(to, size))
         {
             let (a, b) = (Point::new(a.x, a.y), Point::new(b.x, b.y));
             let colour = if fixed { theme::ACCENT } else { theme::ACCENT_HOT };
@@ -580,17 +567,19 @@ mod tests {
         // the two points a millimetre apart there are apart on the screen.
         let per = px_per_mm(&app.camera, size).expect("on screen");
         let (a, b) = (app.camera.target, app.camera.target + app.camera.right() * 10.0);
-        let apart = to_pixels(&app.camera, a, size)
-            .zip(to_pixels(&app.camera, b, size))
+        let apart = app
+            .camera
+            .pixel_of(a, size)
+            .zip(app.camera.pixel_of(b, size))
             .map(|(a, b)| a.distance(b))
             .expect("on screen");
         assert!((apart - per * 10.0).abs() < 0.01, "{apart} px for 10 mm at {per} px a mm");
         // The middle of the view is drawn at the middle of the viewport.
-        let middle = to_pixels(&app.camera, app.camera.target, size).expect("on screen");
+        let middle = app.camera.pixel_of(app.camera.target, size).expect("on screen");
         assert!((middle - size / 2.0).length() < 0.01, "{middle}");
         // And a point behind the eye is drawn nowhere.
         let behind = app.camera.eye() + (app.camera.eye() - app.camera.target);
-        assert_eq!(to_pixels(&app.camera, behind, size), None);
+        assert_eq!(app.camera.pixel_of(behind, size), None);
     }
 
     /// Lengths as they are written.
@@ -654,7 +643,7 @@ mod tests {
                 let pixel = Vec2::new(x, y);
                 let (origin, ray) =
                     camera.ray(OrbitCamera::ndc_from_pixels(pixel, size), size.x / size.y);
-                let drawn = to_pixels(&camera, origin + ray * along, size).expect("in front");
+                let drawn = camera.pixel_of(origin + ray * along, size).expect("in front");
                 prop_assert!((drawn - pixel).length() < 0.05, "{} drawn at {}", pixel, drawn);
             }
         }

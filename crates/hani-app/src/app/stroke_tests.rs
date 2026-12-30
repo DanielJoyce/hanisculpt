@@ -1507,11 +1507,16 @@ fn a_typed_radius_arrives_on_enter_and_still_clamps() {
     let set = |app: &mut Hani, carried: Message| {
         update(
             app,
-            Message::FieldSet("brush.radius", Box::new(carried), crate::ui::Release::Nothing),
+            Message::FieldSet(
+                "brush.radius".into(),
+                Box::new(carried),
+                crate::ui::Release::Nothing,
+            ),
         );
     };
+    let before = app.brush.radius;
     for typed in ["", "2", "2.", "2.5"] {
-        update(&mut app, Message::FieldEdited("brush.radius", typed.to_string()));
+        update(&mut app, typed_in("brush.radius", typed, before));
     }
     assert_ne!(app.brush.radius, 2.5, "typing alone moved the value");
     set(&mut app, Message::BrushRadiusChanged(2.5));
@@ -1520,8 +1525,9 @@ fn a_typed_radius_arrives_on_enter_and_still_clamps() {
     // Out of range is held to the slider's range by the field, which
     // is what sends it.
     let submitted = |app: &Hani, key: &'static str, typed: &str| {
-        let mut drafts = crate::ui::Drafts::new();
-        drafts.insert(key, typed.to_string());
+        let mut drafts = crate::ui::Drafts::default();
+        let over = if key == "brush.radius" { app.brush.radius } else { app.brush.strength };
+        drafts.typed(key.into(), crate::ui::Draft { typed: typed.to_string(), over });
         match key {
             "brush.radius" => crate::ui::number(
                 &drafts,

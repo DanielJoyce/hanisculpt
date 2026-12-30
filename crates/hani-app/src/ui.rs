@@ -53,14 +53,15 @@
 //! # A number
 //!
 //! [`number`] is a label, a field that takes typing and a slider under them.
-//! What is typed is held as a draft, by a key the caller names, until it is
+//! What is typed is held as a draft of that field ([`drafts`]) until it is
 //! submitted with enter; a submit that does not read as a number drops the
 //! draft and leaves the value where it was. Both the slider and a submit
 //! send [`Message::FieldSet`], which clears the draft before the message it
-//! carries is acted on, so a draft never outlives the value it was typed
-//! against. `Hani::update` unwraps that message first, before any of the
-//! guards that look at what a message is, so the carried message meets them
-//! exactly as it would have without the wrapper.
+//! carries is acted on, and a number changed by any other road has no
+//! draft, so none outlives the value it was typed against. `Hani::update`
+//! unwraps that message first, before any of the guards that look at what a
+//! message is, so the carried message meets them exactly as it would have
+//! without the wrapper.
 //!
 //! A number given an [`Number::on_release`] (one undo entry for a drag, or
 //! one write of a settings file) ends the same way whether it was dragged
@@ -86,8 +87,9 @@
 //! (`Number::greyed_because`, [`tip_greyed`]), and a greyed control has
 //! no form without one (issue 443).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
+use std::rc::Rc;
 
 use iced::widget::{
     Space, button, column, container, progress_bar, row, slider, text, text_input, tooltip,
@@ -101,12 +103,16 @@ use crate::theme;
 // A control's tip, told to whatever walks the widgets. See `ui/named.rs`.
 pub mod named;
 
-/// What is being typed into number fields, by key.
-pub type Drafts = HashMap<&'static str, String>;
+// What is typed into the numbers and not entered. See `ui/drafts.rs`.
+pub mod drafts;
+// The field a number is typed in. See `ui/entry.rs`.
+mod entry;
 
-/// What the numbers whose slider is held owe when it is let go, by key: the
+pub use drafts::{Draft, Drafts, Field, Surface};
+
+/// What the numbers whose slider is held owe when it is let go, by field: the
 /// `on_release` of each. See [`Release`].
-pub type Owed = BTreeMap<&'static str, Message>;
+pub type Owed = BTreeMap<Field, Message>;
 
 /// What a number's change owes when the hand lets go of it: its
 /// [`Number::on_release`], if it was given one (issue 425).
@@ -935,11 +941,12 @@ pub fn side_tip<'a>(
 /// A number: a label, a field that takes typing, and a slider.
 ///
 /// Built with [`number`] and given to a column like any element. `key` names
-/// the number for its draft, and must be unique among the numbers on screen
-/// at once.
+/// the number for its draft, and must be unique among the numbers of one
+/// surface ([`Surface`]) at once: a [`Field::of`] where the field shows a
+/// number of one thing of several.
 pub struct Number<'a> {
     drafts: &'a Drafts,
-    key: &'static str,
+    field: Field,
     label: String,
     value: f32,
     range: RangeInclusive<f32>,
@@ -949,14 +956,15 @@ pub struct Number<'a> {
     on_release: Option<Message>,
     tip: Option<&'static str>,
     inline: bool,
+    slider: bool,
     greyed: bool,
-    on_change: Box<dyn Fn(f32) -> Message + 'a>,
+    on_change: Rc<dyn Fn(f32) -> Message + 'a>,
 }
 
 /// Start a [`Number`].
 pub fn number<'a>(
     drafts: &'a Drafts,
-    key: &'static str,
+    key: impl Into<Field>,
     label: impl Into<String>,
     value: f32,
     range: RangeInclusive<f32>,
@@ -964,7 +972,7 @@ pub fn number<'a>(
 ) -> Number<'a> {
     Number {
         drafts,
-        key,
+        field: key.into().on(drafts.surface()),
         label: label.into(),
         value,
         range,
@@ -974,8 +982,9 @@ pub fn number<'a>(
         on_release: None,
         tip: None,
         inline: false,
+        slider: true,
         greyed: false,
-        on_change: Box::new(on_change),
+        on_change: Rc::new(on_change),
     }
 }
 
@@ -1015,6 +1024,13 @@ impl<'a> Number<'a> {
         self
     }
 
+    /// The label and the field alone, for a number that is entered and not
+    /// dragged.
+    pub fn typed_only(mut self) -> Self {
+        self.slider = false;
+        self
+    }
+
     /// Shown where it is, with its value, and taking nothing: no typing,
     /// no drag, no message (issue 333).
     pub fn greyed(mut self, greyed: bool) -> Self {
@@ -1044,28 +1060,48 @@ impl Number<'_> {
         self.greyed
     }
 
-    /// The key its draft is kept under (`Message::FieldEdited`).
+    /// The name its draft is kept under (`Message::FieldEdited`).
     pub fn key(&self) -> &'static str {
-        self.key
+        self.field.name
+    }
+
+    /// What typing `typed` in the field sends.
+    #[cfg(test)]
+    pub(crate) fn typing(&self, typed: &str) -> Message {
+        let typed = Draft { typed: typed.to_string(), over: self.value };
+        Message::FieldEdited(self.field, typed)
     }
 
     /// What pressing enter in the field sends: what is typed, held to the
     /// range, through the same message the slider sends, and then what
     /// letting go of the slider sends; or, when what is typed is not a
     /// number, the draft let go and the value left alone.
+    ///
+    /// On the screen it is what is typed when *Enter* is pressed, which may
+    /// be more than was when the field was drawn (`ui/entry.rs`).
     pub fn submitted(&self) -> Message {
-        let typed = self.drafts.get(self.key).and_then(|typed| parse_number(typed));
-        let Some(typed) = typed else {
-            let dropped = Message::FieldDropped(self.key);
-            return Message::FieldSet(self.key, Box::new(dropped), Release::Nothing);
-        };
-        let carried = (self.on_change)(typed.clamp(*self.range.start(), *self.range.end()));
-        let release = match &self.on_release {
-            Some(released) => Release::Now(Box::new(released.clone())),
-            None => Release::Nothing,
-        };
-        Message::FieldSet(self.key, Box::new(carried), release)
+        let typed = self.drafts.over(self.field, self.value);
+        entered(self.field, typed, &self.range, &*self.on_change, self.on_release.as_ref())
     }
+}
+
+/// What *Enter* sends with `typed` in the field: [`Number::submitted`].
+fn entered(
+    field: Field,
+    typed: Option<&str>,
+    range: &RangeInclusive<f32>,
+    on_change: &dyn Fn(f32) -> Message,
+    on_release: Option<&Message>,
+) -> Message {
+    let Some(typed) = typed.and_then(parse_number) else {
+        return Message::FieldSet(field, Box::new(Message::FieldDropped(field)), Release::Nothing);
+    };
+    let release = match on_release {
+        Some(released) => Release::Now(Box::new(released.clone())),
+        None => Release::Nothing,
+    };
+    let carried = on_change(typed.clamp(*range.start(), *range.end()));
+    Message::FieldSet(field, Box::new(carried), release)
 }
 
 /// A number as it was made an element: its draft key, the range its slider
@@ -1075,6 +1111,7 @@ impl Number<'_> {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Drawn {
     pub(crate) key: &'static str,
+    pub(crate) field: Field,
     pub(crate) range: RangeInclusive<f32>,
     pub(crate) greyed: bool,
     pub(crate) said: Option<&'static str>,
@@ -1103,16 +1140,16 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
         #[cfg(test)]
         DRAWN_NUMBERS.with(|drawn| {
             drawn.borrow_mut().push(Drawn {
-                key: number.key,
+                key: number.field.name,
+                field: number.field,
                 range: number.range.clone(),
                 greyed: number.greyed,
                 said: number.tip,
             })
         });
-        let submit = number.submitted();
         let Number {
             drafts,
-            key,
+            field: at,
             label,
             value,
             range,
@@ -1122,21 +1159,35 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             on_release,
             tip: hover,
             inline,
+            slider: with_slider,
             greyed,
             on_change,
         } = number;
         let shown = shown.unwrap_or_else(|| format!("{value:.2}"));
-        let draft = drafts.get(key).filter(|_| !greyed);
-        let mut field = text_input("", draft.map_or(shown.as_str(), String::as_str))
+        let draft = drafts.over(at, value).filter(|_| !greyed);
+        if draft.is_some() {
+            drafts.drew(at);
+        }
+        let field = text_input("", draft.unwrap_or(&shown))
             .size(theme::LABEL_SIZE)
             .padding(theme::PAD_FIELD)
             .align_x(Alignment::End)
             .width(Length::Fixed(FIELD_WIDTH));
         // A field with nothing to send on input is drawn disabled and takes
         // no typing.
-        if !greyed {
-            field = field.on_input(move |typed| Message::FieldEdited(key, typed)).on_submit(submit);
-        }
+        let field: Element<'a, Message> = if greyed {
+            field.into()
+        } else {
+            let held = draft.map(str::to_string);
+            let (range, release) = (range.clone(), on_release.clone());
+            let on_change = Rc::clone(&on_change);
+            let field =
+                field.on_input(move |typed| Message::FieldEdited(at, Draft { typed, over: value }));
+            entry::Entry::new(field, at, held, move |typed| {
+                entered(at, typed, &range, &*on_change, release.as_ref())
+            })
+            .into()
+        };
         let label: Element<'a, Message> = {
             let colour = if greyed { theme::TEXT_MUTE } else { theme::TEXT_DIM };
             let label = text(label).size(theme::LABEL_SIZE).color(colour);
@@ -1166,12 +1217,12 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
                 None => Release::Nothing,
             };
             let mut slide = slider(range, value, move |moved| {
-                Message::FieldSet(key, Box::new(on_change(moved)), owed())
+                Message::FieldSet(at, Box::new(on_change(moved)), owed())
             })
             .step(step)
             .width(length);
             if held {
-                slide = slide.on_release(Message::FieldReleased(key));
+                slide = slide.on_release(Message::FieldReleased(at));
             }
             slide.into()
         };
@@ -1187,6 +1238,9 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             .spacing(theme::S2);
         if let Some(trailing) = trailing {
             top = top.push(trailing);
+        }
+        if !with_slider {
+            return top.into();
         }
         column![top, slide].spacing(theme::S1).into()
     }
@@ -1243,7 +1297,12 @@ pub(crate) mod tests {
     /// iced::widget::button as b`, then `b(..)`), or a macro that makes a
     /// button.
     pub(crate) fn application_code() -> Vec<(std::path::PathBuf, String)> {
-        let files = rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+        code_under(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))
+    }
+
+    /// [`application_code`], of the crate whose sources are under `src`.
+    pub(crate) fn code_under(src: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
+        let files = rust_files(src);
         let read = |path: &std::path::PathBuf| {
             without_comments(
                 &std::fs::read_to_string(path).expect("a source file reads").replace("\r\n", "\n"),
@@ -1256,15 +1315,38 @@ pub(crate) mod tests {
             .into_iter()
             .filter(|path| {
                 let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default();
-                !(stem == "tests"
-                    || test_modules.contains(stem)
-                    || path.components().any(|part| part.as_os_str() == "tests"))
+                // And what is in the folder of such a module.
+                let within = path.strip_prefix(src).unwrap_or(path);
+                let of_tests = |name: &str| name == "tests" || test_modules.contains(name);
+                !(of_tests(stem)
+                    || within
+                        .components()
+                        .any(|part| part.as_os_str().to_str().is_some_and(of_tests)))
             })
             .map(|path| {
                 let code = split_off_tests(&read(&path)).0;
                 (path, code)
             })
             .collect()
+    }
+
+    /// The strings of `code` (comments gone), as written between their quotes.
+    pub(crate) fn strings_in(code: &str) -> Vec<&str> {
+        let bytes = code.as_bytes();
+        let mut found = Vec::new();
+        let mut at = 0;
+        while at < bytes.len() {
+            if (bytes[at] == b'"' || bytes[at] == b'\'')
+                && let Some(end) = literal_end(code, at)
+            {
+                if bytes[at] == b'"' && end > at {
+                    found.push(&code[at + 1..end]);
+                }
+                at = end;
+            }
+            at += 1;
+        }
+        found
     }
 
     /// If a string, a raw string or a character starts at `at` (on its opening
@@ -1812,18 +1894,18 @@ pub(crate) mod tests {
             let number =
                 number(drafts, "k", "Radius", 1.0, 0.5..=20.0, Message::BrushRadiusChanged);
             match number.submitted() {
-                Message::FieldSet("k", carried, Release::Nothing) => format!("{carried:?}"),
+                Message::FieldSet(_, carried, Release::Nothing) => format!("{carried:?}"),
                 other => panic!("not a FieldSet under its own key, owing nothing: {other:?}"),
             }
         };
-        let mut drafts = Drafts::new();
-        assert_eq!(carried(&drafts), format!("{:?}", Message::FieldDropped("k")));
-        drafts.insert("k", "4.5 mm".into());
+        let mut drafts = Drafts::default();
+        assert_eq!(carried(&drafts), format!("{:?}", Message::FieldDropped("k".into())));
+        drafts.typed("k".into(), Draft { typed: "4.5 mm".into(), over: 1.0 });
         assert_eq!(carried(&drafts), format!("{:?}", Message::BrushRadiusChanged(4.5)));
-        drafts.insert("k", "400".into());
+        drafts.typed("k".into(), Draft { typed: "400".into(), over: 1.0 });
         assert_eq!(carried(&drafts), format!("{:?}", Message::BrushRadiusChanged(20.0)));
-        drafts.insert("k", "big".into());
-        assert_eq!(carried(&drafts), format!("{:?}", Message::FieldDropped("k")));
+        drafts.typed("k".into(), Draft { typed: "big".into(), over: 1.0 });
+        assert_eq!(carried(&drafts), format!("{:?}", Message::FieldDropped("k".into())));
     }
 
     /// A number given an `on_release` sends it when a value is entered, as
@@ -1835,7 +1917,7 @@ pub(crate) mod tests {
             let number = number(drafts, "k", "Amount", 0.0, 0.0..=1.0, Message::MaskAmountChanged)
                 .on_release(Message::MaskAmountReleased);
             match number.submitted() {
-                Message::FieldSet("k", carried, release) => {
+                Message::FieldSet(_, carried, release) => {
                     let release = match release {
                         Release::Nothing => None,
                         Release::Now(released) => Some(format!("{released:?}")),
@@ -1846,8 +1928,8 @@ pub(crate) mod tests {
                 other => panic!("not a FieldSet under its own key: {other:?}"),
             }
         };
-        let mut drafts = Drafts::new();
-        drafts.insert("k", "0.4".into());
+        let mut drafts = Drafts::default();
+        drafts.typed("k".into(), Draft { typed: "0.4".into(), over: 0.0 });
         assert_eq!(
             released(&drafts),
             (
@@ -1855,8 +1937,8 @@ pub(crate) mod tests {
                 Some(format!("{:?}", Message::MaskAmountReleased))
             )
         );
-        drafts.insert("k", "none".into());
-        assert_eq!(released(&drafts), (format!("{:?}", Message::FieldDropped("k")), None));
+        drafts.typed("k".into(), Draft { typed: "none".into(), over: 0.0 });
+        assert_eq!(released(&drafts), (format!("{:?}", Message::FieldDropped("k".into())), None));
     }
 
     proptest! {

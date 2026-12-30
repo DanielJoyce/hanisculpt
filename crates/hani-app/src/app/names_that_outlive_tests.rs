@@ -262,6 +262,22 @@ fn a_shape_placed_is_joined_before_the_workbench() {
     }
 }
 
+/// What is typed for a number of one document is not typed in the next's,
+/// whose first body and layer have the same names and values (issue 459).
+#[test]
+fn a_number_half_typed_goes_with_the_document() {
+    let kept = kept("a_number_half_typed");
+    for road in ROADS {
+        let mut app = with_ball(6.0);
+        let field = super::layers::opacity_field(app.doc.active(), 1);
+        update(&mut app, super::test_support::typed_in(field, "0.3", 1.0));
+        assert!(!app.drafts.is_empty());
+        app.unsaved = false;
+        road.take(&mut app, &kept);
+        assert!(app.drafts.is_empty(), "{road:?}");
+    }
+}
+
 /// An undo past the shape's own entry takes the shape away, and nothing
 /// waits (issue 360). A redo brings it back, and it waits as it did: the next
 /// press or the shape put away joins it, as Help says of every shape placed.
@@ -359,12 +375,16 @@ fn a_shape_that_could_not_be_joined_still_waits() {
     set_one_down(&mut app, -40.0);
     assert_eq!(app.doc.node_count(), 5, "{}", app.status);
     update(&mut app, Message::BodyVisibilityToggled(shape));
+    // The first of them taken in hand, which goes with its join: an undo puts
+    // it back in hand.
+    update(&mut app, Message::BodySelected(shape));
     let entries = app.history.stats().undo_entries;
     update(&mut app, Message::Add(AddMessage::Chosen(None)));
     assert_eq!(app.doc.node_count(), 1, "one of the two was left: {}", app.status);
     assert_eq!(app.history.stats().undo_entries, entries + 1, "not one step");
     update(&mut app, Message::Undo);
     assert_eq!(app.doc.node_count(), 5);
+    assert_eq!(app.doc.active(), shape, "the join of both forgot the hand: {}", app.status);
 
     // And both hidden: neither can be joined when the insert is put away, and
     // both are remembered, the folder of the first with the second's in it.
@@ -1122,7 +1142,8 @@ fn bodies_drawn_apart_go_with_their_document() {
 
 /// The rest that names a row or a point of the document that went: points
 /// measured, the folder whose soft joins are up, a row held to be dragged,
-/// and the question whether a model that lay down is to be stood up.
+/// the question whether a model that lay down is to be stood up, and the
+/// plate the overhangs were told from.
 #[test]
 fn what_is_measured_shown_or_asked_goes_with_its_document() {
     let kept = kept("360-rest");
@@ -1142,9 +1163,11 @@ fn what_is_measured_shown_or_asked_goes_with_its_document() {
         update(&mut app, Message::BodySelected(body));
         app.hover = Some(Vec3::ZERO);
         app.hover_body = Some(body);
+        app.overhang.plate = Some(((app.history.revision(), app.doc.world_bounds()), 0.0));
         assert!(app.row_drag.is_some(), "{road:?}: no row was taken up");
         road.take(&mut app, &kept);
         assert!(app.hover.is_none() && app.hover_body.is_none(), "{road:?}: the ring stayed");
+        assert!(app.overhang.plate.is_none(), "{road:?}: the old model's plate stayed");
         assert!(app.measure.from.is_none(), "{road:?}: a point of the old model stayed");
         assert!(app.measure.armed, "{road:?}: the measure was put down");
         assert!(app.orient_prompt.is_none(), "{road:?}: the question outlived its model");

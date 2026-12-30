@@ -472,10 +472,7 @@ impl Hani {
                     log::info!("replaying {} steps of {}", recording.steps.len(), from.display());
                     self.begin_replay(recording, SETTLE_FRAMES, true);
                 }
-                Err(why) => {
-                    log::error!("no replay of {}: {why}", from.display());
-                    eprintln!("no replay of {}: {why}", from.display());
-                }
+                Err(why) => log::error!("no replay of {}: {why}", from.display()),
             }
         }
     }
@@ -581,9 +578,11 @@ impl Hani {
             phases::table(&frames)
         );
         log::info!("{report}");
+        #[expect(
+            clippy::print_stdout,
+            reason = "whatever the log's level: it is what the replay was run for"
+        )]
         if player.then_quit {
-            // To the terminal as well, whatever the log's level: it is what
-            // the replay was run for.
             println!("{report}");
         }
         self.phases.flush();

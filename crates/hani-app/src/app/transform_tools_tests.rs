@@ -195,12 +195,16 @@ fn undo_and_redo_say_what_they_did() {
     update(&mut app, Message::BodyDuplicated);
     assert!(app.status.starts_with("duplicated"), "{}", app.status);
     let done = app.status.clone();
+    let copy = app.active_body_name();
     update(&mut app, Message::Undo);
-    assert_eq!(app.status, format!("undid: {done}"));
+    assert_eq!(app.status, format!("undid: {done}; {name} in hand"));
     update(&mut app, Message::Redo);
-    assert_eq!(app.status, format!("redid: {done}"));
+    assert_eq!(app.status, format!("redid: {done}; {copy} in hand"));
     assert!(done.contains(&name));
 
+    // On the ball in the middle of the view, and not on the copy beside it.
+    let original = app.doc.nodes()[0].id;
+    update(&mut app, Message::BodySelected(original));
     drag(&mut app, &line([330.0, 300.0], [470.0, 300.0], 8), 1);
     update(&mut app, Message::Undo);
     assert_eq!(app.status, "undid: a stroke");
@@ -217,7 +221,7 @@ fn undo_names_the_split_it_takes_back() {
     drag(&mut app, &line([100.0, 300.0], [700.0, 300.0], 8), 1);
     settle_long_work(&mut app);
     update(&mut app, Message::Undo);
-    assert_eq!(app.status, format!("undid: parted {name} in two"));
+    assert_eq!(app.status, format!("undid: parted {name} in two; {name} in hand"));
 }
 
 /// With nothing left to take back or do again, the line says so and does not

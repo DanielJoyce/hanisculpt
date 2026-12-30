@@ -660,8 +660,8 @@ fn the_model_resized_while_away_resizes_the_brush_kept() {
     update(&mut app, Message::BrushRadiusChanged(6.0));
     enter(&mut app, Workspace::Paint);
     update(&mut app, Message::BrushRadiusChanged(4.0));
-    app.working_size_field = format!("{}", longest(&app) * 0.5);
-    update(&mut app, Message::WorkingSizeCommitted);
+    let half = longest(&app) * 0.5;
+    update(&mut app, Message::WorkingSize(half));
     assert!((app.brush.radius - 2.0).abs() < 1.0e-3, "{}", app.status);
     enter(&mut app, Workspace::Sculpt);
     assert_eq!(app.rail_lit(), Rail::Move);

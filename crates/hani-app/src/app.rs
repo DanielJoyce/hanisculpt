@@ -849,20 +849,14 @@ pub struct Hani {
     /// 200 mm bust's and scale the brush by forty. See
     /// [`Hani::rescale_radius`].
     model_radius_body: NodeId,
-    /// What is typed in the working-size field, before it is committed. Held as
-    /// text so a half-typed number is not rounded or rejected mid-keystroke.
-    pub(crate) working_size_field: String,
-    /// The cached one-line readout of what the current resolution means.
+    /// The longest side of the body in hand, once something has asked for it:
+    /// [`Hani::longest_mm`].
     ///
-    /// CACHED because computing it reads the body's outermost bricks, and the
-    /// widget tree is rebuilt every frame. Refreshed only when something that changes the
-    /// answer happens -- import, open, resample, resize, re-orient. Sculpting
-    /// moves the model's extent slightly and deliberately does NOT refresh it:
-    /// a millimetre of drift in a readout that exists to answer "is 0.25 mm fine
-    /// enough" changes nothing.
-    pub(crate) detail_advice: String,
-    /// Stored views on the strip above the viewport, and the state of
-    /// scrubbing through them.
+    /// KEPT because working it out reads the body's outermost bricks, and the
+    /// widget tree is rebuilt every frame. Forgotten where the body is
+    /// measured again ([`Hani::refresh_model_radius`]), so a stroke with the
+    /// panel shut does not pay for it.
+    longest_mm: std::cell::OnceCell<f32>,
     /// What this session has done, for a bug report.
     breadcrumbs: crate::breadcrumbs::Breadcrumbs,
     /// The status line as it was when it was last recorded as a breadcrumb.
@@ -2142,7 +2136,7 @@ fn bake_placed(
 /// session is ABANDONED, and committing on the way past would be the opposite
 /// of what was pressed.
 fn keeps_the_gizmo_armed(message: &Message) -> bool {
-    message.class().keeps_the_gizmo_armed
+    message.class().keeps_the_gizmo_armed()
 }
 
 /// Whether a message is one of the welcome screen's own actions, and so
@@ -2169,20 +2163,31 @@ fn keeps_the_gizmo_armed(message: &Message) -> bool {
 /// while it is up nothing else on screen can produce a message at all, and
 /// these are exactly the controls it offers.
 fn dismisses_the_welcome(message: &Message) -> bool {
-    message.class().dismisses_the_welcome
+    message.class().dismisses_the_welcome()
 }
 
 /// What the File menu's entries send. Choosing one is done with the menu.
 fn closes_the_file_menu(message: &Message) -> bool {
-    message.class().closes_the_file_menu
+    message.class().closes_the_file_menu()
 }
 
 fn keeps_the_rename_open(message: &Message) -> bool {
-    message.class().keeps_the_rename_open
+    message.class().keeps_the_rename_open()
 }
 
 /// Said when making room in the history has let a deleted body go.
 const LET_A_BODY_GO: &str = "undo history is full: a deleted body can no longer be brought back";
+
+/// What an operation did with the hand, which [`Hani::commit`] is told of
+/// every one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BodyInHand {
+    /// It neither adds nor takes away a row, and leaves the hand where it is.
+    Stays,
+    /// This body was in hand before it, and the one in hand now is what it
+    /// left there: another, or the same.
+    Was(NodeId),
+}
 
 /// What an undo or a redo of the entry called `name` says it did. Said of
 /// one with no name as well, or the line would go on naming what is undone.
@@ -2500,8 +2505,7 @@ impl Hani {
             sizing: None,
             dynamic_radius: false,
             model_radius: ball_mm,
-            working_size_field: String::new(),
-            detail_advice: String::new(),
+            longest_mm: std::cell::OnceCell::new(),
             breadcrumbs: crate::breadcrumbs::Breadcrumbs::new(),
             crumbed_status: String::new(),
             said: said::Said::default(),
@@ -2557,7 +2561,7 @@ impl Hani {
             saves: saving::Saves::default(),
             let_go: None,
             last_activity: Instant::now(),
-            drafts: crate::ui::Drafts::new(),
+            drafts: crate::ui::Drafts::default(),
             owed: crate::ui::Owed::new(),
             // ON, which is what Thomas asked for, and the bench now supports
             // it: 8.03, 7.89 and 7.88 ms across three runs on a quiet machine
@@ -2636,7 +2640,6 @@ impl Hani {
         // Under the view's lens as kept, the starting ball framed through
         // it (`app/view_lens.rs`), which publishes the camera.
         app.open_under(view_lens::kept(&app.settings), ball_mm);
-        app.refresh_detail_advice();
         app.refresh_overlay();
         // Before the first message, so the renderer is never acting on an empty
         // hidden set it was never given.
@@ -2714,8 +2717,21 @@ impl Hani {
     /// An eviction that takes a deleted body with it wins the status bar
     /// over what the action says of itself, written before this or after:
     /// it is said again as the message ends (`Hani::update_once`).
-    fn commit(&mut self, entry: Entry, name: impl Into<String>) {
+    ///
+    /// `in_hand` says what the operation did with the hand, for an undo to
+    /// put it back (issue 811), and is asked of every one here so that there
+    /// is no second thing to remember. Whoever puts another body in hand does
+    /// it before this.
+    #[contracts::debug_requires(
+        in_hand != BodyInHand::Stays || !entry.changes_rows(),
+        "an operation that adds or takes away a row says which body was in hand before it"
+    )]
+    fn commit(&mut self, entry: Entry, in_hand: BodyInHand, name: impl Into<String>) {
         let before = self.history.stats();
+        let entry = match in_hand {
+            BodyInHand::Stays => entry,
+            BodyInHand::Was(body) => entry.with_hand_from(body, &self.doc),
+        };
         self.history.push(entry.named(name));
         self.unsaved = true;
         self.record_history(before);
@@ -2763,11 +2779,12 @@ impl Hani {
             return;
         }
         let shown = self.saved_nodes();
-        let before = self.body_ids();
+        let (before, in_hand) = (self.body_ids(), self.doc.active());
         match self.history.undo(&mut self.doc, &shown) {
             UndoOutcome::Applied(_) => {
-                self.after_history_step(&before);
-                self.status = step_said("undid", self.history.redo_name());
+                self.after_history_step(&before, in_hand);
+                self.status =
+                    step_said("undid", self.history.redo_name()) + &self.hand_said(in_hand);
             }
             UndoOutcome::Refused(node) => self.refuse_history_step("undo", node),
             UndoOutcome::Nothing => self.status = "nothing to undo".to_string(),
@@ -2789,11 +2806,12 @@ impl Hani {
             return;
         }
         let shown = self.saved_nodes();
-        let before = self.body_ids();
+        let (before, in_hand) = (self.body_ids(), self.doc.active());
         match self.history.redo(&mut self.doc, &shown) {
             UndoOutcome::Applied(_) => {
-                self.after_history_step(&before);
-                self.status = step_said("redid", self.history.undo_name());
+                self.after_history_step(&before, in_hand);
+                self.status =
+                    step_said("redid", self.history.undo_name()) + &self.hand_said(in_hand);
             }
             UndoOutcome::Refused(node) => self.refuse_history_step("redo", node),
             UndoOutcome::Nothing => self.status = "nothing to redo".to_string(),
@@ -2832,7 +2850,14 @@ impl Hani {
     /// planes are built from the field: sixteen other sites already refresh
     /// them, and undo not doing so has been a staleness bug the whole time
     /// there has been one body to see it on.
-    fn after_history_step(&mut self, bodies_before: &[NodeId]) {
+    fn after_history_step(&mut self, bodies_before: &[NodeId], in_hand: NodeId) {
+        // Another body in hand is a body picked: a folder in hand is put
+        // down, or the gizmo would stay on it and move other bodies than the
+        // one the status line names.
+        if self.doc.active() != in_hand {
+            self.body_picked();
+        }
+
         // **A body the step REMOVED has to be forgotten, or it is drawn for
         // ever.** Undoing an added primitive applies `Change::NodeAdded`, which
         // takes the node back out of the document -- and its bricks are then in
@@ -2861,10 +2886,14 @@ impl Hani {
         // An undo or a redo opens no panel, whatever rows it put back or
         // took away. See `app/folds.rs`.
         self.history_steps = self.history_steps.wrapping_add(1);
+        // Before it is said what solo hides: one of a row the step took away
+        // shows nothing at all.
+        self.forget_a_vanished_solo();
         self.unsaved = true;
         self.remesh_dirty();
         self.refresh_overlay();
-        if forgot {
+        // The step may have put another body in hand (`Entry::with_hand_from`).
+        if forgot || self.model_radius_body != self.doc.active() {
             self.refresh_model_radius();
         }
     }
@@ -2994,10 +3023,11 @@ impl Hani {
         // done by a person: the Up and Down keys and Ctrl and the wheel step a
         // slider with no release, so a run of them is paid by the next
         // thing done. Asked of the wrapper, which says whose number it is.
+        self.drafts.forget_undrawn();
         let paid = self.pay_what_others_owe(&message);
         let (message, then) = match message {
             Message::FieldSet(key, carried, release) => (*carried, self.field_set(key, release)),
-            Message::FieldReleased(key) => match self.owed.remove(key) {
+            Message::FieldReleased(key) => match self.owed.remove(&key) {
                 Some(owed) => (owed, None),
                 None => return paid,
             },
@@ -3008,14 +3038,10 @@ impl Hani {
         }
         // Stamps waiting for the shape are laid, and their stroke ended,
         // before anything but the frame and the pointer moving: an undo, a
-        // save, a change of body or layer each see a finished stroke. And
-        // an export, which bakes the films' colours, sees them pooled. See
+        // save, a change of body or layer each see a finished stroke. See
         // `app/shape_reading.rs`.
         if !self.painting.waiting.is_empty() && !shape_reading::lets_stamps_wait(&message) {
             self.finish_waiting_stamps();
-        }
-        if shape_reading::reads_the_films(&message) {
-            self.finish_the_films();
         }
         // A browser warns before the page is left with work unsaved; on
         // the desktop this does nothing. See `app/shelf.rs`.
@@ -3079,6 +3105,11 @@ impl Hani {
         } else {
             Task::none()
         };
+        // An export, which bakes the films' colours, sees them pooled: the
+        // document's, so once the bench is left. See `app/shape_reading.rs`.
+        if shape_reading::reads_the_films(&message) {
+            self.finish_the_films();
+        }
         if self.gizmo.is_some() && !keeps_the_gizmo_armed(&message) {
             self.disarm_gizmo(true);
         }
@@ -3365,7 +3396,7 @@ impl Hani {
                     && !self.welcome
                     && self.status.is_empty()
                 {
-                    self.status = format!("{} -- {}", offer.headline(), crate::links::RELEASE_PAGE);
+                    self.status = format!("{}: {}", offer.headline(), crate::links::RELEASE_PAGE);
                 }
                 self.offer = answer;
             }
@@ -3393,7 +3424,7 @@ impl Hani {
                 // page rather than handing them something that will not work.
                 if offer.requires_reinstall || offer.payload.is_none() {
                     self.status = format!(
-                        "{} needs a full download -- {}",
+                        "{} needs a full download: {}",
                         offer.name(),
                         crate::links::RELEASE_PAGE
                     );
@@ -3447,6 +3478,10 @@ impl Hani {
             Message::UpdateRevertRequested => self.go_back(crate::update::previous_sha256()),
             Message::UpdateInstalled(id, outcome) => return self.update_installed(id, outcome),
             Message::UpdateInstallPressed => {
+                // Before the workbench is left for it.
+                if self.has_nothing_to_install() {
+                    return Task::none();
+                }
                 return iced::window::latest()
                     .and_then(|id| Task::done(Message::UpdateInstallRequested(id)));
             }
@@ -3781,10 +3816,10 @@ impl Hani {
                 self.cube_menu = None;
             }
             Message::FieldEdited(key, typed) => {
-                self.drafts.insert(key, typed);
+                self.drafts.typed(key, typed);
             }
             Message::FieldDropped(key) => {
-                self.drafts.remove(key);
+                self.drafts.drop_draft(key);
             }
             // Unwrapped in `update` before it reaches here. Kept as arms
             // rather than `unreachable!`, so a test that dispatches one
@@ -3799,7 +3834,7 @@ impl Hani {
                 };
             }
             Message::FieldReleased(key) => {
-                if let Some(owed) = self.owed.remove(key) {
+                if let Some(owed) = self.owed.remove(&key) {
                     return self.dispatch(owed);
                 }
             }
@@ -4165,15 +4200,10 @@ impl Hani {
                 });
             }
             Message::Resample(voxel_size) => self.resample(voxel_size),
-            Message::WorkingSizeTyped(text) => self.working_size_field = text,
-            Message::WorkingSizeCommitted => {
-                match self.working_size_field.trim().parse::<f32>() {
-                    Ok(mm) => self.set_working_size(mm),
-                    Err(_) => {
-                        self.status = "could not resize: type a size in millimetres".into();
-                    }
-                }
-                self.working_size_field.clear();
+            Message::WorkingSize(longest_mm) => self.set_working_size(longest_mm),
+            Message::WorkingSizeSet => {
+                let entered = self.working_size().submitted();
+                return self.update(entered);
             }
             Message::SpaceMouse(setting) => self.configure_spacemouse(setting),
             Message::SectionToggled(section) => {
@@ -4399,6 +4429,8 @@ mod camera_tests;
 mod cross_section_tests;
 #[cfg(test)]
 mod cut_tests;
+#[cfg(test)]
+mod drafts_tests;
 // What the common operations share of the engine's cost (issue 667). See
 // `app/engine_profile.rs`.
 #[cfg(test)]
@@ -4476,18 +4508,26 @@ mod transform_tools_tests;
 // `app/two_copies_tests.rs`.
 #[cfg(test)]
 mod two_copies_tests;
+// Which body is in hand after an undo (issue 811). See
+// `app/undo_hand_tests.rs`.
+#[cfg(test)]
+mod undo_hand_tests;
 // LAYERS pressed in the middle of a stroke (issue 684). See
 // `app/layers_in_a_stroke_tests.rs`.
 #[cfg(test)]
 mod layers_in_a_stroke_tests;
 // The cut drawn with the sketch (issue 387). See `app/sketch_cut_tests.rs`.
 #[cfg(test)]
+mod scratch_tests;
+#[cfg(test)]
 mod sketch_cut_tests;
 // The mask drawn with the sketch (issue 388). See `app/sketch_mask_tests.rs`.
 #[cfg(test)]
-mod scratch_tests;
-#[cfg(test)]
 mod sketch_mask_tests;
+// Two hyphens for a dash, and the engine's reading of the environment
+// (issues 547 and 542). See `app/source_tests.rs`.
+#[cfg(test)]
+mod source_tests;
 // What a closed sketch shades is what its cut takes (issue 399). See
 // `app/sketch_shade_tests.rs`.
 #[cfg(test)]

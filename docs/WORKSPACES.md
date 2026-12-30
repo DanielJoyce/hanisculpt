@@ -159,7 +159,7 @@ out there is in `app/in_browser.rs`, one function, and in
 | `settings.conf` | the worker threads (`cores.threads`) | *Worker threads*, *Measure* | THIS APPLICATION, Preferences |
 | `settings.conf` | the interface's size (`interface.scale`) | *Size*, *Apply*, *Reset to auto* | INTERFACE SIZE, Preferences |
 | `settings.conf` | the dock's width (`dock.width`) | the handle, dragged; a double press puts it back | between the viewport and the dock, in every workspace |
-| `settings.conf` | the lens (`view.field_of_view`, `view.perspective`) | *Field of view*; *Perspective* and the `o` key | the View menu |
+| `settings.conf` | the lens (`view.field_of_view`, `view.perspective`) and the key that switches it (`view.perspective_key`) | *Field of view*; *Perspective* and its key; *Perspective key* | the View menu |
 | `paint.conf` | Pooling, Pooling reach, Sparkle | three numbers | FILM, Paint's Layers tab |
 | `printer.conf` | the printer's host and port | *Host*, *Port* | SLICER AND PRINTER, Print's Export tab |
 | `slicer.conf` | the slicer's presets folder | *Presets* | SLICER AND PRINTER, Print's Export tab |
@@ -392,8 +392,8 @@ Not done in U2:
   label, a short slider, the field. The row wraps when the window is
   narrower than it.
 - **The tool menu** is built from the same functions: the same
-  radius and strength numbers (the same drafts: typing in one shows in
-  the other), the same falloff choice. Its own typed fields, which moved
+  radius and strength numbers (each with a draft of its own since issue
+  348), the same falloff choice. Its own typed fields, which moved
   the value on every keystroke that parsed, are gone; like every number
   now, the value moves on enter. Before this the menu offered four
   falloffs where the panel offered five shapes and a flat middle.
@@ -1489,10 +1489,8 @@ a line with keys. Each job has one tool now.
   over the view has the way, *See-through*, *Split in two*, *Part with
   pegs*, *Drop* and *Flat*, built by the function that builds PART. The
   key's numbers, which keep a typed draft, are in PARTING KEY alone.
-  *See-through* is in both, under a draft key of each's own, so a number
-  typed on the bar is not shown in PART as well. That is the cut's half of
-  issue 348; the rest of 348 is the brush's and the place's numbers, drawn
-  on the bar and in a panel under one key.
+  *See-through* is in both, and a number typed on the bar is not shown in
+  PART as well, as no number on the bar is (issue 348).
 - **What starts open.** PART and PARTING KEY start open.
 - Nothing kept in a file changed: the rail, a workspace's memory and the
   ring's state are held in memory alone.

@@ -29,10 +29,12 @@ use crate::paint::{ball::Relief, far_field::Region};
 use crate::volume::Volume;
 
 mod changes;
+mod kept_meshes;
 mod readings;
 mod scratch;
 pub(crate) mod sections;
 pub use changes::{Boxes, Changed, Kept};
+pub use kept_meshes::{meshes_read, meshes_written};
 pub use readings::{
     Bytes, assert_file_holds, assert_same_bytes, digest_of, field_digest, mask_bytes,
     painted_cells, same_bricks_and_field, same_grids, side_under, solid_voxels, stored_mask,
@@ -298,11 +300,11 @@ pub(crate) fn same_brick(x: Option<&Brick>, y: Option<&Brick>) -> bool {
 ///
 /// What is compared is the whole of what is drawn: what
 /// [`Volume::mesh_brick`] makes (the geometry, the mask, the paint and the
-/// finish) and the crease shading [`Volume::cavity_at_vertices`] adds to it
-/// ([`BrickMesh::cavity`]), which reads furthest past a brick's faces
-/// ([`crate::mesh::MESH_REACH`]). With Creases off the application draws
-/// the same mesh less the creases, so a brick drawn differently that way is
-/// drawn differently here too, and there is no second form to ask for.
+/// finish), and the normals and the crease shading of [`Volume::mesh_drawn`],
+/// which read furthest past a brick's faces ([`crate::mesh::MESH_REACH`]).
+/// With Creases off the application draws the same mesh less the creases, so a
+/// brick drawn differently that way is drawn differently here too, and there
+/// is no second form to ask for.
 pub fn meshes(volume: &Volume) -> BTreeMap<BrickCoord, Vec<u8>> {
     let mut coords = BTreeSet::new();
     for coord in volume.brick_coords() {
@@ -315,11 +317,10 @@ pub fn meshes(volume: &Volume) -> BTreeMap<BrickCoord, Vec<u8>> {
     let mut mesh = BrickMesh::default();
     let mut drawn = BTreeMap::new();
     for coord in coords {
-        volume.mesh_brick(coord, &mut scratch, &mut mesh);
+        volume.mesh_drawn(coord, true, &mut scratch, &mut mesh);
         if mesh.is_empty() {
             continue;
         }
-        volume.cavity_at_vertices(coord, scratch.apron(), &mut mesh);
         drawn.insert(coord, mesh_bytes(&mesh));
     }
     drawn

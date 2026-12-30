@@ -92,10 +92,10 @@ pub(super) enum Ending {
 
 /// Whether a stroke of the brush or of the mask goes on past `message`: the
 /// pointer, the frame, an answer nobody is waiting on, and what a hand does
-/// in the middle of a stroke (`message_class::IN_A_STROKE`). Anything else
+/// in the middle of a stroke (`Class::InAStroke`). Anything else
 /// finds the stroke ended.
 pub(super) fn lets_a_stroke_go_on(message: &Message) -> bool {
-    message.class().lets_a_stroke_go_on
+    message.class().lets_a_stroke_go_on()
 }
 
 impl DragKind {

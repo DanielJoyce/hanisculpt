@@ -39,6 +39,10 @@ each is done at once, and there is no Stop.
 
 Rest the pointer on a button to see what it does.
 
+A number is dragged by its slider or typed in its field: **Enter** sets it, with
+or without its unit, and **Escape** drops what you typed. A number typed and not
+entered is not in use yet.
+
 ## The window
 
 - **The tool rail**, down the left, picks the kind of tool: a brush, Move,
@@ -157,13 +161,15 @@ Rest the pointer on a button to see what it does.
   Changing it moves the camera in or out to match, so what is at the
   centre of the view stays the same size. The angle is kept for the next
   time the application opens, and is not saved in a project.
-- **Perspective**, above it, and the key **O**: off, the view is
+- **Perspective**, above it, and the key **O** unless you chose another: off, the view is
   orthographic, and everything is drawn the same size however far away it
   is, as in a technical drawing. What is at the centre of the view keeps
   its size, and turning it back on gives back the view you left. The field
   of view is greyed while it is off. A stroke under way when it is
   switched is finished, and a line of the cut or of Part half drawn is
   dropped. Kept for the next time, as the angle is.
+- **Perspective key**, under it, is that key: O, or any letter no other
+  shortcut has. Kept for the next time.
 
 ## Sculpting
 
@@ -710,7 +716,10 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
 ## Undo, saving and files
 
 - **Ctrl+Z** undoes a whole stroke or action at a time, and **Ctrl+Shift+Z**
-  redoes it. The status line says what was undone or redone.
+  redoes it. The status line says what was undone or redone. If the action put
+  another body in hand, as a *Delete* or a *Merge down* does, the undo puts
+  the one from before it back in hand, and the status line names it. A folder
+  in hand is then put down, as when you pick a body.
 - A sculpt is saved as one `.hani` file holding everything: the bodies, the
   mask, the paint and its layers, and the reference pictures. A file made
   by an older build does not open, and nor does a file damaged in any part:
