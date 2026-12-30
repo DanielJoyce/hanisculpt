@@ -748,17 +748,10 @@ fn what_is_kept_is_not_of_another_stamps_box() {
         let lean = Quat::from_rotation_y(0.3) * at;
         slab(lean, Vec3::new(1.5, 6.0, 2.0))
     };
-    // Two faces that meet at 40 degrees, some 25 voxels apart: back to back if the
-    // form bends there and not if it is flat, which is read half as far to the side
-    // as the form is thick, past the edge of a box that holds the rest.
-    let wedge = |at: Vec3| {
-        let (sin, cos) = 20.0_f32.to_radians().sin_cos();
-        (at.x.abs() * cos - (at.z + 8.5) * sin).max(at.z - 5.0)
-    };
-    // The fourth says less than how far off it is, as a stretched form does: a
-    // voxel's foot is further from it, and more often past the box.
-    let shapes: [&(dyn Fn(Vec3) -> f32 + Sync); 5] =
-        [&bar, &tipped, &|at| over(crumpled, at).abs() - 0.6, &|at| tipped(at) * 0.6, &wedge];
+    // The last says less than how far off it is, as a stretched form does: a voxel's
+    // foot is further from it, and more often past the box.
+    let shapes: [&(dyn Fn(Vec3) -> f32 + Sync); 4] =
+        [&bar, &tipped, &|at| over(crumpled, at).abs() - 0.6, &|at| tipped(at) * 0.6];
     let mut seed = 5_u32;
     let mut roll = |most: i32| {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -770,8 +763,7 @@ fn what_is_kept_is_not_of_another_stamps_box() {
         let mut asked = 0;
         for round in 0..60 {
             let middle = IVec3::new(roll(12) - 6, roll(12) - 6, roll(12) - 6);
-            let across = if place == 4 { 14 } else { 3 };
-            let half = IVec3::new(roll(10) + across, roll(10) + 3, roll(10) + across / 2 + 2);
+            let half = IVec3::new(roll(10) + 3, roll(10) + 3, roll(10) + 3);
             let (lo, hi) = (middle - half, middle + half);
             let bricks: Vec<_> =
                 bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
@@ -797,6 +789,46 @@ fn what_is_kept_is_not_of_another_stamps_box() {
         }
         assert!(asked > 500, "shape {place}: only {asked}");
     }
+}
+
+/// How a form bends is read half as far to the side of a line in as the form is
+/// thick. Where that is past the stamp's box and the rest is not, the answer is for
+/// that stamp alone: the next, whose box goes further, reads the form there. Two flat
+/// faces that meet at 40 degrees, some 25 voxels apart, are back to back by a box that
+/// ends too soon and not by the whole of it.
+#[test]
+fn what_is_read_past_a_stamps_box_is_not_kept() {
+    let wedge = |at: Vec3| {
+        let (sin, cos) = 20.0_f32.to_radians().sin_cos();
+        (at.x.abs() * cos - (at.z + 8.5) * sin).max(at.z - 5.0)
+    };
+    let volume = solid(VOXEL, false, wedge, |_| BARE);
+    let everywhere = |_: Vec3, _: f32| true;
+    let (mut asked, mut unlike) = (0, 0);
+    for (lean, foot) in [0.45_f32, 0.6, 0.8].into_iter().flat_map(|x| [-8, 0].map(|z| (x, z))) {
+        let sides = [Side::at(Vec3::new(lean, 0.0, 1.0).normalize())];
+        let mut twins = Twins::default();
+        let mut marks_to = |foot: i32| {
+            let (lo, hi) = (IVec3::new(-36, -10, foot), IVec3::new(36, 10, 26));
+            let bricks: Vec<_> =
+                bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
+                    .map(|coord| (coord, lo.max(coord.origin()), hi.min(coord.max_voxel())))
+                    .collect();
+            let under = under(&volume, &bricks, Vec3::Z * 5.0, (lo, hi), everywhere);
+            twins.start();
+            let behind = under.behind(&sides, &mut twins).expect("something to ask");
+            let plain = plainly(&under, &sides);
+            for (voxel, mark) in &plain {
+                assert_eq!(behind.mark(*voxel), *mark, "{lean}, to {foot}: {voxel}");
+            }
+            plain
+        };
+        let (short, whole) = (marks_to(foot), marks_to(foot - 20));
+        let whole: std::collections::HashMap<_, _> = whole.into_iter().collect();
+        asked += short.iter().filter(|(_, mark)| *mark != CLEAR).count();
+        unlike += short.iter().filter(|(voxel, mark)| whole[voxel] != *mark).count();
+    }
+    assert!(asked > 500 && unlike > 20, "the fixture: {asked} asked, {unlike} by where it ends");
 }
 
 /// Of two cells as near, one the stamp reaches has a point before one it does not,
