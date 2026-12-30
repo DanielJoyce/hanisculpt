@@ -497,6 +497,7 @@ pub mod uinput {
     /// from a test that passes, and a skip that nobody sees is a green tick
     /// from a test that never ran (issue 321). nextest keeps the stream back
     /// too, and is told in `.config/nextest.toml` to show these tests'.
+    #[expect(clippy::disallowed_methods, reason = "past the harness, as said above")]
     fn said(line: &str) {
         let _ = writeln!(io::stderr(), "{line}");
     }

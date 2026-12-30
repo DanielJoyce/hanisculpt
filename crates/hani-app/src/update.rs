@@ -334,13 +334,13 @@ impl fmt::Display for Refusal {
             }
             Self::HandOverOnly => write!(
                 f,
-                "this copy cannot install updates itself -- the download has been verified and \
+                "this copy cannot install updates itself: the download has been verified and \
                  saved, and replacing the application is a manual step"
             ),
             Self::Quarantined => write!(
                 f,
                 "the downloaded update was removed before it could be installed, most likely by \
-                 antivirus -- nothing was changed"
+                 antivirus; nothing was changed"
             ),
         }
     }
@@ -852,9 +852,9 @@ pub fn settings_text(settings: &Settings) -> String {
     };
     let mut text = format!(
         "# HaniSculpt update checks.\n\
-         # never   -- do not check at all\n\
-         # welcome -- only while the welcome screen is up\n\
-         # always  -- every launch (the default)\n\
+         # never:   do not check at all\n\
+         # welcome: only while the welcome screen is up\n\
+         # always:  every launch (the default)\n\
          check_for_updates = {when}\n"
     );
     if let Some(build) = settings.skip_build {

@@ -24,7 +24,7 @@
 //! bits are worked out where they are asked for and none are kept: a brush
 //! that asks for neither pays for neither.
 
-use glam::IVec3;
+use glam::{IVec3, Vec4};
 
 use super::settled::{Bits, DIM, NO_BITS, all_at, below_nought, ends, in_band, worn};
 use super::{Held, Volume};
@@ -83,6 +83,21 @@ impl Near<Held<'_>> {
         match self.of(voxel) {
             (Held::Uniform(value), _) => value,
             (Held::Dense(values), index) => values[index],
+        }
+    }
+
+    /// The field at four voxels in a row along X, the first at `voxel`.
+    #[inline]
+    pub(crate) fn four(&self, voxel: IVec3) -> Vec4 {
+        let (held, index) = self.of(voxel);
+        if index % DIM > DIM - 4 {
+            // The row goes on into the brick beside.
+            let at = |x| self.distance(voxel + IVec3::X * x);
+            return Vec4::new(at(0), at(1), at(2), at(3));
+        }
+        match held {
+            Held::Uniform(value) => Vec4::splat(value),
+            Held::Dense(values) => Vec4::from_slice(&values[index..index + 4]),
         }
     }
 }

@@ -10,23 +10,23 @@
 //! held for as long as the application runs that no figure counts, so there
 //! it is not kept.
 //!
-//! **They keep its meshes too,** and each start hands copies of them on. A
-//! start that meshed the whole ball took 41 ms of processor time and takes 5
-//! with the kept ones (measured in the dev profile, on four threads; issue
-//! 631).
-//!
-//! **What is kept lasts as long as its process.** Under `cargo test` that was
-//! the whole suite's run, some 4,600 starts. Under cargo-nextest, which the
-//! tests run under since 2026-12-29, each test is a process: the first start
-//! of a test makes the ball and its meshes, and only the later starts of that
-//! same test (a document closed and opened, an application started twice)
-//! take copies. docs/PERFORMANCE.md, "A process a test", has what that
-//! costs.
+//! **They keep its meshes too, on disk.** Each test is a process
+//! (cargo-nextest), and 1,450 of them start an application over this ball. So
+//! its meshes are in a file beside the test binary, which one process makes
+//! and every start reads into meshes of its own (`on_disk.rs`, issue 840).
+//! They are not kept in memory besides: memory touched for the first time was
+//! the most of what a start cost (issue 850; docs/PERFORMANCE.md, "What a
+//! test's start reads"). The ball itself is seeded in each process, 16 ms,
+//! some 11 of it the writing of its 40 MB, which reading them from a file
+//! would write all the same.
 
 use glam::Vec3;
 use hani_core::Volume;
 
 use super::Hani;
+
+#[cfg(test)]
+mod on_disk;
 
 /// A ball about the origin, every brick of it to be meshed.
 pub(super) fn ball(voxel_size: f32, radius_mm: f32) -> Volume {
@@ -83,19 +83,20 @@ mod tests {
         (voxel_size, radius_mm) == (VOXEL_SIZE_MM, MODEL_RADIUS_MM)
     }
 
-    /// A copy of each mesh of the usual ball, if that is what `app` opened
-    /// with, as its body's.
+    /// The meshes of the usual ball, if that is what `app` opened with, as
+    /// its body's: read from the file they are kept in, each start its own.
     pub(super) fn meshes_of_the_kept(app: &Hani) -> Option<MeshedAhead> {
-        static USUAL: OnceLock<MeshedAhead> = OnceLock::new();
         let (voxel_size, body) = (app.doc.voxel_size(), app.doc.active());
         is_the_usual(voxel_size, app.model_radius).then(|| {
-            let kept = USUAL.get_or_init(|| {
-                let mut ball = seeded(voxel_size, MODEL_RADIUS_MM);
+            let mesh = || {
+                let mut ball = ball(voxel_size, MODEL_RADIUS_MM);
                 MeshedAhead::of(&mut [(body, &mut ball)], false, Progress::default().whole())
                     .expect("nobody stops it")
-            });
-            let meshes = kept.meshes.iter().map(|(_, coord, mesh)| (body, *coord, mesh.clone()));
-            MeshedAhead { cavity: kept.cavity, meshes: meshes.collect() }
+            };
+            match super::on_disk::this_build() {
+                Some((path, stamp)) => super::on_disk::read_or_made(&path, &stamp, body, mesh),
+                None => mesh(),
+            }
         })
     }
 

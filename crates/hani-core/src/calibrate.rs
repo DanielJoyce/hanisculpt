@@ -110,7 +110,7 @@ impl Workload {
             while self.meshes.len() < self.dirty.len() {
                 self.meshes.push(BrickMesh::default());
             }
-            self.volume.mesh_bricks(&self.dirty, &mut self.meshes[..self.dirty.len()]);
+            self.volume.mesh_bricks_drawn(&self.dirty, false, &mut self.meshes[..self.dirty.len()]);
         }
         drop(self.volume.end_stroke());
 

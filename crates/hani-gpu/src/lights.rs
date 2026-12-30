@@ -1150,6 +1150,15 @@ mod tests {
         assert_eq!(clarity(1.0), 0.0);
     }
 
+    /// A grid of the ways a ball faces the eye, but for its very edge.
+    fn facings() -> impl Iterator<Item = Vec3> {
+        (0..61 * 61).filter_map(|at| {
+            let (x, y) = ((at % 61) as f32 / 30.0 - 1.0, (at / 61) as f32 / 30.0 - 1.0);
+            let z2 = 1.0 - x * x - y * y;
+            (z2 > 0.02).then(|| Vec3::new(x, y, z2.sqrt()))
+        })
+    }
+
     /// The mean lightness, 0..=255, of a ball of `surface` under the default
     /// rig, over a grid of the ways a surface faces the eye, and its
     /// brightest.
@@ -1166,13 +1175,7 @@ mod tests {
         let mut total = 0.0;
         let mut count = 0.0;
         let mut peak = 0.0f32;
-        for at in 0..61 * 61 {
-            let (x, y) = ((at % 61) as f32 / 30.0 - 1.0, (at / 61) as f32 / 30.0 - 1.0);
-            let z2 = 1.0 - x * x - y * y;
-            if z2 <= 0.02 {
-                continue;
-            }
-            let n = Vec3::new(x, y, z2.sqrt());
+        for n in facings() {
             let lit = lit(block, n);
             let [r, g, b] = hani_core::paint::srgb(lit.to_array()).map(f32::from);
             let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -1222,17 +1225,31 @@ mod tests {
         }
     }
 
-    /// The mean lightness of a ball of `material` with paint of `colour`
-    /// (sRGB) over it at `coverage`, under `finish` or none: as the
-    /// fragment shader puts it together, each part finished and then the
-    /// paint over the material ([`painted_shade`]); and its mean light, the
-    /// luminance before the display clips it, as a grey in sRGB levels.
-    fn painted_lightness(
+    /// The mean light of whatever `lit` gives for each way the ball faces:
+    /// its luminance before the display clips it, as a grey in sRGB levels.
+    fn mean_light(block: LightBlock, lit: impl Fn(&LightBlock, Vec3) -> Vec3) -> f32 {
+        let (mut light, mut count) = (0.0, 0.0);
+        for n in facings() {
+            let seen = lit(&block, n);
+            light += 0.2126 * seen.x + 0.7152 * seen.y + 0.0722 * seen.z;
+            count += 1.0;
+        }
+        let mean = (light / count).clamp(0.0, 1.0);
+        let encoded =
+            if mean <= 0.003_130_8 { mean * 12.92 } else { 1.055 * mean.powf(1.0 / 2.4) - 0.055 };
+        encoded * 255.0
+    }
+
+    /// A ball of `material` with paint of `colour` (sRGB) over it at
+    /// `coverage`, under `finish` or none, for [`mean_lit`] or
+    /// [`mean_light`]: as the fragment shader puts it together, each part
+    /// finished and then the paint over the material ([`painted_shade`]).
+    fn painted(
         material: Material,
         colour: [u8; 3],
         coverage: f32,
         finish: Option<hani_core::paint::Finish>,
-    ) -> (f32, f32) {
+    ) -> (LightBlock, impl Fn(&LightBlock, Vec3) -> Vec3) {
         use hani_core::paint::finish::FinishAmounts;
         let block = LightBlock::new(&Rig::default(), material);
         let paint = Vec3::from(hani_core::paint::linear(colour));
@@ -1241,26 +1258,9 @@ mod tests {
             let amounts = FinishAmounts::from_bytes(FinishAmounts::pure(finish).to_bytes());
             (base, top) = (base.finished(paint, amounts), top.finished(paint, amounts));
         }
-        let lit = |block: &LightBlock, n: Vec3| {
+        (block, move |block: &LightBlock, n: Vec3| {
             painted_shade(block, Mat4::IDENTITY, &base, &top, coverage, n, n, n, 0.0)
-        };
-        // The mean light, its luminance in linear light before the display
-        // clips it, over the same ways of facing, as a grey in sRGB levels.
-        let (mut light, mut count) = (0.0, 0.0);
-        for at in 0..61 * 61 {
-            let (x, y) = ((at % 61) as f32 / 30.0 - 1.0, (at / 61) as f32 / 30.0 - 1.0);
-            let z2 = 1.0 - x * x - y * y;
-            if z2 <= 0.02 {
-                continue;
-            }
-            let seen = lit(&block, Vec3::new(x, y, z2.sqrt()));
-            light += 0.2126 * seen.x + 0.7152 * seen.y + 0.0722 * seen.z;
-            count += 1.0;
-        }
-        let mean = (light / count).clamp(0.0, 1.0);
-        let encoded =
-            if mean <= 0.003_130_8 { mean * 12.92 } else { 1.055 * mean.powf(1.0 / 2.4) - 0.055 };
-        (mean_lit(block, lit).0, encoded * 255.0)
+        })
     }
 
     /// Found in review of issue 240: red at three tenths over bare pewter
@@ -1278,10 +1278,8 @@ mod tests {
             let at: Vec<String> = [0.0, 0.3, 0.8, 1.0]
                 .iter()
                 .map(|a| {
-                    format!(
-                        "{:.1}",
-                        painted_lightness(Material::Pewter, [120, 20, 20], *a, finish).0
-                    )
+                    let (block, lit) = painted(Material::Pewter, [120, 20, 20], *a, finish);
+                    format!("{:.1}", mean_lit(block, lit).0)
                 })
                 .collect();
             eprintln!("red over pewter under {finish:?}, at 0, 0.3, 0.8 and 1: {}", at.join(", "));
@@ -1307,10 +1305,12 @@ mod tests {
         const SLACK: f32 = 0.05;
         let config = ProptestConfig { cases: 64, ..ProptestConfig::default() };
         proptest!(config, |(material in materials, colour in any::<[u8; 3]>(), finish in finishes)| {
-            let both: Vec<(f32, f32)> = (0..=10)
-                .map(|step| painted_lightness(material, colour, step as f32 / 10.0, finish))
+            let steps: Vec<f32> = (0..=10)
+                .map(|step| {
+                    let (block, lit) = painted(material, colour, step as f32 / 10.0, finish);
+                    mean_light(block, lit)
+                })
                 .collect();
-            let steps: Vec<f32> = both.iter().map(|pair| pair.1).collect();
             let (from, to) = (steps[0], steps[10]);
             let (low, high) = (from.min(to), from.max(to));
             for (step, pair) in steps.windows(2).enumerate() {

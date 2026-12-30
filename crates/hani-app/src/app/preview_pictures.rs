@@ -96,7 +96,7 @@ fn picture(name: &str, volume: &Volume, overlay: &OverlayBatch, camera: &Camera)
     coords.dedup();
     let (mut scratch, mut mesh) = (MeshScratch::new(), BrickMesh::default());
     for coord in coords {
-        volume.mesh_brick(coord, &mut scratch, &mut mesh);
+        volume.mesh_drawn(coord, false, &mut scratch, &mut mesh);
         renderer.upload_brick(device, queue, SlotKey { body: THE_ONLY_BODY, coord }, &mesh);
     }
     renderer.write_overlay(device, queue, overlay, view_projection);

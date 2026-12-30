@@ -1015,6 +1015,9 @@ fn button_of(button: mouse::Button) -> Option<PointerButton> {
 /// crawl at the coarse end and jump in whole multiples at the fine end.
 const RADIUS_STEP: f32 = 1.15;
 
+/// How many brushes of the palette have a key: 1 to 8.
+pub(crate) const KEYED_BRUSHES: usize = 8;
+
 /// The message a key press means, if it means anything.
 ///
 /// Pulled out of `update` so it can be tested without building a widget tree
@@ -1039,9 +1042,9 @@ const RADIUS_STEP: f32 = 1.15;
 /// characters is a keystroke the user meant for something else entirely. It
 /// also keeps `ctrl+alt+…` free for the chords the tool strip and the body
 /// panel are about to claim.
-/// How many brushes of the palette have a key: 1 to 8.
-pub(crate) const KEYED_BRUSHES: usize = 8;
-
+///
+/// The key that switches the projection is not here, being the user's to
+/// choose of the letters this gives nothing (`Hani::lens_key`).
 pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -> Option<Message> {
     if command || alt {
         // The only chorded shortcuts. Anything else with control or alt held
@@ -1144,9 +1147,6 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
         // It is the one keystroke that recovers ANY camera, however lost, and
         // it is the other half of letting the camera move freely at all.
         "f" => Some(Message::CameraFramedOnActive),
-        // Perspective or orthographic (issue 416). O for orthographic, as
-        // Blender's numpad 5 is no key a laptop has; nobody's letter here.
-        "o" => Some(Message::Lens(crate::message::LensMessage::Flipped)),
         "x" => Some(Message::SymmetryAxisToggled(MirrorAxis::X)),
         "y" => Some(Message::SymmetryAxisToggled(MirrorAxis::Y)),
         "z" => Some(Message::SymmetryAxisToggled(MirrorAxis::Z)),

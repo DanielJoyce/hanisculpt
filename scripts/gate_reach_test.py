@@ -97,6 +97,10 @@ BY_HAND = {
         "crates/hani-app/src/app/scratch_tests.rs",
         'let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates folder");',
     ): ["crates/"],
+    (
+        "crates/hani-app/src/app/source_tests.rs",
+        'Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates folder")',
+    ): ["crates/"],
     # An ignored test that writes the icons and their sheet, and reads nothing.
     (
         "crates/hani-app/src/icon.rs",

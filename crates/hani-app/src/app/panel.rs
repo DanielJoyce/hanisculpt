@@ -32,6 +32,7 @@ use crate::message::{
 use crate::spacemouse::{self, ButtonAction};
 use crate::tablet::Diagnosis;
 use crate::theme;
+use crate::ui::Surface;
 use crate::viewport::{ThumbnailCell, Viewport};
 
 /// A folder's body count, as a string that was never formatted.
@@ -160,6 +161,7 @@ fn drop_line<'a>(depth: u8) -> Element<'a, Message> {
 impl Hani {
     pub fn view(&self) -> Element<'_, Message> {
         let timed = self.phases.enter(super::phases::Phase::View);
+        self.drafts.begin_view();
         let built = self.build_view();
         // While the dock's handle is held, what follows the pointer over
         // the whole window. See `app/dock_width.rs`. A stack whether it is
@@ -219,11 +221,13 @@ impl Hani {
             // Mutually exclusive by construction -- opening either swallows the
             // press that would have opened the other -- but ordered anyway
             // rather than left to whichever `stack!` happened to draw last.
-            (Some(at), _) => scene.push(self.tool_menu(at)),
+            (Some(at), _) => {
+                scene.push(self.drafts.drawing(Surface::Pointer, || self.tool_menu(at)))
+            }
             (None, Some(cube)) => scene.push(self.cube_menu_card(cube)),
             // The palette of brushes at the pointer, over everything. See
             // `app/studio.rs`.
-            (None, None) => match self.palette_popup() {
+            (None, None) => match self.drafts.drawing(Surface::Pointer, || self.palette_popup()) {
                 Some(palette) => scene.push(palette),
                 None => scene,
             },
@@ -1378,7 +1382,7 @@ impl Hani {
             let remedy = if fragmented {
                 "the pool is fragmented by editing, not full"
             } else {
-                "delete a body or resample coarser -- hiding one frees nothing"
+                "delete a body or resample coarser (hiding one frees nothing)"
             };
             let warning = format!(
                 "MESH POOL FULL: {} bricks missing from the view\n{remedy}",
@@ -1755,13 +1759,10 @@ impl Hani {
                 ))
                 .size(theme::CAPTION_SIZE)
                 .color(theme::TEXT_MUTE),
-                text("Turning it is exact -- nothing is resampled -- and you can turn it back from the cube at any time.")
-                    .size(theme::CAPTION_SIZE)
-                    .color(theme::TEXT_DIM),
                 row![
                     answer(
                         "Stand it up",
-                        "Turn the import so that this face is up",
+                        "Turn the import so that this face is up. Nothing is resampled, and the cube turns it back",
                         true,
                         theme::tool_button_active
                     ),
@@ -3245,28 +3246,47 @@ impl Hani {
         .into()
     }
 
+    /// The model's longest side, which entered scales the model to it.
+    pub(super) fn working_size(&self) -> crate::ui::Number<'_> {
+        let longest = self.longest_mm();
+        crate::ui::number(
+            &self.drafts,
+            WORKING_SIZE_KEY,
+            "Print size",
+            longest,
+            // What the voxel's range refuses is said, and not held to.
+            0.0..=f32::MAX,
+            Message::WorkingSize,
+        )
+        .shown(format!("{longest:.1} mm"))
+        .tip("How long the model's longest side is")
+        .typed_only()
+        .greyed_because(self.nothing_to_size())
+    }
+
+    /// Why the print size is greyed, when it is.
+    fn nothing_to_size(&self) -> Option<&'static str> {
+        (self.longest_mm() <= 0.0).then_some("There is no model to size")
+    }
+
     /// The print size, and what the voxel means at it: the second half of
     /// DETAIL, now the head of SIZE AND FACING.
     pub(super) fn print_size_panel(&self) -> Element<'_, Message> {
+        let size = self.working_size();
+        let greyed = self.nothing_to_size();
+        let set = crate::ui::tip_unless(
+            button(text("set").size(theme::LABEL_SIZE))
+                .style(theme::tool_button)
+                .on_press_maybe(greyed.is_none().then_some(Message::WorkingSizeSet)),
+            "Scale the model so its longest side is this long",
+            greyed,
+        );
         column![
-            text("Print size").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
-            row![
-                text_input("longest mm", &self.working_size_field)
-                    .on_input(Message::WorkingSizeTyped)
-                    .on_submit(Message::WorkingSizeCommitted)
-                    .size(theme::LABEL_SIZE),
-                crate::ui::tip(
-                    button(text("set").size(theme::LABEL_SIZE))
-                        .style(theme::tool_button)
-                        .on_press(Message::WorkingSizeCommitted),
-                    "Scale the model so its longest side is this long",
-                ),
-            ]
-            .spacing(theme::S2),
+            size.trailing(set),
             // Scaling is free and changes no voxel, so the only honest thing to
             // show beside it is what the current resolution MEANS at that size.
             // Without this the field reads as a detail control, which it is not.
-            text(&self.detail_advice).size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
+            text(self.detail_advice()).size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
         ]
         .spacing(theme::S2)
         .into()
@@ -3608,6 +3628,9 @@ pub(super) fn question_card<'a, const REPLIES: usize>(
     modal_layer(card)
 }
 
+/// The working size's draft key.
+pub(super) const WORKING_SIZE_KEY: &str = "model.working_size";
+
 /// Centre a modal card on a layer that dims the application and swallows the
 /// presses that would otherwise reach it.
 ///
@@ -3689,20 +3712,20 @@ mod tests {
     fn a_draft_lasts_until_its_number_is_set() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         let before = app.brush.radius;
-        drop(app.update(Message::FieldEdited("brush.radius", "4.".into())));
-        assert_eq!(app.drafts.get("brush.radius").map(String::as_str), Some("4."));
+        drop(app.update(crate::app::test_support::typed_in("brush.radius", "4.", before)));
+        assert_eq!(app.drafts.get("brush.radius"), Some("4."));
         assert_eq!(app.brush.radius, before, "typing alone set the radius");
         drop(app.update(Message::FieldSet(
-            "brush.radius",
+            "brush.radius".into(),
             Box::new(Message::BrushRadiusChanged(4.0)),
             crate::ui::Release::Nothing,
         )));
         assert_eq!(app.brush.radius, 4.0);
         assert!(app.drafts.is_empty(), "the draft outlived the value it was typed against");
-        drop(app.update(Message::FieldEdited("brush.radius", "nonsense".into())));
+        drop(app.update(crate::app::test_support::typed_in("brush.radius", "nonsense", 4.0)));
         drop(app.update(Message::FieldSet(
-            "brush.radius",
-            Box::new(Message::FieldDropped("brush.radius")),
+            "brush.radius".into(),
+            Box::new(Message::FieldDropped("brush.radius".into())),
             crate::ui::Release::Nothing,
         )));
         assert_eq!(app.brush.radius, 4.0);

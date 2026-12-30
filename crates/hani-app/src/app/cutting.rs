@@ -215,7 +215,7 @@ impl Hani {
             .iter()
             .map(|corner| map.map(*corner).abs().max_element())
             .fold(0.0, f32::max);
-        let near = self.camera.near().max(1.0e-3);
+        let near = self.camera.near();
         for body in self.drawn_bodies() {
             let Some((low, high)) = self.doc.volume(body).and_then(|volume| volume.world_bounds())
             else {
@@ -652,7 +652,7 @@ impl Hani {
             // After the cut's own message on purpose: an eviction that took
             // a deleted body with it outranks a count of bricks.
             if let Some(entry) = outcome.entry {
-                self.commit(entry, format!("cut {region}{body_count}"));
+                self.commit(entry, BodyInHand::Stays, format!("cut {region}{body_count}"));
             }
             self.show_what_was_taken(taken);
             self.remesh_dirty();

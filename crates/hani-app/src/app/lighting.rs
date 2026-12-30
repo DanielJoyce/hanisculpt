@@ -91,6 +91,7 @@ use super::Hani;
 use super::colour_field;
 use crate::message::{DockTab, Message, PanelSection};
 use crate::theme;
+use crate::ui::Field;
 
 /// The settings file.
 const FILE: &str = "lighting.conf";
@@ -216,6 +217,19 @@ pub enum Tint {
     Resin,
 }
 
+impl Tint {
+    /// Which colour the open channels are of, for their drafts.
+    fn place(self) -> u64 {
+        match self {
+            Tint::Sky => 0,
+            Tint::Ground => 1,
+            Tint::Polystyrene => 2,
+            Tint::Resin => 3,
+            Tint::Light(at) => 4 + at as u64,
+        }
+    }
+}
+
 /// One of a light's numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LampNumber {
@@ -254,7 +268,7 @@ impl LampNumber {
     }
 
     /// Its draft's key, and its name in the file.
-    fn key(self) -> &'static str {
+    pub(super) const fn key(self) -> &'static str {
         match self {
             LampNumber::Round => "lighting.round",
             LampNumber::Up => "lighting.up",
@@ -779,9 +793,6 @@ impl Hani {
                 if at < setting.lamps.len() {
                     state.chosen = at;
                     state.typed = None;
-                    for which in LampNumber::ALL {
-                        self.drafts.remove(which.key());
-                    }
                     if matches!(state.open, Some(Tint::Light(_))) {
                         state.open = Some(Tint::Light(at));
                     }
@@ -801,6 +812,8 @@ impl Hani {
                     state.chosen = state.chosen.min(setting.lamps.len().saturating_sub(1));
                     state.open = None;
                     state.typed = None;
+                    // The lights after it are each a place up.
+                    self.drafts.drop_all_of(&LampNumber::ALL.map(LampNumber::key));
                 }
             }
             LightingMessage::On(at, on) => {
@@ -846,9 +859,6 @@ impl Hani {
             }
             LightingMessage::Opened(open) => {
                 state.open = open;
-                for key in CHANNEL_KEYS {
-                    self.drafts.remove(key);
-                }
             }
             LightingMessage::Shaped(shaped) => state.shaped = shaped,
             LightingMessage::Material(material) => setting.material = material,
@@ -875,10 +885,6 @@ impl Hani {
         }
         // Whatever of the rig changed is the lit preset's, which stays lit
         // (issue 372; until then a change left no preset lit).
-        // The chosen light's fields show its own numbers.
-        for which in LampNumber::ALL {
-            self.drafts.remove(which.key());
-        }
         self.lighting.changed = Some(Instant::now());
         self.publish_lighting();
     }
@@ -1062,7 +1068,8 @@ impl Hani {
                 LampNumber::Round | LampNumber::Up => format!("{value:.0}°"),
                 _ => format!("{value:.2}"),
             };
-            crate::ui::number(&self.drafts, which.key(), which.label(), value, which.range(), {
+            let field = Field::of(which.key(), at as u64);
+            crate::ui::number(&self.drafts, field, which.label(), value, which.range(), {
                 move |value| Message::Lighting(LightingMessage::Lamp(at, which, value))
             })
             .step(if matches!(which, LampNumber::Round | LampNumber::Up) { 1.0 } else { 0.01 })
@@ -1120,9 +1127,15 @@ impl Hani {
         }
         column![
             line,
-            colour_field::channels(&self.drafts, CHANNEL_KEYS, rgb, move |channel, level| {
-                Message::Lighting(LightingMessage::Channel(tint, channel, level))
-            }),
+            colour_field::channels(
+                &self.drafts,
+                CHANNEL_KEYS,
+                tint.place(),
+                rgb,
+                move |channel, level| {
+                    Message::Lighting(LightingMessage::Channel(tint, channel, level))
+                }
+            ),
         ]
         .spacing(theme::S2)
         .into()
@@ -1149,17 +1162,13 @@ fn lights_tint(tint: &Tint) -> bool {
 fn forget_what_the_lights_had_open(state: &mut LightingState, drafts: &mut crate::ui::Drafts) {
     if state.open.as_ref().is_some_and(lights_tint) {
         state.open = None;
-        for key in CHANNEL_KEYS {
-            drafts.remove(key);
-        }
+        drafts.drop_all_of(&CHANNEL_KEYS);
     }
     if state.typed.as_ref().is_some_and(|(tint, _)| lights_tint(tint)) {
         state.typed = None;
     }
-    drafts.remove(GLOBAL_KEY);
-    for which in LampNumber::ALL {
-        drafts.remove(which.key());
-    }
+    drafts.drop_all_of(&[GLOBAL_KEY]);
+    drafts.drop_all_of(&LampNumber::ALL.map(LampNumber::key));
 }
 
 /// The width of a colour's label, so the swatches line up.
@@ -1168,6 +1177,7 @@ const LABEL_WIDTH: f32 = 56.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::typed_in;
     use glam::Vec3;
 
     fn update(app: &mut Hani, message: Message) {
@@ -1351,8 +1361,9 @@ mod tests {
         };
         let mut app = app();
         light(&mut app, LightingMessage::Preset(Preset::Overhead));
-        update(&mut app, Message::FieldEdited(GLOBAL_KEY, "1.9".to_string()));
-        update(&mut app, Message::FieldEdited(LampNumber::Strength.key(), "2.5".to_string()));
+        let global = app.lighting.setting.global;
+        update(&mut app, typed_in(GLOBAL_KEY, "1.9", global));
+        update(&mut app, typed_in(LampNumber::Strength.key(), "2.5", 0.0));
         let before = Preset::ALL.map(|preset| app.lighting.setting.lights_of(preset));
         light(&mut app, LightingMessage::Preset(Preset::Sky));
         assert_eq!(app.drafts.get(GLOBAL_KEY), None, "Overhead's draft shown under Sky");
@@ -1372,8 +1383,9 @@ mod tests {
             if changed {
                 light(&mut app, LightingMessage::Global(0.3));
             }
-            update(&mut app, Message::FieldEdited(GLOBAL_KEY, "1.7".to_string()));
-            update(&mut app, Message::FieldEdited(LampNumber::Round.key(), "90".to_string()));
+            let global = app.lighting.setting.global;
+            update(&mut app, typed_in(GLOBAL_KEY, "1.7", global));
+            update(&mut app, typed_in(LampNumber::Round.key(), "90", 0.0));
             light(&mut app, LightingMessage::Reset);
             assert_eq!(
                 app.drafts.get(GLOBAL_KEY),
@@ -1399,7 +1411,7 @@ mod tests {
         light(&mut app, LightingMessage::Preset(Preset::Lightbox));
         light(&mut app, LightingMessage::Chosen(2));
         light(&mut app, LightingMessage::Opened(Some(Tint::Light(2))));
-        update(&mut app, Message::FieldEdited(red, "3".to_string()));
+        update(&mut app, typed_in(red, "3", 0.0));
         light(&mut app, LightingMessage::Preset(Preset::Overhead));
         assert_eq!(app.lighting.open, None, "Lightbox's third light's colour open under Overhead");
         assert_eq!(app.drafts.get(red), None);
@@ -1413,7 +1425,7 @@ mod tests {
 
         // The sky's colour, open, is the lights'.
         light(&mut app, LightingMessage::Opened(Some(Tint::Sky)));
-        update(&mut app, Message::FieldEdited(red, "3".to_string()));
+        update(&mut app, typed_in(red, "3", 0.0));
         light(&mut app, LightingMessage::Preset(Preset::Lightbox));
         assert_eq!(app.lighting.open, None);
         assert_eq!(app.drafts.get(red), None);
@@ -1421,10 +1433,10 @@ mod tests {
         // The material's is not.
         light(&mut app, LightingMessage::Material(Unpainted::Resin));
         light(&mut app, LightingMessage::Opened(Some(Tint::Resin)));
-        update(&mut app, Message::FieldEdited(red, "3".to_string()));
+        update(&mut app, typed_in(red, "3", 0.0));
         light(&mut app, LightingMessage::Preset(Preset::Sky));
         assert_eq!(app.lighting.open, Some(Tint::Resin));
-        assert_eq!(app.drafts.get(red).map(String::as_str), Some("3"));
+        assert_eq!(app.drafts.get(red), Some("3"));
     }
 
     /// The same through a restart: each preset's lights as they were left
@@ -1637,7 +1649,7 @@ mod tests {
         assert_eq!(app.lighting.setting, before);
         // A typed field that is not a number is dropped by the field
         // (`ui::Number::submitted`), and the light is as it was.
-        app.drafts.insert(LampNumber::Strength.key(), "bright".to_string());
+        update(&mut app, typed_in(LampNumber::Strength.key(), "bright", 1.0));
         let submitted = crate::ui::number(
             &app.drafts,
             LampNumber::Strength.key(),

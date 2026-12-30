@@ -667,7 +667,7 @@ impl HidSummary {
             HID_USAGE_PEN | HID_USAGE_DIGITIZER => match self.pressure {
                 Some(_) => Ok("STYLUS, pressure will be read from this"),
                 None => {
-                    Err("ignored: a digitizer that declares no tip pressure -- the driver is in \
+                    Err("ignored: a digitizer that declares no tip pressure: the driver is in \
                      mouse mode, or this collection is the tablet's buttons")
                 }
             },

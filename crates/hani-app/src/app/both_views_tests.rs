@@ -6,10 +6,9 @@
 //! here they are asked of the tools that stand on them, by their messages
 //! and the pointer.
 
-use super::measure::to_pixels;
 use super::test_support::*;
 use super::*;
-use crate::message::{LensMessage, PaintTouch, PointerEvent};
+use crate::message::{LensMessage, PaintTouch, PointerEvent, TouchPhase};
 use glam::{IVec3, Vec2, Vec3};
 use hani_core::BrushKind;
 use iced::Vector;
@@ -37,7 +36,7 @@ fn moved(app: &mut Hani, at: Vector) {
 fn drawn_at(app: &Hani, voxels: &[IVec3]) -> Vec2 {
     let sum: Vec3 = voxels.iter().map(|at| at.as_vec3()).sum();
     let middle = sum / voxels.len() as f32 * app.doc.voxel_size();
-    to_pixels(&app.camera, middle, Vec2::new(SIZE.x, SIZE.y)).expect("in the view")
+    app.camera.pixel_of(middle, Vec2::new(SIZE.x, SIZE.y)).expect("in the view")
 }
 
 /// Every second voxel along each axis whose distance is not what it was.
@@ -181,8 +180,60 @@ fn the_ring_is_under_the_pointer_after_a_change_of_lens() {
         let what = format!("{change:?}");
         update(&mut app, Message::Lens(change));
         let hover = app.hover.expect("the pointer is over the ball");
-        let drawn = to_pixels(&app.camera, hover, Vec2::new(SIZE.x, SIZE.y)).expect("in view");
+        let drawn = app.camera.pixel_of(hover, Vec2::new(SIZE.x, SIZE.y)).expect("in view");
         let off = drawn.distance(Vec2::new(at.x, at.y));
         assert!(off < 1.0, "{what}: the ring is {off} px from the pointer");
     }
+}
+
+/// Two fingers spread apart bring what is under them nearer, and so does the
+/// puck pushed in, by the same in either view.
+#[test]
+fn fingers_and_the_puck_zoom_alike_in_both_views() {
+    let zoomed = |orthographic: bool| {
+        let mut app = an_awkward_view(orthographic);
+        let opened = app.camera.half_height();
+        let mut finger = |finger: u64, phase: TouchPhase, x: f32| {
+            let position = Vector::new(x, 300.0);
+            app.on_pointer(PointerEvent::Touch { finger, phase, position, size: SIZE });
+        };
+        finger(1, TouchPhase::Down, 380.0);
+        finger(2, TouchPhase::Down, 420.0);
+        for step in 1..=10 {
+            finger(1, TouchPhase::Moved, 380.0 - step as f32 * 8.0);
+            finger(2, TouchPhase::Moved, 420.0 + step as f32 * 8.0);
+        }
+        finger(1, TouchPhase::Up, 300.0);
+        finger(2, TouchPhase::Up, 500.0);
+        let spread = app.camera.half_height() / opened;
+        assert!(spread < 0.8, "orthographic {orthographic}: spread apart to {spread}");
+        // Each axis in turn, the zoom among them.
+        for axis in 0..6 {
+            app.spacemouse.simulate(std::array::from_fn(|at| if at == axis { 300 } else { 0 }));
+            app.drive_from_spacemouse(16.0);
+        }
+        (spread, app.camera.half_height() / opened)
+    };
+    let (perspective, orthographic) = (zoomed(false), zoomed(true));
+    assert!(perspective.1 != perspective.0, "the puck moved nothing");
+    assert!((perspective.0 - orthographic.0).abs() < 1.0e-3, "{perspective:?} {orthographic:?}");
+    assert!((perspective.1 - orthographic.1).abs() < 1.0e-3, "{perspective:?} {orthographic:?}");
+}
+
+/// Undo and redo across a change of projection put back the model and not
+/// the view: the projection is the application's, and no entry holds it.
+#[test]
+fn undo_across_a_change_of_projection_leaves_the_view() {
+    let mut app = an_awkward_view(false);
+    let clean = digest(&app);
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    let sculpted = digest(&app);
+    assert_ne!(sculpted, clean, "the press changed nothing");
+    update(&mut app, Message::Lens(LensMessage::Flipped));
+    let seen = app.camera;
+    update(&mut app, Message::Undo);
+    assert_eq!((digest(&app), app.camera), (clean, seen));
+    update(&mut app, Message::Redo);
+    assert_eq!((digest(&app), app.camera), (sculpted, seen));
 }

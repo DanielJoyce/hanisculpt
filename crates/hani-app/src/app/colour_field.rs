@@ -13,6 +13,7 @@ use iced::{Alignment, Element, Length};
 
 use crate::message::Message;
 use crate::theme;
+use crate::ui::Field;
 
 /// A colour as the hex field writes it: six hex digits, no `#`.
 pub(super) fn hex_of(rgb: [u8; 3]) -> String {
@@ -54,10 +55,11 @@ pub(super) fn hex_row<'a>(
 }
 
 /// Red, green and blue, each a number from 0 to 255 under its own draft
-/// key.
+/// key, of the colour `of` where one of several is shown.
 pub(super) fn channels<'a>(
     drafts: &'a crate::ui::Drafts,
     keys: [&'static str; 3],
+    of: u64,
     rgb: [u8; 3],
     on_channel: impl Fn(usize, u8) -> Message + Copy + 'a,
 ) -> Element<'a, Message> {
@@ -66,9 +68,14 @@ pub(super) fn channels<'a>(
         .enumerate()
         .fold(column![].spacing(theme::S2), |assembled, (channel, (key, name))| {
             assembled.push(
-                crate::ui::number(drafts, key, name, f32::from(rgb[channel]), 0.0..=255.0, {
-                    move |level| on_channel(channel, level.round().clamp(0.0, 255.0) as u8)
-                })
+                crate::ui::number(
+                    drafts,
+                    Field::of(key, of),
+                    name,
+                    f32::from(rgb[channel]),
+                    0.0..=255.0,
+                    move |level| on_channel(channel, level.round().clamp(0.0, 255.0) as u8),
+                )
                 .step(1.0)
                 .shown(rgb[channel].to_string()),
             )

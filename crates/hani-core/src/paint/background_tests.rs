@@ -18,16 +18,16 @@ use crate::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
 use crate::testing::Patience;
 use crate::volume::Volume;
 
-const VOXEL: f32 = 0.1;
+pub(super) const VOXEL: f32 = 0.1;
 
 /// The box the fixture lies in: along Z the strokes and the places read, and
 /// the brush's ball past them.
-const LOW: Vec3 = Vec3::new(-5.0, -2.0, -2.4);
-const HIGH: Vec3 = Vec3::new(5.0, 2.5, 2.4);
+pub(super) const LOW: Vec3 = Vec3::new(-5.0, -2.0, -2.4);
+pub(super) const HIGH: Vec3 = Vec3::new(5.0, 2.5, 2.4);
 
 /// A slab with rods on it, one thinner than the other, and a groove: crests
 /// a drybrush catches, a fold a film pools in.
-fn rods() -> Volume {
+pub(super) fn rods() -> Volume {
     let mut volume = Volume::new(VOXEL);
     volume.edit_box(LOW, HIGH, |p, _| {
         let thin = Vec3::new(p.x + 2.0, p.y, 0.0).length() - 0.6;
@@ -40,7 +40,7 @@ fn rods() -> Volume {
 }
 
 /// Every voxel's paint, as shown, over the fixture, whatever size it is now.
-fn shown(volume: &Volume) -> Vec<Rgba> {
+pub(super) fn shown(volume: &Volume) -> Vec<Rgba> {
     let (lo, hi) = Volume::new(VOXEL).voxel_bounds(LOW, HIGH);
     let mut out = Vec::new();
     for z in lo.z..=hi.z {
@@ -54,7 +54,7 @@ fn shown(volume: &Volume) -> Vec<Rgba> {
 }
 
 /// Set the relief to the background on this thread for `work`, and back.
-fn in_background<T>(work: impl FnOnce() -> T) -> T {
+pub(super) fn in_background<T>(work: impl FnOnce() -> T) -> T {
     set_relief_in_background(true);
     let out = work();
     set_relief_in_background(false);

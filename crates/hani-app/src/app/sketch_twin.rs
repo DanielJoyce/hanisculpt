@@ -110,7 +110,7 @@ impl Hani {
                 .iter()
                 .map(|at| {
                     let at = flip.point(*at);
-                    let pixel = super::measure::to_pixels(&self.camera, at, self.viewport_size);
+                    let pixel = self.camera.pixel_of(at, self.viewport_size);
                     pixel.map(|pixel| (at, pixel))
                 })
                 .collect();
@@ -243,7 +243,7 @@ impl Hani {
                     )
                 })
             })
-            .map(|corner| super::measure::to_pixels(&self.camera, corner, self.viewport_size))
+            .map(|corner| self.camera.pixel_of(corner, self.viewport_size))
             .collect();
         let on = |end: Vec2, way: Vec2| -> Vec<Vec2> {
             // A corner behind the eye has no place on the glass: as far as
@@ -488,7 +488,7 @@ mod tests {
         app.publish_visibility();
         app.remesh_dirty();
         let size = Vec2::new(SIZE.x, SIZE.y);
-        let through = super::super::measure::to_pixels(&app.camera, hung, size).expect("in view");
+        let through = app.camera.pixel_of(hung, size).expect("in view");
         let path: Vec<Vector> =
             (0..=60).map(|step| Vector::new(through.x, 40.0 + 9.0 * step as f32)).collect();
         let twin = twin_of(&mut app, &path);
