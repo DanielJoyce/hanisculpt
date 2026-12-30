@@ -332,16 +332,16 @@ impl Palette {
             let slot = &mut self.slots[index];
             // Each field only when the machine actually named it, which is the
             // same rule `apply_line` applies to a hand-edited file.
-            if let Some(name) = SlotText::clean(&filament.label(index + 1)) {
-                slot.name = name;
-            }
+            let name = filament.name().as_deref().and_then(SlotText::clean);
             let material = SlotText::clean(&filament.material);
             let colour = SlotColour::read(&filament.colour);
             given.push(Given {
                 slot: index,
+                name: name.is_some(),
                 material: material.is_some(),
                 colour: colour.is_some(),
             });
+            slot.name = name.unwrap_or_else(|| slot.name.clone());
             slot.material = material.unwrap_or_else(|| slot.material.clone());
             slot.colour = colour.unwrap_or_else(|| slot.colour.clone());
         }
@@ -359,10 +359,11 @@ pub struct Synced {
     pub beyond: usize,
 }
 
-/// A slot the printer named, counted from 0, and what else it gave of it.
+/// A slot the printer gave something of, counted from 0, and what.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Given {
     pub slot: usize,
+    pub name: bool,
     pub material: bool,
     pub colour: bool,
 }
