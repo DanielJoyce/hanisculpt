@@ -6,10 +6,14 @@
 //! ([`crate::ui::DRAWN_TIPS`]), and a number by its draft key
 //! ([`crate::ui::numbers_drawn_by`]): every control here has a tip of its own.
 
+use super::super::panel::SNIP_TIP;
+use super::super::pressing::{Screen, stands_down};
+use super::super::test_support::{Scratch, with_an_update};
 use super::*;
-use crate::message::{DockTab, OverhangMessage, PanelSection, Workspace};
+use crate::message::{DockTab, OverhangMessage, PanelSection, TopMenu, Workspace};
 use crate::pen::buttons::PenButton;
 use crate::ui::DRAWN_TIPS;
+use crate::update::When;
 
 fn app() -> Hani {
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
@@ -195,14 +199,16 @@ fn the_printer_and_the_slicer_are_on_the_export_tab_once() {
 /// in the browser, where they do nothing (`app/in_browser.rs`).
 #[test]
 fn the_welcome_screen_and_the_menus_draw_nothing_inert_in_the_browser() {
-    use crate::message::TopMenu;
-    let app = app();
+    let folder = Scratch::new("browser-menus");
+    let mut app = app();
+    // A build on offer, which the menu shows under the tick.
+    with_an_update(&mut app, &folder);
     let file = ["Export the bodies and open them in OrcaSlicer", CHECK_THE_PRINTER_ITEM];
     for (browser, wanted) in [(false, 1), (true, 0)] {
         let welcome = tips_of(|| app.welcome_card_in(browser));
         assert_eq!(count(&welcome, WELCOME_TIP), wanted, "welcome's own tick, browser {browser}");
         assert_eq!(
-            count(&welcome, UPDATES_TIP),
+            count(&welcome, updates_tip(When::Always)),
             wanted,
             "welcome's update tick, browser {browser}"
         );
@@ -211,7 +217,16 @@ fn the_welcome_screen_and_the_menus_draw_nothing_inert_in_the_browser() {
             "Close is on the welcome screen, browser {browser}"
         );
         let help = tips_of(|| app.top_menu_panel_in(TopMenu::Help, browser));
-        assert_eq!(count(&help, UPDATES_TIP), wanted, "Help's update tick, browser {browser}");
+        assert_eq!(
+            count(&help, updates_tip(When::Always)),
+            wanted,
+            "Help's update tick, browser {browser}"
+        );
+        assert_eq!(count(&help, SNIP_TIP), wanted, "Help's snip, browser {browser}");
+        let offer = "Put the downloaded build in place and start it";
+        assert_eq!(count(&help, offer), wanted, "Help's offer, browser {browser}");
+        let keyed = app.shortcuts_in(browser).iter().filter(|(key, _)| key == "Ctrl ?").count();
+        assert_eq!(keyed, wanted, "the snip's key on the shortcuts card, browser {browser}");
         assert_eq!(count(&help, "Every key and what it does"), 1, "Help itself, browser {browser}");
         let menu = tips_of(|| app.top_menu_panel_in(TopMenu::File, browser));
         for item in file {
@@ -222,6 +237,46 @@ fn the_welcome_screen_and_the_menus_draw_nothing_inert_in_the_browser() {
             1,
             "File's Save, browser {browser}"
         );
+    }
+}
+
+/// The line above *Check for updates* in the Help menu goes with it: in the
+/// browser, where the tick is not drawn, one line is left, over *Welcome
+/// screen*, and not two that meet.
+#[test]
+fn the_help_menu_s_line_goes_with_the_update_tick() {
+    if stands_down("the Help menu's lines") {
+        return;
+    }
+    let app = app();
+    for (browser, wanted) in [(false, 2), (true, 1)] {
+        let mut screen = Screen::of(app.top_menu_panel_in(TopMenu::Help, browser));
+        // A line is an empty word a pixel high (`top_menu_panel_in`); an
+        // entry with no key has an empty one as high as its letters.
+        let words = screen.words();
+        let lines = words.iter().filter(|(word, at)| word.is_empty() && at.height == 1.0);
+        assert_eq!(lines.count(), wanted, "browser {browser}: {words:?}");
+    }
+}
+
+/// The update tick's tip says when the check is made: as the application
+/// starts, or only when that is with the welcome screen, which `update.conf`
+/// can ask for.
+#[test]
+fn the_update_tick_says_when_it_checks() {
+    let mut app = app();
+    for when in [When::Always, When::Welcome, When::Never] {
+        app.update_settings.when = when;
+        let said = updates_tip(when);
+        assert_eq!(said.contains("with its welcome screen"), when == When::Welcome, "{said}");
+        update(&mut app, Message::PreferencesOpened);
+        for (place, tips) in [
+            ("Preferences", tips_of(|| app.preferences_card_in(false))),
+            ("the welcome screen", tips_of(|| app.welcome_card_in(false))),
+            ("Help", tips_of(|| app.top_menu_panel_in(TopMenu::Help, false))),
+        ] {
+            assert_eq!(count(&tips, said), 1, "{when:?} in {place}");
+        }
     }
 }
 

@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ed632e6742f8a0490fa68dd8f1858c5a4d63f9498af386779d4145e7b7bda1c6 # shrinks to run = [SaveAs(2), Stroke, Stroke, Stroke], saves_at_the_prompt = false, left = Some(1)
+cc fe76b420ecd0bbe4ea9a041367d2e8315051946f20e546a9dff9557334a3adf1 # shrinks to run = [Open(2), Stroke, Stroke, Stroke], saves_at_the_prompt = false, left = Some(0)
+cc 09a55fca939d0c86848d96ebd4b0ebf06c54b5bdc89786d4cd5e32ccde1bd78e # shrinks to run = [SaveAs(2), Open(0), GoOn, Stroke], saves_at_the_prompt = false, left = None
+cc 6442c7de99132735a3b99881816b33daeda18c843de5c5204be596ff514f7e2a # shrinks to run = [New, SaveAs(1), Stroke, Stroke], saves_at_the_prompt = false, left = Some(0)

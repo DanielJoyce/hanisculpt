@@ -68,10 +68,11 @@
 //! body to the stroke budget would evict every stroke behind it; charging it to
 //! nothing would let forty modest bodies sit in history unbounded.
 //!
-//! **This raises the effective history ceiling to 768 MB**, deliberately, and
-//! that is a change to one of this project's four allocation ceilings. History
-//! is invisible to the volume guard, so 768 MB of history over a 5 GiB document
-//! is over the 6 GiB ceiling with nothing predicting it.
+//! **So history holds up to 1.25 GB**, the two allowances together, and one
+//! stroke past its own on top of that while it is one of the newest
+//! ([`History::trim`]). History is invisible to the volume guard, so 1.25 GB
+//! of it over a 5 GiB document is over the 6 GiB ceiling with nothing
+//! predicting it.
 
 use std::collections::VecDeque;
 
@@ -1097,6 +1098,13 @@ impl History {
     /// together: an over-budget pair of one undo and one redo is a state this
     /// deliberately settles in.
     ///
+    /// **The largest stroke is not counted while it is past the budget by
+    /// itself**, wherever in the stacks it is: what lies beside it is held to
+    /// the budget alone. Counted, it was dropped by the next entry, however
+    /// small, a rename among them (issue 607). So the strokes held are at most
+    /// the budget and one entry. A deleted body past its allowance still goes
+    /// with the next entry, which is what its prompt said.
+    ///
     /// **The undo stack is evicted oldest-first and nothing else, ever.** The
     /// module doc's invariant -- that a `Bricks` change is always applicable --
     /// holds only because eviction is a prefix drop; taking the largest entry
@@ -1120,9 +1128,7 @@ impl History {
     /// undone is a redo stack of roughly a gigabyte that nothing would ever
     /// reclaim.
     fn trim(&mut self) {
-        while (self.bytes > self.budget || self.reclaim_bytes > self.reclaim_budget)
-            && (self.undo.len() > 1 || self.redo.len() > 1)
-        {
+        while self.is_over() && (self.undo.len() > 1 || self.redo.len() > 1) {
             // The oldest past first, and only then the furthest future: the
             // user is more likely to reach for one more undo than for the redo
             // at the far end of a run they have already walked away from.
@@ -1143,6 +1149,20 @@ impl History {
                 self.dropped_bodies += 1;
             }
         }
+    }
+
+    /// Whether what is held is past either allowance, the largest stroke left
+    /// out where it is past the budget by itself.
+    fn is_over(&self) -> bool {
+        if self.reclaim_bytes > self.reclaim_budget {
+            return true;
+        }
+        if self.bytes <= self.budget {
+            return false;
+        }
+        let entries = self.undo.iter().chain(&self.redo);
+        let largest = entries.map(|entry| entry.stroke_bytes).max().unwrap_or(0);
+        largest <= self.budget || self.bytes - largest > self.budget
     }
 
     fn clear_redo(&mut self) {
@@ -1632,6 +1652,57 @@ mod tests {
         assert_eq!(stats.dropped_bodies, 0, "no body was deleted, so none was lost");
         // The most recent action stays undoable even though it is over budget.
         assert!(history.can_undo());
+    }
+
+    /// A stroke past the budget by itself is undone after what came after it,
+    /// small entries that the budget holds, and is dropped when they pass it
+    /// (issue 607).
+    #[test]
+    fn a_stroke_past_the_budget_outlives_the_small_entries_after_it() {
+        // Three bricks are past it, and one is not.
+        const BUDGET: usize = 300 * 1024;
+        let mut doc = Document::new(1.0);
+        let body = doc.active();
+        let changed = |doc: &mut Document, bricks: std::ops::Range<i32>| {
+            let coords = bricks.map(|x| BrickCoord::new(x, 0, 0));
+            let volume = doc.volume_mut(body).expect("the starting body");
+            let prior = coords.map(|coord| {
+                volume.insert_brick(coord, Brick::Uniform(0.5));
+                (coord, Some(Stored::of(&incompressible_brick())))
+            });
+            Entry::stroke(body, StrokeEdit::from_bricks(prior.collect()))
+        };
+        let mut history = History::new(BUDGET);
+        let large = changed(&mut doc, 0..3);
+        let weighs = large.stroke_bytes;
+        assert!(weighs > BUDGET);
+        history.push(large);
+        for small in 3..5 {
+            history.push(changed(&mut doc, small..small + 1));
+            assert_eq!(history.stats().dropped, 0, "after small entry {small}");
+        }
+        assert!(history.stats().bytes <= BUDGET + weighs);
+        for _ in 0..3 {
+            applied(undo(&mut history, &mut doc));
+        }
+        let volume = doc.volume(body).expect("the starting body");
+        for x in 0..5 {
+            let brick = volume.brick(BrickCoord::new(x, 0, 0)).expect("a brick");
+            assert!(matches!(brick, Brick::Dense(_)), "brick {x} is not what it was");
+        }
+        for _ in 0..3 {
+            applied(redo(&mut history, &mut doc));
+        }
+
+        // A third small one passes the budget, and the oldest go, the large
+        // one first, until the rest are inside it.
+        history.push(changed(&mut doc, 5..6));
+        assert_eq!(history.stats().dropped, 2);
+        assert!(history.stats().bytes <= BUDGET);
+        // A large one leaves those that the budget holds without it.
+        history.push(changed(&mut doc, 6..9));
+        assert_eq!(history.stats().dropped, 2);
+        assert!(history.stats().bytes <= BUDGET + weighs);
     }
 
     /// **A long undo run must not grow history without bound.**

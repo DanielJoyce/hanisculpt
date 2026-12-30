@@ -58,6 +58,11 @@ impl Hani {
         }
     }
 
+    /// What that marker says.
+    pub(super) fn document_marked(&self) -> bool {
+        self.bench.as_ref().map_or(self.unsaved, |bench| bench.unsaved)
+    }
+
     /// Whether the document was let go with work in no file, which is there
     /// still.
     pub(super) fn let_go_of_a_change(&self) -> bool {

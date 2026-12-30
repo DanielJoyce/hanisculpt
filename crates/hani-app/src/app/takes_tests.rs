@@ -27,12 +27,14 @@ use super::super::test_support::{
 };
 use super::super::tool_own::Owner;
 use super::super::{Hani, Tool};
-use super::{Edge, Greyable, Heeds, Kept, Number, Range, State, Surfaces, Takes, Weighs};
+use super::{
+    Edge, Greyable, Heeds, Kept, Number, Range, State, Surfaces, Takes, ToolInHand, Weighs,
+};
 use hani_core::solid::Form;
 
 use crate::message::{
-    AddMessage, DockTab, MeasureMessage, Message, PaintTouch, PaintingMessage, PanelSection, Rail,
-    SketchMessage, StudioMessage, Workspace,
+    AddMessage, DecalMessage, DockTab, MeasureMessage, Message, PaintTouch, PaintingMessage,
+    PanelSection, Rail, SketchMessage, StudioMessage, Workspace,
 };
 use crate::pen::{PenAction, PenButton};
 use crate::spacemouse::ButtonAction;
@@ -56,6 +58,8 @@ pub(in crate::app) enum Row {
     Fill,
     Airbrush,
     Decal,
+    /// A decal that lays the paint in hand through its picture.
+    DecalAsStamp,
     /// Paint's Smooth touch, which blends the paint that is there.
     Blend,
     Mask,
@@ -73,7 +77,12 @@ pub(in crate::app) enum Row {
     Look,
     Gizmo,
     SketchedStroke,
+    /// A paint touch, and a row of stamps, laid along a sketch.
+    SketchedPaint,
+    SketchedStamps,
     SketchedMask,
+    /// The eyedropper armed over the paint brush.
+    Picking,
     /// An insert brush in hand in Sculpt.
     Insert,
     /// A shape in hand on Transform's Place.
@@ -146,6 +155,46 @@ fn row_of_rail(rail: Rail) -> Row {
     }
 }
 
+/// The row that stands for a tool in hand. A new tool does not compile
+/// without one, nor its row without a line of [`set_up_in`] and [`today`];
+/// [`every_tool_in_hand_has_its_row`] holds each to be the tool it is for.
+fn row_of_in_hand(tool: ToolInHand) -> Row {
+    match tool {
+        ToolInHand::Field { laid: false } => Row::Draw,
+        ToolInHand::Field { laid: true } => Row::SketchedStroke,
+        ToolInHand::Move => Row::Move,
+        ToolInHand::Mask => Row::Mask,
+        ToolInHand::MaskShape => Row::SketchedMask,
+        ToolInHand::PaintStroke { laid: false } => Row::Loaded,
+        ToolInHand::PaintStroke { laid: true } => Row::SketchedPaint,
+        ToolInHand::Fill => Row::Fill,
+        ToolInHand::Airbrush => Row::Airbrush,
+        ToolInHand::Decal { as_stamp: false } => Row::Decal,
+        ToolInHand::Decal { as_stamp: true } => Row::DecalAsStamp,
+        ToolInHand::Stamp => Row::Stamp,
+        ToolInHand::StampRow { laid: false } => Row::Stamps,
+        ToolInHand::StampRow { laid: true } => Row::SketchedStamps,
+        ToolInHand::Shape => Row::Insert,
+        ToolInHand::Cable => Row::PlaceCable,
+        ToolInHand::Cut => Row::Cut,
+        ToolInHand::Measure => Row::Measure,
+        ToolInHand::Picking => Row::Picking,
+        ToolInHand::Gizmo => Row::Gizmo,
+        ToolInHand::Part => Row::Part,
+        ToolInHand::Look => Row::Look,
+    }
+}
+
+/// Each row's tool in hand is the one its row is kept for.
+#[test]
+fn every_tool_in_hand_has_its_row() {
+    for row in every_row() {
+        let tool = set_up(row).tool_in_hand();
+        let kept_for = row_of_in_hand(tool);
+        assert_eq!(set_up(kept_for).tool_in_hand(), tool, "{row:?} is stood for by {kept_for:?}");
+    }
+}
+
 /// Every row: those of each kind, touch, filter, tool and rail, and the
 /// ones that are a setting of one (a stamp, a sketch, a part held in
 /// Sculpt, a cable on Place, a compound brush).
@@ -162,8 +211,12 @@ pub(in crate::app) fn every_row() -> Vec<Row> {
     rows.extend([
         Row::Stamp,
         Row::Stamps,
+        Row::DecalAsStamp,
         Row::SketchedStroke,
+        Row::SketchedPaint,
+        Row::SketchedStamps,
         Row::SketchedMask,
+        Row::Picking,
         Row::Insert,
         Row::PlaceCable,
         Row::Compound,
@@ -198,6 +251,7 @@ pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
         messages.extend(also.map(Message::MaskFilterChosen));
         messages
     };
+    let line = || Message::Sketch(SketchMessage::StrokeShape(Some(crate::sketch::Shape::Line)));
     let placing = |what| {
         vec![
             Message::WorkspaceChosen(Workspace::Transform),
@@ -220,6 +274,11 @@ pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
         Row::Fill => painting(PaintTouch::Fill),
         Row::Airbrush => painting(PaintTouch::Airbrush),
         Row::Decal => painting(PaintTouch::Decal),
+        Row::DecalAsStamp => {
+            let mut messages = painting(PaintTouch::Decal);
+            messages.push(Message::Decal(DecalMessage::AsStamp(true)));
+            messages
+        }
         Row::Blend => painting(PaintTouch::Smooth),
         Row::Mask => masking(None),
         Row::MaskBlur => masking(Some(MaskFilter::Blur)),
@@ -246,8 +305,22 @@ pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
             Message::WorkspaceChosen(Workspace::Transform),
             Message::RailChosen(Rail::Transform),
         ],
-        Row::SketchedStroke => {
-            vec![Message::Sketch(SketchMessage::StrokeShape(Some(crate::sketch::Shape::Line)))]
+        Row::SketchedStroke => vec![line()],
+        Row::SketchedPaint => {
+            let mut messages = painting(PaintTouch::Loaded);
+            messages.push(line());
+            messages
+        }
+        Row::SketchedStamps => vec![
+            Message::BrushKindChanged(BrushKind::Draw),
+            Message::Studio(StudioMessage::StampToggled(true)),
+            Message::Studio(StudioMessage::StampAlongChanged(0.5)),
+            line(),
+        ],
+        Row::Picking => {
+            let mut messages = painting(PaintTouch::Loaded);
+            messages.push(Message::Painting(PaintingMessage::PickArmed));
+            messages
         }
         Row::SketchedMask => vec![
             Message::RailChosen(Rail::Mask),
@@ -403,11 +476,11 @@ fn today(row: Row) -> &'static str {
         Row::Airbrush => "LLL++ OLLL+ GGGcc -GG - -- GL L+ +x - G G-Gx ---",
         Row::Decal => "LLL++ OGGGx GGGcc -GG - -- GL L+ xx - G L-L+ ---",
         Row::Blend => "LLL++ SLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
-        Row::Mask => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
-        Row::MaskBlur => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
-        Row::MaskSharpen => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
-        Row::MaskGrow => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
-        Row::MaskShrink => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
+        Row::Mask => "LLL++ MLLL+ LLLcc --L - -- GL Gx +x G - L-L+ -LL",
+        Row::MaskBlur => "LLL++ MLLL+ LLLcc --L - -- GL Gx +x G - L-L+ -LL",
+        Row::MaskSharpen => "LLL++ MLLL+ LLLcc --L - -- GL Gx +x G - L-L+ -LL",
+        Row::MaskGrow => "LLL++ MLLL+ LLLcc --L - -- GL Gx +x G - L-L+ -LL",
+        Row::MaskShrink => "LLL++ MLLL+ LLLcc --L - -- GL Gx +x G - L-L+ -LL",
         Row::Stamp => "GGGxx SGGGx GGGsp -GG - -- GG Gx xx L G L-L+ ---",
         Row::Stamps => "LLL++ SGGGx GGGsp -GG - -- GL L+ xx L L L-L+ ---",
         Row::Cut => "GGGxx SGGGx GGGss -GG - -- GG Gx xx G - L-L+ ---",
@@ -417,6 +490,10 @@ fn today(row: Row) -> &'static str {
         Row::Gizmo => "---xx S---x ---ss --- - -- -- -x xx - - L-L+ ---",
         Row::SketchedStroke => "LLL++ SLLL+ LLLsp -LL L LL GL Gx xx L L L-L+ ---",
         Row::SketchedMask => "GGGxx MGGGx GGGcc --G - -- GG Gx xx G - L-L+ -LL",
+        Row::DecalAsStamp => "LLL++ OLLL+ GGGcc -GG - -- GL L+ xx - G L-L+ ---",
+        Row::SketchedPaint => "LLL++ OLLL+ LLLcc -LL - -- GL Gx xx - L L-L+ ---",
+        Row::SketchedStamps => "LLL++ SGGGx GGGsp -GG - -- GL Gx xx L L L-L+ ---",
+        Row::Picking => "GGGxx OGGGx GGGcc -GG - -- GG Gx xx - G G-Gx ---",
         Row::Insert => "LL-++ SGG-x GG-sp -G- - -- -- -x xx - G L--+ ---",
         Row::Place => "---xx S---x ---sp --- - -- -- -x xx - - L-L+ ---",
         Row::PlaceCable => "LL-++ S---x ---sp --- - -- -- -x xx - - L-L+ ---",
@@ -690,7 +767,7 @@ const CARD_AT: Vec2 = Vec2::new(400.0, 300.0);
 
 /// The bar, the Space card and the dock's Tool tab, drawn with every
 /// panel open. In Paint the card is drawn with the PAINTS menu at the
-/// pointer, whose sizes the card's state stands for (`Radius::sizes`).
+/// pointer, which has a painter's sizes (`Sizes::menu`).
 fn drawn(app: &mut Hani) -> [Drew; 3] {
     app.expanded = [true; PanelSection::ALL.len()];
     let now = app.desk.now;
@@ -816,6 +893,8 @@ fn sought(takes: &Takes) -> Vec<Sought> {
     // Each side of a levelling brush's plane, drawn with EFFECT where it
     // levels.
     let sides = hani_core::brush::compound::Side::ALL.map(|side| Finder::Tip(tips::side(side)));
+    // The PAINTS menu is drawn with the card ([`drawn`]).
+    let sizes_on = takes.radius.sizes;
     let sizes = SIZES_TIPS.map(Finder::Tip).to_vec();
     vec![
         Sought {
@@ -863,7 +942,7 @@ fn sought(takes: &Takes) -> Vec<Sought> {
         },
         Sought {
             name: "paint sizes",
-            on: takes.radius.sizes,
+            on: Surfaces { bar: State::Absent, card: sizes_on.menu, dock: sizes_on.dock },
             find: [vec![], sizes.clone(), sizes],
             not: none(),
             why: Some(Greyable::Radius),
@@ -1255,8 +1334,9 @@ fn live_keys(screen: &mut Screen<'_>, labels: &[&str]) -> Vec<&'static str> {
 
 /// Tools that between them show each control the Screen test presses, live
 /// and greyed, on each surface it is shown on.
-const PRESSED: [Row; 10] = [
+const PRESSED: [Row; 11] = [
     Row::Draw,
+    Row::Picking,
     Row::Loaded,
     Row::Mask,
     Row::Cut,
@@ -1347,24 +1427,27 @@ fn each_surface_greys_what_the_description_greys() {
                         Finder::Key(_) => None,
                     })
                     .collect();
-                // A tip drawn on several buttons (the three mirror planes,
-                // the three axes) names no one button to press: the
-                // greying of each is held by the recording of what is
-                // drawn greyed.
-                let once = |screen: &mut Screen, tip: &str| {
-                    screen.tips().iter().filter(|(said, _)| said == tip).count() == 1
-                };
-                let Some(tip) = tips.into_iter().find(|tip| once(&mut screen, tip)) else {
+                // Every button of the first tip drawn: one, or the three
+                // mirror planes, or the three axes.
+                let drawn = screen.tips();
+                let Some(tip) = tips.into_iter().find(|tip| drawn.iter().any(|(at, _)| at == tip))
+                else {
                     continue;
                 };
-                let answers = !screen.press_tip(tip).is_empty();
-                assert_eq!(
-                    answers,
-                    state == State::Live,
-                    "{row:?}: {} on the {name} is said to be {state:?}, and {tip:?} answers \
-                     a press: {answers}",
-                    choice.name,
-                );
+                for (_, bounds) in drawn.iter().filter(|(said, _)| said == tip) {
+                    assert!(
+                        bounds.width > 0.0 && bounds.height > 0.0,
+                        "{row:?}: {tip:?} is drawn on the {name} where no press reaches it",
+                    );
+                    let answers = !screen.press_at(bounds.center()).is_empty();
+                    assert_eq!(
+                        answers,
+                        state == State::Live,
+                        "{row:?}: {} on the {name} is said to be {state:?}, and {tip:?} at \
+                         {bounds:?} answers a press: {answers}",
+                        choice.name,
+                    );
+                }
             }
         }
     }
@@ -1641,7 +1724,8 @@ fn greyable_all_holds_each_control_in_its_place() {
             Greyable::Stamp => 8,
             Greyable::Symmetry => 9,
             Greyable::StrokeShape => 10,
-            Greyable::Colour => 11,
+            Greyable::Through => 11,
+            Greyable::Colour => 12,
         };
         assert_eq!(Greyable::ALL[at], control);
     }
@@ -1729,4 +1813,53 @@ fn the_picker_under_a_greyed_tip_that_is_on_is_drawn_greyed() {
             assert_eq!(found, (on && greyed).then_some(why), "{row:?} with TIP {on}");
         }
     }
+}
+
+/// A greyed number says why wherever the pointer rests on it, the field and
+/// the slider with the label, and a live one names its key on the label
+/// alone, clear of the field. On the bar and in the dock's form.
+#[test]
+fn a_greyed_number_says_why_all_over() {
+    if stands_down("a greyed number's reason") {
+        return;
+    }
+    let mut app = app();
+    let covered = |app: &Hani, on: State, inline: bool| {
+        let number = app.radius_number(inline, on).expect("a radius");
+        let mut screen = Screen::of(number);
+        let (words, tips) = (screen.words(), screen.tips());
+        let label = words.iter().find(|(word, _)| word == "Radius").expect("its label").1;
+        let [(said, at)] = &tips[..] else { panic!("not one tip: {tips:?}") };
+        (said.clone(), at.width > label.width + 100.0)
+    };
+    for inline in [true, false] {
+        let (said, all_over) = covered(&app, State::Live, inline);
+        assert!(!all_over, "live, {said:?} covers the field, inline {inline}");
+    }
+    update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
+    for inline in [true, false] {
+        let (said, all_over) = covered(&app, State::Greyed, inline);
+        assert_eq!(said, app.why_greyed(Greyable::Radius));
+        assert!(all_over, "greyed, its reason is on the label alone, inline {inline}");
+    }
+}
+
+/// What trails a greyed number has one tip over it and not two: Print
+/// size's *set*, with no model to size.
+#[test]
+fn what_trails_a_greyed_number_has_its_own_tip_alone() {
+    if stands_down("the tips of what trails a number") {
+        return;
+    }
+    let mut app = app();
+    let empty = hani_core::Volume::new(app.doc.voxel_size());
+    let body = app.doc.active();
+    app.doc.replace_volume(body, empty);
+    app.refresh_model_radius();
+    let mut screen = Screen::of(app.print_size_panel());
+    let set = screen.words().into_iter().find(|(word, _)| word == "set").expect("no set").1;
+    let tips = screen.tips();
+    let over: Vec<_> = tips.iter().filter(|(_, at)| at.contains(set.center())).collect();
+    assert_eq!(over.len(), 1, "over set: {over:?}");
+    assert_eq!(tips.len(), 2, "the number's reason is gone: {tips:?}");
 }

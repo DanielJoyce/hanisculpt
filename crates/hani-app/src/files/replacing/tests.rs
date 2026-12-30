@@ -755,3 +755,129 @@ fn a_folder_whose_part_will_not_go_does_not_take_one() {
     let names = names_in(&folder);
     assert!(names.contains(&"theirs".to_string()), "the probe took another file: {names:?}");
 }
+
+/// Write `bytes` at `path` in the turn of the `number`-th.
+fn in_turn(path: &Path, bytes: &[u8], down: &PutDown, number: u64) -> std::io::Result<Finished> {
+    let mut part = Replacement::begin(path, Links::Follow)?.in_turn(down.turn(number));
+    part.write_all(bytes)?;
+    part.finish_in_turn()
+}
+
+/// One asked for later is not written over, by whatever path the older one
+/// goes there, and the older one leaves nothing. A later one, one with no turn,
+/// and one after all are forgotten are written over it.
+#[test]
+fn an_older_one_gives_way_to_a_later_one_that_is_there() {
+    let folder = folder("turns");
+    let there = folder.join("share").join("s.hani");
+    std::fs::create_dir_all(folder.join("share")).unwrap();
+    let down = PutDown::default();
+    let is = |bytes: &[u8]| assert_eq!(std::fs::read(&there).unwrap(), bytes);
+    // As long as each other, and written within a moment.
+    assert_eq!(in_turn(&there, b"second", &down, 2).unwrap(), Finished::InPlace);
+    #[cfg(unix)]
+    let roads = {
+        std::os::unix::fs::symlink(folder.join("share"), folder.join("road")).unwrap();
+        std::os::unix::fs::symlink(&there, folder.join("other.hani")).unwrap();
+        [there.clone(), folder.join("road").join("s.hani"), folder.join("other.hani")]
+    };
+    #[cfg(not(unix))]
+    let roads = [there.clone()];
+    for road in roads {
+        assert_eq!(in_turn(&road, b"first", &down, 1).unwrap(), Finished::Overtaken, "{road:?}");
+        assert_eq!(in_turn(&road, b"FIRST.", &down, 1).unwrap(), Finished::Overtaken, "{road:?}");
+        is(b"second");
+    }
+    assert_eq!(in_turn(&there, b"third!", &down, 3).unwrap(), Finished::InPlace);
+    is(b"third!");
+    replace(&there, Links::Follow, b"anyone").unwrap();
+    is(b"anyone");
+    down.forget();
+    assert_eq!(in_turn(&there, b"first!", &down, 1).unwrap(), Finished::InPlace);
+    is(b"first!");
+    assert_eq!(names_in(&folder.join("share")), ["s.hani"], "a part was left");
+}
+
+/// An older one that is ready and looks as soon as the later one's file is seen
+/// at the target gives way: the later one is known before it is there.
+#[test]
+fn an_older_one_gives_way_at_whatever_moment_it_looks() {
+    let folder = folder("turns-race");
+    let there = folder.join("s.hani");
+    let later_is_there = || {
+        std::fs::metadata(&there).is_ok_and(|there| there.len() == b"the later one".len() as u64)
+    };
+    for round in 0..40 {
+        std::fs::write(&there, b"before").unwrap();
+        let down = PutDown::default();
+        let begun = |number, bytes: &[u8]| {
+            let mut part = Replacement::begin(&there, Links::Follow).unwrap();
+            part.write_all(bytes).unwrap();
+            // So that only the look and the rename are to come.
+            part.file().sync_all().unwrap();
+            part.in_turn(down.turn(number))
+        };
+        let (later, older) = (begun(2, b"the later one"), begun(1, b"older"));
+        let came = std::thread::scope(|scope| {
+            let older = scope.spawn(|| {
+                let since = std::time::Instant::now();
+                while !later_is_there() && since.elapsed() < Duration::from_secs(20) {
+                    std::hint::spin_loop();
+                }
+                older.finish_in_turn().unwrap()
+            });
+            assert_eq!(later.finish_in_turn().unwrap(), Finished::InPlace);
+            older.join().unwrap()
+        });
+        assert_eq!(came, Finished::Overtaken, "round {round}");
+        assert_eq!(std::fs::read(&there).unwrap(), b"the later one", "round {round}");
+    }
+}
+
+/// A file of one length with a later one's is that one's if it was written when
+/// it was, to what a volume keeps of a time; and where an older one's is
+/// nearer, it is the older one's, and is written over.
+#[test]
+fn the_file_that_stands_there_is_known_by_when_it_was_written() {
+    let folder = folder("turns-times");
+    let (elsewhere, there) = (folder.join("other.hani"), folder.join("s.hani"));
+    let down = PutDown::default();
+    assert_eq!(in_turn(&elsewhere, b"later.", &down, 5).unwrap(), Finished::InPlace);
+    let written = std::fs::metadata(&elsewhere).unwrap().modified().unwrap();
+    let at = |ms: u64, after: bool| {
+        let apart = Duration::from_millis(ms);
+        std::fs::write(&there, b"before").unwrap();
+        let file = std::fs::File::options().write(true).open(&there).unwrap();
+        file.set_modified(if after { written + apart } else { written - apart }).unwrap();
+    };
+    for (ms, after, came) in [
+        (0, true, Finished::Overtaken),
+        (1500, true, Finished::Overtaken),
+        (1500, false, Finished::Overtaken),
+        (2500, true, Finished::InPlace),
+        (2500, false, Finished::InPlace),
+    ] {
+        // What the one before put down is not to count.
+        let known = PutDown::default();
+        *known.0.lock().unwrap() =
+            vec![(5, Put::of(&std::fs::metadata(&elsewhere).unwrap()).unwrap())];
+        at(ms, after);
+        assert_eq!(in_turn(&there, b"older.", &known, 4).unwrap(), came, "{ms} {after}");
+    }
+    // A third save's own, which is nearer than the fifth's.
+    at(1500, false);
+    let third = Put::of(&std::fs::metadata(&there).unwrap()).unwrap();
+    down.0.lock().unwrap().push((3, third));
+    assert_eq!(in_turn(&there, b"older.", &down, 4).unwrap(), Finished::InPlace);
+}
+
+/// One whose rename fails has put nothing down.
+#[test]
+fn one_that_could_not_be_put_down_is_not_noted() {
+    let folder = folder("turns-failing");
+    let there = folder.join("s.hani");
+    std::fs::create_dir_all(there.join("full")).unwrap();
+    let down = PutDown::default();
+    assert!(in_turn(&there, b"second", &down, 2).is_err());
+    assert!(down.0.lock().unwrap().is_empty());
+}

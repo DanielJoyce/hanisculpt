@@ -741,8 +741,9 @@ impl Hani {
                 let Some(paint) = state.rack().paints.get(at).cloned() else {
                     return;
                 };
-                state.chosen = Some(at);
-                self.take_up_paint(&paint);
+                if self.take_up_paint(&paint) {
+                    self.painting.rack.chosen = Some(at);
+                }
                 Keep::Nothing
             }
             RackMessage::Raised(at) => {
@@ -795,8 +796,9 @@ impl Hani {
             }
             RackMessage::Tried(at) => {
                 let Some(paint) = RackPaint::of(at) else { return };
-                state.chosen = None;
-                self.take_up_paint(&paint);
+                if self.take_up_paint(&paint) {
+                    self.painting.rack.chosen = None;
+                }
                 Keep::Nothing
             }
             RackMessage::Added(at) => {
@@ -833,12 +835,14 @@ impl Hani {
 
     /// Take a paint into the brush: its colour, the way its kind is put
     /// on, and its kind's blend on the active layer. Puts the palette at
-    /// the pointer away.
-    fn take_up_paint(&mut self, paint: &RackPaint) {
+    /// the pointer away. Whether it was taken up: where the layer it wants is
+    /// refused, the brush keeps the paint it had, and the status line says why
+    /// (issue 607).
+    fn take_up_paint(&mut self, paint: &RackPaint) -> bool {
         if paint.kind == Kind::Varnish {
-            self.take_up_varnish(paint);
-            return;
+            return self.take_up_varnish(paint);
         }
+        let was = self.on_the_brush();
         self.painting.colour = paint.rgb;
         self.painting.varnish = false;
         self.studio.popup = None;
@@ -874,9 +878,11 @@ impl Hani {
             (true, true) => super::layers::Metal::Chrome,
         };
         self.painting.metal = metal;
-        if !decal {
-            self.suit_the_layer_to_the_brush(Some(&paint.name), Some(metal));
+        if !decal && self.suit_the_layer_to_the_brush(Some(&paint.name), Some(metal)) {
+            self.put_back_on_the_brush(was);
+            return false;
         }
+        true
     }
 
     /// Take a varnish into the brush (issue 240): no colour, so the colour
@@ -890,12 +896,13 @@ impl Hani {
     /// varnish is brushed, sponged, sprayed or poured on as paint is. Until
     /// then a varnish from the rack was its index colour, white or grey,
     /// on a Normal layer. In the Decal touch a varnish gives a slot no
-    /// colour, and is not taken up.
-    fn take_up_varnish(&mut self, paint: &RackPaint) {
+    /// colour, and is not taken up. Whether it was, as for a paint.
+    fn take_up_varnish(&mut self, paint: &RackPaint) -> bool {
         if self.touch.kind == PaintTouch::Decal {
             self.status = format!("{} has no colour to give a decal", paint.name);
-            return;
+            return false;
         }
+        let was = self.on_the_brush();
         self.studio.popup = None;
         self.painting.coats.varnish = paint.varnish();
         self.painting.metal = super::layers::Metal::No;
@@ -909,10 +916,14 @@ impl Hani {
         // taking paint off the layer it was on; so does a varnish, which is
         // in hand when Paint is chosen (`PaintingState::varnish`).
         if self.painting.mode == PaintMode::Erase {
-            return;
+            return true;
         }
         self.painting.mode = PaintMode::Paint;
-        self.suit_the_layer_for_a_varnish();
+        if self.suit_the_layer_for_a_varnish() {
+            self.put_back_on_the_brush(was);
+            return false;
+        }
+        true
     }
 
     /// The key from 1 to 8 in Paint, painting in colour: the rack's paint

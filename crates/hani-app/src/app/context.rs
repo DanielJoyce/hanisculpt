@@ -17,7 +17,7 @@ use hani_core::{BrushKind, FalloffCurve, MirrorAxis};
 use iced::widget::{container, row, text};
 use iced::{Alignment, Element, Length};
 
-use super::takes::{Edge, Greyable, Heeds, State};
+use super::takes::{Edge, Greyable, State};
 use super::{Hani, Tool};
 use crate::message::{Message, PaintTouch, Rail, StudioMessage};
 use crate::theme;
@@ -74,40 +74,28 @@ impl Hani {
         .step(0.05)
         .shown(format!("{:.2}", self.brush.radius))
         .unit(" mm")
-        .greyed_because(self.greyed_why(greyed, Greyable::Radius));
-        // The S drag is named where the tool in hand takes it (issue 442).
-        let number = if greyed {
-            number
-        } else if self.takes().radius.drag == Heeds::Heeded {
-            number.tip(SIZE_DRAG_TIP)
-        } else {
-            number
-        };
+        // Live, the S drag moves it (issue 442).
+        .tip(SIZE_DRAG_TIP)
+        .greyed(self.greyed_why(greyed, Greyable::Radius));
         Some(if inline { number.inline().into() } else { number.into() })
     }
 
     /// The tool's weight: strength, or the paint's opacity, drawn as `on`
-    /// says, with the U drag named where it is heeded.
+    /// says.
     pub(super) fn weight_number(&self, inline: bool, on: State) -> Option<Element<'_, Message>> {
         let number = self.weight(on)?;
-        // The U drag is named where the tool in hand takes it (issue 442):
-        // asked here and not in `weight`, which the card's opacity shares.
-        let number = if on == State::Live && self.takes().weight.drag == Heeds::Heeded {
-            number.tip(WEIGHT_DRAG_TIP)
-        } else {
-            number
-        };
         Some(if inline { number.inline().into() } else { number.into() })
     }
 
     /// What [`Hani::weight_number`] lays out, before it is laid out: the
     /// one builder of the opacity, for the bar, SIZE and the card's colour
-    /// picker, and of the strength.
+    /// picker, and of the strength. Live, the U drag moves it (issue 442),
+    /// and its tip says so.
     pub(super) fn weight(&self, on: State) -> Option<crate::ui::Number<'_>> {
         let greyed = on.drawn()?;
         let greyed = self.greyed_why(greyed, Greyable::Weight);
         if self.weighs_opacity() {
-            return Some(self.opacity_number(greyed));
+            return Some(self.opacity_number(greyed).tip(WEIGHT_DRAG_TIP));
         }
         Some(
             crate::ui::number(
@@ -120,7 +108,8 @@ impl Hani {
             )
             .step(0.01)
             .shown(format!("{:.2}", self.brush.strength))
-            .greyed_because(greyed),
+            .tip(WEIGHT_DRAG_TIP)
+            .greyed(greyed),
         )
     }
 
@@ -136,7 +125,7 @@ impl Hani {
             |opacity| Message::Painting(crate::message::PaintingMessage::Opacity(opacity)),
         )
         .shown(format!("{:.2}", self.painting.opacity))
-        .greyed_because(greyed)
+        .greyed(greyed)
     }
 
     /// How the tool's edge falls away, drawn as `on` says: the five shapes

@@ -887,9 +887,43 @@ face nothing is, and with another touch nothing is. On the screen: a box
 inserted on the ball, its top edge tinted under the ring and its faces
 not.
 
-Not done: the bristles' streaks and the side a stroke travels toward are
-not in what is shown (it is the middle of both), and a smooth ball, which
-stands up nowhere, shows nothing, as a drybrush catches nothing there.
+Not done: the side a stroke travels toward is not in what is shown (it is
+the middle), and a ball much larger than the brush shows next to nothing, as a
+drybrush catches next to nothing there.
+
+**After, 2026-12-30 (issue 261).** What is shown is what a press there would
+change:
+
+* A drybrush's bristles on average and not the middle one
+  (`Drybrush::drawn`), as a sponge's specks were. The middle one missed
+  what nearly half of the others catch.
+* Over paint, only what the dab would add: nothing where its own colour is
+  whole already, and all of it over another colour, which is seen for all it
+  is laid (`Pigment::changes`).
+* Under *Erase* or an inverted stroke, what would come off, in blue.
+* Of a finish over another, all that is laid, though some of it gathers unseen
+  (`paint/varnish.rs`): of the 572 vertices a sponge of gloss tinted over whole
+  matte, 329 turned in none of 60 presses (the review of pull request 849). By
+  what the mean of the specks turns, none would be tinted, and 243 did turn.
+* Nothing on a layer that is locked or hidden, which takes no paint, nor with the
+  eyedropper armed, when a press takes a colour.
+* As hard as the pen is pressed, and fully for a mouse and a pen that hovers,
+  which is nearly always what is seen: the tint goes once a stroke begins.
+* On every side of a mirror or a radial symmetry, each read as the stroke's
+  twin reads it. Where they overlap, the average of the most that any lays
+  (`Drawn::most_of`), the bristles or specks of each falling on their own. The
+  most of their averages was short by 0.037 of the 0.087 laid with eight sponges
+  about an axis (the same review).
+
+Against 160 dabs of the default drybrush and of the default sponge, each with
+bristles or specks of its own, on a ball, a box's edge and the horns, and with
+twins that overlap: within 0.09 of a whole coat at the worst vertex, and 0.007 on
+the whole
+(`the_preview_of_bristles_and_specks_is_what_dabs_lay_on_average`).
+
+Not done, and not to be: a combining folder shows what it is on the body in
+hand, which is what the stroke paints, and not on the folder's drawn result. A
+large brush is still asked on the window's thread.
 
 ### The sponge's, beside it (2026-11-28)
 
@@ -990,7 +1024,7 @@ paint's opacity; at the eight corners of the vertex's cell, blended by where
 the vertex is in the cell as the mesh blends paint
 (`PaintField::rgba_weighted_at_cells`). A sponge's specks fall where a seed
 each stroke draws afresh puts them, so for a speckled sponge what is shown
-is what they leave on average (`Sponge::expected`, worked out over specks
+is what they leave on average (`Sponge::drawn`, worked out over specks
 falling evenly, arithmetic). Until the third review of pull request 248 the
 falloff and the opacity were left out, as they were on main: the reviewer
 laid a dab after the preview and found a drybrush on a box's edge showing

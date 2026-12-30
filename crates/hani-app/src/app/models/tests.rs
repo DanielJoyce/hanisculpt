@@ -174,7 +174,7 @@ fn a_mesh_is_made_ready_from_its_exemplar_alone() {
 #[test]
 fn what_was_made_is_held_to_its_bytes() {
     assert_eq!(Made::default().most, MOST_MADE_BYTES);
-    let key = |byte: u8| Key { hash: Hash::of(&[byte]), fineness: None, ceiling: None };
+    let key = |byte: u8| Key { hash: Hash::of(&[byte]), fineness: None };
     let ready = || {
         let mut volume = Volume::new(1.0);
         volume.seed_sphere(Vec3::ZERO, 20.0);
@@ -186,12 +186,12 @@ fn what_was_made_is_held_to_its_bytes() {
     for byte in 0..5 {
         held.put(key(byte), ready());
     }
-    assert!(held.get(key(1)).is_none(), "the oldest was held past the limit");
-    assert!(held.get(key(4)).is_some(), "the newest was let go");
+    assert!(held.get(key(1), 0).is_none(), "the oldest was held past the limit");
+    assert!(held.get(key(4), 0).is_some(), "the newest was let go");
     // Wanted again, the oldest is the newest, and the next is let go.
-    assert!(held.get(key(2)).is_some());
+    assert!(held.get(key(2), 0).is_some());
     held.put(key(5), ready());
-    assert!(held.get(key(3)).is_none() && held.get(key(2)).is_some());
+    assert!(held.get(key(3), 0).is_none() && held.get(key(2), 0).is_some());
     let total: usize = held.entries.iter().map(|(_, _, bytes)| bytes).sum();
     assert!(total <= bytes * 3);
     // One bigger than the limit is held all the same, alone.
@@ -199,7 +199,7 @@ fn what_was_made_is_held_to_its_bytes() {
     small.put(key(9), ready());
     small.put(key(8), ready());
     assert_eq!(small.entries.len(), 1);
-    assert!(small.get(key(8)).is_some());
+    assert!(small.get(key(8), 0).is_some());
 }
 
 /// A brush file's `model:` finds a shape that comes with the application
@@ -402,6 +402,18 @@ fn a_model_past_the_ceiling_is_refused_with_both_numbers() {
             && why.ends_with(" GB memory ceiling; raise the memory ceiling in Preferences"),
         "{why}"
     );
+    // One copy is kept whatever ceilings it is read under: at the byte it is
+    // charged it is handed back, and one under that it is not.
+    let hash = Hash::of(&bytes);
+    let doc =
+        hani_core::project::read_under(&mut &bytes[..], None, ROOMY.ceiling()).expect("read").0;
+    let charged = hani_core::project::charged(&doc);
+    let held = times_made(hash);
+    for ceiling in [charged, charged + 1, ROOMY.ceiling() - 1] {
+        ready(name, Fineness::Preview, ReadRoom::under(ceiling)).expect("the ceiling holds it");
+    }
+    assert_eq!(times_made(hash), held, "it was read again under another ceiling");
+    assert!(ready(name, Fineness::Preview, ReadRoom::under(charged - 1)).is_err());
     let why = keep_file("Ball over the ceiling.hani", &bytes, ReadRoom::under(1))
         .expect_err("kept over it");
     assert!(why.contains(" GB memory ceiling"), "{why}");

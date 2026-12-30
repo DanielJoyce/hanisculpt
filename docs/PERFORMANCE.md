@@ -3510,7 +3510,8 @@ worst) and 463.52 ms for the large (609.82). A copy could take the
 document's own memory again while it is written, so a document over half the
 memory ceiling is saved as before, in one call on the drawing thread. (With
 all the bricks shared it takes only what is changed meanwhile. Such a save goes
-by the same road since 2026-12-24, and the window waits for it: issue 661.)
+by the same road since 2026-12-24: issue 661. The window waited for it until
+2026-12-29: "A save that lets its copy go", below.)
 
 ### A write of the settings (2026-12-17, issue 450)
 
@@ -3927,7 +3928,7 @@ asked against what the charge rose by, on the same machine (load 6.04,
 Saying which bricks the sponge lays before it lays them means running its
 dabs, which is most of the coat's own time (hundreds of milliseconds to
 seconds, against an ask of a tenth of a millisecond), so the estimate is
-kept and said: a spongechop is refused early by up to a quarter of what
+kept and said: a spongechop is refused early by about a quarter of what
 it adds. The coat's own time is the coat's, not the ask's, and is not
 changed here.
 
@@ -5069,6 +5070,34 @@ Not done: the ball itself, 16 ms a start and some 23 s of the run
 smaller ball for the tests that do not need this one would take it back, and
 would change what each of them tests.
 
+### The caps, and how far runners of one model differ (2026-12-30, issue 650)
+
+Pull request 849 went red on its caps with all 4,557 tests passing. On a runner of
+the same model its last commit but one had been green, and between the two there
+is only a merge of `main`. From the logs of 31 jobs of that day (seconds of
+processor time, as `scripts/test_cost.py` reads it, on an EPYC 9V74):
+
+| Tests | `41fa2203` | `1b4b75e7`, red | Its cap there | `main` at `7664215e` |
+|---|---:|---:|---:|---:|
+| `hani_core` | 495 | 625 | 539 | 469 |
+| `hanisculpt` | 1,022 | 1,235 | 1,183 | 947 |
+| `offscreen`, the same 51 tests in all three | 164 | 202 | 188 | 159 |
+
+The offscreen tests are the same in all three, so 23 to 27 in a hundred of it is
+the runner's. The other jobs of the day had come to as much as 0.93 of the
+engine's cap and 0.94 of the offscreen tests', so any slow runner would be red.
+
+The caps are now 30 in a hundred over the usual figure of the day, on the
+reference processor (arithmetic from the jobs' own factors): the engine's about 456
+s, so 600 for 490; the application's 930 to 1,030, so 1,300 for 1,160; the
+offscreen tests' about 130, so 170 for 148. The red job would have come to 0.95,
+0.93 and 0.94 of them. A binary that is not named may take 7 s for 5, since
+`hani_gpu`'s own tests had come to 7 of 7 on one runner.
+
+The engine's tests also cost more than they did in the morning: 458 to 470 s on that
+model at five o'clock, 495 with pull request 849. That is tests added, and
+not a slower runner.
+
 ### Where the common operations' time goes (2026-12-23, issue 667)
 
 Fifteen operations on one large model, to say which of the engine's shared
@@ -6099,9 +6128,8 @@ one of 1.8 GB (measured, "Press" in the table of what the ceiling asks costs).
 **The save of a document past half the memory ceiling** goes by the same road,
 and the window waits for it, as it did. It was not measured.
 
-Not done: that wait. To let the window live on, every road that changes the
-document would have to wait for the save, or the ceiling to allow for what is
-changed meanwhile. And a stroke taken back while a copy made in its middle
+That wait was taken out on 2026-12-29: "A save that lets its copy go", below.
+Not done: a stroke taken back while a copy made in its middle
 shares its bricks still copies each once more than it need (item 3 of issue
 661).
 
@@ -6516,6 +6544,28 @@ to 3.0:
 So a masked Move is about three times one without, and the 20 ms that the ticket
 aims at for 6 mm is not met. The run on one thread was stopped at 200 s, before
 its 20 mm.
+
+### A save that lets its copy go (2026-12-29, issue 747)
+
+A save writes from a copy of the document, and a change that the memory ceiling
+has no room for beside the copy waits. It waited until the file was down; it now
+waits until the writer has read the last of the copy and let it go, which is
+before the file is synced, read back and renamed. And only that change waits:
+the save of a document past half the ceiling no longer holds the window.
+
+`what_a_save_holds`, release, 12 threads, load 0.94 before it, the median of 11
+and the worst, in ms:
+
+| Document | Charged | File | The press | Until the copy is let go | Until the file is down |
+|---|---:|---:|---:|---:|---:|
+| A painted ball | 62.5 MB | 5.2 MB | 0.27 | **13.80 (18.19)** | 18.02 (27.67) |
+| The same at a third of the voxel | 531.7 MB | 49.1 MB | 4.66 | **144.20 (148.01)** | 152.70 (155.98) |
+
+So on a disk that answers it is 4 to 9 ms less. What it is for is a disk that
+does not: the sync is the part that hangs.
+
+Not done: a disk that stops while the file is still being written, with the copy
+held, is waited for by such a change as before.
 
 ## One table of sections (issue 436, 2026-12-17)
 
@@ -7678,6 +7728,41 @@ stamps of Draw and one search, medians of 40 by turns, load 1.5 to 2.7:
 So it is shared out from 27 bricks. Stopping at a surface turned away costs
 the search nothing that shows up to a radius of 12 voxels, and 1.1 to 1.3 ms, 1.2
 to 1.5 and 2.7 to 3.2 at 18, 24 and 48.
+
+**A mirror's twin, and what it asks (issue 730).** Each read of the field under a
+twin went through a matrix, six a voxel for its slope, and before that a copy of
+the field was taken for them. The walk has the voxel's value and slope at hand,
+and turned to the stamp's side they are the stamp's to the bit, so no twin, and no
+stamp, copies the field any more. A drybrush and a sponge, 0.25 mm a voxel, one
+stamp and the same with X on, by turns in one process, medians of 10 and three
+runs of each, load 1.4 to 3.8, 4 cores; the twin is the two less the stamp:
+
+| | Stamp, before | After | Twin, before | After |
+|---|---:|---:|---:|---:|
+| Ball, 40 voxels | 5.3 to 6.5 ms | 5.1 to 6.1 | 6.2 to 7.6 | 4.9 to 6.2 |
+| Ball, 100 | 38.6 to 44.0 | 36.3 to 41.8 | 40.0 to 49.0 | 29.9 to 39.1 |
+| Rough, 40 | 5.6 to 7.3 | 5.3 to 6.1 | 5.6 to 8.0 | 5.1 to 6.6 |
+| Rough, 100 | 88.8 to 95.6 | 81.4 to 85.3 | 41.0 to 54.0 | 31.8 to 37.3 |
+
+On the rough form a twin costs less than its stamp, which works out the ball for
+the both of them. How far round a place the model must be alike for that is now
+how far the ball really reads (`field_read_within`), and asked of voxels where it
+was asked of whole bricks: 67 voxels where it was 78 for a ball of 20
+(arithmetic).
+
+**The catch preview with symmetry (issue 261).** `what_the_catch_costs`, release,
+the edge of a box at 0.25 mm a voxel, three runs, load 2.9 to 3.1, ms a pointer
+move:
+
+| Brush | No mirror | One plane | Three planes |
+|---:|---:|---:|---:|
+| 2 mm | 0.20 to 0.21 | 0.49 to 0.62 | 1.01 to 1.13 |
+| 5 mm | 1.11 to 1.37 | 2.12 to 2.23 | 4.70 to 5.05 |
+| 10 mm | 3.35 to 3.73 | 5.79 to 6.32 | 17.0 to 17.2 |
+
+Where twins overlap, the average of the most that any lays is worked out in 16
+steps. By turns with a build that took the most of their averages, that is 15.2
+to 15.7 ms before for the last, and no difference that shows in the others.
 
 ### The light on a drawn vertex, read a voxel wider (issues 251 and 178, 2026-12-30)
 

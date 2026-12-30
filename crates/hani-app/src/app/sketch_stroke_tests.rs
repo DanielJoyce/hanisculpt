@@ -1180,3 +1180,45 @@ fn what_a_sketched_stroke_costs() {
         }
     }
 }
+
+/// A line laid with the pen pressed lightly and leaning, and *Size from
+/// pressure* on, is the line laid with a mouse, bit for bit, as the
+/// description says of it. The same pen drawing freehand gives a brush's
+/// stroke and a paint's another shape.
+#[test]
+fn a_laid_line_reads_no_pen() {
+    use crate::app::takes::{Heeds, State};
+    let made = |setup: Setup, shape: Option<Shape>, pen: bool| {
+        let mut app = set_up(setup, shape);
+        update(&mut app, Message::Studio(StudioMessage::SizeFromPressureChanged(1.0)));
+        if shape.is_some() {
+            let takes = app.takes();
+            assert_eq!(takes.tilt.heeds, Heeds::Refused, "{setup:?}'s tilt");
+            assert_eq!(takes.size_from_pressure.on.dock, State::Greyed, "{setup:?}'s size");
+        }
+        let (from, to) = across(&app);
+        let held = |app: &mut Hani| {
+            let tilt = Vec2::new(0.8, 0.0);
+            let sample =
+                crate::tablet::PenState { in_proximity: true, pressure: 0.2, eraser: false, tilt };
+            if pen {
+                update(app, Message::PenSample(sample));
+            }
+        };
+        held(&mut app);
+        pressed(&mut app, from);
+        held(&mut app);
+        moved(&mut app, to);
+        held(&mut app);
+        released(&mut app);
+        body_bytes(&app)
+    };
+    for setup in [Setup::Brush, Setup::Paint, Setup::Row] {
+        let [mouse, pen] = [false, true].map(|pen| made(setup, Some(Shape::Line), pen));
+        assert!(mouse.field == pen.field && mouse.paint == pen.paint, "{setup:?} read the pen");
+    }
+    for setup in [Setup::Brush, Setup::Paint] {
+        let [mouse, pen] = [false, true].map(|pen| made(setup, None, pen));
+        assert!(mouse.field != pen.field || mouse.paint != pen.paint, "{setup:?} is blind to it");
+    }
+}

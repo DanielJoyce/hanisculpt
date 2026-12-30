@@ -99,7 +99,7 @@ impl Hani {
             .shown(if copies == 1 { "off".to_string() } else { copies.to_string() })
             .on_release(Message::Radial(RadialMessage::CopiesDone))
             .tip(copies_tip)
-            .greyed_because(greyed),
+            .greyed(greyed),
             row![
                 crate::ui::sub_label("Axis"),
                 crate::ui::segmented_unless(
