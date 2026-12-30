@@ -68,7 +68,21 @@ fn main() {
         println!("    {:.0} MB by its own count", mb(relief.resident_bytes() as u64));
     }
 
+    // As entering the Paint workspace asks for it, with the pooling's ball
+    // alone and with those of three touches that read the shape besides.
     set_relief_in_background(true);
+    entered(&mut volume, "entering Paint, in the background");
+    drop(volume);
+    let mut volume = washed(voxel, radius);
+    volume.set_pooling_reach(reach);
+    for more in [1.25, 1.5, 2.0] {
+        let at = Vec3::new(0.0, radius, 0.0);
+        let _ = volume.relief_ready(reach * more, at, at + Vec3::splat(voxel));
+    }
+    entered(&mut volume, "with the balls of three touches besides");
+}
+
+fn entered(volume: &mut Volume, what: &str) {
     let mut longest = 0.0_f64;
     let began = Instant::now();
     let ((), took) = counted(|| {
@@ -83,6 +97,6 @@ fn main() {
             std::thread::sleep(FRAME.saturating_sub(frame.elapsed()));
         }
     });
-    say("entering Paint, in the background", began, took);
+    say(what, began, took);
     println!("    the longest frame {longest:.1} ms");
 }

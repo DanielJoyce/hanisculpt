@@ -2984,17 +2984,17 @@ impl Volume {
                     // back too.
                     let altered = Altered::of_field(coord, bricks.get(&coord), prior.as_ref());
                     match (prior, bricks.get_mut(&coord)) {
-                        (Some(Brick::Dense(was)), Some(brick @ Brick::Dense(_))) => {
+                        (Some(Brick::Dense(was)), Some(Brick::Dense(voxels))) => {
                             // The very voxels the record holds, or a copy of
                             // them that nothing has changed.
                             if altered.is_none() {
                                 continue;
                             }
-                            // Into the 128 KB it has, with no new ones. A
-                            // share of the record's was tried, and the next
-                            // edit then allocates every brick again.
-                            brick.open().copy_from_slice(was.as_slice());
-                            tally::copied(|| size_of_val(was.as_slice()));
+                            // Into the 128 KB it has, with no new ones, unless
+                            // a copy of the body shares them. A share of the
+                            // record's every time was tried, and the next edit
+                            // then allocates every brick again.
+                            voxels.put_back(was);
                         }
                         (Some(was), _) => {
                             bricks.insert(coord, was.clone());
