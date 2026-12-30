@@ -591,7 +591,10 @@ impl Hani {
                     }
                 } else if what == CutDrag::Stroke && self.tube_wanted(begun) {
                     // A cable laid along the line. See `app/sketch_tube.rs`.
-                    self.lay_tube_along(&sketch, begun);
+                    if !self.lay_tube_along(&sketch, begun) && self.sketch_edit(what) {
+                        self.sketch.sketcher.put_up(sketch);
+                        self.sketch.purpose = Some(what);
+                    }
                 } else if what == CutDrag::Stroke {
                     // The brush laid along the line. See
                     // `app/sketch_stroke.rs`.

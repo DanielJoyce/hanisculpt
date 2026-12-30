@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The merge, the cuts, the splits and the revolve as long works (issue 679): what each
+//! The merge, the cuts, the splits, the revolve and a long cable as long works (issue 679): what each
 //! leaves, and what may happen to the document between the press and the
 //! landing. What holds of every long work, whichever it is, is in
 //! `long_work_tests.rs`, whose document and helpers these use.
@@ -10,6 +10,7 @@ use hani_core::sever::Disc;
 use hani_core::testing::assert_same_bytes;
 use iced::Vector;
 
+use super::super::adding::Insert;
 use super::super::ring_cut::CutWay;
 use super::super::ring_cut::tests::{set_proposal, take_up_part};
 use super::super::test_support::*;
@@ -18,7 +19,7 @@ use super::super::{BrushKind, Hani, Tool};
 use super::long_work_tests::*;
 use super::*;
 use crate::message::{
-    Message, PaintingMessage, PointerEvent, RevolveMessage, RingMessage, SketchMessage,
+    AddMessage, Message, PaintingMessage, PointerEvent, RevolveMessage, RingMessage, SketchMessage,
     SmoothBodyMessage, WorkbenchMessage, Workspace,
 };
 use crate::sketch::Shape;
@@ -38,6 +39,11 @@ enum Work {
     Part,
     RingCut,
     Revolve,
+    /// A long cable laid into the body in hand along a line, with the softest
+    /// join; any cable is long to these.
+    Cable,
+    /// The same made a body of its own, on Transform's Place.
+    CableOnPlace,
 }
 
 /// Those a change to any body ends.
@@ -50,7 +56,7 @@ const OF_BODIES: [Work; 7] = [
     Work::Part,
     Work::RingCut,
 ];
-const ALL: [Work; 8] = [
+const ALL: [Work; 10] = [
     Work::Merge,
     Work::StraightCut,
     Work::DrawnCut,
@@ -59,6 +65,8 @@ const ALL: [Work; 8] = [
     Work::Part,
     Work::RingCut,
     Work::Revolve,
+    Work::Cable,
+    Work::CableOnPlace,
 ];
 
 impl Work {
@@ -101,6 +109,18 @@ impl Work {
                 update(app, Message::Revolve(RevolveMessage::Armed(true)));
                 update(app, Message::Sketch(SketchMessage::RevolveEdit(false)));
             }
+            Work::Cable | Work::CableOnPlace => {
+                let on_place = self == Work::CableOnPlace;
+                let workspace = if on_place { Workspace::Transform } else { Workspace::Sculpt };
+                update(app, Message::WorkspaceChosen(workspace));
+                update(app, Message::Add(AddMessage::Chosen(Some(Insert::Laid))));
+                update(app, Message::BrushRadiusChanged(1.0));
+                update(app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Line))));
+                update(app, Message::Sketch(SketchMessage::StrokeEdit(false)));
+                assert_eq!(app.inserts.separate, on_place);
+                app.inserts.blend = hani_core::solid::MOST_BLEND;
+                app.inserts.long_join = 0;
+            }
         }
     }
 
@@ -127,6 +147,9 @@ impl Work {
                 let line = [250.0, 300.0, 350.0].map(|y| Vector::new(axis + 40.0, y));
                 drag(app, &line);
             }
+            Work::Cable | Work::CableOnPlace => {
+                drag(app, &[-40.0, 40.0].map(|x| middle + Vector::new(x, 12.0)));
+            }
         }
     }
 
@@ -147,6 +170,8 @@ impl Work {
             Work::Split | Work::SplitMasked | Work::RingCut => "split ",
             Work::Part => "parted ",
             Work::Revolve => "revolved ",
+            Work::Cable => "laid a cable",
+            Work::CableOnPlace => "Cable added as a body of its own",
         }
     }
 
@@ -162,6 +187,10 @@ impl Work {
             }
             Work::Part => " not parted: the model changed while it was being parted",
             Work::Revolve => "nothing revolved: the whole model was replaced, turned or scaled",
+            Work::Cable => "cable not laid: the body changed while it was being laid",
+            Work::CableOnPlace => {
+                "Cable not set down: the whole model was replaced, turned or scaled"
+            }
         }
     }
 }
@@ -292,6 +321,52 @@ fn a_change_ends_a_merge_and_a_cut() {
     }
 }
 
+/// A cable laid into the body in hand is of that body and of the history: a
+/// stroke on it, an undo and another document end it and stand as they were
+/// made. Another workspace, or another body in hand, does not, and it lands on
+/// the body it was laid along.
+#[test]
+fn a_change_ends_a_long_cable_and_another_workspace_does_not() {
+    type Change = fn(&mut Hani);
+    let ends: [(&str, Change); 3] = [
+        ("a stroke", |app| {
+            update(app, Message::BrushKindChanged(BrushKind::Draw));
+            update(app, Message::Sketch(SketchMessage::StrokeShape(None)));
+            stroke(app, -30.0);
+        }),
+        ("an undo", |app| update(app, Message::Undo)),
+        ("a new document", |app| {
+            app.unsaved = false;
+            update(app, Message::NewSculpt);
+        }),
+    ];
+    for (what, change) in ends {
+        let (mut app, hold) = Work::Cable.begun();
+        change(&mut app);
+        let (changed, entries) = (in_a_file(&app), history(&app));
+        it_ends_now(&mut app, Work::Cable.changed());
+        assert!(app.on_its_way().is_none(), "{what}: the cable is still drawn");
+        drop(hold);
+        update(&mut app, Message::Frame);
+        assert_same_bytes(&in_a_file(&app), &changed, what);
+        assert_eq!(history(&app), entries, "{what}");
+    }
+
+    let (mut app, hold) = Work::Cable.begun();
+    let (shown, cuts) = app.on_its_way().expect("the cable is not drawn while it is laid");
+    assert!(!shown.is_empty() && !cuts);
+    let (body, other) = (app.doc.active(), another(&app));
+    let was = app.doc.volume(body).expect("it is there").duplicated(glam::IVec3::ZERO);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::BodySelected(other));
+    let_it_land(&mut app, hold);
+    assert!(app.status.starts_with(Work::Cable.done()), "{}", app.status);
+    assert_eq!(app.doc.active(), other, "the body in hand went");
+    assert!(app.on_its_way().is_none(), "still drawn");
+    let now = app.doc.volume(body).expect("it is there");
+    assert!(!hani_core::testing::same_field(now, &was), "it was laid on another body");
+}
+
 /// The bodies are all watched, by what they are made of and not by the
 /// history alone: a mask's slider still held on the other body has written no
 /// entry, and ends it. A row renamed or hidden has written one, and does not.
@@ -320,8 +395,9 @@ fn a_merge_and_a_cut_are_of_what_every_body_is_made_of() {
 }
 
 /// A stroke under way when the answer comes is not ended by it. It is a
-/// change to what a merge or a cut was made from, and none to a revolve, which
-/// waits for the pen to be up and lands.
+/// change to what a merge, a cut or a cable laid into the body was made from,
+/// and none to a revolve or a cable of its own, which wait for the pen to be up
+/// and land.
 #[test]
 fn a_stroke_goes_on_whatever_lands() {
     for work in ALL {
@@ -334,6 +410,9 @@ fn a_stroke_goes_on_whatever_lands() {
         // From Transform, where a parted line leaves the gizmo in hand.
         update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
         update(&mut app, Message::ToolChanged(Tool::Sculpt));
+        // Not another cable.
+        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        update(&mut app, Message::Sketch(SketchMessage::StrokeShape(None)));
         let entries = app.history.stats().undo_entries;
         let middle = centre_of_viewport();
         button_down(&mut app, middle);
@@ -352,7 +431,7 @@ fn a_stroke_goes_on_whatever_lands() {
         }
         update(&mut app, Message::Frame);
         assert!(!app.long_work.is_running(), "{work:?}");
-        let lands = usize::from(work == Work::Revolve);
+        let lands = usize::from(matches!(work, Work::Revolve | Work::CableOnPlace));
         assert_eq!(app.doc.body_count(), 2 + lands, "{work:?}: {}", app.status);
         assert_eq!(app.history.stats().undo_entries, entries + 1 + lands, "{work:?}");
     }
@@ -480,6 +559,9 @@ fn each_waits_for_the_workbench_to_be_left() {
         let mut stayed = work.ready();
         work.press(&mut stayed);
         settle_long_work(&mut stayed);
+        // The same way after it: the bench puts an insert away.
+        bench(&mut stayed, WorkbenchMessage::Opened(Piece::Ball));
+        bench(&mut stayed, WorkbenchMessage::Left);
 
         let (mut app, hold) = work.begun();
         bench(&mut app, WorkbenchMessage::Opened(Piece::Ball));
@@ -495,13 +577,20 @@ fn each_waits_for_the_workbench_to_be_left() {
 }
 
 /// While another long work runs a press is refused, at once and saying what
-/// runs, and that one is not lost by it. A cut and a revolve whose line is
+/// runs, and that one is not lost by it. A cut, a revolve and a cable whose line is
 /// kept up in Edit keep it, for the press that comes after.
 #[test]
 fn a_press_while_another_runs_is_refused_and_keeps_the_line() {
     for work in ALL {
         for edit in [false, true] {
-            let drawn = [Work::StraightCut, Work::DrawnCut, Work::Part, Work::Revolve];
+            let drawn = [
+                Work::StraightCut,
+                Work::DrawnCut,
+                Work::Part,
+                Work::Revolve,
+                Work::Cable,
+                Work::CableOnPlace,
+            ];
             if edit && !drawn.contains(&work) {
                 continue;
             }
@@ -509,6 +598,7 @@ fn a_press_while_another_runs_is_refused_and_keeps_the_line() {
             update(&mut app, Message::Sketch(SketchMessage::Edit(edit)));
             update(&mut app, Message::Sketch(SketchMessage::RevolveEdit(edit)));
             update(&mut app, Message::Sketch(SketchMessage::PartEdit(edit)));
+            update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(edit)));
             let hold = app.long_work.hold_the_next();
             update(&mut app, Message::SmoothBody(SmoothBodyMessage::Applied));
             work.press(&mut app);

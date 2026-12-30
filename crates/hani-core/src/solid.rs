@@ -30,8 +30,9 @@
 //! to the one before it, and where two runs overlap that fillet is a
 //! bulge: ribs along the cable. So each piece is joined softly to the
 //! body **as it was before the stroke** (the stroke's undo record, read
-//! back: [`Volume::snapshot_before`]) and plainly, by the nearer surface,
-//! to whatever the stroke has added already.
+//! back) and plainly, by the nearer surface, to whatever the stroke has
+//! added already. Many are joined in one pass over the bricks they reach
+//! ([`Join::add_all`], `solid/pass.rs`).
 //!
 //! # How soft a join can be
 //!
@@ -47,14 +48,13 @@
 use contracts::debug_requires;
 use glam::{IVec3, Mat3, Vec2, Vec3};
 
-use crate::brick::{BRICK_DIM, BrickCoord, INSIDE, OUTSIDE};
-use crate::mask::PROTECTED;
+use crate::brick::{BRICK_DIM, OUTSIDE};
 use crate::progress::{Progress, Steps, Stretch};
-use crate::region::FieldRegion;
-use crate::volume::{BrickPreview, BrickVerdict, Held, Volume};
+use crate::volume::Volume;
 
 mod lifted;
 mod loose;
+mod pass;
 mod relief;
 mod wide;
 
@@ -66,20 +66,14 @@ pub use relief::{
 /// The widest a soft join may be, in voxels. See the module documentation.
 pub const MOST_BLEND: f32 = 8.0;
 
-/// Half the diagonal of a brick, in voxels: how far any voxel of a brick
-/// can be from its middle.
-const BRICK_HALF_DIAGONAL: f32 = BRICK_DIM as f32 * 0.866_025_4;
-
 /// How many voxels a side the blocks are that a solid is asked of before it
-/// is asked of each voxel (`Join::add_narrow`), and how many of them a brick
-/// is across.
+/// is asked of each voxel (`solid/pass.rs`), and how many of them a brick is
+/// across.
 const BLOCK: usize = 4;
 const BLOCKS: usize = BRICK_DIM / BLOCK;
-/// The most a steady solid's distance can differ, in voxels, between the
-/// middle of a block and any voxel of it: the furthest voxel's centre is a
-/// voxel and a half off along each axis, and the distance changes by at most
-/// [`STEEPEST`] for each voxel moved.
-const BLOCK_REACH: f32 = 1.5 * 1.732_050_8 * STEEPEST;
+
+/// A block is `1 << BLOCK_SHIFT` voxels a side.
+const BLOCK_SHIFT: i32 = BLOCK.trailing_zeros() as i32;
 
 /// A shape that knows how far a point is from it.
 pub trait Solid: Sync {
@@ -467,52 +461,6 @@ impl Solid for Mirrored<'_> {
     }
 }
 
-/// Several solids as one: the nearest of them. What a hung cable is,
-/// with its runs and its ends, to a join that works something out once
-/// for all of what it joins (`solid/wide.rs`).
-pub struct Together<'a> {
-    /// Each with the box that holds it.
-    parts: Vec<(&'a dyn Solid, (Vec3, Vec3))>,
-}
-
-impl<'a> Together<'a> {
-    pub fn of(parts: &[&'a dyn Solid]) -> Self {
-        Self {
-            parts: parts
-                .iter()
-                .map(|part| (*part, part.bounds()))
-                .filter(|(_, (low, high))| low.is_finite() && high.is_finite())
-                .collect(),
-        }
-    }
-}
-
-impl Solid for Together<'_> {
-    fn distance(&self, point: Vec3) -> f32 {
-        let mut least = f32::INFINITY;
-        for (part, (low, high)) in &self.parts {
-            // A part is no nearer than its box is, so one whose box is
-            // further than the nearest found so far is not asked.
-            let to_box = (*low - point).max(point - *high).max(Vec3::ZERO).length();
-            if to_box < least {
-                least = least.min(part.distance(point));
-            }
-        }
-        least
-    }
-
-    fn bounds(&self) -> (Vec3, Vec3) {
-        self.parts.iter().fold(
-            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
-            |(low, high), (_, (part_low, part_high))| (low.min(*part_low), high.max(*part_high)),
-        )
-    }
-
-    fn sure(&self) -> f32 {
-        self.parts.iter().map(|(part, _)| part.sure()).fold(f32::INFINITY, f32::min)
-    }
-}
-
 /// What is at the end of a cable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum End {
@@ -568,28 +516,6 @@ pub fn hang(from: Vec3, to: Vec3, sag: f32, down: Vec3, steps: usize) -> Vec<Vec
             from.lerp(to, along) + drop * (4.0 * along * (1.0 - along))
         })
         .collect()
-}
-
-/// The most voxels of a body that are copied at once to join a solid to it:
-/// a slab of the solid's box. An eighth of what a copy may hold, which is
-/// thirty-two megabytes of it.
-const SLAB_VOXELS: i64 = crate::region::MAX_SAMPLES / 8;
-
-#[cfg(test)]
-thread_local! {
-    /// A test's own depth of slab, in layers of voxels, so that a join
-    /// small enough to test is taken in many.
-    static SLAB: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
-}
-
-/// How many layers of voxels deep a slab is, of a box with `layer` voxels
-/// to a layer of its copy. It may come to less than one, and one is taken.
-fn slab_depth(layer: i64) -> i64 {
-    #[cfg(test)]
-    if let Some(layers) = SLAB.get() {
-        return layers;
-    }
-    SLAB_VOXELS / layer - 2
 }
 
 /// How a solid is joined to a body.
@@ -661,9 +587,8 @@ pub fn nearer(a: f32, b: f32, width: f32) -> f32 {
 pub struct Join {
     /// The boxes the stroke has written, to put back.
     boxes: Vec<(IVec3, IVec3)>,
-    region: FieldRegion,
-    /// What a wide join spreads the body's distance in. See `wide.rs`.
-    spread: wide::Spread,
+    /// What a wide join of one solid works in. See `wide.rs`.
+    spreads: wide::Spreads,
 }
 
 impl Join {
@@ -695,270 +620,14 @@ impl Join {
 
     /// Put the body back as it was and join these to it: what a shape
     /// still being dragged out does on every move.
-    ///
-    /// The wide part of a wide join is worked out once for all of them
-    /// together and not once each: the same join, since the smooth
-    /// minimum of the body with the nearest of several solids is the
-    /// nearest of its smooth minima with each, and a hung cable of two
-    /// dozen runs is then one piece of work on every move of the pointer
-    /// and not two dozen.
     pub fn set(&mut self, volume: &mut Volume, solids: &[&dyn Solid], how: How) {
         self.clear(volume);
-        for solid in solids {
-            self.add_narrow(volume, *solid, how);
-        }
-        if let Some(width) = wide_part(how)
-            && !solids.is_empty()
-        {
-            self.add_wide(volume, &Together::of(solids), how.cut, width);
-        }
+        self.add_all(volume, solids, how);
     }
 
-    /// Join one more solid: softly to the body as it was before the
-    /// stroke, and plainly to what the stroke has joined already. Under a
-    /// mask, by as much as the mask lets through.
-    #[debug_requires(volume.is_recording(), "a solid is joined to the body as it was before the stroke, which is the open stroke's undo record")]
+    /// [`Join::add_all`] of one solid.
     pub fn add(&mut self, volume: &mut Volume, solid: &dyn Solid, how: How) {
-        self.add_narrow(volume, solid, how);
-        if let Some(width) = wide_part(how) {
-            self.add_wide(volume, solid, how.cut, width);
-        }
-    }
-
-    /// [`Join::add`] as far as the field's own distances will do it: the
-    /// whole of a join no wider than two voxels.
-    fn add_narrow(&mut self, volume: &mut Volume, solid: &dyn Solid, how: How) {
-        let voxel_size = volume.voxel_size();
-        // From the field's own distances, as wide as they will do. The
-        // rest of a wider join is `add_wide`.
-        let blend = width_of(how).min(wide::NARROW);
-        // Past this many voxels from the solid nothing changes: the band
-        // the field is kept to, and the width of the join.
-        let reach = OUTSIDE + blend;
-        let (low, high) = solid.bounds();
-        if !(low.is_finite() && high.is_finite()) {
-            return;
-        }
-        let pad = Vec3::splat((reach + 1.0) * voxel_size);
-        let (lo, hi) = volume.voxel_bounds(low - pad, high + pad);
-        // **A slab of the box at a time.** Each voxel is joined to the body
-        // as it was before the stroke, so the body as it was is copied
-        // first, and a copy may hold only so much (`region::MAX_SAMPLES`):
-        // asked for more it panics. The box used to be copied whole, and a
-        // ball dragged out past 113 voxels from its middle to its edge was
-        // more than that. Found with `examples/insert_profile.rs`, and
-        // reached in the application by dragging far enough at a fine
-        // voxel. So the box is taken in slabs along z, each small enough
-        // to copy and, where it can be, whole bricks deep, so that no brick
-        // is gone through twice. What a voxel comes to hold does not depend
-        // on which slab it is in.
-        let across = (hi - lo + IVec3::ONE).as_i64vec3();
-        // A copy is a voxel bigger on every side than what it is of.
-        let layer = (across.x + 2) * (across.y + 2);
-        // As deep as a copy may be at all, at the most.
-        let most = (crate::region::MAX_SAMPLES / layer - 2).min(i64::from(i32::MAX));
-        if most < 1 {
-            // One layer of it is more than a copy holds: more than four
-            // thousand voxels across. Nothing that big is joined.
-            return;
-        }
-        let mut deep = slab_depth(layer).clamp(1, most) as i32;
-        let brick = BRICK_DIM as i32;
-        if deep >= brick {
-            deep -= deep % brick;
-        }
-        let mut from = lo.z;
-        while from <= hi.z {
-            let mut to = (from + deep - 1).min(hi.z);
-            // Ending where a brick ends, where the slab is deep enough to.
-            let edge = (to + 1).div_euclid(brick) * brick;
-            if to < hi.z && edge > from {
-                to = edge - 1;
-            }
-            let (lo, hi) = (lo.with_z(from), hi.with_z(to));
-            from = to + 1;
-            self.join_slab(volume, solid, how, lo, hi);
-        }
-        self.boxes.push((lo, hi));
-    }
-
-    /// One slab of [`Join::add_narrow`]: the voxels from `lo` to `hi`,
-    /// which are few enough to copy.
-    fn join_slab(
-        &mut self,
-        volume: &mut Volume,
-        solid: &dyn Solid,
-        how: How,
-        lo: IVec3,
-        hi: IVec3,
-    ) {
-        let voxel_size = volume.voxel_size();
-        let blend = width_of(how).min(wide::NARROW);
-        let reach = OUTSIDE + blend;
-        volume.snapshot_before(lo, hi, &mut self.region);
-        let region = &self.region;
-        // The end of the band a join can only move a voxel toward: solid
-        // for a solid added, empty for one taken out. A voxel there already
-        // is left as it is whatever the solid says, since the nearer of two
-        // distances is no further than either, and the band ends there.
-        let end = if how.cut { OUTSIDE } else { INSIDE };
-        // With a test's shortcuts off, every voxel in reach of a brick the
-        // solid is near is asked, which is what the shortcuts are held to.
-        let plain = crate::volume::shortcuts_off();
-        let decide = |preview: &BrickPreview| {
-            // A brick that is all at that end has nothing to gain. Without
-            // this the half of a shape that is inside the body it is set on
-            // was made dense, gone through voxel by voxel and put back.
-            if preview.mask == Some(PROTECTED) || (!plain && preview.uniform == Some(end)) {
-                return BrickVerdict::Skip;
-            }
-            let middle = (preview.coord.origin().as_vec3()
-                + Vec3::splat(BRICK_DIM as f32 * 0.5 - 0.5))
-                * voxel_size;
-            // Every voxel of the brick is at least this far from the solid.
-            let nearest = solid.distance(middle) / voxel_size - BRICK_HALF_DIAGONAL;
-            if nearest >= reach { BrickVerdict::Skip } else { BrickVerdict::Whole }
-        };
-        // **The solid is asked of a block of voxels before it is asked of
-        // each.** `decide` above passes over a brick whose middle is far
-        // enough from the solid that none of it is in reach. That leaves the
-        // bricks near the solid, and in those the same is true of most of
-        // their voxels: the reach is a few voxels and a brick is thirty-two.
-        // So the slab is taken as blocks of four voxels a side, and a block
-        // whose middle puts all of it out of reach is passed over whole. A
-        // profile of a ball being dragged out had the solid asked of every
-        // voxel at a quarter of the gesture (`docs/PERFORMANCE.md`).
-        //
-        // Passing over a voxel is right exactly when the edit below would
-        // have returned at `off >= reach`, and that is what a block's middle
-        // promises of a solid that is `steady`. One that is not is asked of
-        // every voxel, as before.
-        //
-        // **And a block deep inside the solid is not asked either.** Where
-        // the solid's own distance is past the end of the band, the join
-        // comes to that end whatever the body held: the nearer of the two
-        // distances is no further than the solid's. A ball a hundred voxels
-        // across is mostly such blocks, and each of their voxels used to
-        // ask the solid how far off it was, and the copy of the body what
-        // it held, to be told so.
-        let blocks =
-            (solid.steady() && !plain).then(|| Blocks::of(solid, voxel_size, reach, lo, hi));
-        let blocks = blocks.as_ref();
-        let leave = |coord: BrickCoord, _: Held<'_>, lines: &mut [u32; BRICK_DIM * BRICK_DIM]| {
-            let Some(blocks) = blocks else {
-                return;
-            };
-            let first = coord.origin() >> BLOCK_SHIFT;
-            for index in 0..BLOCKS * BLOCKS * BLOCKS {
-                let block = [index % BLOCKS, index / BLOCKS % BLOCKS, index / (BLOCKS * BLOCKS)];
-                let at = first + IVec3::new(block[0] as i32, block[1] as i32, block[2] as i32);
-                if blocks.class(at) != FAR {
-                    continue;
-                }
-                let bits = ((1u32 << BLOCK) - 1) << (block[0] * BLOCK);
-                for z in block[2] * BLOCK..(block[2] + 1) * BLOCK {
-                    for y in block[1] * BLOCK..(block[1] + 1) * BLOCK {
-                        lines[y + z * BRICK_DIM] |= bits;
-                    }
-                }
-            }
-        };
-        let edit = move |voxel: IVec3, position: Vec3, value: f32, free: f32| {
-            if free <= 0.0 || (!plain && value == end) {
-                return value;
-            }
-            if let Some(blocks) = blocks
-                && blocks.class(voxel >> BLOCK_SHIFT) == SUNK
-            {
-                return value + (end - value) * free;
-            }
-            let off = solid.distance(position) / voxel_size;
-            if off >= reach {
-                return value;
-            }
-            // **A distance the solid is not sure of, short of the band's
-            // end, is "at least this far" and not a distance.** A body lent
-            // smaller than it was kept (`Lent`), or from a finer voxel, has
-            // a band narrower than the body's: past it its field holds the
-            // end of its own band, which here is less than three voxels.
-            // Taken for a distance, it lowered the outer band of the body it
-            // was joined to over the whole of the solid's box, found with an
-            // insert brush's model set down small (issue 218). There the
-            // body is left as it was.
-            if off >= solid.sure() / voxel_size && off < OUTSIDE {
-                return value;
-            }
-            let before = region.get(voxel);
-            let joined = if how.cut {
-                taken_out(value, before, off, blend)
-            } else {
-                value.min(nearer(before, off, blend))
-            };
-            value + (joined.clamp(INSIDE, OUTSIDE) - value) * free
-        };
-        if solid.steady() {
-            volume.edit_voxels_leaving(lo, hi, true, decide, leave, edit);
-        } else {
-            volume.edit_voxels_where(lo, hi, 0, true, crate::Settled::NONE, decide, edit);
-        }
-    }
-}
-
-/// What a block of voxels is to a solid being joined: all of it out of the
-/// solid's reach, all of it so deep in the solid that the join comes to the
-/// end of the band, or neither, and each voxel of it to be asked.
-const NEAR: u8 = 0;
-const FAR: u8 = 1;
-const SUNK: u8 = 2;
-
-/// A block is `1 << BLOCK_SHIFT` voxels a side.
-const BLOCK_SHIFT: i32 = BLOCK.trailing_zeros() as i32;
-
-/// What each block of a box is to a solid, asked once of the block's
-/// middle. See `Join::join_slab`.
-struct Blocks {
-    low: IVec3,
-    size: IVec3,
-    class: Vec<u8>,
-}
-
-impl Blocks {
-    /// The blocks that the voxels from `lo` to `hi` are in. `reach` is how
-    /// far from the solid a voxel can be and still change, in voxels.
-    fn of(solid: &dyn Solid, voxel_size: f32, reach: f32, lo: IVec3, hi: IVec3) -> Self {
-        use rayon::prelude::*;
-        let low = lo >> BLOCK_SHIFT;
-        let size = (hi >> BLOCK_SHIFT) - low + IVec3::ONE;
-        let layer = (size.x * size.y) as usize;
-        let mut class = vec![NEAR; layer * size.z as usize];
-        class.par_chunks_mut(layer).enumerate().for_each(|(z, class)| {
-            for (index, class) in class.iter_mut().enumerate() {
-                let block =
-                    low + IVec3::new(index as i32 % size.x, index as i32 / size.x, z as i32);
-                let middle =
-                    (block << BLOCK_SHIFT).as_vec3() + Vec3::splat(BLOCK as f32 * 0.5 - 0.5);
-                let nearest = solid.distance(middle * voxel_size) / voxel_size;
-                *class = if nearest - BLOCK_REACH >= reach {
-                    FAR
-                } else if nearest + BLOCK_REACH <= INSIDE {
-                    SUNK
-                } else {
-                    NEAR
-                };
-            }
-        });
-        Self { low, size, class }
-    }
-
-    /// What the block at `block` is. A block outside the box is far: none
-    /// of its voxels is one the join visits.
-    #[inline]
-    fn class(&self, block: IVec3) -> u8 {
-        let local = block - self.low;
-        if local.cmplt(IVec3::ZERO).any() || local.cmpge(self.size).any() {
-            return FAR;
-        }
-        self.class[(local.x + local.y * self.size.x + local.z * self.size.x * self.size.y) as usize]
+        self.add_all(volume, &[solid], how);
     }
 }
 
@@ -981,12 +650,9 @@ pub fn body_telling(
     let mut volume = Volume::new(voxel_size);
     let mut join = Join::new();
     volume.begin_stroke();
-    for solid in solids {
-        if !steps.goes_on() {
-            return None;
-        }
-        join.add(&mut volume, *solid, How::ADD);
-        steps.step(1);
+    join.add_telling(&mut volume, solids, How::ADD, Some((&steps, solids.len())));
+    if !steps.goes_on() {
+        return None;
     }
     // The record is of an empty body, and nobody wants it back.
     drop(volume.end_stroke());
@@ -998,6 +664,8 @@ pub fn body_telling(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brick::INSIDE;
+    use crate::mask::PROTECTED;
 
     const CENTRE: Vec3 = Vec3::splat(48.0);
     const RADIUS: f32 = 30.0;
@@ -1111,79 +779,6 @@ mod tests {
             }
         }
         assert!(differing > 30, "only {differing} of the joins changed the ball at all");
-    }
-
-    /// What a block of voxels is said to be is true of each of its voxels: a
-    /// far block's are all out of the solid's reach, and a sunk one's all past
-    /// the end of the band. Of the steepest solid there may be, faced along the
-    /// block's diagonal, and slid a fiftieth of a voxel at a time so that some
-    /// block's nearest corner is only just out of it.
-    #[test]
-    fn what_a_block_is_said_to_be_is_true_of_every_voxel_of_it() {
-        struct Slope(f32);
-        impl Solid for Slope {
-            fn distance(&self, point: Vec3) -> f32 {
-                (point.element_sum() / 3.0_f32.sqrt() - self.0) * STEEPEST
-            }
-            fn bounds(&self) -> (Vec3, Vec3) {
-                (Vec3::ZERO, Vec3::splat(BRICK_DIM as f32 - 1.0))
-            }
-        }
-        const REACH: f32 = 4.0;
-        let (lo, hi) = (IVec3::ZERO, IVec3::splat(BRICK_DIM as i32 - 1));
-        let mut said = [0; 2];
-        for step in 0..100 {
-            let solid = Slope(25.0 + step as f32 * 0.02);
-            let blocks = Blocks::of(&solid, 1.0, REACH, lo, hi);
-            for index in 0..(BLOCKS * BLOCKS * BLOCKS) as i32 {
-                let across = BLOCKS as i32;
-                let block =
-                    IVec3::new(index % across, index / across % across, index / (across * across));
-                // The steepest way is the diagonal, so these two of its
-                // voxels are the nearest and the furthest.
-                let low = block << BLOCK_SHIFT;
-                let nearest = solid.distance(low.as_vec3());
-                let furthest = solid.distance((low + (BLOCK as i32 - 1)).as_vec3());
-                match blocks.class(block) {
-                    FAR => assert!(nearest >= REACH - 1.0e-3, "{block} is far, and {nearest} off"),
-                    SUNK => assert!(furthest <= INSIDE + 1.0e-3, "{block} is sunk, at {furthest}"),
-                    _ => continue,
-                }
-                said[usize::from(blocks.class(block) == SUNK)] += 1;
-            }
-        }
-        assert!(said[0] > 1000 && said[1] > 1000, "far and sunk: {said:?}");
-    }
-
-    /// A join taken a slab of its box at a time is the join taken whole, to
-    /// the bit, with the same undo: slabs a voxel deep, a few deep and
-    /// deeper than a brick, every form, added and cut, soft and hard.
-    #[test]
-    fn a_join_a_slab_at_a_time_is_the_join() {
-        for (round, form) in Form::ALL.into_iter().enumerate() {
-            let towards = Vec3::new(0.3, 0.5 + round as f32 * 0.1, 0.81).normalize();
-            let at = CENTRE + towards * (RADIUS - 2.0);
-            let placed = Placed::on(form, at, towards, Vec3::X, 17.0 + round as f32, 0.3)
-                .expect("a form set down");
-            let how = How { cut: round % 2 == 1, blend: [0.0, 2.0, 3.5][round % 3] };
-            let run = |slab: Option<i64>| {
-                SLAB.set(slab);
-                let mut volume = ball();
-                volume.begin_stroke();
-                Join::new().add(&mut volume, &placed, how);
-                SLAB.set(None);
-                let undo = volume.end_stroke().map(|edit| (edit.len(), edit.bytes()));
-                (volume, undo)
-            };
-            let (whole, whole_undo) = run(None);
-            assert!(!same_values(&whole, &ball()), "{form:?}: the join changed nothing");
-            for layers in [1, 6, 40] {
-                let (slabs, slabs_undo) = run(Some(layers));
-                let what = format!("{form:?} in slabs of {layers}");
-                crate::testing::assert_same_bits(&whole, &slabs, &what);
-                assert_eq!(whole_undo, slabs_undo, "{what}: the undo entry differs");
-            }
-        }
     }
 
     /// A shape with more voxels in its box than a copy of the body may hold

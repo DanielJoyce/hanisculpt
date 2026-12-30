@@ -52,6 +52,8 @@
 //! On Transform's Place the cable is made a body of its own whatever is
 //! held, as a drag's is there (issue 592).
 
+use std::collections::HashMap;
+
 use glam::{Mat4, Vec2, Vec3};
 use hani_core::solid::{self, End};
 use hani_core::{NodeId, Symmetry};
@@ -91,6 +93,30 @@ impl NoCable {
             NoCable::NoView => "no cable: the view has no direction",
         }
     }
+}
+
+/// What where a pixel's cable is depends on, besides the pixel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Under {
+    view: Mat4,
+    size: Vec2,
+    radius: f32,
+    lift: f32,
+    body: NodeId,
+    field: u64,
+}
+
+/// Where the cable is under each pixel of the line last dropped onto the
+/// model ([`Hani::cable_point`]). A line grows by its end, or by the spans
+/// beside the knot in hand, and the rest of it lies where it lay: of a long
+/// line that was the most of a move (issue 586). Holds one line's pixels.
+#[derive(Debug, Default)]
+pub(super) struct Dropped {
+    under: Option<Under>,
+    points: HashMap<[u32; 2], Option<Vec3>>,
+    /// How many pixels were dropped, ever.
+    #[cfg(test)]
+    pub(super) asked: usize,
 }
 
 /// Everything the tube drawn along a sketch is made from. While none of
@@ -179,7 +205,7 @@ impl Hani {
     /// line that never meets the model.
     fn laid_along(&self, line: &[Vec2], closed: bool) -> Vec<Vec3> {
         let pixels = stroke_pixels(line, closed);
-        let on: Vec<Option<Vec3>> = pixels.iter().map(|pixel| self.cable_point(*pixel)).collect();
+        let on = self.dropped(&pixels);
         let (Some(first), Some(last)) =
             (on.iter().position(Option::is_some), on.iter().rposition(Option::is_some))
         else {
@@ -195,6 +221,42 @@ impl Hani {
             points.extend(self.off_the_model(leaves, pixels[last + 1..].iter()));
         }
         points
+    }
+
+    /// [`Hani::cable_point`] of each of `pixels`, those of the line before
+    /// not worked out again.
+    fn dropped(&self, pixels: &[Vec2]) -> Vec<Option<Vec3>> {
+        let aspect = self.viewport_size.x / self.viewport_size.y.max(1.0);
+        let under = Some(Under {
+            view: self.camera.view_projection(aspect),
+            size: self.viewport_size,
+            radius: self.brush.radius,
+            lift: self.inserts.lift,
+            body: self.doc.active(),
+            field: self.doc.active_volume().field_generation(),
+        });
+        let mut last = self.inserts.dropped.borrow_mut();
+        if last.under != under {
+            last.under = under;
+            last.points.clear();
+        }
+        let last = &mut *last;
+        let mut points = HashMap::with_capacity(pixels.len());
+        let drop = |pixel: &Vec2| {
+            let key = [pixel.x.to_bits(), pixel.y.to_bits()];
+            *points.entry(key).or_insert_with(|| {
+                last.points.get(&key).copied().unwrap_or_else(|| {
+                    #[cfg(test)]
+                    {
+                        last.asked += 1;
+                    }
+                    self.cable_point(*pixel)
+                })
+            })
+        };
+        let on = pixels.iter().map(drop).collect();
+        last.points = points;
+        on
     }
 
     /// `pixels`, going away from the model, at the depth of `from`, where
@@ -294,17 +356,29 @@ impl Hani {
         self.cable_in_hand() && self.stroke_sketches(),
         "a line outlived its cable"
     )]
-    pub(super) fn lay_tube_along(&mut self, sketch: &Sketch, begun: Begun) {
+    ///
+    /// Whether the line is done with: not where the cable was refused, past the
+    /// memory ceiling as a drag's press is, or a long one for another long work
+    /// that runs.
+    pub(super) fn lay_tube_along(&mut self, sketch: &Sketch, begun: Begun) -> bool {
+        if self.no_room_for_a_stroke() {
+            return false;
+        }
         self.forget_the_tube();
         if !self.active_is_drawn() {
             let active = self.doc.active();
             let name = self.doc.node(active).map_or("the active body", |node| node.name.as_str());
             self.status = format!("no cable: {name} is not shown");
-            return;
+            return true;
         }
         match self.cable_line(sketch) {
-            Ok(line) => self.lay_cable(&line.points, line.closed, self.direction_begun(begun)),
-            Err(why) => self.status = why.said().to_string(),
+            Ok(CableLine { points, closed }) => {
+                self.lay_cable(&points, closed, self.direction_begun(begun))
+            }
+            Err(why) => {
+                self.status = why.said().to_string();
+                true
+            }
         }
     }
 }

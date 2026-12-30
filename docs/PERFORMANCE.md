@@ -8146,3 +8146,52 @@ over. Twenty of them, milliseconds a stamp, by a probe of the review of pull req
 871 (best of three or four, load 3.6 to 3.9): Draw at 48, 4.7 before and 10.9 after;
 Draw at 100, 33 and 77; Draw with half a smooth at 100, 45 and 103. In a row of spaced
 dabs at 100: Draw 61.8 and 62.8, Clay 61.9 and 67.8.
+
+### A long cable, laid in one pass (2026-12-30, issue 586)
+
+A cable along a line is thousands of short runs, and each was joined on its own: for one
+scribble the bricks round a run planned, opened, copied and put back 2,589 times over 48
+bricks. That is copying and visiting and not the join's own arithmetic, so it is mended in
+`solid::Join`, which a cable, an insert and a body made of solids share:
+every brick is opened once, with the solids that reach it in their order
+(`solid/pass.rs`). What it leaves is the same to the bit, a mask's shares too.
+
+`what_an_apply_of_a_long_cable_costs` (`app/sketch_tube_tests.rs`, ignored), a Freehand
+scribble of 0.5 m over the ball, release, a container of 4 processors that nothing else
+used. Milliseconds of the thread that draws, at Apply:
+
+| | Before | After |
+|---|---:|---:|
+| Sculpt, laid, 0.25 mm | 496 | 62 |
+| Sculpt, laid, 1 mm | 294 | 64 |
+| Sculpt, laid, 0.25 mm, softest join (8 voxels) | 18,667 | 65, and in place after 4.8 s |
+| Sculpt, laid, 1 mm, softest join | 6,664 | 15, and in place after 2.0 s |
+| Sculpt, hung, 0.25 mm | 382 | 53 |
+| Sculpt, hung, 1 mm | 225 | 57 |
+| Place, laid, 0.25 mm | 429 | 54 |
+| Place, laid, 1 mm | 264 | 60 |
+| Place, hung, 0.25 mm | 352 | 51 |
+| Place, hung, 1 mm | 226 | 49 |
+| Sculpt, laid 0.25 mm, ending four windows outside | 538 | 75 |
+| Sculpt, laid 3 mm, ending four windows outside | 471 | 5, and in place after 0.15 s |
+
+**Past 100 ms it goes beside the window** (`app/long_work.rs`). Which it is is told by the
+voxels of the pieces' boxes (`Join::work_of`): 4 to 10 ns each on that machine, narrow join
+or wide, and from 10 million on, about 80 ms, it is a long work. In a browser, which has no
+thread to give it, it is done at once.
+
+**A wide join is still seconds.** Each run's part of it works the body's distance out over a
+box of its own, 580 million voxels in all for the thinnest scribble, and only the cores
+share that. One box for several runs would be less work and not the same bits.
+
+**The line dropped onto the model** was 5 to 7 ms of a move at the end of the scribble, for
+each pixel of the line was dropped at every move. A pixel that is in the line as it was in
+the move before is not dropped again: over the 300 moves 69,590 of 392,732 were, 18 in 100.
+It is not the end alone, because a Freehand line is fitted again at each move and now and
+then lies a little otherwise further back. A move costs, `what_a_long_freehand_cable_costs`,
+one run each, worst (and mean): laid, 0.25 mm, 21.1 ms (12.4) before and 19.8 (11.0) after;
+laid, 1 mm, 17.6 (8.2) and 9.6 (6.1). What is left of the thin one's is its surface, 11 ms.
+A hung line through space is not dropped, and its picture was not touched.
+
+**Not done:** a wide join of a long cable quicker than its runs one by one, above. What a
+hung cable costs when it is joined, at the next press, was not measured.

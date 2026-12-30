@@ -1452,7 +1452,7 @@ mod tests {
         let stamp = Draped::on(&relief, &heights, top, frame(), HALF, 1.0, false).expect("a stamp");
         join.stamp(&mut volume, &stamp).expect("a stamp this size fits");
         assert!(!same(&volume, &untouched));
-        assert!(join.region.layout().2.is_empty(), "a stamp copied the body");
+        assert!(join.spreads.region.layout().2.is_empty(), "a stamp copied the body");
         join.clear(&mut volume);
         assert!(same(&volume, &untouched), "a cleared stamp left something");
         drop(volume.end_stroke());

@@ -28,8 +28,9 @@ pub use settled::Settled;
 // Which bricks of a box an edit opens, for the field, the mask and the paint
 // alike. See `volume/plan.rs`.
 pub(crate) mod plan;
+pub(crate) use plan::Visit;
 pub use plan::{BrickPreview, BrickVerdict, PlanStats};
-use plan::{PARALLEL_VOXEL_THRESHOLD, Plan, Visit};
+use plan::{PARALLEL_VOXEL_THRESHOLD, Plan};
 
 // What a write changed of a brick, which is what is marked for the remesh.
 // See `volume/altered.rs`.
@@ -2411,6 +2412,37 @@ impl Volume {
     ) {
         let (none, given) = (Settled::NONE, Some(&leave as &Leave<'_>));
         self.edit_voxels_skipping(v_min, v_max, 0, use_mask, none, given, decide, edit);
+    }
+
+    /// [`Volume::edit_voxels_since`] of the bricks `visits` lists, strictly
+    /// ascending in z, y and x, for an edit that has worked out for itself
+    /// which it may change and where in each. `asked` is about how many voxels
+    /// that is, or how many times one is asked of something, which says
+    /// whether it is worth the other cores.
+    ///
+    /// For an edit whose bricks lie along a line, where a plan of the box they
+    /// are in is a plan of the empty space beside it.
+    pub(crate) fn edit_visits_since(
+        &mut self,
+        visits: &[Visit],
+        asked: i64,
+        leave: impl Fn(BrickCoord, Held<'_>, &mut [u32; BRICK_DIM * BRICK_DIM]) + Sync,
+        edit: &impl VoxelEdit,
+    ) {
+        let _visiting = tally::during(Part::Visiting(Grid::Field));
+        let mut taken = std::mem::take(&mut self.scratch.taken);
+        let mask = std::mem::take(&mut self.mask);
+        let skips = Skips::Given(&leave);
+        #[cfg(test)]
+        let skips = if settled::off() { Skips::None } else { skips };
+        let pass = Pass { edit, voxel_size: self.voxel_size, mask: Some(&mask), skips, ball: None };
+        if asked >= PARALLEL_VOXEL_THRESHOLD {
+            self.edit_planned_across_cores(visits, &mut taken, &pass);
+        } else {
+            self.edit_planned_on_one_core(visits, &pass);
+        }
+        self.mask = mask;
+        self.scratch.taken = taken;
     }
 
     #[allow(clippy::too_many_arguments)]
