@@ -220,7 +220,8 @@ fn a_mask_fades_where_the_surface_turns_away() {
     let stamp = on(Vec3::Z * 18.0, Vec3::Z);
     let radius = 40.0;
     let side = OneSide::found(&bare, &stamp, radius * VOXEL);
-    let one = OneSide::of(&side, radius * VOXEL, VOXEL);
+    let one =
+        OneSide::of(&bare, &side, &side, Flip::IDENTITY, radius * VOXEL, &mut Default::default());
     let bricks: Vec<BrickCoord> =
         crate::paint::field::bricks_between(IVec3::splat(-1), IVec3::splat(0)).collect();
     let shares = one.of_bricks(&bare, &bricks);
@@ -317,6 +318,38 @@ fn a_rivet_s_far_flank_is_on_the_side_of_the_brush_on_its_near_one() {
         far += usize::from(voxel.x < -2 && one > 0);
     }
     assert!(far > 20, "{far} voxels of the far flank");
+}
+
+/// One side of a pleated sheet: the next flank, turned away from the stamp and
+/// in plain sight over the crest, is masked with the one it is on, and the back
+/// of it, which leans toward the stamp, is left free (`brush/behind.rs`).
+#[test]
+fn a_pleat_is_masked_on_the_side_the_brush_is_on() {
+    // Pleats of 24 voxels, their flanks at 51 degrees, 4 voxels through.
+    let middle = |at: Vec3| {
+        let along = (at.x + 6.0).rem_euclid(24.0);
+        (at.z - 1.25 * (along.min(24.0 - along) - 6.0)) / 2.5625_f32.sqrt()
+    };
+    let mut volume = solid(|at| (middle(at).abs() - 2.0).max(at.abs().max_element() - 22.0));
+    let bare = volume.duplicated(IVec3::ZERO);
+    let (from, way) = (Vec3::new(4.0, 0.0, 5.0), Vec3::new(-1.25, 0.0, 1.0).normalize());
+    stroke(&mut volume, MaskOp::Raise, MaskReach::OneSide, 12.0, &[on(from + way * 2.0, way)]);
+    let (mut next, mut back) = ((0, 0), (0, 0));
+    for voxel in voxels().filter(|voxel| on_a_surface(&bare, *voxel)) {
+        let at = voxel.as_vec3();
+        // Off the middle of the sheet, which is both sides', and the rims.
+        if at.y.abs() > 6.0 || at.distance(from) > 9.0 || middle(at).abs() < 1.5 {
+            continue;
+        }
+        let masked = usize::from(volume.mask().at(voxel) > 0);
+        if middle(at) < 0.0 {
+            back = (back.0 + masked, back.1 + 1);
+        } else if (6.5..11.0).contains(&at.x) {
+            next = (next.0 + masked, next.1 + 1);
+        }
+    }
+    assert!(next.1 > 100 && next.0 == next.1, "{next:?} of the next flank");
+    assert!(back.1 > 300 && back.0 * 100 < back.1, "{back:?} of the back");
 }
 
 /// The near side of a wall masked and the wall sculpted from behind, by a
@@ -450,14 +483,14 @@ fn twins_an_inverted_mask_and_undo() {
 fn by_itself(one: &OneSide, volume: &Volume, voxel: IVec3) -> u8 {
     let slope = |at: IVec3| crate::surface::gradient(|at| volume.sample_voxel(at), at);
     if on_a_surface(volume, voxel) {
-        return one.takes(slope(voxel));
+        return one.takes(voxel, slope(voxel));
     }
     let mut step = IVec3::ZERO;
     step[one.axis] = one.up;
     for gone in 1..=2 * BRICK_DIM as i32 {
         for at in [voxel + step * gone, voxel - step * gone] {
             if on_a_surface(volume, at) {
-                return one.takes(slope(at));
+                return one.takes(at, slope(at));
             }
         }
     }
@@ -483,7 +516,8 @@ proptest! {
         });
         let radius = 40.0 * VOXEL;
         let stamp = on(way * (shift + thick * 0.5), way);
-        let one = OneSide::of(&OneSide::found(&volume, &stamp, 8.0 * VOXEL), radius, VOXEL);
+        let found = OneSide::found(&volume, &stamp, 8.0 * VOXEL);
+        let one = OneSide::of(&volume, &found, &found, Flip::IDENTITY, radius, &mut Default::default());
         let bricks: Vec<BrickCoord> = crate::paint::field::bricks_between(
             IVec3::splat(-1), IVec3::splat(0),
         ).collect();
