@@ -1064,9 +1064,9 @@ impl Hani {
         .align_y(Alignment::Center);
         let number = |which: LampNumber| {
             let value = lamp.number(which);
-            let shown = match which {
-                LampNumber::Round | LampNumber::Up => format!("{value:.0}°"),
-                _ => format!("{value:.2}"),
+            let (shown, unit) = match which {
+                LampNumber::Round | LampNumber::Up => (format!("{value:.0}"), "°"),
+                _ => (format!("{value:.2}"), ""),
             };
             let field = Field::of(which.key(), at as u64);
             crate::ui::number(&self.drafts, field, which.label(), value, which.range(), {
@@ -1074,6 +1074,7 @@ impl Hani {
             })
             .step(if matches!(which, LampNumber::Round | LampNumber::Up) { 1.0 } else { 0.01 })
             .shown(shown)
+            .unit(unit)
             .tip(which.tip())
         };
         let mut controls = column![

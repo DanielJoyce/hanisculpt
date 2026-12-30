@@ -25,8 +25,11 @@ paths:
 ---
 # The interface: panels and controls
 
-- **The interface is controls, not prose.** The maintainer, 2026-11-24: "Keep ui clean." And 2026-11-28: an explanation of what a field is or does goes in a tooltip or in Help. On screen a control has its label, its value and its unit; a panel has a heading and a status line after an action. No caption that explains, no hint under a field, no path, no "this is kept in".
-- **The widgets are in `crate::ui`:** `number` (with `.tip`, `.greyed`, `.greyed_because`, `.on_release`), `toggle` and `segmented_tips` (each with `_greyed` and `_unless`), `tip_greyed` and `tip_unless`, `heading`, `sub_label`, `disclosure`, `icon_button`, `picture_button`, `swatch_button`, `button_secondary`, `close_button` (the Close of a card or page over another), `tip`, `side_tip`. Colours and sizes are `theme.rs`'s. A panel is built from these; a new kind of control is added there, once, and not drawn by hand in a panel.
+- **The interface is controls, not prose.** The maintainer, 2026-11-24: "Keep ui clean." What a field is or does goes in a tooltip or in Help. On screen a control has its label, value and unit; a panel has a heading and a status line after an action. No caption, hint or path.
+- **The widgets are in `crate::ui`:** `number` (with `.tip`, `.greyed`, `.greyed_because`, `.on_release`), `toggle` and `segmented_tips` (each with `_greyed` and `_unless`), `tip_greyed` and `tip_unless`, `heading`, `sub_label`, `disclosure`, `icon_button`, `picture_button`, `swatch_button`, `button_secondary`, `close_button`, `tip`, `side_tip`. Colours and sizes are `theme.rs`'s. A new kind of control is added there, once, and not drawn by hand in a panel.
+- **A number's unit** is `Number::unit`, `.percent()` or `.times()`, once: shown, read, and any other refused.
+- **A card or menu over the interface** joins `put_the_cards_away` (`app/at_pointer.rs`).
+- **Our own pictures** are made at `Hani::picture_pixels`.
 - **Every button says what it does on hover:** `every_button_says_what_it_does_on_hover` (`ui.rs`) holds it.
 - **Grey out, or do not show** (issue 333). Greyed when the control can be live again in this workspace; not shown when it never applies there. Never shown live and read by nothing (issue 422, section 3.2). What each tool takes is one description (issues 441 to 444), `Hani::takes` in `app/takes.rs`: ask it whether a parameter is live, greyed or absent on the bar, the Space card and the dock, under which draft key, in what range and where it is kept. The S and U drags, the brackets and the mirror keys ask it and nothing else (`app/sizing.rs`, `Hani::toggle_mirror`; issue 442): each is heeded where the bar shows its number live, a cable's on Place too. The bar, the card and the dock draw by it (issue 443) and its tests hold them to it by key and tip; its table test `what_each_tool_takes_today` says, a line a tool, what it gives. Greyed for the tool in hand, a control says on hover the reason `Hani::why_greyed` gives; the sketch bar's other toggles not yet (issue 564). A control added for one tool is asked of every tool.
 - **One quantity has one range, one step and one default,** wherever it is edited: the panel, the Space card, a drag in the viewport, a preset. Strength has steps of 0.01, 0.02 and 0.05 today (issue 444).
@@ -36,4 +39,4 @@ paths:
 - **What a browser cannot do is not shown there:** `in_browser::drawn` (`app/in_browser.rs`) is the one place that says so, and a test asks it both ways.
 - **A feature's view lives with the feature.** `app/panel.rs` (3,870 lines) holds other features' views and is being broken up (issue 457): do not add to it.
 - **What a user needs beyond a label** is a page of `docs/help/` (compiled in by `app/help.rs`), with a ticket.
-- **Look at it on a screen** at more than one interface size and dock width before it merges.
+- **Look at it on a screen** at two interface sizes and dock widths.

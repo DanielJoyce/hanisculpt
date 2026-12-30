@@ -194,7 +194,8 @@ impl Hani {
             )
             .step(0.05)
             .on_release(Message::Painting(PaintingMessage::PoolingKept))
-            .shown(format!("{:.2} mm", self.painting.pooling_reach))
+            .shown(format!("{:.2}", self.painting.pooling_reach))
+            .unit(" mm")
             .tip("The radius of the ball films pool under: folds narrower than twice it fill"),
             crate::ui::number(
                 &self.drafts,
@@ -206,7 +207,8 @@ impl Hani {
             )
             .step(0.01)
             .on_release(Message::Painting(PaintingMessage::PoolingKept))
-            .shown(format!("{:.2} mm", self.painting.sparkle))
+            .shown(format!("{:.2}", self.painting.sparkle))
+            .unit(" mm")
             .tip("How big a metallic paint's flakes are"),
         ]
     }

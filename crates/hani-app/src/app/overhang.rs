@@ -165,7 +165,8 @@ impl Hani {
                     move |degrees| changed(OverhangMessage::Steepest(degrees)),
                 )
                 .step(1.0)
-                .shown(format!("{:.0}°", self.overhang.steepest)),
+                .shown(format!("{:.0}", self.overhang.steepest))
+                .unit("°"),
             );
         }
         panel.into()

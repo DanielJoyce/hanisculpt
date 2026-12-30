@@ -1755,6 +1755,9 @@ pub enum Message {
     KeyCleared,
     /// Every key of the open mode back to the palette's own.
     KeysReset,
+    /// A press that landed neither on the view nor on the card or menu that
+    /// is up, which goes. See `ui/presses.rs`.
+    PressedElsewhere,
     PreferencesOpened,
     PreferencesClosed,
     /// Help, Keyboard shortcuts: every key and held modifier, on a card.

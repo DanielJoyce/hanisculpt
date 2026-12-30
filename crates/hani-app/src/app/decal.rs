@@ -873,7 +873,7 @@ impl Hani {
                     SOFT_RANGE,
                     |v| Message::Decal(DecalMessage::Soft(v)),
                 )
-                .shown(format!("{:.0}%", decal.soft * 100.0)),
+                .percent(),
             )
             .into()
     }

@@ -574,7 +574,8 @@ impl Hani {
                                 move |v| changed(TouchSetting::DryBristle(v)),
                             )
                             .step(0.1)
-                            .shown(format!("{:.1} mm", dry.bristle_mm)),
+                            .shown(format!("{:.1}", dry.bristle_mm))
+                            .unit(" mm"),
                         );
                 }
                 picker = picker.push(
@@ -587,11 +588,8 @@ impl Hani {
                         move |v| changed(TouchSetting::DryLoad(v)),
                     )
                     .step(5.0)
-                    .shown(if load > 0.0 {
-                        format!("{load:.0} mm")
-                    } else {
-                        "never".to_string()
-                    }),
+                    .shown(if load > 0.0 { format!("{load:.0}") } else { "never".to_string() })
+                    .unit(" mm"),
                 );
             }
             PaintTouch::Sponge => {
@@ -607,7 +605,7 @@ impl Hani {
                             move |v| changed(TouchSetting::SpongeDensity(v)),
                         )
                         .step(0.01)
-                        .shown(format!("{:.0}%", sponge.density * 100.0)),
+                        .percent(),
                     )
                     // A smooth sponge has no specks to size.
                     .extend((sponge.foam != hani_core::paint::catch::Foam::Smooth).then(|| {
@@ -620,7 +618,8 @@ impl Hani {
                             move |v| changed(TouchSetting::SpongeGrain(v)),
                         )
                         .step(0.1)
-                        .shown(format!("{:.1} mm", sponge.grain_mm))
+                        .shown(format!("{:.1}", sponge.grain_mm))
+                        .unit(" mm")
                         .into()
                     }))
                     .push(
@@ -646,7 +645,7 @@ impl Hani {
                             move |v| changed(TouchSetting::SpongeReach(v)),
                         )
                         .step(0.01)
-                        .shown(format!("{:.0}%", sponge.reach * 100.0))
+                        .percent()
                         .tip("How far the foam gives: at none, recesses its half-size ball cannot reach stay clean"),
                     )
                     .push(

@@ -3,9 +3,7 @@
 //! What the brush grid offers in the open workspace: which brushes of the
 //! palette, under which headings. In Sculpt and Transform the grid on the
 //! dock's Brushes and Parts tabs and the palette at the pointer are drawn
-//! from it, and the palette at the pointer's height is worked out from
-//! it. Paint's palette at the pointer draws the rack and not this grid,
-//! but its height is still worked out from this (`popup_height`).
+//! from it. Paint's palette at the pointer draws the rack and not this grid.
 
 use super::presets::{Place, Preset};
 use crate::message::{PanelSection, Workspace};

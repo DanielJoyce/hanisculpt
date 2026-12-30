@@ -535,11 +535,7 @@ impl Hani {
 
                 // An open menu swallows the next press: closing it is what the
                 // click was for, and sculpting as well would be a surprise.
-                if self.menu.take().is_some()
-                    || self.top_menu.take().is_some()
-                    || self.cube_menu.take().is_some()
-                    || self.close_palette()
-                {
+                if self.put_the_cards_away() {
                     return;
                 }
                 // A press that begins something: the prompt comes back over

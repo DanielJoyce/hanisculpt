@@ -520,6 +520,7 @@ impl Message {
             | Message::KeyMenuClosed
             | Message::KeyCleared
             | Message::KeysReset
+            | Message::PressedElsewhere
             | Message::PreferencesOpened
             | Message::PreferencesClosed
             | Message::ShortcutsOpened

@@ -179,6 +179,7 @@ walk! {
     Message::KeyMenuClosed => Message::KeyMenuClosed,
     Message::KeyCleared => Message::KeyCleared,
     Message::KeysReset => Message::KeysReset,
+    Message::PressedElsewhere => Message::PressedElsewhere,
     Message::PreferencesOpened => Message::PreferencesOpened,
     Message::PreferencesClosed => Message::PreferencesClosed,
     Message::ShortcutsOpened => Message::ShortcutsOpened,
