@@ -4912,10 +4912,8 @@ that it keeps the room it had (arithmetic): the application's 800 s to
 1,340, the engine's 450 to 490, the offscreen tests' 122 to 148 and
 hostile_meshes' 24 to 28.
 
-Not done: the ball is meshed again by every test that starts an
-application. Meshing it lazily, or reading it from where a first process
-left it, would take most of the 229 s back; neither was tried here. Issue
-840 holds it.
+Not done here: the ball is meshed again by every test that starts an
+application. It has since been kept on disk (issue 840, below).
 
 ### The starting ball's meshes on disk (2026-12-30)
 
@@ -4949,9 +4947,76 @@ place, one rayon thread: 181 million instructions, against 586 million.
 | reading the meshes from the file | 12 |
 | copying the kept meshes into the application | 10 |
 
-Each of the first three is made once a process. The 166 s the application's
-tests still cost over `cargo test` are mostly these and the start of a
-process; issue 850 holds them.
+Each of the first three is made once a process. These are shares of
+instructions, and they misled: see the next section.
+
+### What a test's start reads (2026-12-30)
+
+Issue 850: what else each test process builds at an application's start.
+
+**Where the time was.** Not where the table above has it. Callgrind counts
+the program's instructions and none of the system's work, and most of a
+start was the system's: the median of 11 runs of
+`m_enters_and_leaves_mask_mode_and_leaves_the_brush_alone` was 21 ms of the
+program's processor time and 37 ms of the system's, with 12,204 page faults.
+What costs there is the clearing of memory as it is first touched. So the
+parts were timed by the process's own clock, in a test not kept (the same
+container, four rayon threads, medians of 11 to 15 runs, in ms):
+
+| | before | after |
+|---|---:|---:|
+| the process, to its test's first line | 3.5 | 3.6 |
+| the six built-in decals | 6.2 | not read |
+| the whole paint index | 2.6 | not read |
+| seeding the ball | 16.0 | 16.3 |
+| the first application, those apart | 24.3 | 10.4 |
+| a second in the same process | 8.6 | 10.1 |
+
+- **The kept meshes are read into the arrays a start uses.** They had been in
+  memory three times: the file's 18.7 MB, the arrays kept for the process, and
+  the copy each start was handed. A second start in one process reads the file
+  again, which costs 1.5 ms more than a copy did.
+- **The built-in decals are read when one is first asked for**
+  (`DecalState::built_ins`), which spares the application's own start them too.
+- **The starter rack reads its own brand** of the paint index
+  (`paint_index::of_brand`), some 450 lines of 11,443. A first run is spared
+  the rest until the index is searched.
+
+That test is now 33 ms for 51 to 58.
+
+**The whole suite.** The 2,557 tests both builds have, a process each, four at
+a time, four rayon threads, in the order before, after, after, before:
+
+| | processor time | clock |
+|---|---|---|
+| before (5d49848) | 735 and 763 s | 199 and 206 s |
+| after | 704 and 708 s | 190 and 190 s |
+
+The 1,450 of them that start an application over the ball are 23 ms a test
+less at the median, 36 s in all; the others are as they were.
+
+**Tried and dropped,** each measured and not worth its lines:
+
+- The loop of `Volume::seed_sphere` by rows, each axis's share of the distance
+  worked out once: 16.0 ms before and after. Writing the ball's 40 MB for the
+  first time is some 11 of them, by a C program that does only that.
+- `Slots::read` weighing a picture's colours by runs: the six decals from 4.4
+  to 3.8 ms on one thread.
+- glibc's own settings (`GLIBC_TUNABLES`): huge pages made the faults a
+  twelfth and the time no less, for the clearing is what costs; the best of
+  four was 3 ms of 50.
+
+**What a process a test still costs.** The same tests in one process
+(`--test-threads 4`) took 567 s, one run, so 139 s of the 706 are the price of
+the processes. About 40 are the starts (28 ms each over the 5 that a start in
+a warm process takes, arithmetic) and 8 the empty processes (3.3 ms each). A
+rayon pool a process had been some 47 ("Not rayon's threads", above). The rest
+is not accounted for.
+
+Not done: the ball itself, 16 ms a start and some 23 s of the run
+(arithmetic). It is memory that a test needs if it reads the ball at all; a
+smaller ball for the tests that do not need this one would take it back, and
+would change what each of them tests.
 
 ### Where the common operations' time goes (2026-12-23, issue 667)
 

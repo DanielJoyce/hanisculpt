@@ -228,22 +228,32 @@ pub(crate) fn index() -> &'static [IndexPaint] {
     INDEX.get_or_init(|| read(TABLE))
 }
 
+/// The paints of `brand`, as the tables name it, in the index's order, read
+/// from its own lines: for the few paints a first run starts with, which do
+/// not wait for the other eleven thousand to be read. The index has each
+/// brand's lines together.
+pub(crate) fn of_brand(brand: &str) -> Vec<IndexPaint> {
+    let its =
+        |line: &&'static str| line.strip_prefix(brand).is_some_and(|rest| rest.starts_with('\t'));
+    TABLE.lines().skip_while(|line| !its(line)).take_while(its).filter_map(read_line).collect()
+}
+
 /// The paints in an index file. A line it cannot read is left out.
 fn read(table: &'static str) -> Vec<IndexPaint> {
-    table
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split('\t');
-            let brand = fields.next()?;
-            let line_name = fields.next()?;
-            let name = fields.next()?;
-            let code = fields.next()?;
-            let rgb = hex(fields.next()?)?;
-            let kind = Kind::from_code(fields.next()?)?;
-            let flags = fields.next().unwrap_or("");
-            Some(IndexPaint { brand, line: line_name, name, code, rgb, kind, flags })
-        })
-        .collect()
+    table.lines().filter_map(read_line).collect()
+}
+
+/// One line of an index file, or `None` where it is no paint.
+fn read_line(line: &'static str) -> Option<IndexPaint> {
+    let mut fields = line.split('\t');
+    let brand = fields.next()?;
+    let line_name = fields.next()?;
+    let name = fields.next()?;
+    let code = fields.next()?;
+    let rgb = hex(fields.next()?)?;
+    let kind = Kind::from_code(fields.next()?)?;
+    let flags = fields.next().unwrap_or("");
+    Some(IndexPaint { brand, line: line_name, name, code, rgb, kind, flags })
 }
 
 /// Six hex digits as a colour.
@@ -457,6 +467,18 @@ mod tests {
         assert_eq!(count(Kind::Reference), 1534);
         assert!(count(Kind::Wash) > 200 && count(Kind::Contrast) > 250);
         assert_eq!(brands().len(), 34);
+    }
+
+    /// A brand's paints read alone are the brand's in the whole index, every
+    /// one and in its order: so no brand's lines are in two places.
+    #[test]
+    fn a_brand_read_alone_is_the_brand_in_the_index() {
+        for brand in brands() {
+            let whole: Vec<&IndexPaint> =
+                index().iter().filter(|paint| paint.brand == *brand).collect();
+            assert_eq!(of_brand(brand).iter().collect::<Vec<_>>(), whole, "{brand}");
+        }
+        assert!(of_brand("Citadel").is_empty(), "a part of a brand's name is no brand");
     }
 
     /// Issue 240: every varnish of the index is a Varnish, with the finish
