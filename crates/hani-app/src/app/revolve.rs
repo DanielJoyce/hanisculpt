@@ -293,8 +293,7 @@ impl Hani {
     /// A pixel taken onto the plane through the target facing the camera, as
     /// millimetres across and along the axis.
     pub(super) fn on_revolve_plane(camera: &OrbitCamera, size: Vec2, pixel: Vec2) -> Option<Vec2> {
-        let ndc = OrbitCamera::ndc_from_pixels(pixel, size);
-        let (origin, direction) = camera.ray(ndc, size.x / size.y.max(1.0));
+        let (origin, direction) = camera.ray_through_pixel(pixel, size);
         let facing = camera.forward();
         let square = direction.dot(facing);
         if square.abs() < 1e-6 {

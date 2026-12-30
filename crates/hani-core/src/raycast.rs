@@ -4,7 +4,7 @@
 
 use glam::Vec3;
 
-use crate::brick::BrickCoord;
+use crate::brick::{BrickCoord, NARROW_BAND};
 use crate::volume::{Sampler, Volume};
 
 /// Where a ray met the surface.
@@ -18,21 +18,21 @@ pub struct Hit {
     pub distance: f32,
 }
 
-/// Upper bound on marching steps.
+/// Upper bound on the steps of one leg of a march: from where it is to the
+/// next crossing.
 ///
-/// Values are clamped to the narrow band, so near the surface each step
-/// advances by at most NARROW_BAND voxels rather than by the true distance.
-/// Empty space is crossed a whole brick at a time instead -- see
-/// [`empty_brick_span`] -- so the bound now buys about ten times the reach it
-/// used to, and a model thousands of voxels across is within it.
+/// Values are clamped to the narrow band, so near the surface a step advances
+/// by at most NARROW_BAND voxels, and by as little as a quarter of one where
+/// the ray runs along a surface. A brick with no surface in it, of air or of
+/// solid, is crossed in one ([`plain_brick_span`]). So the bound is 4096
+/// voxels of a ray that skims a surface the whole way, and 49,152 of one deep
+/// in bricks that hold detail (arithmetic). It is there so that no ray runs
+/// without end; `max_distance` is what stops one in practice.
 ///
-/// **It was not, before that skip existed.** Three voxels a step over 512
-/// steps is 1536 voxels of travel measured from where the ray ENTERS the
-/// body's box, which a 3540 voxel model exceeds: the picker returned `None`
-/// where there plainly was surface, and the cursor quietly stopped working on
-/// exactly the models big enough to want it. Raising the bound instead would
-/// have paid for the emptiness rather than skipping it.
-const MAX_STEPS: u32 = 512;
+/// It was 512 for the whole ray. A rod of 1536 voxels or more seen end on was
+/// then entered and never left, and so was not there (issue 608), and a ray
+/// that skimmed a wall within a quarter of a voxel gave up after 128.
+const MAX_STEPS: u32 = 16_384;
 
 /// Bisection steps used to refine the crossing once it is bracketed.
 const REFINE_STEPS: u32 = 20;
@@ -58,122 +58,208 @@ pub fn raycast_with(
     direction: Vec3,
     max_distance: f32,
 ) -> Option<Hit> {
-    match march(sampler, origin, direction, max_distance)? {
-        // The ray starts inside the solid. Report the start point so the caller
-        // still has somewhere to put the brush.
-        Crossing::Within => {
-            Some(Hit { position: origin, normal: sampler.gradient(origin), distance: 0.0 })
+    let mut march = March::begin(sampler, origin, direction, max_distance);
+    // A ray that starts inside the solid is a hit where it starts, so that
+    // the caller still has somewhere to put the brush.
+    let distance = if march.is_inside() { 0.0 } else { march.next_crossing()? };
+    let position = origin + direction * distance;
+    Some(Hit { position, normal: sampler.gradient(position), distance })
+}
+
+/// A body for rays to be aimed at: its volume and the box it is in, worked
+/// out once for all of them.
+///
+/// A ray that misses the box is answered with no march, and one that meets it
+/// begins to march there. The air round a body was near half of what the
+/// closed sketch's look at the view cost (`docs/PERFORMANCE.md`).
+#[derive(Clone, Copy)]
+pub struct RayBody<'a> {
+    volume: &'a Volume,
+    bounds: (Vec3, Vec3),
+}
+
+impl<'a> RayBody<'a> {
+    /// `volume` with the box of its bricks, no larger, or `None` for one with
+    /// none. It goes over the bricks once, so it is for many rays; a single
+    /// one has [`crate::Document::pick`], which keeps a box that may be larger.
+    pub fn of(volume: &'a Volume) -> Option<Self> {
+        Some(RayBody::new(volume, volume.world_bounds()?))
+    }
+
+    /// `volume`, whose every brick is within `bounds`.
+    pub(crate) fn new(volume: &'a Volume, bounds: (Vec3, Vec3)) -> Self {
+        RayBody { volume, bounds }
+    }
+
+    pub fn volume(&self) -> &'a Volume {
+        self.volume
+    }
+
+    /// The low and high corners of a box that holds the body.
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        self.bounds
+    }
+
+    /// How far along the ray to begin, or `None` where it never comes to the
+    /// box.
+    ///
+    /// Backed off a narrow band, because that is the width of the only part
+    /// of the field that carries a distance: a surface sitting against the
+    /// box face has to be bracketed from outside it to be found at all.
+    fn start(&self, origin: Vec3, direction: Vec3, max_distance: f32) -> Option<f32> {
+        let entry = ray_meets_box(origin, direction, self.bounds, max_distance)?;
+        Some((entry - NARROW_BAND * self.volume.voxel_size()).max(0.0))
+    }
+
+    /// [`raycast`] at this body.
+    pub fn hit(&self, origin: Vec3, direction: Vec3, max_distance: f32) -> Option<Hit> {
+        let start = self.start(origin, direction, max_distance)?;
+        let from = origin + direction * start;
+        let hit = raycast(self.volume, from, direction, max_distance - start)?;
+        Some(Hit { distance: hit.distance + start, ..hit })
+    }
+
+    /// How far along the ray it first crosses into solid, and nothing more:
+    /// no normal, and no march on through the solid to its far side.
+    ///
+    /// `None` for a ray that starts inside, as [`RayBody::solid_spans`] has no
+    /// span for one, and for a ray that meets nothing within `max_distance`.
+    /// It is the first leg of that march, so where this answers that has a
+    /// first span whose `enter` is this to the bit. `direction` must be unit
+    /// length.
+    ///
+    /// For a caller that asks only what is seen, as the closed sketch's look
+    /// at every few pixels of the glass does (`app/sketch_shade.rs`): the walk
+    /// on through the body and the march to the surface behind it are most of
+    /// what the spans cost.
+    pub fn first_crossing(&self, origin: Vec3, direction: Vec3, max_distance: f32) -> Option<f32> {
+        let start = self.start(origin, direction, max_distance)?;
+        let sampler = &mut self.volume.sampler();
+        let from = origin + direction * start;
+        let mut march = March::begin(sampler, from, direction, max_distance - start);
+        if march.is_inside() { None } else { Some(start + march.next_crossing()?) }
+    }
+
+    /// The first run of solid along a ray, and the start of the one behind it.
+    /// `direction` must be unit length.
+    ///
+    /// **A ray that starts inside contributes nothing.** [`raycast`] reports
+    /// that as a hit at zero so the brush has somewhere to go. Here it would
+    /// be a span with a fabricated `enter`, and a far cap placed from it sits
+    /// at a depth measured from a surface the ray never crossed.
+    pub fn solid_spans(&self, origin: Vec3, direction: Vec3, max_distance: f32) -> SolidSpans {
+        let Some(start) = self.start(origin, direction, max_distance) else {
+            return SolidSpans::default();
+        };
+        let sampler = &mut self.volume.sampler();
+        let from = origin + direction * start;
+        let mut march = March::begin(sampler, from, direction, max_distance - start);
+        if march.is_inside() {
+            return SolidSpans::default();
         }
-        Crossing::At(distance) => {
-            let position = origin + direction * distance;
-            Some(Hit { position, normal: sampler.gradient(position), distance })
-        }
+        let mut next = || march.next_crossing().map(|at| start + at);
+        let Some(enter) = next() else {
+            return SolidSpans::default();
+        };
+        let exit = next();
+        let next_enter = exit.and_then(|_| next());
+        SolidSpans { first: Some(Span { enter, exit }), next_enter }
     }
 }
 
-/// How far along the ray it first crosses into solid, and nothing more: no
-/// normal, and no march on through the solid to its far side.
-///
-/// `None` for a ray that starts inside, as [`first_solid_spans`] has no span
-/// for one, and for a ray that meets nothing within `max_distance`. Where
-/// [`first_solid_spans`] has a first span its `enter` is this to the bit, for
-/// the march to the crossing is the same one; and where the ray goes in and
-/// does not come out within `max_distance` this still answers, which that
-/// does not. `direction` must be unit length.
-///
-/// For a caller that asks only what is seen, as the closed sketch's look at
-/// every few pixels of the glass does (`app/sketch_shade.rs`): the walk on
-/// through the body and the march to the surface behind it are most of what
-/// [`first_solid_spans`] costs.
-pub fn first_crossing(
-    volume: &Volume,
+/// The one march along a ray, from each crossing of the surface to the next,
+/// into solid and out of it by turns. [`raycast_with`],
+/// [`RayBody::first_crossing`] and [`RayBody::solid_spans`] each ask it for as
+/// many as they need.
+struct March<'s, 'v> {
+    sampler: &'s mut Sampler<'v>,
     origin: Vec3,
     direction: Vec3,
     max_distance: f32,
-) -> Option<f32> {
-    match march(&mut volume.sampler(), origin, direction, max_distance)? {
-        Crossing::Within => None,
-        Crossing::At(distance) => Some(distance),
-    }
+    voxel_size: f32,
+    /// How far along the ray the field was last read, and what it was there,
+    /// in millimetres.
+    at: f32,
+    field: f32,
 }
 
-/// Where a march from outside first met solid.
-enum Crossing {
-    /// The ray began in it.
-    Within,
-    /// At this distance along the ray.
-    At(f32),
-}
-
-/// The march to the first crossing that [`raycast_with`] and
-/// [`first_crossing`] share. [`first_solid_spans`] walks the same way up to
-/// that crossing (its own body says why it cannot be this one).
-fn march(
-    sampler: &mut Sampler<'_>,
-    origin: Vec3,
-    direction: Vec3,
-    max_distance: f32,
-) -> Option<Crossing> {
-    let voxel_size = sampler.volume().voxel_size();
-    // Never let a step stall: a grazing ray can sit at a near zero positive
-    // distance for a long time otherwise.
-    let min_step = 0.25 * voxel_size;
-
-    let field =
-        |sampler: &mut Sampler<'_>, t: f32| sampler.sample(origin + direction * t) * voxel_size;
-
-    let mut previous_t = 0.0_f32;
-    let mut previous_d = field(sampler, 0.0);
-
-    if previous_d <= 0.0 {
-        return Some(Crossing::Within);
+impl<'s, 'v> March<'s, 'v> {
+    fn begin(
+        sampler: &'s mut Sampler<'v>,
+        origin: Vec3,
+        direction: Vec3,
+        max_distance: f32,
+    ) -> Self {
+        let voxel_size = sampler.volume().voxel_size();
+        let mut march =
+            March { sampler, origin, direction, max_distance, voxel_size, at: 0.0, field: 0.0 };
+        march.field = march.read(0.0);
+        march
     }
 
-    let mut t = previous_d.max(min_step);
-    for _ in 0..MAX_STEPS {
-        if t > max_distance {
-            return None;
-        }
-        // Empty space costs one step per brick rather than one per three
-        // voxels. The bracket moves with it: `previous_t` stays at the near
-        // side of the jump because no crossing can lie inside it, so a hit
-        // found at the far side is still bracketed by a point known to be
-        // outside, and `refine` still sees a single sign change.
-        if let Some(jump) = empty_brick_span(sampler, origin + direction * t, direction) {
-            previous_t = t;
-            t += jump;
-            if t > max_distance {
+    fn read(&mut self, distance: f32) -> f32 {
+        self.sampler.sample(self.origin + self.direction * distance) * self.voxel_size
+    }
+
+    /// Whether the march stands in solid.
+    fn is_inside(&self) -> bool {
+        self.field <= 0.0
+    }
+
+    /// March on to where the ray next goes through the surface, into solid
+    /// from outside and out of it from inside, and stand just past it.
+    /// `None` where it does not within `max_distance` or [`MAX_STEPS`].
+    fn next_crossing(&mut self) -> Option<f32> {
+        let inside = self.is_inside();
+        // Never let a step stall: a grazing ray can sit at a near zero
+        // distance from the surface for a long time otherwise.
+        let min_step = 0.25 * self.voxel_size;
+        for _ in 0..MAX_STEPS {
+            // The distance to the surface is the field's size on either side
+            // of it.
+            let mut from = self.at;
+            let mut to = from + self.field.abs().max(min_step);
+            if to > self.max_distance {
                 return None;
             }
+            // A brick with no surface in it costs one step rather than one
+            // per three voxels. The bracket moves with it: no crossing can
+            // lie inside the jump, so its near side is still on this side of
+            // the surface, and `refine` still sees a single sign change.
+            if let Some(jump) = plain_brick_span(
+                self.sampler,
+                self.origin + self.direction * to,
+                self.direction,
+                inside,
+            ) {
+                from = to;
+                to += jump;
+                if to > self.max_distance {
+                    return None;
+                }
+            }
+            self.at = to;
+            self.field = self.read(to);
+            if self.is_inside() != inside {
+                return Some(self.refine(from, to, inside));
+            }
         }
-        let d = field(sampler, t);
-        if d <= 0.0 {
-            return Some(Crossing::At(refine(sampler, &field, previous_t, t)));
-        }
-        previous_t = t;
-        previous_d = d;
-        t += previous_d.max(min_step);
+        None
     }
-    None
-}
 
-/// Bisect a bracketed crossing, where `outside` has a positive field value and
-/// `inside` a non positive one.
-fn refine<'a>(
-    sampler: &mut Sampler<'a>,
-    field: &impl Fn(&mut Sampler<'a>, f32) -> f32,
-    mut outside: f32,
-    mut inside: f32,
-) -> f32 {
-    for _ in 0..REFINE_STEPS {
-        let mid = 0.5 * (outside + inside);
-        if field(sampler, mid) > 0.0 {
-            outside = mid;
-        } else {
-            inside = mid;
+    /// Bisect a bracketed crossing: at `near` the ray is inside or out as
+    /// `inside` says, and at `far` it is not.
+    fn refine(&mut self, mut near: f32, mut far: f32, inside: bool) -> f32 {
+        for _ in 0..REFINE_STEPS {
+            let middle = 0.5 * (near + far);
+            if (self.read(middle) <= 0.0) == inside {
+                near = middle;
+            } else {
+                far = middle;
+            }
         }
+        0.5 * (near + far)
     }
-    0.5 * (outside + inside)
 }
 
 /// A run of solid along a ray.
@@ -181,19 +267,17 @@ fn refine<'a>(
 pub struct Span {
     /// Distance along the ray where the solid begins.
     pub enter: f32,
-    /// Distance along the ray where it ends.
-    pub exit: f32,
+    /// Distance along the ray where it ends, or `None` where the ray was still
+    /// in it at the end of its march. The surface is at `enter` all the same;
+    /// a depth must not be made up for the far side.
+    pub exit: Option<f32>,
 }
 
 /// What a ray found: the first run of solid, and where the next one starts.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SolidSpans {
-    /// The first complete run of solid the ray passed through.
-    ///
-    /// `None` when the ray met no surface, and also when it entered solid and
-    /// never came out within `max_distance` -- an unfinished span has no exit,
-    /// and a depth cap placed from a guessed one would cut where nothing was
-    /// measured.
+    /// The first run of solid the ray came to. `None` when it met no surface,
+    /// and when it began in one.
     pub first: Option<Span>,
     /// Where the NEXT run of solid begins, if the ray reached one.
     ///
@@ -203,106 +287,12 @@ pub struct SolidSpans {
     pub next_enter: Option<f32>,
 }
 
-/// March a ray and report the first solid run and the start of the one behind
-/// it.
-///
-/// `direction` must be unit length.
-///
-/// # Why this is not [`raycast`] called twice
-///
-/// Three differences, and each one is a bug if it is left out.
-///
-/// **The empty-brick skip only works outside.** [`empty_brick_span`] returns
-/// `None` for any brick that is not uniformly outside, so it accelerates the
-/// air in front of a body and the gap between two bodies, and does nothing at
-/// all for the leg from a surface to the far side of the same solid. Applying
-/// it while inside would be harmless but pointless; not noticing that it does
-/// nothing there is what makes the next point a surprise.
-///
-/// **The step rule has to flip sign inside.** [`raycast`] advances by
-/// `previous_d.max(min_step)`, and inside the solid `previous_d` is negative,
-/// so `max` picks the floor and the march crawls a quarter of a voxel at a
-/// time -- 512 steps buys 128 voxels of interior, which does not cross a model.
-/// Inside, the distance to the surface is `-d`, and stepping by that is what
-/// makes the exit reachable.
-///
-/// **A ray that starts inside contributes nothing.** [`raycast`] reports that
-/// as a hit at zero so the brush has somewhere to go. Here it would be a span
-/// with a fabricated `enter`, and a far cap placed from it sits at a depth
-/// measured from a surface the ray never crossed.
-pub fn first_solid_spans(
-    volume: &Volume,
-    origin: Vec3,
-    direction: Vec3,
-    max_distance: f32,
-) -> SolidSpans {
-    let voxel_size = volume.voxel_size();
-    let min_step = 0.25 * voxel_size;
-    let sampler = &mut volume.sampler();
-    let field =
-        |sampler: &mut Sampler<'_>, t: f32| sampler.sample(origin + direction * t) * voxel_size;
-
-    let mut previous_t = 0.0_f32;
-    let mut previous_d = field(sampler, 0.0);
-    if previous_d <= 0.0 {
-        return SolidSpans::default();
-    }
-
-    let mut found = SolidSpans::default();
-    let mut enter: Option<f32> = None;
-    let mut inside = false;
-    let mut t = previous_d.max(min_step);
-
-    for _ in 0..MAX_STEPS {
-        if t > max_distance {
-            break;
-        }
-        if !inside && let Some(jump) = empty_brick_span(sampler, origin + direction * t, direction)
-        {
-            previous_t = t;
-            t += jump;
-            if t > max_distance {
-                break;
-            }
-        }
-        let d = field(sampler, t);
-        if !inside && d <= 0.0 {
-            let crossing = refine(sampler, &field, previous_t, t);
-            match enter {
-                None => enter = Some(crossing),
-                Some(_) => {
-                    // The second run: this is the surface behind, and it is all
-                    // the caller needs from it.
-                    found.next_enter = Some(crossing);
-                    break;
-                }
-            }
-            inside = true;
-        } else if inside && d > 0.0 {
-            // Arguments swapped: here `t` is the outside end of the bracket and
-            // `previous_t` the inside one. `refine` branches only on the sign
-            // it samples, so it needs no other change.
-            let crossing = refine(sampler, &field, t, previous_t);
-            if let Some(start) = enter
-                && found.first.is_none()
-            {
-                found.first = Some(Span { enter: start, exit: crossing });
-            }
-            inside = false;
-        }
-        previous_t = t;
-        previous_d = d;
-        t += if inside { (-previous_d).max(min_step) } else { previous_d.max(min_step) };
-    }
-
-    found
-}
-
 /// How far the ray may advance from `point` without any chance of stepping
-/// over a surface, when `point` sits in a brick that is empty everywhere.
+/// over a surface, when `point` sits in a brick that is solid everywhere, if
+/// `inside`, or empty everywhere, if not.
 ///
-/// `None` when the brick carries detail, when it is solid, or when the saving
-/// would be nothing.
+/// `None` when the brick carries detail, when it is the other of the two, or
+/// when the saving would be nothing.
 ///
 /// # Why this cannot skip a crossing
 ///
@@ -312,7 +302,7 @@ pub fn first_solid_spans(
 /// voxels belonging to this brick -- one voxel is given up at the high face
 /// and none at the low one. A brick whose every voxel is positive therefore
 /// samples positive over the whole of that box, and a sign change inside it is
-/// not merely unlikely but impossible.
+/// not merely unlikely but impossible. The same is so of a brick of solid.
 ///
 /// The half voxel taken off the exit is float safety, not part of the
 /// argument: it keeps the next sample clear of the face the argument rests on.
@@ -326,18 +316,63 @@ pub fn first_solid_spans(
 ///
 /// The brick is asked of the sampler, which keeps it: the read at the same
 /// point that follows finds it there.
-fn empty_brick_span(sampler: &mut Sampler<'_>, point: Vec3, direction: Vec3) -> Option<f32> {
+fn plain_brick_span(
+    sampler: &mut Sampler<'_>,
+    point: Vec3,
+    direction: Vec3,
+    inside: bool,
+) -> Option<f32> {
     let voxel_size = sampler.volume().voxel_size();
     let coord = BrickCoord::containing((point / voxel_size).floor().as_ivec3());
     // An absent brick answers `OUTSIDE`, which is the common case and the one
     // worth the most: the air in front of a model is not stored at all.
-    if sampler.fill(coord)? <= 0.0 {
+    if (sampler.fill(coord)? <= 0.0) != inside {
         return None;
     }
     let low = coord.origin().as_vec3() * voxel_size;
     let high = coord.max_voxel().as_vec3() * voxel_size;
     let span = box_exit(point, direction, low, high)? - 0.5 * voxel_size;
     (span > 0.0).then_some(span)
+}
+
+/// Where a ray enters a world space box, or `None` when it never does inside
+/// `far`.
+///
+/// Zero for a ray that starts inside, which is what a caller wants: the march
+/// begins where it already is.
+///
+/// **Written out per axis rather than as the branchless reciprocal form, and
+/// the reason is a failure this had before it had a test.** The usual trick
+/// multiplies by `1 / direction` and leans on `f32::min` discarding the NaN
+/// that `0 * infinity` produces. That works only while the other operand is
+/// finite: a ray running exactly along a box face gives NaN against `+infinity`
+/// on the same axis, `min` keeps the infinity, and the box is reported as
+/// missed by a ray that grazes it. Three explicit branches cost nothing
+/// measurable beside the sphere trace they are protecting and cannot be wrong
+/// that way.
+fn ray_meets_box(
+    origin: Vec3,
+    direction: Vec3,
+    (low, high): (Vec3, Vec3),
+    far: f32,
+) -> Option<f32> {
+    let mut enters = 0.0_f32;
+    let mut leaves = far;
+    for axis in 0..3 {
+        if direction[axis] == 0.0 {
+            // Parallel to this pair of faces: the ray is either between them
+            // for its whole length or it never meets the box at all.
+            if origin[axis] < low[axis] || origin[axis] > high[axis] {
+                return None;
+            }
+            continue;
+        }
+        let to_low = (low[axis] - origin[axis]) / direction[axis];
+        let to_high = (high[axis] - origin[axis]) / direction[axis];
+        enters = enters.max(to_low.min(to_high));
+        leaves = leaves.min(to_low.max(to_high));
+    }
+    (enters <= leaves).then_some(enters)
 }
 
 /// Distance along the ray from `point` to where it leaves an axis aligned box.
@@ -366,6 +401,40 @@ fn box_exit(point: Vec3, direction: Vec3, low: Vec3, high: Vec3) -> Option<f32> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::solid::{Form, Placed};
+    use glam::IVec3;
+
+    fn aimed(volume: &Volume) -> RayBody<'_> {
+        RayBody::of(volume).expect("a body")
+    }
+
+    /// A ray running exactly along a box face is where the branchless slab test
+    /// used to answer "misses" for a ray that hits, and it is why
+    /// [`ray_meets_box`] is written out per axis.
+    #[test]
+    fn the_box_test_survives_a_ray_lying_in_the_plane_of_a_face() {
+        let box_ = (Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0));
+        // Along +X at exactly y = -1 and z = -1, which is an edge of the box.
+        let along = ray_meets_box(Vec3::new(-10.0, -1.0, -1.0), Vec3::X, box_, 100.0);
+        assert_eq!(along, Some(9.0), "a ray along an edge was refused");
+
+        assert_eq!(ray_meets_box(Vec3::ZERO, Vec3::X, box_, 100.0), Some(0.0), "inside is zero");
+        assert_eq!(
+            ray_meets_box(Vec3::new(-10.0, 5.0, 0.0), Vec3::X, box_, 100.0),
+            None,
+            "a ray passing above the box was admitted"
+        );
+        assert_eq!(
+            ray_meets_box(Vec3::new(-10.0, 0.0, 0.0), Vec3::X, box_, 5.0),
+            None,
+            "a box past `far` was admitted"
+        );
+        assert_eq!(
+            ray_meets_box(Vec3::new(10.0, 0.0, 0.0), Vec3::X, box_, 100.0),
+            None,
+            "a box behind the ray was admitted"
+        );
+    }
 
     fn sphere_volume() -> (Volume, Vec3, f32) {
         let centre = Vec3::splat(64.0);
@@ -416,10 +485,10 @@ mod tests {
 
     /// The reach the empty brick skip exists for.
     ///
-    /// Without it a step is at most [`crate::brick::NARROW_BAND`] voxels, so
-    /// `MAX_STEPS` bounds the march at about 1536 voxels of travel and this
-    /// ray -- 3540 voxels of empty space before the sphere -- ran out of steps
-    /// and reported a miss. The picker backs its start up to the body's
+    /// Without it a step was at most [`crate::brick::NARROW_BAND`] voxels, so
+    /// the 512 steps there were then bounded the march at about 1536 voxels
+    /// of travel and this ray -- 3540 voxels of empty space before the sphere
+    /// -- ran out of steps and reported a miss. The picker backs its start up to the body's
     /// bounding box, which hides the failure for a ray aimed at the near face
     /// and does nothing for one crossing the box's own empty interior.
     #[test]
@@ -504,12 +573,13 @@ mod tests {
         volume.seed_sphere(Vec3::new(0.0, 0.0, 40.0), 10.0);
 
         let origin = Vec3::new(0.0, 0.0, -40.0);
-        let spans = first_solid_spans(&volume, origin, Vec3::Z, 200.0);
+        let spans = aimed(&volume).solid_spans(origin, Vec3::Z, 200.0);
 
         let first = spans.first.expect("the ray met the near ball");
         // Enters at z = -10 and leaves at z = +10, measured from z = -40.
         assert!((first.enter - 30.0).abs() < 1.0, "entered at {}", first.enter);
-        assert!((first.exit - 50.0).abs() < 1.0, "left at {}", first.exit);
+        let exit = first.exit.expect("the ray left the near ball");
+        assert!((exit - 50.0).abs() < 1.0, "left at {exit}");
         let next = spans.next_enter.expect("the ray met the far ball");
         // The far ball's near face is at z = 30.
         assert!((next - 70.0).abs() < 1.0, "the next surface was reported at {next}");
@@ -522,7 +592,7 @@ mod tests {
         let mut volume = Volume::new(0.5);
         volume.seed_sphere(Vec3::ZERO, 10.0);
 
-        let spans = first_solid_spans(&volume, Vec3::new(0.0, 0.0, -40.0), Vec3::Z, 200.0);
+        let spans = aimed(&volume).solid_spans(Vec3::new(0.0, 0.0, -40.0), Vec3::Z, 200.0);
         assert!(spans.first.is_some(), "the ray missed the ball");
         assert_eq!(spans.next_enter, None, "a lone ball reported something behind it");
     }
@@ -534,7 +604,7 @@ mod tests {
         let mut volume = Volume::new(0.5);
         volume.seed_sphere(Vec3::ZERO, 10.0);
 
-        let spans = first_solid_spans(&volume, Vec3::new(50.0, 0.0, -40.0), Vec3::Z, 200.0);
+        let spans = aimed(&volume).solid_spans(Vec3::new(50.0, 0.0, -40.0), Vec3::Z, 200.0);
         assert_eq!(spans, SolidSpans::default());
     }
 
@@ -546,25 +616,119 @@ mod tests {
         let mut volume = Volume::new(0.5);
         volume.seed_sphere(Vec3::ZERO, 10.0);
 
-        let spans = first_solid_spans(&volume, Vec3::ZERO, Vec3::Z, 200.0);
+        let spans = aimed(&volume).solid_spans(Vec3::ZERO, Vec3::Z, 200.0);
         assert_eq!(spans.first, None, "a ray starting inside invented an entry");
     }
 
-    /// **The interior leg has to step by the distance to the surface, not by
-    /// the floor.**
-    ///
-    /// Inside the solid the field is negative, so a step rule copied from
-    /// `raycast` picks `min_step` -- a quarter of a voxel -- and 512 steps buys
-    /// 128 voxels. This ball is 400 voxels across, so a march that crawls never
-    /// reaches the far side and reports no span at all.
+    /// A body 400 voxels across is entered and left where it is.
     #[test]
-    fn a_ray_crosses_a_body_wider_than_the_step_budget() {
+    fn a_ray_crosses_a_wide_body() {
         let mut volume = Volume::new(0.5);
         volume.seed_sphere(Vec3::ZERO, 100.0);
 
-        let spans = first_solid_spans(&volume, Vec3::new(0.0, 0.0, -200.0), Vec3::Z, 600.0);
-        let first = spans.first.expect("the march did not cross a 200 mm ball");
-        assert!((first.exit - first.enter - 200.0).abs() < 2.0, "span was {first:?}");
+        let spans = aimed(&volume).solid_spans(Vec3::new(0.0, 0.0, -200.0), Vec3::Z, 600.0);
+        let first = spans.first.expect("the march did not reach a 200 mm ball");
+        let exit = first.exit.expect("the march did not cross a 200 mm ball");
+        assert!((exit - first.enter - 200.0).abs() < 2.0, "span was {first:?}");
+    }
+
+    /// A rod of `length` along z from the origin, `radius` round.
+    fn rod(voxel_size: f32, radius: f32, length: f32) -> Volume {
+        let middle = Vec3::Z * (length / 2.0);
+        let on = Placed::on(Form::Cylinder, middle, Vec3::Z, Vec3::Y, radius, 0.0);
+        let rod = Placed { deep: length / 2.0 / radius, ..on.expect("a rod") };
+        crate::solid::body(voxel_size, &[&rod])
+    }
+
+    /// **A rod deeper than the old march went is entered and left** (issue
+    /// 608): 1800 voxels end on and 8 across, so that every brick of it
+    /// holds detail and none is crossed in one step. The march was 512
+    /// steps of at most 3 voxels, and this rod had no span at all.
+    #[test]
+    fn a_rod_seen_end_on_is_entered_and_left_however_deep() {
+        let rod = rod(1.0, 4.0, 1800.0);
+        let origin = Vec3::Z * -50.0;
+        let spans = aimed(&rod).solid_spans(origin, Vec3::Z, 4000.0);
+        let first = spans.first.expect("the rod is not seen");
+        assert!((first.enter - 50.0).abs() < 1.0, "entered at {}", first.enter);
+        let exit = first.exit.expect("the rod has no far end");
+        assert!((exit - 1850.0).abs() < 1.0, "left at {exit}");
+        assert_eq!(spans.next_enter, None);
+    }
+
+    /// A ray still in solid at the end of its march has its surface where it
+    /// went in, and no made-up far side.
+    #[test]
+    fn a_ray_that_ends_in_solid_keeps_the_surface_it_entered() {
+        let (volume, centre, radius) = sphere_volume();
+        let origin = centre - Vec3::X * 200.0;
+        let spans = aimed(&volume).solid_spans(origin, Vec3::X, 200.0);
+        let first = spans.first.expect("the ray went in");
+        assert!((first.enter - (200.0 - radius)).abs() < 1.0, "entered at {}", first.enter);
+        assert_eq!((first.exit, spans.next_enter), (None, None));
+        assert_eq!(aimed(&volume).first_crossing(origin, Vec3::X, 200.0), Some(first.enter));
+    }
+
+    /// **A ray that skims a wall finds what stands at the end of it**: a tenth
+    /// of a voxel off a wall 600 voxels long, where a step is the least there
+    /// is. 512 steps gave up a fifth of the way along.
+    #[test]
+    fn a_ray_that_skims_a_wall_finds_what_is_at_its_end() {
+        let mut volume = Volume::new(1.0);
+        volume.edit_voxels(IVec3::new(-3, -3, -3), IVec3::new(603, 20, 3), |_, at, _| {
+            let wall = at.y;
+            let end = 600.0 - at.x;
+            wall.min(end).clamp(crate::INSIDE, crate::OUTSIDE)
+        });
+        let origin = Vec3::new(2.0, 0.1, 0.0);
+        let enter =
+            aimed(&volume).first_crossing(origin, Vec3::X, 1000.0).expect("the end is not seen");
+        assert!((enter - 598.0).abs() < 0.5, "the end was met at {enter}");
+    }
+
+    /// A body of two shells, a ball hollowed out: the first run is the near
+    /// wall, and the surface behind it the inside of the far one. From the
+    /// hollow the far wall is the first run.
+    #[test]
+    fn a_hollow_body_is_its_near_wall_and_then_its_far_one() {
+        let mut volume = Volume::new(0.5);
+        volume.seed_sphere(Vec3::ZERO, 20.0);
+        let most = IVec3::splat(48);
+        volume.edit_voxels(-most, most, |_, at, value| {
+            value.max((16.0 - at.length()) / 0.5).clamp(crate::INSIDE, crate::OUTSIDE)
+        });
+        let near = |found: f32, wanted: f32| (found - wanted).abs() < 0.5;
+        let spans = aimed(&volume).solid_spans(Vec3::Z * -60.0, Vec3::Z, 200.0);
+        let first = spans.first.expect("the near wall");
+        assert!(
+            near(first.enter, 40.0) && first.exit.is_some_and(|at| near(at, 44.0)),
+            "{first:?}"
+        );
+        assert!(spans.next_enter.is_some_and(|at| near(at, 76.0)), "{spans:?}");
+        let within = aimed(&volume).solid_spans(Vec3::ZERO, Vec3::Z, 200.0);
+        let first = within.first.expect("the wall round the hollow");
+        assert!(
+            near(first.enter, 16.0) && first.exit.is_some_and(|at| near(at, 20.0)),
+            "{first:?}"
+        );
+    }
+
+    /// A sheet 2 voxels thick is met on its edge and on its face.
+    #[test]
+    fn a_thin_sheet_is_met_edge_on_and_face_on() {
+        let mut volume = Volume::new(0.5);
+        volume.edit_voxels(IVec3::new(-46, -8, -46), IVec3::new(46, 8, 46), |_, at, _| {
+            let sheet = (at.y.abs() - 0.5).max(at.x.abs() - 20.0).max(at.z.abs() - 20.0);
+            (sheet / 0.5).clamp(crate::INSIDE, crate::OUTSIDE)
+        });
+        for (from, towards, enter, thick) in
+            [(Vec3::Z * -50.0, Vec3::Z, 30.0, 40.0), (Vec3::Y * -50.0, Vec3::Y, 49.5, 1.0)]
+        {
+            let first = aimed(&volume).solid_spans(from, towards, 200.0).first.expect("the sheet");
+            let exit = first.exit.expect("its far side");
+            assert!((first.enter - enter).abs() < 0.3, "{towards}: {first:?}");
+            assert!((exit - first.enter - thick).abs() < 0.3, "{towards}: {first:?}");
+        }
     }
 
     /// Rays cast through one sampler the caller keeps, as the ring casts
@@ -620,9 +784,10 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(512))]
 
-        /// Where [`first_solid_spans`] has a first span, [`first_crossing`]
-        /// is its `enter` to the bit, from anywhere round two balls; and a
-        /// ray from inside the solid crosses into nothing.
+        /// [`RayBody::first_crossing`] is the `enter` of the first span of
+        /// [`RayBody::solid_spans`] to the bit, and there where that is, from
+        /// anywhere round two balls; and a ray from inside the solid crosses
+        /// into nothing.
         #[test]
         fn the_first_crossing_is_where_the_first_span_enters(
             origin in proptest::array::uniform3(crate::testing::float_in(-20.0..150.0)),
@@ -634,14 +799,13 @@ mod tests {
             proptest::prop_assume!(towards.length() > 0.1);
             let direction = towards.normalize();
             let within = balls.iter().any(|(centre, radius)| origin.distance(*centre) < radius - 1.0);
-            let spans = first_solid_spans(volume, origin, direction, 400.0);
-            let crossing = first_crossing(volume, origin, direction, 400.0);
+            let spans = aimed(volume).solid_spans(origin, direction, 400.0);
+            let crossing = aimed(volume).first_crossing(origin, direction, 400.0);
             if within {
                 proptest::prop_assert_eq!(crossing, None, "a ray from inside crossed into solid");
             }
-            if let Some(first) = spans.first {
-                proptest::prop_assert_eq!(crossing.map(f32::to_bits), Some(first.enter.to_bits()));
-            }
+            let enter = spans.first.map(|first| first.enter.to_bits());
+            proptest::prop_assert_eq!(crossing.map(f32::to_bits), enter);
         }
     }
 }

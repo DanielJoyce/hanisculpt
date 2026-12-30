@@ -24,3 +24,4 @@ paths:
 - **S and U held are one gesture with two parts** (`app/sizing.rs`). A drag is anchored afresh wherever the number it moves is not what it last left it at, whoever changed it; nothing that changes a brush need tell it.
 - **A stroke's samples are spaced by `stroke_spacing`** (`app/studio.rs`) and sized by `studio.sized`: an input path that makes stamps of its own skips both.
 - **In a container, Xvfb and `xdotool` move the pointer and the wheel and pass no keys** (`docs/DRIVING-THE-APP.md`). What needs a key or a pen is tried on the maintainer's machine, and the pull request says what was not tried.
+- **A ray through a pixel is `OrbitCamera::ray_through_pixel`.** Many rays at one body go by `RayBody` (`crates/hani-core/src/raycast.rs`), one by `Document::pick`: both begin at the body's box.

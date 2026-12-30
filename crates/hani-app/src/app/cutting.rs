@@ -28,7 +28,7 @@ use super::*;
 use crate::app::part_tool::CutDrag;
 use crate::app::sketching::ViewAxes;
 use crate::sketch::{Shape, Sketch};
-use hani_core::{Cutter, Frame, Projection, Side, Sweep};
+use hani_core::{Cutter, Frame, Projection, RayBody, Side, Sweep};
 
 /// How far an open line is carried, in multiples of the scene's extent on
 /// the picture plane (see [`Hani::scene_extent`]).
@@ -132,38 +132,40 @@ enum Capped {
     At { depth: f32, thickness: f32 },
     /// Not at all: there is no room behind to stop in.
     Spared(&'static str),
-    /// Not at all: nothing is under the outline.
+    /// Not at all: nothing is under the outline, or what is there has no far
+    /// side that a probe came to.
     Missed,
 }
 
-/// How far along `ray` from `origin` it first enters any of `volumes`,
-/// within `reach`, in lengths of `ray`: [`Hani::first_surface`], for work
-/// spread over the cores, which borrows the bodies and not the application.
+/// How far along `ray` from `origin` it first enters any of `bodies`
+/// ([`Hani::drawn_ray_bodies`]), within `reach`, in lengths of `ray`: a
+/// function of the bodies and not of the application, for work spread over
+/// the cores.
 pub(super) fn first_surface_of(
-    volumes: &[&hani_core::Volume],
+    bodies: &[RayBody<'_>],
     origin: Vec3,
     ray: Vec3,
     reach: f32,
 ) -> Option<f32> {
-    nearest_surface_of(volumes, origin, ray, reach).map(|(enter, _)| enter)
+    nearest_surface_of(bodies, origin, ray, reach).map(|(enter, _)| enter)
 }
 
-/// [`first_surface_of`], and which of `volumes` it entered there.
+/// [`first_surface_of`], and which of `bodies` it entered there.
 ///
-/// Each ray stops at its first crossing ([`hani_core::first_crossing`]):
+/// Each ray stops at its first crossing ([`RayBody::first_crossing`]):
 /// what lies past the front of a body is nothing a caller here asks for, and
 /// the walk on through it was most of what a ray cost.
 pub(super) fn nearest_surface_of(
-    volumes: &[&hani_core::Volume],
+    bodies: &[RayBody<'_>],
     origin: Vec3,
     ray: Vec3,
     reach: f32,
 ) -> Option<(f32, usize)> {
-    volumes
+    bodies
         .iter()
         .enumerate()
-        .filter_map(|(which, volume)| {
-            hani_core::first_crossing(volume, origin, ray, reach).map(|enter| (enter, which))
+        .filter_map(|(which, body)| {
+            body.first_crossing(origin, ray, reach).map(|enter| (enter, which))
         })
         .min_by(|one, other| one.0.total_cmp(&other.0))
 }
@@ -251,10 +253,10 @@ impl Hani {
         crate::sketch::through_ends(line, reach, flip)
     }
 
-    /// The cutter of an open line: its [`Hani::open_region`], carried into
-    /// the scene along the sight lines, from the eye in perspective and along
-    /// the view orthographic.
-    fn open_cutter(&self, line: &[Vec2], flip: bool) -> Option<Cutter> {
+    /// The cutter of an open line, and the region of the glass it is made of
+    /// ([`Hani::open_region`]), carried into the scene along the sight lines,
+    /// from the eye in perspective and along the view orthographic.
+    pub(super) fn open_sweep(&self, line: &[Vec2], flip: bool) -> Option<(Vec<Vec2>, Sweep)> {
         let axes = self.view_axes()?;
         let map = self.picture_map(&axes)?;
         let region = self.open_region(line, flip)?;
@@ -263,7 +265,8 @@ impl Hani {
         // outline's winding over.
         let outline: Vec<Vec2> = region.iter().map(|pixel| map.map(*pixel)).collect();
         let frame = Frame::new(axes.eye, [axes.right, axes.up, axes.forward])?;
-        Sweep::new(&outline, frame, axes.projection(), Side::Inside, None).map(Cutter::Sweep)
+        let sweep = Sweep::new(&outline, frame, axes.projection(), Side::Inside, None)?;
+        Some((region, sweep))
     }
 
     /// The depth from the eye of what a closed outline lies on: the median
@@ -271,7 +274,7 @@ impl Hani {
     /// [`MOST_OUTLINE_PROBES`] of them, or the depth of the camera's target
     /// where none is under any.
     pub(super) fn sketch_anchor(&self, axes: &ViewAxes, line: &[Vec2]) -> f32 {
-        let bodies = self.drawn_bodies();
+        let bodies = self.drawn_ray_bodies();
         let reach = self.camera.reach();
         let stride = line.len().div_ceil(MOST_OUTLINE_PROBES).max(1);
         let mut depths: Vec<f32> = line
@@ -284,7 +287,7 @@ impl Hani {
                     return None;
                 }
                 let base = (origin - axes.eye).dot(axes.forward);
-                self.first_surface(&bodies, origin, ray, reach).map(|enter| base + enter * scale)
+                first_surface_of(&bodies, origin, ray, reach).map(|enter| base + enter * scale)
             })
             .collect();
         if depths.is_empty() {
@@ -292,20 +295,6 @@ impl Hani {
         }
         depths.sort_by(f32::total_cmp);
         depths[depths.len() / 2]
-    }
-
-    /// How far along `ray` from `origin` it first enters any of `bodies`,
-    /// within `reach`, in lengths of `ray`.
-    pub(super) fn first_surface(
-        &self,
-        bodies: &[NodeId],
-        origin: Vec3,
-        ray: Vec3,
-        reach: f32,
-    ) -> Option<f32> {
-        let volumes: Vec<&hani_core::Volume> =
-            bodies.iter().filter_map(|body| self.doc.volume(*body)).collect();
-        first_surface_of(&volumes, origin, ray, reach)
     }
 
     /// The cutter of a closed outline, and how deep it goes: the one rule
@@ -425,7 +414,7 @@ impl Hani {
             }
         }
 
-        let bodies = self.drawn_bodies();
+        let bodies = self.drawn_ray_bodies();
         let reach = self.camera.reach();
         let mut deepest_exit = f32::NEG_INFINITY;
         let mut shallowest_enter = f32::INFINITY;
@@ -433,12 +422,12 @@ impl Hani {
         for probe in probes {
             let origin = axes.on_front(probe);
             for body in &bodies {
-                let Some(volume) = self.doc.volume(*body) else {
-                    continue;
-                };
-                let spans = hani_core::first_solid_spans(volume, origin, axes.forward, reach);
+                let spans = body.solid_spans(origin, axes.forward, reach);
                 if let Some(span) = spans.first {
-                    deepest_exit = deepest_exit.max(axes.front + span.exit);
+                    let Some(exit) = span.exit else {
+                        return Capped::Missed;
+                    };
+                    deepest_exit = deepest_exit.max(axes.front + exit);
                     shallowest_enter = shallowest_enter.min(axes.front + span.enter);
                 }
                 if let Some(next) = spans.next_enter {
@@ -473,6 +462,12 @@ impl Hani {
             .filter(|(index, _)| visible.get(*index).copied().unwrap_or(false))
             .map(|(_, node)| node.id)
             .collect()
+    }
+
+    /// The drawn bodies that hold anything, for rays aimed at them.
+    pub(super) fn drawn_ray_bodies(&self) -> Vec<RayBody<'_>> {
+        let volumes = self.drawn_bodies().into_iter().filter_map(|body| self.doc.volume(body));
+        volumes.filter_map(RayBody::of).collect()
     }
 
     /// Whether a closed sketch for `what` goes all the way through: the
@@ -554,8 +549,10 @@ impl Hani {
                 (Cutter::Sweep(sweep), depth, Some(format!("{place} the {name}")))
             })
         } else {
-            self.open_cutter(&line, flip)
-                .map(|cutter| (cutter, Depth::Through, Some(format!("beside the {name}"))))
+            self.open_sweep(&line, flip)
+                .map(|(_, sweep)| {
+                    (Cutter::Sweep(sweep), Depth::Through, Some(format!("beside the {name}")))
+                })
                 .ok_or(Refusal::Shapeless)
         };
         let (cutter, depth, region) = match built {

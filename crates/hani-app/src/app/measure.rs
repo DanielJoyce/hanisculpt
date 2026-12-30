@@ -642,7 +642,7 @@ mod tests {
                 camera.orbit_radians(Vec2::new(turn.0, turn.1));
                 let pixel = Vec2::new(x, y);
                 let (origin, ray) =
-                    camera.ray(OrbitCamera::ndc_from_pixels(pixel, size), size.x / size.y);
+                    camera.ray_through_pixel(pixel, size);
                 let drawn = camera.pixel_of(origin + ray * along, size).expect("in front");
                 prop_assert!((drawn - pixel).length() < 0.05, "{} drawn at {}", pixel, drawn);
             }

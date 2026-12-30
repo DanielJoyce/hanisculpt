@@ -2439,7 +2439,7 @@ Who reads through one now, by the ticket's names:
 
 | The ticket's caller | Where it is now | Its sampler |
 |---|---|---|
-| The pick | `raycast.rs`: `raycast`, `first_solid_spans`, and `raycast_with` for a caller that keeps one | One a ray, which also answers the step's question whether the brick is empty |
+| The pick | `raycast.rs`: `raycast`, `RayBody`, and `raycast_with` for a caller that keeps one | One a ray, which also answers the step's question whether the brick is empty |
 | The ring under the pointer | `hani-app/src/cursor.rs` | One a ring: the walks, the rays (`raycast_with`) and the gradients of its 64 points; a mirrored ring has one of its own |
 | Insert brushes, `Lent::distance` | `solid.rs` | One a read |
 | Displacement stamps, `Draped` | `solid/relief.rs`, `Draped::held` | One a read |
@@ -3287,7 +3287,7 @@ The review of pull request 606 measured the look at 1920 by 1080 with a
 probe of its own (`probe606_cost`, not in the tree) and held the pull
 request for it. Round two, by the lead's decisions on it:
 
-- each ray stops at its first surface (`hani_core::first_crossing`, the
+- each ray stops at its first surface (now `RayBody::first_crossing`, the
   march `raycast_with` uses) where it read every solid span along it;
 - only the points of the grid where the loop's prism can meet the boxes
   of the drawn bodies are looked at (`shading_window`), and, with Flip
@@ -7738,3 +7738,53 @@ mends of the hatch, clay strips keep 87 per cent, *Draw* 76, *Clay* 55 and
 So a remesh costs about 30 per cent more with *Creases* off, and less than it did
 with them on. **Not done:** a way that only a brick with a crease pays for. The
 hatch the wider reading takes away is over a whole stroke and not at its creases.
+
+### A sketch's shading at 4K, and a ray begun at the body's box (issues 608 and 614, 2026-12-30)
+
+At 4K a move of a closed line up in Edit was over 20 ms, as were the frames
+that shade it. Measured with `what_a_closed_line_up_costs`
+(`app/sketch_shade_tests.rs`, ignored; `cargo test --release -p hani-app --
+--ignored --exact app::sketch_shade_tests::what_a_closed_line_up_costs
+--nocapture`): a circle of 0.45 of the view's height on the ball of a new
+document (0.25 mm) and on one of 0.1 mm voxels, Through on, no mirror, with
+the 8 ms a frame the application gives the look. A cloud machine of four
+cores at 2.3 GHz with nothing else run on it, no graphics card; load
+(`uptime`) before and after each run 0.9 and 3.1, then 2.0 and 3.3. "Lands" is
+the frames from the view's rest to the shading.
+
+| | 1080p, 0.25 mm | 1080p, 0.1 mm | 4K, 0.25 mm | 4K, 0.1 mm |
+|---|---|---|---|---|
+| A move, before (median, worst) | 4.9, 8.0 ms | 5.9, 12.5 ms | 20.6, 29.5 ms | 19.9, 30.8 ms |
+| A move, after | 1.7, 2.2 ms | 2.1, 2.7 ms | 4.8, 5.8 ms | 5.4, 6.6 ms |
+| The frame that shades, before | 6.6, 8.3 ms | 6.1, 11.2 ms | 24.7, 31.4 ms | 20.0, 24.8 ms |
+| The frame that shades, after | 2.6, 4.1 ms | 2.3, 3.0 ms | 5.4, 6.1 ms | 5.3, 6.4 ms |
+| A frame of the look, before | 9.9, 11.8 ms | 10.8, 12.5 ms | 12.3, 21.8 ms | 13.0, 19.8 ms |
+| A frame of the look, after | 8.1, 8.6 ms | 8.2, 8.7 ms | 8.1, 8.6 ms | 8.2, 8.9 ms |
+| Lands, before | 22 frames | 43 | 94 | 167 |
+| Lands, after | 13 frames | 28 | 55 | 99 |
+| Lands, after, on one thread | 43 frames | 84 | 179 | 330 |
+
+With Mirror X on, whose twin is now shaded with the line, a move at 4K is 5.6
+and 6.7 ms (worst 7.6 and 9.1), where with the twin's line alone it was 22.3
+and 20.8. No frame of any row after was over 20 ms.
+
+- **The move** was the tracing, which made a list for every cell of the grid,
+  nearly all of which no edge is in, and copies of the whole grid; and the
+  cutter's distance to every edge of the outline, twice for each crossing.
+  A cell with no edge is now passed over, the grid is read where it is, and a
+  crossing is found by halving, asking only which side a point is on.
+- **The look's budget** now counts from when the frame began on the shading.
+  The cutter (1.1 to 1.5 ms) was outside it, and so was the list of the points
+  not looked at (0.6 ms at 1080p, 2.6 to 3.6 at 4K), which is now taken a
+  piece at a time.
+- **The ray.** With those two alone the look landed later than before (25
+  frames at 1080p on the 0.25 mm ball, 204 at 4K on the 0.1 mm one), for its
+  budget held more. The pick has long begun its march where the ray enters the
+  body's box and marched nothing for one that misses it; the sketch's rays did
+  not. They are now the same call (`RayBody`), which is engine work every
+  caller shares. The box is the exact one: with the box the pick keeps, which
+  may be a brick larger all round, the same rows were 20 and 168 to 182 frames.
+
+On one thread, which is what the browser has, the shading lands in about 0.7
+to 5.5 s at 60 frames a second (arithmetic from the frames). It was not run in
+a browser.

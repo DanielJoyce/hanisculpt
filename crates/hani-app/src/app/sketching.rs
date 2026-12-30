@@ -771,22 +771,22 @@ impl Hani {
     /// rule: a closed line each surface point seen that its cut takes
     /// ([`Hani::closed_shading`]), and nothing while the view moves, for
     /// what was seen is then of another view; an open one its
-    /// [`Hani::open_region`], the very region the cut takes.
+    /// [`Hani::open_region`], the very region the cut takes, less what the
+    /// mask spares of it ([`Hani::open_shading`]).
     fn sketch_region(&self, line: &[Vec2], closed: bool, what: CutDrag) -> Vec<Vec<Vec2>> {
         if line.len() < 2 {
             return Vec::new();
         }
         let flip = self.sketch_flip(what);
-        if closed {
-            if self.view_moving() {
-                return Vec::new();
-            }
-            // The carving cut leaves what the mask protects; with Ctrl held
-            // it selects the mask, which shades what it will mask.
-            let mask_spares = what == CutDrag::Carve && !self.control;
-            self.closed_shading(line, flip, self.sketch_through(what), mask_spares)
+        // The carving cut leaves what the mask protects; with Ctrl held it
+        // selects the mask, which shades what it will mask.
+        let mask_spares = what == CutDrag::Carve && !self.control;
+        if !closed {
+            self.open_shading(line, flip, mask_spares)
+        } else if self.view_moving() {
+            Vec::new()
         } else {
-            self.open_region(line, flip).into_iter().collect()
+            self.closed_shading(line, flip, self.sketch_through(what), mask_spares)
         }
     }
 

@@ -59,12 +59,12 @@ use std::ops::Range;
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
-use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND};
+use crate::brick::{BRICK_VOXELS, Brick, BrickCoord};
 use crate::mesh::{BrickMesh, MeshedAhead};
 use crate::progress::{Progress, Steps, Stretch};
 #[cfg(test)]
 use crate::project::MAX_VOLUME_BYTES;
-use crate::raycast::{Hit, raycast};
+use crate::raycast::{Hit, RayBody};
 use crate::tally::{self, Part};
 use crate::undo::Change;
 use crate::volume::{Volume, VolumeStats};
@@ -1584,14 +1584,7 @@ impl Document {
 
     /// One body: the box test, the advance, and the march.
     fn march(&self, node: &Node, origin: Vec3, direction: Vec3, far: f32) -> Option<Hit> {
-        let volume = node.volume()?;
-        let entry = ray_meets_box(origin, direction, node.bounds()?, far)?;
-        // Backed off a narrow band, because that is the width of the only part
-        // of the field that carries a distance: a surface sitting against the
-        // box face has to be bracketed from outside it to be found at all.
-        let start = (entry - NARROW_BAND * volume.voxel_size()).max(0.0);
-        let hit = raycast(volume, origin + direction * start, direction, far - start)?;
-        Some(Hit { distance: hit.distance + start, ..hit })
+        RayBody::new(node.volume()?, node.bounds()?).hit(origin, direction, far)
     }
 
     /// What is DRAWN: the pick gate, the panel's muted names, and every
@@ -2127,46 +2120,6 @@ pub fn drop_refusal(
         return Some(DropRefusal::Nowhere);
     }
     None
-}
-
-/// Where a ray enters a world space box, or `None` when it never does inside
-/// `far`.
-///
-/// Zero for a ray that starts inside, which is what a caller wants: the march
-/// begins where it already is.
-///
-/// **Written out per axis rather than as the branchless reciprocal form, and
-/// the reason is a failure this had before it had a test.** The usual trick
-/// multiplies by `1 / direction` and leans on `f32::min` discarding the NaN
-/// that `0 * infinity` produces. That works only while the other operand is
-/// finite: a ray running exactly along a box face gives NaN against `+infinity`
-/// on the same axis, `min` keeps the infinity, and the box is reported as
-/// missed by a ray that grazes it. Three explicit branches cost nothing
-/// measurable beside the sphere trace they are protecting and cannot be wrong
-/// that way.
-fn ray_meets_box(
-    origin: Vec3,
-    direction: Vec3,
-    (low, high): (Vec3, Vec3),
-    far: f32,
-) -> Option<f32> {
-    let mut enters = 0.0_f32;
-    let mut leaves = far;
-    for axis in 0..3 {
-        if direction[axis] == 0.0 {
-            // Parallel to this pair of faces: the ray is either between them
-            // for its whole length or it never meets the box at all.
-            if origin[axis] < low[axis] || origin[axis] > high[axis] {
-                return None;
-            }
-            continue;
-        }
-        let to_low = (low[axis] - origin[axis]) / direction[axis];
-        let to_high = (high[axis] - origin[axis]) / direction[axis];
-        enters = enters.max(to_low.min(to_high));
-        leaves = leaves.min(to_low.max(to_high));
-    }
-    (enters <= leaves).then_some(enters)
 }
 
 /// Whether two world space boxes share any volume at all.
@@ -4231,34 +4184,6 @@ mod tests {
             .pick(eye, Vec3::NEG_Z, 1000.0, &shown)
             .expect("the same gate, reached the same way the pointer reaches it");
         assert_eq!(picked, body);
-    }
-
-    /// A ray running exactly along a box face is where the branchless slab test
-    /// used to answer "misses" for a ray that hits, and it is why
-    /// [`ray_meets_box`] is written out per axis.
-    #[test]
-    fn the_box_test_survives_a_ray_lying_in_the_plane_of_a_face() {
-        let box_ = (Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0));
-        // Along +X at exactly y = -1 and z = -1, which is an edge of the box.
-        let along = ray_meets_box(Vec3::new(-10.0, -1.0, -1.0), Vec3::X, box_, 100.0);
-        assert_eq!(along, Some(9.0), "a ray along an edge was refused");
-
-        assert_eq!(ray_meets_box(Vec3::ZERO, Vec3::X, box_, 100.0), Some(0.0), "inside is zero");
-        assert_eq!(
-            ray_meets_box(Vec3::new(-10.0, 5.0, 0.0), Vec3::X, box_, 100.0),
-            None,
-            "a ray passing above the box was admitted"
-        );
-        assert_eq!(
-            ray_meets_box(Vec3::new(-10.0, 0.0, 0.0), Vec3::X, box_, 5.0),
-            None,
-            "a box past `far` was admitted"
-        );
-        assert_eq!(
-            ray_meets_box(Vec3::new(10.0, 0.0, 0.0), Vec3::X, box_, 100.0),
-            None,
-            "a box behind the ray was admitted"
-        );
     }
 
     /// The box a camera is held to follows the bricks both ways, once
