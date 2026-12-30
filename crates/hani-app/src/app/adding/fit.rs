@@ -222,22 +222,42 @@ mod tests {
     /// of the size: it is that of the search one size at a time, to the bit.
     #[test]
     fn the_size_is_that_of_every_size_measured_in_turn() {
-        let volume = ball();
-        let mut holds = 0;
+        // A ball, and a plate 3 voxels thick that the square runs off, which a
+        // cutter is set down on too.
+        let mut plate = Volume::new(1.0);
+        let (lo, hi) = (glam::IVec3::new(-52, -52, -5), glam::IVec3::new(52, 52, 5));
+        plate.edit_voxels(lo, hi, |_, at, _| {
+            (at.abs() - Vec3::new(48.0, 48.0, 1.5)).max_element().clamp(-3.0, 3.0)
+        });
+        let on_top = Placed { centre: Vec3::Z * 1.5, frame: Mat3::IDENTITY, ..seat(0.0) };
+        let bodies = [("ball", ball(), seat(0.0), false), ("plate", plate, on_top, true)];
+        let (mut holds, mut tried) = (0, 0);
         for kind in BuiltInMap::ALL {
             let relief = maps::relief(MapOf::BuiltIn(kind)).expect("a shape");
-            for (name, symmetry) in symmetries() {
-                for half in [0.7_f32, 24.0, 40.0, 64.0, 110.0, 200.0] {
-                    let fit = fit(&relief, &volume, symmetry, half);
-                    let (found, stamps, held) = fit.held();
-                    let in_turn = one_at_a_time(&fit);
-                    assert_eq!((found.half, held), in_turn, "{kind:?}, {name}, {half}");
-                    assert_eq!(stamps.len(), fit.sides.len());
-                    holds += usize::from(held);
+            for (body, volume, seat, turned) in &bodies {
+                for (name, symmetry) in symmetries() {
+                    // Many stamps at many sizes are slow measured in turn.
+                    let sizes: &[f32] = match name {
+                        "no symmetry" => &[0.7, 64.0, 200.0],
+                        "three mirrors" => &[40.0, 110.0],
+                        _ => &[40.0],
+                    };
+                    for half in sizes {
+                        let mut fit = fit(&relief, volume, symmetry, *half);
+                        fit.seat = Placed { half: *half, ..*seat };
+                        fit.turned = *turned;
+                        let (found, stamps, held) = fit.held();
+                        let in_turn = one_at_a_time(&fit);
+                        let case = format!("{kind:?}, {body}, {name}, {half}");
+                        assert_eq!((found.half, held), in_turn, "{case}");
+                        assert_eq!(stamps.len(), fit.sides.len(), "{case}");
+                        holds += usize::from(held);
+                        tried += 1;
+                    }
                 }
             }
         }
-        assert!((12..60).contains(&holds), "{holds} of 72 held");
+        assert!(holds >= 6 && tried - holds >= 6, "{holds} of {tried} held");
     }
 
     /// What finding the size costs, beside the one measurement it was where
