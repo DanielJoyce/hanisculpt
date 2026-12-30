@@ -2306,7 +2306,8 @@ impl Volume {
     /// and it is what [`BrickVerdict::OnlyNearDifferentNeighbours`] is resolved
     /// against. Declaring too little is a silently wrong result, so an edit
     /// that starts resampling from further away has to widen this at the same
-    /// time. Zero means it reads only the voxel it writes.
+    /// time. Zero means it reads only the voxel it writes. It may be more than
+    /// a brick, and the bricks that far off are asked.
     ///
     /// `decide` is called once per brick of the box, in an unspecified order,
     /// and must be a pure function of the preview: it decides whether work
@@ -3737,41 +3738,33 @@ mod tests {
         assert_eq!(from_one.bytes(), from_many.bytes());
     }
 
+    /// Also of a brick further off than the 26 beside it, under a reach that
+    /// gets past them (issue 874).
     #[test]
     fn a_narrowed_brick_covers_exactly_what_the_neighbour_that_differs_can_reach() {
-        // One differing neighbour at a time, all 26 of them. The realistic
+        // One differing neighbour at a time, all 342 up to three bricks off. The realistic
         // case below cannot pin this down: around a real surface several
         // neighbours differ at once, and the bounding box of their slabs hides
         // a slab that is a voxel short on one face, or a corner neighbour that
         // never gets looked at.
-        for dz in -1..=1 {
-            for dy in -1..=1 {
-                for dx in -1..=1 {
+        let middle = BrickCoord::new(4, 4, 4);
+        let mut volume = Volume::new(1.0);
+        // The brick and all within four of it hold one value, so the only
+        // thing that can reach into it is the one made dense below.
+        for at in 0..9 * 9 * 9 {
+            let coord = BrickCoord::new(at % 9, at / 9 % 9, at / 81);
+            volume.insert_brick(coord, Brick::Uniform(INSIDE));
+        }
+        for dz in -3..=3 {
+            for dy in -3..=3 {
+                for dx in -3..=3 {
                     let offset = IVec3::new(dx, dy, dz);
                     if offset == IVec3::ZERO {
                         continue;
                     }
-                    for reach in [1, 2, 7] {
-                        let middle = BrickCoord::new(1, 1, 1);
-                        let mut volume = Volume::new(1.0);
-                        // The brick and all 26 around it hold one value, so the
-                        // only thing that can reach into it is the one made
-                        // dense below.
-                        for z in 0..3 {
-                            for y in 0..3 {
-                                for x in 0..3 {
-                                    volume.insert_brick(
-                                        BrickCoord::new(x, y, z),
-                                        Brick::Uniform(INSIDE),
-                                    );
-                                }
-                            }
-                        }
-                        volume.insert_brick(
-                            BrickCoord(middle.0 + offset),
-                            Brick::dense_filled(OUTSIDE),
-                        );
-
+                    let other = BrickCoord(middle.0 + offset);
+                    volume.insert_brick(other, Brick::dense_filled(OUTSIDE));
+                    for reach in [1, 2, 7, 32, 33, 45, 64, 65, 70] {
                         let mut planned = Plan::default();
                         volume.plan_visits(
                             middle.origin(),
@@ -3785,16 +3778,15 @@ mod tests {
                             &mut planned,
                         );
 
-                        // Per axis: the near face, the far face, or all of it
-                        // where the neighbour is not offset along that axis.
-                        let mut want_lo = middle.origin();
-                        let mut want_hi = middle.max_voxel();
-                        for axis in 0..3 {
-                            match offset[axis] {
-                                -1 => want_hi[axis] = middle.origin()[axis] + reach - 1,
-                                1 => want_lo[axis] = middle.max_voxel()[axis] - reach + 1,
-                                _ => {}
-                            }
+                        // The neighbour, grown by the reach, over the brick.
+                        let want_lo = middle.origin().max(other.origin() - reach);
+                        let want_hi = middle.max_voxel().min(other.max_voxel() + reach);
+                        if want_lo.cmpgt(want_hi).any() {
+                            assert!(
+                                planned.visits.is_empty(),
+                                "a neighbour at {offset:?} is out of a reach of {reach}"
+                            );
+                            continue;
                         }
 
                         assert_eq!(planned.visits.len(), 1, "offset {offset:?} reach {reach}");
@@ -3806,6 +3798,7 @@ mod tests {
                              brick to {want_lo:?}..{want_hi:?}"
                         );
                     }
+                    volume.insert_brick(other, Brick::Uniform(INSIDE));
                 }
             }
         }

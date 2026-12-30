@@ -831,7 +831,7 @@ impl Hani {
             Tool::Cut => CutDrag::Carve,
             Tool::Part if !self.rings() => CutDrag::Line,
             Tool::Mask => CutDrag::Mask,
-            // The brush's Stroke strip, in Sculpt and Paint. See
+            // The Stroke strip, a brush's or a cable's. See
             // `app/sketch_stroke.rs`.
             Tool::Sculpt if self.stroke_strip_shown() => CutDrag::Stroke,
             _ => return controls,
@@ -901,6 +901,11 @@ impl Hani {
                     "Revolve",
                     "Spin the line round the axis into a new body (Enter)",
                     "Put the line away without revolving (Escape)",
+                ),
+                CutDrag::Stroke if self.placing_a_cable() => (
+                    "Apply",
+                    "Add the cable along the line as a body of its own (Enter)",
+                    "Put the line away without a cable (Escape)",
                 ),
                 CutDrag::Stroke if self.cable_in_hand() => (
                     "Apply",

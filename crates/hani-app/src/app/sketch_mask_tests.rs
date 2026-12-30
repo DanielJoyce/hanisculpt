@@ -970,13 +970,6 @@ fn the_mask_s_settings_are_kept_beside_the_cut_s() {
 
 // --- the bar --------------------------------------------------------------
 
-/// What the tips `draw` makes say, in the order made.
-fn tips_of<T>(draw: impl FnOnce() -> T) -> Vec<String> {
-    crate::ui::DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
-    drop(draw());
-    crate::ui::DRAWN_TIPS.with(|tips| tips.take())
-}
-
 /// **The mask's bar**: Brush and the four shapes on its strip, each with a
 /// tip; with a shape, Edit, Flip, Through and Feather; with Brush, its own
 /// Through.
