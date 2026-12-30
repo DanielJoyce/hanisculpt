@@ -384,10 +384,7 @@ impl Volume {
     }
 
     /// [`Volume::export_mesh`]. `None` if it was stopped.
-    pub(crate) fn export_mesh_telling(
-        &self,
-        stretch: Stretch<'_>,
-    ) -> Option<(ExportMesh, MeshReport)> {
+    pub fn export_mesh_telling(&self, stretch: Stretch<'_>) -> Option<(ExportMesh, MeshReport)> {
         let mut coords: Vec<_> = self.brick_coords().collect();
         // The bricks with data, plus a one brick margin: a brick with no voxels
         // of its own still owns the quads on its low faces, and leaving those

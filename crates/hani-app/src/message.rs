@@ -480,6 +480,15 @@ pub enum ModelsMessage {
     /// The file was read and kept, or why not, or the dialog was
     /// dismissed.
     FileTaken(Option<Result<crate::app::MapName, String>>),
+    /// The place for the picture of a model that is not made ready came into
+    /// view (`app/making.rs`).
+    PictureWanted(crate::app::MapName),
+    /// A making of that number is over: the model is ready, or why not.
+    Made {
+        name: crate::app::MapName,
+        number: u64,
+        made: Result<(), String>,
+    },
     /// Take the model in hand out of the insert brush in hand.
     Removed,
     /// The name being typed for the model in hand, and its being given.

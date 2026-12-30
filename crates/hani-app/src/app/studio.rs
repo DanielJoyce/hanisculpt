@@ -1439,7 +1439,7 @@ impl Hani {
     /// A brush's picture, at the pixels its tile has on the screen.
     /// `of` is how many brushes the palette has.
     pub(super) fn tile_picture(&self, preset: &Preset, of: usize) -> iced::widget::image::Handle {
-        super::swatch::handle(preset, self.read_room(), self.picture_pixels(SWATCH_HEIGHT), of)
+        super::swatch::handle(preset, self.asking(), self.picture_pixels(SWATCH_HEIGHT), of)
     }
 
     /// The brushes at these places of the palette, a button each, the one in
@@ -1466,6 +1466,11 @@ impl Hani {
                 .width(Length::Fill)
                 .height(Length::Fixed(SWATCH_HEIGHT as f32))
                 .content_fit(iced::ContentFit::Contain);
+            let model = preset.add.and_then(|setup| super::Model::of_kind(setup.what));
+            let picture = match model {
+                Some(model) => self.asks_for_its_model(model, picture.into()),
+                None => picture.into(),
+            };
             let face =
                 column![picture, text(name).size(theme::LABEL_SIZE).width(Length::Fill).center(),]
                     .spacing(2.0);
