@@ -88,25 +88,20 @@ mod tests {
         (voxel_size, radius_mm) == (VOXEL_SIZE_MM, MODEL_RADIUS_MM)
     }
 
-    /// A copy of each mesh of the usual ball, if that is what `app` opened
-    /// with, as its body's.
+    /// The meshes of the usual ball, if that is what `app` opened with, as
+    /// its body's: read from the file they are kept in, each start its own.
     pub(super) fn meshes_of_the_kept(app: &Hani) -> Option<MeshedAhead> {
-        static USUAL: OnceLock<MeshedAhead> = OnceLock::new();
         let (voxel_size, body) = (app.doc.voxel_size(), app.doc.active());
         is_the_usual(voxel_size, app.model_radius).then(|| {
-            let kept = USUAL.get_or_init(|| {
-                let mesh = || {
-                    let mut ball = seeded(voxel_size, MODEL_RADIUS_MM);
-                    MeshedAhead::of(&mut [(body, &mut ball)], false, Progress::default().whole())
-                        .expect("nobody stops it")
-                };
-                match super::on_disk::this_build() {
-                    Some((path, stamp)) => super::on_disk::read_or_made(&path, &stamp, body, mesh),
-                    None => mesh(),
-                }
-            });
-            let meshes = kept.meshes.iter().map(|(_, coord, mesh)| (body, *coord, mesh.clone()));
-            MeshedAhead { cavity: kept.cavity, meshes: meshes.collect() }
+            let mesh = || {
+                let mut ball = ball(voxel_size, MODEL_RADIUS_MM);
+                MeshedAhead::of(&mut [(body, &mut ball)], false, Progress::default().whole())
+                    .expect("nobody stops it")
+            };
+            match super::on_disk::this_build() {
+                Some((path, stamp)) => super::on_disk::read_or_made(&path, &stamp, body, mesh),
+                None => mesh(),
+            }
         })
     }
 
