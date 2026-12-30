@@ -20,7 +20,9 @@ use web_time::Instant;
 use hani_core::paint::catch::{Drybrush, Sponge};
 use hani_core::paint::layers::Blend;
 use hani_core::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
-use hani_core::{Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, Stamp, Volume};
+use hani_core::{
+    Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, Stamp, Symmetry, Volume,
+};
 
 /// A capsule from `a` to `b` of radius `r`, signed distance in mm.
 fn capsule(p: Vec3, a: Vec3, b: Vec3, r: f32) -> f32 {
@@ -576,7 +578,13 @@ fn hover() {
                 let at = Vec3::new(turn.cos(), 0.3, turn.sin()).normalize() * 30.0;
                 let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
                 let stamp = Stamp::new(at, at.normalize(), BrushDirection::Add);
-                let dab = Dab { brush, stamp, opacity: 1.0 };
+                let dab = Dab {
+                    brush,
+                    stamp,
+                    pigment: Default::default(),
+                    symmetry: Symmetry::OFF,
+                    centre: Vec3::ZERO,
+                };
                 let began = Instant::now();
                 let mut waited = false;
                 loop {
