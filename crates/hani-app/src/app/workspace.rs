@@ -469,9 +469,47 @@ impl Hani {
         let defaults = self.default_key_names();
         let mode = self.desk.now;
         self.keys.put(mode, key, &name, |at| defaults.get(at).cloned().flatten());
+        self.keep_keys(format!("{name} is on the key {}", key + 1));
+    }
+
+    /// The key of the brush whose key row is up, if a user put it there.
+    pub(super) fn key_to_clear(&self) -> Option<usize> {
+        let key = self.key_of_place(self.key_menu?)?;
+        self.keys.is_set(self.desk.now, key).then_some(key)
+    }
+
+    /// Whether a user has put a brush on any key of the open mode.
+    pub(super) fn keys_set(&self) -> bool {
+        (0..super::keys::KEYS).any(|key| self.keys.is_set(self.desk.now, key))
+    }
+
+    /// That key back to the palette's own brush, and keep the keys.
+    pub(super) fn clear_key(&mut self) {
+        let Some(key) = self.key_to_clear() else {
+            return;
+        };
+        self.key_menu = None;
+        let defaults = self.default_key_names();
+        let own = |at: usize| defaults.get(at).cloned().flatten();
+        self.keys.clear(self.desk.now, key, own);
+        let said = match own(key) {
+            Some(name) => format!("{name} is on the key {}", key + 1),
+            None => format!("nothing is on the key {}", key + 1),
+        };
+        self.keep_keys(said);
+    }
+
+    /// Every key of the open mode back to the palette's own.
+    pub(super) fn reset_keys(&mut self) {
+        self.key_menu = None;
+        self.keys.reset(self.desk.now);
+        self.keep_keys("the keys pick the palette's own brushes".to_string());
+    }
+
+    fn keep_keys(&mut self, said: String) {
         self.status = match self.keys.save() {
-            Ok(()) => format!("{name} is on the key {}", key + 1),
-            Err(why) => format!("{name} is on the key {} until you quit: {why}", key + 1),
+            Ok(()) => said,
+            Err(why) => crate::files::not_kept("the keys", why),
         };
     }
 
@@ -897,6 +935,50 @@ mod tests {
         // Transform's keys are its own.
         update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
         assert_eq!(app.key_of_place(clay), None);
+    }
+
+    /// A key cleared picks the palette's own brush again, and another brush
+    /// can then be put on it; every key of a mode goes back at once, and
+    /// another mode's stay. A brush on the key the palette gives it has
+    /// nothing to clear (issue 268).
+    #[test]
+    fn a_key_is_cleared_and_all_of_them_and_taken_by_another_brush() {
+        let mut app = app();
+        let place_of = |app: &Hani, name: &str| {
+            app.studio.presets.palette().iter().position(|(preset, _)| preset.name == name)
+        };
+        let named = |app: &Hani| {
+            (0..super::super::keys::KEYS).map(|key| app.keyed_place(key)).collect::<Vec<_>>()
+        };
+        let usual = named(&app);
+        let strips = place_of(&app, "Clay strips").expect("Clay strips");
+        let clay = place_of(&app, "Clay").expect("Clay");
+        let clear = |app: &mut Hani, place: usize| {
+            update(app, Message::KeyMenuOpened(place));
+            update(app, Message::KeyCleared);
+        };
+        assert!(!app.keys_set());
+        clear(&mut app, clay);
+        assert!(app.key_menu.is_some(), "a brush with no key of its own was cleared");
+        assert_eq!(named(&app), usual);
+
+        update(&mut app, Message::KeyMenuOpened(strips));
+        update(&mut app, Message::KeyPut(0));
+        clear(&mut app, strips);
+        assert!(app.key_menu.is_none(), "the key row stayed up");
+        assert_eq!(named(&app), usual, "{}", app.status);
+        update(&mut app, Message::KeyMenuOpened(clay));
+        update(&mut app, Message::KeyPut(0));
+        assert_eq!(app.key_of_place(clay), Some(0));
+
+        // Reset is the open mode's.
+        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::KeysReset);
+        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        assert_eq!(app.key_of_place(clay), Some(0), "another mode's keys were reset");
+        update(&mut app, Message::KeysReset);
+        assert_eq!(named(&app), usual);
+        assert!(!app.keys_set());
     }
 
     /// Ctrl with 1 to 4 picks a workspace; the bare digits stay the

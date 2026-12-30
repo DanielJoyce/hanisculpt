@@ -79,11 +79,12 @@ pub(crate) struct Above {
     pub kept: bool,
 }
 
-/// The stack, `metas` and `fields` bottom to top, flattened. See the
-/// module's notes.
+/// The stack, `metas` and `fields` bottom to top, flattened over a bare
+/// surface of the colour `ground`. See the module's notes.
 pub(crate) fn flatten(
     metas: &[LayerMeta],
     fields: &[&PaintField],
+    ground: [u8; 3],
 ) -> Result<Flattened, TooManyLayers> {
     debug_assert_eq!(metas.len(), fields.len(), "a field for each layer");
     let shown = |meta: &LayerMeta| meta.visible && meta.opacity > 0.0;
@@ -110,7 +111,7 @@ pub(crate) fn flatten(
     let keep = lowest.is_none() || (!covered && !metal_coded && room);
 
     let [paint, flakes, chrome, smoother, rougher] =
-        put_together(metas, fields, !keep, None).unwrap_or_default();
+        put_together(metas, fields, !keep, ground, None).unwrap_or_default();
     let mut above = Vec::new();
     let new = |name: &str, meta: LayerMeta, field: PaintField| Above {
         meta: LayerMeta { name: name.to_string(), ..meta },
@@ -156,6 +157,7 @@ pub(crate) fn put_together(
     metas: &[LayerMeta],
     fields: &[&PaintField],
     varnishes: bool,
+    ground: [u8; 3],
     told: Told<'_>,
 ) -> Option<[PaintField; 5]> {
     let shown = |meta: &LayerMeta| meta.visible && meta.opacity > 0.0;
@@ -195,7 +197,7 @@ pub(crate) fn put_together(
                 continue;
             }
             let layers = || bricks.iter().map(|(meta, brick)| (*meta, brick.rgba_at(voxel)));
-            let colour = composite_voxel(layers(), 0.0);
+            let colour = composite_voxel(layers(), 0.0, ground);
             let finish = if finishers.iter().any(|brick| brick.rgba_at(voxel)[3] != 0) {
                 FinishAmounts::from_bytes(finish_voxel(layers(), 0.0))
             } else {
@@ -364,6 +366,7 @@ impl BrickOut {
 
 #[cfg(test)]
 mod tests {
+    use super::super::layers::CLAY;
     use super::*;
     use proptest::prelude::*;
 
@@ -385,7 +388,7 @@ mod tests {
             let back = FinishAmounts::from_bytes(finish_voxel(layers(), 0.0));
             assert!((back.metal - metal).abs() <= 2.0 / 255.0, "{finish:?} came back {back:?}");
             assert!((back.flake - flake).abs() <= 2.0 / 255.0, "{finish:?} came back {back:?}");
-            assert_eq!(composite_voxel(layers(), 0.0), colour, "{finish:?}");
+            assert_eq!(composite_voxel(layers(), 0.0, CLAY), colour, "{finish:?}");
         }
     }
 
@@ -430,7 +433,7 @@ mod tests {
                 LayerMeta { metal: true, chrome: true, ..LayerMeta::plain(2, "Chrome") },
             ];
             let layers = || metas.iter().zip(parts);
-            let back = composite_voxel(layers(), 0.0);
+            let back = composite_voxel(layers(), 0.0, CLAY);
             prop_assert_eq!(&back[..3], &colour[..3]);
             prop_assert!(back[3].abs_diff(coverage) <= 1, "{:?} for {:?}", back, colour);
             let amounts = FinishAmounts::from_bytes(finish_voxel(layers(), 0.0));

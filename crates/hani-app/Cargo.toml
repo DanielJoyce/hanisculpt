@@ -69,14 +69,14 @@ miniz_oxide = "0.8"
 # diff is read by hand. See `docs/DEPENDENCIES.md`.
 #
 # Hand-rolling SHA-256 here is forbidden. This tree has form for hand-rolling
-# (FNV-1a in `report.rs`, the 3MF ZIP writer, the IOKit externs) and this is the
+# (the 3MF ZIP writer, the IOKit externs) and this is the
 # single worst place in the codebase to be clever: it is the check that decides
 # whether network bytes get the execute bit.
 hmac-sha256 = "=1.1.15"
 web-time.workspace = true
 
-# Native only: the folders settings live in, the updater, the bug report's
-# one request and the printer's. None of them builds for the browser, where
+# Native only: the folders settings live in, the updater
+# and the printer's request. None of them builds for the browser, where
 # there are no such folders, no socket and no executable to replace. See
 # `docs/WEB.md`.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -116,12 +116,6 @@ minisign-verify = "=0.3.2"
 # updater runs the system's `curl` (`src/net.rs`). `ureq`, rustls and its
 # root certificates went on 2026-11-27 with the TinkerAtlas bug report, its
 # third user (`docs/DEPENDENCIES.md`, proposal 4).
-
-# Stylus pressure is read straight from the kernel's evdev interface. That sits
-# below the display server, so one code path covers X11, XWayland and Wayland,
-# and it works with any tablet the kernel has a driver for rather than a list of
-# vendors. Nothing else in the stack can supply it: iced 0.14 drops winit's
-# force field, and winit 0.30 only ever had it for touch.
 
 # In a browser, a panic's message to the console: without it a panic there
 # reads only "unreachable". Both already in the graph through winit.

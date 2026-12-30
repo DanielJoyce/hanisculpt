@@ -349,7 +349,7 @@ impl Hani {
         }
         self.status = match written {
             Ok(()) => format!("insert brush made: {name}"),
-            Err(why) => format!("insert brush made until the application closes: {why}"),
+            Err(why) => crate::files::not_kept(&name, why),
         };
     }
 
@@ -394,7 +394,7 @@ impl Hani {
         self.add_changed(AddMessage::Chosen(Some(insert_of(model))));
         self.status = match written {
             Ok(()) => format!("{} added to {name}", model.label()),
-            Err(why) => format!("{} added to {name}, {why}", model.label()),
+            Err(why) => format!("{} added to {name}; {why}", model.label()),
         };
     }
 
@@ -420,7 +420,7 @@ impl Hani {
         self.add_changed(AddMessage::Chosen(Some(next.map_or(Insert::Nothing, insert_of))));
         self.status = match written {
             Ok(()) => format!("{} taken out of {name}", model.label()),
-            Err(why) => format!("{} taken out of {name}, {why}", model.label()),
+            Err(why) => format!("{} taken out of {name}; {why}", model.label()),
         };
         Ok(())
     }
@@ -453,7 +453,7 @@ impl Hani {
         self.add_changed(AddMessage::Chosen(Some(insert_of(renamed))));
         self.status = match written {
             Ok(()) => format!("{} is called {} now", from.as_str(), to.as_str()),
-            Err(why) => format!("{} is called {} now, {why}", from.as_str(), to.as_str()),
+            Err(why) => format!("{} is called {} now; {why}", from.as_str(), to.as_str()),
         };
         Ok(())
     }
@@ -467,15 +467,15 @@ impl Hani {
         };
         let palette = self.studio.presets.palette();
         let Some(kept) = palette.iter().find(|(preset, _)| preset.name == group.name) else {
-            return Err(format!("but {} is not on the palette any more", group.name));
+            return Err(format!("{} is not on the palette any more", group.name));
         };
         let preset = Preset { models: group.models.clone(), ..kept.0.clone() }.settled();
         drop(palette);
         if !self.studio.presets.put(preset.clone()) {
-            return Err("but there is no room to keep the brush".to_string());
+            return Err("there is no room to keep the brush".to_string());
         }
         Presets::write(&self.places, &preset)
-            .map_err(|why| format!("kept until the application closes: {why}"))
+            .map_err(|why| crate::files::not_kept(&group.name, why))
     }
 
     /// A model's picture, at the pixels it has on its button.
