@@ -225,7 +225,7 @@ fn the_back_of_a_leaf_takes_no_more_than_the_way_it_faces_says() {
                             continue;
                         }
                         let (now, faces) =
-                            (takes(Some(&behind), &side, voxel, slope), side.takes(slope));
+                            (takes(Some(&behind), [&side], voxel, slope)[0], side.takes(slope));
                         assert!(
                             now <= faces + 0.02,
                             "{half} thick, {radius} mm at {x}, {y}: {now} at {at}, not {faces}"
