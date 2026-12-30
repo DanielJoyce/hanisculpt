@@ -2285,15 +2285,15 @@ that it reaches the clock, that the clock does not ring early, and that a
 deadline past rings; how late a ring may come is not held, for that
 would be a test by the wall clock, which load breaks (issue 288). In a
 browser the timer is a timeout of the page's, which sleeps first and is
-cleared when its deadline is dropped. The SpaceMouse's reader thread wakes the window through a
-subscription (`SpaceMouse::wakes`), as does the kernel's pen reader while
-Preferences shows its readout (`Tablet::wakes`); each listens before the
-window asks whether it wants frames, so that an event in between is not
-lost. **Preferences up with the kernel's pen in range costs full frames**
-for as long as both are so: that readout is live by frames. (Since
-issue 270, piece 5, only with Preferences' PEN panel open: shut, the
-readout is not drawn, the reader is not listened to and no frames are
-asked for it; nor for a lit row of a shut TABLET BUTTONS or SPACEMOUSE.)
+cleared when its deadline is dropped. The SpaceMouse's reader thread wakes
+the window through a subscription (`SpaceMouse::wakes`), as does the
+kernel's pen reader while Preferences shows its readout (`Tablet::wakes`);
+each listens before the window asks whether it wants frames, so that an
+event in between is not lost. **Preferences up with the kernel's pen in
+range costs full frames** for as long as both are so: that readout is live
+by frames. (Since issue 270, piece 5, only with Preferences' PEN panel open:
+shut, the readout is not drawn, the reader is not listened to and no frames
+are asked for it; nor for a lit row of a shut TABLET BUTTONS or SPACEMOUSE.)
 
 The pen on Wayland is read by a redraw and nothing else (a window that
 asks the compositor for the pen is sent no mouse for it), so its widget
@@ -4891,9 +4891,9 @@ On the reference that is about 340 s where it was about 420 (arithmetic, by the
 
 - **The shared cause was the shape a map is stamped by.** `Relief::of` builds it
   at three sizes, and the finest, 128 voxels across, is about seven tenths of
-  that. No stamp of these tests was large enough to read it. They now ask for
-  `Relief::for_small_stamps`, which leaves it out, and one test still asks
-  that there are three.
+  that. No stamp of these tests was large enough to read it. They were given a
+  shape without it; since "The brushes' pictures" below, each size is built
+  when a stamp first reads it, and the tests ask for what the application does.
 - **The mirror tests of paint rolled a body's relief again for each touch.** The
   touches now go one after another over one body, whose relief paint does not
   change.
@@ -5035,7 +5035,7 @@ application. It has since been kept on disk (issue 840, below).
 Issue 840. Each test process meshed the starting ball again (above, "A
 process a test"); the meshes are now kept in a file beside the test binary,
 stamped with the binary's path, length and time, made by one process under
-a lock and read by the rest (`app/starting_ball/on_disk.rs`).
+a lock and read by the rest (`app/kept_by_tests.rs`).
 
 **What was measured, and with what.** The same container, four tests and
 four rayon threads at a time, the application's tests, one run each way:
@@ -5126,7 +5126,7 @@ less at the median, 36 s in all; the others are as they were.
 the processes. About 40 are the starts (28 ms each over the 5 that a start in
 a warm process takes, arithmetic) and 8 the empty processes (3.3 ms each). A
 rayon pool a process had been some 47 ("Not rayon's threads", above). The rest
-is not accounted for.
+is mostly the brushes' pictures ("The brushes' pictures", below).
 
 Not done: the ball itself, 16 ms a start and some 23 s of the run
 (arithmetic). It is memory that a test needs if it reads the ball at all; a
@@ -5171,6 +5171,65 @@ step now, and the test makes its two files once in place of once a run. On the
 build machine the test's processor time (`time`, the load about 8 to 15) went
 from about 38 s, the mean of four, to 17 to 18.5 s, three runs. No case is
 dropped, and no cap is changed.
+
+### The brushes' pictures (2026-12-30)
+
+What "What a test's start reads" could not account for. Each test was run in one shared
+process and in a process of its own (a four-core container, one rayon thread,
+one run each): 569 s against 725. Of the 155 between them 129 are the starts,
+and of the rest most is in few tests: 49 cost over a second more each in a
+process of their own, 88 s together. One of them profiled is the palette. It
+draws a picture of each of the 31 brushes that come with the application, by
+running the brush over a slab (`app/swatch.rs`), and that is made once a
+process. (Reading the ball's meshes from their file is 2.9 ms a start, some
+4 s of the run.)
+
+**Made cheaper, for the application too,** which waits for them the first time
+the palette is drawn. `what_the_pictures_cost`, the dev profile, the same
+container:
+
+| | one rayon thread | four |
+|---|---:|---:|
+| before | 1,991 ms | 1,149 ms |
+| after | 765 | 726 |
+
+- **A map's shape is built at the size a stamp reads.** `Relief::of` built three
+  sizes, up to 128 voxels across; a picture's stamp is 45 across and reads
+  the 32. Each is now built when a stamp first reads it. That alone put the
+  wait into the first drag to reach a size, 61 to 76 ms at 64 voxels and 227 to
+  287 at 128 (release, `what_a_stamp_costs`), so taking up a map builds them on
+  a thread beside the window (`maps::take_up`); in a browser, there and then.
+- **The voxeliser passes over a triangle that is surely farther** from a voxel
+  than one it has: the triangle's box is asked before the triangle. The field
+  is the same to the bit (`io/voxelise/near_tests.rs`). It is every import's.
+  The import bench, one thread, two runs each, in ms:
+
+| Voxel | Before | After |
+|---|---:|---:|
+| 0.5 mm | 2,537 and 2,462 | 1,276 and 1,265 |
+| 0.25 mm | 3,483 and 3,341 | 1,879 and 1,966 |
+| 0.125 mm | 6,498 and 6,219 | 5,225 and 4,758 |
+
+**Kept on disk for the tests.** One process of a run makes the slabs and the
+others read them, as they do the ball's meshes (`app/kept_by_tests.rs`). The
+file is 10.6 MB. The test profiled went from 1.9 s to 0.06.
+
+**The whole suite.** The 2,553 tests that every one of these runs had, a
+process each, four at a time, four rayon threads, two runs each: 705 and 710 s
+of processor time before, 644 and 661 after. The second pair was run an hour
+or more after the first, and not in turn with it.
+
+What the container shows is not what CI does: the 6 in a hundred of "What a
+test's start reads" did not show there (its test step on an EPYC 9V45 took
+686 s before and 686 after). What CI made of this one is in its pull request.
+
+**Tried and dropped:** settling Smooth's stamps by frames in a picture, as the
+application does in a stroke: 381 ms for its 400.
+
+Not done: Smooth's picture is over half of what is left, 416 ms of 765. A brush
+with no push is run eight times over the ripples, and each stamp of Smooth
+makes a blurred copy of the field and the distances to it. No one part of that
+stands out, and fewer stamps would be another picture.
 
 ### Where the common operations' time goes (2026-12-23, issue 667)
 

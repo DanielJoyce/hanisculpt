@@ -81,7 +81,7 @@ pub(super) fn held_out() -> VectorMap {
 }
 
 pub(super) fn relief_of(map: &VectorMap) -> Relief {
-    Relief::for_small_stamps(map).expect("a shape")
+    Relief::of(map).expect("a shape")
 }
 
 /// `volume` with `relief` set down at each of `seats` in one open stroke,
@@ -266,7 +266,7 @@ proptest! {
         twin in any::<bool>(),
         turned in prop::bool::weighted(0.2),
     ) {
-        let Ok(relief) = Relief::for_small_stamps(&bumps(&drawn)) else {
+        let Ok(relief) = Relief::of(&bumps(&drawn)) else {
             return Ok(());
         };
         let centre = MIDDLE - Vec3::Z * 60.0;

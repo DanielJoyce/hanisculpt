@@ -788,6 +788,14 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   asks again. If a question is up already when the update is in place, that
   one stays, and you restart from there when you like. Quitting while it
   installs only quits: the next start uses the new build.
+- HaniSculpt keeps what the last update was in the file `update.state`, and
+  takes no older one after it. If that file is damaged it says so when it
+  starts, and looks for no updates until you delete it, with HaniSculpt
+  closed. It is in
+  `~/.local/state/hanisculpt` on Linux,
+  `~/Library/Application Support/hanisculpt/State` on macOS and
+  `%LOCALAPPDATA%\hanisculpt` on Windows, or in `hanisculpt` under the folder
+  that `XDG_STATE_HOME` names, where that is set.
 - Two HaniSculpts can be open at once. Each saves aside under a name of its
   own, and neither offers, moves or takes away the copy the other is
   writing. If one of them crashes, the next start offers its work. A folder

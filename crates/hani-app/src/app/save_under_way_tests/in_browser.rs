@@ -3,7 +3,8 @@
 //! What may be done while a browser is keeping a sculpt (`app/shelf.rs`,
 //! issue 660). The same code runs on the desktop, so it is driven here. The
 //! task that asks the browser is dropped, and the test is the browser: it
-//! answers with [`Browser::answer`], when it likes.
+//! answers with [`Browser::answer`], when it likes. The store itself is tested
+//! in a browser, by `scripts/web_store_test.py`.
 
 use std::collections::HashMap;
 use std::sync::Arc;

@@ -326,6 +326,7 @@ fn a_failed_export_leaves_the_older_files() {
     let older = files_in(&folder);
     export_to(&mut app, format, &target(&folder, format));
     assert!(app.status.starts_with("could not write"), "{}", app.status);
+    assert!(app.status.contains("model_2.png: "), "another file is named: {}", app.status);
     assert!(app.status_line().1, "the failure is not said as one");
     assert!(files_in(&folder) == older, "a failure left other files");
 
@@ -357,9 +358,9 @@ fn a_full_disk_leaves_nothing() {
         })?;
         Ok(vec![first, second])
     };
-    let path = folder.join("model.obj");
-    let came_to = put_in_place(files(), &path, &progress).expect("it was not stopped");
-    assert!(came_to.unwrap_err().starts_with("could not write"));
+    let came_to = put_in_place(files(), &progress).expect("it was not stopped");
+    let said = came_to.unwrap_err();
+    assert!(said.starts_with("could not write") && said.contains("model.obj: "), "{said}");
     assert!(files_in(&folder) == older, "a full disk left other files");
 }
 
@@ -566,7 +567,7 @@ fn a_slow_write(app: &mut Hani, folder: &Path, past_stopping: bool) {
         // wait seen. One that does has a minute for it here.
         std::thread::sleep(Duration::from_millis(100));
         if past_stopping {
-            ready.expect("written").put().expect("put in place");
+            ready.ok().expect("written").ready.put().expect("put in place");
         }
         None
     };
@@ -600,16 +601,125 @@ fn a_close_lets_an_export_past_stopping_finish() {
     assert!(no_part_in(&folder));
 }
 
-/// What names the others is put in place last: seen by giving the OBJ the name
-/// of its own materials, where the last of the two is the one that stays.
+/// Files of one export written to parts, each of its own name for bytes.
+fn written(folder: &Path, names: &[&str]) -> Vec<Written> {
+    let progress = Progress::default();
+    let steps = Steps::new(progress.whole(), 1);
+    let one = |name: &&str| {
+        let written = part(&folder.join(name), &steps, |out| out.write_all(name.as_bytes()));
+        written.unwrap_or_else(|refused| panic!("{}", refused.words()))
+    };
+    names.iter().map(one).collect()
+}
+
+/// The disk refuses one of several files as it is put in place, after others
+/// are: what is said names it, and which are new and which are not. A part that
+/// is gone is refused as a disk would.
+#[test]
+fn a_file_refused_as_it_is_put_in_place_is_named_with_the_others() {
+    let folder = Scratch::new("export-put-refused");
+    let names = ["a_1.png", "a_2.png", "a_3.png", "a_4.png", "a.mtl", "a.obj"];
+    for (refused, says) in [
+        (0, "; not written: a_2.png, a_3.png, a_4.png and 2 more"),
+        (1, "; new: a_1.png; not written: a_3.png, a_4.png, a.mtl and 1 more"),
+        (4, "; new: a_1.png, a_2.png, a_3.png and 1 more; not written: a.obj"),
+        (5, "; new: a_1.png, a_2.png, a_3.png and 2 more"),
+    ] {
+        for name in names {
+            std::fs::write(folder.join(name), b"older").expect("an older file");
+        }
+        let before = files_in(&folder);
+        let mut files = written(&folder, &names[..refused]);
+        let kept = files_in(&folder);
+        files.extend(written(&folder, &names[refused..=refused]));
+        let part = files_in(&folder).into_keys().find(|name| !kept.contains_key(name));
+        std::fs::remove_file(folder.join(part.expect("a part"))).expect("the part goes");
+        files.extend(written(&folder, &names[refused + 1..]));
+        let came_to = put_in_place(Ok(files), &Progress::default()).expect("it was not stopped");
+        let said = came_to.expect_err("it was put in place");
+        assert!(said.starts_with("could not write "), "{said}");
+        assert!(said.contains(&format!("{}: ", names[refused])), "{said}");
+        assert!(said.ends_with(says), "{said}");
+        let mut there = before;
+        for name in &names[..refused] {
+            there.insert(name.to_string(), name.as_bytes().to_vec());
+        }
+        assert!(files_in(&folder) == there, "{refused}: what is there is not what is said");
+    }
+}
+
+/// What names the others is put in place last.
 #[test]
 fn what_names_the_others_is_put_in_place_last() {
     let folder = Scratch::new("export-order");
+    let app = painted_bodies();
+    let format = ExportFormat::Textured;
+    let export = app.export_as_it_is(format, &target(&folder, format));
+    let progress = Progress::default();
+    let spec = export.tolerance_mm.map(DecimateSpec::within);
+    let made = export.doc.export_bodies_telling(&export.visible, spec, progress.whole());
+    let (mut bodies, _) = made.expect("made");
+    let paint = export.painted(&mut bodies, progress.whole()).expect("painted");
+    let steps = Steps::new(progress.whole(), 1);
+    let project = threemf::Project::default();
+    let files = parts(format, &bodies, &paint, &project, &export.path, &steps);
+    let files = files.unwrap_or_else(|refused| panic!("{}", refused.words()));
+    let names: Vec<_> = files.iter().map(|file| file.path.file_name().expect("a name")).collect();
+    assert_eq!(names, ["model_1.png", "model_2.png", "model.mtl", "model.obj"]);
+}
+
+/// Two files of one export that would go to one place, the one over the other,
+/// are refused, and what is there stays: the model given its materials' name, in
+/// any case, as some disks have one file by both.
+#[test]
+fn two_files_of_an_export_do_not_go_to_one_place() {
     let mut app = painted_bodies();
-    let path = folder.join("model.mtl");
-    export_to(&mut app, ExportFormat::Textured, &path);
-    let there = std::fs::read_to_string(&path).expect("the file");
-    assert!(there.contains("mtllib model.mtl"), "the materials came after the model");
+    for name in ["model.mtl", "model.MTL"] {
+        let folder = Scratch::new("export-one-place");
+        let path = folder.join(name);
+        std::fs::write(&path, b"older").expect("an older file");
+        let older = files_in(&folder);
+        export_to(&mut app, ExportFormat::Textured, &path);
+        assert!(app.status.ends_with("another file of the export goes there"), "{}", app.status);
+        assert!(files_in(&folder) == older, "{name}: a file was put in place");
+    }
+}
+
+/// Nor by a link, however it says where it goes.
+#[cfg(unix)]
+#[test]
+fn a_link_does_not_put_two_files_of_an_export_in_one_place() {
+    let mut app = painted_bodies();
+    for through in ["", "out", "linked"] {
+        let folder = Scratch::new("export-one-place-linked");
+        let out = folder.join("out");
+        std::fs::create_dir(&out).expect("a folder");
+        std::os::unix::fs::symlink("out", folder.join("linked")).expect("a link to it");
+        std::fs::write(out.join("model.obj"), b"older").expect("an older file");
+        let whole = folder.join(through).join("model.obj");
+        let to = if through.is_empty() { Path::new("model.obj") } else { &whole };
+        std::os::unix::fs::symlink(to, out.join("model.mtl")).expect("a link");
+        let older = files_in(&out);
+        export_to(&mut app, ExportFormat::Textured, &out.join("model.obj"));
+        assert!(app.status.ends_with("another file of the export goes there"), "{}", app.status);
+        assert!(files_in(&out) == older, "{to:?}: a file was put in place");
+    }
+}
+
+/// A picture that cannot be written is the file that is named, and not the
+/// model: here it is a link into a folder that is not there.
+#[cfg(unix)]
+#[test]
+fn a_picture_that_cannot_be_written_is_named() {
+    let format = ExportFormat::Textured;
+    let mut app = painted_bodies();
+    let folder = Scratch::new("export-picture-refused");
+    std::os::unix::fs::symlink("gone/model_2.png", folder.join("model_2.png")).expect("a link");
+    export_to(&mut app, format, &target(&folder, format));
+    assert!(app.status.starts_with("could not write "), "{}", app.status);
+    assert!(app.status.contains("model_2.png: "), "{}", app.status);
+    let there: Vec<_> = files_in(&folder).into_keys().collect();
+    assert_eq!(there, ["model_2.png"]);
 }
 
 /// Stopped, a file is not begun, and one that is begun goes no further.

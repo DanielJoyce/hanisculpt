@@ -19,8 +19,8 @@
 //!   taken in at the start and left as it is (`app/library/moving.rs`).
 //! * **Making them shapes.** A map is made a shape once, when it is first
 //!   wanted, and the shape is kept for as long as the application runs
-//!   ([`relief`]): it takes a fifth of a second in the build the tests
-//!   run in (measured: `what_a_stamp_costs` in the core).
+//!   ([`relief`]), its finer sizes built when it is taken up ([`take_up`]).
+//!   What each takes: `what_a_stamp_costs` in the core.
 //!
 //! In a browser there is no directory: a map taken in is held for the
 //! session.
@@ -204,6 +204,26 @@ pub(super) fn relief(map: MapOf) -> Result<Arc<Relief>, String> {
     shape_of(map, located)
 }
 
+/// A map taken up: made a shape if it was not, and the finer sizes of it,
+/// which only a large stamp reads, built beside the window. So a drag that
+/// comes to one finds it, or waits for what is left of it; found by the drag
+/// alone it was a quarter of a second of it (`what_a_stamp_costs`). In a
+/// browser, which has no thread for it, they are built here.
+pub(super) fn take_up(map: MapOf) -> Result<(), String> {
+    let relief = relief(map)?;
+    if relief.is_built() {
+        return Ok(());
+    }
+    if super::in_browser::BROWSER {
+        relief.build();
+        return Ok(());
+    }
+    // Where there is no thread or no pool to be had, the stamp that wants a
+    // size builds it.
+    let _ = super::long_work::beside_the_window(move || relief.build());
+    Ok(())
+}
+
 /// [`relief`], from a library of the caller's choosing.
 #[cfg(test)]
 pub(super) fn relief_in(library: &Library, map: MapOf) -> Result<Arc<Relief>, String> {
@@ -267,6 +287,10 @@ pub(super) mod tests {
     use glam::Vec3;
     use hani_core::testing::Scratch;
 
+    use crate::app::adding::Insert;
+    use crate::app::test_support;
+    use crate::message::{AddMessage, Message};
+
     /// An OpenEXR file of `width` by `height`, each pixel from `pixel`.
     pub(crate) fn exr_of(
         width: usize,
@@ -281,6 +305,22 @@ pub(super) mod tests {
         let mut bytes = std::io::Cursor::new(Vec::new());
         image.write().non_parallel().to_buffered(&mut bytes).expect("writing");
         bytes.into_inner()
+    }
+
+    /// A map taken up has its finer sizes built with no stamp asking for one,
+    /// so that no drag waits for the whole of one.
+    #[test]
+    fn a_map_taken_up_has_every_size_built_beside() {
+        let map = MapOf::BuiltIn(BuiltInMap::Horn);
+        let mut app = test_support::app();
+        let chosen = AddMessage::Chosen(Some(Insert::Map(map)));
+        let _ = app.update(Message::Add(chosen));
+        let shape = relief(map).expect("a shape");
+        test_support::waited_for("the finer sizes", move || {
+            while !shape.is_built() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        });
     }
 
     /// A map file is read as it was written: red across, green up, blue
