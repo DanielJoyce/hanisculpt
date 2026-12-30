@@ -69,7 +69,7 @@ impl Hani {
     /// The ball the camera is allowed to aim inside: everything the document
     /// holds, plus nothing.
     ///
-    /// Over [`Document::world_bounds`] and not the active body, because a user
+    /// Over [`Document::measured_bounds`] and not the active body, because a user
     /// panning across a two body document is doing something reasonable and
     /// must not be fenced into whichever one happens to be selected. The union
     /// spans the gaps between bodies, which for a camera bound is the safe
@@ -79,7 +79,7 @@ impl Hani {
     /// Falls back to the starting ball when the document is empty, so a new
     /// file still has somewhere legal to look.
     pub(super) fn document_ball(&self) -> (Vec3, f32) {
-        match self.doc.world_bounds() {
+        match self.doc.measured_bounds() {
             Some((low, high)) => ((low + high) * 0.5, ((high - low).length() * 0.5).max(1.0e-3)),
             None => (Vec3::ZERO, MODEL_RADIUS_MM),
         }
@@ -91,10 +91,11 @@ impl Hani {
     /// Two subsystems take the eye-to-target distance as the eye-to-MODEL
     /// distance and would break silently without it: [`OrbitCamera::far`] is
     /// both the far plane and the length of every pick ray, and
-    /// [`OrbitCamera::near`] is a hundredth of the distance. Let the target
-    /// wander a long way from the model and the model goes behind the far plane
-    /// -- measured, at 2405 mm from the eye against a far plane of 2318: it is
-    /// not drawn and it is not pickable, and nothing says so.
+    /// [`OrbitCamera::near`], in perspective, a hundredth of the distance
+    /// (orthographic, both reach a set way either side of the target). Let
+    /// the target wander a long way from the model and the model goes behind
+    /// the far plane, measured at 2405 mm from the eye against a far plane of
+    /// 2318: it is not drawn and it is not pickable, and nothing says so.
     ///
     /// So the fence stays the document's own ball, in millimetres. **Widening
     /// it in proportion to the distance was tried and is what produced that
@@ -102,7 +103,7 @@ impl Hani {
     /// harmless when the eye is even further away, which is true of the camera
     /// alone and false of the two derived quantities above.
     ///
-    /// It is [`Document::world_bounds`] and not the active body, because a user
+    /// It is [`Document::measured_bounds`] and not the active body, because a user
     /// panning across a two body document is doing something reasonable and
     /// must not be fenced into whichever one happens to be selected.
     ///
@@ -113,15 +114,24 @@ impl Hani {
     /// **What keeps the fence from being felt is that the wheel no longer
     /// pushes the target at it**; see [`Hani::navigation_anchor`].
     fn contain_target(&mut self) {
+        self.camera = self.contained(self.camera);
+    }
+
+    /// `camera` as a gesture leaves it: aimed inside [`Hani::document_ball`],
+    /// at the nearest point of it from outside, and between the ends of its
+    /// zoom. What a project file keeps and what one is opened to, so that a
+    /// view of a model grown smaller opens as the next gesture leaves it.
+    pub(super) fn contained(&self, mut camera: OrbitCamera) -> OrbitCamera {
         let (centre, radius) = self.document_ball();
-        if !self.camera.target.is_finite() {
-            self.camera.target = centre;
-            return;
+        let offset = camera.target - centre;
+        if !camera.target.is_finite() {
+            camera.target = centre;
+        } else if offset.length() > radius {
+            camera.target = centre + offset.normalize() * radius;
         }
-        let offset = self.camera.target - centre;
-        if offset.length() > radius {
-            self.camera.target = centre + offset.normalize() * radius;
-        }
+        camera.target_outside = 0.0;
+        camera.distance = camera.distance.clamp(camera.min_distance(), camera.max_distance());
+        camera
     }
 
     /// Tell the camera the lattice and extent it should measure itself against.
@@ -131,11 +141,15 @@ impl Hani {
     /// imported into, or grown. Called from the same places
     /// [`Hani::refresh_model_radius`] is.
     pub(super) fn refresh_camera_lattice(&mut self) {
-        let radius = self
-            .doc
-            .world_bounds()
-            .map_or(MODEL_RADIUS_MM, |(low, high)| ((high - low).length() * 0.5).max(1.0e-3));
+        let radius = self.document_ball().1;
         self.camera.set_lattice(self.doc.voxel_size(), radius);
+        // A model that grew smaller may have left the target outside it, to be
+        // brought in by the next gesture; until then the view reaches the
+        // model from where it looks, or it is behind the far plane. A target
+        // held at the very edge is inside, whatever its rounding.
+        let away = self.camera.target.distance(self.document_ball().0);
+        self.camera.target_outside =
+            if away.is_finite() && away > radius * 1.001 { away } else { 0.0 };
 
         // **The bounds moved, so the distance has to be brought inside them.**
         //
@@ -154,10 +168,14 @@ impl Hani {
         // old ones, the near and far planes among them (issue 672).
         // `publish_camera` is safe to call from here because it does not
         // itself call back into this function.
-        self.camera.distance =
-            self.camera.distance.clamp(self.camera.min_distance(), self.camera.max_distance());
+        //
+        // The floor alone. Past a ceiling that came down with the model, as
+        // with a target left outside it, the view waits for the next gesture
+        // ([`Hani::contained`]).
+        self.camera.distance = self.camera.distance.max(self.camera.min_distance());
         let mut published = self.shared.camera_snapshot();
         published.set_lattice(self.doc.voxel_size(), radius);
+        published.target_outside = self.camera.target_outside;
         if published != self.camera {
             // The view itself was moved, here or by the caller.
             self.publish_camera();
@@ -235,8 +253,8 @@ impl Hani {
     ///   the length of every pick ray -- stops reaching the model. Measured at
     ///   2405 mm from the eye against a far plane of 2318: the model is not
     ///   drawn and not pickable, and nothing says so.
-    /// - [`OrbitCamera::near`] is a hundredth of the distance, so far enough
-    ///   out the same drift clips the near side too.
+    /// - [`OrbitCamera::near`], in perspective, is a hundredth of the
+    ///   distance, so far enough out the same drift clips the near side too.
     ///
     /// Two anchors are off the model, and both are handled by falling back:
     ///
@@ -370,7 +388,7 @@ impl Hani {
         self.refresh_overlay();
 
         self.status = format!(
-            "turned the model, {:.0} ms -- turn it back the same way to undo",
+            "turned the model, {:.0} ms; turn it back the same way to undo",
             started.elapsed().as_secs_f64() * 1000.0
         );
         log::info!("{}", self.status);
@@ -832,6 +850,188 @@ mod free_camera_tests {
             "a background drag walked the target from {target:?} to {:?}",
             app.camera.target
         );
+    }
+
+    /// The model measured anew, as after every remesh, does not move the
+    /// view: a target that a smaller model leaves outside stays where it is
+    /// until a gesture, and what is drawn through is what the application
+    /// has.
+    #[test]
+    fn a_model_measured_anew_does_not_move_the_view() {
+        let mut app = crate::app::test_support::with_ball(MODEL_RADIUS_MM);
+        app.camera.target = Vec3::X * 28.0;
+        app.publish_camera();
+        app.doc = hani_core::Document::from_volume({
+            let mut small = Volume::new(app.doc.voxel_size());
+            small.seed_sphere(Vec3::ZERO, 1.0);
+            small
+        })
+        .into();
+        app.refresh_camera_lattice();
+        assert_eq!(app.camera.target, Vec3::X * 28.0, "the view moved by itself");
+        assert_eq!(app.shared.camera_snapshot(), app.camera);
+        app.publish_camera();
+        assert!(app.camera.target.x < 27.0, "a gesture left it at {}", app.camera.target);
+    }
+
+    /// What is left of the model once a body is deleted is drawn, though it is
+    /// small and lies far beyond the one the view looks at: it was behind the
+    /// far plane of its own size until the next gesture.
+    #[test]
+    fn what_is_left_far_from_the_view_is_drawn() {
+        // Orthographic, past the room there always is for the scenery.
+        for (orthographic, gap) in [(false, 120.0), (true, 9000.0)] {
+            let mut app = crate::app::test_support::with_ball(20.0);
+            crate::app::test_support::ball_seen(&mut app, orthographic);
+            let ball = app.doc.active();
+            let away = app.camera.target + app.camera.forward() * gap;
+            let mut bead = Volume::new(app.doc.voxel_size());
+            bead.seed_sphere(away, 3.0);
+            bead.mark_everything_dirty();
+            app.doc.add_body("Bead", bead);
+            app.rebuild_everything();
+            app.camera.target = Vec3::ZERO;
+            app.publish_camera();
+            update(&mut app, Message::BodySelected(ball));
+            update(&mut app, Message::BodyDeleted);
+            if app.pending_delete.is_some() {
+                update(&mut app, Message::BodyDeleteConfirmed);
+            }
+            assert_eq!(app.doc.body_count(), 1, "{}", app.status);
+            let drawn = app.shared.camera_snapshot();
+            assert_eq!(drawn.target, Vec3::ZERO, "the view moved");
+            // The zoom goes out as far as the bead's own size lets it.
+            let (centre, radius) = app.document_ball();
+            let mut own = drawn;
+            own.set_lattice(app.doc.voxel_size(), radius);
+            assert_eq!(drawn.max_distance(), own.max_distance());
+            let clip = drawn.view_projection(SIZE.x / SIZE.y) * away.extend(1.0);
+            let depth = clip.z / clip.w;
+            assert!((0.0..1.0).contains(&depth), "at {depth}, orthographic {orthographic}");
+            // Kept in a file as the next gesture has it, which opens so.
+            let kept = app.current_view();
+            app.publish_camera();
+            assert_eq!(app.camera.target_outside, 0.0, "it reaches further than it need");
+            app.apply_view(&kept);
+            assert!(!app.status.contains("re-framed"), "{}", app.status);
+            assert!(app.camera.target.distance(kept.camera_target) < 1.0e-3);
+            // Zoomed out as far as it goes, and measured again: it stays.
+            for _ in 0..200 {
+                app.camera.zoom_by_about(OrbitCamera::zoom_factor(-3.0), app.camera.target);
+            }
+            app.publish_camera();
+            assert!(app.camera.target.distance(centre) <= radius + 1.0e-3);
+            let before = app.camera;
+            app.refresh_model_radius();
+            assert_eq!(app.camera, before, "the view moved with nobody touching it");
+        }
+    }
+
+    /// A view at the edge of the model, on any side of it, and one zoomed all
+    /// the way out, saved to a file and opened by another application: each
+    /// is where it was, and none is framed anew.
+    #[test]
+    fn a_view_at_the_edge_of_the_model_opens_where_it_was() {
+        let directory = hani_core::testing::Scratch::new("view-at-the-edge");
+        let path = directory.join("edge.hani");
+        let mut app = crate::app::test_support::with_ball(10.0);
+        for (step, notches) in [(0, 0), (31, 0), (77, 0), (120, 400), (199, 0)] {
+            let (turn, rise) = (step as f32 * 2.4, step as f32 / 100.0 - 1.0);
+            let level = (1.0 - rise * rise).max(0.0).sqrt();
+            app.camera.target = Vec3::new(turn.cos() * level, rise, turn.sin() * level) * 100.0;
+            for _ in 0..notches {
+                app.camera.zoom_by(OrbitCamera::zoom_factor(-3.0));
+            }
+            app.publish_camera();
+            app.save_project(&path);
+            if step == 0 {
+                // Every side of it, without the file.
+                for side in 0..500 {
+                    let mut turned = app.current_view();
+                    let (centre, radius) = app.document_ball();
+                    let way = Vec3::new(side as f32 - 250.0, 40.0, (side * 37 % 101) as f32 - 50.0);
+                    app.camera.target = centre + way * radius;
+                    app.publish_camera();
+                    turned.camera_target = app.current_view().camera_target;
+                    app.apply_view(&turned);
+                    assert!(!app.status.contains("re-framed"), "side {side}");
+                }
+                app.open_project(&path);
+            }
+            let mut opened = Hani::with_tablet(crate::tablet::Tablet::inert());
+            opened.open_project(&path);
+            assert!(!opened.status.contains("re-framed"), "step {step}: {}", opened.status);
+            let (was, is) = (app.camera, opened.camera);
+            assert!(was.target.distance(is.target) < 1.0e-2, "step {step}: {was:?} {is:?}");
+            let out = (is.distance / was.distance - 1.0).abs();
+            assert!(out < 1.0e-3, "step {step}: {was:?} {is:?}");
+        }
+    }
+
+    /// What the camera is held to shrinks with the model and is the same once
+    /// it is read from a file; and the view stays where it is as the model
+    /// shrinks round it, until a gesture.
+    #[test]
+    fn a_view_of_a_model_carved_smaller_opens_where_the_next_gesture_has_it() {
+        let directory = hani_core::testing::Scratch::new("carved-smaller");
+        let path = directory.join("carved.hani");
+        for notches in [0, 400] {
+            let mut app = crate::app::test_support::with_ball(20.0);
+            let (centre, before) = app.document_ball();
+            app.camera.target = centre + Vec3::X * before;
+            for _ in 0..notches {
+                app.camera.zoom_by(OrbitCamera::zoom_factor(-3.0));
+            }
+            app.publish_camera();
+            let looked = app.camera;
+            // All of it but the part at negative X, as the cut takes it.
+            let plane = hani_core::clip::ClipPlane::new(Vec3::X * -12.0, Vec3::X).unwrap();
+            app.doc.clip_cutters(&[hani_core::sweep::Cutter::Planes(vec![plane])], &[true]);
+            app.remesh_dirty();
+            app.measure_document();
+            let after = app.document_ball().1;
+            assert!(after < before * 0.9, "the ball is {after} mm, and was {before}");
+            assert_eq!(app.camera.target, looked.target, "the view moved by itself");
+            assert_eq!(app.camera.distance, looked.distance, "the view zoomed by itself");
+            app.save_project(&path);
+            app.publish_camera();
+
+            let mut opened = Hani::with_tablet(crate::tablet::Tablet::inert());
+            opened.open_project(&path);
+            assert!(!opened.status.contains("re-framed"), "{}", opened.status);
+            let near = |a: f32, b: f32| (a - b).abs() < 1.0e-3 * b;
+            let ((_, held), (_, read)) = (app.document_ball(), opened.document_ball());
+            assert!(near(held, read), "{held} mm worked on and {read} read");
+            assert!(app.camera.target.distance(opened.camera.target) < 1.0e-2);
+            assert!(near(opened.camera.distance, app.camera.distance));
+            assert!(app.camera.distance <= app.camera.max_distance(), "past the zoom's end");
+        }
+    }
+
+    /// New over a turned view turns the navigation cube back with it, and
+    /// not at the next gesture.
+    #[test]
+    fn new_over_a_turned_view_turns_the_cube() {
+        let cube = |app: &Hani| {
+            let mut drawn = hani_gpu::OverlayBatch::default();
+            app.shared.swap_cube(&mut drawn);
+            drawn
+                .surfaces
+                .iter()
+                .chain(&drawn.lines)
+                .map(|vertex| vertex.position)
+                .collect::<Vec<_>>()
+        };
+        let mut app = crate::app::test_support::with_ball(10.0);
+        app.publish_camera();
+        app.camera.orbit_radians(Vec2::new(1.0, 0.3));
+        app.publish_camera();
+        app.unsaved = false;
+        update(&mut app, Message::NewSculpt);
+        let drawn = cube(&app);
+        app.publish_camera();
+        assert!(!drawn.is_empty(), "no cube was drawn");
+        assert_eq!(drawn, cube(&app), "the cube is as the view was before");
     }
 
     /// The camera's floor and far plane are in the document's units, so a

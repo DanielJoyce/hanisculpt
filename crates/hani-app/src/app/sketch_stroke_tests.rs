@@ -107,9 +107,8 @@ fn stroking(workspace: Workspace, shape: Shape) -> Hani {
 /// The ball's middle on the screen and its radius there, in pixels.
 pub(super) fn ball(app: &Hani) -> (Vec2, f32) {
     let size = Vec2::new(SIZE.x, SIZE.y);
-    let middle = super::measure::to_pixels(&app.camera, Vec3::ZERO, size).expect("off the view");
-    let edge = super::measure::to_pixels(&app.camera, Vec3::X * MODEL_RADIUS_MM, size)
-        .expect("off the view");
+    let middle = app.camera.pixel_of(Vec3::ZERO, size).expect("off the view");
+    let edge = app.camera.pixel_of(Vec3::X * MODEL_RADIUS_MM, size).expect("off the view");
     (middle, middle.distance(edge))
 }
 
@@ -860,7 +859,7 @@ fn beside(app: &mut Hani) -> (hani_core::NodeId, Vec2) {
     app.publish_visibility();
     app.select_body(first);
     let size = Vec2::new(SIZE.x, SIZE.y);
-    let pixel = super::measure::to_pixels(&app.camera, at, size).expect("off the view");
+    let pixel = app.camera.pixel_of(at, size).expect("off the view");
     // The view's size is known from the pointer.
     moved(app, pixel);
     update(app, Message::Frame);

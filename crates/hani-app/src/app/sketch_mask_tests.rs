@@ -87,7 +87,7 @@ fn on_the_shell(app: &Hani) -> Vec<(Vec3, Vec2)> {
                 if !(0.5..=1.5).contains(&depth) {
                     continue;
                 }
-                if let Some(pixel) = super::measure::to_pixels(&app.camera, at, size) {
+                if let Some(pixel) = app.camera.pixel_of(at, size) {
                     points.push((at, pixel));
                 }
             }
@@ -313,7 +313,7 @@ pub(super) fn freehand_mask_armed(how: Drawn) -> Hani {
     let mut app = mask_armed(Some(Shape::Freehand));
     update(&mut app, Message::Sketch(SketchMessage::MaskThrough(how.through)));
     update(&mut app, Message::Sketch(SketchMessage::MaskFlip(how.flip)));
-    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!how.orthographic)));
+    ball_seen(&mut app, how.orthographic);
     app
 }
 
@@ -562,8 +562,7 @@ fn shift_softens_the_edge_inside_the_region_and_nothing_outside() {
         let field = digest(&app);
         let soften = if closed {
             let size = Vec2::new(SIZE.x, SIZE.y);
-            let seen = super::measure::to_pixels(&app.camera, facing_point_at(&app, 0.0), size)
-                .expect("off the view");
+            let seen = app.camera.pixel_of(facing_point_at(&app, 0.0), size).expect("off the view");
             let mut ring = c_drawn(seen, 40.0, 0.0, 0.05);
             ring.push(ring[0]);
             ring
@@ -875,7 +874,7 @@ fn a_wide_feather_leaves_the_wall_behind_a_closed_shape_free() {
             update(&mut app, Message::Sketch(SketchMessage::MaskThrough(through)));
             update(&mut app, Message::Sketch(SketchMessage::MaskFeather(voxels)));
             let size = Vec2::new(SIZE.x, SIZE.y);
-            let on_screen = |at| super::measure::to_pixels(&app.camera, at, size).unwrap();
+            let on_screen = |at| app.camera.pixel_of(at, size).unwrap();
             let (middle, side) = (on_screen(Vec3::Z * 12.0), on_screen(Vec3::new(5.0, 0.0, 12.0)));
             let ring: Vec<Vector> = (0..=40)
                 .map(|step| Vec2::from_angle(step as f32 / 40.0 * std::f32::consts::TAU))

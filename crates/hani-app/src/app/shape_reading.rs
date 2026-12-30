@@ -83,14 +83,14 @@ impl Waiting {
 /// Whether `message` lets stamps go on waiting: the frame, and the pointer
 /// moving or coming up. Anything else finishes them first.
 pub(super) fn lets_stamps_wait(message: &Message) -> bool {
-    message.class().lets_stamps_wait
+    message.class().lets_stamps_wait()
 }
 
 /// Whether `message` reads the colours a film is put together into, so
 /// that the films must be finished first: an export bakes them, and so
 /// does the 3MF handed to a slicer.
 pub(super) fn reads_the_films(message: &Message) -> bool {
-    message.class().reads_the_films
+    message.class().reads_the_films()
 }
 
 impl Hani {

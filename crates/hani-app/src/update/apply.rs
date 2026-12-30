@@ -158,7 +158,7 @@ pub fn gates(target: &Target, build: Option<u64>, commit: &str) -> Result<(), Re
     if is_translocated(&target.path) {
         return Err(Refusal::CannotReplace(
             "macOS is running this from a temporary read-only copy. Move HaniSculpt to \
-             Applications in Finder -- dragging it there, not `mv` -- and open it again"
+             Applications in Finder (dragging it there, not `mv`) and open it again"
                 .into(),
         ));
     }
@@ -267,7 +267,7 @@ fn swap_bundle(
     if is_translocated(bundle) {
         return Err(Refusal::CannotReplace(
             "macOS is running this from a temporary read-only copy. Move HaniSculpt to \
-             Applications in Finder -- dragging it there, not `mv` -- and open it again"
+             Applications in Finder (dragging it there, not `mv`) and open it again"
                 .into(),
         ));
     }
@@ -467,7 +467,7 @@ fn directory_is_safe(directory: &Path) -> Result<(), Refusal> {
         // can actually tell. A user whose install directory really is read-only
         // needs to hear what to do instead, not an errno.
         Err(why) => Err(Refusal::CannotReplace(format!(
-            "{} is not writable ({why}) -- if this is a system-wide install, update it the way \
+            "{} is not writable ({why}). If this is a system-wide install, update it the way \
              you installed it",
             directory.display()
         ))),
@@ -884,7 +884,7 @@ fn install_unix(target: &Target, staged: &Path, previous_sha256: &Hash) -> Resul
                 back to      {}\n\
          \n\
          That puts back the build you were running before. The file is hidden \
-         because its name starts with a dot -- `ls -a` in a terminal, or Ctrl+H \
+         because its name starts with a dot: `ls -a` in a terminal, or Ctrl+H \
          in a file manager, will show it.\n\
          \n\
          This can happen when a new build needs a newer system library than you \

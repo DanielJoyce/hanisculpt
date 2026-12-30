@@ -44,16 +44,18 @@ use iced::Element;
 use super::Hani;
 use crate::camera::{Lens, OrbitCamera};
 use crate::message::{LensMessage, Message};
-use crate::settings::{Described, FIELD_OF_VIEW, PERSPECTIVE, Settings};
+use crate::settings::{
+    Described, FIELD_OF_VIEW, FreeLetter, PERSPECTIVE, PERSPECTIVE_KEY, Settings,
+};
 
 /// The lens the settings hold.
 pub(super) fn kept(settings: &Settings) -> Lens {
     Lens::of_degrees(settings.get(&FIELD_OF_VIEW)).orthographic(!settings.get(&PERSPECTIVE))
 }
 
-/// The switch's tip.
-pub(super) const PERSPECTIVE_TIP: &str =
-    "Farther things drawn smaller. Off: orthographic, every depth drawn the same size (O)";
+/// The switch's tip, before the key that throws it.
+const PERSPECTIVE_TIP: &str =
+    "Farther things drawn smaller. Off: orthographic, every depth drawn the same size";
 
 impl Hani {
     /// One message of the View menu's lens.
@@ -76,17 +78,33 @@ impl Hani {
             }
             LensMessage::Perspective(on) => self.project(!on),
             LensMessage::Flipped => self.project(!self.camera.orthographic),
+            LensMessage::KeyChosen(letter) => {
+                self.settings.set(&PERSPECTIVE_KEY, letter);
+                self.keep_settings();
+            }
         }
+    }
+
+    /// What the key `character` does to the lens: the other projection, for
+    /// the letter chosen, bare or with Shift.
+    pub(super) fn lens_key(
+        &self,
+        character: &str,
+        modifiers: iced::keyboard::Modifiers,
+    ) -> Option<Message> {
+        let bare = !modifiers.command() && !modifiers.alt();
+        (bare && self.settings.get(&PERSPECTIVE_KEY).is(character))
+            .then_some(Message::Lens(LensMessage::Flipped))
     }
 
     /// The application opening under the kept `lens`: its angle and its
     /// projection, with the starting ball, `ball_mm` from its middle to its
     /// surface, framed through it.
     pub(super) fn open_under(&mut self, lens: Lens, ball_mm: f32) {
+        // Before the distance, which a change of angle moves.
+        self.camera.set_lens(lens);
         self.camera.distance =
             OrbitCamera::framing_through(self.camera.target, ball_mm, lens).distance;
-        self.camera.fov_y = lens.fov_y;
-        self.camera.orthographic = lens.orthographic;
         self.publish_camera();
     }
 
@@ -118,14 +136,29 @@ impl Hani {
     /// greyed while the view is orthographic.
     pub(super) fn lens_controls(&self) -> Element<'_, Message> {
         let lens = self.camera.lens();
+        let key = self.settings.get(&PERSPECTIVE_KEY);
         let switch = crate::ui::tip(
             iced::widget::checkbox(!lens.orthographic)
                 .label("Perspective")
                 .on_toggle(|on| Message::Lens(LensMessage::Perspective(on)))
                 .text_size(crate::theme::TEXT_SIZE_SMALL),
-            PERSPECTIVE_TIP,
+            format!("{PERSPECTIVE_TIP} ({key})"),
         );
-        iced::widget::column![switch, self.lens_angle()].spacing(crate::theme::S2).into()
+        let bound = iced::widget::row![
+            iced::widget::text("Perspective key")
+                .size(crate::theme::TEXT_SIZE_SMALL)
+                .color(crate::theme::TEXT_DIM)
+                .width(iced::Length::Fill),
+            crate::ui::tip(
+                iced::widget::pick_list(FreeLetter::all(), Some(key), |letter| {
+                    Message::Lens(LensMessage::KeyChosen(letter))
+                })
+                .text_size(crate::theme::TEXT_SIZE_SMALL),
+                "The key that switches Perspective, of the letters no other shortcut has",
+            ),
+        ]
+        .align_y(iced::Alignment::Center);
+        iced::widget::column![switch, bound, self.lens_angle()].spacing(crate::theme::S2).into()
     }
 
     /// The field of view's number, greyed while the view is orthographic:
@@ -157,8 +190,7 @@ mod tests {
     use glam::Vec2;
 
     /// The application opens under the lens it kept: its angle, its
-    /// projection, and the starting ball framed through it, the same
-    /// height at its target orthographic as in perspective. A fresh folder
+    /// projection, and the starting ball framed through it. A fresh folder
     /// is the reference lens, in perspective.
     #[test]
     fn the_application_opens_under_the_kept_lens() {
@@ -235,16 +267,41 @@ mod tests {
         update(&mut app, Message::Lens(LensMessage::Perspective(false)));
         assert!(app.camera.orthographic && app.lens_angle().is_greyed());
         assert_eq!(app.camera.half_height(), height);
-        assert!(matches!(
-            crate::viewport::shortcut("o", false, false, false),
-            Some(Message::Lens(LensMessage::Flipped))
-        ));
-        update(&mut app, Message::Lens(LensMessage::Flipped));
+        key_down(&mut app, "o");
         assert!(!app.camera.orthographic);
         assert_eq!(app.camera.view_projection(1.5), before);
-        update(&mut app, Message::Lens(LensMessage::Flipped));
+        key_down(&mut app, "O");
         assert!(app.camera.orthographic);
         assert!((app.camera.lens().degrees() - 30.0).abs() < 1.0e-3, "the angle was lost");
+    }
+
+    /// The key is the user's to choose, of the letters no other shortcut
+    /// has: the one chosen throws the switch and O no longer does, the tip
+    /// and the card of shortcuts name it, and the next start has it. A
+    /// chord of it throws nothing, and a file that names another
+    /// shortcut's letter is O.
+    #[test]
+    fn the_key_that_throws_the_switch_can_be_chosen() {
+        let mut app = app_of_its_own();
+        let letters = FreeLetter::all();
+        let named = |letter: &FreeLetter| letter.to_string();
+        assert!(letters.iter().any(|letter| named(letter) == "O"), "{letters:?}");
+        assert!(!letters.iter().any(|letter| named(letter) == "F"), "F frames: {letters:?}");
+        let k = letters.into_iter().find(|letter| named(letter) == "K").expect("K is free");
+        update(&mut app, Message::Lens(LensMessage::KeyChosen(k)));
+        let mut app = app_over(app.places.clone());
+        key_down(&mut app, "o");
+        assert!(!app.camera.orthographic, "O still throws it");
+        assert!(app.lens_key("k", iced::keyboard::Modifiers::COMMAND).is_none());
+        key_down(&mut app, "K");
+        assert!(app.camera.orthographic, "the key chosen throws nothing");
+        crate::ui::DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
+        drop(app.lens_controls());
+        let tips = crate::ui::DRAWN_TIPS.with(|tips| tips.take());
+        assert!(tips.iter().any(|tip| tip.ends_with("(K)")), "{tips:?}");
+        assert!(app.shortcuts().iter().any(|(key, what)| key == "K" && what.contains("orthog")));
+        assert_eq!(PERSPECTIVE_KEY.read("f"), "o");
+        assert_eq!(PERSPECTIVE_KEY.read("kk"), "o");
     }
 
     /// The switch thrown in the middle of a stroke finishes the stroke as
@@ -338,7 +395,10 @@ mod tests {
             tips.iter().any(|tip| tip.starts_with("How wide the view looks")),
             "no field of view in the View menu: {tips:?}"
         );
-        assert!(tips.iter().any(|tip| *tip == PERSPECTIVE_TIP), "no Perspective switch: {tips:?}");
+        assert!(
+            tips.iter().any(|tip| *tip == format!("{PERSPECTIVE_TIP} (O)")),
+            "no Perspective switch: {tips:?}"
+        );
     }
 
     /// An angle typed into the field and entered is kept, as the slider's
