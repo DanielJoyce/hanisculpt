@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Store in a browser
+
+# What keeps sculpts in the browser, in a browser (issue 732): the script the
+# application is built with, against Chrome's own IndexedDB. Only where it, what
+# calls it or the test changed. The runner's image has Chrome, so nothing is
+# installed or built, and the test fails if it is ever gone.
+on:
+  push:
+    branches: [main, 'release/**']
+    paths: &paths
+      - crates/hani-app/src/web.js
+      - crates/hani-app/src/web.rs
+      - scripts/web_store_test.*
+      - .github/workflows/web-store.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  store:
+    name: The store of sculpts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: scripts/web_store_test.py
