@@ -5069,6 +5069,34 @@ Not done: the ball itself, 16 ms a start and some 23 s of the run
 smaller ball for the tests that do not need this one would take it back, and
 would change what each of them tests.
 
+### The caps, and how far runners of one model differ (2026-12-30, issue 650)
+
+Pull request 849 went red on its caps with all 4,557 tests passing. On a runner of
+the same model its last commit but one had been green, and between the two there
+is only a merge of `main`. From the logs of 31 jobs of that day (seconds of
+processor time, as `scripts/test_cost.py` reads it, on an EPYC 9V74):
+
+| Tests | `41fa2203` | `1b4b75e7`, red | Its cap there | `main` at `7664215e` |
+|---|---:|---:|---:|---:|
+| `hani_core` | 495 | 625 | 539 | 469 |
+| `hanisculpt` | 1,022 | 1,235 | 1,183 | 947 |
+| `offscreen`, the same 51 tests in all three | 164 | 202 | 188 | 159 |
+
+The offscreen tests are the same in all three, so 23 to 27 in a hundred of it is
+the runner's. The other jobs of the day had come to as much as 0.93 of the
+engine's cap and 0.94 of the offscreen tests', so any slow runner would be red.
+
+The caps are now 30 in a hundred over the usual figure of the day, on the
+reference processor (arithmetic from the jobs' own factors): the engine's about 456
+s, so 600 for 490; the application's 930 to 1,030, so 1,300 for 1,160; the
+offscreen tests' about 130, so 170 for 148. The red job would have come to 0.95,
+0.93 and 0.94 of them. A binary that is not named may take 7 s for 5, since
+`hani_gpu`'s own tests had come to 7 of 7 on one runner.
+
+The engine's tests also cost more than they did in the morning: 458 to 470 s on that
+model at five o'clock, 495 with pull request 849. That is tests added, and
+not a slower runner.
+
 ### Where the common operations' time goes (2026-12-23, issue 667)
 
 Fifteen operations on one large model, to say which of the engine's shared
