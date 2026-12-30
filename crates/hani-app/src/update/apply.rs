@@ -515,7 +515,7 @@ pub fn lock() -> Result<Lock, Refusal> {
 /// non-destructive, and the `rename` is the only irreversible step.
 ///
 /// `signed` is the digest the signed manifest gives the file, which Windows
-/// asks again of what landed ([`swap_windows`]); elsewhere the rename moves the
+/// asks again of what landed (`swap_windows`); elsewhere the rename moves the
 /// very file that was verified.
 #[cfg_attr(not(windows), allow(unused_variables))]
 pub fn install(

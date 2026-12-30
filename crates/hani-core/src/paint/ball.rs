@@ -76,9 +76,9 @@
 //!
 //! The field knows the distance for three voxels either side of the surface
 //! and no further, and a ball asks it `R` out. It is read from a
-//! [`FarField`]: the distance to the surface itself, on a lattice a quarter
-//! to an eighth of the ball's radius apart (and never finer than the voxel), as
-//! far out as the ball asks. A lattice half the radius apart was tried, an
+//! [`Closing`], worked out from the distance to the surface itself, on a
+//! lattice a quarter to an eighth of the ball's radius apart (and never finer
+//! than the voxel), as far out as the ball asks. A lattice half the radius apart was tried, an
 //! eighth of the nodes: the level the ball's centre reaches is cut along
 //! the lattice's edges, and that coarse it put the floor of a trench under
 //! a ball of 2 mm 0.06 mm out, more as the ball grew than as it shrank. `far_field.rs` says why the form pyramid, which

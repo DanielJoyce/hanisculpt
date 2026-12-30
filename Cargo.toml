@@ -11,6 +11,12 @@ license = "AGPL-3.0-only"
 repository = "https://github.com/DanielJoyce/hanisculpt"
 rust-version = "1.90"
 
+# The documents are built with their private items, which is who reads them, so
+# a link from a public item to a private one is a good one. Every other fault
+# that rustdoc finds fails the gate's `docs` step and CI's (issue 545).
+[workspace.lints.rustdoc]
+private_intra_doc_links = "allow"
+
 [workspace.dependencies]
 hani-core = { path = "crates/hani-core" }
 hani-gpu = { path = "crates/hani-gpu" }

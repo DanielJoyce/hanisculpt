@@ -934,7 +934,7 @@ impl Document {
     ///   away
     ///
     /// The single-plane gate binds `let (_, farthest)` and rejects a body lying
-    /// wholly BEHIND the plane. That is the same test as [`classify`]'s
+    /// wholly BEHIND the plane. That is the same test as [`classify_active`]'s
     /// `Cut::Keeps`, run over a body's bounds instead of a brick's, and it
     /// generalises the same way: `min_i d_i <= d_j` everywhere, so a body that
     /// any single plane puts wholly behind it cannot be reached by the

@@ -44,7 +44,7 @@ const ORCA_FLATPAK_IDS: [&str; 2] = ["com.orcaslicer.OrcaSlicer", "io.github.sof
 /// machine it runs on.** The search asked for `HOME` and the rest itself, so
 /// what a test of an export wrote, and whether the tests of the search asked
 /// anything at all, went by what the developer had installed (issue 318). A
-/// test build's `Places` has [`Roots::under`] a folder of the test's own.
+/// test build's `Places` has `Roots::under` a folder of the test's own.
 ///
 /// The one with nothing in it finds nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

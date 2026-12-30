@@ -11,7 +11,7 @@
 //!
 //! # The brushes that come with the application
 //!
-//! [`core`]. Draw, Clay, Inflate, Smooth and Flatten are upstream's, each
+//! [`core()`]. Draw, Clay, Inflate, Smooth and Flatten are upstream's, each
 //! as the settings it is, and the rest cost only their settings: a true
 //! pinch is Pinch and turned round is Widen, a levelling brush that only
 //! cuts is Scrape, a push and upstream's pinch is Crease. Upstream's Pinch

@@ -16,7 +16,7 @@
 //!
 //! **The application never waits on one.** Whoever cannot take it goes
 //! another way at once ([`Lock::take`]). The tests' processes do wait
-//! ([`Lock::wait`], [`Lock::wait_shared`]): what another is making for them
+//! (`Lock::wait` and `Lock::wait_shared`, built for the tests alone): what another is making for them
 //! is a few hundredths of a second off, and the other way is to make it
 //! again beside it.
 //!
