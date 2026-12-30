@@ -2,6 +2,8 @@
 
 //! What a brush does: its kind, and which way it moves the surface.
 
+use super::compound::Actions;
+
 /// Which way a brush moves the surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrushDirection {
@@ -168,9 +170,13 @@ impl BrushKind {
     /// which is worth saying in the interface rather than leaving the user to
     /// wonder.
     ///
-    /// Paint is directional: its opposite is the eraser.
+    /// Paint is directional: its opposite is the eraser. A brush on the field
+    /// is as what it does is ([`Actions::is_directional`]).
     pub fn is_directional(self) -> bool {
-        !matches!(self, BrushKind::Smooth | BrushKind::Flatten | BrushKind::Move)
+        match Actions::of(self) {
+            Some(actions) => actions.is_directional(),
+            None => self == BrushKind::Paint,
+        }
     }
 
     /// Whether this brush is laid in stamps through [`Brush::apply`].

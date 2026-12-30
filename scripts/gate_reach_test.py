@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.dont_write_bytecode = True  # no scripts/__pycache__
@@ -129,6 +130,14 @@ BY_HAND = {
 INCLUDE = re.compile(r"\binclude(?:_[a-z0-9_]+)?!\s*[(\[{]\s*(?:r?#*\"([^\"]*)\")?")
 MODULE = re.compile(r"#!?\[[^\]]*\bpath\s*=\s*\"([^\"]*)\"")
 FROM_THE_CRATE = re.compile(r"CARGO_MANIFEST_(?:DIR|PATH)(?:\"\)\s*\)?\s*\.join\(\s*\"([^\"]*)\")?")
+# A module of tests written in place, to the brace under its `mod`, and by its
+# name a file of tests: what these alone include is in no application.
+TESTS_IN_PLACE = re.compile(
+    r"^( *)#\[cfg\((?:test|all\(test\b[^\n]*)\)\]\n(?: *#\[[^\n]*\n|\n)*"
+    r"\1(?:pub(?:\([^)]*\))? )?mod \w+ \{\n.*?^\1\}",
+    re.M | re.S,
+)
+TESTS_BY_NAME = re.compile(r"(?:/|_)tests(?:\.rs$|/)")
 # From any quote to the next, so that no string is missed for where another
 # one ended.
 STRING = re.compile(r"\"(?=([^\"]*)\")")
@@ -282,6 +291,76 @@ class WhatTheSourcesRead(unittest.TestCase):
         self.assertIn("assets/paints/index.tsv", read)
         self.assertIn("scripts/paint_overrides.tsv", read)
 
+    def test_what_the_application_compiles_in_is_what_its_stamp_is_made_of(self):
+        app = self.crates["hani-app"]
+        with open(os.path.join(ROOT, app.folder, "build.rs"), encoding="utf-8") as file:
+            script = file.read()
+        lists = {}
+        for name in ["COMPILED_IN", "COMPILED_IN_ON_LINUX"]:
+            listed = re.search(rf"^pub const {name}: \[&str; \d+\] = \[(.*?)\];", script, re.M | re.S)
+            paths = STRING.findall(listed.group(1))[::2]
+            lists[name] = [os.path.normpath(os.path.join(app.folder, path)) for path in paths]
+            for path in lists[name]:
+                self.assertTrue(os.path.exists(os.path.join(ROOT, path)), f"{path} is in {name}")
+        # Another crate's own file says whether it is one for Linux alone.
+        with open(os.path.join(ROOT, self.crates["hani-evdev"].folder, "src/lib.rs"), encoding="utf-8") as file:
+            self.assertIn('#![cfg(target_os = "linux")]', file.read())
+        seen = set()
+        everything = set()
+        for name in {"hani-app"} | app.needs:
+            crate = self.crates[name]
+            listed = lists["COMPILED_IN"]
+            if name == "hani-evdev":
+                listed = listed + lists["COMPILED_IN_ON_LINUX"]
+            compiled = {file for file in self.files if file.startswith(crate.folder + "/src/")}
+            into = {crate.folder + "/Cargo.toml", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"}
+            into |= {crate.folder + "/build.rs"} & self.files
+            for file in sorted(compiled):
+                whole = os.path.join(ROOT, file)
+                if not file.endswith(".rs") or TESTS_BY_NAME.search(file) or not os.path.exists(whole):
+                    continue
+                with open(whole, encoding="utf-8") as source:
+                    code = TESTS_IN_PLACE.sub("", re.sub(r"(?m)^\s*//.*", "", source.read()))
+                for one in [*INCLUDE.finditer(code), *MODULE.finditer(code)]:
+                    into.add(os.path.normpath(os.path.join(os.path.dirname(file), one.group(1) or "")))
+            lost = [
+                file
+                for file in sorted(into | compiled)
+                if not any(file == path or file.startswith(path + "/") for path in listed)
+            ]
+            with self.subTest(crate=name):
+                self.assertEqual(lost, [], "a list of crates/hani-app/build.rs must name them")
+            seen |= into
+            everything |= into | compiled
+        self.assertIn("docs/help/paints.md", seen)
+        # And nothing is listed that is in no application, as a file that a
+        # test alone includes is not.
+        for path in lists["COMPILED_IN"] + lists["COMPILED_IN_ON_LINUX"]:
+            with self.subTest(listed=path):
+                self.assertTrue(any(file == path or file.startswith(path + "/") for file in everything))
+
+    def test_what_a_test_alone_includes_is_told_apart(self):
+        for text, left in [
+            ('a();\n#[cfg(test)]\nmod tests {\n    fn b() {}\n}\nc();', "a();\n\nc();"),
+            ('#[cfg(test)]\n#[allow(dead_code)]\npub(super) mod t {\n    b!();\n}\n', "\n"),
+            ('#[cfg(all(test, unix))]\nmod t {\n    b!();\n}\n', "\n"),
+            ('mod a {\n    #[cfg(test)]\n    mod t {\n        b!();\n    }\n    c!();\n}', "mod a {\n\n    c!();\n}"),
+            ('#[cfg(not(test))]\nmod t {\n    b!();\n}', None),
+            ('#[cfg(test)]\nmod t;\nmod u {\n    b!();\n}', None),
+            ('#[cfg(test)]\nuse a;\nmod u {\n    b!();\n}', None),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(TESTS_IN_PLACE.sub("", text), text if left is None else left)
+        for file, tests in [
+            ("crates/a/src/b/tests.rs", True),
+            ("crates/a/src/b_tests.rs", True),
+            ("crates/a/src/b/tests/c.rs", True),
+            ("crates/a/src/contests.rs", False),
+            ("crates/a/src/b.rs", False),
+        ]:
+            with self.subTest(file=file):
+                self.assertEqual(bool(TESTS_BY_NAME.search(file)), tests)
+
     def test_the_scan_sees_each_way_out_of_a_crate(self):
         files = {"docs/WEB.md", "crates/a/src/b/c.rs", "crates/z/src/lib.rs"}
         for text, path in [
@@ -347,9 +426,24 @@ else:
 if arguments[:2] == ["nextest", "run"]:
     if os.environ.get("FAKE_EDIT"):
         was = open(os.environ["FAKE_EDIT"]).read()
+        when = os.stat(os.environ["FAKE_EDIT"])
         open(os.environ["FAKE_EDIT"], "a").write("edited\\n")
         if os.environ.get("FAKE_BACK"):
             open(os.environ["FAKE_EDIT"], "w").write(was)
+            # And the time it was written, which a tool can put back.
+            os.utime(os.environ["FAKE_EDIT"], ns=(when.st_atime_ns, when.st_mtime_ns))
+    if folder := os.environ.get("FAKE_SWAP"):
+        # Another folder stands in its place for a while.
+        os.rename(folder, folder + ".away")
+        os.makedirs(folder)
+        os.rmdir(folder)
+        os.rename(folder + ".away", folder)
+    if folder := os.environ.get("FAKE_BESIDE"):
+        # What a build, an editor and a formatter leave or take away again.
+        os.makedirs("target/debug", exist_ok=True)
+        os.makedirs(folder + "/target", exist_ok=True)
+        open(folder + "/src/.lib.rs.swp", "w").close()
+        os.remove(folder + "/src/.lib.rs.swp")
     names = arguments[arguments.index("--") + 1:] if "--" in arguments else []
     count = 0
     for crate in (after for option, after in zip(arguments, arguments[1:]) if option == "-p"):
@@ -371,15 +465,15 @@ SOURCE = "mod {name} {{\n    #[test]\n    fn only() {{}}\n}}\n"
 class TheNames(unittest.TestCase):
     """What `gate_names.py` reads of the sources, and what it answers."""
 
-    def read(self, root, files):
-        """The tests of a crate's root, of these files."""
+    def read(self, root, files, *others):
+        """The tests of a crate's root, of these files. `others` are roots of
+        the same crate, whose macros it may call."""
         with tempfile.TemporaryDirectory(prefix="gate-reach-test.") as folder:
             for path, text in files.items():
                 os.makedirs(os.path.dirname(os.path.join(folder, path)), exist_ok=True)
                 with open(os.path.join(folder, path), "w", encoding="utf-8") as file:
                     file.write(text)
-            path = os.path.join(folder, root)
-            return gate_names.tests_of(path, folder=os.path.dirname(path))
+            return gate_names.tests_of({path: os.path.join(folder, path) for path in (root, *others)})[root]
 
     def test_each_way_to_write_a_test_is_read(self):
         one = "#[test]\nfn one() {}\n"
@@ -389,6 +483,8 @@ class TheNames(unittest.TestCase):
             "#[test]\n// fn two() {}\npub(crate) fn one() {}\n",
             "proptest! {\n    #[test]\n    fn one(a in 0..4u32) {}\n}\n",
             "#[cfg(test)]\nfn two() {}\n// #[test]\nfn three() {}\n" + one,
+            "#[cfg_attr(not(windows), test)]\nfn one() {}\n",
+            "#[cfg_attr(any(a, test), derive(Debug))]\nstruct A;\nfn two() {}\n" + one,
         ):
             self.assertEqual(self.read("src/lib.rs", {"src/lib.rs": lines}), {"one"}, lines)
 
@@ -396,14 +492,28 @@ class TheNames(unittest.TestCase):
         one = "#[test]\nfn one() {}\n"
         within = "mod a {\n    #[test]\n    fn one() {}\n    fn f() {\n    }\n}\n#[test]\nfn two() {}\n"
         self.assertEqual(self.read("src/lib.rs", {"src/lib.rs": within}), {"a::one", "two"})
+        for closed in ("} // mod a\n#", "} /* mod a */\n#"):
+            commented = within.replace("}\n#", closed)
+            self.assertNotEqual(commented, within)
+            self.assertEqual(self.read("src/lib.rs", {"src/lib.rs": commented}), {"a::one", "two"})
         for files in (
             {"src/lib.rs": "pub mod a;\n", "src/a.rs": "mod b;\n", "src/a/b.rs": one},
             {"src/lib.rs": "mod a;\n", "src/a/mod.rs": "mod b;\n", "src/a/b/mod.rs": one},
             {"src/lib.rs": "mod a {\n    mod b;\n}\n", "src/a/b.rs": one},
             {"src/lib.rs": "mod a;\n", "src/a.rs": '#[path = "b_tests.rs"]\nmod b;\n', "src/b_tests.rs": one},
             {"src/lib.rs": '#[path = "x/y.rs"]\nmod a;\n', "src/x/y.rs": "mod b;\n", "src/x/b.rs": one},
+            # Inside a module written in place, a path is from that module's folder.
+            {"src/lib.rs": 'mod a {\n    #[path = "c.rs"]\n    mod b;\n}\n', "src/a/c.rs": one, "src/c.rs": ""},
         ):
             self.assertEqual(self.read("src/lib.rs", files), {"a::b::one"}, files)
+        # Which in a file that is not a root is under the file's own name.
+        files = {
+            "src/lib.rs": "mod x;\n",
+            "src/x.rs": 'mod a {\n    #[path = "c.rs"]\n    mod b;\n}\n',
+            "src/x/a/c.rs": one,
+            "src/a/c.rs": "",
+        }
+        self.assertEqual(self.read("src/lib.rs", files), {"x::a::b::one"})
         # A file of `tests/` has its modules beside it.
         self.assertEqual(self.read("tests/t.rs", {"tests/t.rs": "mod a;\n", "tests/a.rs": one}), {"a::one"})
 
@@ -411,6 +521,17 @@ class TheNames(unittest.TestCase):
         macro = "macro_rules! made {\n    ($name:ident) => {\n        #[test]\n        fn $name() {}\n    };\n}\n"
         calls = "made!(one);\nfn other() {}\nmade!(\n    two,\n    three\n);\nfn last() {}\n"
         self.assertEqual(self.read("src/lib.rs", {"src/lib.rs": macro + calls}), {"made", "one", "two", "three"})
+        # Each under the module that the call is in, whichever file that is.
+        files = {
+            "src/lib.rs": macro + "mod a;\nmod b {\n    made!(one);\n    mod c {\n        super::made!(two);\n    }\n}\n",
+            "src/a.rs": "crate::made! {\n    three\n}\nunmade!(four);\n",
+            "tests/t.rs": "a::made!(five);\n",
+        }
+        self.assertEqual(
+            {name for name in self.read("src/lib.rs", files) if not name.endswith(("made", "super", "crate"))},
+            {"b::one", "b::c::two", "a::three"},
+        )
+        self.assertIn("five", self.read("tests/t.rs", files, "src/lib.rs"))
 
     def test_a_name_answers_with_the_binaries_it_is_in(self):
         crates = {
@@ -445,6 +566,44 @@ class TheNames(unittest.TestCase):
                 ("a::t", "e"): "PASS",
             },
         )
+
+    def test_a_log_of_every_test_has_each_crate_and_nothing_unread(self):
+        crates = {"a": {"--lib": {"x::a"}, "--test t": {"d"}}, "b": {"--lib": {"e"}}, "none": {"--lib": set()}}
+        whole = "        PASS [   0.010s] (1/2) a x::a\n        FAIL [   0.020s] (2/2) b e\n"
+        self.assertEqual(gate_names.amiss(whole, crates), [])
+        self.assertEqual(
+            gate_names.amiss(whole.replace(" e\n", " f\n"), crates),
+            ["scripts/gate_names.py did not read f"],
+        )
+        self.assertEqual(gate_names.amiss(whole.replace(" b e", " a d"), crates), ["no test of b is in the log"])
+        # Nor does a log with nothing in it pass, or one that nextest wrote no
+        # test in.
+        for empty in ("", "error: could not compile `a`\n"):
+            self.assertEqual(
+                gate_names.amiss(empty, crates), ["no test of a is in the log", "no test of b is in the log"]
+            )
+
+    def test_the_log_is_asked_of_this_tree_and_what_is_amiss_fails(self):
+        with tempfile.TemporaryDirectory(prefix="gate-reach-test.") as folder:
+            log = os.path.join(folder, "log")
+
+            def asked(text):
+                with open(log, "w", encoding="utf-8") as file:
+                    file.write(text)
+                command = [sys.executable, os.path.join(ROOT, "scripts", "gate_names.py"), "--all", log]
+                done = subprocess.run(command, capture_output=True, text=True)
+                return done.returncode, done.stdout.splitlines()
+
+            silent = sorted(f"no test of {crate} is in the log" for crate in gate_reach.workspace(ROOT))
+            self.assertEqual(asked(""), (1, silent))
+            tests = {crate: next(iter(sorted(set().union(*found.values())))) for crate, found in gate_names.binaries().items()}
+            whole = "".join(f"        PASS [   0.001s] (1/9) {crate} {test}\n" for crate, test in tests.items())
+            self.assertEqual(asked(whole), (0, []))
+            for asks in ("--all", "--unread", "--ran"):
+                command = [sys.executable, os.path.join(ROOT, "scripts", "gate_names.py"), asks, log + "-gone"]
+                done = subprocess.run(command, capture_output=True, text=True)
+                said = f"gate_names: no log could be read at {log}-gone: No such file or directory\n"
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (1, "", said), asks)
 
     def test_every_file_of_the_crates_with_a_test_is_read(self):
         seen = set()
@@ -546,6 +705,31 @@ class WhatDiffers(ARepository):
             [".gitignore", "README.md", "crates/hani-gpu/src/lib.rs", "new \u00e9\n.txt"],
         )
         self.assertEqual(self.git("status", "--porcelain"), before)
+
+    def test_a_folder_that_was_moved_counts_and_one_that_was_written_in_does_not(self):
+        def touched():
+            when, what = gate_reach.touched(self.root, "HEAD").split(" ", 1)
+            return int(when), what
+
+        first, _ = touched()
+        for folder in ("crates", "crates/hani-core", "crates/hani-core/src", "."):
+            # A file system's clock moves by the kernel's tick, 10 ms at the
+            # longest: two folders moved within one have the same time, and
+            # neither is the later.
+            time.sleep(0.02)
+            whole = os.path.normpath(os.path.join(self.root, folder))
+            os.rename(whole, whole + ".away")
+            os.rename(whole + ".away", whole)
+            when, what = touched()
+            self.assertEqual(what, folder + "/")
+            self.assertGreaterEqual(when, first)
+            first = when
+        for folder in ("crates/hani-core/src", "crates", "."):
+            made = os.path.join(self.root, folder, "target")
+            os.makedirs(made)
+            self.assertLessEqual(touched()[0], first, folder)
+            os.rmdir(made)
+            self.assertLessEqual(touched()[0], first, folder)
 
     def test_a_branch_with_main_merged_into_it_counts_its_own_files(self):
         self.write("README.md", "mine\n")
@@ -704,17 +888,39 @@ class TheGate(ARepository):
         status, said, _ = self.gate("--changed", FAKE_EDIT=edit)
         self.assertEqual(status, 1, said)
         self.assertIn("FAILED  tree  the files changed", said)
+        # The line at the end names what the steps began on, though two files
+        # differ by then.
+        self.assertIn(f"gate: {self.git('rev-parse', '--short', 'HEAD')} and 1 uncommitted file, load", said)
 
     def test_a_file_edited_and_put_back_while_the_gate_runs_fails_it_too(self):
         self.change("hani-app")
         edit = os.path.join(self.root, "crates/hani-core/src/lib.rs")
         status, said, _ = self.gate("--changed", FAKE_EDIT=edit, FAKE_BACK="yes")
         self.assertEqual(status, 1, said)
-        self.assertIn("FAILED  tree  written while the gate ran, though now as it was: crates/hani-core", said)
+        line = "FAILED  tree  written or moved while the gate ran, though now as it was: crates/hani-core/src/lib.rs\n"
+        self.assertIn(line, said)
         # The whole gate says so, and does not fail for it.
         status, said, _ = self.gate(FAKE_EDIT=edit, FAKE_BACK="yes")
         self.assertEqual(status, 0, said)
-        self.assertIn("note    tree  written while the gate ran", said)
+        self.assertIn("note    tree  written or moved while the gate ran", said)
+
+    def test_a_folder_moved_away_and_back_while_the_gate_runs_fails_it_too(self):
+        # The times of what is in it say nothing.
+        self.change("hani-app")
+        status, said, _ = self.gate("--changed", FAKE_SWAP=os.path.join(self.root, "crates/hani-core"))
+        self.assertEqual(status, 1, said)
+        self.assertIn("written or moved while the gate ran, though now as it was: crates/hani-core/\n", said)
+
+    def test_what_comes_and_goes_beside_the_sources_does_not_fail_it(self):
+        self.change("hani-app")
+        # The folder was moved before the gate, and what is made in it then
+        # takes away the sign of that, which is no move either.
+        core = os.path.join(self.root, "crates/hani-core")
+        os.rename(core, core + ".away")
+        os.rename(core + ".away", core)
+        status, said, _ = self.gate("--changed", FAKE_BESIDE=core)
+        self.assertEqual(status, 0, said)
+        self.assertNotIn("  tree  ", said)
 
     def test_the_tests_named_run_in_the_crates_reached(self):
         self.change("hani-gpu")
@@ -724,7 +930,7 @@ class TheGate(ARepository):
         self.assertIn("  ok      tests  app::only: 1 ran", said)
         self.assertNotIn("ok      release", said)
         self.assertIn(
-            ", 1 file differs: of the tests only those named; left out release,"
+            ", 1 file differs: of the tests only those named, in hani-app --lib; left out release,"
             " and what nothing that differs reaches: core,"
             " and what has no test of those names: gpu\n",
             said,
@@ -733,20 +939,22 @@ class TheGate(ARepository):
         self.change("hani-core")
         status, said, tested = self.gate("--tests", "app::only", "gpu", "core")
         self.assertEqual((status, len(tested)), (0, 3), said)
-        self.assertIn(": of the tests only those named; left out release\n", said)
+        binaries = "hani-core --lib, hani-gpu --lib, hani-app --lib"
+        self.assertIn(f": of the tests only those named, in {binaries}; left out release\n", said)
         self.assertNotIn("every step", said)
 
     def test_the_small_crate_only_the_application_uses_is_run_by_its_step(self):
         self.change("hani-evdev")
         status, said, tested = self.gate("--changed")
         self.assertEqual((status, tested), (0, ["-p hani-app -p hani-evdev"]), said)
-        for names, asked in (
-            (["evdev::only"], "-p hani-evdev --lib -- evdev::only"),
-            (["app::only"], "-p hani-app --lib -- app::only"),
-            (["only"], "-p hani-app --lib -p hani-evdev --lib -- only"),
+        for names, asked, binaries in (
+            (["evdev::only"], "-p hani-evdev --lib -- evdev::only", "hani-evdev --lib"),
+            (["app::only"], "-p hani-app --lib -- app::only", "hani-app --lib"),
+            (["only"], "-p hani-app --lib -p hani-evdev --lib -- only", "hani-app --lib, hani-evdev --lib"),
         ):
             status, said, tested = self.gate("--tests", *names)
             self.assertEqual((status, tested), (0, [asked]), said)
+            self.assertIn(f"of the tests only those named, in {binaries}; left out", said)
             self.assertIn(f"  ok      tests  {names[0]}: ", said)
         # The application's tests passing say nothing of this crate's.
         status, said, _ = self.gate("--changed", FAKE_NONE="hani-evdev")

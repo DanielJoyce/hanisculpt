@@ -247,8 +247,10 @@ impl Class {
             Self::ByItself
                 | Self::Moving
                 | Self::Release
+                | Self::Wheel
                 | Self::HeldKey
                 | Self::FingerMoved
+                | Self::FingerDown
                 | Self::FingerUp
                 | Self::Letter
                 | Self::SaveIsDown
@@ -354,6 +356,8 @@ impl Message {
             | Message::CardBack
             | Message::UpdateChecked(_)
             | Message::GraphicsNamed(_)
+            // A picture's place seen, and a model made ready: `app/making.rs`.
+            | Message::Models(ModelsMessage::PictureWanted(_) | ModelsMessage::Made { .. })
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left) => Class::ByItself,
             // The brush's size and strength set, by a key or a number: the

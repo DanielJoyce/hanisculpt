@@ -301,7 +301,7 @@ mod tests {
     fn a_ring_heard_is_not_rung_again_into_the_next_listener() {
         let clock = Arc::new(Clock::default());
         let key = Key(Arc::clone(&clock));
-        let first = Instant::now() - Duration::from_secs(1);
+        let first = hani_core::testing::ago(Duration::from_secs(1));
         clock.set(Some(first));
         let mut listener = key.listen();
         assert!(rung_within(&mut listener), "the clock never rang");
@@ -340,7 +340,7 @@ mod tests {
         for read in [true, false] {
             let clock = Arc::new(Clock::default());
             let key = Key(Arc::clone(&clock));
-            let due = Instant::now() - Duration::from_secs(1);
+            let due = hani_core::testing::ago(Duration::from_secs(1));
             clock.set(Some(due));
             let mut question = key.listen();
             if read {

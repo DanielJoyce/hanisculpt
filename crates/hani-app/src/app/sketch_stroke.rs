@@ -32,7 +32,7 @@
 //! frame as well as by the stamp, the drawn stroke it is the same as is one
 //! with [`super::rows::A_HANDS_MOVES`] moves to a frame, however many the
 //! window's frame had time for. What is done meanwhile finds the stroke
-//! finished, or lets it go on: `Class::lets_rows_wait`.
+//! finished, or lets it go on: `Hani::rows_wait_for`.
 //!
 //! While the line is laid the pressure is full, the lazy lead is off and
 //! the pen does not lean: the line has none of the three, and the drawn

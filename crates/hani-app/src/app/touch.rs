@@ -312,7 +312,9 @@ mod tests {
         if let Doing::Waiting { at, .. } = app.touches.doing {
             app.touches.doing = Doing::Waiting {
                 at,
-                since: Instant::now() - std::time::Duration::from_millis(HOLD_MS as u64 + 5),
+                since: hani_core::testing::ago(std::time::Duration::from_millis(
+                    HOLD_MS as u64 + 5,
+                )),
             };
         }
         drop(app.update(Message::Frame));

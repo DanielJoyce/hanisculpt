@@ -109,7 +109,7 @@ pub(super) fn painted_all_over() -> Hani {
 
 /// The autosave's interval, and the pause after the last action, are over.
 pub(super) fn interval_and_pause_gone_by(app: &mut Hani) {
-    let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(600);
+    let long_ago = hani_core::testing::ago(std::time::Duration::from_secs(600));
     app.last_autosave = long_ago;
     app.last_activity = long_ago;
 }
@@ -362,8 +362,8 @@ pub(super) fn press(app: &mut Hani, at: Vector) {
     app.on_pointer(PointerEvent::Pressed { button: PointerButton::Left, position: at, size: SIZE });
 }
 
-/// The button let go, and what that began beside the window, a cut or a
-/// revolve, in place.
+/// The button let go, and what that began beside the window, a cut, a
+/// revolve or a model, in place.
 pub(super) fn release(app: &mut Hani) {
     app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
     land_what_was_begun(app);

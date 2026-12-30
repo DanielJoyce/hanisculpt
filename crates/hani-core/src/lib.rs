@@ -27,6 +27,8 @@
 // (`allow-print-in-tests` in `clippy.toml`); anything else that prints on
 // purpose carries an `expect` with its reason.
 #![deny(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
+// A moment less a length of time can stop the program (issue 309).
+#![deny(clippy::unchecked_time_subtraction)]
 
 pub mod apron;
 pub mod body;
@@ -126,9 +128,7 @@ pub use project::{
     name_that_fits,
 };
 pub use pyramid::FormPyramid;
-pub use raycast::{
-    Hit, SolidSpans, Span, first_crossing, first_solid_spans, raycast, raycast_with,
-};
+pub use raycast::{Hit, RayBody, SolidSpans, Span, raycast, raycast_with};
 pub use region::FieldRegion;
 pub use similarity::{Bake, Similarity};
 pub use split::{Part, SIGNIFICANT_MM3, SplitPlan};

@@ -2439,7 +2439,7 @@ Who reads through one now, by the ticket's names:
 
 | The ticket's caller | Where it is now | Its sampler |
 |---|---|---|
-| The pick | `raycast.rs`: `raycast`, `first_solid_spans`, and `raycast_with` for a caller that keeps one | One a ray, which also answers the step's question whether the brick is empty |
+| The pick | `raycast.rs`: `raycast`, `RayBody`, and `raycast_with` for a caller that keeps one | One a ray, which also answers the step's question whether the brick is empty |
 | The ring under the pointer | `hani-app/src/cursor.rs` | One a ring: the walks, the rays (`raycast_with`) and the gradients of its 64 points; a mirrored ring has one of its own |
 | Insert brushes, `Lent::distance` | `solid.rs` | One a read |
 | Displacement stamps, `Draped` | `solid/relief.rs`, `Draped::held` | One a read |
@@ -3239,6 +3239,68 @@ A laid cable costs about twice a hung one: each sample of its line is
 cast onto the model. Uploading the mesh to the graphics card is not in
 these numbers (the build machine draws offscreen in the tests, not here).
 
+### The cable's preview is its surface (2026-12-30, issue 592)
+
+Not a change made for speed: the tube of a cable is no longer swept along
+its path but is the surface of what Apply adds, soft join and mirrors with
+it (`app/insert_preview.rs`). What a move costs, one pointer event and the
+frame after it: `what_a_move_of_a_knot_costs` as above, and
+`what_a_long_freehand_cable_costs`, a Freehand scribble of 5,083 pixels over
+the ball in 300 moves, no mirror (both in `app/sketch_tube_tests.rs`,
+ignored). One run each in release on a container of 4 processors, not the
+machine of the tables above; load (`uptime`) 2 to 3, the tests' own. The
+mesher is parallel, and had the three threads `scripts/cargo-serial.sh`
+gives a `cargo test` there; the sweep had one.
+
+| A move, at the worst | swept | the surface |
+|---|---|---|
+| A knot, laid, 3 mm | 1.5 ms | 7.5 ms |
+| A knot, laid, 12 mm | 1.8 ms | 4.1 ms |
+| A knot, hung, 3 mm | 0.5 ms | 5.5 ms |
+| A knot, hung, 12 mm | 0.8 ms | 2.4 ms |
+| The scribble, laid, 0.25 mm | 16.2 ms (mean 5.5) | 21.1 ms (mean 12.4) |
+| The scribble, laid, 1 mm | 5.6 ms (mean 3.2) | 17.6 ms (mean 8.2) |
+| The scribble, hung, 0.25 mm | 5.2 ms (mean 2.0) | 8.7 ms (mean 5.3) |
+| The scribble, hung, 1 mm | 1.7 ms (mean 0.7) | 5.6 ms (mean 3.1) |
+
+Of a laid scribble's move 5 to 7 ms at the end is the line dropped onto the
+model, as before; that, and Apply's 0.2 to 0.5 s, are issue 586's. A shape
+dragged out (`what_a_move_of_an_insert_costs`) is drawn by the same mesher,
+and a move of a ball or a box went from 4.6 to 7.8 ms to 1.9 to 2.8, because
+the grid is made only near the surface.
+
+What it took, on the thin scribble laid at half the length: 118 ms with every
+run near a block asked of each corner it reads; 58 with nearly straight runs
+drawn as one and what is hidden in the body left alone; 23 with a row of
+corners asked at once (`Solid::lower`) and the cells with no surface passed
+over; 8 with cells no finer than such a line can show.
+
+**On one thread**, as in a browser (a native build with
+`RAYON_NUM_THREADS=1`, not a browser): the scribble laid at 0.25 mm 56.1 ms at
+the worst, mean 28.4; at 1 mm 28.6 and 16.2; hung 22.4 and 14.1, 14.6 and 8.0.
+
+**With radial copies.** Each copy meshed where it is was found in review to
+cost more than the sweep. Past 30,000 cells in all one is meshed and the
+others are that mesh carried, without the join. One picture of a laid line of
+477 mm, 0.25 mm voxels, join at its softest but where said; the first two
+columns are the reviewer's, on the same container:
+
+| Radius, copies besides the first | swept | each meshed, 4 threads / 1 | now, 4 threads / 1 |
+|---|---|---|---|
+| 0.25 mm, 1 | 5 ms | 42 / 122 ms | 11 / 23 ms |
+| 0.25 mm, 15 | 61 ms | 354 / 1,306 ms | 31 / 54 ms |
+| 0.25 mm, 31 | 116 ms | 586 / 2,268 ms | 55 / 105 ms |
+| 0.25 mm, 119 | 379 ms | 1,941 / 7,776 ms | 56 / 96 ms, 33 of the 120 drawn |
+| 1 mm, 15, join 1 | 12 ms | 33 / 119 ms | 16 / 29 ms |
+| 1 mm, 119, join 1 | 111 ms | 187 / 771 ms | 41 / 63 ms |
+
+The cells are sized for all the copies together, and no more than two million
+triangles are drawn. Without that the 120 places of a 1 mm cable 113 mm long
+were 3.4 million, which the overlay's one buffer cannot hold (256 MiB by wgpu's
+default, 28 bytes a vertex, and it grew to a power of two), and wgpu panicked,
+as the sweep's did from 477 mm. The buffer is held to the device's limit now
+as well, and says once in the log when it leaves something out.
+
 ### A closed sketch shades what goes (2026-12-21, issue 399)
 
 Not a change made for speed: the layer of a closed sketch in perspective
@@ -3287,7 +3349,7 @@ The review of pull request 606 measured the look at 1920 by 1080 with a
 probe of its own (`probe606_cost`, not in the tree) and held the pull
 request for it. Round two, by the lead's decisions on it:
 
-- each ray stops at its first surface (`hani_core::first_crossing`, the
+- each ray stops at its first surface (now `RayBody::first_crossing`, the
   march `raycast_with` uses) where it read every solid span along it;
 - only the points of the grid where the loop's prism can meet the boxes
   of the drawn bodies are looked at (`shading_window`), and, with Flip
@@ -7046,6 +7108,32 @@ most of the rest (a probe that is not kept, on balls of 20 mm at 0.25 and 0.12
 mm and at three tolerances). The percentage on the status line is told by those
 shares.
 
+### A model made ready, beside the window (issue 230, 2026-12-30)
+
+The time went to the operation's own work, reading, parsing and voxelising a
+mesh, all of it in one call on the thread that draws; the mend is the way the
+long works go, and nothing was made quicker. `what_a_model_holds`
+(`app/models/tests.rs`, ignored), release, on a cloud container of four threads,
+load about 3, one run of each: a mesh of 303,420 triangles, a binary STL of 14.5
+MB, taken in hand and dragged out on the starting ball at 0.25 mm. "Longest" is
+the longest of the release and the frames after it, the landing among them; a
+frame here is what the application does for one and not the drawing of it.
+
+| | Held as it is taken in hand | Ready after | Longest, set down | Down after |
+|---|---:|---:|---:|---:|
+| Its own body, 16 mm, before | 576 ms | 577 ms | 501 ms | 501 ms |
+| now | under 1 ms | 617 ms | 8 ms | 583 ms |
+| Its own body, 35 mm, before | 516 ms | 517 ms | 822 ms | 822 ms |
+| now | under 1 ms | 727 ms | 11 ms | 896 ms |
+| Placed, 16 mm, before | 539 ms | 540 ms | 498 ms | 498 ms |
+| now | under 1 ms | 525 ms | 6 ms | 603 ms |
+| Placed, 35 mm, before | 525 ms | 526 ms | 868 ms | 868 ms |
+| now | under 1 ms | 563 ms | 13 ms | 869 ms |
+
+What is left of the longest is the landing: the undo entry, the meshes handed
+on, and for one that is placed the join drawn. It grows with the shape, and a
+shape larger than 35 mm or at a finer voxel was not timed.
+
 ### The mask at a vertex, blended (issue 743, 2026-12-24)
 
 A vertex reads the mask from the eight voxels round it, as it reads the paint,
@@ -7919,6 +8007,65 @@ So a remesh costs about 30 per cent more with *Creases* off, and less than it di
 with them on. **Not done:** a way that only a brick with a crease pays for. The
 hatch the wider reading takes away is over a whole stroke and not at its creases.
 
+### A sketch's shading at 4K, and a ray begun at the body's box (issues 608 and 614, 2026-12-30)
+
+At 4K a move of a closed line up in Edit was over 20 ms, as were the frames
+that shade it. Measured with `what_a_closed_line_up_costs`
+(`app/sketch_shade_tests.rs`, ignored; `cargo test --release -p hani-app --
+--ignored --exact app::sketch_shade_tests::what_a_closed_line_up_costs
+--nocapture`): a circle of 0.45 of the view's height on the ball of a new
+document (0.25 mm) and on one of 0.1 mm voxels, Through on, no mirror, with
+the 8 ms a frame the application gives the look. A cloud machine of four
+cores at 2.3 GHz with nothing else run on it, no graphics card; load
+(`uptime`) before and after each run 0.9 and 3.1, then 2.0 and 3.3. "Lands" is
+the frames from the view's rest to the shading.
+
+| | 1080p, 0.25 mm | 1080p, 0.1 mm | 4K, 0.25 mm | 4K, 0.1 mm |
+|---|---|---|---|---|
+| A move, before (median, worst) | 4.9, 8.0 ms | 5.9, 12.5 ms | 20.6, 29.5 ms | 19.9, 30.8 ms |
+| A move, after | 1.7, 2.2 ms | 2.1, 2.7 ms | 4.8, 5.8 ms | 5.4, 6.6 ms |
+| The frame that shades, before | 6.6, 8.3 ms | 6.1, 11.2 ms | 24.7, 31.4 ms | 20.0, 24.8 ms |
+| The frame that shades, after | 2.6, 4.1 ms | 2.3, 3.0 ms | 5.4, 6.1 ms | 5.3, 6.4 ms |
+| A frame of the look, before | 9.9, 11.8 ms | 10.8, 12.5 ms | 12.3, 21.8 ms | 13.0, 19.8 ms |
+| A frame of the look, after | 8.1, 8.6 ms | 8.2, 8.7 ms | 8.1, 8.6 ms | 8.2, 8.9 ms |
+| Lands, before | 22 frames | 43 | 94 | 167 |
+| Lands, after | 13 frames | 28 | 55 | 99 |
+| Lands, after, on one thread | 43 frames | 84 | 179 | 330 |
+
+With Mirror X on, whose twin is now shaded with the line, a move at 4K is 5.6
+and 6.7 ms (worst 7.6 and 9.1), where with the twin's line alone it was 22.3
+and 20.8. No frame of any row after was over 20 ms. (On one thread, with
+Mirror X, 1 of 1,710 frames of the look was, at 24.3 ms, in a later run.)
+
+- **The move** was the tracing, which made a list for every cell of the grid,
+  nearly all of which no edge is in, and copies of the whole grid; and the
+  cutter's distance to every edge of the outline, twice for each crossing.
+  A cell with no edge is now passed over, the grid is read where it is, and a
+  crossing is found by halving, asking only which side a point is on.
+- **The look's budget** now counts from when the frame began on the shading.
+  The cutter (1.1 to 1.5 ms) was outside it, and so was the list of the points
+  not looked at (0.6 ms at 1080p, 2.6 to 3.6 at 4K), which is now taken a
+  piece at a time.
+- **The ray.** With those two alone the look landed later than before (25
+  frames at 1080p on the 0.25 mm ball, 204 at 4K on the 0.1 mm one), for its
+  budget held more. The pick has long begun its march where the ray enters the
+  body's box and marched nothing for one that misses it; the sketch's rays did
+  not. They are now the same call (`RayBody`), which is engine work every
+  caller shares. The box is the exact one: with the box the pick keeps, which
+  may be a brick larger all round, the same rows were 20 and 168 to 182 frames.
+
+**Not done:** a ray that skims a wall for its whole length goes on at the least
+step, a quarter of a voxel, and no longer gives up after 512 of them. 256 such
+rays along 4,000 voxels were 157 ms on one thread in the test profile, against
+5.3 with the old bound (measured in the review of pull request 865). A wall
+seen exactly edge on can so take one frame of the look past 20 ms. Looking 64
+rays at a time and not 256 would hold that to a quarter, and was dropped: the
+shading landed in 28 to 48 in a hundred more frames (no mirror, load about 3).
+
+On one thread, which is what the browser has, the shading lands in about 0.7
+to 5.5 s at 60 frames a second (arithmetic from the frames). It was not run in
+a browser.
+
 ### A map released as a body that is a distance (issues 284, 286, 313 and 316, 2026-12-30)
 
 Not a change made for speed: the sides of a map's own body are put right by the
@@ -7954,3 +8101,29 @@ was 57 and 64 ms for the Stud.
 
 **Not done:** the Shingle at 240 voxels is 31 to 32 ms more, over the 20 a release was
 given: whole bricks are solved, where only the band about a side needs it.
+
+### Dabs of a layer in any order (2026-12-30, issue 384)
+
+Not a change made for speed. A dab has a voxel when it gives it more by however
+little, and not by a ten thousandth, so a few more are written at a brush's rim.
+`what_a_layer_costs`, whose stamps are dabs, milliseconds a stamp, both versions built
+first and run in turn, three times each, 4 processors:
+
+| Brush | Voxels | Before | After |
+|---|---:|---:|---:|
+| Draw | 12 | 0.73 to 0.80 | 0.73 to 0.75 |
+| Draw | 48 | 11.2 to 11.4 | 9.4 to 11.6 |
+| Clay | 48 | 9.6 to 11.5 | 8.5 to 11.7 |
+| Smooth | 24 | 7.3 to 7.6 | 7.6 to 7.8 |
+| Smooth | 48 | 29.8 to 32.6 | 32.9 to 35.3 |
+| Draw with half a smooth | 48 | 40.3 to 41.0 | 41.9 to 43.6 |
+
+The other rows are within what they differ by from run to run. A stroke that is a line
+has the rule it had, and what it leaves is the same to the bit (36 strokes).
+
+Equal dabs on one spot cost more: each gives every voxel what the last gave it, to
+the bit, and so is worked out in full, where before all but the first were passed
+over. Twenty of them, milliseconds a stamp, by a probe of the review of pull request
+871 (best of three or four, load 3.6 to 3.9): Draw at 48, 4.7 before and 10.9 after;
+Draw at 100, 33 and 77; Draw with half a smooth at 100, 45 and 103. In a row of spaced
+dabs at 100: Draw 61.8 and 62.8, Clay 61.9 and 67.8.

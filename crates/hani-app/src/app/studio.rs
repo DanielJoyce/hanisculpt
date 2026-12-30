@@ -58,7 +58,7 @@ use glam::{Vec2, Vec3};
 use hani_core::brush::alpha::{Alpha, BuiltIn};
 use hani_core::brush::compound::{Actions, Compound, Layer, MOST_PLATEAU, Profile, Shape, Side};
 use hani_core::brush::stamp::{Placement, StampError, StampGesture};
-use hani_core::{Brush, BrushDirection, FalloffCurve, Stamp};
+use hani_core::{Brush, BrushDirection, Stamp};
 use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Element, Length, Task};
 
@@ -114,6 +114,11 @@ const SMALLEST_SHARE: f32 = 0.1;
 
 /// How much of the middle of a stroke may be flat. See [`MOST_PLATEAU`].
 pub(super) const PLATEAU_RANGE: std::ops::RangeInclusive<f32> = 0.0..=MOST_PLATEAU;
+
+/// `share` as a flat middle can be.
+pub(super) fn plateau_within(share: f32) -> f32 {
+    clamped(share, PLATEAU_RANGE)
+}
 
 /// What the application remembers for its brushes, past what upstream's
 /// own brush holds.
@@ -268,12 +273,11 @@ impl StudioState {
         Brush { radius: brush.radius * share, ..brush }
     }
 
-    /// Back to the classic brush: no amounts of its own, no flat middle,
-    /// no stamp. The Round shape stays, which is the falloff the tool in
-    /// hand was set to and its own (issue 446, `app/tool_own.rs`).
+    /// Back to the classic brush: no amounts of its own, no stamp. The
+    /// Round shape and the flat middle stay, which are the falloff the tool
+    /// in hand was set to and its own (issue 446, `app/tool_own.rs`).
     pub(super) fn put_away(&mut self) {
         self.custom = None;
-        self.plateau = 0.0;
         self.tip_on = false;
         self.build_up = true;
         self.dabs = 0.0;
@@ -284,18 +288,6 @@ impl StudioState {
     /// the ball's cross-section.
     pub(super) fn falloff_chosen(&mut self) {
         self.round = false;
-    }
-
-    /// The cross-section of the stroke: the ball's or the classic brush's
-    /// falloff curve, with the flat middle.
-    pub(super) fn profile(&self, falloff: FalloffCurve) -> Profile {
-        self.profile_of(falloff, self.round)
-    }
-
-    /// The cross-section with `falloff`, or the ball's if `round`.
-    pub(super) fn profile_of(&self, falloff: FalloffCurve, round: bool) -> Profile {
-        let shape = if round { Shape::Round } else { Shape::of(falloff) };
-        Profile { shape, plateau: self.plateau }
     }
 
     /// List `name` with the user's own pictures, if it is not listed.
@@ -310,7 +302,7 @@ impl StudioState {
     fn set(&mut self, message: StudioMessage) -> Option<String> {
         match message {
             StudioMessage::RoundChosen => self.round = true,
-            StudioMessage::PlateauChanged(share) => self.plateau = clamped(share, PLATEAU_RANGE),
+            StudioMessage::PlateauChanged(share) => self.plateau = plateau_within(share),
             StudioMessage::BuildUpToggled(on) => self.build_up = on,
             StudioMessage::DabsChanged(widths) => {
                 // Not a number is not more than nothing, and is a line.
@@ -680,7 +672,7 @@ impl Hani {
             name,
             kind: self.brush.kind,
             custom: self.studio.custom,
-            profile: self.studio.profile_of(brush.falloff, brush.round),
+            profile: self.profile_of(owners.falloff),
             size_mm: Some(self.own(owners.radius).radius),
             strength: Some(brush.strength),
             stamp,
@@ -740,7 +732,6 @@ impl Hani {
                 // both" in one place.
                 self.studio.put_away();
                 self.studio.custom = preset.custom;
-                self.studio.set(StudioMessage::PlateauChanged(preset.profile.plateau));
                 // The picture, for the stamp or for the tip: one of the
                 // application's by name, or whichever is in hand.
                 let picture = preset.stamp.map(|(picture, _)| picture).or(preset.tip);
@@ -1035,7 +1026,7 @@ impl Hani {
     /// `brush` is the brush the stroke resolved, which is Smooth while
     /// shift is held and the brush in hand otherwise. The brush in hand
     /// does what its own amounts say, and Smooth under shift what Smooth
-    /// does; both have the profile in hand.
+    /// does, each with its own cross-section ([`Hani::profile_for`]).
     ///
     /// A classic brush with a classic curve and no picture across its tip
     /// is upstream's stamp, called and not copied. See the module
@@ -1101,12 +1092,12 @@ impl Hani {
     /// The cross-section of the stroke: the four falloff curves and
     /// the ball's, the live one lit, and how much of the middle is flat.
     ///
-    /// In place of the classic brush's row of four while a brush on the
-    /// field is in hand. The four are still the classic brush's setting,
-    /// changed by its own message.
+    /// For every tool whose edge is a whole profile
+    /// (`Owner::takes_a_profile`). The four are still the classic brush's
+    /// setting, changed by its own message.
     pub(super) fn profile_row(&self, greyed: bool) -> Element<'_, Message> {
         let greyed = self.greyed_why(greyed, Greyable::Falloff);
-        let live = self.studio.profile(self.brush.falloff).shape;
+        let live = self.profile_in_hand().shape;
         let plateau = crate::ui::number(
             &self.drafts,
             "studio.plateau",
@@ -1439,7 +1430,7 @@ impl Hani {
     /// A brush's picture, at the pixels its tile has on the screen.
     /// `of` is how many brushes the palette has.
     pub(super) fn tile_picture(&self, preset: &Preset, of: usize) -> iced::widget::image::Handle {
-        super::swatch::handle(preset, self.read_room(), self.picture_pixels(SWATCH_HEIGHT), of)
+        super::swatch::handle(preset, self.asking(), self.picture_pixels(SWATCH_HEIGHT), of)
     }
 
     /// The brushes at these places of the palette, a button each, the one in
@@ -1466,6 +1457,11 @@ impl Hani {
                 .width(Length::Fill)
                 .height(Length::Fixed(SWATCH_HEIGHT as f32))
                 .content_fit(iced::ContentFit::Contain);
+            let model = preset.add.and_then(|setup| super::Model::of_kind(setup.what));
+            let picture = match model {
+                Some(model) => self.asks_for_its_model(model, picture.into()),
+                None => picture.into(),
+            };
             let face =
                 column![picture, text(name).size(theme::LABEL_SIZE).width(Length::Fill).center(),]
                     .spacing(2.0);
@@ -3103,12 +3099,16 @@ mod tests {
         // The family, and its own strength: Draw's is not carried across
         // to it, and is Draw's again when the family is Draw's (issue 578).
         let mut app = self::app();
+        // Smooth's set apart from Draw's and from the one it opens at, so
+        // that a brush of its family at any other shows (issue 598).
+        update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+        assert_ne!(app.brush.strength, 0.6, "the fixture sets the strength it opens at");
+        update(&mut app, Message::BrushStrengthChanged(0.6));
+        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
         update(&mut app, Message::BrushStrengthChanged(0.33));
         set(&mut app, StudioMessage::ActionsChosen(Actions { smooth: 0.5, ..nothing }));
         assert_eq!(app.brush.kind, BrushKind::Smooth);
-        let smooths = app.own(super::super::tool_own::Owner::Brush(BrushKind::Smooth));
-        assert_eq!(app.brush.strength, smooths.strength);
-        assert_ne!(app.brush.strength, 0.33, "the brush carried Draw's strength to Smooth's");
+        assert_eq!(app.brush.strength, 0.6, "a brush of Smooth's family, at another strength");
         assert_eq!(app.live_brush_name(), "SMOOTH, CHANGED");
         // A brush of Smooth's family has no opposite, as Smooth has none.
         app.control = true;
@@ -3123,6 +3123,41 @@ mod tests {
             StudioMessage::ActionsChosen(Actions { push: 9.0, pinch: f32::NAN, ..nothing }),
         );
         assert_eq!((app.brush.kind, app.studio.custom), (BrushKind::Draw, None));
+    }
+
+    /// Ctrl turns round the brush in hand by what it is made of, and its
+    /// ring goes red only where it does (issue 440). A pinch alone is
+    /// turned into a spread; a pinch that also smooths goes by Pinch and is
+    /// the same stroke with Ctrl held, and its ring says so.
+    ///
+    /// Before it the ring of the second went red, and the stroke was the
+    /// same.
+    #[test]
+    fn ctrl_turns_round_what_says_it_does() {
+        let nothing = Actions::default();
+        for (actions, turns) in [
+            (Actions { pinch: 0.8, ..nothing }, true),
+            (Actions { gather: 0.8, ..nothing }, true),
+            (Actions { pinch: 0.8, smooth: 0.4, ..nothing }, false),
+            (Actions { gather: 0.8, smooth: 0.4, ..nothing }, false),
+            (Actions { smooth: 0.8, ..nothing }, false),
+            (Actions { push: 0.4, pinch: 0.8, ..nothing }, true),
+        ] {
+            let stroked = |control: bool| {
+                let mut app = app();
+                // Something to pinch and to smooth.
+                stroke(&mut app);
+                set(&mut app, StudioMessage::ActionsChosen(actions));
+                assert_eq!(app.studio.custom.unwrap_or(actions), actions);
+                let held = PointerEvent::Modifiers { shift: false, control, alt: false };
+                update(&mut app, Message::Pointer(held));
+                let turned = app.stroke_direction() == BrushDirection::Subtract;
+                assert_eq!(turned, control && turns, "{actions:?}, Ctrl held {control}");
+                stroke(&mut app);
+                super::super::test_support::digest(&app)
+            };
+            assert_eq!(stroked(true) != stroked(false), turns, "{actions:?}");
+        }
     }
 
     /// How far the surface has moved from the fresh ball's at a point
@@ -3176,15 +3211,15 @@ mod tests {
 
         let mut app = app();
         set(&mut app, StudioMessage::RoundChosen);
-        assert_eq!(app.studio.profile(app.brush.falloff).shape, Shape::Round);
+        assert_eq!(app.profile_in_hand().shape, Shape::Round);
         assert_eq!(palettes(&app).as_deref(), Some("Bead"));
         update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Sharp));
-        assert_eq!(app.studio.profile(app.brush.falloff).shape, Shape::Sharp);
+        assert_eq!(app.profile_in_hand().shape, Shape::Sharp);
         set(&mut app, StudioMessage::RoundChosen);
         set(&mut app, StudioMessage::PlateauChanged(0.5));
         update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
         assert_eq!(
-            app.studio.profile(app.brush.falloff),
+            app.profile_in_hand(),
             Profile::of(hani_core::FalloffCurve::Sharp),
             "a classic brush chosen kept a profile no classic brush has"
         );

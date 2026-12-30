@@ -207,12 +207,19 @@ as it was. A number typed and not entered is not in use yet.
   paint brush taken up in Sculpt keeps numbers apart from the one in
   Paint. A tool you have not used yet starts at the size and falloff in
   hand when you first pick it: what the ring shows, which is the mask's
-  while the mask is up. The mask's falloff is its own, and choosing
-  one with the mask in hand leaves the brush's Round alone. A brush of the palette sets the size and falloff of the
+  while the mask is up. The mask's falloff is its own, Round and the flat
+  middle with it, and choosing one with the mask in hand leaves the
+  brush's alone. A brush of the palette sets the size and falloff of the
   tool it becomes, and no other's. Amounts in EFFECT that make the brush
   another family's (Clay's turned to Draw's) bring out that family's
-  size, falloff and strength, and change no tool's. None of these are kept when the
-  application closes.
+  size, falloff and strength, and change no tool's. None of these are kept
+  when the application closes, and opening, beginning or importing another
+  sculpt starts every tool but the one in hand afresh, as one not used yet:
+  at the size in hand, which for a sculpt opened is the one it was saved
+  with. The tool in hand keeps its strength and falloff. A brush of the
+  palette that you put down for the mask, **Move** or Paint keeps its own
+  falloff through that too, and has the strength it was kept with, if it
+  was kept with one.
 - **[** and **]** change the brush size, and dragging with **S** or **U** held
   changes the size or the weight the bar shows: the strength, the mask's
   strength with the mask in hand, or the opacity in Paint. Each works
@@ -293,8 +300,9 @@ as it was. A number typed and not entered is not in use yet.
   **Through** turned off. **Flip** masks the other side, and
   **Edit** keeps the line up until **Apply**. **Feather** is how far the
   mask fades either side of the line, in voxels: wider than the shape
-  itself, and no part of it is wholly masked. The shading shows what will be
-  masked, as it does for the cut.
+  itself, and no part of it is wholly masked. The shading shows the part of
+  the surface the shape works on, whatever it does there: masks it, or, with
+  the keys below, unmasks it or softens its edges.
   - Held when the line is used: **Ctrl** or **Alt** unmasks; **Shift**
     softens the mask's edges inside the region, one pass of the mask's
     *Blur*. The pen's eraser and its Invert and Smooth buttons
@@ -357,8 +365,16 @@ as it was. A number typed and not entered is not in use yet.
     is laid on the model under the line, and not where the cable would
     hang.
   - A closed line makes a loop, with no ends.
-  - What is drawn is the cable's centre and radius; the *Soft join*
-    where it meets the model is not drawn.
+  - What is drawn is what **Apply** adds, with the *Soft join* where it
+    meets the model. Where the model is masked the whole cable is drawn,
+    and Apply adds what the mask lets through. Copies of a long thin
+    cable, by a mirror or radial symmetry, are each drawn whole and without
+    the join, which Apply makes; where there are very many, not all of them
+    are drawn, and Apply adds them all.
+    With the invert key held it is the cable that is taken away, in red,
+    without the join.
+  - A hung cable that you have just added can still be moved. Beginning
+    the next line joins it to the model.
 - **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere, on the 3D view or on a control, puts them away, and the control does what it does. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
 - A brush changed from the one on the palette says so beside its name,
   which goes on being the name of the brush *Save* writes over: Draw with
@@ -446,7 +462,7 @@ as it was. A number typed and not entered is not in use yet.
     line as well, and a bow drawn into that side leaves what lies
     between them.
     A line that crosses itself takes alternate regions, and the shading
-    shows which.
+    shows which. What the mask protects is not shaded.
   - A **closed** shape takes what it circles, all the way through, as a
     cylinder straight along the view. With **Through** turned off it goes
     as deep as the model it circles and no deeper, so a wall behind a
@@ -458,14 +474,16 @@ as it was. A number typed and not entered is not in use yet.
     cut goes straight along the view and not out from your eye. The far
     side, what is hidden behind the model, and what the mask protects
     are not shaded. While you turn, pan or zoom the view the shape is
-    drawn without its shading, which comes back a moment after the view
-    rests.
+    drawn without its shading, which comes back once the view rests: in
+    well under a second on most screens, and in a few seconds on a 4K
+    screen with a finely detailed model, or in the browser.
   - **Flip** takes the other side: the right of an open line, or the
     outside of a closed shape, which always goes through. Flip is off
     each time the cut is taken up.
   - With a mirror on, a faint line shows the mirror of your line where
-    it lies on the surface. It is not shaded, and it does not show
-    where an open line is carried on past its ends.
+    it lies on the surface, dotted where the model hides it. What the
+    mirror of a closed shape takes is shaded too; that of an open line is
+    the faint line alone.
   - With **Ctrl** held when the line is finished, it masks instead of
     cutting. It never parts a body in two.
   - The status line says the shape, how many bricks were cut and how
@@ -642,8 +660,11 @@ A model is kept exactly as it came: the file itself, or for a body, its
 shape as a HaniSculpt file. Each time it is set down it is made from that,
 at the size you drag it to, so it never wears. A mesh file bigger than 64 MB,
 or a body bigger than 256 MB, is refused, and the status line says how big
-it was. A large mesh takes a few seconds to make ready the first time it is
-used. Your insert brushes are
+it was. A large mesh takes a moment to make ready the first time it is
+used, and again each time it is set down at a new size. You can go on
+working meanwhile: the shape stays drawn where you let it go until it is
+there, and *Stop* beside the status line gives it up. The next one can be
+dragged out once it is there. In a browser the page waits instead. Your insert brushes are
 brush files like the others, and their models are in the library beside
 your pictures, so a brush works in every sculpt. In a browser they last
 until the page is closed.

@@ -333,7 +333,8 @@ prism.
 
 - **What is seen** is the first surface of the bodies drawn under a grid of
   points 4 px apart over the view (`STEP_PX`), one ray each, on every core,
-  each ray stopped at the first surface it meets (`hani_core::first_crossing`).
+  each ray begun at the body's box and stopped at the first surface it meets
+  (`hani_core::RayBody::first_crossing`), however deep the body.
   Only the points under the part of the view the shading can be in are
   looked at (`Hani::shading_window`): the box on the glass of the bodies'
   boxes, cut across to the outline's box where the cut takes the inside
@@ -342,13 +343,15 @@ prism.
   stay as they were, so a line that grows looks only under what it has newly
   reached, and it is looked at afresh for each new sketch.
 - **A frame's worth to a frame.** The look under a line just closed, or
-  after the view rests, is longer than a frame: about 200 to 250 ms on
-  the starting ball at 1080p and 400 to 500 ms on the review's finer one,
-  measured in `docs/PERFORMANCE.md`. Not on a thread, as the smoothing of
-  a body is: that owns a copy of each body, 9 to 11 ms of the frame on the
-  starting ball and about 88 ms on the finer one. So it is done 256 rays
+  after the view rests, is longer than a frame: 13 frames on the starting
+  ball at 1080p and 99 on a ball of 0.1 mm voxels at 4K, measured in
+  `docs/PERFORMANCE.md`; on one thread, as in the browser, 43 and 330. Not
+  on a thread, as the smoothing of a body is: that owns a copy of each body,
+  9 to 11 ms of the frame on the starting ball and about 88 ms on the finer
+  one. So it is done 256 rays
   at a time for as long as the frame has (`Sketching::look_budget`, the
-  8 ms a row of stamps has, `rows::A_FRAMES_WORTH`), frames are asked for
+  8 ms a row of stamps has, `rows::A_FRAMES_WORTH`, the building of the
+  cutter in them), frames are asked for
   until it is done (`Why::Look`), and until then the line is drawn alone.
   A frame that spent half its budget on the look leaves the shading,
   which costs a few milliseconds more, to the next. Whatever it was
@@ -369,15 +372,16 @@ prism.
   the cut, a point its body's mask protects (`hani_core::mask::masked`,
   the line the mask draws, at the voxel nearest) is not shaded either, for
   the cut leaves it; with Ctrl held the cut selects the mask, and that
-  shades what it will mask, as the mask's own sketch does. The mask is
-  asked for the carving cut alone: Part's ring is shaded as before. The
+  shades what it will mask, as the mask's own sketch does. (Part's ring is
+  no sketch: it proposes a band and shades nothing.) With a mirror on, each
+  twin of the cutter is asked with it, as each is cut. The
   mask's own sketch shades the same surface whatever its Apply will do,
   adding, clearing with Ctrl or softening with Shift
   (`Hani::mask_sketch_op`), for each is laid on the region the shape covers
   (`Volume::cutters_mask`).
 - **The region** is traced between the points taken and those not by
-  marching squares, each crossing placed where the sweep's value is
-  nothing between the two points of the side it crosses, and filled
+  marching squares, each crossing placed by halving where what goes stops
+  between the two points of the side it crosses, and filled
   even-odd as before. The traced edge is within a step (4 px) of the true
   one (arithmetic: it lies on a side whose two ends disagree).
 - What is shaded is only what is seen: the far side of the model, and a
@@ -397,10 +401,11 @@ prism.
   as the wall is written into voxels and the surface seen can graze it
   well inside the 8 px; and the mask is judged outside its feather of 2
   voxels and one voxel more, as it is read at the nearest voxel.
-- A mirror's twin stays a faint line (K2, round three); an open line is
-  shaded as before, the very region its cut takes (`Hani::open_region`),
-  and the mask is not asked of it, so an open cut shades masked surface it
-  leaves (for a ticket).
+- An open line shades the very region its cut takes (`Hani::open_region`),
+  less the surface seen that the mask spares (issue 614): only with a mask
+  on a body drawn is the view looked at for it, and until that look is done,
+  and while the view moves, the region is shown whole. Its twin through a
+  mirror stays a faint line (K2, round three).
 
 ## 6. The stages
 
@@ -496,7 +501,7 @@ cut), rewritten. Where it went otherwise than written here:
   shades the very region the cut takes. A closed shape is exact where it is
   anchored, on the surface it was drawn on, and off elsewhere as section
   5.1 says. (Since issue 399 a closed shape shades the surface seen that
-  its cut takes: section 5.4.)
+  its cut takes, and its twin's: section 5.4.)
 - A Freehand line is fitted within 6 px of the path drawn (twice `FIT_PX`):
   a span whose curve strays further is made straight between its knots.
   The review measured the first round's fit 41.9 px astray at a square
@@ -818,16 +823,31 @@ As built (`app/sketch_tube.rs`, the tube's mesh in
   (`Hani::sketch_anchor`, as a cut's outline is put), with no sag.
 - A closed sketch is a loop, with a last run back to the first point and
   no ends.
-- The tube is drawn from the very points and radius Apply joins
-  (`Hani::preview_cable`, which the hung drag uses too): a mesh swept
-  round the path (`insert_preview::tube_mesh`, 16 sides, the rings
-  turned by parallel transport, extra rings at a turn), the ends on the
-  coarse grid as before, mirrored as the symmetry says, and red with
-  the invert key down. It is made again only when what it is made from
-  changes (`Sketched`: the sketch, the view and the viewport, the radius,
-  *Held off*, *Sag*, the ends, the symmetry, the active body and the
-  history's revision), after every message. A knot dragged moves it at
-  the next frame, as the line itself moves.
+- The tube is the surface of the very pieces Apply joins, their mirrors
+  among them (`Hani::preview_cable`, which the hung drag uses too), and
+  not a mesh swept along the path, which folded through itself at a sharp
+  turn and a crossing (issue 592): surface nets on a grid that is only
+  where the surface is (`insert_preview::surface_of`). Where the cable is
+  added to the body in hand its distance is eased into the body's by the
+  join's own formula (`solid::nearer`), so the soft join is drawn, and what
+  lies inside the body is left out. A hung cable that still waits is joined
+  when the next line is begun (`Hani::sketch_pressed`), as at the press of
+  a drag, so the tube is drawn on the body Apply finds. Under a mask the
+  whole cable is drawn. A cable whose copies are too many to mesh each where
+  it is (`insert_preview::too_many_copies`: a long thin one, mirrored) is
+  meshed once without the join, and the others are that mesh carried
+  (`copied`), through each other where they cross. The cells are sized for
+  all the copies together (`carried_cell`), and past two million triangles
+  no more copies are drawn (`MOST_CARRIED`). A body of its own, and a cable taken
+  away with the invert key (drawn red), are drawn whole and with no join.
+  Runs that are straight on to a fiftieth of the radius are drawn as one,
+  and a cell is a quarter of the radius, up to three quarters for a very
+  long cable. It is made again only when what it is made from changes
+  (`Sketched`: the sketch, the view and the viewport, the radius, *Held
+  off*, *Sag*, the ends, *Soft join*, whether it is a body of its own or
+  taken away, the symmetry, the active body and the history's revision),
+  after every message. A knot dragged moves it at the next frame, as the
+  line itself moves.
 - Apply (Enter) is `Hani::lay_cable`: the drag's own pieces, join and
   setting down (`set_down`, taken out of `add_released` without change),
   so one gesture and one undo entry. Escape adds nothing.
@@ -839,17 +859,15 @@ As built (`app/sketch_tube.rs`, the tube's mesh in
   rule's home, and the line goes to `lay_stroke_along`, which lays it as
   a Shift drag along it would, the Smooth brush at the cable's
   thickness, setting nothing down. No tube is drawn while it is held.
-- A move of a knot remakes the tube in 1 to 2.5 ms in release, measured
-  with `what_a_move_of_a_knot_costs` on a Curve of twelve knots; the
-  table and the load are under "A move of a knot with a cable in hand"
-  in [`PERFORMANCE.md`](PERFORMANCE.md). Well within 15 to 20 ms. The
-  cable added at Apply costs what it did before this stage.
+- A move of a knot remakes the tube in 2 to 7.5 ms in release at the
+  worst, and a move of a Freehand line of 5,083 pixels in 6 to 21; the
+  tables are under "The cable's preview is its surface" in
+  [`PERFORMANCE.md`](PERFORMANCE.md).
 
-Not done: the soft join is not drawn by the tube, as for every insert;
-where a path doubles back tighter than the radius, or crosses itself,
-the tube's mesh overlaps itself (what is added is right); a cable is
-held in Sculpt only (Paint puts it down), so a cable along a line is in
-Sculpt only. It was not seen on a screen.
+Not done: under a mask the tube shows the whole cable, of which Apply adds
+what the mask lets through; a shape, a body or a map being dragged out is
+drawn without its soft join; a cable is held in Sculpt only (Paint puts it
+down), so a cable along a line is in Sculpt only.
 
 ## 7. Not in any stage
 

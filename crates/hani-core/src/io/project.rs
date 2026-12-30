@@ -267,6 +267,10 @@ pub struct View {
     pub camera_pitch: f32,
     pub camera_roll: f32,
     pub brush_radius: f32,
+    /// The strength of the tool in hand when it was saved. The application
+    /// gives it to no tool on opening. It is here because files of 0.2.0 have
+    /// it in their layout, and goes with the next change of the container's
+    /// version.
     pub brush_strength: f32,
 }
 

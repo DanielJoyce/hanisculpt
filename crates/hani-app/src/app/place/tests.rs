@@ -386,7 +386,7 @@ fn the_falloff_pressed_over_a_part_sends_nothing() {
     let mut app = app();
     update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
     update(&mut app, Message::LibraryKey(0));
-    let live = app.studio.profile(app.brush.falloff).shape;
+    let live = app.profile_in_hand().shape;
     let other = Shape::ALL.into_iter().find(|shape| *shape != live && shape.curve().is_some());
     let other = other.expect("a shape with a curve that is not the live one");
     let sends_its_own = |said: &[Message]| matches!(said, [Message::FalloffChanged(curve)] if Some(*curve) == other.curve());
