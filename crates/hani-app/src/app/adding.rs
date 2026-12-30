@@ -1482,6 +1482,10 @@ impl Hani {
                 return Some(SETTING_DOWN);
             }
         }
+        // While a cable is laid, how far it is, which the frame writes.
+        if what.is_cable() && self.on_its_way().is_some() {
+            return None;
+        }
         // A shape placed and not yet joined. See `app/placed.rs`.
         if self.waiting_shape().is_some() && self.inserts.press.is_none() {
             return Some(PLACED);

@@ -355,6 +355,11 @@ fn a_change_ends_a_long_cable_and_another_workspace_does_not() {
     let (mut app, hold) = Work::Cable.begun();
     let (shown, cuts) = app.on_its_way().expect("the cable is not drawn while it is laid");
     assert!(!shown.is_empty() && !cuts);
+    // How far it is, on every frame, and not the prompt for the next line.
+    for _ in 0..2 {
+        update(&mut app, Message::Frame);
+        assert_eq!(app.status_line().0, "laying the cable 0%");
+    }
     let (body, other) = (app.doc.active(), another(&app));
     let was = app.doc.volume(body).expect("it is there").duplicated(glam::IVec3::ZERO);
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
