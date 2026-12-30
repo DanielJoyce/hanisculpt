@@ -347,35 +347,35 @@ as it was. A number typed and not entered is not in use yet.
 - **A cable along a line.** With a cable in hand (*Cable* or *Hung
   cable*, in Sculpt, or on *Place* in Transform), Stroke offers
   **Freehand** as well, and with a shape chosen the line is the cable's
-  path. While the line is up the cable is drawn along it, at the cable's own thickness, with its
-  ends, and it follows a knot as you drag it and the view as you turn it.
-  **Apply** (or **Enter**) adds it: one step to undo, mirrored as the
-  symmetry says. **Drop** (or **Escape**) adds nothing. In Sculpt,
-  with **Shift** held (or a pen's button set to smooth), no cable is drawn, and Apply
-  smooths along the line at the cable's thickness instead, adding
-  nothing.
+  path. While the line is up the cable is drawn along it, at the cable's
+  own thickness, with its ends, and it follows a knot as you drag it and
+  the view as you turn it. **Apply** (or **Enter**) adds it: one step to
+  undo, mirrored as the symmetry says. **Drop** (or **Escape**) adds
+  nothing. In Sculpt, with **Shift** held (or a pen's button set to
+  smooth), no cable is drawn, and Apply smooths along the line at the
+  cable's thickness instead, adding nothing.
   - *Cable* lies on the model under the line, held off it by *Held
     off*; where the line leaves the model the cable goes straight
     across to where it comes back. A line that begins or ends off the
     model has its cable carried on through the air to that end.
   - *Hung cable*, with a Line or a Polyline, hangs from knot to knot
-    with its *Sag*, and every knot must be on the model. With a Curve
-    or Freehand it goes through the air along the line, at the depth of
-    the model under it, without sag. In Sculpt with **Shift** held the smoothing
-    is laid on the model under the line, and not where the cable would
-    hang.
+    with its *Sag*, and every knot must be on the model. With a Curve or
+    Freehand it goes through the air along the line, at the depth of the
+    model under it, without sag. In Sculpt with **Shift** held the
+    smoothing is laid on the model under the line, and not where the
+    cable would hang.
   - A closed line makes a loop, with no ends.
   - On *Place* in Transform the cable is added as a body of its own and
     the model stays as it was, whatever key is held. There is no Stroke
     there for a part that is not a cable.
   - What is drawn is what **Apply** adds, in Sculpt with the *Soft join*
-    where it meets the model. Where the model is masked the whole cable is drawn,
-    and Apply adds what the mask lets through. Copies of a long thin
-    cable, by a mirror or radial symmetry, are each drawn whole and without
-    the join, which Apply makes; where there are very many, not all of them
-    are drawn, and Apply adds them all.
-    With the invert key held in Sculpt it is the cable that is taken away, in red,
-    without the join.
+    where it meets the model. In Sculpt, where the model is masked the
+    whole cable is drawn, and Apply adds what the mask lets through; on
+    *Place* a mask holds nothing back. Copies of a long thin cable, by a
+    mirror or radial symmetry, are each drawn whole, in Sculpt without
+    the join, which Apply makes; where there are very many, not all of
+    them are drawn, and Apply adds them all. With the invert key held in
+    Sculpt it is the cable that is taken away, in red, without the join.
   - In Sculpt a hung cable that you have just added can still be moved.
     Beginning the next line joins it to the model.
 - **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere, on the 3D view or on a control, puts them away, and the control does what it does. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
