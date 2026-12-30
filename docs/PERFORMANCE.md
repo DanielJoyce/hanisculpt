@@ -7999,3 +7999,80 @@ over. Twenty of them, milliseconds a stamp, by a probe of the review of pull req
 871 (best of three or four, load 3.6 to 3.9): Draw at 48, 4.7 before and 10.9 after;
 Draw at 100, 33 and 77; Draw with half a smooth at 100, 45 and 103. In a row of spaced
 dabs at 100: Draw 61.8 and 62.8, Clay 61.9 and 67.8.
+
+### What the memory ceiling missed (issues 557, 661 and 679, 2026-12-30)
+
+Changes made for the memory, and one of them costs time. A release build with a
+counting allocator, 12 threads, load (`uptime`) 6 to 13, MB of 2^20 bytes. A ball in a
+coat with a wash over the whole of it.
+
+**A wash's relief** (`examples/what_a_relief_takes.rs -- VOXEL REACH RADIUS`), worked out
+in the background as entering Paint asks for it:
+
+| Ball, voxel, rolling ball (mm) | Most held, before | After | Kept, before | After | Until it is there, before | After | Longest frame, before | After |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 30, 0.1, 0.5 | 1,317 | 519 | 278 | 157 | 8.8 s | 13.1 to 13.6 s | 15.3 ms | 13.6 to 22.4 ms |
+| 30, 0.1, 1.0 | 369 | 293 | 69 | 40 | 2.3 s | 2.8 s | 6.2 ms | 5.0 ms |
+| 30, 0.05, 0.25 | 5,321 | 1,069 | 1,125 | 625 | 40 s | 58 s | 105.6 ms | 121.8 ms |
+
+The surface was flooded at once. It is flooded 2,048 chunks at a time, each part with
+the margin that its result depends on, stage by stage, so the relief is one flood's to
+the bit. What is held beyond what is kept is then 253 to 444 MB in the three rows,
+where it was 300 to 4,196; what is kept grows with the surface that pools, and is
+counted in `most_composed` as one dense brick of paint for each brick that pools. How
+many at a time, on the first row, worked out here and now:
+
+| Chunks at a time | Most held | Time |
+|---:|---:|---:|
+| 512 | 362 | 20.9 to 21.4 s |
+| 1,024 | 439 | 15.9 s |
+| **2,048** | 517 | 13.1 to 13.7 s |
+| 4,096 | 715 | 11.5 to 12.1 s |
+| all of them | 1,319 | 8.6 to 9.0 s |
+
+Several balls are worked out one after another and not at once. With those of three
+touches (0.63, 0.75 and 1 mm) besides the pooling's, the first row is 890 MB at the
+most, 528 kept, in 45 s.
+
+A wash's stroke is not slower. `shape_costs` with `HANI_SHAPE_ROUND_THREE=1`, the best
+of five, the worst frame:
+
+| | Before | After, two runs |
+|---|---:|---:|
+| A sculpt stamp while the whole wash waits for the relief | 6.91 ms | 7.06, 7.29 ms |
+| A frame on the relief meanwhile, the mean and the worst | 0.06, 0.20 ms | 0.06, 1.44 and 0.06, 0.37 ms |
+| The end of a stroke over a wash | 1.7 ms | 1.5, 1.7 ms |
+| The chunks under it ready | 137 ms | 137, 137 ms |
+| The worst frame that puts the wash together again | 10.9 ms | 6.7, 6.6 ms |
+| A drybrush of 1 mm and of 5 mm, never used, ready to lay | 50, 67 ms | 51, 69 and 67, 84 ms |
+
+**The copy a long work holds** (`Volume::to_write_aside`), of the 30 mm ball at 0.1 mm
+with two layers and a mask, charged 1,209 MB (these of 10^6 bytes): 239.2 MB of its own
+before, for it put the layers together anew in the press, and 2.7 after, for it shares
+what the body composed.
+
+**A file read** (`tests/what_a_read_takes.rs`, the test profile, 229,377 bricks of one
+value each), as multiples of what the file is charged:
+
+| | Most held, before | After | Kept, before | After |
+|---|---:|---:|---:|---:|
+| A body | 7.22 | 5.72 | 5.71 | 5.72 |
+| Eight bodies | 5.91 | 5.72 | 5.72 | 5.72 |
+| A mask | 9.35 | 7.76 | 7.84 | 7.76 |
+| Paint, a colour a brick | 6.82 | 3.27 | 3.76 | 2.69 |
+| Paint, a colour a voxel | 2.28 | 1.00 | 1.00 | 1.00 |
+
+Such a file is the worst there is: a brick of one value is charged little, and what is
+left is the maps' own room and the marks for the remesh, which the opened document
+holds.
+
+**Tried and dropped:** plain parts with the margin a stroke's few chunks have, of which
+up to 21 blocks in 278 differed from one flood; that margin made wider for every flood,
+which a wash's stroke would pay on each stamp; a job for each region, filed as it is
+done, with which the film arrives in patches; and two dense bricks charged for each
+that pools, which brings the 0.05 mm ball to 5,557 of the 6,144 MB there are where one
+brings it to 4,602 (arithmetic).
+
+**Not done:** the balls that a drybrush and a sponge ask for are at most four, and not in
+the charge: 371 MB for the three above. A body hollowed all over keeps up to 162 KB of
+relief a brick, against the 131 counted. Neither was looked at on a screen.
