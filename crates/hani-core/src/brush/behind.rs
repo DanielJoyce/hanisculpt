@@ -47,7 +47,7 @@ use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE, 
 use crate::paint::field::{PaintField, bricks_between, can_hold_paint};
 use crate::paint::mirror::{Alike, VoxelFlip};
 use crate::surface::{self, Foot};
-use crate::volume::{Volume, line_in_band};
+use crate::volume::{Bits, NO_BITS, Volume, line_in_band, voxels};
 
 /// The cosine of the angle between two surfaces, one turned about, from which
 /// they begin to be back to back and at which they are, where the surface is
@@ -87,6 +87,8 @@ fn back_to_back(cosine: f32, bends: f32) -> f32 {
 /// One voxel's answer: its top bit is whether the stamp reaches it, and the
 /// rest how much of it is not behind the stamp's side.
 type Mark = u8;
+#[cfg(test)]
+pub(crate) static ORACLED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const REACHED: Mark = 0x80;
 const CLEAR: Mark = 0x7f;
 
@@ -186,6 +188,26 @@ impl Twins {
     }
 }
 
+/// Where a brush gets to: a rule of where a point is.
+pub(crate) trait Within: Sync {
+    /// Whether the brush gets to a point, were it to go so many `times` as far up
+    /// and down as it does.
+    fn within(&self, at: Vec3, times: f32) -> bool;
+
+    /// The same of every point no further than `round` from `at`, where that can
+    /// be said of them all at once: only for speed.
+    fn within_all(&self, _at: Vec3, _round: f32, _times: f32) -> Option<bool> {
+        None
+    }
+}
+
+/// A rule by itself, as a test has it.
+impl<F: Fn(Vec3, f32) -> bool + Sync> Within for F {
+    fn within(&self, at: Vec3, times: f32) -> bool {
+        self(at, times)
+    }
+}
+
 /// Where a stamp is asked about: in the room, or, for a mirror's twin whose
 /// copy takes voxels to voxels, at the voxels of the stamp it is the image of
 /// (`paint/mirror.rs`), so that the two sides answer alike to the bit.
@@ -199,12 +221,11 @@ pub(crate) struct Under<'a, W> {
     /// The box of voxels within [`BEYOND`] of the brush, in the asked places.
     pub(crate) lo: IVec3,
     pub(crate) hi: IVec3,
-    /// Whether the brush gets to a point, in the asked places, were it to go
-    /// so many times as far up and down as it does.
+    /// Where the brush gets to, in the asked places.
     pub(crate) within: W,
 }
 
-impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
+impl<W: Within> Under<'_, W> {
     /// What is behind the side the stamp is on, or `None` where the way each
     /// surface under it faces says all there is.
     pub(crate) fn behind(&self, sides: &[Side], twins: &mut Twins) -> Option<Behind> {
@@ -223,7 +244,89 @@ impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
             self.anything_to_ask(sides).then(|| Arc::new(self.all_marks(&field, sides, kept)));
         let (flip, from) = (self.flip, self.from);
         known.push(Known { flip, from, sides: sides.to_vec(), marks: marks.clone() });
-        Some(Behind { marks: marks?, of: None })
+        let new = marks.map(|marks| Behind { marks, of: None });
+        #[cfg(test)]
+        if std::env::var_os("ORACLE").is_some() {
+            use super::behind_old as old;
+            let within = |at: Vec3, times: f32| self.within.within(at, times);
+            let was = old::Under {
+                volume: self.volume,
+                flip: self.flip,
+                bricks: self.bricks,
+                from: self.from,
+                lo: self.lo,
+                hi: self.hi,
+                within,
+            }
+            .behind(sides, &mut old::Twins::default());
+            for (coord, lo, hi) in self.bricks {
+                for z in lo.z..=hi.z {
+                    for y in lo.y..=hi.y {
+                        for x in lo.x..=hi.x {
+                            let _ = coord;
+                            if !old::same(&new, &was, IVec3::new(x, y, z)) {
+                                let voxel = IVec3::new(x, y, z);
+                                let at = self.asked(voxel).as_vec3() * self.volume.voxel_size();
+                                let own = self.volume.brick(*coord).unwrap();
+                                let index = {
+                                    let l = voxel - coord.origin();
+                                    brick_index(l.x as usize, l.y as usize, l.z as usize)
+                                };
+                                let slope =
+                                    self.asked_slope(self.volume.slope_in(own, voxel, index));
+                                {
+                                    let field =
+                                        Field::over(self.volume, self.flip, self.lo, self.hi);
+                                    let foot = crate::surface::foot_of(
+                                        voxel,
+                                        own_value(own, index),
+                                        slope,
+                                    )
+                                    .unwrap();
+                                    let which = field.which(foot.at, foot.normal);
+                                    eprintln!(
+                                        "field {}..{} foot {foot:?} which {which:?}",
+                                        field.lo, field.hi
+                                    );
+                                    let of = match which {
+                                        kept::Which::Cell(c) => field.foot_in(c),
+                                        _ => None,
+                                    };
+                                    for f in [Some(foot), of].into_iter().flatten() {
+                                        eprintln!("  line from {f:?}: {:?}", field.line_in(f));
+                                    }
+                                    let fresh = Some(Behind {
+                                        marks: Arc::new(self.all_marks(
+                                            &field,
+                                            sides,
+                                            &mut Kept::default(),
+                                        )),
+                                        of: None,
+                                    });
+                                    eprintln!("fresh {:?}", fresh.map(|n| n.mark(voxel)));
+                                }
+                                panic!(
+                                    "ORACLE {voxel} of {coord:?} {lo}..{hi} box {}..{} flip {} new {:?} was {:?} within {} {} slope {slope} len {} value {} takes {:?} opposed {} sides {sides:?}",
+                                    self.lo,
+                                    self.hi,
+                                    self.flip.is_some(),
+                                    new.as_ref().map(|n| n.mark(voxel)),
+                                    was.as_ref().map(|n| n.mark(voxel)),
+                                    self.within.within(at, 1.0),
+                                    self.within.within(at, BEYOND),
+                                    slope.length(),
+                                    own_value(own, index),
+                                    sides.iter().map(|s| s.takes(slope)).collect::<Vec<_>>(),
+                                    opposed(sides, slope, slope.length())
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            ORACLED.fetch_add(usize::from(new.is_some()), Relaxed);
+        }
+        new
     }
 
     fn all_marks(&self, field: &Field<'_>, sides: &[Side], kept: &mut Kept) -> Marks {
@@ -276,11 +379,11 @@ impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
                         }
                         Some(&aslant)
                     } else {
-                        (opposed(sides, slope) >= 1.0).then_some(&about)
+                        (opposed(sides, slope, slope.length()) >= 1.0).then_some(&about)
                     };
                     // Of its kind one is enough.
                     if seen.is_some_and(|seen| seen.load(Relaxed))
-                        || !(self.within)(self.asked(voxel).as_vec3() * voxel_size, 1.0)
+                        || !self.within.within(self.asked(voxel).as_vec3() * voxel_size, 1.0)
                     {
                         return false;
                     }
@@ -313,10 +416,15 @@ impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
     /// The cells of the drawn surface that the stamp gets to.
     fn reached(&self, field: &Field<'_>, kept: &mut Kept) -> Cells {
         let voxel_size = self.volume.voxel_size();
-        let over = (self.lo - IVec3::splat(2), self.hi + IVec3::ONE);
         let seeds = self.from.into_iter().flat_map(|from| field.nearest_cells(from / voxel_size));
-        let within = |middle: Vec3| (self.within)(middle * voxel_size, BEYOND);
-        Cells::got_to(self.volume, self.flip, over, seeds, within, kept.shape(self.volume))
+        Cells::got_to(
+            self.volume,
+            self.flip,
+            field.read_from(),
+            seeds,
+            &self.within,
+            kept.shape(self.volume),
+        )
     }
 
     /// The marks of one brick, or `None` where the way each of its surfaces
@@ -339,26 +447,43 @@ impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
         let round = IVec3::splat(READ);
         let all_there = field.holds(one.min(other) - round, one.max(other) + round)
             && reached.all_round(lo, hi, READ);
-        in_band(own, coord, (lo, hi), |voxel, index| {
-            let slope = self.asked_slope(self.volume.slope_in(own, voxel, index));
-            let faces = sides.iter().all(|side| side.takes(slope) >= 1.0);
+        let slope_of = |voxel, index| self.asked_slope(self.volume.slope_in(own, voxel, index));
+        let lean = backs.lean(|| Lean::of(own, coord, slope_of));
+        // What is asked of a block at once: whether it is passed over, and whether
+        // the brush gets to all of it.
+        let block = |first: IVec3, lean: &Leans| {
+            if all_there && sides.iter().all(|side| side.takes_all(lean.lo, lean.hi)) {
+                return None;
+            }
+            let last = first + IVec3::splat(BLOCK as i32 - 1);
+            let middle = (self.asked(first) + self.asked(last)).as_vec3() * 0.5;
+            let round = (BLOCK - 1) as f32 * 0.5 * 3.0_f32.sqrt();
+            match self.within.within_all(middle * voxel_size, round * voxel_size, 1.0) {
+                Some(false) => None,
+                all => Some(all.is_some()),
+            }
+        };
+        lean.each((lo, hi), coord, block, |voxel, index, all_within| {
+            let slope = slope_of(voxel, index);
+            let faces = sides.iter().all(|side| side.takes_all_of(slope));
             if faces && all_there || backs.silent(index) {
                 return;
             }
             let value = own_value(own, index);
             // It faces no way: a voxel of a thin wall that both its sides are
             // drawn from.
-            if slope.length() < super::facing::A_SLOPE {
+            let length = slope.length();
+            if length < super::facing::A_SLOPE {
                 backs.silence(index);
                 return;
             }
             // Turned right about: none of it, whatever is across from it.
-            let opposed = opposed(sides, slope);
+            let opposed = opposed(sides, slope, length);
             if opposed >= 1.0 {
                 return;
             }
             let voxel = self.asked(voxel);
-            if !(self.within)(voxel.as_vec3() * voxel_size, 1.0) {
+            if !all_within && !self.within.within(voxel.as_vec3() * voxel_size, 1.0) {
                 return;
             }
             let Some((by, there)) = backs.by(field, reached, index, &Asked { voxel, value, slope })
@@ -401,7 +526,11 @@ impl Behind {
     /// way it faces says `faces`.
     #[inline]
     pub(crate) fn share(&self, voxel: IVec3, faces: f32) -> f32 {
-        let mark = self.mark(voxel);
+        Self::share_by(self.mark(voxel), faces)
+    }
+
+    #[inline]
+    fn share_by(mark: Mark, faces: f32) -> f32 {
         if mark == CLEAR {
             return faces;
         }
@@ -417,21 +546,27 @@ impl Behind {
     }
 }
 
-/// How much of what a stamp on `side` lays the voxel takes, by the `slope` of
-/// the field there and what is `behind` the stamp's side, where that was
-/// asked: the one rule of which side of the model a stamp is on.
+/// How much of what a stamp on each of `sides` lays the voxel takes, by the
+/// `slope` of the field there and what is `behind` the stamp's side, where that
+/// was asked: the one rule of which side of the model a stamp is on.
 #[inline]
-pub(crate) fn takes(behind: Option<&Behind>, side: &Side, voxel: IVec3, slope: Vec3) -> f32 {
-    let faces = side.takes(slope);
-    behind.map_or(faces, |behind| behind.share(voxel, faces))
+pub(crate) fn takes<const SIDES: usize>(
+    behind: Option<&Behind>,
+    sides: [&Side; SIDES],
+    voxel: IVec3,
+    slope: Vec3,
+) -> [f32; SIDES] {
+    let mark = behind.map_or(CLEAR, |behind| behind.mark(voxel));
+    sides.map(|side| Behind::share_by(mark, side.takes(slope)))
 }
 
-/// How much a surface is turned right about from every one of `sides`.
+/// How much a surface of this `slope`, so long, is turned right about from every
+/// one of `sides`.
 #[inline]
-fn opposed(sides: &[Side], slope: Vec3) -> f32 {
+fn opposed(sides: &[Side], slope: Vec3, length: f32) -> f32 {
     let mut least = 1.0_f32;
     for side in sides {
-        least = least.min(side.opposed(slope));
+        least = least.min(side.opposed(slope, length));
         if least <= 0.0 {
             break;
         }
@@ -452,39 +587,105 @@ fn rows(coord: BrickCoord, lo: IVec3, hi: IVec3) -> impl Iterator<Item = (IVec3,
     })
 }
 
-/// Each voxel of the same that can hold paint: [`PaintField::paintable`], a row at
-/// a time.
-#[inline]
-fn in_band(
-    field: &Brick,
-    coord: BrickCoord,
-    (lo, hi): (IVec3, IVec3),
-    mut each: impl FnMut(IVec3, usize),
-) {
-    let wide = u32::MAX >> (BRICK_DIM as i32 - 1 - (hi.x - lo.x));
-    for (first, row) in rows(coord, lo, hi) {
-        let mut left = match field {
-            Brick::Uniform(value) if PaintField::paintable(*value) => wide,
-            Brick::Uniform(_) => 0,
-            Brick::Dense(values) => {
-                let start = row - row % BRICK_DIM;
-                let line = values[start..].first_chunk().expect("a row of the brick");
-                line_in_band(line) >> (row - start) & wide
-            }
-        };
-        while left != 0 {
-            let along = left.trailing_zeros();
-            left &= left - 1;
-            each(first + IVec3::X * along as i32, row + along as usize);
-        }
-    }
+/// How long a side of a block of voxels is.
+const BLOCK: usize = 4;
+const BLOCKS: usize = BRICK_DIM / BLOCK;
+
+/// The voxels of a brick that can hold paint, and the ways each block of them
+/// leans: enough to pass over a block that faces the stamp.
+#[derive(Debug)]
+struct Lean {
+    /// [`PaintField::paintable`], a row at a time.
+    band: Bits,
+    blocks: Box<[Leans; BLOCKS * BLOCKS * BLOCKS]>,
 }
 
-/// Each voxel of the same box.
-fn each(coord: BrickCoord, lo: IVec3, hi: IVec3) -> impl Iterator<Item = (IVec3, usize)> {
-    rows(coord, lo, hi).flat_map(move |(first, row)| {
-        (0..=hi.x - lo.x).map(move |along| (first + IVec3::X * along, row + along as usize))
-    })
+/// The box round the slopes of a block's voxels, and nought of one with none.
+#[derive(Debug, Clone, Copy, Default)]
+struct Leans {
+    lo: Vec3,
+    hi: Vec3,
+}
+
+impl Lean {
+    fn of(field: &Brick, coord: BrickCoord, slope: impl Fn(IVec3, usize) -> Vec3) -> Self {
+        let mut band = NO_BITS;
+        for (row, bits) in band.iter_mut().enumerate() {
+            *bits = match field {
+                Brick::Uniform(value) if PaintField::paintable(*value) => u32::MAX,
+                Brick::Uniform(_) => 0,
+                Brick::Dense(values) => {
+                    let row = values[row * BRICK_DIM..].first_chunk();
+                    line_in_band(row.expect("a row of the brick"))
+                }
+            };
+        }
+        let mut blocks = Box::new([None; BLOCKS * BLOCKS * BLOCKS]);
+        let origin = coord.origin();
+        for index in voxels(&band) {
+            let place = [index, index / BRICK_DIM, index / (BRICK_DIM * BRICK_DIM)]
+                .map(|at| at % BRICK_DIM);
+            let slope = slope(origin + IVec3::from_array(place.map(|at| at as i32)), index);
+            let [x, y, z] = place.map(|at| at / BLOCK);
+            let leans = &mut blocks[x + (y + z * BLOCKS) * BLOCKS];
+            let Leans { lo, hi } = leans.unwrap_or(Leans { lo: slope, hi: slope });
+            *leans = Some(Leans { lo: lo.min(slope), hi: hi.max(slope) });
+        }
+        Self { band, blocks: Box::new(blocks.map(Option::unwrap_or_default)) }
+    }
+
+    /// Each voxel in the box that can hold paint, of the blocks of which `block`,
+    /// given the first voxel of one, says something, and what that is.
+    #[inline]
+    fn each(
+        &self,
+        (lo, hi): (IVec3, IVec3),
+        coord: BrickCoord,
+        block: impl Fn(IVec3, &Leans) -> Option<bool>,
+        mut each: impl FnMut(IVec3, usize, bool),
+    ) {
+        const SIDE: i32 = BLOCK as i32;
+        let origin = coord.origin();
+        let (lo, hi) = (lo - origin, hi - origin);
+        let wide = u32::MAX << lo.x & u32::MAX >> (BRICK_DIM as i32 - 1 - hi.x);
+        for z in lo.z / SIDE..=hi.z / SIDE {
+            for y in lo.y / SIDE..=hi.y / SIDE {
+                let rows = (lo.z.max(z * SIDE)..=hi.z.min(z * SIDE + SIDE - 1)).flat_map(|z| {
+                    (lo.y.max(y * SIDE)..=hi.y.min(y * SIDE + SIDE - 1)).map(move |y| (y, z))
+                });
+                let row_of = |(y, z): (i32, i32)| y as usize + z as usize * BRICK_DIM;
+                let held = rows.clone().fold(0, |held, at| held | self.band[row_of(at)]) & wide;
+                // The voxels along x of the blocks that are asked, and of those
+                // the brush gets to all of.
+                let (mut asked, mut all) = (0_u32, 0_u32);
+                for x in 0..BLOCKS {
+                    let along = 0xf << (x * BLOCK);
+                    if held & along == 0 {
+                        continue;
+                    }
+                    let first = IVec3::new(x as i32, y, z);
+                    let leans = &self.blocks[x + (y as usize + z as usize * BLOCKS) * BLOCKS];
+                    if let Some(whole) = block(origin + first * SIDE, leans) {
+                        asked |= along;
+                        all |= if whole { along } else { 0 };
+                    }
+                }
+                if asked == 0 {
+                    continue;
+                }
+                for at in rows {
+                    let row = row_of(at);
+                    let mut left = self.band[row] & wide & asked;
+                    while left != 0 {
+                        let x = left.trailing_zeros();
+                        left &= left - 1;
+                        let voxel = origin + IVec3::new(x as i32, at.0, at.1);
+                        each(voxel, row * BRICK_DIM + x as usize, all >> x & 1 != 0);
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[inline]

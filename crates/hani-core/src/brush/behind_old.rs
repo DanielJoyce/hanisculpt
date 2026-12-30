@@ -402,7 +402,7 @@ impl<W: Fn(Vec3, f32) -> bool + Sync> Under<'_, W> {
 
 impl Behind {
     #[inline]
-    fn mark(&self, voxel: IVec3) -> Mark {
+    pub(crate) fn mark(&self, voxel: IVec3) -> Mark {
         let voxel = self.of.map_or(voxel, |of| of.source(voxel));
         let coord = BrickCoord::containing(voxel);
         self.marks.get(&coord).map_or(CLEAR, |marks| {
@@ -443,7 +443,7 @@ pub(crate) fn takes(behind: Option<&Behind>, side: &Side, voxel: IVec3, slope: V
 /// How much a surface is turned right about from every one of `sides`.
 #[inline]
 fn opposed(sides: &[Side], slope: Vec3) -> f32 {
-    sides.iter().map(|side| side.opposed(slope)).fold(1.0, f32::min)
+    sides.iter().map(|side| side.opposed(slope, slope.length())).fold(1.0, f32::min)
 }
 
 /// The first voxel of each row of a brick that is in the box from `lo` to

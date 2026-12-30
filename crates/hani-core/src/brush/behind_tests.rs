@@ -30,6 +30,13 @@ fn ridge_on(foot: f32, degrees: f32) -> impl Fn(Vec3) -> f32 + Sync + Copy {
     }
 }
 
+/// Each voxel of the same box.
+fn each(coord: BrickCoord, lo: IVec3, hi: IVec3) -> impl Iterator<Item = (IVec3, usize)> {
+    rows(coord, lo, hi).flat_map(move |(first, row)| {
+        (0..=hi.x - lo.x).map(move |along| (first + IVec3::X * along, row + along as usize))
+    })
+}
+
 /// A stroke down the middle of its flank at +x, turned by `turn` with it.
 fn along_a_flank(degrees: f32, turn: Quat) -> Vec<Stamp> {
     let (sin, cos) = degrees.to_radians().sin_cos();
@@ -617,7 +624,10 @@ fn what_ridges_cost() {
                 volume.begin_stroke();
                 for step in 0..std::env::var("STEPS").map_or(8, |n| n.parse().unwrap()) {
                     let down = high * 0.4;
-                    let along = Vec3::Y * (step as f32 - 4.0) * brush.radius * 0.15;
+                    let along = Vec3::Y
+                        * (step as f32 - 4.0)
+                        * brush.radius
+                        * std::env::var("GAP").map_or(0.15, |n| n.parse().unwrap());
                     let at = if degrees > 0.0 {
                         Vec3::new(down * cos / sin, 0.0, -down)
                     } else {
@@ -791,4 +801,59 @@ fn oracle_839() {
         }
         eprintln!("{name}: {some} of {asked_of}");
     }
+}
+
+/// The marks as they were, held under real strokes of every touch.
+#[test]
+fn oracle_839_strokes() {
+    unsafe { std::env::set_var("ORACLE", "1") };
+    for (n, degrees) in [(1, 60.0_f32), (0, 66.0), (2, 75.0)] {
+        for turned in [45.0_f32, 17.0, 0.0] {
+            let turn = Quat::from_rotation_z(turned.to_radians())
+                * Quat::from_rotation_x(turned.to_radians() * 0.3);
+            let shape = ridges([1.4, 3.4, 2.0][n], degrees);
+            let bumps =
+                move |at: Vec3| if n == 2 { over(rough, at) } else { shape(turn.inverse() * at) };
+            let volume = solid(VOXEL, false, bumps, |_| BARE);
+            for (radius, touch) in [
+                (0.4, Touch::Loaded),
+                (1.0, Touch::Smooth),
+                (2.5, Touch::Loaded),
+                (5.0, Touch::Drybrush),
+                (7.0, Touch::Loaded),
+            ] {
+                for symmetry in [Symmetry::OFF, Symmetry::X.with_axis(MirrorAxis::Y, true)] {
+                    let mut volume = volume.duplicated(IVec3::ZERO);
+                    let stamps: Vec<_> = (0..7)
+                        .filter_map(|step| {
+                            let x = turn
+                                * Vec3::new(
+                                    0.7 + step as f32 * 0.3 * radius * 0.4,
+                                    step as f32 * radius * 0.25 - 1.0,
+                                    0.0,
+                                );
+                            let hit =
+                                crate::raycast(&volume, Vec3::new(x.x, x.y, 11.0), -Vec3::Z, 22.0)?;
+                            Some(on(hit.position, volume.gradient_world(hit.position)))
+                        })
+                        .collect();
+                    eprintln!(
+                        "ridge {n} turned {turned} radius {radius} {touch:?} {}",
+                        symmetry == Symmetry::OFF
+                    );
+                    touch.stroke(&mut volume, radius, &stamps, symmetry);
+                    let _ = volume.end_stroke();
+                    let brush = crate::brush::Brush { radius, ..Default::default() };
+                    let mut mask = crate::mask::stroke::MaskStroke::new(crate::MaskOp::Raise)
+                        .reaching(crate::mask::stroke::MaskReach::OneSide);
+                    let mut scratch = crate::brush::BrushScratch::default();
+                    volume.begin_stroke();
+                    for stamp in &stamps {
+                        mask.stamp(&brush, &mut volume, stamp, symmetry, Vec3::ZERO, &mut scratch);
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("oracled {}", super::ORACLED.load(Relaxed));
 }

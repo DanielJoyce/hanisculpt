@@ -17,11 +17,13 @@
 //!
 //! Held of the bricks under the last stamp and no more ([`Kept::start`]).
 
+use std::sync::Arc;
+
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 
 use super::reached::{Cells, Shape};
-use super::{Field, back_to_back};
+use super::{Field, Lean, back_to_back};
 use crate::brick::{BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE};
 use crate::paint::mirror::VoxelFlip;
 use crate::surface::{self, Foot};
@@ -107,7 +109,7 @@ impl Kept {
             self.sides.push((flip, FxHashMap::default()));
             self.sides.len() - 1
         });
-        let asked = backs.filter(|(_, backs)| backs.places.is_some());
+        let asked = backs.filter(|(_, backs)| backs.lean.is_some());
         self.sides[place]
             .1
             .extend(asked.map(|(coord, backs)| (coord, Backs { asked: true, ..backs })));
@@ -121,6 +123,7 @@ pub(super) struct Backs {
     asked: bool,
     /// Which stamp this is, of those that have asked.
     stamp: u32,
+    lean: Option<Arc<Lean>>,
     /// Of each voxel, one of the numbers below, or two more than the place of
     /// what it is asked by in `held`.
     places: Option<Box<[u32; BRICK_VOXELS]>>,
@@ -235,6 +238,11 @@ pub(super) enum By {
 }
 
 impl Backs {
+    /// Which way its voxels lean, found by `find` the first time.
+    pub(super) fn lean(&mut self, find: impl FnOnce() -> Lean) -> Arc<Lean> {
+        Arc::clone(self.lean.get_or_insert_with(|| Arc::new(find())))
+    }
+
     /// Before one stamp asks.
     pub(super) fn begin(&mut self) {
         self.stamp += 1;
@@ -407,7 +415,7 @@ const ENDS: [f32; 2] = [0.0, 0.5];
 impl Field<'_> {
     /// The line in from `foot`, until it is out of the form or of the stamp's
     /// box.
-    fn line_in(&self, foot: Foot) -> Line {
+    pub(super) fn line_in(&self, foot: Foot) -> Line {
         // By what the field says is free of a surface, but never less than a
         // quarter.
         let mut gone = BEGIN;

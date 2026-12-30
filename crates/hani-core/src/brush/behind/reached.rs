@@ -14,12 +14,12 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use super::Grid;
+use super::{BEYOND, Grid, Within};
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, OUTSIDE, brick_index};
 use crate::paint::field::bricks_between;
 use crate::paint::mirror::VoxelFlip;
 use crate::surface;
-use crate::volume::{Bits, NO_BITS, Volume, solid_in_line, voxels};
+use crate::volume::{Bits, NO_BITS, Volume, solid_in_line};
 
 /// Some of the cells of a box, a bit each, by the bricks the box is over: as
 /// the room has them, and asked for in the asked places.
@@ -40,24 +40,64 @@ struct Over {
 }
 
 impl Over {
+    fn asked(&self, voxel: IVec3) -> IVec3 {
+        self.flip.map_or(voxel, |flip| flip.source(voxel))
+    }
+
     #[inline]
     fn beside(&self, brick: usize, step: IVec3) -> Option<usize> {
         self.grid.place(BrickCoord(self.coords[brick].0 + step))
     }
 
-    /// Of the cells of a brick the surface is `drawn` through, those `within`.
-    fn those(&self, brick: usize, drawn: &Drawn, within: impl Fn(Vec3) -> bool) -> Box<Bits> {
-        let mut those = Box::new(NO_BITS);
+    /// Of the cells of a brick the surface is `drawn` through, those whose middles
+    /// are `within` the brush and what is beyond it.
+    fn those(&self, brick: usize, drawn: &Drawn, within: &impl Within, voxel: f32) -> Box<Bits> {
+        // A block of cells at once, where the brush says it of them all.
+        const BLOCK: usize = 8;
+        let round = (BLOCK - 1) as f32 * 0.5 * 3.0_f32.sqrt() * voxel;
         let origin = self.coords[brick].origin();
-        for index in voxels(&drawn.cells) {
-            let (row, x) = (index / BRICK_DIM, index % BRICK_DIM);
-            let place = IVec3::new(x as i32, (row % BRICK_DIM) as i32, (row / BRICK_DIM) as i32);
-            let cell = origin + place;
+        let mut those = Box::new(NO_BITS);
+        for block in 0..(BRICK_DIM / BLOCK).pow(3) {
+            const BLOCKS: usize = BRICK_DIM / BLOCK;
+            let first =
+                [block, block / BLOCKS, block / (BLOCKS * BLOCKS)].map(|at| at % BLOCKS * BLOCK);
+            let rows = (first[2]..first[2] + BLOCK)
+                .flat_map(|z| (first[1]..first[1] + BLOCK).map(move |y| y + z * BRICK_DIM));
+            let along = 0xff << first[0];
+            if rows.clone().all(|row| drawn.cells[row] & along == 0) {
+                continue;
+            }
+            // The corner its cells lie about.
+            let middle = origin
+                + IVec3::from_array(first.map(|at| at as i32))
+                + IVec3::splat(BLOCK as i32 / 2);
+            let all = within.within_all(self.asked(middle).as_vec3() * voxel, round, BEYOND);
+            for row in rows {
+                let cells = drawn.cells[row] & along;
+                those[row] |= match all {
+                    Some(true) => cells,
+                    Some(false) => 0,
+                    None => self.some(brick, row, cells, within, voxel),
+                };
+            }
+        }
+        those
+    }
+
+    /// Of some `cells` of a row of a brick, those within, each by itself.
+    fn some(&self, brick: usize, row: usize, cells: u32, within: &impl Within, voxel: f32) -> u32 {
+        let line = self.coords[brick].origin()
+            + IVec3::new(0, (row % BRICK_DIM) as i32, (row / BRICK_DIM) as i32);
+        let (mut left, mut those) = (cells, 0);
+        while left != 0 {
+            let bit = left & left.wrapping_neg();
+            left ^= bit;
+            let cell = line + IVec3::X * bit.trailing_zeros() as i32;
             let asked = self
                 .flip
                 .map_or(cell, |flip| flip.source(cell).min(flip.source(cell + IVec3::ONE)));
-            if within(asked.as_vec3() + Vec3::splat(0.5)) {
-                those[row] |= 1 << x;
+            if within.within((asked.as_vec3() + Vec3::splat(0.5)) * voxel, BEYOND) {
+                those |= bit;
             }
         }
         those
@@ -96,7 +136,7 @@ impl Shape {
         let new: Vec<_> = coords
             .par_iter()
             .filter(|coord| !self.bricks.contains_key(coord))
-            .map(|coord| (*coord, drawn_in(volume, *coord).map(Arc::new)))
+            .map(|coord| (*coord, drawn_in(volume, *coord, None).map(Arc::new)))
             .collect();
         self.bricks.extend(new);
         coords.iter().map(|coord| self.bricks[coord].clone()).collect()
@@ -125,31 +165,48 @@ struct Run {
 const LAST: u32 = 1 << (BRICK_DIM - 1);
 
 impl Cells {
-    /// Those got to from `seeds`, of the box from `lo` to `hi`, over cells whose
-    /// middles are `within` the brush: all in the asked places, in voxels.
+    /// Those got to from `seeds` over cells whose middles are `within` the brush
+    /// and what is beyond it, in the asked places. By what the field says in `cut`,
+    /// the box of the room's voxels it is read in, and as if there were nothing
+    /// past it: a brush that leans gets to a little past its corners, and how far
+    /// must not turn on where the bricks lie, which is not alike on the two sides
+    /// of a mirror.
     pub(super) fn got_to(
         volume: &Volume,
         flip: Option<VoxelFlip>,
-        (lo, hi): (IVec3, IVec3),
+        cut: (IVec3, IVec3),
         seeds: impl Iterator<Item = IVec3>,
-        within: impl Fn(Vec3) -> bool + Sync,
+        within: &impl Within,
         shape: &mut Shape,
     ) -> Self {
-        let (one, other) = flip.map_or((lo, hi), |flip| (flip.image(lo), flip.image(hi)));
-        // A cell is by its lowest corner, which a mirror makes another of.
+        // A cell is by its lowest corner, so the first are a step out of the box.
         let grid = Grid::over(
-            BrickCoord::containing(one.min(other) - IVec3::ONE).0,
-            BrickCoord::containing(one.max(other)).0,
+            BrickCoord::containing(cut.0 - IVec3::ONE).0,
+            BrickCoord::containing(cut.1).0,
         );
         let over = Over { flip, grid, coords: grid.coords().collect() };
         let mut bricks = vec![NO_BITS; over.coords.len()];
-        let drawn = shape.of(volume, &over.coords);
+        let voxel = volume.voxel_size();
+        let mut drawn = shape.of(volume, &over.coords);
+        // What is kept is of the whole shape. The bricks the box cuts are read
+        // again, those the brush may get to.
+        drawn.par_iter_mut().zip(&over.coords).for_each(|(drawn, coord)| {
+            let (first, last) = (coord.origin(), coord.max_voxel() + IVec3::ONE);
+            if first.cmpge(cut.0).all() && last.cmple(cut.1).all() {
+                return;
+            }
+            let middle = (over.asked(first) + over.asked(last)).as_vec3() * 0.5 * voxel;
+            let round = BRICK_DIM as f32 * 0.5 * 3.0_f32.sqrt() * voxel;
+            if within.within_all(middle, round, BEYOND) != Some(false) {
+                *drawn = drawn_in(volume, *coord, Some(cut)).map(Arc::new);
+            }
+        });
         // Asked of every cell first, across the cores: what is left is to follow
         // them.
         let open: Vec<Option<Box<Bits>>> = drawn
             .par_iter()
             .enumerate()
-            .map(|(brick, drawn)| Some(over.those(brick, drawn.as_ref()?, &within)))
+            .map(|(brick, drawn)| Some(over.those(brick, drawn.as_ref()?, within, voxel)))
             .collect();
         let faces = |brick: usize, axis: usize, row: usize| {
             drawn[brick].as_ref().map_or(0, |drawn| drawn.across[axis][row])
@@ -236,8 +293,8 @@ impl Cells {
 }
 
 /// What the shape says of the cells of a brick, or `None` where the surface is
-/// drawn through none.
-fn drawn_in(volume: &Volume, coord: BrickCoord) -> Option<Drawn> {
+/// drawn through none: as if there were nothing past the box `cut`, if any.
+fn drawn_in(volume: &Volume, coord: BrickCoord, cut: Option<(IVec3, IVec3)>) -> Option<Drawn> {
     // The brick and those a step on from it, where the corners of its last
     // cells are.
     let round: [Option<&Brick>; 8] = std::array::from_fn(|at| {
@@ -250,9 +307,18 @@ fn drawn_in(volume: &Volume, coord: BrickCoord) -> Option<Drawn> {
         Some(Brick::Dense(_)) => None,
     };
     let side = one(&round[0]);
-    if side.is_some() && round.iter().all(|brick| one(brick) == side) {
+    if cut.is_none_or(|_| side == Some(false))
+        && side.is_some()
+        && round.iter().all(|brick| one(brick) == side)
+    {
         return None;
     }
+    // The box from the first voxel of the brick, and which of a row are in it.
+    let dim = BRICK_DIM as i32;
+    let cut = cut.map(|(lo, hi)| (lo - coord.origin(), hi - coord.origin()));
+    let wide = cut.map_or(u64::MAX, |(lo, hi)| {
+        (0..=dim).filter(|x| (lo.x..=hi.x).contains(x)).fold(0, |bits, x| bits | 1 << x)
+    });
     // The voxels of a row that are inside, and the first of the next brick.
     let solid = |y: usize, z: usize| {
         let of = (y / BRICK_DIM) * 2 + (z / BRICK_DIM) * 4;
@@ -268,7 +334,11 @@ fn drawn_in(volume: &Volume, coord: BrickCoord) -> Option<Drawn> {
             Brick::Uniform(value) => *value,
             Brick::Dense(values) => values[row],
         });
-        u64::from(own) | u64::from(surface::inside(next)) << BRICK_DIM
+        let there = cut.is_none_or(|(lo, hi)| {
+            (lo.y..=hi.y).contains(&(y as i32)) && (lo.z..=hi.z).contains(&(z as i32))
+        });
+        let held = u64::from(own) | u64::from(surface::inside(next)) << BRICK_DIM;
+        if there { held & wide } else { 0 }
     };
     let (mut cells, mut across) = (NO_BITS, [NO_BITS; 3]);
     let mut rows = [[0_u64; BRICK_DIM + 1]; 2];

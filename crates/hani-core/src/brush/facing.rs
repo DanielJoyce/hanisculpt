@@ -50,6 +50,10 @@ const TURNED_AWAY: f32 = -0.1;
 /// it is nearly nothing, and which way it points is rounding.
 pub(super) const A_SLOPE: f32 = 0.5;
 
+/// How near side on, by the slope along a way, rounding may say either: a slope is
+/// no longer than six, and rounded to some 1e-6 of that.
+const NEXT_TO: f32 = 1e-3;
+
 /// How many lines are let down along each side of the footprint
 /// ([`on_its_side`]): 9, of which the 69 inside the brush's circle are asked.
 const LINES: i32 = 9;
@@ -101,11 +105,27 @@ impl Side {
         if by_footprint >= 1.0 { by_footprint } else { by_footprint.max(takes(slope, self.point)) }
     }
 
-    /// How much a surface of this `slope` is turned right about from the ground
-    /// under the footprint, 0..=1 ([`ABOUT`]).
+    /// Whether that is all of it: said without a length for all but those next to
+    /// side on.
     #[inline]
-    pub(crate) fn opposed(&self, slope: Vec3) -> f32 {
-        let cosine = slope.dot(self.footprint) / slope.length().max(A_SLOPE);
+    pub(crate) fn takes_all_of(&self, slope: Vec3) -> bool {
+        let most = slope.dot(self.footprint).max(slope.dot(self.point));
+        most >= 0.0 || (most > -NEXT_TO || most.is_nan()) && self.takes(slope) >= 1.0
+    }
+
+    /// Whether it is so of every slope in the box from `lo` to `hi`: only for
+    /// speed, so not of one next to side on.
+    #[inline]
+    pub(crate) fn takes_all(&self, lo: Vec3, hi: Vec3) -> bool {
+        let least = |way: Vec3| (lo * way).min(hi * way).element_sum();
+        least(self.footprint) > NEXT_TO || least(self.point) > NEXT_TO
+    }
+
+    /// How much a surface of this `slope`, so long, is turned right about from the
+    /// ground under the footprint, 0..=1 ([`ABOUT`]).
+    #[inline]
+    pub(crate) fn opposed(&self, slope: Vec3, length: f32) -> f32 {
+        let cosine = slope.dot(self.footprint) / length.max(A_SLOPE);
         ((-cosine - ABOUT.0) / (ABOUT.1 - ABOUT.0)).clamp(0.0, 1.0)
     }
 

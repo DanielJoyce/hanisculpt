@@ -54,7 +54,7 @@ use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 
 use crate::brick::{BRICK_VOXELS, BrickCoord, NARROW_BAND};
-use crate::brush::behind::{self, BEYOND, Behind, Twins, Under};
+use crate::brush::behind::{self, BEYOND, Behind, Twins, Under, Within};
 use crate::brush::facing::{self, Side, on_its_side};
 use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::free;
@@ -481,17 +481,25 @@ impl Sweep {
     /// The same, of a brush that goes so many `times` as far up and down.
     #[inline]
     fn reach_down(&self, position: Vec3, times: f32) -> (f32, f32) {
+        let (gap, depth, pressed) = self.off(position);
+        if depth.abs() > self.radius * times {
+            return (2.0, pressed);
+        }
+        ((gap - self.axis * depth).length() / self.radius, pressed)
+    }
+
+    /// The way to a world position from the point of the path nearest it across
+    /// the surface, how much of that is up, and how hard the pen was pressed
+    /// there.
+    #[inline]
+    fn off(&self, position: Vec3) -> (Vec3, f32, f32) {
         let offset = position - self.from;
         let across = offset - self.axis * offset.dot(self.axis);
         let t = (across.dot(self.along) * self.per_length).clamp(0.0, 1.0);
         let nearest = self.from + (self.to - self.from) * t;
         let pressed = self.pressed.0 + (self.pressed.1 - self.pressed.0) * t;
         let gap = position - nearest;
-        let depth = gap.dot(self.axis);
-        if depth.abs() > self.radius * times {
-            return (2.0, pressed);
-        }
-        ((gap - self.axis * depth).length() / self.radius, pressed)
+        (gap, gap.dot(self.axis), pressed)
     }
 
     /// What is behind the side of the model the sweep is on, and each of
@@ -506,9 +514,31 @@ impl Sweep {
         twins: &mut Twins,
     ) -> Option<Behind> {
         let (lo, hi) = Self { radius: self.radius * BEYOND, ..*self }.bounds(volume);
-        let within = |at: Vec3, times: f32| self.reach_down(at, times).0 <= 1.0;
         let from = [self.from, self.to];
-        Under { volume, flip: asks.flip, bricks, from, lo, hi, within }.behind(sides, twins)
+        Under { volume, flip: asks.flip, bricks, from, lo, hi, within: *self }.behind(sides, twins)
+    }
+}
+
+impl Within for Sweep {
+    #[inline]
+    fn within(&self, at: Vec3, times: f32) -> bool {
+        self.reach_down(at, times).0 <= 1.0
+    }
+
+    #[inline]
+    fn within_all(&self, at: Vec3, round: f32, times: f32) -> Option<bool> {
+        let (gap, depth, _) = self.off(at);
+        let across = (gap - self.axis * depth).length();
+        // Going a way changes how far across one is by no more than that. The path
+        // may climb under it, and changes how far up by what it climbs besides.
+        let climbs = (self.to - self.from).dot(self.axis).abs() * self.per_length.sqrt();
+        let up = round * (1.0 + climbs);
+        // Rounding is far less than this.
+        let (rim, top) = (self.radius, self.radius * times);
+        let near = self.radius * 1e-3;
+        let all = across + round < rim - near && depth.abs() + up < top - near;
+        let none = across - round > rim + near || depth.abs() - up > top + near;
+        (all || none).then_some(all)
     }
 }
 
@@ -560,7 +590,8 @@ impl Pressed {
         if reach <= 0.0 {
             return 0.0;
         }
-        reach * behind::takes(self.behind.as_ref(), &self.sweep.side, voxel, slope())
+        let [takes] = behind::takes(self.behind.as_ref(), [&self.sweep.side], voxel, slope());
+        reach * takes
     }
 
     /// How much `voxel` counts to a stamp that reads what is under it, for
@@ -862,9 +893,13 @@ impl PaintStroke {
                 // Nothing on another side of the model than the brush's, the
                 // path and the stamp at its end each asked by its own way.
                 let (value, slope) = (slope.value(), asks.slope(slope.read()));
-                swept *= behind::takes(behind, &sweep.side, voxel, slope);
                 if let Some(dab) = &dab {
-                    dabbed *= behind::takes(behind, &dab.side, voxel, slope);
+                    let sides = [&sweep.side, &dab.side];
+                    let [path, end] = behind::takes(behind, sides, voxel, slope);
+                    (swept, dabbed) = (swept * path, dabbed * end);
+                } else {
+                    let [path] = behind::takes(behind, [&sweep.side], voxel, slope);
+                    swept *= path;
                 }
                 let reach = swept.max(dabbed);
                 if reach <= 0.0 {
