@@ -124,10 +124,11 @@ pub(super) struct Drawn {
     across: [Bits; 3],
 }
 
-/// The same of the bricks about the last stamp.
+/// The same of the bricks about the last stamp, each with whether that or a twin of
+/// it had a use for it.
 #[derive(Debug, Default)]
 pub(super) struct Shape {
-    bricks: FxHashMap<BrickCoord, Option<Arc<Drawn>>>,
+    bricks: FxHashMap<BrickCoord, (bool, Option<Arc<Drawn>>)>,
 }
 
 impl Shape {
@@ -147,7 +148,7 @@ impl Shape {
         let read = |coord: &BrickCoord| {
             let whole = whole(*coord);
             match self.bricks.get(coord) {
-                Some(kept) if whole => (kept.clone(), false),
+                Some((_, kept)) if whole => (kept.clone(), whole),
                 _ => {
                     let cut = (!whole).then_some(cut);
                     (drawn_in(volume, *coord, cut).map(Arc::new), whole)
@@ -155,8 +156,8 @@ impl Shape {
             }
         };
         let read: Vec<_> = coords.par_iter().map(read).collect();
-        let new = coords.iter().zip(&read).filter(|(_, (_, new))| *new);
-        self.bricks.extend(new.map(|(coord, (drawn, _))| (*coord, drawn.clone())));
+        let whole = coords.iter().zip(&read).filter(|(_, (_, whole))| *whole);
+        self.bricks.extend(whole.map(|(coord, (drawn, _))| (*coord, (true, drawn.clone()))));
         read.into_iter().map(|(drawn, _)| drawn).collect()
     }
 
@@ -164,17 +165,11 @@ impl Shape {
         self.bricks.len()
     }
 
-    /// Before a stamp and its twins.
+    /// Before a stamp and its twins: what the last did not ask is let go.
     pub(super) fn start(&mut self) {
-        if self.bricks.len() > MOST_KEPT {
-            self.bricks.clear();
-        }
+        self.bricks.retain(|_, (asked, _)| std::mem::take(asked));
     }
 }
-
-/// How many bricks are kept from stamp to stamp: some eight stamps' worth of 100
-/// voxels' radius.
-const MOST_KEPT: usize = 8192;
 
 /// Cells just come to, of one row of a brick.
 struct Run {

@@ -47,7 +47,7 @@ use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE, 
 use crate::paint::field::{PaintField, bricks_between, can_hold_paint};
 use crate::paint::mirror::{Alike, VoxelFlip};
 use crate::surface::{self, Foot};
-use crate::volume::{Bits, NO_BITS, Volume, line_in_band, voxels};
+use crate::volume::{Bits, NO_BITS, Volume, line_in_band};
 
 /// The cosine of the angle between two surfaces, one turned about, from which
 /// they begin to be back to back and at which they are, where the surface is

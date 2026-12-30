@@ -576,7 +576,9 @@ fn ridges(high: f32, degrees: f32) -> impl Fn(Vec3) -> f32 + Sync + Copy {
 }
 
 /// The rule a voxel at a time, with nothing kept or passed over: what
-/// [`Under::behind`] is to say of every voxel it is asked of.
+/// [`Under::behind`] is to say of every voxel it is asked of. It asks the same
+/// functions of a voxel, so what it holds is that keeping an answer and passing
+/// voxels over change none, and not what those functions say.
 fn plainly<W: Within>(under: &Under<'_, W>, sides: &[Side]) -> Vec<(IVec3, Mark)> {
     let volume = under.volume;
     let field = Field::over(volume, under.flip, under.lo, under.hi);

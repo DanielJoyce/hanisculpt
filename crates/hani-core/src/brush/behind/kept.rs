@@ -178,7 +178,8 @@ pub(super) struct Out {
     /// step past it.
     ends: [Which; 2],
     /// How much it is back to back with the foot, and the point of the field
-    /// that was read for how the form bends. Not worked out until it is reached.
+    /// that was read for how the form bends. Not worked out until it is reached,
+    /// nor kept where that point is past the stamp's box.
     share: Option<(f32, Vec3)>,
 }
 
@@ -393,7 +394,16 @@ impl Line {
         if !ends.iter().any(|which| which.of(reached).is_some_and(|(_, there)| there)) {
             return 0.0;
         }
-        share.get_or_insert_with(|| field.back_to_back(foot, *gone)).0
+        if let Some((share, _)) = share {
+            return *share;
+        }
+        // Read past the box it is an answer for this stamp alone: the next may
+        // read further.
+        let found = field.back_to_back(foot, *gone);
+        if field.reads(found.1) {
+            *share = Some(found);
+        }
+        found.0
     }
 
     /// Whether a stamp that reads `field` would find the same.
