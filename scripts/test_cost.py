@@ -48,6 +48,7 @@ a test that did not run, is a fault.
 """
 
 import json
+import math
 import os
 import re
 import statistics
@@ -61,7 +62,8 @@ from typing import NamedTuple
 USUAL = 25.0
 # Seconds between one reading of the yardstick and the next, which keeps it
 # under 5 s of a run, and the fewest readings the caps are held by. The middle of
-# 20 is within 2 in a hundred of the middle of them all.
+# 20 is mostly within 2 in a hundred of the middle of them all; a run has 70 or
+# more.
 EVERY = 6.0
 READINGS = 20
 # The least reading the caps go by on each model of processor, whatever the
@@ -76,8 +78,8 @@ AT_LEAST = {
     "AMD EPYC 9V74 80-Core Processor": 28.4,
     "AMD EPYC 7763 64-Core Processor": 34.9,
     "Intel(R) Xeon(R) 6975P-C": 22.9,
-    "INTEL(R) XEON(R) PLATINUM 8573C": 29.5,
-    "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz": 33.4,
+    "INTEL(R) XEON(R) PLATINUM 8573C": 29.4,
+    "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz": 33.3,
 }
 NOT_KNOWN = 1.5
 
@@ -93,11 +95,10 @@ class Cap(NamedTuple):
         return self.fixed + (self.seconds - self.fixed) * yardstick / USUAL
 
 
-# The one place for the numbers. Each is 12 to 15 in a hundred over what the
-# tests took, against the yardstick, in eight jobs of one commit on four models
-# of processor, and under every cap there was before it (docs/PERFORMANCE.md, "A
-# yardstick for the caps"). So a cap finds tests that cost a seventh more. The
-# offscreen tests are lavapipe's work, which differs less from runner to runner
+# The one place for the numbers. The first two are 11 to 17 in a hundred over
+# what the tests took, against the yardstick, in eight jobs of one commit on four
+# models of processor, and the other two 14 or more (docs/PERFORMANCE.md, "A
+# yardstick for the caps"). The offscreen tests are lavapipe's work, which differs less from runner to runner
 # than the yardstick does. Every binary named here must have run. One that is not
 # named is held to OTHERS.
 CAPS = {
@@ -110,7 +111,7 @@ OTHERS = Cap(7)
 
 # One test, in the same seconds, and those let over it: the test, its own
 # limit as a Cap, and why. A test that is renamed or gone takes its line here with it.
-A_TEST = Cap(30)
+A_TEST = Cap(28)
 LET_OVER = {}
 
 # A line of a terse listing: a test's name and what it is.
@@ -142,14 +143,21 @@ def written(kept_in, record):
 def read_yardstick(yardstick, kept_in):
     """Times the yardstick, if it was not timed within EVERY, and writes down
     what it took. Tests that start together may each time it, which does no
-    harm."""
+    harm. One that fails is no fault of the test about to start: no reading is
+    written, and `hold` says that there are too few."""
     last = kept_in + ".yardstick"
     if os.path.exists(last) and time.time() - os.path.getmtime(last) < EVERY:
         return
     with open(last, "w", encoding="utf-8"):
         pass
-    done = subprocess.run([yardstick], stdout=subprocess.PIPE, check=True)
-    written(kept_in, {"yardstick": float(done.stdout)})
+    try:
+        done = subprocess.run([yardstick], stdout=subprocess.PIPE, check=True)
+        reading = float(done.stdout)
+    except (OSError, subprocess.CalledProcessError, ValueError) as fault:
+        print(f"test_cost: no reading of the yardstick: {fault}", file=sys.stderr)
+        return
+    if math.isfinite(reading) and reading > 0:
+        written(kept_in, {"yardstick": reading})
 
 
 def run(binary, arguments, kept_in, yardstick=None):

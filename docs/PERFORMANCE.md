@@ -5198,8 +5198,10 @@ a job, in milliseconds of processor time; the tests are in seconds of it.
 Over the yardstick, the engine's seconds are within 3.3 in a hundred of their
 mean in every job and the application's within 1.1. The offscreen tests' are 9
 under to 7 over: they go by it less steeply, so 28 s of their cap is fixed. The
-caps are 12 to 15 in a hundred over these figures (arithmetic), and at a
-model's usual speed none is over the cap it had.
+caps of the engine and the application are 11 to 17 in a hundred over these
+figures, the offscreen tests' 14 to 29 and `hostile_meshes`' 30 to 56, and at a
+model's least reading (below) no cap and no limit of one test is over what it
+was there. A test of 40 s is over its limit at every model's (arithmetic).
 
 **What the yardstick is.** Four pieces of work in one process: passes over a
 small cube of floats and over a large one, memory touched for the first time,
@@ -5223,9 +5225,11 @@ eight was one. Running the engine's tests on the container two and four at a
 time, and four beside two programs that go through memory, did not slow it (422
 to 462 s; the yardstick 18.3 to 19.1 ms), so that says nothing either way. What
 can be said is how little is asked of it. Of 60 jobs of the day, from their
-logs, 56 are under the caps at their model's least reading. The other four are
-under them if the yardstick reads 4 to 10 in a hundred more than that, where
-their tests took 14 to 31 in a hundred more than usual (arithmetic).
+logs, 53 are under everything at their model's least reading, and three more but
+for one test that was since made cheaper (`the_newest_work_is_what_is_in_a_file`,
+above). The other four are under the caps if the yardstick reads 5 to 10 in a
+hundred more than that, where their tests took 14 to 31 in a hundred more than
+usual (arithmetic).
 
 **What it costs:** a reading every six seconds over the 412 to 699 s that the
 eight test steps took is 1.4 to 4.1 s of processor time (arithmetic; the eight

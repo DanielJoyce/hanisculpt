@@ -146,8 +146,8 @@ class TheNumbers(unittest.TestCase):
 
     def test_a_test_of_forty_seconds_is_over_on_a_runner_at_its_usual_speed(self):
         records = [listing("hani_core", ["one"]), ran("hani_core", "one", 40.0)]
-        for model in ("AMD EPYC 9V45 96-Core Processor", "AMD EPYC 9V74 80-Core Processor"):
-            wrong = test_cost.hold(test_cost.suites_of(records), test_cost.AT_LEAST[model], model)[1]
+        for model, least in test_cost.AT_LEAST.items():
+            wrong = test_cost.hold(test_cost.suites_of(records), least, model)[1]
             self.assertTrue(any(line.startswith("one: 40.0 s of processor time, over") for line in wrong), wrong)
 
 
@@ -188,7 +188,7 @@ class TheRun(unittest.TestCase):
     """`run`, as nextest calls it through cargo, on a binary that is a
     script."""
 
-    def run_of(self, *arguments, ending="sys.exit(0)", times=1):
+    def run_of(self, *arguments, ending="sys.exit(0)", times=1, yardstick_does="echo 21.5"):
         with tempfile.TemporaryDirectory() as folder:
             binary = os.path.join(folder, "suite-0123456789abcdef")
             with open(binary, "w", encoding="utf-8") as file:
@@ -197,7 +197,7 @@ class TheRun(unittest.TestCase):
             kept_in = os.path.join(folder, "cost")
             yardstick = os.path.join(folder, "yardstick")
             with open(yardstick, "w", encoding="utf-8") as file:
-                file.write("#!/bin/sh\necho 21.5\n")
+                file.write(f"#!/bin/sh\n{yardstick_does}\n")
             os.chmod(yardstick, 0o755)
             for _ in range(times):
                 done = subprocess.run(
@@ -238,6 +238,12 @@ class TheRun(unittest.TestCase):
             self.assertEqual(kept["status"], kept_status)
             suite = test_cost.suites_of([listing("suite", ["a::slow"]), kept])[0]
             self.assertEqual(suite.failed, ["a::slow"])
+
+    def test_a_yardstick_that_fails_or_says_nonsense_is_no_fault_of_the_test(self):
+        for does in ("exit 1", "echo", "echo nan", "echo inf", "echo 0", "echo -3", "exec /nowhere"):
+            done, (kept,) = self.run_of("--exact", "a::quick", yardstick_does=does)
+            self.assertEqual((done.returncode, done.stdout), (0, "said by a::quick\n"), does)
+            self.assertEqual(kept["test"], "a::quick", does)
 
     def test_the_yardstick_is_not_read_again_at_once(self):
         _, kept = self.run_of("--exact", "a::quick", times=2)
