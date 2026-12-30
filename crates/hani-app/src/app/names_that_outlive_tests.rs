@@ -259,6 +259,22 @@ fn a_shape_placed_is_joined_before_the_workbench() {
     }
 }
 
+/// What is typed for a number of one document is not typed in the next's,
+/// whose first body and layer have the same names and values (issue 459).
+#[test]
+fn a_number_half_typed_goes_with_the_document() {
+    let kept = kept("a_number_half_typed");
+    for road in ROADS {
+        let mut app = with_ball(6.0);
+        let field = super::layers::opacity_field(app.doc.active(), 1);
+        update(&mut app, super::test_support::typed_in(field, "0.3", 1.0));
+        assert!(!app.drafts.is_empty());
+        app.unsaved = false;
+        road.take(&mut app, &kept);
+        assert!(app.drafts.is_empty(), "{road:?}");
+    }
+}
+
 /// An undo past the shape's own entry takes the shape away, and nothing
 /// waits (issue 360). A redo brings it back, and it waits as it did: the next
 /// press or the shape put away joins it, as Help says of every shape placed.

@@ -342,8 +342,7 @@ fn take(app: &mut Hani, step: Step) {
             let bounds = app.doc.active_volume().surface_bounds();
             if let Some((low, high)) = bounds {
                 let longest = (high - low).max_element() * times;
-                update(app, Message::WorkingSizeTyped(longest.to_string()));
-                update(app, Message::WorkingSizeCommitted);
+                update(app, Message::WorkingSize(longest));
             }
         }
         Step::Over => {

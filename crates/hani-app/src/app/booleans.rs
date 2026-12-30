@@ -34,6 +34,7 @@ use iced::widget::{button, row, text};
 
 use super::Hani;
 use crate::message::{DockTab, Message, PanelSection};
+use crate::ui::Field;
 use crate::{icon, theme};
 
 /// What the boolean controls ask for.
@@ -74,28 +75,11 @@ impl SoftDrag {
     }
 }
 
-/// What a row's soft join is typed under while it is typed: a key a row, by
-/// its place in the folder, since a number's key is a name in the source.
-/// Rows past the last share its key, and a number being typed into one of
-/// those is shown in the others until Enter.
-const SOFT_KEYS: [&str; 16] = [
-    "boolean.soft.1",
-    "boolean.soft.2",
-    "boolean.soft.3",
-    "boolean.soft.4",
-    "boolean.soft.5",
-    "boolean.soft.6",
-    "boolean.soft.7",
-    "boolean.soft.8",
-    "boolean.soft.9",
-    "boolean.soft.10",
-    "boolean.soft.11",
-    "boolean.soft.12",
-    "boolean.soft.13",
-    "boolean.soft.14",
-    "boolean.soft.15",
-    "boolean.soft.16",
-];
+/// The field a row's soft join is typed in: the row's own, whatever place
+/// the list has it in.
+pub(super) fn soft_field(row: NodeId) -> Field {
+    Field::of("boolean.soft", row.0.into())
+}
 
 /// How see-through a row that cuts or keeps is drawn: as the Others button
 /// draws the rest. See `app/explode.rs`.
@@ -415,12 +399,12 @@ impl Hani {
     fn soft_joins(&self, folder: NodeId) -> Element<'_, Message> {
         let mut block = iced::widget::column![].spacing(theme::S2);
         // Every row but the base, which joins nothing.
-        for (place, (id, _)) in self.doc.operands(folder).into_iter().enumerate().skip(1) {
+        for (id, _) in self.doc.operands(folder).into_iter().skip(1) {
             let soft = self.doc.bool_state(id).blend_voxels();
             block = block.push(
                 crate::ui::number(
                     &self.drafts,
-                    SOFT_KEYS[(place - 1).min(SOFT_KEYS.len() - 1)],
+                    soft_field(id),
                     self.name_of(id),
                     soft,
                     0.0..=f32::from(MOST_BLEND_HALVES) * 0.5,
@@ -590,7 +574,7 @@ mod tests {
         update(
             &mut app,
             Message::FieldSet(
-                SOFT_KEYS[0],
+                soft_field(first),
                 Box::new(Message::Boolean(BooleanMessage::Soft(first, 2.0))),
                 crate::ui::Release::Owed(Box::new(Message::Boolean(BooleanMessage::SoftDone))),
             ),

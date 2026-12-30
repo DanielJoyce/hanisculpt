@@ -291,8 +291,8 @@ mod tests {
         let mut app = app_of_its_own();
         let places = app.places.clone();
         for (which, typed) in [(0, "2.5"), (1, "1.75"), (2, "0.35")] {
-            let key = app.film_numbers()[which].key();
-            update(&mut app, Message::FieldEdited(key, typed.to_string()));
+            let typing = app.film_numbers()[which].typing(typed);
+            update(&mut app, typing);
             let entered = app.film_numbers()[which].submitted();
             update(&mut app, entered);
         }

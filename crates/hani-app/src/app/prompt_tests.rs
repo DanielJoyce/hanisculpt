@@ -65,6 +65,8 @@ fn new_shows_the_new_ball_and_nothing_of_the_last_sculpt() {
     app.camera.yaw += 1.0;
     app.publish_camera();
     app.status = "the last sculpt's words".to_string();
+    // As the panel asks, so that there is one to be left behind.
+    app.detail_advice();
     app.unsaved = false;
     let ring = |app: &Hani| {
         let drawn = app.shared.overlay_snapshot();
@@ -86,9 +88,9 @@ fn new_shows_the_new_ball_and_nothing_of_the_last_sculpt() {
         told.min_distance()
     });
     assert_eq!(planes(&app), 0, "the last sculpt's mirror is drawn");
-    let (advice, drawn) = (app.detail_advice.clone(), ring(&app));
-    app.refresh_detail_advice();
-    assert_eq!(advice, app.detail_advice, "what is said is of the last sculpt");
+    let (advice, drawn) = (app.detail_advice(), ring(&app));
+    app.longest_mm.take();
+    assert_eq!(advice, app.detail_advice(), "what is said is of the last sculpt");
     app.refresh_overlay();
     assert_eq!(drawn, ring(&app), "the ring drawn is on the last sculpt");
 }

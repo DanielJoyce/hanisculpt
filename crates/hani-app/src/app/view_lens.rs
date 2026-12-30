@@ -348,7 +348,8 @@ mod tests {
     fn an_angle_typed_and_entered_is_kept() {
         let mut app = app_of_its_own();
         let on_disk = |app: &Hani| kept(&Settings::load(&app.places));
-        update(&mut app, Message::FieldEdited(FIELD_OF_VIEW.key(), "30".to_string()));
+        let typing = app.lens_angle().typing("30");
+        update(&mut app, typing);
         let entered = app.lens_angle().submitted();
         update(&mut app, entered);
         assert!((app.camera.lens().degrees() - 30.0).abs() < 1.0e-3, "{:?}", app.camera.lens());

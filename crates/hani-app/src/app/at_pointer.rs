@@ -604,8 +604,9 @@ mod tests {
 
         let mut renderer = ();
         let mut said: Vec<Message> = Vec::new();
-        let field: Element<'_, Message, iced::Theme, ()> =
-            text_input("name", "ab").on_input(|typed| Message::FieldEdited("probe", typed)).into();
+        let field: Element<'_, Message, iced::Theme, ()> = text_input("name", "ab")
+            .on_input(|typed| crate::app::test_support::typed_in("probe", &typed, 0.0))
+            .into();
         let bounds = Size::new(200.0, 40.0);
         let mut interface = UserInterface::build(field, bounds, Cache::default(), &mut renderer);
         let inside = mouse::Cursor::Available(Point::new(20.0, 10.0));
@@ -638,7 +639,7 @@ mod tests {
         assert_eq!(statuses, [iced::event::Status::Captured], "the field did not take Space");
         assert!(
             said.iter().any(
-                |message| matches!(message, Message::FieldEdited(_, typed) if typed.contains(' '))
+                |message| matches!(message, Message::FieldEdited(_, draft) if draft.typed.contains(' '))
             ),
             "the field did not type a space: {said:?}"
         );

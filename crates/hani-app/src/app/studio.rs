@@ -3346,7 +3346,7 @@ mod tests {
         update(
             &mut app,
             Message::FieldSet(
-                "brush.strength",
+                "brush.strength".into(),
                 Box::new(Message::BrushStrengthChanged(0.5)),
                 crate::ui::Release::Nothing,
             ),

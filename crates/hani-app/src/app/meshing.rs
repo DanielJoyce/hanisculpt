@@ -328,6 +328,7 @@ impl Hani {
     pub(super) fn refresh_model_radius(&mut self) {
         self.model_radius = self.doc.active_volume().content_radius().unwrap_or(MODEL_RADIUS_MM);
         self.model_radius_body = self.doc.active();
+        self.longest_mm.take();
         // The camera measures its floor in voxels and its far plane in content
         // radii, so it goes stale for exactly the reasons this does.
         self.refresh_camera_lattice();
