@@ -4100,6 +4100,28 @@ mod tests {
         assert_eq!(body, far, "approaching from behind picked the wrong body");
     }
 
+    /// And with the nearer one marched second, to the hit on the first: solid
+    /// to its brick's face, it is a step's length or less in front.
+    #[test]
+    fn the_pick_returns_the_nearer_of_two_filled_bodies_met_second() {
+        let filled_from = |low: f32| {
+            let mut volume = Volume::new(1.0);
+            let low = Vec3::new(0.0, 0.0, low);
+            volume.edit_box(low, Vec3::splat(31.0), |_, _| crate::brick::INSIDE);
+            volume
+        };
+        for behind in [1.0, 2.0, 3.0] {
+            let mut doc = Document::from_volume(filled_from(behind));
+            let near = doc.add_body("Body 2", filled_from(0.0));
+            for back in 0..20 {
+                let from = Vec3::new(16.0, 16.0, -20.0 - back as f32 * 0.17);
+                let picked = doc.pick(from, Vec3::Z, 100.0, &all_shown(&doc));
+                let body = picked.map(|(body, _)| body);
+                assert_eq!(body, Some(near), "{behind} in front, from {}", from.z);
+            }
+        }
+    }
+
     /// Hiding is a draw-time skip, so a hidden body is not on screen -- and a
     /// press that carved one would set `unsaved`, push a history entry, pay a
     /// remesh and change not one pixel.

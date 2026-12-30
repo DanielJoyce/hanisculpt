@@ -224,10 +224,13 @@ impl<'s, 'v> March<'s, 'v> {
             // The distance to the surface is the field's size on either side
             // of it.
             let mut from = self.at;
-            let mut to = from + self.field.abs().max(min_step);
-            if to > self.max_distance {
+            if from >= self.max_distance {
                 return None;
             }
+            // The last step ends at the limit and not short of it: a surface
+            // just within it is met, as the pick asks of the bodies after the
+            // first, whose limit is the nearest hit so far.
+            let mut to = (from + self.field.abs().max(min_step)).min(self.max_distance);
             // A brick with no surface in it costs one step rather than one
             // per three voxels. The bracket moves with it: no crossing can
             // lie inside the jump, so its near side is still on this side of
@@ -239,10 +242,7 @@ impl<'s, 'v> March<'s, 'v> {
                 inside,
             ) {
                 from = to;
-                to += jump;
-                if to > self.max_distance {
-                    return None;
-                }
+                to = (to + jump).min(self.max_distance);
             }
             self.at = to;
             self.field = self.read(to);
@@ -662,8 +662,8 @@ mod tests {
         assert_eq!(spans.next_enter, None);
     }
 
-    /// A ray still in solid at the end of its march has its surface where it
-    /// went in, and no made-up far side.
+    /// A body solid to its brick's last voxel, with no brick past it, has its
+    /// surface past the box of its bricks, and is met there.
     #[test]
     fn a_body_filled_to_its_brick_s_face_is_met_past_it() {
         let mut volume = Volume::new(1.0);
@@ -676,8 +676,14 @@ mod tests {
         let first = body.first_crossing(origin, Vec3::Z, 100.0).expect("begun at the box");
         assert!((first - along.distance).abs() < 0.01, "{first} for {}", along.distance);
         assert!(body.hit(origin, Vec3::Z, 100.0).is_some());
+        // And by a ray that ends just past it, as the pick's does at the
+        // nearest hit of the bodies before.
+        let ends = along.distance + 0.05;
+        assert!(body.hit(origin, Vec3::Z, ends).is_some(), "the last step was not taken");
     }
 
+    /// A ray still in solid at the end of its march has its surface where it
+    /// went in, and no made-up far side.
     #[test]
     fn a_ray_that_ends_in_solid_keeps_the_surface_it_entered() {
         let (volume, centre, radius) = sphere_volume();
