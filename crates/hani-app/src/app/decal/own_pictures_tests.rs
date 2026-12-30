@@ -116,7 +116,7 @@ fn a_picture_put_there_by_hand_is_left_alone() {
 #[test]
 fn a_name_that_cannot_be_given_changes_nothing() {
     let (mut app, folder) = with_pictures(&["Eagle", "Wolf"]);
-    for to in ["eagle", "", "  ", "../.."] {
+    for to in ["eagle", "", "  ", "/.."] {
         rename(&mut app, to);
         assert!(app.status.starts_with("Wolf not renamed: "), "{to:?}: {}", app.status);
         assert_eq!(files(&folder), ["Eagle.png", "Wolf.png"], "{to:?}");
