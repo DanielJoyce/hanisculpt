@@ -30,6 +30,13 @@ fn ridge_on(foot: f32, degrees: f32) -> impl Fn(Vec3) -> f32 + Sync + Copy {
     }
 }
 
+/// Each voxel of the same box.
+fn each(coord: BrickCoord, lo: IVec3, hi: IVec3) -> impl Iterator<Item = (IVec3, usize)> {
+    rows(coord, lo, hi).flat_map(move |(first, row)| {
+        (0..=hi.x - lo.x).map(move |along| (first + IVec3::X * along, row + along as usize))
+    })
+}
+
 /// A stroke down the middle of its flank at +x, turned by `turn` with it.
 fn along_a_flank(degrees: f32, turn: Quat) -> Vec<Stamp> {
     let (sin, cos) = degrees.to_radians().sin_cos();
@@ -218,7 +225,7 @@ fn the_back_of_a_leaf_takes_no_more_than_the_way_it_faces_says() {
                             continue;
                         }
                         let (now, faces) =
-                            (takes(Some(&behind), &side, voxel, slope), side.takes(slope));
+                            (takes(Some(&behind), [&side], voxel, slope)[0], side.takes(slope));
                         assert!(
                             now <= faces + 0.02,
                             "{half} thick, {radius} mm at {x}, {y}: {now} at {at}, not {faces}"
@@ -401,7 +408,7 @@ fn a_twin_has_the_marks_it_would_work_out() {
             let asked = Under { flip, ..under(&volume, &bricks, at, (lo, hi), within) };
             let given = asked.behind(&[stamp.surface], &mut twins).expect("something to ask");
             let own = asked.behind(&[stamp.surface], &mut Twins::default()).expect("the same");
-            assert!(!own.marks.is_empty(), "the fixture");
+            assert!(!own.marks.bricks.is_empty(), "the fixture");
             for (coord, lo, hi) in &bricks {
                 for (voxel, _) in each(*coord, *lo, *hi) {
                     assert_eq!(given.mark(voxel), own.mark(voxel), "{voxel} by {flip:?}");
@@ -554,4 +561,413 @@ fn a_mark_is_what_it_says() {
     let share = |x: i32, faces: f32| behind.share(IVec3::new(x, 0, 0), faces);
     assert_eq!([share(0, 0.0), share(1, 0.0), share(1, 0.4)], [1.0, 0.0, 0.4]);
     assert_eq!([share(2, 1.0), share(3, 0.3), share(-1, 0.3)], [0.0, 0.3, 0.3]);
+}
+
+/// Ridges along y whose flanks rise at `degrees`, `high` mm from the foot of
+/// one to its crest, on a deep block with its crests at nought.
+fn ridges(high: f32, degrees: f32) -> impl Fn(Vec3) -> f32 + Sync + Copy {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let half = high * cos / sin;
+    move |at: Vec3| {
+        // Off the nearest crest.
+        let x = (at.x + half).rem_euclid(half * 2.0) - half;
+        (x.abs() * sin + at.z * cos).max(-high - 2.0 - at.z)
+    }
+}
+
+/// The rule a voxel at a time, with nothing kept or passed over: what
+/// [`Under::behind`] is to say of every voxel it is asked of. It asks the same
+/// functions of a voxel, so what it holds is that keeping an answer and passing
+/// voxels over change none, and not what those functions say.
+fn plainly<W: Within>(under: &Under<'_, W>, sides: &[Side]) -> Vec<(IVec3, Mark)> {
+    let volume = under.volume;
+    let field = Field::over(volume, under.flip, under.lo, under.hi);
+    let reached = under.reached(&field, &mut Kept::default());
+    let mark = |voxel: IVec3, value: f32, slope: Vec3| {
+        let opposed = opposed(sides, slope, slope.length());
+        let at = under.asked(voxel);
+        let within = under.within.within(at.as_vec3() * volume.voxel_size(), 1.0);
+        if slope.length() < A_SLOPE || opposed >= 1.0 || !within {
+            return None;
+        }
+        let foot = surface::foot_of(at, value, slope)?;
+        let (cell, there) = field.which(foot.at, foot.normal).of(&reached)?;
+        let takes: Vec<_> = sides.iter().map(|side| side.takes(slope)).collect();
+        let all = takes.iter().all(|takes| *takes >= 1.0);
+        let none = takes.iter().all(|takes| *takes <= 0.0);
+        if if there { all } else { none } {
+            return None;
+        }
+        let behind = Backs::default().behind(&field, &reached, &kept::By::Itself(cell, foot));
+        let clear = ((1.0 - behind) * (1.0 - opposed) * f32::from(CLEAR)).round() as Mark;
+        Some(if there { clear | REACHED } else { clear })
+    };
+    let mut marks = Vec::new();
+    for (coord, lo, hi) in under.bricks {
+        for (voxel, index) in each(*coord, *lo, *hi) {
+            let own = volume.brick(*coord).filter(|own| can_hold_paint(own));
+            let said = own.and_then(|own| {
+                let value = own_value(own, index);
+                let slope = under.asked_slope(volume.slope_in(own, voxel, index));
+                PaintField::paintable(value).then(|| mark(voxel, value, slope)).flatten()
+            });
+            marks.push((voxel, said.unwrap_or(CLEAR)));
+        }
+    }
+    marks
+}
+
+/// A ball that says of many points at once what it can, or the paint's own way
+/// to a surface: a radius across it, and so many `times` one up and down.
+#[derive(Debug, Clone, Copy)]
+struct Reach {
+    at: Vec3,
+    axis: Vec3,
+    radius: f32,
+    ball: bool,
+}
+
+impl Within for Reach {
+    fn within(&self, at: Vec3, times: f32) -> bool {
+        let (gap, radius) = (at - self.at, self.radius);
+        if self.ball {
+            return gap.length() <= radius * times;
+        }
+        let up = gap.dot(self.axis);
+        up.abs() <= radius * times && (gap - self.axis * up).length() <= radius
+    }
+
+    fn within_all(&self, at: Vec3, round: f32, times: f32) -> Option<bool> {
+        let (gap, radius) = (at.distance(self.at), self.radius * times);
+        let all = gap + round < radius - 1e-3;
+        (self.ball && (all || gap - round > radius + 1e-3)).then_some(all)
+    }
+}
+
+/// The boxes a stamp of this reach asks in: the bricks it is over and the box of
+/// what it reads.
+type Boxes = (Vec<(BrickCoord, IVec3, IVec3)>, (IVec3, IVec3));
+
+impl Reach {
+    /// As the paint has them.
+    fn boxes(&self, volume: &Volume, flip: Option<VoxelFlip>) -> Boxes {
+        let (at, radius) = (self.at, self.radius);
+        let (lo, hi) = volume.voxel_bounds(at - radius, at + radius);
+        let (one, other) = flip.map_or((lo, hi), |flip| (flip.image(lo), flip.image(hi)));
+        let (first, last) = (one.min(other), one.max(other));
+        let (from, to) = (BrickCoord::containing(first).0, BrickCoord::containing(last).0);
+        let bricks = bricks_between(from, to)
+            .map(|coord| (coord, first.max(coord.origin()), last.min(coord.max_voxel())))
+            .collect();
+        (bricks, volume.voxel_bounds(at - radius * BEYOND, at + radius * BEYOND))
+    }
+}
+
+/// The copies a stamp is asked by here: itself, over two planes, and a quarter
+/// turn.
+fn copies() -> [Option<VoxelFlip>; 4] {
+    let over = |signs| Flip::mirror(signs, Vec3::Y * 0.5 * VOXEL);
+    let turned =
+        Flip { linear: glam::Mat3::from_cols(Vec3::Y, Vec3::NEG_X, Vec3::Z), offset: Vec3::ZERO };
+    let (x, y) = (Vec3::new(-1.0, 1.0, 1.0), Vec3::new(1.0, -1.0, 1.0));
+    [Flip::IDENTITY, over(x), over(y), turned].map(|flip| VoxelFlip::of(flip, VOXEL))
+}
+
+/// Ridges across the lattice, tipped as well as turned.
+fn tipped(at: Vec3) -> f32 {
+    let turn = Quat::from_rotation_z(0.8) * Quat::from_rotation_x(0.25);
+    ridges(3.4, 60.0)(turn.inverse() * at)
+}
+
+/// What is kept from stamp to stamp, and what is passed over many voxels at a
+/// time, is only for speed: a stroke's stamps have the marks the plain rule
+/// gives, by every copy, with cells as near as each other (ridges along the
+/// lattice have many), at the edge of what a stamp reads, and after the shape has
+/// changed in the middle of the stroke (issue 839).
+#[test]
+fn a_stroke_has_the_marks_of_the_plain_rule() {
+    type Shape = (&'static str, fn(Vec3) -> f32);
+    let shapes: [Shape; 5] = [
+        ("saw", |at| ridges(3.4, 60.0)(at)),
+        ("ridges", |at| ridges(1.4, 66.0)(at)),
+        ("tipped", tipped),
+        ("crumpled", |at| over(crumpled, at).abs() - 0.3),
+        ("thin", |at| at.z.abs().max(at.x.abs() - 2.0) - 0.12),
+    ];
+    for (name, shape) in shapes {
+        let mut volume = solid(VOXEL, false, shape, |_| BARE);
+        let mut asked = 0;
+        for (radius, ball) in [(0.7_f32, false), (1.5, true), (3.0, false), (4.5, true)] {
+            let mut twins = Twins::default();
+            for step in 0..5 {
+                let over = Vec3::new(0.7 + step as f32 * 0.1, step as f32 * 0.3 - 0.8, 0.0);
+                let from = over * radius.max(1.0) + Vec3::Z * 11.0;
+                let Some(hit) = crate::raycast(&volume, from, -Vec3::Z, 22.0) else {
+                    continue;
+                };
+                if step == 3 {
+                    let dent = hit.position + Vec3::X;
+                    volume.edit_box(dent - 1.5, dent + 1.5, |at, held| {
+                        held.max((0.6 - at.distance(dent)) / VOXEL).min(OUTSIDE)
+                    });
+                }
+                let normal = volume.gradient_world(hit.position).normalize_or(Vec3::Z);
+                let stamp = on(hit.position, normal);
+                let stamp = super::super::facing::on_its_side(&volume, &stamp, radius);
+                let within = Reach { at: stamp.centre, axis: normal, radius, ball };
+                let sides = [stamp.surface];
+                // A stroke that waits keeps nothing meanwhile, and goes on the same.
+                if step == 2 {
+                    twins.rest();
+                    assert_eq!(twins.held(), 0);
+                }
+                twins.start();
+                for flip in copies() {
+                    let (bricks, (lo, hi)) = within.boxes(&volume, flip);
+                    let from = [stamp.centre; 2];
+                    let under =
+                        Under { volume: &volume, flip, bricks: &bricks, from, lo, hi, within };
+                    let Some(behind) = under.behind(&sides, &mut twins) else {
+                        continue;
+                    };
+                    for (voxel, mark) in plainly(&under, &sides) {
+                        asked += usize::from(mark != CLEAR);
+                        let said = behind.mark(voxel);
+                        assert_eq!(said, mark, "{name}, {within:?}, {step} by {flip:?}: {voxel}");
+                    }
+                }
+            }
+        }
+        assert!(asked > 1000, "{name}: only {asked}");
+    }
+}
+
+/// So too where what a stamp reads ends in the middle of the form, wherever that is:
+/// a line kept from a stamp that read less, or more, is asked again.
+#[test]
+fn what_is_kept_is_not_of_another_stamps_box() {
+    let bar = |at: Vec3| {
+        let lean = Quat::from_rotation_y(0.3) * at;
+        slab(lean, Vec3::new(1.5, 6.0, 2.0))
+    };
+    // The last says less than how far off it is, as a stretched form does: a voxel's
+    // foot is further from it, and more often past the box.
+    let shapes: [&(dyn Fn(Vec3) -> f32 + Sync); 4] =
+        [&bar, &tipped, &|at| over(crumpled, at).abs() - 0.6, &|at| tipped(at) * 0.6];
+    let mut seed = 5_u32;
+    let mut roll = |most: i32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 16) as i32 % most
+    };
+    for (place, shape) in shapes.into_iter().enumerate() {
+        let volume = solid(VOXEL, false, shape, |_| BARE);
+        let mut twins = Twins::default();
+        let mut asked = 0;
+        for round in 0..60 {
+            let middle = IVec3::new(roll(12) - 6, roll(12) - 6, roll(12) - 6);
+            let half = IVec3::new(roll(10) + 3, roll(10) + 3, roll(10) + 3);
+            let (lo, hi) = (middle - half, middle + half);
+            let bricks: Vec<_> =
+                bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
+                    .map(|coord| (coord, lo.max(coord.origin()), hi.min(coord.max_voxel())))
+                    .collect();
+            let way = Vec3::new(roll(9) as f32 - 4.0, roll(9) as f32 - 4.0, 3.0).normalize();
+            let sides = [Side::at(way)];
+            // From the surface nearest the middle, with a brush that gets to all.
+            let from = middle.as_vec3() * VOXEL;
+            let Some(hit) = crate::raycast(&volume, from + way * 14.0, -way, 28.0) else {
+                continue;
+            };
+            let everywhere = |_: Vec3, _: f32| true;
+            let under = under(&volume, &bricks, hit.position, (lo, hi), everywhere);
+            twins.start();
+            let Some(behind) = under.behind(&sides, &mut twins) else {
+                continue;
+            };
+            for (voxel, mark) in plainly(&under, &sides) {
+                asked += usize::from(mark != CLEAR);
+                assert_eq!(behind.mark(voxel), mark, "shape {place}, {round}: {voxel}");
+            }
+        }
+        assert!(asked > 500, "shape {place}: only {asked}");
+    }
+}
+
+/// How a form bends is read half as far to the side of a line in as the form is
+/// thick. Where that is past the stamp's box and the rest is not, the answer is for
+/// that stamp alone: the next, whose box goes further, reads the form there. Two flat
+/// faces that meet at 40 degrees, some 25 voxels apart, are back to back by a box that
+/// ends too soon and not by the whole of it.
+#[test]
+fn what_is_read_past_a_stamps_box_is_not_kept() {
+    let wedge = |at: Vec3| {
+        let (sin, cos) = 20.0_f32.to_radians().sin_cos();
+        (at.x.abs() * cos - (at.z + 8.5) * sin).max(at.z - 5.0)
+    };
+    let volume = solid(VOXEL, false, wedge, |_| BARE);
+    let everywhere = |_: Vec3, _: f32| true;
+    let (mut asked, mut unlike) = (0, 0);
+    for (lean, foot) in [0.45_f32, 0.6, 0.8].into_iter().flat_map(|x| [-8, 0].map(|z| (x, z))) {
+        let sides = [Side::at(Vec3::new(lean, 0.0, 1.0).normalize())];
+        let mut twins = Twins::default();
+        let mut marks_to = |foot: i32| {
+            let (lo, hi) = (IVec3::new(-36, -10, foot), IVec3::new(36, 10, 26));
+            let bricks: Vec<_> =
+                bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
+                    .map(|coord| (coord, lo.max(coord.origin()), hi.min(coord.max_voxel())))
+                    .collect();
+            let under = under(&volume, &bricks, Vec3::Z * 5.0, (lo, hi), everywhere);
+            twins.start();
+            let behind = under.behind(&sides, &mut twins).expect("something to ask");
+            let plain = plainly(&under, &sides);
+            for (voxel, mark) in &plain {
+                assert_eq!(behind.mark(*voxel), *mark, "{lean}, to {foot}: {voxel}");
+            }
+            plain
+        };
+        let (short, whole) = (marks_to(foot), marks_to(foot - 20));
+        let whole: std::collections::HashMap<_, _> = whole.into_iter().collect();
+        asked += short.iter().filter(|(_, mark)| *mark != CLEAR).count();
+        unlike += short.iter().filter(|(voxel, mark)| whole[voxel] != *mark).count();
+    }
+    assert!(asked > 500 && unlike > 20, "the fixture: {asked} asked, {unlike} by where it ends");
+}
+
+/// Of two cells as near, one the stamp reaches has a point before one it does not,
+/// whichever comes first: a mirror finds them the other way round. A nearer one has
+/// it before either.
+#[test]
+fn of_cells_as_near_the_one_that_is_reached_has_a_point() {
+    // A slit a voxel and most of another wide, its faces as far from the middle of
+    // the cell between them.
+    let slit = |at: Vec3| 0.9 * VOXEL - (at.z - 0.5 * VOXEL).abs();
+    let volume = solid(VOXEL, false, slit, |_| BARE);
+    let point = Vec3::new(0.5, 0.5, 0.5);
+    let (lo, hi) = (IVec3::splat(-8), IVec3::splat(8));
+    let bricks = [(BrickCoord(IVec3::ZERO), IVec3::ZERO, hi)];
+    for (z, from) in [(-1, -0.4), (1, 1.4)] {
+        let at = Vec3::new(0.5, 0.5, from) * VOXEL;
+        let under = under(&volume, &bricks, at, (lo, hi), |_: Vec3, _: f32| true);
+        let field = Field::over(&volume, None, lo, hi);
+        let reached = under.reached(&field, &mut Kept::default());
+        let found = field.which(point, Vec3::Z).of(&reached);
+        assert_eq!(found, Some((IVec3::new(0, 0, z), true)), "from the face at {from}");
+        let nearer = field.which(point - Vec3::Z * 0.1 * z as f32, Vec3::Z).of(&reached);
+        assert_eq!(nearer, Some((IVec3::new(0, 0, -z), false)), "nearer the other");
+    }
+}
+
+/// The rows of cells a stamp gets to are those one gets to from cell to cell, by
+/// what the stamp reads and no further: a wide brush that leans gets past the
+/// corners of its box, and by whole bricks it went on there (issue 839).
+#[test]
+fn rows_of_cells_are_got_to_as_one_by_one() {
+    // Leaning so that its rim, a radius and a half up, is the furthest it gets
+    // along y, or along z.
+    let leans = [Vec3::new(0.0, 0.83, 0.55), Vec3::new(0.4, 0.0, 1.0)];
+    for (shape, radius, lean) in [
+        (tipped as fn(Vec3) -> f32, 6.0, leans[0]),
+        (|at| ridges(1.4, 66.0)(at), 6.0, leans[0]),
+        (|at| ridges(1.4, 66.0)(at), 2.0, leans[1]),
+    ] {
+        let volume = solid(VOXEL, false, shape, |_| BARE);
+        let at = crate::raycast(&volume, Vec3::new(0.7, -0.4, 11.0), -Vec3::Z, 22.0);
+        let at = at.expect("the form").position;
+        let axis = lean.normalize();
+        let within = Reach { at, axis, radius, ball: false };
+        let mut past = 0;
+        for flip in copies() {
+            let (bricks, (lo, hi)) = within.boxes(&volume, flip);
+            let under =
+                Under { volume: &volume, flip, bricks: &bricks, from: [at; 2], lo, hi, within };
+            let field = Field::over(&volume, flip, lo, hi);
+            let rows = under.reached(&field, &mut Kept::default());
+            let mut next = field.nearest_cells(at / VOXEL);
+            let mut one_by_one: std::collections::HashSet<_> = next.iter().copied().collect();
+            while let Some(cell) = next.pop() {
+                let corners = CORNERS.map(|corner| surface::inside(field.at(cell + corner)));
+                for step in [IVec3::X, IVec3::Y, IVec3::Z].into_iter().flat_map(|on| [on, -on]) {
+                    let face: Vec<_> = (0..8)
+                        .filter(|corner| CORNERS[*corner].dot(step) == step.max_element())
+                        .map(|corner| corners[corner])
+                        .collect();
+                    let beside = cell + step;
+                    let middle = (beside.as_vec3() + 0.5) * VOXEL;
+                    if face.contains(&true)
+                        && face.contains(&false)
+                        && within.within(middle, BEYOND)
+                        && one_by_one.insert(beside)
+                    {
+                        next.push(beside);
+                    }
+                }
+            }
+            for x in field.lo.x - 2..=field.hi.x + 1 {
+                for y in field.lo.y - 2..=field.hi.y + 1 {
+                    for z in field.lo.z - 2..=field.hi.z + 1 {
+                        let cell = IVec3::new(x, y, z);
+                        let there = one_by_one.contains(&cell);
+                        assert_eq!(rows.has(cell), there, "{cell} by {flip:?} at {radius}");
+                    }
+                }
+            }
+            past += one_by_one.iter().filter(|cell| !field.holds(**cell, **cell)).count();
+        }
+        assert!(lean == leans[1] || past > 0, "the fixture: none of it was at the edge of its box");
+    }
+}
+
+/// `cargo test --release -p hani-core what_ridges_cost -- --ignored --nocapture`:
+/// the first stamp of a stroke and the ones after it, over ridges and over open
+/// ground.
+#[test]
+#[ignore = "a measurement, not a claim: run by hand, in release"]
+fn what_ridges_cost() {
+    const FINE: f32 = 0.1;
+    let median = |mut of: Vec<f64>| {
+        of.sort_by(f64::total_cmp);
+        of[of.len() / 2]
+    };
+    // How high a ridge is, in mm, and how steep.
+    let forms = [("flat", 3.4, 0.0_f32), ("ridges of 66", 1.37, 66.0), ("saw", 3.4, 60.0)];
+    for (name, high, degrees) in forms {
+        let mut volume = Volume::new(FINE);
+        let (lo, hi) = (Vec3::new(-24.0, -24.0, -9.0), Vec3::new(24.0, 24.0, 1.0));
+        let shape = ridges(high, degrees);
+        volume.edit_box(lo, hi, |at, _| {
+            let held = if degrees > 0.0 { shape(at) } else { at.z.max(-5.4 - at.z) };
+            (held / FINE).clamp(INSIDE, OUTSIDE)
+        });
+        // Part of the way down a flank.
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let down = high * 0.4;
+        let at = if degrees > 0.0 { Vec3::new(down * cos / sin, 0.0, -down) } else { Vec3::ZERO };
+        for (touch, symmetry) in [
+            (Touch::Loaded, Symmetry::OFF),
+            (Touch::Loaded, Symmetry::X.with_axis(MirrorAxis::Y, true)),
+            (Touch::Smooth, Symmetry::OFF),
+            (Touch::Drybrush, Symmetry::OFF),
+        ] {
+            for radius in [12.0_f32, 48.0, 100.0] {
+                let radius = radius * FINE;
+                let stamps: Vec<_> = (0..8)
+                    .map(|step| {
+                        let along = Vec3::Y * (step as f32 - 4.0) * radius * 0.15;
+                        on(at + along, Vec3::new(sin, 0.0, cos))
+                    })
+                    .collect();
+                let (mut first, mut later) = (Vec::new(), Vec::new());
+                for _ in 0..5 {
+                    let took =
+                        touch.stroke_timed(&mut volume, radius, &stamps, symmetry, Vec3::ZERO);
+                    let _ = volume.end_stroke();
+                    first.push(took[0]);
+                    later.extend_from_slice(&took[1..]);
+                }
+                let (first, later) = (median(first), median(later));
+                let mirrored = if symmetry == Symmetry::OFF { "" } else { ", X and Y" };
+                eprintln!("{name}, {touch:?}{mirrored}, {radius} mm: {first:.1}, then {later:.1}");
+            }
+        }
+    }
 }
