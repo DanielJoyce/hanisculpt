@@ -4860,6 +4860,24 @@ The container's offscreen figure, 0.92 times, had lowered that cap, and the
 first job of the pull request went over it: a cap is for the runners and is
 set from them. The tests' whole run took 479 s by the clock on the runner.
 
+**How many tests that draw at once.** Asked for with the move: "then we can
+adjust threads for the GPU tests. I think we can run more than 1 at a time."
+The 50 offscreen tests alone on the container (`nextest run -p hani-gpu
+--test offscreen`, four rayon threads, one run each):
+
+| at once | clock | processor time | the dearest test |
+|---|---|---|---|
+| 1 | 97 s | 112 s | 13.7 s |
+| 2 | 51 s | 113 s | 14.1 s |
+| 4 | 32 s | 114 s | 14.2 s |
+| 8 | 32 s | 118 s | 14.6 s |
+
+The clock halves at each doubling up to the processors, and the processor
+time hardly moves: lavapipe's threads in one process do not fight another's.
+So the tests that draw are given no group of their own in
+`.config/nextest.toml`, and run as many at once as nextest runs any test,
+one a processor.
+
 **Not rayon's threads.** Four tests at a time with a pool of four rayon
 threads each is sixteen threads on four processors, and the gate here runs
 one a test (`scripts/cargo-serial.sh`). On the container, one rayon thread a
