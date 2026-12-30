@@ -111,7 +111,8 @@ impl Side {
 
     /// Whether a surface of this `slope` is more than 60 degrees from either way
     /// of this side. Of two that are back to back, within 60 degrees or so, and
-    /// neither turned right about, one always is (arithmetic).
+    /// neither turned right about, one always is (arithmetic, of flat forms: across
+    /// a bent one back to back is taken a little wider, `BENT` of `behind.rs`).
     #[inline]
     pub(crate) fn aslant(&self, slope: Vec3) -> bool {
         slope.dot(self.footprint).min(slope.dot(self.point)) < 0.5 * slope.length()
@@ -255,6 +256,15 @@ impl<'a> Slope<'a> {
         index: usize,
     ) -> Self {
         Self { bricks, field, voxel, index }
+    }
+
+    /// The field at the voxel itself.
+    #[inline]
+    pub(crate) fn value(&self) -> f32 {
+        match self.field {
+            Brick::Dense(values) => values[self.index],
+            Brick::Uniform(value) => *value,
+        }
     }
 
     /// [`crate::surface::gradient`] at the voxel: out of the voxel's own
