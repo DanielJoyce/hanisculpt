@@ -622,6 +622,51 @@ impl End {
     }
 }
 
+/// A stamp of a stroke with all that laying it takes, so that it can be kept
+/// until the relief under it is worked out.
+#[derive(Debug, Clone, Copy)]
+pub struct WaitingStamp {
+    pub brush: Brush,
+    pub stamp: Stamp,
+    pub lay: Lay,
+    pub symmetry: Symmetry,
+    /// The middle of the symmetry.
+    pub centre: Vec3,
+}
+
+impl WaitingStamp {
+    /// The ball its touch reads the shape by; `None` of one that reads none
+    /// or lays nothing.
+    fn ball(&self, voxel: f32) -> Option<f32> {
+        if self.brush.radius <= 0.0 || self.lay.pigment.opacity <= 0.0 {
+            return None;
+        }
+        match self.lay.catch {
+            Catch::All => None,
+            Catch::Raised(_) | Catch::Specks(_) => Some(ball_for(voxel, self.brush.radius)),
+        }
+    }
+
+    /// The boxes it and each of its mirrors are laid over, swept from `from`,
+    /// or from itself if it is its stroke's first.
+    fn boxes(&self, from: Option<End>, volume: &Volume) -> impl Iterator<Item = Region> + use<> {
+        let (voxel, radius) = (volume.voxel_size(), self.brush.radius.max(0.0));
+        let from = from.unwrap_or(End::of(&self.stamp));
+        let boxes: Vec<Region> = self
+            .symmetry
+            .twins(self.centre)
+            .stamps(&self.stamp)
+            .enumerate()
+            .map(|(index, (flip, twin))| {
+                let from = if index == 0 { from } else { from.flipped(flip) };
+                let (lo, hi) = Sweep::between(from, End::of(&twin), radius).bounds(volume);
+                Region { lo: lo.as_vec3() * voxel, hi: hi.as_vec3() * voxel }
+            })
+            .collect();
+        boxes.into_iter()
+    }
+}
+
 impl PaintStroke {
     pub fn new() -> Self {
         Self::default()
@@ -649,10 +694,10 @@ impl PaintStroke {
         self.stamp_symmetric(volume, brush, stamp, lay, Symmetry::OFF, Vec3::ZERO);
     }
 
-    /// Whether the stamp [`Self::stamp_symmetric`] would lay next, with
-    /// these, can be laid now: whether the relief its touch reads under it
-    /// and under each of its mirrors is worked out. What is not is asked
-    /// for: in the background, when the relief is worked out there
+    /// Whether `next` can be laid now, as this stroke's next stamp: whether
+    /// the relief its touch reads under it and under each of its mirrors is
+    /// worked out. What is not is asked for: in the background, when the
+    /// relief is worked out there
     /// ([`crate::paint::ball::set_relief_in_background`]), so that the
     /// stamp is kept and laid when it arrives; otherwise here and now, and
     /// it is ready. A touch that reads no shape is always ready.
@@ -660,38 +705,50 @@ impl PaintStroke {
     /// The same boxes the stamp reads, swept from where the stroke's last
     /// stamp was: a stroke whose stamps wait is laid in order, so asked
     /// again when its turn comes, this is the box it is laid over.
-    pub fn ready_to_lay(
-        &self,
-        volume: &Volume,
-        brush: &Brush,
-        stamp: &Stamp,
-        lay: &Lay,
-        symmetry: Symmetry,
-        centre: Vec3,
-    ) -> bool {
-        let radius = brush.radius;
-        if radius <= 0.0 || lay.pigment.opacity <= 0.0 {
+    pub fn ready_to_lay(&self, volume: &Volume, next: &WaitingStamp) -> bool {
+        let Some(ball) = next.ball(volume.voxel_size()) else {
             return true;
-        }
-        let ball = match lay.catch {
-            Catch::All => return true,
-            Catch::Raised(_) | Catch::Specks(_) => ball_for(volume.voxel_size(), radius),
-        };
-        let here = End::of(stamp);
-        let from = self.last.unwrap_or(here);
-        let voxel = volume.voxel_size();
-        let ready_over = |from: End, stamp: &Stamp| {
-            let sweep = Sweep::between(from, End::of(stamp), radius);
-            let (lo, hi) = sweep.bounds(volume);
-            volume.relief_ready(ball, lo.as_vec3() * voxel, hi.as_vec3() * voxel)
         };
         // Every box asked for, so that all of them are worked out together.
         let mut ready = true;
-        for (index, (flip, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
-            let from = if index == 0 { from } else { from.flipped(flip) };
-            ready &= ready_over(from, &twin);
+        for box_ in next.boxes(self.last, volume) {
+            ready &= volume.relief_ready(ball, box_.lo, box_.hi);
         }
         ready
+    }
+
+    /// Lay `next` as this stroke's next stamp, with its mirrors.
+    pub fn lay(&mut self, volume: &mut Volume, next: &WaitingStamp) {
+        let WaitingStamp { brush, stamp, lay, symmetry, centre } = next;
+        self.stamp_symmetric(volume, brush, stamp, lay, *symmetry, *centre);
+    }
+
+    /// Lay every one of `waiting`, in order, here and now, for one that
+    /// cannot wait for the relief to come back from the background. What
+    /// they read of the shape is worked out together, and so is what the
+    /// films under them read, which are then put together as they will stay.
+    /// Nothing away from them is: that goes on where it is.
+    pub fn lay_waiting(&mut self, volume: &mut Volume, waiting: &[WaitingStamp]) {
+        let voxel = volume.voxel_size();
+        let mut under = Vec::new();
+        // Those of one ball together. (The pen's pressure can change the ball
+        // along a stroke, and a body keeps no more than a few.)
+        for run in waiting.chunk_by(|a, b| a.ball(voxel) == b.ball(voxel)) {
+            let began = under.len();
+            let mut from = self.last;
+            for next in run {
+                under.extend(next.boxes(from, volume));
+                from = Some(End::of(&next.stamp));
+            }
+            if let Some(ball) = run[0].ball(voxel) {
+                volume.finish_relief_over(ball, &under[began..]);
+            }
+            for next in run {
+                self.lay(volume, next);
+            }
+        }
+        // After them: what they laid on a film's own layer pools as well.
+        volume.finish_films_over(&under);
     }
 
     /// One stamp and its mirrors.

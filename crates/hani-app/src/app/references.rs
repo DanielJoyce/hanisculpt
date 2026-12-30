@@ -119,19 +119,17 @@ const FLOOR_ALPHA: f32 = 0.22;
 const FLOOR_AXIS_ALPHA: f32 = 0.45;
 
 /// What a picture taken in holds: its file's bytes, which are the document's,
-/// and its texels.
-fn held(file: &[u8], picture: &ReferencePicture) -> u64 {
-    file.len() as u64 + picture.rgba.len() as u64
+/// and its texels once it is decoded.
+fn held(file: &[u8], picture: Option<&ReferencePicture>) -> u64 {
+    file.len() as u64 + picture.map_or(0, |picture| picture.rgba.len() as u64)
 }
 
 impl Hani {
-    /// What the picture on `plane` holds.
+    /// What the picture on `plane` holds: its file alone while it is not
+    /// decoded, which none is for longer than [`Hani::adopt_references`] takes.
     fn picture_held(&self, plane: Plane) -> u64 {
-        let texels = &self.reference_view.decoded[plane.index()];
-        self.references
-            .on(plane)
-            .zip(texels.as_deref())
-            .map_or(0, |(reference, picture)| held(&reference.picture, picture))
+        let texels = self.reference_view.decoded[plane.index()].as_deref();
+        self.references.on(plane).map_or(0, |reference| held(&reference.picture, texels))
     }
 
     /// What the document's pictures hold: what every door counts beside the
@@ -337,7 +335,7 @@ impl Hani {
         bytes: Arc<[u8]>,
         picture: Arc<ReferencePicture>,
     ) {
-        let growth = held(&bytes, &picture).saturating_sub(self.picture_held(plane));
+        let growth = held(&bytes, Some(&picture)).saturating_sub(self.picture_held(plane));
         if let Some(past) = self.room().past_the_ceiling(growth) {
             let what = format!("the picture {}", crate::files::shown(&name));
             self.status = super::ceiling::past_words(&what, past);

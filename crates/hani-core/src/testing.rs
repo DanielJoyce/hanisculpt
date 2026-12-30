@@ -46,9 +46,11 @@ pub use scratch::Scratch;
 pub use sections::project_that_comes_to;
 
 /// What an operation copies, visits and marks (`tally.rs`), counted for a test
-/// by [`tally::counted`] and for an instrument by [`tally::count_everywhere`].
+/// by [`tally::counted`] or [`tally::counted_here`], and for an instrument by [`tally::count_everywhere`].
 pub mod tally {
-    pub use crate::tally::{Grid, Spent, Tally, clock, count_everywhere, counted, spent, taken};
+    pub use crate::tally::{
+        Grid, Spent, Tally, clock, count_everywhere, counted, counted_here, spent, taken,
+    };
 }
 
 /// How long a test waits for another thread before it says that nothing will

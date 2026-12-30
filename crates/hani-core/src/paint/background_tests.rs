@@ -14,7 +14,7 @@ use crate::paint::ball::{MOST_BALLS, Relief, relief_in_background, set_relief_in
 use crate::paint::catch::{Drybrush, Sponge};
 use crate::paint::field::Rgba;
 use crate::paint::layers::Blend;
-use crate::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
+use crate::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment, WaitingStamp};
 use crate::testing::Patience;
 use crate::volume::Volume;
 
@@ -98,11 +98,12 @@ fn stroke(volume: &mut Volume, catch: Catch) {
         let at = Vec3::new(-4.0 + step as f32 * 0.66, 1.3, -0.5 + step as f32 * 0.08);
         let stamp = Stamp::new(at, Vec3::Y, BrushDirection::Add).with_tangent(Vec3::X);
         let patience = Patience::with("the relief under a stamp");
-        while !stroke.ready_to_lay(volume, &brush, &stamp, &lay, Symmetry::OFF, Vec3::ZERO) {
+        let next = WaitingStamp { brush, stamp, lay, symmetry: Symmetry::OFF, centre: Vec3::ZERO };
+        while !stroke.ready_to_lay(volume, &next) {
             volume.pump_relief();
             patience.wait();
         }
-        stroke.stamp(volume, &brush, &stamp, &lay);
+        stroke.lay(volume, &next);
     }
     drop(volume.end_stroke());
     volume.take_dirty(&mut Vec::new());
@@ -366,8 +367,8 @@ fn a_body_scaled_pools_by_its_new_size() {
     }
 }
 
-/// Everything asked for is worked out here and now by `finish_relief`, as
-/// an undo or a save does while stamps wait.
+/// Everything asked for is worked out here and now by `finish_relief`,
+/// which is what finishing a part of it is held to.
 #[test]
 fn finishing_works_out_everything_asked() {
     let mut volume = rods();

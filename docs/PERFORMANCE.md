@@ -8179,7 +8179,30 @@ many at a time, on the first row, worked out here and now:
 
 Several balls are worked out one after another and not at once. With those of three
 touches (0.63, 0.75 and 1 mm) besides the pooling's, the first row is 890 MB at the
-most, 528 kept, in 45 s.
+most, 528 kept, in 44.6 and 45.5 s, where it was 25.3 s.
+
+**A press while a drybrush's stamp waits.** A press, an undo or another brush chosen
+has the stamps that wait laid first, and that worked out everything asked for of every
+ball, all over the body, on the window's thread. It works out what those stamps and the
+films under them read (`PaintStroke::lay_waiting`), and the rest goes on in the
+background. The first row's ball, half a second after Paint is entered, stamps of a
+2 mm brush (a ball of 1 mm) on its far side; before, the engine's call alone; after,
+with the stamps laid and the films put together, two runs, load 7 to 18:
+
+| The brush's ball | Before issue 557 | With the relief in parts | After, one stamp | After, 20 stamps over 19 mm |
+|---|---:|---:|---:|---:|
+| Never used on the body | 15.4 s | 21.0, 21.2 s | 0.43, 0.57 s | 0.98, 1.1 s |
+| Used before, asked for all over it | 19.2 s | 25.6 s | 0.52, 0.62 s | 1.4, 1.8 s |
+
+One stamp of a 10 mm brush holds it 2.1 and 2.5 s. What is left is the flood: of one
+stamp 0.17 to 0.21 s for its ball and 0.33 to 0.47 for the 144 chunks under four bricks
+of film, beside a background that has every thread at work; finding the bricks is
+0.3 ms. A brick finished so is taken out of what is asked for and out of a copy being
+made; one already being worked out is worked out twice, and is the same.
+
+Who needs all of it: nobody. An export needs every film and no brush's ball
+(`Volume::finish_films`). A press, an undo, a save, a flatten, another brush, what a row
+owes and the end of a gesture need what waits, and no more.
 
 A wash's stroke is not slower. `shape_costs` with `HANI_SHAPE_ROUND_THREE=1`, the best
 of five, the worst frame:
@@ -8222,4 +8245,6 @@ brings it to 4,602 (arithmetic).
 
 **Not done:** the balls that a drybrush and a sponge ask for are at most four, and not in
 the charge: 371 MB for the three above. A body hollowed all over keeps up to 162 KB of
-relief a brick, against the 131 counted. Neither was looked at on a screen.
+relief a brick, against the 131 counted. Neither was looked at on a screen. Four balls
+share nothing: each has a reach of its own, and most a lattice of their own, so one
+part's flood does not serve another's. A press with 20 stamps waiting still holds the window past a second.

@@ -139,10 +139,12 @@ pub(crate) const fn bytes(gibibytes: usize) -> u64 {
 }
 
 /// The words for a change refused at the ceiling: `what` is what was
-/// refused, as "no room for" finishes it.
+/// refused, as "no room for" finishes it, and what can be done about it comes
+/// last, as at the press of a brush.
 pub(crate) fn past_words(what: &str, past: PastCeiling) -> String {
     format!(
-        "no room for {what}: the document would come to about {}, past the {:.0} memory ceiling",
+        "no room for {what}: the document would come to about {}, past the {:.0} memory ceiling, \
+         until it is smaller{OR_RAISED}",
         Gigabytes::rounded_up(past.bytes as f64),
         Gigabytes(past.ceiling as f64)
     )

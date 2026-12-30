@@ -161,7 +161,9 @@ impl Hani {
         // (`Hani::largest_insert_mm`): what the mirrors and the copies round
         // an axis come to together is known here (issue 277), and so is what
         // was done to the document while a model was made. A cut takes away,
-        // and is not asked.
+        // and is not asked. One joined into a body is charged as a whole
+        // body beside it, though the join shares bricks with the body: the safe
+        // side, and near the ceiling one may be refused that would have fitted.
         let growth = hani_core::project::charged_body(&made).total();
         let takes_away = goes.cut && !separate;
         if !takes_away && let Some(past) = self.room().past_the_ceiling(growth) {

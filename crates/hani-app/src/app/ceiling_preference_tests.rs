@@ -75,8 +75,8 @@ fn kept(app: &Hani) -> Kept {
 }
 
 /// Send `messages` to `app` held to a ceiling of what it is charged, and
-/// see them refused: the status line starts "no room for `what`" and has
-/// both numbers, and nothing of the paint, the layers or the history moved.
+/// see them refused: the status line starts "no room for `what`", has both
+/// numbers and says what can be done, and nothing of the paint, the layers or the history moved.
 fn refused_at_the_charge(mut app: Hani, what: &str, messages: &[Message]) {
     under_the_charge(&mut app, 0);
     let before = kept(&app);
@@ -85,7 +85,9 @@ fn refused_at_the_charge(mut app: Hani, what: &str, messages: &[Message]) {
     }
     assert!(
         app.status.starts_with(&format!("no room for {what}: the document would come to about "))
-            && app.status.ends_with(" GB memory ceiling"),
+            && app.status.ends_with(
+                " GB memory ceiling, until it is smaller or the ceiling raised in Preferences"
+            ),
         "refused, {what} said: {}",
         app.status
     );

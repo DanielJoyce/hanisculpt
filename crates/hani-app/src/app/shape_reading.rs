@@ -15,11 +15,12 @@
 //!   ends when they are laid.
 //! - **Anything else** (an undo, a redo, a save, an export, a change of
 //!   body or layer, a new press, closing) first finishes what waits: the
-//!   relief still missing is worked out there and then, and the stamps
-//!   laid, so that it sees a finished stroke. That waits on the window's
-//!   thread, and is the one place that does: chosen as the plain way to
-//!   give each of those a finished stroke. An export also finishes the
-//!   films, whose colours it bakes.
+//!   relief that the stamps and the films under them still miss is worked
+//!   out there and then, and the stamps laid, so that it sees a finished
+//!   stroke. That waits on the window's thread, and is the one place that
+//!   does: chosen as the plain way to give each of those a finished stroke.
+//!   What is read elsewhere on the body goes on behind. An export also
+//!   finishes every film, whose colours it bakes.
 //! - **The status line** says once that the shape is being read while a
 //!   stamp or a film waits, and nothing else is put on the screen.
 //! - **Entering Paint** asks for the relief of every body ahead of need,
@@ -32,10 +33,8 @@
 
 use std::collections::VecDeque;
 
-use glam::Vec3;
 use hani_core::paint::ball::relief_in_background;
-use hani_core::paint::stroke::Lay;
-use hani_core::{Brush, Stamp, Symmetry};
+use hani_core::paint::stroke::WaitingStamp;
 
 use super::Hani;
 use crate::message::Message;
@@ -49,17 +48,6 @@ pub(crate) const READING: &str = "reading the shape";
 /// over it wants three to four, which would look like a window that hangs.
 #[cfg(not(target_arch = "wasm32"))]
 const SHAPE_AT_AN_OPEN: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// A stamp kept until the relief under it is worked out: everything
-/// [`hani_core::paint::stroke::PaintStroke::stamp_symmetric`] is given.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct WaitingStamp {
-    pub brush: Brush,
-    pub stamp: Stamp,
-    pub lay: Lay,
-    pub symmetry: Symmetry,
-    pub centre: Vec3,
-}
 
 /// The stamps waiting for the shape, and whether their stroke has been
 /// released.
@@ -98,31 +86,16 @@ impl Hani {
     /// it; otherwise keep it, with what it needs, to be laid in order when
     /// it is. Asking is what sends the relief off to be worked out.
     pub(super) fn lay_or_keep(&mut self, waiting: WaitingStamp) {
-        let WaitingStamp { brush, stamp, lay, symmetry, centre } = waiting;
-        let shaped = !matches!(lay.catch, hani_core::paint::stroke::Catch::All);
+        let shaped = !matches!(waiting.lay.catch, hani_core::paint::stroke::Catch::All);
         if shaped && relief_in_background() {
-            let ready = self.painting.stroke.ready_to_lay(
-                self.doc.active_volume(),
-                &brush,
-                &stamp,
-                &lay,
-                symmetry,
-                centre,
-            );
+            let ready = self.painting.stroke.ready_to_lay(self.doc.active_volume(), &waiting);
             if !ready || !self.painting.waiting.stamps.is_empty() {
                 self.painting.waiting.stamps.push_back(waiting);
                 self.say_the_shape_is_read();
                 return;
             }
         }
-        self.painting.stroke.stamp_symmetric(
-            self.doc.active_volume_mut(),
-            &brush,
-            &stamp,
-            &lay,
-            symmetry,
-            centre,
-        );
+        self.painting.stroke.lay(self.doc.active_volume_mut(), &waiting);
     }
 
     /// The window's thread's turn at the relief, once a frame: each body's
@@ -163,59 +136,36 @@ impl Hani {
     /// none is left.
     fn lay_waiting_stamps(&mut self) {
         while let Some(next) = self.painting.waiting.stamps.front().copied() {
-            let ready = self.painting.stroke.ready_to_lay(
-                self.doc.active_volume(),
-                &next.brush,
-                &next.stamp,
-                &next.lay,
-                next.symmetry,
-                next.centre,
-            );
-            if !ready {
+            if !self.painting.stroke.ready_to_lay(self.doc.active_volume(), &next) {
                 return;
             }
             self.painting.waiting.stamps.pop_front();
-            self.painting.stroke.stamp_symmetric(
-                self.doc.active_volume_mut(),
-                &next.brush,
-                &next.stamp,
-                &next.lay,
-                next.symmetry,
-                next.centre,
-            );
+            self.painting.stroke.lay(self.doc.active_volume_mut(), &next);
         }
-        if self.painting.waiting.ends {
-            self.painting.waiting.ends = false;
+        self.end_a_stroke_all_laid();
+    }
+
+    /// End the stroke that was released while its stamps waited, now that
+    /// none is left.
+    fn end_a_stroke_all_laid(&mut self) {
+        if std::mem::take(&mut self.painting.waiting.ends) {
             self.finish_stroke();
         }
     }
 
-    /// Finish whatever waits for the shape, here and now: the relief still
-    /// missing worked out on this thread, the stamps laid and their stroke
-    /// ended. What any message but the frame and the pointer's moving does
-    /// first, so that it sees a finished stroke.
+    /// Finish whatever waits for the shape, here and now: the relief the
+    /// stamps and the films under them still miss worked out on this thread,
+    /// the stamps laid and their stroke ended. What any message but the frame
+    /// and the pointer's moving does first, so that it sees a finished stroke.
+    /// What is asked for elsewhere on the body, which entering Paint asks for
+    /// all over it, goes on in the background.
     pub(super) fn finish_waiting_stamps(&mut self) {
         if self.painting.waiting.is_empty() {
             return;
         }
-        self.doc.active_volume_mut().finish_relief();
-        self.lay_waiting_stamps();
-        // Every stamp's relief is worked out now; one that still waits is
-        // laid as it is, as it would have been asked for afresh.
-        while let Some(next) = self.painting.waiting.stamps.pop_front() {
-            self.painting.stroke.stamp_symmetric(
-                self.doc.active_volume_mut(),
-                &next.brush,
-                &next.stamp,
-                &next.lay,
-                next.symmetry,
-                next.centre,
-            );
-        }
-        if self.painting.waiting.ends {
-            self.painting.waiting.ends = false;
-            self.finish_stroke();
-        }
+        let waiting = Vec::from(std::mem::take(&mut self.painting.waiting.stamps));
+        self.painting.stroke.lay_waiting(self.doc.active_volume_mut(), &waiting);
+        self.end_a_stroke_all_laid();
         self.remesh_dirty();
         self.done_reading_the_shape();
     }
@@ -225,7 +175,7 @@ impl Hani {
         let mut any = false;
         for (_, volume) in self.doc.bodies_mut() {
             if volume.films_wait_for_relief() {
-                volume.finish_relief();
+                volume.finish_films();
                 any = true;
             }
         }
@@ -294,6 +244,7 @@ mod tests {
     use super::*;
     use crate::app::test_support::painted_cells;
     use crate::message::{PaintTouch, PointerButton, PointerEvent};
+    use glam::Vec3;
     use hani_core::BrushKind;
     use hani_core::paint::ball::set_relief_in_background;
     use hani_core::paint::field::Rgba;
@@ -409,6 +360,78 @@ mod tests {
             update(&mut app, Message::Redo);
             set_relief_in_background(false);
             assert!(painted_cells(&app) == at_once, "{by}: the redo brought back other paint");
+        }
+    }
+
+    /// How far it is from the middle of [`washed`]'s ball to its surface.
+    const WASHED_MM: f32 = 10.0;
+
+    /// A ball with a light ground and a wash all over it, on layers under
+    /// the one in hand, and a sponge.
+    fn washed() -> Hani {
+        use hani_core::paint::layers::Blend;
+        let mut app = app_on(WASHED_MM);
+        let volume = app.doc.active_volume_mut();
+        let all = Vec3::splat(WASHED_MM + 1.0);
+        let (lo, hi) = volume.voxel_bounds(-all, all);
+        volume.edit_paint(lo, hi, |_, _, _, _| [230, 225, 215, 255]);
+        volume.add_layer("Wash", Blend::Wash).expect("room");
+        volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
+        volume.add_layer("Dust", Blend::Normal).expect("room");
+        app
+    }
+
+    /// The next press, an undo and another brush while a sponge's stroke
+    /// waits: each works out what is under that stroke, and nothing of what
+    /// is asked for all over the body, which held the window 15 to 26 seconds
+    /// on a ball of 30 mm at 0.1. Whether the sponge's ball was never
+    /// used on the body, or is asked for all over it.
+    #[test]
+    fn what_comes_while_stamps_wait_reads_the_shape_under_them_alone() {
+        use hani_core::paint::catch::ball_for;
+        use hani_core::testing::tally::counted_here;
+        let press = Message::Pointer(PointerEvent::Pressed {
+            button: PointerButton::Left,
+            position: Vector::new(CENTRE.x - 60.0, CENTRE.y),
+            size: SIZE,
+        });
+        let draw = Message::BrushKindChanged(BrushKind::Draw);
+        let whole = {
+            let app = washed();
+            let volume = app.doc.active_volume();
+            let ball = ball_for(volume.voxel_size(), app.effective_brush().radius);
+            counted_here(|| [ball, volume.pooling_reach()].map(|ball| drop(volume.relief(ball)))).1
+        };
+        for used in [false, true] {
+            for message in [press.clone(), Message::Undo, draw.clone()] {
+                let mut app = washed();
+                set_relief_in_background(true);
+                app.remesh_dirty();
+                if used {
+                    let volume = app.doc.active_volume();
+                    let ball = ball_for(volume.voxel_size(), app.effective_brush().radius);
+                    let far = Vec3::NEG_Z * WASHED_MM;
+                    assert!(!volume.relief_ready(ball, far, far));
+                    volume.ask_relief_ahead();
+                }
+                stroke(&mut app);
+                assert!(!app.painting.waiting.is_empty(), "no stamp waited");
+                let ((), did) = counted_here(|| update(&mut app, message.clone()));
+                set_relief_in_background(false);
+                let case = format!("{message:?}, used before: {used}");
+                // A press begins a stroke, whose own first stamp may wait.
+                let begun = usize::from(matches!(message, Message::Pointer(_)));
+                assert!(app.painting.waiting.stamps.len() <= begun, "{case}: stamps still wait");
+                assert!(!app.painting.waiting.ends, "{case}: the stroke has not ended");
+                assert!(did.rolled > 0, "{case}: nothing was counted");
+                assert!(
+                    did.rolled * 4 < whole.rolled,
+                    "{case}: {} of {}",
+                    did.rolled,
+                    whole.rolled
+                );
+                assert!(app.doc.active_volume().relief_busy(), "{case}: the rest was given up");
+            }
         }
     }
 

@@ -402,6 +402,10 @@ fn a_picture_holds_to_the_ceiling_as_it_is_taken_in() {
     put_up(&mut app, Plane::Front, same);
     assert!(app.status.contains("front plane"), "as much in its place: {}", app.status);
     assert_eq!(app.charged(), before);
+
+    // Its file is the document's whether or not it is decoded.
+    app.reference_view.decoded[Plane::Front.index()] = None;
+    assert_eq!(before - app.charged(), held - 5000, "less than its texels");
 }
 
 /// Save and Open hold the bodies to the ceiling and not the pictures: a

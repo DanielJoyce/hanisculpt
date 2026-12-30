@@ -155,7 +155,7 @@ impl Region {
         Self { lo: self.lo - Vec3::splat(by), hi: self.hi + Vec3::splat(by) }
     }
 
-    fn meets(self, other: Region) -> bool {
+    pub(crate) fn meets(self, other: Region) -> bool {
         self.lo.cmple(other.hi).all() && self.hi.cmpge(other.lo).all()
     }
 
@@ -585,6 +585,7 @@ pub(crate) fn build_chunks(
     radius_mm: f32,
     chunks: &[IVec3],
 ) -> Vec<(IVec3, ClosingChunk)> {
+    crate::tally::rolled(|| chunks.len());
     build_chunks_by(volume, lattice, radius_mm, chunks, A_FLOOD)
 }
 
@@ -1101,6 +1102,12 @@ impl Closing {
     pub(crate) fn missing(&self, region: Region) -> impl Iterator<Item = IVec3> + '_ {
         chunks_meeting(region, self.lattice.spacing)
             .filter(|chunk| !self.chunks.contains_key(chunk) || self.stale.contains(chunk))
+    }
+
+    /// Whether `chunk` is worked out, and fresh.
+    #[cfg(test)]
+    pub(crate) fn holds_fresh(&self, chunk: IVec3) -> bool {
+        self.chunks.contains_key(&chunk) && !self.stale.contains(&chunk)
     }
 
     /// Whether every node in `region` is worked out, and fresh.

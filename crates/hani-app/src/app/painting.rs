@@ -444,7 +444,7 @@ impl Hani {
         let symmetry = self.framed_symmetry();
         // Laid now, or kept until the shape under it is read. See
         // `app/shape_reading.rs`.
-        self.lay_or_keep(super::shape_reading::WaitingStamp {
+        self.lay_or_keep(hani_core::paint::stroke::WaitingStamp {
             brush: *brush,
             stamp: *stamp,
             lay,

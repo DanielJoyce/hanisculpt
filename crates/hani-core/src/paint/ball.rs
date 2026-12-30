@@ -321,16 +321,23 @@ impl Relief {
         self.cover_regions(volume, radius_mm, &[Region { lo: lo_mm, hi: hi_mm }]);
     }
 
-    /// The same for every box of `regions`, together.
-    pub(crate) fn cover_regions(&mut self, volume: &Volume, radius_mm: f32, regions: &[Region]) {
+    /// The same for every box of `regions`, together: the chunks that were
+    /// worked out for it.
+    pub(crate) fn cover_regions(
+        &mut self,
+        volume: &Volume,
+        radius_mm: f32,
+        regions: &[Region],
+    ) -> Vec<IVec3> {
         let missing = self.missing(radius_mm, regions);
         if missing.is_empty() {
-            return;
+            return missing;
         }
         let since = self.changes;
         let closing = self.closing_mut(radius_mm);
         let built = build_chunks(volume, closing.lattice(), closing.radius(), &missing);
         closing.file(built, since);
+        missing
     }
 
     /// The same, as much of it as is done by `until`: whether that was all.
@@ -395,7 +402,7 @@ impl Relief {
         }
     }
 
-    /// Work out again, here and now, every stale chunk.
+    /// Work out again, here and now, every stale chunk of every ball.
     fn rebuild_stale(&mut self, volume: &Volume) {
         for (_, closing) in &mut self.closings {
             let stale = closing.stale_chunks();
@@ -643,6 +650,39 @@ impl Work {
         self.running.retain(|(_, chunks)| !chunks.is_empty());
     }
 
+    /// Take `chunks` out of what is asked for and of what is being copied to
+    /// be sent off: they were worked out on this thread, for one that could
+    /// not wait. What is sent off already comes back as it is and is filed
+    /// over them, the same to the bit.
+    fn worked_out(&mut self, radius: f32, chunks: &[IVec3]) {
+        for asked in self.asked.iter_mut().filter(|asked| asked.radius == radius) {
+            for chunk in chunks {
+                asked.chunks.remove(chunk);
+            }
+        }
+        self.asked.retain(|asked| !asked.chunks.is_empty());
+        let Some(copying) = &mut self.copying else {
+            return;
+        };
+        let done: FxHashSet<IVec3> = chunks.iter().copied().collect();
+        for job in copying.jobs.iter_mut().filter(|job| job.radius == radius) {
+            let (gone, left): (Vec<IVec3>, Vec<IVec3>) =
+                job.chunks.drain(..).partition(|chunk| done.contains(chunk));
+            job.chunks = left;
+            // Nothing comes back for them, so that their marks go too.
+            for (_, running) in self.running.iter_mut().filter(|(held, _)| *held == radius) {
+                for chunk in &gone {
+                    running.remove(chunk);
+                }
+            }
+        }
+        copying.jobs.retain(|job| !job.chunks.is_empty());
+        if copying.jobs.is_empty() {
+            self.copying = None;
+        }
+        self.running.retain(|(_, chunks)| !chunks.is_empty());
+    }
+
     /// A stamp or a film reads by this ball. Asked where one does, and not
     /// where chunks are asked for: what is asked for ahead of need goes from
     /// the last ball to the first, and noted as it was asked for, the ball
@@ -800,10 +840,12 @@ impl Volume {
         let cache = self.relief_cache();
         let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let relief = self.kept_relief(&mut kept);
+        let mut now = Vec::new();
         if !relief.missing(radius_mm, regions).is_empty() {
-            Arc::make_mut(relief).cover_regions(self, radius_mm, regions);
+            now = Arc::make_mut(relief).cover_regions(self, radius_mm, regions);
         }
         let mut work = cache.work();
+        work.worked_out(quantised(radius_mm), &now);
         work.note_ball(quantised(radius_mm));
         Relief::keep_only(relief, &work.balls, self.pooling_reach());
         relief.clone()
@@ -915,6 +957,23 @@ impl Volume {
         self.relief_cache().work().waiting_bricks.len()
     }
 
+    /// How many chunks are asked for or being copied to be sent off though
+    /// they are worked out and fresh.
+    #[cfg(test)]
+    pub(super) fn relief_asked_for_twice(&self) -> usize {
+        let relief = self.relief_cache().take().expect("a relief");
+        let work = self.relief_cache().work();
+        let asked = work.asked.iter().map(|asked| (asked.radius, &asked.chunks));
+        let copied = work.copying.iter().flat_map(|copying| &copying.jobs);
+        let twice = |radius: f32, chunk: &IVec3| {
+            relief.closing_for(radius).is_some_and(|closing| closing.holds_fresh(*chunk))
+        };
+        asked.map(|(ball, chunks)| chunks.iter().filter(|c| twice(ball, c)).count()).sum::<usize>()
+            + copied
+                .map(|job| job.chunks.iter().filter(|c| twice(job.radius, c)).count())
+                .sum::<usize>()
+    }
+
     /// Whether something is being worked out, and all that was asked for
     /// has been sent off.
     #[cfg(test)]
@@ -933,26 +992,68 @@ impl Volume {
         if !relief_in_background() {
             return ReliefNews::default();
         }
-        if !self.is_recording() {
-            self.freshen_relief();
-        }
-        let arrived = self.file_done();
-        self.let_the_filmless_go();
-        self.restack_waiting(Some(RESTACK_A_FRAME));
+        let arrived = self.bring_the_relief_up_to_date();
+        self.restack_ready(self.relief_cache().films_waiting(), RESTACK_A_FRAME);
         self.ask_stale();
         self.send_off();
         ReliefNews { arrived, waiting: self.relief_busy() || self.films_wait_for_relief() }
     }
 
-    /// Work out here and now everything asked for or being worked out, and
-    /// file it: what an undo, a save or a change of body waits for while
-    /// stamps wait, so that it sees a finished stroke.
-    pub fn finish_relief(&mut self) {
+    /// What came back from the background filed, and what the field has
+    /// changed under marked: whether anything came.
+    fn bring_the_relief_up_to_date(&mut self) -> bool {
         if !self.is_recording() {
             self.freshen_relief();
         }
-        self.file_done();
+        let arrived = self.file_done();
         self.let_the_filmless_go();
+        arrived
+    }
+
+    /// Work out here and now what a ball of `radius_mm` reads in `regions`,
+    /// for one that cannot wait: a press, while stamps wait to be laid. What
+    /// is asked for or being worked out elsewhere goes on in the background.
+    pub(crate) fn finish_relief_over(&mut self, radius_mm: f32, regions: &[Region]) {
+        self.bring_the_relief_up_to_date();
+        drop(self.relief_over(radius_mm, regions));
+    }
+
+    /// Put every film of this body together as it will stay, the relief it
+    /// is read from worked out here and now: what an export waits for, which
+    /// bakes the colours. What the brushes' balls ask for goes on in the
+    /// background.
+    pub fn finish_films(&mut self) {
+        self.finish_films_where(|_| true);
+    }
+
+    /// The same of the films in `regions`, and no other.
+    pub(crate) fn finish_films_over(&mut self, regions: &[Region]) {
+        self.finish_films_where(|brick| regions.iter().any(|region| region.meets(brick)));
+    }
+
+    fn finish_films_where(&mut self, wanted: impl Fn(Region) -> bool) {
+        self.bring_the_relief_up_to_date();
+        let voxel = self.voxel_size();
+        let mut films: Vec<BrickCoord> =
+            self.layers().pooled_bricks(self.paint()).into_iter().collect();
+        films.retain(|coord| wanted(region_of(*coord, voxel)));
+        if films.is_empty() {
+            return;
+        }
+        let regions: Vec<Region> = films.iter().map(|coord| region_of(*coord, voxel)).collect();
+        drop(self.relief_over(self.pooling_reach(), &regions));
+        {
+            let work = self.relief_cache().work();
+            films.retain(|coord| work.waiting_bricks.contains(coord));
+        }
+        self.restack_ready(films, usize::MAX);
+    }
+
+    /// Work out here and now everything asked for or being worked out, for
+    /// every ball and wherever it is: what finishing a part of it is held to.
+    #[cfg(test)]
+    pub(crate) fn finish_relief(&mut self) {
+        self.bring_the_relief_up_to_date();
         let wanted: Vec<(f32, Vec<IVec3>)> = {
             let mut work = self.relief_cache().work();
             let mut by_ball: Vec<(f32, Vec<IVec3>)> = Vec::new();
@@ -987,7 +1088,7 @@ impl Volume {
             let work = cache.work();
             Relief::keep_only(self.kept_relief(&mut kept), &work.balls, self.pooling_reach());
         }
-        self.restack_waiting(None);
+        self.restack_ready(self.relief_cache().films_waiting(), usize::MAX);
     }
 
     /// File what was worked out in the background into the kept relief:
@@ -1225,17 +1326,13 @@ impl Volume {
         work.waiting_bricks.retain(|coord| self.layers().pools_in(*coord, self.paint()));
     }
 
-    /// Mark for putting together again every brick a film was put together
-    /// on before the relief under it was worked out, now that it is.
-    /// `most` of them at a time, if given: a frame puts one together again
+    /// Mark for putting together again those of `waiting`, bricks a film was
+    /// put together on before the relief under it was worked out, under which
+    /// it now is. `most` of them at a time: a frame puts one together again
     /// and meshes the bricks round it, as a wash over a local stroke's
     /// bricks put together at once took 94 ms of one frame, measured, and
     /// one brick of a wash takes about 6 ms to put together on its own.
-    fn restack_waiting(&mut self, most: Option<usize>) {
-        let mut waiting: Vec<BrickCoord> = {
-            let work = self.relief_cache().work();
-            work.waiting_bricks.iter().copied().collect()
-        };
+    fn restack_ready(&mut self, mut waiting: Vec<BrickCoord>, most: usize) {
         waiting.sort_unstable();
         if waiting.is_empty() {
             return;
@@ -1248,7 +1345,7 @@ impl Volume {
                 let (lo, hi) = brick_region(*coord, self.voxel_size());
                 relief.covers(radius, lo, hi)
             })
-            .take(most.unwrap_or(usize::MAX))
+            .take(most)
             .collect();
         {
             let mut work = self.relief_cache().work();
