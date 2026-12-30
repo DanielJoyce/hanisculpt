@@ -747,11 +747,15 @@ impl Hani {
         // document.
         let done = format!("{} {}", if after.visible { "showed" } else { "hid" }, after.name);
         let change = Change::Outline { before: outline_before, after: self.doc.outline() };
-        self.commit(Entry::new(vec![change]), BodyInHand::Stays, done);
+        let in_hand = self.doc.active();
         match moved_to {
-            Some(next) => self.select_body_saying(next, note),
+            Some(next) => {
+                self.body_picked();
+                self.select_body_saying(next, note);
+            }
             None => self.status = note,
         }
+        self.commit(Entry::new(vec![change]), BodyInHand::Was(in_hand), done);
     }
 
     /// Turn every eye in the document on, as ONE undo entry, and leave solo.

@@ -7,11 +7,13 @@
 use hani_core::combine::BoolOp;
 use hani_core::{NodeId, PrimitiveKind};
 
-use super::Hani;
 use super::test_support::{
-    app, land_what_was_begun, look_for_parts, merge_down, split_the_mask_off, update,
+    app, land_what_was_begun, look_for_parts, merge_down, press_the_puck, split_the_mask_off,
+    update,
 };
-use crate::message::{HollowMessage, Message};
+use super::{Hani, Tool};
+use crate::message::{HollowMessage, Message, Workspace};
+use crate::spacemouse::ButtonAction;
 
 /// Three bodies, the middle one in hand.
 fn three() -> Hani {
@@ -50,10 +52,11 @@ type Step = fn(&mut Hani);
 
 /// The operations that put another body in hand: what is made ready first,
 /// and the operation.
-const MOVES: [(&str, Step, Step); 9] = [
+const MOVES: [(&str, Step, Step); 10] = [
     ("add", |_| (), |app| update(app, Message::PrimitiveAdded(PrimitiveKind::Cube))),
     ("duplicate", |_| (), |app| update(app, Message::BodyDuplicated)),
     ("delete", |_| (), |app| update(app, Message::BodyDeleted)),
+    ("hide", |_| (), |app| update(app, Message::ActiveBodyVisibilityToggled)),
     (
         "delete a folder",
         |app| {
@@ -137,6 +140,83 @@ fn an_undo_of_what_left_the_hand_alone_leaves_it_alone() {
         assert_eq!(in_hand(&app), first, "{}", app.status);
     }
     assert!(app.doc.volume(middle).is_none(), "the delete was not redone");
+}
+
+/// Three bodies, the first in a folder that is in hand in Transform, with the
+/// gizmo on it; and before that, `first` done with the second in hand.
+fn folder_in_hand(first: Step) -> (Hani, NodeId) {
+    let mut app = three();
+    let [in_folder, second] = [0, 1].map(|at| app.doc.nodes()[at].id);
+    update(&mut app, Message::BodySelected(in_folder));
+    let folder = grouped(&mut app);
+    update(&mut app, Message::BodySelected(second));
+    first(&mut app);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::BodySelected(folder));
+    assert_eq!(app.tool, Tool::Transform);
+    assert_eq!(gizmo_on(&app), Some(folder), "{}", app.status);
+    assert_eq!(in_hand(&app), in_folder);
+    (app, folder)
+}
+
+fn gizmo_on(app: &Hani) -> Option<NodeId> {
+    app.gizmo.as_ref().map(|gizmo| gizmo.body)
+}
+
+/// Where an undo or a redo puts another body in hand, a folder in hand is put
+/// down, as it is where a body is picked: the gizmo is on the body that the
+/// status line names, and not on the folder, whose bodies it would move.
+#[test]
+fn an_undo_that_moves_the_hand_puts_a_folder_down() {
+    let delete: Step = |app| update(app, Message::BodyDeleted);
+    let undone: Step = |app| {
+        update(app, Message::BodyDeleted);
+        update(app, Message::Undo);
+    };
+    let steps: [(&str, Step, Step); 4] = [
+        ("undo", delete, |app| update(app, Message::Undo)),
+        ("the puck's undo", delete, |app| press_the_puck(app, ButtonAction::Undo)),
+        ("redo", undone, |app| update(app, Message::Redo)),
+        ("the puck's redo", undone, |app| press_the_puck(app, ButtonAction::Redo)),
+    ];
+    for (what, first, step) in steps {
+        let (mut app, folder) = folder_in_hand(first);
+        let before = in_hand(&app);
+        step(&mut app);
+        assert_ne!(in_hand(&app), before, "{what} left the hand: {}", app.status);
+        assert!(app.status.ends_with(" in hand"), "{what}: {}", app.status);
+        assert_eq!(app.gizmo_folder(), None, "{what} left {folder:?} in hand");
+        assert_eq!(gizmo_on(&app), Some(in_hand(&app)), "{what}: {}", app.status);
+    }
+}
+
+/// And where it leaves the hand alone the folder stays in hand, with the
+/// gizmo on it.
+#[test]
+fn an_undo_that_leaves_the_hand_alone_leaves_a_folder_in_hand() {
+    let (mut app, folder) = folder_in_hand(|_| ());
+    let last = app.doc.nodes().iter().rfind(|row| row.is_body()).expect("a body").id;
+    update(&mut app, Message::BodyVisibilityToggled(last));
+    for message in [Message::Undo, Message::Redo] {
+        update(&mut app, message);
+        assert_eq!(app.gizmo_folder(), Some(folder), "{}", app.status);
+        assert_eq!(gizmo_on(&app), Some(folder), "{}", app.status);
+    }
+}
+
+/// The eye of the body in hand puts another in hand, and the folder down; the
+/// eye of one that is not leaves the folder.
+#[test]
+fn hiding_the_body_in_hand_puts_a_folder_down() {
+    let (mut app, folder) = folder_in_hand(|_| ());
+    let last = app.doc.nodes().iter().rfind(|row| row.is_body()).expect("a body").id;
+    update(&mut app, Message::BodyVisibilityToggled(last));
+    assert_eq!(app.gizmo_folder(), Some(folder), "{}", app.status);
+    let before = in_hand(&app);
+    update(&mut app, Message::BodyVisibilityToggled(folder));
+    assert_ne!(in_hand(&app), before, "{}", app.status);
+    assert_eq!(app.gizmo_folder(), None, "{}", app.status);
+    assert_eq!(gizmo_on(&app), Some(in_hand(&app)), "{}", app.status);
 }
 
 /// A split that is answered with another body in hand than the one it is of:

@@ -6,8 +6,9 @@
 //! Asked for by the maintainer on 2026-11-28, with boolean groups: "group
 //! nodes can be transformed with the gizmo". A folder row pressed in the
 //! list while the Transform tool is up puts the folder in hand, and the
-//! gizmo arms on it in place of the body. A body row pressed, or a body
-//! picked on the model, puts the folder down again.
+//! gizmo arms on it in place of the body. A body row pressed, a body picked
+//! on the model, or whatever else puts another body in hand, puts the folder
+//! down again.
 //!
 //! The session is the single body's, kept a body at a time: each body's
 //! field as it was when the gizmo armed is held, every drag bakes each one
@@ -53,8 +54,9 @@ impl Hani {
             self.doc.node(row).filter(|node| !node.is_body()).map(|node| node.id);
     }
 
-    /// A body was picked on the model or added to it, or another document
-    /// took this one's place: the folder is put down.
+    /// A body was picked on the model or added to it, an undo or the eye of
+    /// the body in hand put another in hand, or another document took this
+    /// one's place: the folder is put down.
     pub(super) fn body_picked(&mut self) {
         self.group_gizmo.folder_in_hand = None;
     }

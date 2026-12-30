@@ -2794,7 +2794,7 @@ impl Hani {
         let (before, in_hand) = (self.body_ids(), self.doc.active());
         match self.history.undo(&mut self.doc, &shown) {
             UndoOutcome::Applied(_) => {
-                self.after_history_step(&before);
+                self.after_history_step(&before, in_hand);
                 self.status =
                     step_said("undid", self.history.redo_name()) + &self.hand_said(in_hand);
             }
@@ -2821,7 +2821,7 @@ impl Hani {
         let (before, in_hand) = (self.body_ids(), self.doc.active());
         match self.history.redo(&mut self.doc, &shown) {
             UndoOutcome::Applied(_) => {
-                self.after_history_step(&before);
+                self.after_history_step(&before, in_hand);
                 self.status =
                     step_said("redid", self.history.undo_name()) + &self.hand_said(in_hand);
             }
@@ -2862,7 +2862,14 @@ impl Hani {
     /// planes are built from the field: sixteen other sites already refresh
     /// them, and undo not doing so has been a staleness bug the whole time
     /// there has been one body to see it on.
-    fn after_history_step(&mut self, bodies_before: &[NodeId]) {
+    fn after_history_step(&mut self, bodies_before: &[NodeId], in_hand: NodeId) {
+        // Another body in hand is a body picked: a folder in hand is put
+        // down, or the gizmo would stay on it and move other bodies than the
+        // one the status line names.
+        if self.doc.active() != in_hand {
+            self.body_picked();
+        }
+
         // **A body the step REMOVED has to be forgotten, or it is drawn for
         // ever.** Undoing an added primitive applies `Change::NodeAdded`, which
         // takes the node back out of the document -- and its bricks are then in
