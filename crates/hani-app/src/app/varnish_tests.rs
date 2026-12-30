@@ -397,8 +397,10 @@ fn a_decal_is_drawn_as_it_will_be_laid() {
 /// The strongest cell drawn of the decal being dragged, once the model is
 /// masked by `protection` and it is drawn anew.
 fn strongest_drawn(app: &mut Hani, protection: u8) -> f32 {
-    let (low, high) = (IVec3::splat(-400), IVec3::splat(400));
-    app.doc.active_volume_mut().edit_mask(low, high, |_, _, _| protection);
+    let volume = app.doc.active_volume_mut();
+    let (low, high) = volume.world_bounds().expect("a body");
+    let (lo, hi) = volume.voxel_bounds(low, high);
+    volume.edit_mask(lo, hi, |_, _, _| protection);
     app.decal_to(glam::Vec2::new(CENTRE.x + 40.0, CENTRE.y), false);
     app.painting.decal.gesture_preview().iter().map(|colour| colour[3]).fold(0.0, f32::max)
 }

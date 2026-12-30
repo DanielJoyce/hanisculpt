@@ -372,7 +372,7 @@ fn upload_dirty_as(
     let mut filled = 0;
     volume.take_dirty(&mut dirty);
     for &coord in &dirty {
-        volume.mesh_brick(coord, &mut scratch, &mut mesh);
+        volume.mesh_drawn(coord, false, &mut scratch, &mut mesh);
         if !mesh.indices.is_empty() {
             filled += 1;
         }
@@ -2505,8 +2505,7 @@ fn upload_all_with_cavity(
     let mut measured = 0;
     volume.take_dirty(&mut dirty);
     for &coord in &dirty {
-        volume.mesh_brick(coord, &mut scratch, &mut mesh);
-        volume.cavity_at_vertices(coord, scratch.apron(), &mut mesh);
+        volume.mesh_drawn(coord, true, &mut scratch, &mut mesh);
         measured += mesh.cavity.len();
         renderer.upload_brick(device, queue, SlotKey { body: THE_ONLY_BODY, coord }, &mesh);
     }
@@ -4082,19 +4081,24 @@ fn chrome_shows_the_horizon_and_a_metallic_does_not() {
         &Rig::sky_only(0.6, [1.0, 1.0, 1.0], [1.0, 1.0, 1.0]),
         Material::Clay,
     );
+    // The largest step in lightness from one row to the next down each column
+    // of the ball: the median of the columns, and the most. The median is the
+    // horizon's: the most is one vertex's, which stood out of its neighbours
+    // until issue 178.
     let steepest = |frame: &[u8]| {
-        // The largest step in lightness from one row to the next, down
-        // every column of the ball.
         let shown: std::collections::HashSet<(u32, u32)> =
             points.iter().map(|(x, y, _)| (*x, *y)).collect();
-        let mut steepest = 0.0f32;
+        let mut columns = std::collections::BTreeMap::new();
         for (x, y, _) in &points {
             if shown.contains(&(*x, y + 1)) {
                 let step = (pixel_luma(frame, *x, *y) - pixel_luma(frame, *x, y + 1)).abs();
-                steepest = steepest.max(step);
+                let steepest = columns.entry(*x).or_insert(0.0f32);
+                *steepest = steepest.max(step);
             }
         }
-        steepest
+        let mut steps: Vec<f32> = columns.into_values().collect();
+        steps.sort_by(f32::total_cmp);
+        (steps[steps.len() / 2], steps[steps.len() - 1])
     };
     let silver = [200, 200, 205];
     let chrome = lit_frame(
@@ -4122,13 +4126,13 @@ fn chrome_shows_the_horizon_and_a_metallic_does_not() {
     dump("horizon-chrome", &chrome);
     dump("horizon-metallic", &metallic);
     dump("horizon-metallic-flakes", &sparkling);
-    let (sharp, soft) = (steepest(&chrome), steepest(&metallic));
+    let ((sharp, _), (_, soft)) = (steepest(&chrome), steepest(&metallic));
     eprintln!(
         "the steepest step down a column: chrome {sharp}, metallic {soft}, and {} with its \
          flakes at 0.2 mm",
-        steepest(&sparkling)
+        steepest(&sparkling).1
     );
-    assert!(sharp > 50.0, "chrome steps at most {sharp} levels from row to row");
+    assert!(sharp > 35.0, "chrome steps {sharp} levels from row to row in the median column");
     assert!(soft < 20.0, "a metallic steps {soft} levels from row to row");
 }
 

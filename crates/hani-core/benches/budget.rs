@@ -364,7 +364,7 @@ fn main() {
     let mesh_start = Instant::now();
     let mut triangles = 0usize;
     for &coord in &initial {
-        volume.mesh_brick(coord, &mut scratch, &mut mesh);
+        volume.mesh_drawn(coord, false, &mut scratch, &mut mesh);
         triangles += mesh.triangle_count();
     }
     let mesh_time = mesh_start.elapsed();
@@ -489,7 +489,7 @@ fn main() {
             while meshes.len() < dirty.len() {
                 meshes.push(BrickMesh::default());
             }
-            volume.mesh_bricks(&dirty, &mut meshes[..dirty.len()]);
+            volume.mesh_bricks_drawn(&dirty, false, &mut meshes[..dirty.len()]);
             let remesh_time = remesh_start.elapsed();
 
             edit_samples.0.push(edit_time);
@@ -564,7 +564,7 @@ fn main() {
     while meshes.len() < dirty.len() {
         meshes.push(BrickMesh::default());
     }
-    volume.mesh_bricks(&dirty, &mut meshes[..dirty.len()]);
+    volume.mesh_bricks_drawn(&dirty, false, &mut meshes[..dirty.len()]);
     println!(
         "  undo of a whole stroke: {:.2} ms to restore {} bricks, {:.1} ms to remesh {} of them (no budget, not per frame)",
         millis(undo_time),
@@ -784,7 +784,7 @@ fn main() {
             while meshes.len() < dirty.len() {
                 meshes.push(BrickMesh::default());
             }
-            fresh.mesh_bricks(&dirty, &mut meshes[..dirty.len()]);
+            fresh.mesh_bricks_drawn(&dirty, false, &mut meshes[..dirty.len()]);
             let remesh_time = remesh_start.elapsed();
 
             edit_samples.0.push(edit_time);
@@ -994,7 +994,7 @@ fn cut_once_with(
 
     dirty.clear();
     volume.take_dirty(&mut dirty);
-    // `mesh_bricks` and not a loop over `mesh_brick`, because that is what the
+    // `mesh_bricks_drawn` and not a loop over `mesh_drawn`, as that is what the
     // application calls and the two are not the same measurement -- the plural
     // form is where the parallelism is, and timing the serial one would report
     // a remesh cost no user ever pays.
@@ -1002,7 +1002,7 @@ fn cut_once_with(
         meshes.push(BrickMesh::default());
     }
     let started = Instant::now();
-    volume.mesh_bricks(&dirty, &mut meshes[..dirty.len()]);
+    volume.mesh_bricks_drawn(&dirty, false, &mut meshes[..dirty.len()]);
     let remesh = started.elapsed();
     // How much of that remesh produced nothing at all. A cut removes material,
     // so many of the bricks it dirties end up with no surface in them.

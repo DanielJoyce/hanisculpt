@@ -72,16 +72,20 @@ pub(crate) struct RackPaint {
 }
 
 impl RackPaint {
+    /// The paint at `at` of the index.
     fn of(at: usize) -> Option<Self> {
-        let paint = paint_index::index().get(at)?;
-        Some(Self {
+        paint_index::index().get(at).map(Self::of_the_index)
+    }
+
+    fn of_the_index(paint: &paint_index::IndexPaint) -> Self {
+        Self {
             name: paint.name.to_string(),
             brand: paint.brand.to_string(),
             rgb: paint.rgb,
             kind: paint.kind,
             chrome: false,
             finish: if paint.kind == Kind::Varnish { paint.finish() } else { Finish::Matte },
-        })
+        }
     }
 
     /// Whether it is laid as chrome: a metallic with its box ticked.
@@ -213,15 +217,13 @@ impl Rack {
             ("Shade", "Nuln Oil"),
             ("Contrast", "Blood Angels Red"),
         ];
-        let index = paint_index::index();
+        let citadel = paint_index::of_brand("Citadel_Colour");
         let paints = PAINTS
             .iter()
             .filter_map(|(line, name)| {
-                let at = index.iter().position(|paint| {
-                    paint.brand == "Citadel_Colour" && paint.line == *line && paint.name == *name
-                })?;
-                RackPaint::of(at)
+                citadel.iter().find(|paint| paint.line == *line && paint.name == *name)
             })
+            .map(RackPaint::of_the_index)
             .collect();
         Rack { name: "Starter".to_string(), paints, file: None, owes: None }
     }
