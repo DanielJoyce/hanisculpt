@@ -720,9 +720,6 @@ pub struct Hani {
     /// this point, so the surface follows the cursor across the screen rather
     /// than crawling around the form. See `view_plane_point`.
     move_grab: Option<Vec3>,
-    /// Where a Move was dragged to, and how hard, by a move of this frame that
-    /// was left to a later one. See `Hani::move_to`.
-    move_owed: Option<(Vec3, f32)>,
     /// The field Move locked when the current gesture began, if the current
     /// gesture is a Move. Kept here rather than rebuilt per event, because
     /// holding it across the whole gesture is the entire point of the brush.
@@ -2496,7 +2493,6 @@ impl Hani {
             ))),
 
             move_grab: None,
-            move_owed: None,
             move_stroke: MoveStroke::new(),
             stamp_centres: Vec::new(),
             sketch: sketching::Sketching::default(),
@@ -3097,9 +3093,14 @@ impl Hani {
         // What a row of stamps or a sketched line's stroke still owes is
         // laid, and the stroke ended if it was let go, before anything that
         // reads or changes the body: an undo, a save, another press each see
-        // a finished stroke. After the moves, which a row has to take in
-        // first. See `app/rows.rs`.
-        if self.rows_owed() && !rows::lets_rows_wait(&message) {
+        // a finished stroke. What only moves the view goes by it. After the
+        // moves, which a row has to take in first. See `app/rows.rs`.
+        if self.rows_owed() && !self.rows_wait_for(&message) {
+            // But for the rest of a drag of Move, which an undo would only
+            // take back.
+            if matches!(message, Message::Undo) {
+                self.drop_the_drag_owed();
+            }
             self.finish_owed_rows();
         }
         // A stroke in hand is ended before anything a hand does not do in
@@ -3336,15 +3337,17 @@ impl Hani {
                 // which is the whole point of the mask having its own.
                 self.retool(|app| app.brush.kind = kind);
                 // A classic brush chosen is the classic brush wanted: with
-                // its own curve and not the Round shape, which no classic
-                // brush has. Its own, and not the mask's with the mask up.
-                // The paint brush and Move, which the rail takes up by
-                // this message too, are not classic brushes: each keeps
-                // the shape it was left with.
+                // its own curve and not the Round shape or a flat middle,
+                // which no classic brush has. Its own, and not the mask's
+                // with the mask up. The paint brush and Move, which the
+                // rail takes up by this message too, are not classic
+                // brushes: each keeps the shape it was left with.
                 self.studio.put_away();
-                let falloff = self.brush_owners().falloff;
-                if falloff.takes_round() {
-                    self.set_own(falloff, |own| own.round = false);
+                if !matches!(kind, BrushKind::Paint | BrushKind::Move) {
+                    self.set_own(self.brush_owners().falloff, |own| {
+                        own.round = false;
+                        own.plateau = 0.0;
+                    });
                 }
                 // And it is the one in hand as. See `app/keeping.rs`.
                 self.kept_as.from = None;
@@ -4459,6 +4462,10 @@ mod both_views_tests;
 mod camera_tests;
 #[cfg(test)]
 mod cards_up_tests;
+// A brush does what its ring shows (issue 440). See
+// `app/cross_section_tests.rs`.
+#[cfg(test)]
+mod cross_section_tests;
 #[cfg(test)]
 mod cut_tests;
 #[cfg(test)]

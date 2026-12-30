@@ -836,7 +836,7 @@ fn measure_move_reach_and_cost() {
              {:>5.1} mm, surface followed {moved:>+6.2} mm (cap {:>5.2} mm), \
              worst event {worst:>6.2} ms, whole drag {total_ms:>7.2} ms",
             from.distance(to),
-            Brush { kind: BrushKind::Move, radius, ..app.brush }.max_drag(),
+            Brush { kind: BrushKind::Move, radius, ..app.brush }.max_drag(app.doc.voxel_size()),
         );
     }
 }

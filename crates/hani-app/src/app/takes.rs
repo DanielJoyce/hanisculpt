@@ -212,9 +212,8 @@ pub(super) struct Weight {
 pub(super) enum Edge {
     /// The four falloff curves.
     Curves,
-    /// The profile's shapes, Round among them.
-    Shapes,
-    /// The dock's profile row, with its drawing.
+    /// A whole profile: its shapes, Round among them, and in the dock how
+    /// much of the middle is flat.
     Profile,
 }
 
@@ -222,10 +221,7 @@ pub(super) enum Edge {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Falloff {
     pub(super) on: Surfaces,
-    /// What the bar and the card offer.
     pub(super) offers: Edge,
-    /// What the dock offers.
-    pub(super) dock_offers: Edge,
     pub(super) kept: Kept,
 }
 
@@ -378,9 +374,8 @@ impl ToolInHand {
                 stamp: true,
                 effect: true,
             },
-            // `move_to` takes the falloff's curve, not the profile (Round,
-            // the flat middle: issue 440), and no pattern, no lead, no
-            // tilt and no size from pressure.
+            // `move_to`: no pattern, no lead, no tilt and no size from
+            // pressure.
             ToolInHand::Move => Reads {
                 radius: true,
                 weight: true,
@@ -615,7 +610,6 @@ impl Hani {
             keys: heeded_on(radius_on.bar),
         };
 
-        let painting = self.painting_now();
         // The Smooth touch blends by a strength; the others lay an opacity.
         let opacity = self.weighs_opacity();
         let shown = if opacity {
@@ -636,12 +630,11 @@ impl Hani {
                 } else {
                     MIN_STRENGTH..=self.max_strength()
                 }),
-                // A sculpt's view keeps `brush.strength`, which is the
-                // mask's strength while the mask is in hand.
+                // A sculpt opened leaves the strength in hand alone, and
+                // the mask is no brush of the palette.
                 kept: match shown {
-                    Weighs::Strength => Kept::PresetAndDocument,
-                    Weighs::MaskStrength => Kept::Document,
-                    Weighs::Opacity => Kept::Not,
+                    Weighs::Strength => Kept::Preset,
+                    Weighs::MaskStrength | Weighs::Opacity => Kept::Not,
                 },
             },
             // The weight the bar shows, and only where it shows it live
@@ -649,20 +642,11 @@ impl Hani {
             drag: heeded_on(weight_on.bar),
         };
 
-        // The paint, the mask and Move take the four curves; a brush on
-        // the field takes a profile's shapes, Round among them, and the
-        // dock draws its profile.
-        let offers = if painting || mask || in_hand == ToolInHand::Move {
-            Edge::Curves
-        } else {
-            Edge::Shapes
-        };
-        let falloff = Falloff {
-            on: everywhere(brush(reads.falloff)),
-            offers,
-            dock_offers: if self.field_brush() { Edge::Profile } else { offers },
-            kept: Kept::Preset,
-        };
+        // Asked of whose the falloff in hand is, which is what a choice
+        // here sets and what the stroke reads (`Hani::profile_for`).
+        let offers =
+            if self.owners().falloff.takes_a_profile() { Edge::Profile } else { Edge::Curves };
+        let falloff = Falloff { on: everywhere(brush(reads.falloff)), offers, kept: Kept::Preset };
 
         // The mask's card shows its block in the pattern's place, which
         // reads the pattern out and does not choose it (`mask_block`).

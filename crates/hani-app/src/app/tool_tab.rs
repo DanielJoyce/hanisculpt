@@ -14,8 +14,9 @@
 //!   brush; Strength, or Opacity while painting; *scale with model*. Its
 //!   heading carries what was BRUSH's: the name of the brush in hand, or
 //!   *Mask*.
-//! - **FALLOFF**: the edge drawn; for a brush on the field its profile and
-//!   *Flat middle*, for any other the falloff's shapes.
+//! - **FALLOFF**: the edge drawn; for a brush that shapes the field and for
+//!   the mask its profile and *Flat middle*, for the paint tools the
+//!   falloff's curves.
 //! - **EFFECT**: what was *What it does*, the brush's amounts. It is a
 //!   panel now, where it was a disclosure inside BRUSH, and starts shut,
 //!   as the disclosure did.
@@ -229,18 +230,14 @@ impl Hani {
         self.section(PanelSection::Falloff, move || {
             let falloff = self.takes().falloff;
             let on = falloff.on.dock;
-            let profile = if falloff.dock_offers == Edge::Profile {
-                self.studio.profile(self.brush.falloff)
-            } else {
-                hani_core::brush::compound::Profile::of(self.brush.falloff)
-            };
+            let profile = self.profile_in_hand();
             let edge = crate::curve::curve(crate::curve::cross_section(move |distance| {
                 profile.weight(distance)
             }));
             let block = column![edge].spacing(theme::S3);
-            match falloff.dock_offers {
+            match falloff.offers {
                 Edge::Profile => block.push(on.drawn().map(|greyed| self.profile_row(greyed))),
-                offers => block.push(self.falloff_choice(offers, on)),
+                Edge::Curves => block.push(self.falloff_choice(Edge::Curves, on)),
             }
             .into()
         })

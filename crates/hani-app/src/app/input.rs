@@ -146,6 +146,9 @@ impl Hani {
         if action != ButtonAction::None {
             self.make_room_to_change(0);
             self.pay_what_is_owed_for_a_button();
+            if action == ButtonAction::Undo {
+                self.drop_the_drag_owed();
+            }
             self.finish_owed_rows();
         }
         match action {
@@ -439,6 +442,13 @@ impl Hani {
         nothing_down && self.drag.is_none()
     }
 
+    /// Whether a press of `button` at `position` only moves the view: the
+    /// right and middle buttons, and any on the cube.
+    pub(super) fn only_moves_the_view(&self, button: PointerButton, position: Vec2) -> bool {
+        button != PointerButton::Left
+            || navcube::pick(&self.camera, self.viewport_size, position).is_some()
+    }
+
     pub(super) fn on_pointer(&mut self, event: PointerEvent) {
         if !self.only_hovers(&event) {
             self.make_room_to_change(0);
@@ -530,8 +540,12 @@ impl Hani {
                 self.end_the_drag(Ending::Dropped);
                 // And what a stroke let go still owes is laid. The press of
                 // a finger held is made on the frame, and a tap's as it
-                // lifts, and both of those let it wait. See `app/rows.rs`.
-                self.finish_owed_rows();
+                // lifts, and both of those let it wait. A press that only
+                // moves the view does too. See `app/rows.rs`.
+                let moves_the_view = self.only_moves_the_view(button, position);
+                if !moves_the_view {
+                    self.finish_owed_rows();
+                }
 
                 // An open menu swallows the next press: closing it is what the
                 // click was for, and sculpting as well would be a surprise.
@@ -542,9 +556,7 @@ impl Hani {
                 // what the last action said. Not one that only moves the
                 // view: the right and middle buttons, and the cube. See
                 // `app/said.rs`.
-                if button == PointerButton::Left
-                    && navcube::pick(&self.camera, self.viewport_size, position).is_none()
-                {
+                if !moves_the_view {
                     self.unsay_at_a_press();
                 }
 

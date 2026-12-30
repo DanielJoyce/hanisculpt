@@ -46,6 +46,7 @@ use glam::{IVec3, Vec3};
 
 use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::brush::behind::Twins;
+use crate::brush::compound::{Profile, Slope};
 use crate::brush::{Brush, BrushScratch, Stamp, Symmetry};
 use crate::mask::one_side::{BESIDE, OneSide, Share, SharesRound};
 use crate::mask::{PROTECTED, UNMASKED};
@@ -146,6 +147,28 @@ impl MaskStroke {
         centre: Vec3,
         scratch: &mut BrushScratch,
     ) {
+        let profile = Profile::of(brush.falloff);
+        self.stamp_shaped(brush, profile, volume, stamp, symmetry, centre, scratch);
+    }
+
+    /// [`MaskStroke::stamp`] with a cross-section that is more than the
+    /// brush's own falloff curve: a flat middle, or the dome.
+    ///
+    /// However wide the flat middle, a voxel is left for the edge to fall
+    /// over: narrower is a step, which no road may write ([`crate::mask`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn stamp_shaped(
+        &mut self,
+        brush: &Brush,
+        profile: Profile,
+        volume: &mut Volume,
+        stamp: &Stamp,
+        symmetry: Symmetry,
+        centre: Vec3,
+        scratch: &mut BrushScratch,
+    ) {
+        let widest = (1.0 - volume.voxel_size() / brush.radius).max(0.0);
+        let slope = Profile { plateau: profile.plateau.min(widest), ..profile }.slope();
         // A frame's kept stamps of Smooth are let through by the mask they
         // were laid under: their wider move is made before the mask changes.
         // See `brush/door.rs`.
@@ -159,13 +182,22 @@ impl MaskStroke {
             let side = (self.reach == MaskReach::OneSide)
                 .then(|| OneSide::of(volume, stamp, &twin, flip, brush.radius, &mut self.twins));
             match self.op {
-                MaskOp::Blur => brush.blur_mask(volume, &twin, side.as_ref(), scratch),
-                MaskOp::Raise | MaskOp::Lower => self.one(brush, volume, &twin, side.as_ref()),
+                MaskOp::Blur => brush.blur_mask(slope, volume, &twin, side.as_ref(), scratch),
+                MaskOp::Raise | MaskOp::Lower => {
+                    self.one(brush, slope, volume, &twin, side.as_ref())
+                }
             }
         }
     }
 
-    fn one(&mut self, brush: &Brush, volume: &mut Volume, stamp: &Stamp, side: Option<&OneSide>) {
+    fn one(
+        &mut self,
+        brush: &Brush,
+        slope: Slope,
+        volume: &mut Volume,
+        stamp: &Stamp,
+        side: Option<&OneSide>,
+    ) {
         let op = self.op;
         if brush.radius <= 0.0 || brush.strength <= 0.0 || stamp.pressure <= 0.0 {
             return;
@@ -176,7 +208,6 @@ impl MaskStroke {
         let extent = Vec3::splat(brush.radius);
         let (lo, hi) = volume.voxel_bounds(stamp.centre - extent, stamp.centre + extent);
         let pattern = brush.pattern.prepare(voxel_size, stamp);
-        let falloff = brush.falloff;
         let middle = stamp.centre;
         let radius_squared = brush.radius * brush.radius;
         // Each brick with what the stroke has done to it, taken out for the
@@ -222,7 +253,7 @@ impl MaskStroke {
             if share == 0 {
                 return protection;
             }
-            let weight = falloff.weight(offset.length() * inverse_radius)
+            let weight = slope.weight(offset.length() * inverse_radius)
                 * gain
                 * pattern.weight(position)
                 * (f32::from(share) / 255.0);
@@ -329,6 +360,7 @@ impl Brush {
     /// near one's protection out.
     fn blur_mask(
         &self,
+        slope: Slope,
         volume: &mut Volume,
         stamp: &Stamp,
         side: Option<&OneSide>,
@@ -354,7 +386,6 @@ impl Brush {
 
         let pattern = self.pattern.prepare(voxel_size, stamp);
 
-        let falloff = self.falloff;
         let centre = stamp.centre;
         let radius_squared = self.radius * self.radius;
 
@@ -392,7 +423,7 @@ impl Brush {
                 return protection;
             }
             let distance = offset.length() * inverse_radius;
-            let mut weight = falloff.weight(distance) * gain * pattern.weight(position);
+            let mut weight = slope.weight(distance) * gain * pattern.weight(position);
             if weight <= 0.0 {
                 return protection;
             }
@@ -438,6 +469,7 @@ mod mask_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brush::compound::{MOST_PLATEAU, Shape};
     use crate::brush::{BrushDirection, FalloffCurve};
     use glam::IVec3;
 
@@ -456,12 +488,24 @@ mod tests {
 
     /// A stroke down the y axis, a stamp every `spacing` millimetres.
     fn stroke(volume: &mut Volume, brush: &Brush, op: MaskOp, spacing: f32) {
+        stroke_shaped(volume, brush, Profile::of(brush.falloff), op, spacing);
+    }
+
+    /// [`stroke`] with a cross-section of its own.
+    fn stroke_shaped(
+        volume: &mut Volume,
+        brush: &Brush,
+        profile: Profile,
+        op: MaskOp,
+        spacing: f32,
+    ) {
         let mut stroke = MaskStroke::new(op);
         let mut scratch = BrushScratch::new();
         let mut y = -30.0;
         while y <= 30.0 {
             let stamp = Stamp::new(Vec3::new(0.0, y, 0.0), Vec3::Z, BrushDirection::Add);
-            stroke.stamp(brush, volume, &stamp, Symmetry::default(), Vec3::ZERO, &mut scratch);
+            let (off, middle) = (Symmetry::default(), Vec3::ZERO);
+            stroke.stamp_shaped(brush, profile, volume, &stamp, off, middle, &mut scratch);
             y += spacing;
         }
     }
@@ -488,6 +532,62 @@ mod tests {
                 );
             }
             assert!(profile[10] == 0 && profile[11] == 0);
+        }
+    }
+
+    /// A stroke has the cross-section the brush shows, its flat middle and
+    /// its dome with it (issue 440), whether it protects or frees. The widest
+    /// middle leaves a voxel for the edge: at ten voxels nine tenths of the
+    /// radius, and not the nineteen twentieths asked for, which is a step.
+    #[test]
+    fn a_stroke_has_the_cross_section_the_brush_shows() {
+        let brush = Brush { radius: 10.0, strength: 1.0, ..Brush::default() };
+        for shape in Shape::ALL {
+            for (asked, left) in [(0.0, 0.0), (0.5, 0.5), (MOST_PLATEAU, 0.9)] {
+                let shown = Profile { shape, plateau: left };
+                let profile = Profile { shape, plateau: asked };
+                let mut volume = floor();
+                stroke_shaped(&mut volume, &brush, profile, MaskOp::Raise, 1.0);
+                let raised = across(&volume, 11);
+                volume.edit_mask(IVec3::splat(-40), IVec3::splat(40), |_, _, _| PROTECTED);
+                stroke_shaped(&mut volume, &brush, profile, MaskOp::Lower, 1.0);
+                let lowered = across(&volume, 11);
+                for x in 0..=11 {
+                    let want = shown.weight(x as f32 / 10.0) * 255.0;
+                    let (up, down) = (f32::from(raised[x]), 255.0 - f32::from(lowered[x]));
+                    assert!((up - want).abs() <= 2.0, "{profile:?} at {x}: {raised:?}");
+                    assert!((down - want).abs() <= 2.0, "{profile:?} at {x}: {lowered:?}");
+                }
+            }
+        }
+    }
+
+    /// And a stamp of Blur goes that share of the way to what is around a
+    /// voxel, over a mask that stops dead at the plane x = 0.
+    #[test]
+    fn a_blur_has_the_cross_section_the_brush_shows() {
+        let brush = Brush { radius: 10.0, strength: 1.0, ..Brush::default() };
+        let stamp = Stamp::new(Vec3::ZERO, Vec3::Z, BrushDirection::Add);
+        for shape in Shape::ALL {
+            let profile = Profile { shape, plateau: 0.5 };
+            let mut volume = floor();
+            let (lo, hi) = (IVec3::splat(-12), IVec3::splat(12));
+            volume.edit_mask(
+                lo,
+                hi,
+                |_, position, _| {
+                    if position.x < 0.0 { PROTECTED } else { UNMASKED }
+                },
+            );
+            let mut stroke = MaskStroke::new(MaskOp::Blur);
+            let (off, scratch) = (Symmetry::default(), &mut BrushScratch::new());
+            stroke.stamp_shaped(&brush, profile, &mut volume, &stamp, off, Vec3::ZERO, scratch);
+            for y in 0..=10 {
+                // One of the six neighbours is over the line.
+                let want = 255.0 / 6.0 * profile.weight(y as f32 / 10.0);
+                let held = f32::from(volume.mask().at(IVec3::new(0, y, 0)));
+                assert!((held - want).abs() <= 1.0, "{profile:?} at {y}: {held}, not {want}");
+            }
         }
     }
 

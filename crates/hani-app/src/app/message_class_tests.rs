@@ -671,8 +671,9 @@ fn what_lets_rows_wait() {
                         | PointerEvent::Left
                         | PointerEvent::Entered
                         | PointerEvent::Released { .. }
+                        | PointerEvent::Scrolled { .. }
                         | PointerEvent::Modifiers { .. }
-                        | PointerEvent::Touch { phase: TouchPhase::Moved | TouchPhase::Up, .. }
+                        | PointerEvent::Touch { .. }
                 )
         )
     });

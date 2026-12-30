@@ -473,7 +473,7 @@ fn the_crash_net_is_begun_by_the_timer_and_written_with_no_frames() {
     let path = app.net.written().expect("the tests' crash net").to_path_buf();
     std::fs::remove_file(&path).ok();
     // Due a while ago.
-    let long_ago = Instant::now() - Duration::from_secs(600);
+    let long_ago = hani_core::testing::ago(Duration::from_secs(600));
     app.last_autosave = long_ago;
     app.last_activity = long_ago;
     assert!(!asks_for_frames(&app), "a crash net due asked for frames");
@@ -577,15 +577,14 @@ fn the_next_lit_row_s_time_is_set_on_the_clock() {
     let mut app = quiet();
     update(&mut app, Message::PreferencesOpened);
     settle(&mut app);
-    let now = Instant::now();
-    let out_first = now + Duration::from_secs(300);
-    let out_second = now + Duration::from_secs(600);
-    app.puck_pressed[0] = Some(out_first - lit);
-    app.puck_pressed[1] = Some(out_second - lit);
+    let first = Instant::now() + Duration::from_secs(300);
+    let second = first + Duration::from_secs(300);
+    let (out_first, out_second) = (first + lit, second + lit);
+    app.puck_pressed = [Some(first), Some(second)];
     drop(app.subscription());
     assert_eq!(app.redraw.clock.due(), Some(out_first), "the first row's time is not on the clock");
     // The first row gone out long ago: the second's time is next.
-    app.puck_pressed[0] = Some(now - lit * 2);
+    app.puck_pressed[0] = Some(hani_core::testing::ago(lit * 2));
     drop(app.subscription());
     assert_eq!(
         app.redraw.clock.due(),
@@ -608,8 +607,9 @@ fn a_lit_row_of_a_shut_spacemouse_panel_sets_no_clock() {
     update(&mut app, Message::PreferencesOpened);
     update(&mut app, Message::PreferencesFolded(PreferencesPanel::SpaceMouse));
     settle(&mut app);
-    let out = Instant::now() + Duration::from_secs(300);
-    app.puck_pressed[0] = Some(out - lit);
+    let pressed = Instant::now() + Duration::from_secs(300);
+    let out = pressed + lit;
+    app.puck_pressed[0] = Some(pressed);
     drop(app.subscription());
     assert_eq!(app.redraw.clock.due(), None, "a row not drawn set the clock");
     update(&mut app, Message::PreferencesFolded(PreferencesPanel::SpaceMouse));

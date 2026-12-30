@@ -220,8 +220,10 @@ impl Hani {
         }
     }
 
-    /// Put the camera, brush and mirror planes back the way a view records
-    /// them, clamping every number to the range the interface offers.
+    /// Put the camera, the size in hand and the mirror planes back the way a
+    /// view records them, clamping every number to the range the interface
+    /// offers. The strength the file has a place for is not put back: it was
+    /// that of the tool in hand when it was saved (issue 517; `app/tool_own.rs`).
     ///
     /// Clamped rather than trusted for the same reason `open_project` clamps:
     /// a view can come from a file, and the radius ceiling has already moved
@@ -331,8 +333,7 @@ impl Hani {
         self.camera = camera;
         self.refresh_camera_lattice();
         self.brush.radius = view.brush_radius.clamp(MIN_RADIUS_MM, self.max_radius());
-        self.brush.strength = view.brush_strength.clamp(MIN_STRENGTH, self.max_strength());
-        self.numbers_set_by_a_file();
+        self.size_set_by_a_file();
         // The planes are each body's own and kept with it. See
         // `app/symmetry_frame.rs`.
         self.refuse_mirrors_the_body_does_not_straddle("turned off");
@@ -645,9 +646,10 @@ impl Hani {
         // the same thing whatever was opened.
         let longest = imported.report.longest_mm;
         if longest.is_finite() && longest > 0.0 {
+            // Every other tool starts from the size in hand, which is this
+            // one (`Hani::tools_start_afresh`).
             self.brush.radius = (longest / 20.0).clamp(MIN_RADIUS_MM, self.max_radius());
-            // Every other tool's size too, kept while it is not in hand
-            // (`app/tool_own.rs`).
+            // Nobody's hand set it: the kept brush in hand is not changed.
             self.sizes_kept(|_| longest / 20.0);
         }
         self.history.clear();

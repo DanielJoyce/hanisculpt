@@ -230,7 +230,7 @@ mod tests {
         app.batching = true;
         app.on_pointer(PointerEvent::Moved { position: from + Vector::new(12.0, 0.0), size });
         app.batching = false;
-        assert!(app.move_owed.is_some(), "the drag was laid at once");
+        assert!(app.rows_owed(), "the drag was laid at once");
         app.on_pointer(PointerEvent::Released { button });
         assert_eq!(app.history.stats().undo_entries, 2, "the coat and the drag");
         assert_eq!(bare(&app), 0);

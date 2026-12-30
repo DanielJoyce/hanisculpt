@@ -100,6 +100,50 @@ fn a_long_fast_move_is_laid_over_the_frames_after_it_and_none_of_it_is_dropped()
     assert_eq!(digest(&app), fresh, "a row laid over several frames was not one undo");
 }
 
+/// The view moved while a row is owed: the wheel in it, and the wheel and a
+/// turn once it is let go. Nothing is laid for them, and each stamp left goes
+/// where it would have gone with the view the hand saw when it drew it.
+#[test]
+fn a_view_moved_leaves_a_row_owed_the_row_it_was() {
+    let far = [CENTRE[0] + 220.0, CENTRE[1]];
+    let mut whole = app();
+    row_brush(&mut whole, 1.0, 1.5);
+    drag(&mut whole, &[CENTRE, far], 1);
+    let at = |to: [f32; 2]| iced::Vector::new(to[0], to[1]);
+    let wheel = PointerEvent::Scrolled { amount: 2.0, position: at(CENTRE), size: SIZE };
+    let button = PointerButton::Right;
+    let turn = [
+        PointerEvent::Pressed { button, position: at(CENTRE), size: SIZE },
+        PointerEvent::Moved { position: at([CENTRE[0] + 60.0, CENTRE[1] - 30.0]), size: SIZE },
+        PointerEvent::Released { button },
+    ];
+    for (let_go, events) in [(false, &[wheel][..]), (true, &[wheel][..]), (true, &turn[..])] {
+        let mut app = app();
+        row_brush(&mut app, 1.0, 1.5);
+        app.studio.rows.budget = NO_TIME;
+        for message in [moved(CENTRE), pressed(CENTRE), moved(far), Message::Frame] {
+            update(&mut app, message);
+        }
+        if let_go {
+            update(&mut app, released());
+        }
+        let (had, saw) = (digest(&app), app.camera);
+        for &event in events {
+            update(&mut app, Message::Pointer(event));
+        }
+        let case = format!("let go {let_go}, {events:?}");
+        assert_ne!(app.camera, saw, "{case}: the view did not move");
+        assert!(app.rows_owed(), "{case}: the row was laid for it");
+        assert_eq!(digest(&app), had, "{case}: some of the row was laid for it");
+        frames_until_laid(&mut app, &mut Vec::new());
+        if !let_go {
+            update(&mut app, released());
+        }
+        assert_eq!(digest(&app), digest(&whole), "{case}: another row for it");
+        assert_eq!(app.history.stats().undo_entries, 1, "{case}: not one undo entry");
+    }
+}
+
 /// Anything but the frame and the pointer has what a row owes laid first,
 /// and its stroke ended if it was let go: an undo takes off the whole row
 /// and not the part of it laid so far, and a press begins its own row
