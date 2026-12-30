@@ -1848,7 +1848,7 @@ mod tests {
         for off in Vec3::AXES.map(|axis| axis * 0.125) {
             let seeds =
                 [off, -off].map(|off| Seed { at: node.as_vec3() * spacing + off, normal: Vec3::X });
-            let nearest = flood(&blocks, &seeds, spacing, 8);
+            let nearest = flood(&blocks, &seeds, spacing, 8, None);
             assert!(nearest[0].iter().all(|number| *number == 0), "{off}: {nearest:?}");
         }
     }

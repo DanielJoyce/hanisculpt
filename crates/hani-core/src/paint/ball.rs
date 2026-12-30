@@ -95,10 +95,12 @@
 //! Painting does not change the shape, so a volume keeps one [`Relief`] for
 //! paint ([`Volume::relief_near`]): not saved, not in undo, and worked out
 //! only where it is read (under a stamp, over the bricks a pooling layer has
-//! paint in), in chunks: what a read is missing is flooded once, over the
-//! union of its chunks and a margin they share, and filed chunk by chunk,
-//! each reading the same whichever others it was worked out with and
-//! whichever was asked for first. Good until the field changes. While a
+//! paint in), in chunks: what a read is missing is worked out together,
+//! over the union of its chunks and a margin they share (a whole body's in
+//! parts, which bounds what it holds meanwhile and changes nothing it
+//! finds, see [`build_chunks`]), and filed chunk by chunk. It keeps the
+//! closings of the pooling's ball and of the last few asked for
+//! ([`MOST_BALLS`]). Good until the field changes. While a
 //! stroke is open the relief as it stood is read, stale near the edit, and
 //! when the stroke ends the chunks near the edit are worked out again and
 //! the pooling layers put together again there. See
@@ -319,7 +321,7 @@ impl Relief {
         self.cover_regions(volume, radius_mm, &[Region { lo: lo_mm, hi: hi_mm }]);
     }
 
-    /// The same for every box of `regions`, in one flood.
+    /// The same for every box of `regions`, together.
     pub(crate) fn cover_regions(&mut self, volume: &Volume, radius_mm: f32, regions: &[Region]) {
         let missing = self.missing(radius_mm, regions);
         if missing.is_empty() {
@@ -378,6 +380,18 @@ impl Relief {
         self.changes += 1;
         for (_, closing) in &mut self.closings {
             closing.invalidate(changed, self.changes);
+        }
+    }
+
+    /// Let go the closings of balls that are neither the pooling's nor among
+    /// `balls`: a sweep of the brush size over a body whose shape does not
+    /// change would keep one for each size otherwise.
+    fn keep_only(relief: &mut Arc<Self>, balls: &[f32], pooling_mm: f32) {
+        let pooling = quantised(pooling_mm);
+        let keep = |radius: f32| radius == pooling || balls.contains(&radius);
+        // Looked at first: one that someone reads is copied to be changed.
+        if relief.closings.iter().any(|(radius, _)| !keep(*radius)) {
+            Arc::make_mut(relief).closings.retain(|(radius, _)| keep(*radius));
         }
     }
 
@@ -547,6 +561,21 @@ struct Job {
     since: u64,
 }
 
+/// Work `jobs` out from `field` for the relief numbered `relief`, one after
+/// another, each put in `done` as it is: several at once would each hold a
+/// flood's memory.
+fn work_out(field: &Volume, jobs: Vec<Job>, relief: u64, done: &Mutex<Vec<Done>>) {
+    for Job { radius, lattice, chunks, since } in jobs {
+        let chunks = build_chunks(field, lattice, radius, &chunks);
+        done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Done {
+            relief,
+            radius,
+            since,
+            chunks,
+        });
+    }
+}
+
 /// The work of keeping a relief in the background.
 #[derive(Default)]
 struct Work {
@@ -618,8 +647,7 @@ impl Work {
     fn note_ball(&mut self, radius: f32) {
         self.balls.retain(|held| *held != radius);
         self.balls.push(radius);
-        // The pooling's ball and the brushes' last few.
-        if self.balls.len() > 4 {
+        if self.balls.len() > MOST_BALLS {
             self.balls.remove(0);
         }
     }
@@ -657,6 +685,10 @@ impl ReliefCache {
         self.work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
+
+/// How many balls a body remembers paint asked for, and so how many closings
+/// are kept: the pooling's ball and the brushes' last few.
+const MOST_BALLS: usize = 4;
 
 /// How many chunks are worked out first where there is a time to be done
 /// by, to tell the pace from ([`Relief::cover_until`]).
@@ -743,7 +775,7 @@ impl Volume {
         self.relief_over(radius_mm, &[Region { lo: lo_mm, hi: hi_mm }])
     }
 
-    /// The same over every box of `regions`, in one flood.
+    /// The same over every box of `regions`, together.
     pub(crate) fn relief_over(&self, radius_mm: f32, regions: &[Region]) -> Arc<Relief> {
         let cache = self.relief_cache();
         let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -751,7 +783,9 @@ impl Volume {
         if !relief.missing(radius_mm, regions).is_empty() {
             Arc::make_mut(relief).cover_regions(self, radius_mm, regions);
         }
-        cache.work().note_ball(quantised(radius_mm));
+        let mut work = cache.work();
+        work.note_ball(quantised(radius_mm));
+        Relief::keep_only(relief, &work.balls, self.pooling_reach());
         relief.clone()
     }
 
@@ -801,7 +835,9 @@ impl Volume {
         let Some(all) = volume_box(self) else {
             return;
         };
+        // The one asked for last first: they are worked out one by one.
         let mut balls = self.relief_cache().work().balls.clone();
+        balls.reverse();
         if self.layers_read_the_shape() {
             let pooling = quantised(self.pooling_reach());
             if !balls.contains(&pooling) {
@@ -939,7 +975,8 @@ impl Volume {
         }
         let cache = self.relief_cache();
         let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let relief = Arc::make_mut(self.kept_relief(&mut kept));
+        let kept = self.kept_relief(&mut kept);
+        let relief = Arc::make_mut(kept);
         let mut work = cache.work();
         for Done { relief: id, radius, since, chunks } in done {
             if let Some((_, running)) = work.running.iter_mut().find(|(held, _)| *held == radius) {
@@ -951,6 +988,7 @@ impl Volume {
                 relief.closing_mut(radius).file(chunks, since);
             }
         }
+        Relief::keep_only(kept, &work.balls, self.pooling_reach());
         work.running.retain(|(_, chunks)| !chunks.is_empty());
         true
     }
@@ -1106,37 +1144,16 @@ impl Volume {
             }
         }
         let done = self.relief_cache().work().done.clone();
+        let Copying { jobs, relief, .. } = copying;
         #[cfg(not(target_arch = "wasm32"))]
-        let field: Arc<Volume> = Arc::from(copying.field);
-        for Job { radius, lattice, chunks, since } in copying.jobs {
-            let relief = copying.relief;
-            let done = done.clone();
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let field = field.clone();
-                relief_pool().spawn(move || {
-                    let built = build_chunks(&field, lattice, radius, &chunks);
-                    done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Done {
-                        relief,
-                        radius,
-                        since,
-                        chunks: built,
-                    });
-                });
-            }
-            // No threads: worked out here, a couple of chunks a frame, from
-            // the volume itself.
-            #[cfg(target_arch = "wasm32")]
-            {
-                let built = build_chunks(self, lattice, radius, &chunks);
-                done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Done {
-                    relief,
-                    radius,
-                    since,
-                    chunks: built,
-                });
-            }
+        {
+            let field = copying.field;
+            relief_pool().spawn(move || work_out(&field, jobs, relief, &done));
         }
+        // No threads: worked out here, a couple of chunks a frame, from
+        // the volume itself.
+        #[cfg(target_arch = "wasm32")]
+        work_out(self, jobs, relief, &done);
     }
 
     /// If the field has changed under the kept relief since it was worked
@@ -1217,7 +1234,7 @@ impl Volume {
     }
 
     /// The relief to put a film together from over `bricks`: worked out
-    /// over every one a pooling layer has paint in, in one flood, here and
+    /// over every one a pooling layer has paint in, together, here and
     /// now; or, in the background, as it is, with what is missing asked for
     /// and the bricks noted to be put together again when it arrives.
     pub(crate) fn relief_for_film(&self, mut wanted: Vec<BrickCoord>) -> Arc<Relief> {
