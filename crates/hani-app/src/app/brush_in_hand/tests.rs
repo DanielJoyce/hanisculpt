@@ -1056,8 +1056,8 @@ fn a_step() -> impl Strategy<Value = Step> {
 /// or with a part in hand the one this test saw in hand before the part
 /// was taken up over it, with its kind's numbers as they are now (a shape
 /// shares the brush's size, and the falloff and strength set with a part
-/// in hand are the brush's) and the kept brush it is in hand as, which is
-/// the hand's. `None` where the test cannot say: under the part of a brush
+/// in hand are the brush's) and the kept brush the hand is in hand as: the
+/// brush's own, since no step here keeps a part as a brush. `None` where the test cannot say: under the part of a brush
 /// of the palette that adds, which is that brush.
 fn seen(app: &Hani, under: &Option<Whole>) -> Option<Whole> {
     if app.inserting() {
@@ -1247,11 +1247,11 @@ fn finds_its_brush_as_it_was_left(steps: Vec<Step>) -> TestCaseResult {
                 let shaping = app.bench() == Bench::Shaping;
                 if matches!(rail, Rail::Move | Rail::Paint) && !away && shaping {
                     // Move or Paint under a part is not a brush to come back
-                    // to: the one kept before it stays, in hand as the part.
+                    // to: the one kept before it stays, as the brush it was.
                     let under = before.clone();
                     kept = Some(match under {
                         Some(under) if matches!(under.kind, BrushKind::Move | BrushKind::Paint) => {
-                            kept.flatten().map(|was| Whole { from: under.from, ..was })
+                            kept.flatten()
                         }
                         under => under,
                     });

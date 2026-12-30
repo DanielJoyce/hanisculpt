@@ -1279,15 +1279,20 @@ fn a_part_kept_over_a_changed_clay() -> Hani {
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(clay.expect("Clay"))));
     update(&mut app, Message::Studio(StudioMessage::LazyChanged(9.0)));
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
-    for message in [
-        KeepMessage::SaveAsOpened,
-        KeepMessage::SaveAsNamed("My part".to_string()),
-        KeepMessage::SaveAsKept,
-    ] {
-        update(&mut app, Message::Keep(message));
-    }
+    keep_as(&mut app, "My part");
     assert_eq!(in_hand_as(&app), ("My part".to_string(), false), "{}", app.status);
     app
+}
+
+/// *Save as new*, under `name`.
+fn keep_as(app: &mut Hani, name: &str) {
+    for message in [
+        KeepMessage::SaveAsOpened,
+        KeepMessage::SaveAsNamed(name.to_string()),
+        KeepMessage::SaveAsKept,
+    ] {
+        update(app, Message::Keep(message));
+    }
 }
 
 /// The kept brush in hand, and whether it is changed.
@@ -1343,4 +1348,33 @@ fn the_brush_under_a_kept_part_let_go_is_the_brush_it_was() {
     update(&mut app, Message::Workbench(WorkbenchMessage::Left));
     assert!(!app.on_the_bench());
     is_clay(&mut app, "back from the bench");
+}
+
+/// A part kept as a brush in Transform, a body lent in its place, and the
+/// document gone from another workspace: the part Place then has in hand is
+/// not the kept one, which *Save* would write it over.
+#[test]
+fn a_kept_parts_name_does_not_pass_to_another_part() {
+    let kept = kept("360-kept-name");
+    for road in ROADS {
+        for lent in [false, true] {
+            let mut app = app_of_its_own_over(8.0);
+            app.welcome = false;
+            update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+            update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Cone)))));
+            keep_as(&mut app, "My cone");
+            if lent {
+                let body = Insert::Body(app.doc.active());
+                update(&mut app, Message::Add(AddMessage::Chosen(Some(body))));
+            }
+            update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+            road.take(&mut app, &kept);
+            update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+            update(&mut app, Message::RailChosen(Rail::Place));
+            let cone = app.inserts.what == Some(Insert::Shape(Form::Cone));
+            assert_eq!(cone, !lent, "{road:?}");
+            let as_the_cone = app.kept_as.from.as_deref() == Some("My cone");
+            assert_eq!(as_the_cone, !lent, "{road:?}, {:?} in hand", app.inserts.what);
+        }
+    }
 }

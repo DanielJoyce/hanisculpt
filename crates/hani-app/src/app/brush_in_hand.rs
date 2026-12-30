@@ -165,9 +165,11 @@ pub(super) struct Held {
     pub picture: InHand,
     /// The kept brush it was taken up as. See `app/keeping.rs`.
     pub from: Option<String>,
-    /// The one the part over it was in hand as, where it was left with a
-    /// part. The same, but for a part kept as a brush of its own.
-    pub part_from: Option<String>,
+    /// The part that was over it, where it was left with one, and the kept
+    /// brush that part was in hand as: the same, but for a part kept as a
+    /// brush of its own. No other part is in hand as it, and the one it was
+    /// may go with its document (`app/flush.rs`).
+    pub part_from: Option<(Insert, String)>,
 }
 
 impl Held {
@@ -243,7 +245,8 @@ impl Hani {
     pub(super) fn brush_under(&self) -> Held {
         match &self.studio.under_part {
             Some(under) if self.inserting() => {
-                Held { part_from: self.kept_as.from.clone(), ..under.clone() }
+                let part_from = self.inserts.what.zip(self.kept_as.from.clone());
+                Held { part_from, ..under.clone() }
             }
             _ => self.brush_held(),
         }
@@ -304,11 +307,18 @@ impl Hani {
     fn take_back_under(&mut self, held: &Held) {
         if self.inserting() {
             self.studio.under_part = Some(held.clone());
-            self.kept_as.from = held.part_from.clone().or_else(|| held.from.clone());
+            self.kept_as.from = self.part_in_hand_as(held).or_else(|| held.from.clone());
             self.kept_as.took_up();
         } else {
             self.take_back(held);
         }
+    }
+
+    /// The kept brush the part in hand was in hand as over `held`, if it is
+    /// the part that was.
+    fn part_in_hand_as(&self, held: &Held) -> Option<String> {
+        let (part, from) = held.part_from.as_ref()?;
+        (self.inserts.what == Some(*part)).then(|| from.clone())
     }
 
     /// Take a brush kept whole up again with the part that was in hand
@@ -324,8 +334,8 @@ impl Hani {
         match part {
             Some(part) => {
                 let task = self.update(Message::Add(AddMessage::Chosen(Some(part))));
-                if self.inserting() && held.part_from.is_some() {
-                    self.kept_as.from = held.part_from.clone();
+                if let Some(from) = self.part_in_hand_as(held) {
+                    self.kept_as.from = Some(from);
                 }
                 task
             }
@@ -338,18 +348,14 @@ impl Hani {
     /// taken for it, and written over by *Save*.
     pub(super) fn forget_the_gone(&mut self) {
         let palette = self.studio.presets.palette();
-        let gone = |from: &Option<String>| {
-            from.as_ref().is_some_and(|name| palette.iter().all(|(held, _)| held.name != *name))
-        };
+        let gone = |name: &String| palette.iter().all(|(held, _)| held.name != *name);
         let put_by =
             [&mut self.studio.other, &mut self.studio.under_part, &mut self.rail_last_brush.0];
-        let every =
-            put_by.into_iter().flatten().flat_map(|held| [&mut held.from, &mut held.part_from]);
-        for from in every.chain([&mut self.kept_as.from]) {
-            if gone(from) {
-                *from = None;
-            }
+        for held in put_by.into_iter().flatten() {
+            held.from.take_if(|name| gone(name));
+            held.part_from.take_if(|(_, name)| gone(name));
         }
+        self.kept_as.from.take_if(|name| gone(name));
     }
 
     /// A brush taken up from the palette in Transform is the shaping

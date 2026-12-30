@@ -9,3 +9,4 @@ cc a07f13f883d421359b87f58779f656142463adbecb4bb6f4d105df644aab494d # shrinks to
 cc e0490be5601387227a0314cf49ee37e1847ba77b74763d15c4aafdb6e2b46213 # shrinks to steps = [Enter(Paint), Round, Enter(Transform), Enter(Paint)]
 cc efcf339d8036a049ea1f3e09a4be0211369c651f59fbf9cb56cdeb082a7a444a # shrinks to steps = [Rail(Paint), Enter(Paint), Enter(Sculpt), Round, Enter(Paint)]
 cc 5c86cc9b9957916333837178fed771c4d94f733aafe77b7fc8533d8462646e2f # shrinks to steps = [Choose(24), Rail(Measure), Enter(Transform), Enter(Sculpt)]
+cc 15281358f942085ee55470e0e526407960d32153987f6c80d17877de3cfc2972 # shrinks to steps = [Choose(0), Rail(Move), Rail(Place), Rail(Paint), Rail(Brush)]
