@@ -99,7 +99,9 @@ impl Hani {
     pub(crate) fn max_strength(&self) -> f32 {
         match self.tool {
             Tool::Mask => MAX_MASK_STRENGTH,
-            Tool::Sculpt | Tool::Cut | Tool::Part | Tool::Transform | Tool::Look => MAX_STRENGTH,
+            Tool::Sculpt | Tool::Cut | Tool::Part | Tool::Transform | Tool::Look => {
+                super::most_strength(self.brush.kind)
+            }
         }
     }
 
@@ -533,7 +535,8 @@ impl Hani {
             if touch == PaintTouch::Smooth {
                 let symmetry = self.framed_symmetry();
                 let volume = self.doc.active_volume_mut();
-                brush.smooth_paint_symmetric(volume, &stamp, symmetry, MIRROR_CENTRE);
+                let stroke = &mut self.painting.stroke;
+                stroke.smooth_symmetric(volume, &brush, &stamp, symmetry, MIRROR_CENTRE);
                 continue;
             }
             // A loaded brush is upstream's stamp, reached through the coat;

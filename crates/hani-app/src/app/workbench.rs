@@ -451,8 +451,8 @@ mod tests {
         assert_eq!(app.unsaved, unsaved);
         assert_eq!(seen_from(&app.camera), seen_from(&camera), "the view of the document moved");
         assert_eq!(app.status, "back at the model, with the brush in hand");
-        // The brush made on the bench is in hand.
-        assert_eq!(app.live_brush_name(), "CREASE");
+        // The brush made on the bench is in hand, its strength changed.
+        assert_eq!(app.live_brush_name(), "CREASE, CHANGED");
         assert_eq!(app.brush.strength, 0.6);
         // And the document's own undo still undoes the document.
         update(&mut app, Message::Undo);

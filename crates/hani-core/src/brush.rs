@@ -71,7 +71,8 @@ pub mod alpha;
 // Where a stroke that builds up holds its plane. See `brush/build_up.rs`.
 mod build_up;
 pub mod compound;
-// The side of the model a stamp is on, which the paint asks.
+// What is behind the side of the model a stamp is on, and that side.
+pub(crate) mod behind;
 pub(crate) mod facing;
 // How far a smooth reaches. See `brush/reach.rs`.
 pub mod reach;

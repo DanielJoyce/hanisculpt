@@ -257,10 +257,13 @@ fn what_was_asked_of_the_old_window_closes_the_new() {
     // Told not to wait for a save.
     let scratch = Scratch::new("card-quit-saving");
     let mut app = lending_over(&scratch);
-    let _held = HeldBack::of(&app);
+    let held = HeldBack::of(&app);
     update(&mut app, Message::SaveChosen(Some(scratch.join("sculpt.hani"))));
     update(&mut app, Message::CloseRequested(gone));
     closes(&mut app, Message::WaitAnswered(crate::message::WaitChoice::GoOn));
+    // Written before its folder goes, or it makes the folder again.
+    drop(held);
+    app.autosave.writer.settle_or_fail();
     // With nothing to ask about.
     let scratch = Scratch::new("card-quit-saved");
     let mut app = lending_over(&scratch);

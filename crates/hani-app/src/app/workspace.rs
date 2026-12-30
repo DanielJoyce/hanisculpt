@@ -682,9 +682,7 @@ mod tests {
         update(&mut app, Message::WorkspaceBack);
         assert_eq!(app.desk.now, Workspace::Sculpt);
         assert_eq!(app.rail_lit(), Rail::Brush);
-        let now = app.preset_now(String::new());
-        let palette = app.studio.presets.palette();
-        assert_eq!(Hani::lit(&palette, &now), Some(4), "the brush in hand did not come back");
+        assert_eq!(app.lit(), Some(4), "the brush in hand did not come back");
         assert_eq!(app.desk.memory[Workspace::Sculpt as usize].tab, DockTab::Model);
         assert_eq!(app.expanded[PanelSection::Reshape as usize], !form);
     }
@@ -839,9 +837,7 @@ mod tests {
     fn the_number_keys_follow_the_workspace() {
         let mut app = app();
         update(&mut app, Message::LibraryKey(2));
-        let now = app.preset_now(String::new());
-        let palette = app.studio.presets.palette();
-        assert_eq!(Hani::lit(&palette, &now), Some(2));
+        assert_eq!(app.lit(), Some(2));
         update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
         update(&mut app, Message::LibraryKey(2));
         assert_eq!(app.painting.colour, app.painting.rack.rack().paints[2].rgb);
@@ -849,9 +845,7 @@ mod tests {
         update(&mut app, Message::LibraryKey(2));
         let places =
             Workspace::Transform.palette_places().expect("Transform's library is the palette's");
-        let now = app.preset_now(String::new());
-        let palette = app.studio.presets.palette();
-        assert_eq!(Hani::lit(&palette, &now), Some(places.start + 2));
+        assert_eq!(app.lit(), Some(places.start + 2));
         // Print has no library of brushes: a key there does nothing.
         update(&mut app, Message::WorkspaceChosen(Workspace::Print));
         let before = kept(&app);
@@ -893,9 +887,7 @@ mod tests {
         assert!(app.key_menu.is_none(), "the key row stayed up");
         assert_eq!(app.key_of_place(strips), Some(0));
         update(&mut app, Message::LibraryKey(0));
-        let now = app.preset_now(String::new());
-        let palette = app.studio.presets.palette();
-        assert_eq!(Hani::lit(&palette, &now), Some(strips), "the key 1 did not pick it");
+        assert_eq!(app.lit(), Some(strips), "the key 1 did not pick it");
         // Clay is on 2; put it on 1 and Clay strips goes to 2.
         let clay = place_of(&app, "Clay").expect("Clay");
         update(&mut app, Message::KeyMenuOpened(clay));

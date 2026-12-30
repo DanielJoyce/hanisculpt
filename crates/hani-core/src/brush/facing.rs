@@ -20,6 +20,11 @@
 //!   reads its mean by it, and a decal fades by it.
 //!
 //! No line is drawn by either: both are ramps in the cosine of the angle.
+//!
+//! The way a surface faces does not say all there is: a ridge's far flank is
+//! turned away and in plain sight, and the back of a fold may lean toward the
+//! stamp. What lays by a brush's reach asks `behind::takes` (`brush/behind.rs`),
+//! which asks this first.
 
 use contracts::*;
 use glam::{IVec3, Vec3};
@@ -43,7 +48,7 @@ const TURNED_AWAY: f32 = -0.1;
 /// The shortest slope of the field that says a way out by itself. On a true
 /// distance a slope is one long. In the middle of a wall a voxel or so thick
 /// it is nearly nothing, and which way it points is rounding.
-const A_SLOPE: f32 = 0.5;
+pub(super) const A_SLOPE: f32 = 0.5;
 
 /// How many lines are let down along each side of the footprint
 /// ([`on_its_side`]): 9, of which the 69 inside the brush's circle are asked.
@@ -94,6 +99,22 @@ impl Side {
     pub(crate) fn takes(&self, slope: Vec3) -> f32 {
         let by_footprint = takes(slope, self.footprint);
         if by_footprint >= 1.0 { by_footprint } else { by_footprint.max(takes(slope, self.point)) }
+    }
+
+    /// How much a surface of this `slope` is turned right about from the ground
+    /// under the footprint, 0..=1 ([`ABOUT`]).
+    #[inline]
+    pub(crate) fn opposed(&self, slope: Vec3) -> f32 {
+        let cosine = slope.dot(self.footprint) / slope.length().max(A_SLOPE);
+        ((-cosine - ABOUT.0) / (ABOUT.1 - ABOUT.0)).clamp(0.0, 1.0)
+    }
+
+    /// Whether a surface of this `slope` is more than 60 degrees from either way
+    /// of this side. Of two that are back to back, within 60 degrees or so, and
+    /// neither turned right about, one always is (arithmetic).
+    #[inline]
+    pub(crate) fn aslant(&self, slope: Vec3) -> bool {
+        slope.dot(self.footprint).min(slope.dot(self.point)) < 0.5 * slope.length()
     }
 
     /// The way the surface under the whole footprint faces.
@@ -172,6 +193,17 @@ pub(crate) fn on_its_side(volume: &Volume, stamp: &Stamp, radius: f32) -> Stamp 
 /// How near the surface, in voxels, a line is taken to have landed.
 const LANDED: f32 = 0.25;
 
+/// The cosine past side on from which a surface begins to be turned right about
+/// from the ground under a stamp, and at which it is: 110 and 120 degrees.
+///
+/// Between the far flank of a ridge and the back of a leaf that thins to its
+/// rim. Of strokes on leaves 12 by 7 mm and 0.8 to 2.4 mm thick, brushes of 2 to
+/// 6 mm, in the middle and toward the rim, the backs took paint on 4 vertices
+/// that the way they face alone keeps bare, where with no such limit it was
+/// up to 1,210 of some 2,000 a stroke; and ridges of 66 degrees are covered. From 0.4
+/// to 0.55 it was 99, and at 0.3 to 0.4 ridges of 66 are lost (measured).
+const ABOUT: (f32, f32) = (0.35, 0.5);
+
 /// How much of what a stamp lays a voxel takes, 0..=1, by the `slope` of the
 /// field there ([`crate::surface::gradient`]) and one way the side the stamp
 /// is on faces, `towards`: of length one, or nought where the brush has no
@@ -186,8 +218,8 @@ const LANDED: f32 = 0.25;
 fn takes(slope: Vec3, towards: Vec3) -> f32 {
     let along = slope.dot(towards);
     // Turned toward the stamp or side on, which is nearly all of them: no
-    // length is asked for.
-    if along >= 0.0 {
+    // length is asked for. Nor does a field that holds no number say anything.
+    if along >= 0.0 || along.is_nan() {
         return 1.0;
     }
     let cosine = along / slope.length().max(A_SLOPE);
@@ -258,4 +290,4 @@ impl<'a> Slope<'a> {
 
 #[cfg(test)]
 #[path = "facing_tests.rs"]
-mod tests;
+pub(super) mod tests;

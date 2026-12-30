@@ -20,14 +20,14 @@ use crate::volume::Volume;
 use crate::volume::plan::{Visit, visits_of};
 
 const VOXEL: f32 = 0.5;
-const RED: Rgba = [200, 30, 20, 255];
+pub(in crate::brush) const RED: Rgba = [200, 30, 20, 255];
 const GREEN: Rgba = [30, 160, 40, 255];
-const BLUE: Rgba = [20, 40, 210, 255];
+pub(in crate::brush) const BLUE: Rgba = [20, 40, 210, 255];
 
 /// Every way paint is laid by a stamp's reach. A wash and a contrast are a
 /// loaded brush here: their layer's blend pools them.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Touch {
+pub(in crate::brush) enum Touch {
     Loaded,
     Erase,
     Varnish,
@@ -41,7 +41,25 @@ const TOUCHES: [Touch; 6] =
 
 impl Touch {
     /// One stroke of it through `stamps`, as one step of undo.
-    fn stroke(self, volume: &mut Volume, radius: f32, stamps: &[Stamp], symmetry: Symmetry) {
+    pub(in crate::brush) fn stroke(
+        self,
+        volume: &mut Volume,
+        radius: f32,
+        stamps: &[Stamp],
+        symmetry: Symmetry,
+    ) {
+        self.stroke_about(volume, radius, stamps, symmetry, Vec3::ZERO);
+    }
+
+    /// The same, with the mirrors' planes through `middle`.
+    pub(in crate::brush) fn stroke_about(
+        self,
+        volume: &mut Volume,
+        radius: f32,
+        stamps: &[Stamp],
+        symmetry: Symmetry,
+        middle: Vec3,
+    ) {
         let brush = Brush { kind: BrushKind::Paint, radius, strength: 1.0, ..Brush::default() };
         let mode = if self == Touch::Erase { Mode::Erase } else { Mode::Paint };
         let lays = match self {
@@ -58,9 +76,9 @@ impl Touch {
         volume.begin_stroke();
         for stamp in stamps {
             if self == Touch::Smooth {
-                brush.smooth_paint_symmetric(volume, stamp, symmetry, Vec3::ZERO);
+                stroke.smooth_symmetric(volume, &brush, stamp, symmetry, middle);
             } else {
-                stroke.stamp_symmetric(volume, &brush, stamp, &lay, symmetry, Vec3::ZERO);
+                stroke.stamp_symmetric(volume, &brush, stamp, &lay, symmetry, middle);
             }
         }
     }
@@ -76,13 +94,13 @@ impl Touch {
     }
 }
 
-fn on(at: Vec3, normal: Vec3) -> Stamp {
+pub(in crate::brush) fn on(at: Vec3, normal: Vec3) -> Stamp {
     Stamp::new(at, normal.normalize(), BrushDirection::Add)
 }
 
 /// A solid by its distance in millimetres, inside a box of 12 mm about the
 /// middle, with `paint` on it.
-fn solid(
+pub(in crate::brush) fn solid(
     voxel: f32,
     varnish: bool,
     distance: impl Fn(Vec3) -> f32 + Sync,
@@ -101,13 +119,13 @@ fn solid(
 }
 
 /// The distance to a box of these half sides.
-fn slab(at: Vec3, half: Vec3) -> f32 {
+pub(in crate::brush) fn slab(at: Vec3, half: Vec3) -> f32 {
     let out = at.abs() - half;
     out.max(Vec3::ZERO).length() + out.max_element().min(0.0)
 }
 
 /// The paint of every voxel that can hold some.
-fn paint_of(volume: &Volume) -> Vec<(IVec3, Rgba)> {
+pub(in crate::brush) fn paint_of(volume: &Volume) -> Vec<(IVec3, Rgba)> {
     let reach = (12.0 / volume.voxel_size()) as i32;
     let side = move || -reach..=reach;
     side()
@@ -263,7 +281,10 @@ fn drawn(volume: &Volume) -> Vec<(Vec3, Vec3, Rgba)> {
 
 /// The mean coverage, 0..=1, a body is drawn with where `within` says, and
 /// the least of it.
-fn covered(volume: &Volume, within: impl Fn(Vec3, Vec3) -> bool) -> (f32, f32) {
+pub(in crate::brush) fn covered(
+    volume: &Volume,
+    within: impl Fn(Vec3, Vec3) -> bool,
+) -> (f32, f32) {
     let alphas: Vec<f32> = drawn(volume)
         .into_iter()
         .filter(|(at, normal, _)| within(*at, *normal))
