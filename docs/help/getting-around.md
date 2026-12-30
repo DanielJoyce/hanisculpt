@@ -702,10 +702,9 @@ the map is draped down it.
   dragged leaves no body: drag it out further. A map none of whose
   heights is above zero only lowers the surface, and leaves none however
   far it is dragged, nor with Ctrl or Alt
-  held, which turns it inside out to raise it. (Over a surface already
-  shaped with a brush, one under a voxel can still leave a thin body.) A
-  part of a map that does, however low, is in the body wherever the
-  surface under it lies.
+  held, which turns it inside out to raise it. A part of a map that does
+  rise by one is in the body wherever the surface under it lies, unless it
+  is a crumb of up to three voxels beside a larger part.
 
 ## Preferences
 

@@ -29,6 +29,3 @@ pub(crate) mod raw_hid;
 pub(crate) mod raw_input;
 pub(crate) mod spacemouse;
 pub(crate) mod tablet;
-// Whether the tests that make virtual pens and pucks may run (issue 194).
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) mod uinput_opt_in;

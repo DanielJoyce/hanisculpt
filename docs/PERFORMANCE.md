@@ -5132,6 +5132,17 @@ The engine's tests also cost more than they did in the morning: 458 to 470 s on 
 model at five o'clock, 495 with pull request 849. That is tests added, and
 not a slower runner.
 
+Later that day pull request 858 went red with all its tests passing: the
+application's 1,374 s of 1,326 on an EPYC 9V74, and one test 37.3 s of its 36. That
+test is `the_newest_work_is_what_is_in_a_file`, sixteen random runs of saves. Most
+of it was `hani_core::testing::field_digest`, 87 ms for a ball of 35 mm
+(measured with a clock round it on the build machine), which hashed the field a
+byte at a time and is asked for by some 250 lines of tests. It takes two voxels a
+step now, and the test makes its two files once in place of once a run. On the
+build machine the test's processor time (`time`, the load about 8 to 15) went
+from about 38 s, the mean of four, to 17 to 18.5 s, three runs. No case is
+dropped, and no cap is changed.
+
 ### Where the common operations' time goes (2026-12-23, issue 667)
 
 Fifteen operations on one large model, to say which of the engine's shared
@@ -7857,3 +7868,39 @@ mends of the hatch, clay strips keep 87 per cent, *Draw* 76, *Clay* 55 and
 So a remesh costs about 30 per cent more with *Creases* off, and less than it did
 with them on. **Not done:** a way that only a brick with a crease pays for. The
 hatch the wider reading takes away is over a whole stroke and not at its creases.
+
+### A map released as a body that is a distance (issues 284, 286, 313 and 316, 2026-12-30)
+
+Not a change made for speed: the sides of a map's own body are put right by the
+brushes' redistance, and a piece is kept by its true distance from the body before.
+`solid::lifted` alone, a release build on 4 processors, the best of 3, a ball of
+radius 200 voxels, milliseconds, what is added and what is taken:
+
+| Map | Voxels across | Before | After |
+|---|---:|---:|---:|
+| Stud | 128 | 5.4, 4.2 | 12.3, 8.4 |
+| Horn | 128 | 2.1, 2.7 | 6.4, 7.0 |
+| Shingle | 128 | 2.7, 3.9 | 12.9, 16.5 |
+| Stud | 240 | 19.1, 20.8 | 25.7, 28.4 |
+| Horn | 240 | 9.4, 10.5 | 24.0, 27.4 |
+| Shingle | 240 | 15.1, 15.0 | 45.7, 47.1 |
+
+Most of it is the redistance of the bricks that the band round a side reaches. A
+first cut solved only those with a side in them, and the Shingle at 240 was 39.6 and
+40.8. What brought it there, each read on that map: a brick read a line at a time
+took the build from 20 to 30 ms to 6 to 10; the bricks at a side solved and no
+others; and a brick's pieces found by runs of bits and not voxel by voxel
+(`label_dense`, which Split has as well, with the same labels), which took the pieces
+from 6 ms to 2. How far a point is off the body before is 1 to 2 ms.
+
+With the redistance left out a release is 12 to 21 ms at 240, no more than before. A
+ray meets the body as well then, but on a ball of radius 40 with maps 64 across 164
+to 936 voxels a map read over 0.75 of a voxel further than they are. With it, 240
+bodies seated at random have 99 such voxels between them, in 9 bodies; the first cut
+had 383, in 30. Of 480 at other seats 64, in 14, and 2.0 at the most. Those left are
+where two sides meet in a voxel, which is where the pass starts from, or in a brick no
+side comes within a voxel of. A side taken anywhere in the band leaves 87, in 6, and
+was 57 and 64 ms for the Stud.
+
+**Not done:** the Shingle at 240 voxels is 31 to 32 ms more, over the 20 a release was
+given: whole bricks are solved, where only the band about a side needs it.

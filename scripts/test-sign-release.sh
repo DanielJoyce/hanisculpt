@@ -484,6 +484,10 @@ good
 echo "newer" > "$TOY_RELEASE/update-1261-linux-x86_64"
 rule "a build below one on the page is refused" quiet "build 1261 is on the page" v0.2.0
 rm "$TOY_RELEASE/update-1261-linux-x86_64"
+: > "$TOY_RELEASE/update-99999-linux-x86_64"
+rule "and one that may be a stray file's says to delete it first" \
+    quiet "If build 99999 is not ours, delete its files from the page and" v0.2.0
+rm "$TOY_RELEASE/update-99999-linux-x86_64"
 echo "other" > "$TOY_RELEASE/update-1260-linux-x86_64"
 rule "other bytes under a published name are refused" quiet "other bytes" v0.2.0
 TOY_DOWN=update-1260-linux-x86_64 rule "and what does not come is not taken for the same" \

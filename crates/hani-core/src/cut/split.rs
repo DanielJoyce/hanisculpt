@@ -118,7 +118,7 @@ use rustc_hash::FxHashMap;
 use crate::apart::{Division, TakingApart, Undivided};
 use crate::body::{Document, GrowthGuard, MAX_BODIES, MAX_NODES, NodeId};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
-use crate::cavity::{DIRECTIONS, face_tables, neighbours_in_brick};
+use crate::cavity::{DIRECTIONS, face_tables};
 use crate::mask::{MaskField, masked};
 use crate::progress::{Progress, Shared, Steps, Stretch, Told, goes_on};
 use crate::project::charged_body;
@@ -151,7 +151,7 @@ const FACE_WORDS: usize = FACE_SLOTS / 64;
 ///
 /// A brick holds at most `BRICK_VOXELS / 2` components -- a three dimensional
 /// checkerboard, 16,384 of them -- so no real label can reach this value.
-const NO_LABEL: u16 = u16::MAX;
+pub(crate) const NO_LABEL: u16 = u16::MAX;
 
 /// Which local component each of a brick's face voxels belongs to.
 ///
@@ -203,10 +203,12 @@ struct Local {
 /// A brick's label array is 64 KB; allocating one per brick would be 22,000
 /// allocations of it on the dragon, which is most of the pass.
 #[derive(Default)]
-struct Scratch {
-    labels: Vec<u16>,
-    stack: Vec<usize>,
-    neighbours: Vec<usize>,
+pub(crate) struct Scratch {
+    pub(crate) labels: Vec<u16>,
+    /// The runs of solid voxels, a bit a voxel of its line, and the first of
+    /// each line.
+    runs: Vec<u32>,
+    begins: Vec<usize>,
 }
 
 /// Six-connected components of `d < 0.0` inside one dense brick.
@@ -223,32 +225,59 @@ struct Scratch {
 /// not -- and `>= 0.0` is the form [`crate::cavity`] settled on for the reason
 /// its own `OUTSIDE_OR_ON_IT` gives: it is the one that reads `-0.0` as
 /// outside, exactly as the mesher does.
-fn label_dense(data: &[f32; BRICK_VOXELS], scratch: &mut Scratch) -> Vec<u32> {
-    let Scratch { labels, stack, neighbours } = scratch;
+pub(crate) fn label_dense(data: &[f32; BRICK_VOXELS], scratch: &mut Scratch) -> Vec<u32> {
+    let Scratch { labels, runs, begins } = scratch;
     labels.clear();
     labels.resize(BRICK_VOXELS, NO_LABEL);
+    runs.clear();
+    begins.clear();
 
-    let mut sizes: Vec<u32> = Vec::new();
-    for seed in 0..BRICK_VOXELS {
-        if data[seed] >= 0.0 || labels[seed] != NO_LABEL {
-            continue;
-        }
-        let label = u16::try_from(sizes.len()).expect("a brick holds at most 16,384 components");
-        let mut count = 0u32;
-        labels[seed] = label;
-        stack.clear();
-        stack.push(seed);
-        while let Some(voxel) = stack.pop() {
-            count += 1;
-            neighbours_in_brick(voxel, neighbours);
-            for other in neighbours.iter() {
-                if data[*other] < 0.0 && labels[*other] == NO_LABEL {
-                    labels[*other] = label;
-                    stack.push(*other);
+    // The runs of solid voxels of each line along X, in the flat voxel order,
+    // each joined to those it touches in the line before it along Y and the one
+    // before it along Z.
+    let mut sets = Sets::new(0);
+    for (line, values) in data.as_chunks::<BRICK_DIM>().0.iter().enumerate() {
+        begins.push(runs.len());
+        let mut left =
+            (values.iter().enumerate()).fold(0_u32, |bits, (x, d)| bits | u32::from(*d < 0.0) << x);
+        while left != 0 {
+            let from = left.trailing_zeros();
+            let bits = (!(left >> from)).trailing_zeros();
+            let run = if bits == 32 { u32::MAX } else { ((1 << bits) - 1) << from };
+            left &= !run;
+            let label = sets.add();
+            for (beside, there) in [(line % BRICK_DIM > 0, 1), (line >= BRICK_DIM, BRICK_DIM)] {
+                if beside {
+                    let of = begins[line - there]..begins[line - there + 1];
+                    for (other, bits) in of.clone().zip(&runs[of]) {
+                        if bits & run != 0 {
+                            sets.union(label, other as u32);
+                        }
+                    }
                 }
             }
+            runs.push(run);
         }
-        sizes.push(count);
+    }
+    begins.push(runs.len());
+
+    // A set's root is its first run, so the roots come in the order of the
+    // first voxel of each.
+    let mut sizes: Vec<u32> = Vec::new();
+    let mut named: Vec<u16> = vec![NO_LABEL; runs.len()];
+    for (line, labels) in labels.as_chunks_mut::<BRICK_DIM>().0.iter_mut().enumerate() {
+        for run in begins[line]..begins[line + 1] {
+            let root = sets.find(run as u32) as usize;
+            if root == run {
+                named[run] =
+                    u16::try_from(sizes.len()).expect("a brick holds at most 16,384 components");
+                sizes.push(0);
+            }
+            let (label, bits) = (named[root], runs[run]);
+            sizes[usize::from(label)] += bits.count_ones();
+            let from = bits.trailing_zeros() as usize;
+            labels[from..from + bits.count_ones() as usize].fill(label);
+        }
     }
     sizes
 }
@@ -300,16 +329,23 @@ fn walk_brick(brick: &Brick, tables: &[Vec<(usize, usize)>; 6], scratch: &mut Sc
 /// arrive in; keeping the lowest means the root of a set is a property of the
 /// set alone, which is one fewer thing standing between this and the
 /// determinism pass C promises.
-struct Sets {
+pub(crate) struct Sets {
     parent: Vec<u32>,
 }
 
 impl Sets {
-    fn new(count: usize) -> Self {
+    pub(crate) fn new(count: usize) -> Self {
         Self { parent: (0..count as u32).collect() }
     }
 
-    fn find(&mut self, mut label: u32) -> u32 {
+    /// One more, by itself, and its id.
+    fn add(&mut self) -> u32 {
+        let id = self.parent.len() as u32;
+        self.parent.push(id);
+        id
+    }
+
+    pub(crate) fn find(&mut self, mut label: u32) -> u32 {
         while self.parent[label as usize] != label {
             let grandparent = self.parent[self.parent[label as usize] as usize];
             self.parent[label as usize] = grandparent;
@@ -318,7 +354,7 @@ impl Sets {
         label
     }
 
-    fn union(&mut self, one: u32, other: u32) {
+    pub(crate) fn union(&mut self, one: u32, other: u32) {
         let (one, other) = (self.find(one), self.find(other));
         if one == other {
             return;
@@ -2241,6 +2277,50 @@ mod tests {
                 1,
                 "a part escaped the folder its source was in"
             );
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+
+        /// The pieces of a brick by runs of bits are those a flood from each voxel
+        /// in turn finds, numbered in the order of their first voxels.
+        #[test]
+        fn a_bricks_pieces_are_what_a_flood_finds(seed in 1_u32.., solid in 1_u32..100) {
+            let mut state = seed;
+            let mut data = [0.0; BRICK_VOXELS];
+            for value in &mut data {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                *value = if state % 100 < solid { -1.0 } else { 0.0 };
+            }
+            let mut scratch = Scratch::default();
+            let sizes = label_dense(&data, &mut scratch);
+            let mut flooded = vec![NO_LABEL; BRICK_VOXELS];
+            let mut counts = Vec::new();
+            let mut beside = Vec::new();
+            for first in 0..BRICK_VOXELS {
+                if data[first] >= 0.0 || flooded[first] != NO_LABEL {
+                    continue;
+                }
+                let label = counts.len() as u16;
+                flooded[first] = label;
+                let (mut piece, mut done) = (vec![first], 0);
+                while done < piece.len() {
+                    crate::cavity::neighbours_in_brick(piece[done], &mut beside);
+                    for other in &beside {
+                        if data[*other] < 0.0 && flooded[*other] == NO_LABEL {
+                            flooded[*other] = label;
+                            piece.push(*other);
+                        }
+                    }
+                    done += 1;
+                }
+                counts.push(piece.len() as u32);
+            }
+            proptest::prop_assert!(sizes == counts);
+            proptest::prop_assert!(scratch.labels == flooded);
         }
     }
 }
