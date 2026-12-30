@@ -311,7 +311,9 @@ impl ReferenceRenderer {
             bytemuck::bytes_of(&OverlayUniforms {
                 view_projection: view_projection.to_cols_array_2d(),
                 srgb_target: u32::from(self.srgb_target),
-                padding: [0; 3],
+                _pad0: 0,
+                _pad1: 0,
+                _pad2: 0,
             }),
         );
         self.drawn.clear();

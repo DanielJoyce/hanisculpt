@@ -38,6 +38,9 @@ pub mod testing;
 // A boolean row tinted by what it does. See `tint.rs`.
 pub mod thumbnail;
 pub mod tint;
+// What the shaders are told is what they read. See `uniform_tests.rs`.
+#[cfg(test)]
+mod uniform_tests;
 
 pub use frustum::Frustum;
 pub use lights::{Light, LightBlock, MAX_LIGHTS, Material, Rig, Surface};
