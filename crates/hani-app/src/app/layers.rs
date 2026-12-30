@@ -16,7 +16,7 @@ use hani_core::{Change, Entry, NodeId};
 use iced::widget::{button, checkbox, column, pick_list, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
-use super::Hani;
+use super::{BodyInHand, Hani};
 use crate::icon;
 use crate::message::{LayersMessage, Message, PanelSection};
 use crate::theme;
@@ -331,7 +331,7 @@ impl Hani {
                 Change::LayersAdded { body, ids, active }
             }
         };
-        self.commit(Entry::new(vec![change]), name);
+        self.commit(Entry::new(vec![change]), BodyInHand::Stays, name);
         self.painting.layers.going =
             going.map(|(body, layer, kind)| (body, layer, kind, self.history.revision()));
     }

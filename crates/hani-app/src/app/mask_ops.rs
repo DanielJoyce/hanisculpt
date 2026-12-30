@@ -216,7 +216,7 @@ impl Hani {
         let body = self.doc.active();
         let edit = self.doc.active_volume_mut().flip_mask_polarity();
         let done = format!("inverted the mask on {}", self.active_body_name());
-        self.commit(Entry::stroke(body, edit), done.clone());
+        self.commit(Entry::stroke(body, edit), BodyInHand::Stays, done.clone());
         // The picture follows from `publish_mask_view`, which `update` runs
         // after every message: the polarity is a uniform and not a vertex
         // attribute, so there is deliberately nothing to remesh. The thumbnail
@@ -248,7 +248,11 @@ impl Hani {
     /// put the picture back in step with it.
     fn commit_whole_mask(&mut self, body: NodeId, previous: MaskField, done: String) {
         self.status = done.clone();
-        self.commit(Entry::new(vec![Change::WholeMask { body, mask: Box::new(previous) }]), done);
+        self.commit(
+            Entry::new(vec![Change::WholeMask { body, mask: Box::new(previous) }]),
+            BodyInHand::Stays,
+            done,
+        );
         self.thumbs.geometry_changed(body);
         self.remesh_dirty();
     }
@@ -559,7 +563,7 @@ impl Hani {
             None => done.clone(),
             Some(_) => format!("{done}: {}", split_advice(touched_active, touched)),
         };
-        self.commit(Entry::new(changes), done);
+        self.commit(Entry::new(changes), BodyInHand::Stays, done);
     }
 
     /// Split the active body in two along its mask.

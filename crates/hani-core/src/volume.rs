@@ -2865,6 +2865,12 @@ impl Volume {
             now
         });
 
+        // As a stroke's end does, and for its reason: the relief is told of
+        // the change before anyone asks it. A brush that asked first found it
+        // out of date and began an empty one, and the films near the next
+        // change waited for chunks that nobody was working out.
+        self.refresh_relief();
+
         StrokeEdit::from_parts(inverse, loose(mask_inverse), polarity)
             .with_paints(loose(paint_inverse))
             .with_drifts(loose(drift_inverse))
