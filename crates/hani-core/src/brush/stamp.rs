@@ -129,6 +129,11 @@
 //! outside that is read, since nothing outside it is visited. With a mirror
 //! the copies are of the boxes.
 //!
+//! **And a stamp that is set down and not dragged** ([`StampGesture::press_once`],
+//! what a row lays) has a copy that is no larger than it needs, and of no more
+//! than what it will visit and the reads from there, since no other press comes
+//! to read the rest.
+//!
 //! The same field and the same undo entry as visiting every voxel of every
 //! brick from copies of the whole boxes, to the bit:
 //! the tests on `drags_both_ways` and the property test beside them.
@@ -139,6 +144,7 @@ use glam::{IVec3, Vec3};
 use super::alpha::Alpha;
 use super::{Flip, Skipping, Symmetry, Writable};
 use crate::brick::{BRICK_DIM, BrickCoord, NARROW_BAND};
+use crate::paint::field::bricks_between;
 use crate::region::FieldRegion;
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
@@ -152,7 +158,8 @@ use crate::volume::{BrickPreview, BrickVerdict, Volume};
 pub const MAX_STAMP_SIDE: i32 = 320;
 
 /// How much bigger than it needs a copy is taken, so that a drag growing a
-/// pixel at a time does not copy the field again at every pixel.
+/// pixel at a time does not copy the field again at every pixel. A stamp set
+/// down once ([`StampGesture::press_once`]) grows no more than this: 1.
 const GROWTH: f32 = 1.25;
 
 /// Where a stamp goes and how big it is.
@@ -195,6 +202,8 @@ struct Twin {
     lo: IVec3,
     hi: IVec3,
     locked: FieldRegion,
+    /// The box `locked` is a copy of, less the voxel more on every side.
+    copied: (IVec3, IVec3),
     /// Which bricks the copy covers held one value throughout when it was
     /// taken.
     fills: Fills,
@@ -552,6 +561,9 @@ pub struct StampGesture {
     twins: Vec<Twin>,
     count: usize,
     active: bool,
+    /// Whether one press is all of the gesture, so that its copies are of what
+    /// that press reads and no more.
+    once: bool,
     /// The tallest stamp the copies in hand can serve. A read lands up to a
     /// stamp's height from the voxel it is for, so a copy padded for one
     /// height is not good for a taller stamp even inside the same box.
@@ -591,6 +603,25 @@ impl StampGesture {
     pub fn end(&mut self) {
         self.count = 0;
         self.active = false;
+        self.once = false;
+    }
+
+    /// A whole gesture of one press: a stamp of a row, which is set down as it
+    /// is and never dragged. What it presses is what [`StampGesture::apply`]
+    /// does, and it copies no more of the field than it reads.
+    pub fn press_once(
+        &mut self,
+        volume: Writable<'_>,
+        alpha: &Alpha,
+        placement: &Placement,
+        symmetry: Symmetry,
+        mirror_centre: Vec3,
+    ) -> Result<(), StampError> {
+        self.begin();
+        self.once = true;
+        let pressed = self.apply(volume, alpha, placement, symmetry, mirror_centre);
+        self.end();
+        pressed
     }
 
     /// Give the gesture up: the field is put back as it was, and the
@@ -679,6 +710,8 @@ impl StampGesture {
     ) -> Result<(), StampError> {
         let volume: &mut Volume = &mut volume;
         debug_assert!(self.active, "a stamp applied outside a gesture");
+        debug_assert!(!self.once || self.count == 0, "a second press of a gesture of one");
+        let growth = if self.once { 1.0 } else { GROWTH };
         let voxel_size = volume.voxel_size();
         let Some(frame) = Frame::of(placement) else {
             self.put_back(volume, skipping);
@@ -743,7 +776,7 @@ impl StampGesture {
             self.put_back(volume, skipping);
             self.count = 0;
             let centres: Vec<Vec3> = frames.iter().map(|frame| frame.centre).collect();
-            let locks = Locks::of(volume, &centres, &boxes, reach, lift)?;
+            let locks = Locks::of(volume, &centres, &boxes, reach, lift, growth)?;
             while self.twins.len() < frames.len() {
                 self.twins.push(Twin::default());
             }
@@ -756,15 +789,18 @@ impl StampGesture {
                 twin.lo = *lo;
                 twin.hi = *hi;
                 let (least, most) = if self.narrow {
-                    swept(&prism_of(frame, GROWTH), *lo, *hi, voxel_size)
+                    swept(&prism_of(frame, growth), *lo, *hi, voxel_size)
                 } else {
                     (*lo, *hi)
                 };
                 let (least, most) = (least - locks.pad, most + locks.pad);
-                volume.snapshot(least, most, &mut twin.locked);
+                if !self.once {
+                    volume.snapshot(least, most, &mut twin.locked);
+                }
                 // What the copy holds, brick by brick, and nothing of the
                 // box changed yet: the volume is the copy.
                 twin.fills.build(volume, least, most);
+                twin.copied = (least, most);
                 let (_, size) = twin.bricks();
                 twin.reached.clear();
                 twin.reached.resize(size.element_product() as usize, false);
@@ -793,6 +829,29 @@ impl StampGesture {
             std::mem::swap(&mut self.twins[index].reaching, &mut reaching);
         }
         self.reaching = reaching;
+
+        if self.once {
+            // The copies, now that it is known what will be visited. A voxel
+            // in two twins' boxes may be moved by either, whichever's edit it
+            // is, so each copy has what of its box any of them visits.
+            let visited: Vec<BrickCoord> = self.twins[..self.count]
+                .iter()
+                .flat_map(|twin| {
+                    let (min, size) = twin.bricks();
+                    let bricks = bricks_between(min, min + size - IVec3::ONE);
+                    bricks.filter(|coord| twin.reaching[twin.slot(*coord)])
+                })
+                .collect();
+            for twin in &mut self.twins[..self.count] {
+                let (lo, hi) = (twin.lo, twin.hi);
+                let parts = visited
+                    .iter()
+                    .map(|coord| (lo.max(coord.origin()), hi.min(coord.max_voxel())))
+                    .filter(|(from, to)| from.cmple(*to).all());
+                let (least, most) = twin.copied;
+                volume.snapshot_round(least, most, &mut twin.locked, press.reads, parts);
+            }
+        }
 
         let twins = &self.twins[..self.count];
         let stamps = self.stamps.as_slice();
@@ -927,7 +986,7 @@ impl Locks {
     /// would do is the one judged**: the box no wider than the stamp needs
     /// and the copy padded for this height and no taller. The room to grow
     /// is a convenience, taken where there is room for it, and must not be
-    /// what makes a stamp too big.
+    /// what makes a stamp too big. `growth` is how much of it: [`GROWTH`].
     ///
     /// A copy is judged whole, its padding with it. The box alone was
     /// judged, against [`MAX_STAMP_SIDE`], and the padding is a stamp's
@@ -944,6 +1003,7 @@ impl Locks {
         needed: &[(IVec3, IVec3)],
         reach: f32,
         lift: f32,
+        growth: f32,
     ) -> Result<Self, StampError> {
         let voxel_size = volume.voxel_size();
         // A read lands up to the height away along the normal, and the
@@ -959,11 +1019,11 @@ impl Locks {
         }
         // Padded for a taller stamp than this one where that fits, for the
         // reason the box is grown: a drag growing a pixel at a time.
-        let taller = lift * GROWTH;
+        let taller = lift * growth;
         let lift_covered =
             if needed.iter().all(|needed| holds(*needed, pad_for(taller))) { taller } else { lift };
         let pad = pad_for(lift_covered);
-        let grown = Vec3::splat(reach * GROWTH);
+        let grown = Vec3::splat(reach * growth);
         let boxes = centres
             .iter()
             .zip(needed)
@@ -2259,6 +2319,47 @@ mod tests {
         }
     }
 
+    /// A stamp set down once is, to the bit, the field that a press visiting
+    /// every brick of its box leaves, under every mirror, and copies less of
+    /// the field than a press that may be dragged on.
+    #[test]
+    fn a_stamp_set_down_once_is_a_press_and_copies_less() {
+        let blob = off_centre();
+        for mirrors in 0..4 {
+            let (symmetry, named) = mirrored(mirrors);
+            // The second nearly on the mirrors, where two twins have a voxel.
+            for (out, share) in
+                [(Vec3::new(0.5, 1.0, 0.6), 0.4), (Vec3::new(0.06, 1.0, 0.05), -0.3)]
+            {
+                let placement = on_a_ball(DRAGGED, out, Vec3::X, 3.0, 3.0 * share);
+                let (mut once, mut dragged, mut visiting) =
+                    (ball(0.25, DRAGGED), ball(0.25, DRAGGED), ball(0.25, DRAGGED));
+                let mut scratch = BrushScratch::new();
+                let (pressed, copied) = counted(|| {
+                    let field = scratch.settle(&mut once);
+                    StampGesture::new().press_once(field, &blob, &placement, symmetry, Vec3::ZERO)
+                });
+                assert_eq!(pressed, Ok(()));
+                let mut press = |volume: &mut Volume, skipping| {
+                    let mut gesture = StampGesture::new();
+                    gesture.begin();
+                    let field = scratch.settle(volume);
+                    gesture
+                        .apply_where(field, &blob, &placement, symmetry, Vec3::ZERO, skipping)
+                        .expect("a press that fits");
+                };
+                let ((), all) = counted(|| press(&mut dragged, Skipping::On));
+                press(&mut visiting, Skipping::Off);
+                let what = format!("{named}, out {out}");
+                crate::testing::assert_same_bits(&once, &visiting, &what);
+                assert!(
+                    copied.copied_bytes * 3 < all.copied_bytes * 2,
+                    "{what}: {copied:?} once and {all:?} of a drag"
+                );
+            }
+        }
+    }
+
     /// The drags the three tests below take between them, `mirrors` each:
     /// from every way out of the ball under none, one and two, raised and
     /// engraved by turns, so that each way out and each mirror is met both
@@ -2970,7 +3071,7 @@ mod tests {
                     volume.voxel_bounds(*centre - Vec3::splat(reach), *centre + Vec3::splat(reach))
                 })
                 .collect();
-            Locks::of(&volume, &centres, &needed, reach, lift).map(|locks| {
+            Locks::of(&volume, &centres, &needed, reach, lift, GROWTH).map(|locks| {
                 locks
                     .boxes
                     .iter()

@@ -10,6 +10,7 @@
 use super::*;
 use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::brush::{BrushDirection, BrushKind};
+use crate::tally::{Grid, counted};
 use crate::testing::mask_dab;
 use glam::IVec3;
 
@@ -350,5 +351,46 @@ fn sculpting_through_a_mask_this_brush_painted_leaves_the_field_alone() {
             expected,
             "a fully masked stroke moved the field at step {step}"
         );
+    }
+}
+
+/// A stamp of the mask's brush is asked about the voxels of its ball, and not
+/// about the rest of the bricks it is in.
+#[test]
+fn a_mask_stamp_visits_its_ball() {
+    for op in [MaskOp::Raise, MaskOp::Blur] {
+        let mut volume = sphere();
+        let (point, normal) = surface(&volume);
+        let stamp = Stamp::new(point, normal, BrushDirection::Add);
+        if op == MaskOp::Blur {
+            // Something of more than one value to blur, everywhere.
+            volume.edit_mask(IVec3::splat(-64), IVec3::splat(64), |voxel, _, _| {
+                (voxel.element_sum() & 1) as u8 * 200
+            });
+        }
+        let brush = Brush { radius: 20.0, ..brush(BrushKind::Draw) };
+        let ((), tally) = counted(|| {
+            let mut scratch = BrushScratch::new();
+            let mut stroke = MaskStroke::new(op);
+            stroke.stamp(&brush, &mut volume, &stamp, Symmetry::OFF, Vec3::ZERO, &mut scratch);
+        });
+        // Three voxels for the rim: the ball is narrowed to with room for a
+        // rounding.
+        let ball = (4.0 / 3.0 * std::f64::consts::PI * 23.0_f64.powi(3)) as u64;
+        let visited = tally.visited_in(Grid::Mask);
+        assert!((1..=ball).contains(&visited), "{op:?}: {visited} visited, {ball} in the ball");
+    }
+}
+
+/// The bytes a cast rounds to are the ones the library's rounding gives.
+#[test]
+fn a_byte_is_rounded_as_the_library_rounds() {
+    let near = |value: f32| [value.next_down(), value, value.next_up()];
+    for half in 0..=510 {
+        for value in near(half as f32 * 0.5).into_iter().chain(near(half as f32 * 0.5 + 0.2)) {
+            let clamped = |value: f32| value.clamp(0.0, 255.0) as u8;
+            assert_eq!(byte_near(value), clamped(value.round()), "{value} to the nearest");
+            assert_eq!(byte_up(value), clamped(value.ceil()), "{value} up");
+        }
     }
 }

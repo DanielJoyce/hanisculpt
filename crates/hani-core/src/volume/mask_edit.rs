@@ -10,7 +10,8 @@ use crate::brick::BrickCoord;
 use crate::tally::{self, Grid, Part};
 
 use super::plan::{BrickPreview, BrickVerdict, Plan, Visit};
-use super::{Leave, Volume};
+use super::settled::{Ball, Bits};
+use super::{Held, Leave, Volume};
 
 impl Volume {
     /// Apply `edit` to the protection of every voxel in an inclusive voxel box.
@@ -89,13 +90,20 @@ impl Volume {
     ///
     /// `edit` is handed the state the visit carries, which is that brick's
     /// alone and so may be written, the voxel, its index in its brick, its
-    /// world position and its resolved protection.
+    /// world position and its resolved protection. It changes nothing outside
+    /// the ball `within`, by its centre and radius in world units, and is not
+    /// asked about what is.
     pub(crate) fn edit_mask_bricks<T: Send>(
         &mut self,
         visits: &mut [Visit<T>],
+        (centre, radius): (Vec3, f32),
         edit: impl Fn(&mut T, IVec3, usize, Vec3, u8) -> u8 + Sync,
     ) {
-        self.write_mask(visits, None, edit);
+        let ball = Ball::new(centre, radius, self.voxel_size);
+        let leave = |coord: BrickCoord, _: Held<'_, u8>, lines: &mut Bits| {
+            ball.leave_outside(coord, lines);
+        };
+        self.write_mask(visits, Some(&leave), edit);
     }
 
     fn write_mask<T: Send>(

@@ -29,7 +29,7 @@ pub use settled::Settled;
 // alike. See `volume/plan.rs`.
 pub(crate) mod plan;
 pub use plan::{BrickPreview, BrickVerdict, PlanStats};
-use plan::{PARALLEL_VOXEL_THRESHOLD, Plan, Visit};
+use plan::{PARALLEL_VOXEL_THRESHOLD, Plan, Visit, visits_of};
 
 // What a write changed of a brick, which is what is marked for the remesh.
 // See `volume/altered.rs`.
@@ -358,6 +358,76 @@ struct EditScratch {
     lines_wanted: Vec<BrickCoord>,
     /// Bricks lifted out of the map by the parallel path.
     taken: Vec<Taken>,
+}
+
+/// An edit that has been planned and not written: [`Volume::plan_edit`].
+pub(crate) struct Planned {
+    /// The volume's own, with the plan in it.
+    scratch: EditScratch,
+    reach: i32,
+    use_mask: bool,
+    /// The field that it was planned on ([`Volume::field_generation`]).
+    generation: u64,
+}
+
+impl Planned {
+    /// What of a copy of the box `lo` to `hi` the edit can read, reading
+    /// `reads` voxels from each it visits.
+    fn reads_of(&self, lo: IVec3, hi: IVec3, reads: i32) -> Wanted {
+        let visits = self.scratch.plan.visits.iter();
+        Wanted::of(lo, hi, reads, visits.map(|visit| (visit.lo, visit.hi)))
+    }
+}
+
+/// What of a box is wanted of a copy of it: of each brick one box, which
+/// holds every part asked for of that brick.
+struct Wanted {
+    min: IVec3,
+    size: IVec3,
+    /// The inclusive voxel box of each brick, X fastest from `min`, and one
+    /// that ends before it begins for a brick with nothing asked of it.
+    boxes: Vec<(IVec3, IVec3)>,
+}
+
+impl Wanted {
+    const NOTHING: (IVec3, IVec3) = (IVec3::MAX, IVec3::MIN);
+
+    /// The inclusive boxes `parts` and `reads` voxels round each, as much of
+    /// them as is in the copy of the box `lo` to `hi`, which has a voxel more
+    /// on every side.
+    fn of(lo: IVec3, hi: IVec3, reads: i32, parts: impl Iterator<Item = (IVec3, IVec3)>) -> Self {
+        let round = IVec3::splat(reads);
+        let (lo, hi) = (lo - IVec3::ONE, hi + IVec3::ONE);
+        let min = BrickCoord::containing(lo).0;
+        let size = BrickCoord::containing(hi).0 - min + IVec3::ONE;
+        let count = size.element_product() as usize;
+        let mut wanted = Self { min, size, boxes: vec![Self::NOTHING; count] };
+        for (from, to) in parts {
+            for part in visits_of((from - round).max(lo), (to + round).min(hi)) {
+                let slot = wanted.slot(part.coord);
+                let (least, most) = wanted.boxes[slot];
+                wanted.boxes[slot] = (least.min(part.lo), most.max(part.hi));
+            }
+        }
+        wanted
+    }
+
+    fn slot(&self, coord: BrickCoord) -> usize {
+        let at = coord.0 - self.min;
+        (at.x + self.size.x * (at.y + self.size.y * at.z)) as usize
+    }
+
+    fn of_brick(&self, coord: BrickCoord) -> (IVec3, IVec3) {
+        self.boxes[self.slot(coord)]
+    }
+
+    fn voxels(&self) -> usize {
+        let of = |(from, to): &(IVec3, IVec3)| match from.cmple(*to).all() {
+            true => (*to - *from + IVec3::ONE).element_product() as usize,
+            false => 0,
+        };
+        self.boxes.iter().map(of).sum()
+    }
 }
 
 /// One brick's protection, resolved once per brick and applied per voxel.
@@ -2115,11 +2185,14 @@ impl Volume {
     /// one core moves that at about the speed one core can write memory, which
     /// was a third of the whole stamp.
     ///
+    /// For a stamp, which knows what it will visit, there is a copy of no more
+    /// than that ([`Volume::plan_edit`]).
+    ///
     /// Every element of the box is written exactly once -- the bricks tile it
     /// -- which is what lets [`FieldRegion::resize`] hand back a dirty buffer
     /// rather than zeroing it first.
     pub fn snapshot(&self, lo: IVec3, hi: IVec3, region: &mut FieldRegion) {
-        self.snapshot_of(lo, hi, region, |coord| self.bricks.get(&coord));
+        self.snapshot_of(lo, hi, None, region, |coord| self.bricks.get(&coord));
     }
 
     /// [`Volume::snapshot`] of the field **as it was before the open
@@ -2132,7 +2205,7 @@ impl Volume {
     /// `brush::compound::layer`, and [`Volume::edit_paint_bricks`], which is
     /// the same idea for paint.
     pub fn snapshot_before(&self, lo: IVec3, hi: IVec3, region: &mut FieldRegion) {
-        self.snapshot_of(lo, hi, region, |coord| self.brick_before(coord));
+        self.snapshot_of(lo, hi, None, region, |coord| self.brick_before(coord));
     }
 
     /// The brick at `coord` as it was before the open stroke: out of the
@@ -2176,16 +2249,67 @@ impl Volume {
         self.sampler_before().gradient(point)
     }
 
-    /// The copy [`Volume::snapshot`] and [`Volume::snapshot_before`] share,
-    /// with where a brick comes from left to the caller.
+    /// What an edit planned by [`Volume::plan_edit`] can read of the field,
+    /// copied into `region` as [`Volume::snapshot`] of the box `lo` to `hi`
+    /// would have it, and no more than that: `reads` voxels round each part of
+    /// the box that the edit visits.
+    ///
+    /// Most of the box of a large brush is bricks that its plan leaves out, so
+    /// the plan comes first and the copy after it (issue 53). A voxel further
+    /// than `reads` from every one visited may hold anything: where debug
+    /// assertions are on it is not a number, so that an edit which reads one is
+    /// found out.
+    pub(crate) fn snapshot_for(
+        &self,
+        planned: &Planned,
+        lo: IVec3,
+        hi: IVec3,
+        reads: i32,
+        region: &mut FieldRegion,
+    ) {
+        let wanted = planned.reads_of(lo, hi, reads);
+        self.snapshot_of(lo, hi, Some(&wanted), region, |coord| self.bricks.get(&coord));
+    }
+
+    /// [`Volume::snapshot_for`] of the field as it was before the open stroke,
+    /// as [`Volume::snapshot_before`] has it.
+    pub(crate) fn snapshot_before_for(
+        &self,
+        planned: &Planned,
+        lo: IVec3,
+        hi: IVec3,
+        reads: i32,
+        region: &mut FieldRegion,
+    ) {
+        let wanted = planned.reads_of(lo, hi, reads);
+        self.snapshot_of(lo, hi, Some(&wanted), region, |coord| self.brick_before(coord));
+    }
+
+    /// [`Volume::snapshot`] of the box `lo` to `hi`, of no more of it than the
+    /// inclusive boxes `parts` and `reads` voxels round each.
+    pub(crate) fn snapshot_round(
+        &self,
+        lo: IVec3,
+        hi: IVec3,
+        region: &mut FieldRegion,
+        reads: i32,
+        parts: impl Iterator<Item = (IVec3, IVec3)>,
+    ) {
+        let wanted = Wanted::of(lo, hi, reads, parts);
+        self.snapshot_of(lo, hi, Some(&wanted), region, |coord| self.bricks.get(&coord));
+    }
+
+    /// The copy that the snapshots of the field share, with where a brick
+    /// comes from left to the caller.
     fn snapshot_of<'a>(
         &'a self,
         lo: IVec3,
         hi: IVec3,
+        wanted: Option<&Wanted>,
         region: &mut FieldRegion,
         brick_at: impl Fn(BrickCoord) -> Option<&'a Brick> + Sync,
     ) {
-        Self::copy_box(lo, hi, region, brick_at, |brick, from, row| match brick {
+        Self::copy_box(lo, hi, wanted, region, brick_at, |brick, from, row| match brick {
             None => row.fill(OUTSIDE),
             Some(Brick::Uniform(value)) => row.fill(*value),
             Some(Brick::Dense(data)) => row.copy_from_slice(&data[from..from + row.len()]),
@@ -2194,15 +2318,17 @@ impl Volume {
 
     /// The copy itself, of the field or of the mask: `held` finds what is at
     /// a brick, once for each plane of it, and `lay` writes a run along X of
-    /// it, from the index in the brick it is given.
+    /// it, from the index in the brick it is given. All of the box, or what is
+    /// `wanted` of it.
     fn copy_box<B>(
         lo: IVec3,
         hi: IVec3,
+        wanted: Option<&Wanted>,
         region: &mut FieldRegion,
         held: impl Fn(BrickCoord) -> B + Sync,
         lay: impl Fn(&B, usize, &mut [f32]) + Sync,
     ) {
-        /// Samples in the box below which the copy stays on one core.
+        /// Samples to copy below which the copy stays on one core.
         const PARALLEL_SNAPSHOT_THRESHOLD: usize = 8 * BRICK_VOXELS;
 
         let _copying = tally::during(Part::Copying);
@@ -2210,7 +2336,13 @@ impl Volume {
         let hi = hi + IVec3::ONE;
         let size = hi - lo + IVec3::ONE;
         let values = region.resize(lo, hi);
-        tally::copied(|| size_of_val(&*values));
+        // See [`Volume::snapshot_for`].
+        #[cfg(debug_assertions)]
+        if wanted.is_some() {
+            values.fill(f32::NAN);
+        }
+        let samples = wanted.map_or(values.len(), Wanted::voxels);
+        tally::copied(|| samples * size_of::<f32>());
 
         let b_min = BrickCoord::containing(lo).0;
         let b_max = BrickCoord::containing(hi).0;
@@ -2222,14 +2354,17 @@ impl Volume {
                 for bx in b_min.x..=b_max.x {
                     let coord = BrickCoord::new(bx, by, bz);
                     let brick_lo = coord.origin();
-                    let brick_hi = coord.max_voxel();
+                    let (part_lo, part_hi) = match wanted {
+                        None => (brick_lo, coord.max_voxel()),
+                        Some(wanted) => wanted.of_brick(coord),
+                    };
 
                     // The part of this brick's column that falls inside the box.
-                    let from_x = lo.x.max(brick_lo.x);
-                    let to_x = hi.x.min(brick_hi.x);
-                    let from_y = lo.y.max(brick_lo.y);
-                    let to_y = hi.y.min(brick_hi.y);
-                    if from_x > to_x || from_y > to_y {
+                    let from_x = lo.x.max(part_lo.x);
+                    let to_x = hi.x.min(part_hi.x);
+                    let from_y = lo.y.max(part_lo.y);
+                    let to_y = hi.y.min(part_hi.y);
+                    if from_x > to_x || from_y > to_y || wz < part_lo.z || wz > part_hi.z {
                         continue;
                     }
 
@@ -2249,7 +2384,7 @@ impl Volume {
             }
         };
 
-        if values.len() >= PARALLEL_SNAPSHOT_THRESHOLD {
+        if samples >= PARALLEL_SNAPSHOT_THRESHOLD {
             values.par_chunks_mut(plane).enumerate().for_each(|(index, slab)| {
                 fill_plane(lo.z + index as i32, slab);
             });
@@ -2426,6 +2561,52 @@ impl Volume {
         decide: impl Fn(&BrickPreview) -> BrickVerdict,
         edit: impl VoxelEdit,
     ) {
+        let planned = self.plan_edit(v_min, v_max, reach, use_mask, decide);
+        self.write_planned_leaving(planned, settled, given, edit);
+    }
+
+    /// The first half of [`Volume::edit_voxels_where`]: which bricks of the box
+    /// the edit will visit, and how much of each. The second is
+    /// [`Volume::write_planned`], and nothing may write this body between them.
+    ///
+    /// For an edit that reads a copy of the field: what it visits says how much
+    /// of the field it can read ([`Volume::snapshot_for`]).
+    pub(crate) fn plan_edit(
+        &mut self,
+        v_min: IVec3,
+        v_max: IVec3,
+        reach: i32,
+        use_mask: bool,
+        decide: impl Fn(&BrickPreview) -> BrickVerdict,
+    ) -> Planned {
+        // Lifted off the volume, and put back when the edit is written, so
+        // that the next stamp reuses the same allocations.
+        let mut scratch = std::mem::take(&mut self.scratch);
+        let mask = use_mask.then_some(&self.mask);
+        self.plan_visits(v_min, v_max, reach, mask, decide, &mut scratch.plan);
+        Planned { scratch, reach, use_mask, generation: self.field_generation }
+    }
+
+    /// Write the edit that [`Volume::plan_edit`] planned. `settled` is
+    /// [`Volume::edit_voxels_where`]'s.
+    pub(crate) fn write_planned(
+        &mut self,
+        planned: Planned,
+        settled: Settled,
+        edit: impl VoxelEdit,
+    ) {
+        self.write_planned_leaving(planned, settled, None, edit);
+    }
+
+    fn write_planned_leaving(
+        &mut self,
+        planned: Planned,
+        settled: Settled,
+        given: Option<&Leave<'_>>,
+        edit: impl VoxelEdit,
+    ) {
+        let Planned { mut scratch, reach, use_mask, generation } = planned;
+        debug_assert_eq!(generation, self.field_generation, "written since it was planned");
         // What a test compares a skip against: the same edit, every voxel
         // visited.
         #[cfg(test)]
@@ -2433,15 +2614,12 @@ impl Volume {
             if settled::off() { (None, Settled::NONE) } else { (given, settled) };
         let ball =
             settled.within.map(|(centre, radius)| Ball::new(centre, radius, self.voxel_size));
-        // Both lifted off the volume for the duration so the planning phase can
-        // hold them while borrowing the brick map, and put back at the end so
-        // the next stamp reuses the same allocations. See the note above on why
-        // the mask has to travel this way rather than as a parameter.
         let _visiting = tally::during(Part::Visiting(Grid::Field));
-        let mut scratch = std::mem::take(&mut self.scratch);
+        // Lifted off the volume while the bricks are written, and put back at
+        // the end. See the note on [`Volume::edit_voxels_where`] on why the
+        // mask has to travel this way rather than as a parameter.
         let mask = std::mem::take(&mut self.mask);
         let masking = use_mask.then_some(&mask);
-        self.plan_visits(v_min, v_max, reach, masking, decide, &mut scratch.plan);
 
         let voxels = scratch.plan.stats.voxels_visited;
 
@@ -3064,11 +3242,36 @@ impl Volume {
     /// own rule, so the average is available at every voxel of the core box
     /// without a bounds check at the rim.
     pub fn snapshot_mask(&self, lo: IVec3, hi: IVec3, region: &mut FieldRegion) {
+        self.snapshot_mask_of(lo, hi, None, region);
+    }
+
+    /// [`Volume::snapshot_mask`] of no more of the box than the inclusive boxes
+    /// `parts` and `reads` voxels round each, as [`Volume::snapshot_round`] is
+    /// of the field.
+    pub(crate) fn snapshot_mask_round(
+        &self,
+        lo: IVec3,
+        hi: IVec3,
+        region: &mut FieldRegion,
+        reads: i32,
+        parts: impl Iterator<Item = (IVec3, IVec3)>,
+    ) {
+        self.snapshot_mask_of(lo, hi, Some(&Wanted::of(lo, hi, reads, parts)), region);
+    }
+
+    fn snapshot_mask_of(
+        &self,
+        lo: IVec3,
+        hi: IVec3,
+        wanted: Option<&Wanted>,
+        region: &mut FieldRegion,
+    ) {
         let mask = &self.mask;
         let read = |byte| f32::from(mask.resolve(byte));
         Self::copy_box(
             lo,
             hi,
+            wanted,
             region,
             |coord| mask.slab(coord),
             |slab, from, row| match slab {

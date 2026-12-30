@@ -43,7 +43,7 @@
 
 use glam::{IVec3, Vec3};
 
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, INSIDE, OUTSIDE};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE};
 
 pub(super) const DIM: usize = BRICK_DIM;
 const _: () = assert!(DIM == 32, "a line of a brick is held in a u32");
@@ -145,6 +145,27 @@ impl Ball {
                 f64::from(centre.z) / voxel,
             ],
             reach_squared: reach * reach,
+        }
+    }
+
+    /// Mark, in the lines of bits an edit is asked which voxels of a brick it
+    /// would leave as they are ([`Volume::edit_voxels_leaving`]), every voxel
+    /// of the brick at `coord` that is out of the ball.
+    ///
+    /// [`Volume::edit_voxels_leaving`]: crate::Volume::edit_voxels_leaving
+    pub(super) fn leave_outside(&self, coord: BrickCoord, lines: &mut Bits) {
+        let origin = coord.origin();
+        let last = DIM as i32 - 1;
+        for (index, line) in lines.iter_mut().enumerate() {
+            let (y, z) = ((index % DIM) as i32, (index / DIM) as i32);
+            let within = self
+                .span(origin.y + y, origin.z + z)
+                .map(|(from, to)| ((from - origin.x).max(0), (to - origin.x).min(last)))
+                .filter(|(from, to)| from <= to);
+            *line |= match within {
+                Some((from, to)) => !((u32::MAX >> (last - (to - from))) << from),
+                None => u32::MAX,
+            };
         }
     }
 

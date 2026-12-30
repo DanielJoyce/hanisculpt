@@ -5,6 +5,8 @@
 use super::*;
 use crate::brick::BRICK_DIM;
 use crate::brush::FalloffCurve;
+use crate::brush::compound::{Actions, Compound, Layer, Profile};
+use crate::tally::{Grid, counted};
 
 /// A brush that reports it does not read the field must genuinely not read
 /// it, proved by handing it a poisoned copy.
@@ -107,4 +109,56 @@ fn a_resampling_brush_really_does_read_the_copy() {
         before,
         "draw changed nothing, so the poisoning test above has no control"
     );
+}
+
+/// A brush of 40 voxels on a ball of 90, and the middle of the ball's top.
+fn wide(actions: Actions) -> (Compound, Volume, Stamp) {
+    let mut volume = Volume::new(1.0);
+    volume.seed_sphere(Vec3::ZERO, 90.0);
+    let compound = Compound {
+        actions,
+        radius: 40.0,
+        strength: 0.4,
+        profile: Profile::default(),
+        pattern: Default::default(),
+    };
+    (compound, volume, Stamp::new(Vec3::Y * 90.0, Vec3::Y, BrushDirection::Add))
+}
+
+/// The box round a brush of 40 voxels is 81 of them a side, and the surface
+/// goes through a slab of it. A brush that reads the field copies what its
+/// plan visits and not the box (issue 53).
+#[test]
+fn a_stamp_copies_what_it_can_read_and_not_its_box() {
+    const BOX: u64 = 81 * 81 * 81 * 4;
+    for actions in [Actions::DRAW, Actions::GATHER, Actions { smooth: 0.5, ..Actions::DRAW }] {
+        let (compound, mut volume, stamp) = wide(actions);
+        let mut scratch = BrushScratch::new();
+        // With no stroke open, so that nothing is copied for its record.
+        let ((), tally) = counted(|| compound.apply(&mut volume, &stamp, None, &mut scratch));
+        let smooths = actions.smooth != 0.0;
+        if !smooths {
+            assert!(tally.copied_bytes * 5 < BOX * 4, "{actions:?}: {tally:?} of {BOX}");
+        }
+        assert!(tally.copied_bytes > 0, "{actions:?} read nothing");
+    }
+}
+
+/// A layer that reads no voxel but the one it writes asks the stroke's record
+/// what that held, and copies the field for that record alone: each brick it
+/// changes, once. And it is not asked about a voxel that is out of its reach.
+#[test]
+fn a_layer_copies_nothing_it_does_not_change_and_visits_its_reach() {
+    let (compound, mut volume, stamp) = wide(Actions::CLAY);
+    let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
+    volume.begin_stroke();
+    layer.begin(true);
+    let ((), tally) = counted(|| compound.lay(&mut volume, &stamp, None, &mut layer, &mut scratch));
+    let brick = (BRICK_DIM as u64).pow(3) * 4;
+    let changed = volume.stroke_bricks().len() as u64;
+    assert!(changed > 0, "it laid nothing");
+    assert!(tally.copied_bytes <= changed * brick, "{tally:?}, {changed} bricks");
+    // A ball of the root of two of the radius, and three voxels for its rim.
+    let reach = (4.0 / 3.0 * std::f64::consts::PI * (40.0 * 2.0_f64.sqrt() + 3.0).powi(3)) as u64;
+    assert!(tally.visited_in(Grid::Field) <= reach, "{tally:?}, and {reach} in reach");
 }

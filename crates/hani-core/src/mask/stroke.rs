@@ -244,65 +244,86 @@ impl MaskStroke {
                 visit.with((held, share))
             })
             .collect();
-        volume.edit_mask_bricks(&mut visits, |(held, share), _, index, position, protection| {
-            let offset = position - middle;
-            if offset.length_squared() >= radius_squared {
-                return protection;
-            }
-            let share = share.at(index);
-            if share == 0 {
-                return protection;
-            }
-            let weight = slope.weight(offset.length() * inverse_radius)
-                * gain
-                * pattern.weight(position)
-                * (f32::from(share) / 255.0);
-            let weight = (weight.clamp(0.0, 1.0) * 255.0).round() as u8;
-            if weight == 0 {
-                return protection;
-            }
-            let brick = held.get_or_insert_with(Held::new);
-            if brick.most[index] == 0 {
-                brick.before[index] = protection;
-            } else if weight <= brick.most[index] {
-                return protection;
-            }
-            brick.most[index] = brick.most[index].max(weight);
-            let before = f32::from(brick.before[index]);
-            let next = before + (target - before) * f32::from(brick.most[index]) / 255.0;
-            // **Toward the target only where it is within a level.** Eight
-            // bits cannot hold a proportional blend exactly, so the rounding
-            // has to go somewhere. To nearest alone can stop a level short
-            // of `PROTECTED`, and the planner's skip and the plane cut's
-            // spared-brick test both compare against `PROTECTED` exactly,
-            // so a mask a user had painted solid would still let a cut
-            // through. Toward the target everywhere would add a level to
-            // every voxel the brush touches at all, since a step of
-            // `(255 - before) * w` ceils to 1 however small `w` is, and
-            // stroke over stroke harden the feathered rim `crate::mask`
-            // requires. So Raise snaps in the last level alone.
-            //
-            // **Lower floors everywhere, because `UNMASKED` is not a value
-            // but the absent state.** [`crate::MaskField::collapse`] drops a
-            // brick only at exactly 0, so a residue of 2 left by a rounded
-            // erase is permanent: `is_free` stays false, the standing card
-            // goes on naming a body at 1%, Move's cap goes on being halved,
-            // and no amount of further erasing clears it. Falling short of
-            // 255 has no equivalent: it costs sparing at the rim of a cut
-            // and nothing else.
-            let next = match op {
-                MaskOp::Raise if target - next < 1.0 => next.ceil(),
-                MaskOp::Lower => next.floor(),
-                _ => next.round(),
-            };
-            next.clamp(f32::from(UNMASKED), f32::from(PROTECTED)) as u8
-        });
+        let ball = (middle, brush.radius);
+        volume.edit_mask_bricks(
+            &mut visits,
+            ball,
+            |(held, share), _, index, position, protection| {
+                let offset = position - middle;
+                if offset.length_squared() >= radius_squared {
+                    return protection;
+                }
+                let share = share.at(index);
+                if share == 0 {
+                    return protection;
+                }
+                let weight = slope.weight(offset.length() * inverse_radius)
+                    * gain
+                    * pattern.weight(position)
+                    * (f32::from(share) / 255.0);
+                let weight = byte_near(weight.clamp(0.0, 1.0) * 255.0);
+                if weight == 0 {
+                    return protection;
+                }
+                let brick = held.get_or_insert_with(Held::new);
+                if brick.most[index] == 0 {
+                    brick.before[index] = protection;
+                } else if weight <= brick.most[index] {
+                    return protection;
+                }
+                brick.most[index] = brick.most[index].max(weight);
+                let before = f32::from(brick.before[index]);
+                let next = before + (target - before) * f32::from(brick.most[index]) / 255.0;
+                // **Toward the target only where it is within a level.** Eight
+                // bits cannot hold a proportional blend exactly, so the rounding
+                // has to go somewhere. To nearest alone can stop a level short
+                // of `PROTECTED`, and the planner's skip and the plane cut's
+                // spared-brick test both compare against `PROTECTED` exactly,
+                // so a mask a user had painted solid would still let a cut
+                // through. Toward the target everywhere would add a level to
+                // every voxel the brush touches at all, since a step of
+                // `(255 - before) * w` ceils to 1 however small `w` is, and
+                // stroke over stroke harden the feathered rim `crate::mask`
+                // requires. So Raise snaps in the last level alone.
+                //
+                // **Lower floors everywhere, because `UNMASKED` is not a value
+                // but the absent state.** [`crate::MaskField::collapse`] drops a
+                // brick only at exactly 0, so a residue of 2 left by a rounded
+                // erase is permanent: `is_free` stays false, the standing card
+                // goes on naming a body at 1%, Move's cap goes on being halved,
+                // and no amount of further erasing clears it. Falling short of
+                // 255 has no equivalent: it costs sparing at the rim of a cut
+                // and nothing else.
+                let next = match op {
+                    MaskOp::Raise if target - next < 1.0 => byte_up(next),
+                    MaskOp::Lower => next as u8,
+                    _ => byte_near(next),
+                };
+                next.clamp(UNMASKED, PROTECTED)
+            },
+        );
         for visit in visits {
             if let Some(held) = visit.state.0 {
                 self.held.insert(visit.coord, held);
             }
         }
     }
+}
+
+/// `value.round()` as the byte it casts to. As with `floor`
+/// ([`crate::region::floor_parts`]), a rounding is no instruction of the
+/// processor a release is built for, and a cast is.
+#[inline(always)]
+fn byte_near(value: f32) -> u8 {
+    let whole = value as u8;
+    if value - f32::from(whole) >= 0.5 { whole.saturating_add(1) } else { whole }
+}
+
+/// `value.ceil()`, the same way.
+#[inline(always)]
+fn byte_up(value: f32) -> u8 {
+    let whole = value as u8;
+    if value > f32::from(whole) { whole.saturating_add(1) } else { whole }
 }
 
 /// Whether no voxel of the brick that a stamp's box covers is within
@@ -381,8 +402,7 @@ impl Brush {
         // out, then write back using only the copy. Without it a voxel would
         // average a mixture of old and new values and the result would depend
         // on visiting order.
-        volume.snapshot_mask(lo, hi, &mut scratch.region);
-        let region = &scratch.region;
+        // The copy is made below, of what the plan says will be read.
 
         let pattern = self.pattern.prepare(voxel_size, stamp);
 
@@ -417,7 +437,11 @@ impl Brush {
             })
             .filter(|visit| visit.state.as_ref().is_none_or(|around| *around.own != Share::All(0)))
             .collect();
-        volume.edit_mask_bricks(&mut visits, |around, voxel, index, position, protection| {
+        let parts = visits.iter().map(|visit| (visit.lo, visit.hi));
+        volume.snapshot_mask_round(lo, hi, &mut scratch.region, 1, parts);
+        let region = &scratch.region;
+        let ball = (centre, self.radius);
+        volume.edit_mask_bricks(&mut visits, ball, |around, voxel, index, position, protection| {
             let offset = position - centre;
             if offset.length_squared() >= radius_squared {
                 return protection;
@@ -456,8 +480,7 @@ impl Brush {
             // settled region dither one level either side of its own
             // neighbourhood average forever. Raise and Lower snap, and say
             // why, in `MaskStroke`.
-            let next = (held + (target - held) * weight).round();
-            next.clamp(UNMASKED as f32, PROTECTED as f32) as u8
+            byte_near(held + (target - held) * weight)
         });
     }
 }

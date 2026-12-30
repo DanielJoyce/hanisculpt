@@ -98,7 +98,12 @@ impl FieldRegion {
 
         let count = count as usize;
         if self.values.len() < count {
-            self.values.resize(count, 0.0);
+            // Let go of first, so that both are never held; and made of noughts
+            // the system hands over as they are. Grown in place, all of it was
+            // written here, on one core, before the copy wrote it again: at the
+            // first stamp of a stroke of the largest brush, more than the copy.
+            self.values = Vec::new();
+            self.values = vec![0.0; count];
         }
         &mut self.values[..count]
     }
