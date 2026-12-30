@@ -1482,6 +1482,9 @@ fn a_film_over_bare_surface_is_seen_over_its_colour() {
         }
         volume.add_layer("Film", blend).expect("room");
         volume.edit_paint(everywhere.0, everywhere.1, |_, _, _, _| [240, 200, 40, 255]);
+        // Put together once over the clay, as a body painted before the
+        // colour is changed is.
+        volume.take_dirty(&mut Vec::new());
         volume.set_bare(bare);
         volume.take_dirty(&mut Vec::new());
         volume

@@ -1263,7 +1263,7 @@ fn to_svg(name: IconName) -> String {
             // No double hyphen anywhere in here. XML forbids `--` inside a
             // comment, and the first version of this line named the cargo
             // command that generates the file -- which contains `-- --ignored`
-            // -- so every file were unparseable XML. They rendered
+            // -- so every file was unparseable XML. They rendered
             // in nothing, and the only reason it surfaced is that something
             // tried to rasterise one.
             "<!-- Generated from crates/hani-app/src/icon.rs by the\n",

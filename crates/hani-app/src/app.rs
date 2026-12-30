@@ -1981,9 +1981,20 @@ fn key_event(
         // A key held is one press, but for the few that are meant to go on:
         // `viewport::acts_while_held` says which.
         iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-            key, modifiers, repeat, ..
-        }) => (!repeat || crate::viewport::acts_while_held(&key, modifiers))
-            .then_some(Message::KeyPressed { key, modifiers }),
+            key,
+            modified_key,
+            modifiers,
+            repeat,
+            ..
+        }) => {
+            // The key comes without its modifiers, a shifted slash as "/",
+            // and "?" is over another key on another layout: it is told by
+            // what it types.
+            let question = matches!(&modified_key, iced::keyboard::Key::Character(c) if c == "?");
+            let key = if question { modified_key } else { key };
+            (!repeat || crate::viewport::acts_while_held(&key, modifiers))
+                .then_some(Message::KeyPressed { key, modifiers })
+        }
         // The window moved to a screen of another density, or the system's
         // factor changed: the pictures made at the pixels there were are
         // made again. See `Hani::picture_pixels`.
