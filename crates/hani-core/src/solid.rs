@@ -59,7 +59,9 @@ mod relief;
 mod wide;
 
 pub use lifted::{Lift, lifted};
-pub use relief::{BuiltInMap, Draped, Heights, MAX_MAP_SIZE, MapError, Relief, TooBig, VectorMap};
+pub use relief::{
+    BuiltInMap, Draped, Heights, MAX_MAP_SIZE, MapError, Relief, Square, TooBig, VectorMap,
+};
 
 /// The widest a soft join may be, in voxels. See the module documentation.
 pub const MOST_BLEND: f32 = 8.0;

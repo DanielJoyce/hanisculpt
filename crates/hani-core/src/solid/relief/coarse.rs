@@ -558,7 +558,7 @@ mod tests {
             turned in any::<bool>(),
             masked in prop::option::of([float_in(-1.0..1.0), float_in(-1.0..1.0)]),
         ) {
-            let Ok(relief) = Relief::for_small_stamps(&map) else {
+            let Ok(relief) = Relief::of(&map) else {
                 return Ok(());
             };
             let out = Vec3::from_array(way).normalize_or(Vec3::Y);
@@ -605,7 +605,7 @@ mod tests {
     #[test]
     fn a_shape_that_leans_out_of_a_turned_stamp_stops_at_the_edge() {
         let map = bumps(&[([0.7, 0.0, 1.0], [0.9, 0.0, 1.2])]);
-        let relief = Relief::for_small_stamps(&map).expect("a shape");
+        let relief = Relief::of(&map).expect("a shape");
         let (mut volume, mut plain) = (flat(), flat());
         volume.begin_stroke();
         plain.begin_stroke();
@@ -625,7 +625,7 @@ mod tests {
     #[test]
     fn a_shape_that_leans_past_its_square_is_filled_by_its_blocks() {
         let map = VectorMap::from_fn(33, |_, _| Vec3::new(1.0, 0.0, 1.0));
-        let relief = Relief::for_small_stamps(&map).expect("a shape");
+        let relief = Relief::of(&map).expect("a shape");
         let (mut volume, mut plain) = (flat(), flat());
         volume.begin_stroke();
         plain.begin_stroke();
@@ -654,7 +654,7 @@ mod tests {
     /// are asked and not passed over.
     #[test]
     fn a_shape_held_out_past_the_plate_is_filled_by_its_blocks() {
-        let relief = Relief::for_small_stamps(&held_out()).expect("a shape");
+        let relief = Relief::of(&held_out()).expect("a shape");
         let (mut volume, mut plain) = (Volume::new(1.0), Volume::new(1.0));
         volume.begin_stroke();
         plain.begin_stroke();
@@ -680,7 +680,7 @@ mod tests {
             let wider = 1.0 + 1.4 * (moved.z / 0.42).clamp(0.0, 1.0);
             (at + moved) * Vec3::new(wider, wider, 1.2) - at
         });
-        let relief = Relief::for_small_stamps(&map).expect("a shape");
+        let relief = Relief::of(&map).expect("a shape");
         assert!(relief.lean > 0.2, "the cap leans out by {}", relief.lean);
         for body in [flat, || slab(0, 80)] {
             let (mut volume, mut plain) = (body(), body());
@@ -700,7 +700,7 @@ mod tests {
     /// one it changes, and passes over nine parts in ten of the box.
     #[test]
     fn a_stamp_asks_only_near_what_it_changes() {
-        let relief = Relief::for_small_stamps(&BuiltInMap::Stud.map()).expect("a shape");
+        let relief = Relief::of(&BuiltInMap::Stud.map()).expect("a shape");
         let (before, mut volume) = (flat(), flat());
         let heights = Heights::flat();
         let stamp = Draped::on(&relief, &heights, MIDDLE, Mat3::IDENTITY, 32.0, 1.0, false)

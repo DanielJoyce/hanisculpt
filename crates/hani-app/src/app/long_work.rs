@@ -316,7 +316,7 @@ fn start(worker: impl FnOnce() + Send + 'static) -> bool {
 
 /// Do `work` on a thread and a pool of its own, as a long work is, but that
 /// nothing waits its turn for it: for what has no document that may change
-/// under it (`app/making.rs`). Whether it was begun.
+/// under it (`app/making.rs`, `maps::take_up`). Whether it was begun.
 pub(super) fn beside_the_window(work: impl FnOnce() + Send + 'static) -> bool {
     cores::pool_beside_the_window().is_ok_and(|pool| start(move || pool.install(work)))
 }

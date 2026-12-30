@@ -151,10 +151,7 @@ impl Replacement {
             }
             let old = std::fs::metadata(&target).ok().filter(std::fs::Metadata::is_file);
             if links == Links::Follow && old.is_some() {
-                // Asked of the file as writing it in place would ask: one
-                // marked not to be written (0444, or read-only on Windows)
-                // is refused, with the words such a write is refused with.
-                std::fs::OpenOptions::new().write(true).open(&target)?;
+                may_be_written(&target)?;
             }
             let mut options = std::fs::OpenOptions::new();
             // `create_new` is `O_EXCL`, which also refuses a link at the
@@ -257,7 +254,9 @@ impl Replacement {
 impl Ready {
     /// Whether nothing is seen to be in the way of [`Ready::put`]: asked of
     /// every one of several files before the first is put, so that one that is
-    /// refused leaves the others as they were.
+    /// refused leaves the others as they were. A file that was marked not to be
+    /// written since the part was begun is refused, as it is there. For parts
+    /// begun with [`Links::Follow`].
     pub fn has_room(&self) -> std::io::Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         if self.target.is_dir() {
@@ -266,7 +265,24 @@ impl Ready {
                 "a folder is where the file goes",
             ));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.target.is_file() {
+            may_be_written(&self.target)?;
+        }
         Ok(())
+    }
+
+    /// Whether both go to one file: by one name, but for its case, which some
+    /// disks do not tell apart, or by a link.
+    pub fn goes_where(&self, other: &Ready) -> bool {
+        super::place::go_to_one_file(self.goes_to(), other.goes_to())
+    }
+
+    fn goes_to(&self) -> &Path {
+        #[cfg(not(target_arch = "wasm32"))]
+        return &self.target;
+        #[cfg(target_arch = "wasm32")]
+        return Path::new(&self.inner.name);
     }
 
     /// Put it in place of the old file, and sync the folder. In a browser, hand
@@ -308,6 +324,14 @@ impl Ready {
             Ok(Finished::InPlace)
         }
     }
+}
+
+/// Asked of the file as writing it in place would ask: one marked not to be
+/// written (0444, or read-only on Windows) is refused, with the words such a
+/// write is refused with.
+#[cfg(not(target_arch = "wasm32"))]
+fn may_be_written(there: &Path) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().write(true).open(there).map(|_| ())
 }
 
 /// What came of [`Replacement::finish_in_turn`].

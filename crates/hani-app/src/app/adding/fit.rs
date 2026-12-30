@@ -36,7 +36,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use glam::{Mat3, Vec3};
 use hani_core::region::MAX_SAMPLES;
-use hani_core::solid::{Draped, Heights, Placed, Relief};
+use hani_core::solid::{Heights, Placed, Relief, Square};
 use hani_core::{Flip, Volume};
 use rayon::prelude::*;
 
@@ -62,8 +62,8 @@ impl Drape {
     /// that is none.
     pub fn samples(&self, relief: &Relief, volume: &Volume, turned: bool) -> i64 {
         let size = volume.voxel_size();
-        Draped::on(relief, &self.heights, self.centre, self.frame, self.half, size, turned)
-            .map_or(0, |stamp| stamp.samples(volume))
+        Square::on(relief, &self.heights, self.centre, self.frame, self.half, size, turned)
+            .map_or(0, |square| square.samples(volume))
     }
 }
 

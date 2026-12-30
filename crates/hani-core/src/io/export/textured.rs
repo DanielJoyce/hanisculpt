@@ -8,9 +8,8 @@
 //! handing a textured model to another program, and for that reason the
 //! one most of them read.
 //!
-//! This is a file of its own beside [`super::obj`], the plain OBJ. The two
-//! agree on everything they share:
-//! millimetres, Z up, indices from one and from the top of the file.
+//! The OBJ itself is written by the one writer there is, [`super::obj`], which
+//! is given the places and the material of each body here.
 //!
 //! The picture itself is not written here. A PNG is a file format with a
 //! compressor in it, this crate has neither, and the application that calls
@@ -19,8 +18,8 @@
 use std::io::{self, Write};
 
 use super::ExportMesh;
+use super::obj::{Skin, write_bodies};
 use super::unwrap::Unwrap;
-use crate::orientation::to_print_space;
 
 /// One body to write: its mesh, where each triangle is on its picture, and
 /// the picture's file name as the material file should give it.
@@ -41,11 +40,6 @@ fn material(index: usize) -> String {
 
 /// Write the bodies as one OBJ that takes its materials from `materials`,
 /// the material file's name with no directory.
-///
-/// A texture coordinate in an OBJ runs from the BOTTOM left of the picture,
-/// where an unwrap's points run from the top left, so `v` is turned over on
-/// the way out. Getting that wrong draws every chart with the right shape
-/// and the wrong contents, which looks like a bad bake and is not one.
 pub fn write_obj(bodies: &[Textured<'_>], materials: &str, out: &mut impl Write) -> io::Result<()> {
     for (index, body) in bodies.iter().enumerate() {
         if body.unwrap.corners.len() != body.mesh.triangles.len() {
@@ -55,47 +49,11 @@ pub fn write_obj(bodies: &[Textured<'_>], materials: &str, out: &mut impl Write)
             ));
         }
     }
-    let mut out = io::BufWriter::new(out);
-    writeln!(out, "# Exported by HaniSculpt")?;
-    writeln!(out, "# Units are millimetres")?;
-    writeln!(out, "mtllib {materials}")?;
-
-    let (mut vertices, mut places) = (0_u32, 0_u32);
-    for (index, body) in bodies.iter().enumerate() {
-        let (mesh, unwrap) = (body.mesh, body.unwrap);
-        writeln!(out, "o {}", body.name)?;
-        for position in &mesh.positions {
-            let position = to_print_space(*position);
-            writeln!(out, "v {} {} {}", position.x, position.y, position.z)?;
-        }
-        let size = unwrap.size as f32;
-        for point in &unwrap.points {
-            writeln!(out, "vt {} {}", point.x / size, 1.0 - point.y / size)?;
-        }
-        let has_normals = mesh.normals.len() == mesh.positions.len();
-        if has_normals {
-            for normal in &mesh.normals {
-                let normal = to_print_space(*normal);
-                writeln!(out, "vn {} {} {}", normal.x, normal.y, normal.z)?;
-            }
-        }
-        writeln!(out, "usemtl {}", material(index))?;
-        for (triangle, corners) in mesh.triangles.iter().zip(&unwrap.corners) {
-            write!(out, "f")?;
-            for (vertex, place) in triangle.iter().zip(corners) {
-                let (v, vt) = (vertex + vertices + 1, place + places + 1);
-                if has_normals {
-                    write!(out, " {v}/{vt}/{v}")?;
-                } else {
-                    write!(out, " {v}/{vt}")?;
-                }
-            }
-            writeln!(out)?;
-        }
-        vertices += mesh.positions.len() as u32;
-        places += unwrap.points.len() as u32;
-    }
-    out.flush()
+    let skinned = bodies.iter().enumerate().map(|(index, body)| {
+        let skin = Skin { unwrap: body.unwrap, material: material(index) };
+        (body.name, body.mesh, Some(skin))
+    });
+    write_bodies(skinned, format_args!("mtllib {materials}"), out)
 }
 
 /// Write the material file: one material a body, each white and matte with
@@ -118,6 +76,7 @@ pub fn write_mtl(bodies: &[Textured<'_>], out: &mut impl Write) -> io::Result<()
 mod tests {
     use super::*;
     use crate::export::unwrap::UnwrapSpec;
+    use crate::orientation::to_print_space;
     use crate::volume::Volume;
     use glam::{Vec2, Vec3};
 

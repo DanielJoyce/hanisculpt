@@ -4487,6 +4487,8 @@ mod join_tests;
 // What is meshed again when a body leaves the document (issue 713). See
 // `app/let_go_tests.rs`.
 #[cfg(test)]
+mod kept_by_tests;
+#[cfg(test)]
 mod let_go_tests;
 // What each guard of `update` answers for every message (issue 426). See
 // `app/message_class_tests.rs`.
