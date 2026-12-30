@@ -23,6 +23,10 @@ use crate::surface::FOOT_REACH;
 #[derive(Debug, Default)]
 pub(crate) struct Dirty {
     bricks: FxHashMap<BrickCoord, Altered>,
+    /// The lowest and the highest brick marked by a change since the body's
+    /// box was measured or grown, each way: what a pick made before the next
+    /// remesh is let past that box by.
+    over: Option<(IVec3, IVec3)>,
 }
 
 impl Dirty {
@@ -35,6 +39,14 @@ impl Dirty {
         for coord in bricks_reached(lo, hi) {
             self.add(coord, Altered::whole(coord).within(from, to));
         }
+    }
+
+    /// As [`Dirty::changed`], where nothing was written: what is there is only
+    /// to be meshed again.
+    pub(crate) fn unwritten(&mut self, lo: IVec3, hi: IVec3) {
+        let over = self.over;
+        self.changed(lo, hi);
+        self.over = over;
     }
 
     /// Something that is no part of the paint changed in the voxels
@@ -51,14 +63,33 @@ impl Dirty {
         self.add(coord, Altered::whole(coord));
     }
 
+    /// The lowest and the highest brick marked, each way.
+    pub(crate) fn over(&self) -> Option<(BrickCoord, BrickCoord)> {
+        self.over.map(|(low, high)| (BrickCoord(low), BrickCoord(high)))
+    }
+
+    /// The bricks marked so far are in the box they would be let past.
+    pub(crate) fn forget_over(&mut self) {
+        self.over = None;
+    }
+
     fn add(&mut self, coord: BrickCoord, paint: Altered) {
+        self.reach_over(coord.0, coord.0);
         self.bricks.entry(coord).or_insert(Altered::NONE).take_in(paint);
+    }
+
+    fn reach_over(&mut self, from: IVec3, to: IVec3) {
+        let (low, high) = self.over.unwrap_or((from, to));
+        self.over = Some((low.min(from), high.max(to)));
     }
 
     /// Take over the marks of `other`, which is left with none.
     pub(crate) fn take_over(&mut self, other: &mut Dirty) {
+        if let Some((low, high)) = other.over.take() {
+            self.reach_over(low, high);
+        }
         for (coord, paint) in other.bricks.drain() {
-            self.add(coord, paint);
+            self.bricks.entry(coord).or_insert(Altered::NONE).take_in(paint);
         }
     }
 
@@ -76,6 +107,7 @@ impl Dirty {
 
     /// Every brick marked, the allocation kept.
     pub(crate) fn drain(&mut self) -> impl Iterator<Item = BrickCoord> + '_ {
+        self.over = None;
         self.bricks.drain().map(|(coord, _)| coord)
     }
 
@@ -128,9 +160,22 @@ mod tests {
         assert_eq!((masked.len(), masked.paint().count()), (2, 0));
         dirty.mesh_alone(at, at);
         assert_eq!((dirty.len(), dirty.paint().count()), (2, 2));
+        assert_eq!(dirty.over(), Some((here, next)));
 
         // Every mark is taken over, and none left behind.
         masked.take_over(&mut dirty);
         assert_eq!((masked.len(), masked.paint().count(), dirty.len()), (2, 2, 0));
+        assert_eq!((masked.over(), dirty.over()), (Some((here, next)), None));
+        assert_eq!(masked.drain().count(), 2);
+        assert_eq!(masked.over(), None);
+
+        // What is only meshed again is marked and is not a change, here or
+        // taken over; and measuring the box takes no mark off.
+        dirty.unwritten(at, at);
+        masked.take_over(&mut dirty);
+        assert_eq!((masked.len(), masked.over()), (2, None));
+        masked.changed(at, at);
+        masked.forget_over();
+        assert_eq!((masked.len(), masked.over()), (2, None));
     }
 }

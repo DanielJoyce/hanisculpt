@@ -24,6 +24,7 @@
 //! colours goes on in its slots, each in the paint it was given: see
 //! `app/decal_slots.rs`.
 
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
@@ -48,10 +49,11 @@ const SOFT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=0.5;
 
 /// The six pictures that come with the application, in
 /// `BuiltInPicture::ALL`'s order, each read into its slots and every slot in
-/// the picture's own colour. Drawn once a run: the picture and its slots are
-/// behind an `Arc` and nothing writes to them, so a [`DecalState`] has a copy
-/// of each to set the slots of. Drawing the six is about 4.6 ms, and a start
-/// makes two of [`DecalState`] (issue 631).
+/// the picture's own colour. Drawn once a run, the first time one is asked
+/// for: the picture and its slots are behind an `Arc` and nothing writes to
+/// them, so a [`DecalState`] has a copy of each to set the slots of. Drawing
+/// the six is about 4.6 ms (issue 631), which a start does not wait for
+/// (issue 850).
 static BUILT_IN: LazyLock<Vec<Held>> = LazyLock::new(|| {
     BuiltInPicture::ALL
         .into_iter()
@@ -99,8 +101,11 @@ pub(super) struct DecalState {
     pub as_stamp: bool,
     pub soft: f32,
     /// The six that come with the application, in `BuiltInPicture::ALL`'s
-    /// order.
-    built_in: Vec<Held>,
+    /// order: not here until one is asked for ([`DecalState::built_ins`]).
+    built_in: OnceCell<Vec<Held>>,
+    /// What the slots of each were set to when the settings were read, by
+    /// the picture's label ([`super::decal_slots::built_in_kept`]).
+    built_in_kept: Vec<(String, String)>,
     /// The user's own pictures, by name.
     pub own: Vec<Held>,
     /// The folder they are kept in. `None` where there is none, as in a
@@ -127,7 +132,8 @@ impl Default for DecalState {
             chosen: DecalPick::BuiltIn(BuiltInPicture::Star),
             as_stamp: false,
             soft: 0.0,
-            built_in: BUILT_IN.clone(),
+            built_in: OnceCell::new(),
+            built_in_kept: Vec::new(),
             own: Vec::new(),
             directory: None,
             built_in_file: None,
@@ -147,18 +153,8 @@ impl DecalState {
         let directory = places.data_file(DIRECTORY);
         let own = directory.clone().map(load_all).unwrap_or_default();
         let built_in_file = places.config_file(super::decal_slots::BUILT_IN_FILE);
-        let kept = super::decal_slots::built_in_kept(built_in_file.as_deref());
-        let built_in = BUILT_IN
-            .iter()
-            .map(|held| {
-                let lines = kept
-                    .iter()
-                    .find(|(label, _)| *label == held.name)
-                    .map_or("", |(_, lines)| lines.as_str());
-                held.clone().set_as(lines)
-            })
-            .collect();
-        Self { own, directory, built_in_file, built_in, ..Self::default() }
+        let built_in_kept = super::decal_slots::built_in_kept(built_in_file.as_deref());
+        Self { own, directory, built_in_file, built_in_kept, ..Self::default() }
     }
 
     /// The picture chosen: the star when what was chosen is not there.
@@ -167,9 +163,9 @@ impl DecalState {
             DecalPick::Own(at) if at < self.own.len() => &self.own[at],
             DecalPick::BuiltIn(which) => {
                 let at = BuiltInPicture::ALL.iter().position(|each| *each == which).unwrap_or(0);
-                &self.built_in[at]
+                &self.built_ins()[at]
             }
-            DecalPick::Own(_) => &self.built_in[0],
+            DecalPick::Own(_) => &self.built_ins()[0],
         }
     }
 
@@ -180,14 +176,21 @@ impl DecalState {
             DecalPick::Own(at) => self.own.get_mut(at),
             DecalPick::BuiltIn(which) => {
                 let at = BuiltInPicture::ALL.iter().position(|each| *each == which)?;
-                self.built_in.get_mut(at)
+                self.built_ins();
+                self.built_in.get_mut()?.get_mut(at)
             }
         }
     }
 
-    /// The six that come with the application.
+    /// The six that come with the application, their slots as they are set.
     pub(super) fn built_ins(&self) -> &[Held] {
-        &self.built_in
+        self.built_in.get_or_init(|| {
+            let kept = |held: &Held| {
+                let mut each = self.built_in_kept.iter();
+                each.find(|(label, _)| *label == held.name).map_or("", |(_, lines)| lines.as_str())
+            };
+            BUILT_IN.iter().map(|held| held.clone().set_as(kept(held))).collect()
+        })
     }
 
     /// The colour of each cell of the dab being dragged, as drawn.
@@ -1053,6 +1056,17 @@ mod tests {
         assert_eq!(set.held().paints[0], paint);
         assert_eq!(other.held().paints, own, "an application open already was set too");
         assert_eq!(DecalState::default().held().paints, own, "one opened after was set too");
+    }
+
+    /// A start reads none of the built-in pictures, and neither does drawing
+    /// the window with another tool in hand: the first to ask for one does.
+    #[test]
+    fn a_start_reads_no_built_in_picture() {
+        let app = crate::app::test_support::app();
+        let _ = app.view();
+        assert!(app.painting.decal.built_in.get().is_none(), "a start read them");
+        assert_eq!(app.painting.decal.held().name, BuiltInPicture::Star.label());
+        assert!(app.painting.decal.built_in.get().is_some());
     }
 
     /// A built-in stamp is chosen as a stamp, and any picture can be either.
