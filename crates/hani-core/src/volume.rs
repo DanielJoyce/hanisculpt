@@ -1545,6 +1545,25 @@ impl Volume {
         copy
     }
 
+    /// [`Volume::duplicated_as_seen`] to be gone on with where this one is:
+    /// the relief its films are put together from is shared with it, and
+    /// marked is only what is still to be put together here. Nothing is put
+    /// together for it, and so nothing kept that this body does not keep too.
+    pub(crate) fn duplicated_to_go_on(&self) -> Volume {
+        let mut copy = self.duplicated_as_seen();
+        copy.dirty = self.dirty.to_put_together();
+        // Unless a layer reads the shape there is no film to put together.
+        if self.layers_read_the_shape() {
+            copy.field_generation = self.field_generation;
+            copy.field_touched = self.field_touched.clone();
+            copy.relief = self.relief.for_a_copy(self.pooling_reach);
+            for coord in self.relief.films_waiting() {
+                copy.dirty.brick_alone(coord);
+            }
+        }
+        copy
+    }
+
     /// A copy of this field's SHAPE alone: its bricks, at its voxel size,
     /// and nothing of the mask, the paint or its layers. The voxels are
     /// shared until written, as in [`Volume::duplicated`].

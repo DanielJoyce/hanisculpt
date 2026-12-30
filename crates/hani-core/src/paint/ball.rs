@@ -687,6 +687,23 @@ impl ReliefCache {
     fn work(&self) -> std::sync::MutexGuard<'_, Work> {
         self.work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+
+    /// The same relief for a copy of the body, its chunks shared, by the
+    /// pooling's ball alone: what the brushes read is asked for again when
+    /// one does. Nothing asked for or sent off comes with it.
+    pub(crate) fn for_a_copy(&self, pooling_mm: f32) -> ReliefCache {
+        let copy = ReliefCache::default();
+        copy.keep(self.take().map(|mut relief| {
+            Relief::keep_only(&mut relief, &[], pooling_mm);
+            relief
+        }));
+        copy
+    }
+
+    /// The bricks with a film that waits for its relief.
+    pub(crate) fn films_waiting(&self) -> Vec<BrickCoord> {
+        self.work().waiting_bricks.iter().copied().collect()
+    }
 }
 
 /// How many balls a body remembers paint asked for, and so how many closings

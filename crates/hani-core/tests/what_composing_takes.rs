@@ -2,7 +2,8 @@
 
 //! What putting a stack of layers together leaves in the memory, its picture,
 //! its finish and the relief its washes pool by, against what the document is
-//! charged for it before it is made (issue 557).
+//! charged for it before it is made (issue 557); and what a copy of it to be
+//! written on another thread keeps besides (issue 679).
 //!
 //! Counted at the allocator. One test, in a binary of its own, since the
 //! allocator is the whole process's.
@@ -75,5 +76,12 @@ fn a_stack_put_together_keeps_no_more_than_it_is_charged() {
             laid.kept, took.kept, took.most
         );
         assert!(took.kept as f64 <= left as f64 * 1.01, "{what}: {} kept of {left}", took.kept);
+
+        // A copy to be written on another thread is made in the press, is held
+        // until the work is done, and is counted nowhere: it is handles alone.
+        let (copy, copied) = counted(|| volume.to_write_aside());
+        println!("{what}: a copy to write keeps {}, {} at most", copied.kept, copied.most);
+        assert!(copied.most * 20 < took.kept, "{what}: a copy keeps {}", copied.kept);
+        drop(copy);
     }
 }

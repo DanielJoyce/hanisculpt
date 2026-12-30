@@ -106,6 +106,12 @@ impl Dirty {
             .map(|(coord, paint)| (*coord, *paint))
     }
 
+    /// The marks of the paint that is still to be put together, for a copy that
+    /// was put together as far as the body it is of.
+    pub(crate) fn to_put_together(&self) -> Dirty {
+        Dirty { bricks: self.paint().collect(), over: None }
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.bricks.len()
     }
