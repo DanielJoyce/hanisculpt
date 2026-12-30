@@ -3,7 +3,8 @@
 //! A brush's stroke laid along a sketch (stage K5 of `docs/SKETCH.md`,
 //! issue 390).
 //!
-//! In Sculpt and Paint, with a brush whose stroke is a run of stamps, the
+//! In Sculpt and Paint (and for a cable in Transform, below), with a brush
+//! whose stroke is a run of stamps, the
 //! bar has a strip, Stroke: Drawn, Line, Polyline, Curve. Drawn is the
 //! brush as it always was. A shape is the cut's sketch: the same state
 //! machine, layer, keys and Edit (`app/sketching.rs`), begun as

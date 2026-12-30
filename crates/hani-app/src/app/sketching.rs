@@ -902,6 +902,11 @@ impl Hani {
                     "Spin the line round the axis into a new body (Enter)",
                     "Put the line away without revolving (Escape)",
                 ),
+                CutDrag::Stroke if self.placing_a_cable() => (
+                    "Apply",
+                    "Add the cable along the line as a body of its own (Enter)",
+                    "Put the line away without a cable (Escape)",
+                ),
                 CutDrag::Stroke if self.cable_in_hand() => (
                     "Apply",
                     "Lay the cable along the line; Shift smooths instead (Enter)",

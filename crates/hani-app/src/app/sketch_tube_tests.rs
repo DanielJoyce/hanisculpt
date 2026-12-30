@@ -19,7 +19,7 @@ use super::adding::{HUNG_RUNS, Insert};
 use super::sketch_cut_tests::v;
 use super::sketch_stroke::stroke_pixels;
 use super::sketch_stroke_tests::{ball, brushing, clicked, key, moved, pressed, released};
-use super::test_support::{self, same_field, update};
+use super::test_support::{self, same_field, tips_of, update};
 use super::*;
 use crate::message::{AddMessage, SketchMessage, Workspace};
 use crate::pen::{PenAction, PenButton};
@@ -971,6 +971,9 @@ fn on_place_shift_and_the_invert_key_do_what_they_do_to_a_drag() {
         draw_up(&mut app, Shape::Line, &line, false);
         update(&mut app, Message::Pointer(modifiers));
         assert!(!app.inserts.preview.is_empty(), "{held}: no tube is drawn");
+        let tips = tips_of(|| app.sketch_bar());
+        assert!(!tips.iter().any(|tip| tip.contains("Shift")), "a tip has Shift in it: {tips:?}");
+        assert!(tips.iter().any(|tip| tip.contains("a body of its own")), "{tips:?}");
         assert!(!app.preview_cuts(), "{held}: it is drawn as a cut");
         key(&mut app, Named::Enter);
         assert_eq!(app.doc.node_count(), dragged.doc.node_count(), "{held}: bodies");

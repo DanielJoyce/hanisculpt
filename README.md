@@ -894,7 +894,7 @@ Smooth and flatten have no opposite, so inverting them does nothing and the
 interface says so.
 
 **A stroke can be laid along a line** (issue 390, since 2026-12-14,
-`app/sketch_stroke.rs`). *Stroke* on the bar, in Sculpt and Paint, offers
+`app/sketch_stroke.rs`). *Stroke* on the bar, in Sculpt and Paint and for a cable in Transform, offers
 Drawn, Line, Polyline and Curve; with a shape, a press draws the line as
 the cut's is drawn, and the brush is then laid along it as one stroke and
 one undo. It is not a stroke of its own kind: the line is walked in steps

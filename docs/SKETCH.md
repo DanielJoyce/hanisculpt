@@ -724,7 +724,8 @@ As built (`app/sketch_stroke.rs`):
   bar in Sculpt and Paint, with the brush tool, has **Stroke**: Drawn,
   Line, Polyline, Curve, a tip on each; with a shape, **Edit**, and with a
   line up **Apply** (Enter) and **Drop** (Escape). No Flip, no Through, no
-  region shaded and no mirror twin drawn.
+  region shaded and no mirror twin drawn. (Transform has it for a cable
+  alone: K6.)
 - Applied, the line is not stroked by a rule of its own. Its flattened
   points are walked on the glass in steps of at most 2 px
   (`stroke_pixels`), and each step goes through the road a pointer takes:
@@ -806,7 +807,8 @@ As built (`app/sketch_tube.rs`, the tube's mesh in
 - With a cable in hand, *Cable* (laid) or *Hung cable*, the Stroke strip
   of K5 is live, in Sculpt and on Transform's Place, where Apply adds the
   cable as a body of its own as a drag there does (Paint puts a cable down
-  and takes up the paint brush), and offers Freehand besides (`sketch::CABLE`). With Drawn the drag lays or hangs the cable as it
+  and takes up the paint brush), and offers Freehand besides
+  (`sketch::CABLE`). With Drawn the drag lays or hangs the cable as it
   always did. With a shape a press draws the sketch, through the same
   state machine, keys and Edit as K5's.
 - What the cable follows is `Hani::cable_line`. Laid: each pixel of the
@@ -855,7 +857,7 @@ As built (`app/sketch_tube.rs`, the tube's mesh in
 - The cable's thickness is its own (`Owner::Cable`, `app/tool_own.rs`,
   issue 446): `self.brush.radius` while the cable is in hand, which both
   the tube and Apply read.
-- Shift at Apply, or a pen's button set to smooth, smooths along the
+- In Sculpt, Shift at Apply, or a pen's button set to smooth, smooths along the
   line (issue 570): `Hani::tube_wanted` asks `Hani::smooths_over`, the
   rule's home, and the line goes to `lay_stroke_along`, which lays it as
   a Shift drag along it would, the Smooth brush at the cable's
