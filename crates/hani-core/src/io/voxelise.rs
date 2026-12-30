@@ -1460,6 +1460,11 @@ fn min_max(a: f32, b: f32, c: f32) -> (f32, f32) {
 
 // --- filling -----------------------------------------------------------------
 
+/// What a distance squared from a triangle's box is scaled by before it is
+/// held against one from a triangle: a thousandth less, for the two are
+/// rounded apart, and a voxel is passed over only where it is surely farther.
+const SURELY_FARTHER: f32 = 0.999;
+
 fn fill_brick(
     coord: BrickCoord,
     triangles: &[u32],
@@ -1471,7 +1476,10 @@ fn fill_brick(
     let origin = coord.origin();
     let band_mm = NARROW_BAND * voxel_size;
 
-    let mut squared = vec![f32::INFINITY; BRICK_VOXELS];
+    // As far as the field goes and a little more, which comes out as
+    // `OUTSIDE` or `INSIDE` as nothing at all does.
+    let farthest = band_mm * band_mm / SURELY_FARTHER;
+    let mut squared = vec![farthest; BRICK_VOXELS];
 
     // Scatter: each triangle writes only to the voxels it can actually reach.
     // A gather -- every voxel against every triangle in the brick -- visits a
@@ -1479,21 +1487,41 @@ fn fill_brick(
     // for a scan whose triangles are smaller than a voxel.
     for index in triangles {
         let triangle = &corners[*index as usize];
-        let low = triangle[0].min(triangle[1]).min(triangle[2]) - Vec3::splat(band_mm);
-        let high = triangle[0].max(triangle[1]).max(triangle[2]) + Vec3::splat(band_mm);
+        let least = triangle[0].min(triangle[1]).min(triangle[2]);
+        let most = triangle[0].max(triangle[1]).max(triangle[2]);
+        let low = least - Vec3::splat(band_mm);
+        let high = most + Vec3::splat(band_mm);
         let from = (low / voxel_size).floor().as_ivec3().max(origin);
         let to = (high / voxel_size).ceil().as_ivec3().min(coord.max_voxel());
+        // How far a voxel is from the triangle's box along one axis, squared.
+        let past = |voxel: i32, axis: usize| {
+            let at = voxel as f32 * voxel_size;
+            let past = (least[axis] - at).max(at - most[axis]).max(0.0);
+            past * past * SURELY_FARTHER
+        };
 
         for z in from.z..=to.z {
+            let past_z = past(z, 2);
             for y in from.y..=to.y {
+                let past_yz = past_z + past(y, 1);
+                if past_yz > farthest {
+                    continue;
+                }
                 for x in from.x..=to.x {
-                    let world = IVec3::new(x, y, z).as_vec3() * voxel_size;
-                    let d2 = point_triangle_distance_squared(world, triangle);
                     let slot = brick_index(
                         (x - origin.x) as usize,
                         (y - origin.y) as usize,
                         (z - origin.z) as usize,
                     );
+                    // The box is no farther than the triangle in it, so
+                    // where another triangle is nearer than the box this one
+                    // is not asked. Most are not: a triangle a voxel across
+                    // reaches some 450 voxels, and its neighbours the same.
+                    if past_yz + past(x, 0) > squared[slot] {
+                        continue;
+                    }
+                    let world = IVec3::new(x, y, z).as_vec3() * voxel_size;
+                    let d2 = point_triangle_distance_squared(world, triangle);
                     if d2 < squared[slot] {
                         squared[slot] = d2;
                     }
@@ -1747,6 +1775,9 @@ fn count_lost_surface(volume: &Volume, corners: &Corners, voxel_size: f32) -> us
         .filter(|lost| *lost)
         .count()
 }
+
+#[cfg(test)]
+mod near_tests;
 
 #[cfg(test)]
 mod tests {

@@ -360,6 +360,22 @@ fn a_file_marked_not_to_be_written_is_refused() {
     assert_eq!(names_in(&folder), ["keepme.stl"]);
 }
 
+/// One that is marked after its part was begun is refused before any of several
+/// is put in place.
+#[test]
+fn a_file_marked_meanwhile_has_no_room() {
+    let folder = folder("marked-meanwhile");
+    let path = folder.join("model.png");
+    std::fs::write(&path, "the old one").unwrap();
+    let ready = Replacement::begin(&path, Links::Follow).unwrap().ready().unwrap();
+    assert!(ready.has_room().is_ok());
+    if !mark_read_only(&path) {
+        return;
+    }
+    let refused = ready.has_room().unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied, "{refused}");
+}
+
 /// A folder that cannot be written in refuses the part, even where the
 /// file in it can be written, and what is said names the folder, so that a
 /// person knows what to change, as a status line shows a name: a long one

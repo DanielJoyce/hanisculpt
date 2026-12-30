@@ -11,9 +11,11 @@
 //! Coordinates and normals are rotated to Z-up on the way out. See
 //! [`crate::orientation`].
 
+use std::fmt;
 use std::io::{self, Write};
 
 use super::ExportMesh;
+use super::unwrap::Unwrap;
 use crate::orientation::to_print_space;
 
 /// Write `mesh` as an OBJ, as the one object `HaniSculpt`.
@@ -27,56 +29,92 @@ pub fn write(mesh: &ExportMesh, out: &mut impl Write) -> io::Result<()> {
 
 /// Write several bodies as one OBJ, each under its own `o` block.
 ///
-/// **The vertex indices are file-global and one-based, so each body's faces
-/// carry a running offset**: OBJ numbers `v` lines from the top of the file and
-/// an `o` line starts a group rather than a new numbering. Getting that wrong
-/// would put every body after the first one's faces on the previous body's
-/// vertices, which loads without complaint and prints as rubble.
-///
 /// Each body keeps its own welded vertices; they are never merged. The weld key
 /// is a lattice cell and every body shares the lattice, so a shared weld map
 /// would fuse two unrelated bodies into one vertex wherever their cells
 /// coincide -- which is exactly where two bodies touch, and would tie them
 /// together with triangles neither one has.
 pub fn write_all(bodies: &[(&str, &ExportMesh)], out: &mut impl Write) -> io::Result<()> {
-    let mut out = io::BufWriter::new(out);
-
     let vertices: usize = bodies.iter().map(|(_, mesh)| mesh.positions.len()).sum();
     let triangles: usize = bodies.iter().map(|(_, mesh)| mesh.triangles.len()).sum();
+    let counts = format_args!("# {vertices} vertices, {triangles} triangles");
+    write_bodies(bodies.iter().map(|(name, mesh)| (*name, *mesh, None)), counts, out)
+}
+
+/// What a body of the textured OBJ ([`super::textured`]) has beside its mesh.
+pub(super) struct Skin<'a> {
+    /// Where each triangle of the mesh is on the picture.
+    pub unwrap: &'a Unwrap,
+    pub material: String,
+}
+
+/// The one writer of an OBJ, with and without a texture: `head` is the line
+/// after those that every file begins with.
+///
+/// **The indices are file-global and one-based, so each body's faces carry a
+/// running offset**: OBJ numbers `v` lines, and `vt` lines, from the top of the
+/// file and an `o` line starts a group rather than a new numbering. Getting that
+/// wrong would put every body after the first one's faces on the previous body's
+/// vertices, which loads without complaint and prints as rubble.
+///
+/// A texture coordinate runs from the BOTTOM left of the picture, where an
+/// unwrap's points run from the top left, so `v` is turned over on the way out.
+/// Getting that wrong draws every chart with the right shape and the wrong
+/// contents, which looks like a bad bake and is not one.
+pub(super) fn write_bodies<'a>(
+    bodies: impl Iterator<Item = (&'a str, &'a ExportMesh, Option<Skin<'a>>)>,
+    head: fmt::Arguments<'_>,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    let mut out = io::BufWriter::new(out);
     writeln!(out, "# Exported by HaniSculpt")?;
     writeln!(out, "# Units are millimetres")?;
-    writeln!(out, "# {vertices} vertices, {triangles} triangles")?;
+    writeln!(out, "{head}")?;
 
-    let mut offset: u32 = 0;
-    for (name, mesh) in bodies {
+    let (mut vertices, mut places) = (0_u32, 0_u32);
+    for (name, mesh, skin) in bodies {
         writeln!(out, "o {name}")?;
-
         for position in &mesh.positions {
             let position = to_print_space(*position);
             writeln!(out, "v {} {} {}", position.x, position.y, position.z)?;
         }
-        for normal in &mesh.normals {
-            // Rotated alongside the positions. A normal left in sculpt space
-            // beside a rotated vertex shades as if the light were coming from
-            // the wrong place, which reads as a material problem rather than an
-            // axis one.
-            let normal = to_print_space(*normal);
-            writeln!(out, "vn {} {} {}", normal.x, normal.y, normal.z)?;
-        }
-
-        let has_normals = mesh.normals.len() == mesh.positions.len();
-        for triangle in &mesh.triangles {
-            // OBJ counts from one, not zero, and from the top of the FILE.
-            let [a, b, c] = triangle.map(|index| index + offset + 1);
-            if has_normals {
-                writeln!(out, "f {a}//{a} {b}//{b} {c}//{c}")?;
-            } else {
-                writeln!(out, "f {a} {b} {c}")?;
+        if let Some(Skin { unwrap, .. }) = &skin {
+            let size = unwrap.size as f32;
+            for point in &unwrap.points {
+                writeln!(out, "vt {} {}", point.x / size, 1.0 - point.y / size)?;
             }
         }
-        offset += mesh.positions.len() as u32;
+        // A mesh has a normal for every vertex or has none.
+        let has_normals = mesh.normals.len() == mesh.positions.len();
+        if has_normals {
+            for normal in &mesh.normals {
+                // Rotated alongside the positions. A normal left in sculpt space
+                // beside a rotated vertex shades as if the light were coming from
+                // the wrong place, which reads as a material problem rather than
+                // an axis one.
+                let normal = to_print_space(*normal);
+                writeln!(out, "vn {} {} {}", normal.x, normal.y, normal.z)?;
+            }
+        }
+        if let Some(Skin { material, .. }) = &skin {
+            writeln!(out, "usemtl {material}")?;
+        }
+        for (index, triangle) in mesh.triangles.iter().enumerate() {
+            // OBJ counts from one, not zero, and from the top of the FILE.
+            let [a, b, c] = triangle.map(|vertex| vertex + vertices + 1);
+            let on_the_picture = skin
+                .as_ref()
+                .map(|skin| skin.unwrap.corners[index].map(|place| place + places + 1));
+            match (on_the_picture, has_normals) {
+                (None, true) => writeln!(out, "f {a}//{a} {b}//{b} {c}//{c}")?,
+                (None, false) => writeln!(out, "f {a} {b} {c}")?,
+                (Some([i, j, k]), true) => writeln!(out, "f {a}/{i}/{a} {b}/{j}/{b} {c}/{k}/{c}")?,
+                (Some([i, j, k]), false) => writeln!(out, "f {a}/{i} {b}/{j} {c}/{k}")?,
+            }
+        }
+        vertices += mesh.positions.len() as u32;
+        places += skin.map_or(0, |skin| skin.unwrap.points.len() as u32);
     }
-
     out.flush()
 }
 
