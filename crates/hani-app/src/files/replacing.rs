@@ -51,6 +51,7 @@
 //! download of the file's name when it is finished, and
 //! [`write_replacing`], the front for a kept file, refuses.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::cmp::Reverse;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
