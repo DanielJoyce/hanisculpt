@@ -625,6 +625,17 @@ impl CatchScratch {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Nothing is previewed for now: what is kept from one place of the brush
+    /// to the next for speed is let go.
+    pub fn rest(&mut self) {
+        self.twins.rest();
+    }
+
+    /// How many bricks something is kept of for the next place.
+    pub fn held(&self) -> usize {
+        self.twins.held()
+    }
 }
 
 /// What a drybrush or a sponge would catch under the brush, as the part of

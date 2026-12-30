@@ -28,7 +28,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE, brick_index};
-use crate::brush::behind::{self, BEYOND, Behind, Twins, Under};
+use crate::brush::behind::{self, BEYOND, Behind, Twins, Under, Within};
 use crate::brush::facing::{Side, on_its_side};
 use crate::brush::{Flip, Stamp};
 use crate::paint::field::bricks_between;
@@ -189,7 +189,8 @@ impl OneSide {
     }
 
     fn takes(&self, voxel: IVec3, slope: Vec3) -> u8 {
-        (behind::takes(self.behind.as_ref(), &self.side, voxel, slope) * 255.0).round() as u8
+        let [takes] = behind::takes(self.behind.as_ref(), [&self.side], voxel, slope);
+        (takes * 255.0).round() as u8
     }
 
     fn brick(&self, volume: &Volume, surfaces: &Surfaces<'_>, coord: BrickCoord) -> Share {
@@ -361,6 +362,28 @@ impl OneSide {
     }
 }
 
+/// Where the mask's brush gets to.
+struct Ball {
+    centre: Vec3,
+    radius: f32,
+}
+
+impl Within for Ball {
+    #[inline]
+    fn within(&self, at: Vec3, times: f32) -> bool {
+        at.distance(self.centre) <= self.radius * times
+    }
+
+    #[inline]
+    fn within_all(&self, at: Vec3, round: f32, times: f32) -> Option<bool> {
+        let (gap, radius) = (at.distance(self.centre), self.radius * times);
+        // Rounding is far less than this.
+        let near = radius * 1e-3;
+        let all = gap + round < radius - near;
+        (all || gap - round > radius + near).then_some(all)
+    }
+}
+
 /// What is behind the side of `twin`, asked as `stamp` asks it where `flip`
 /// takes voxels to voxels, of what is within the brush's ball.
 fn behind(
@@ -388,7 +411,7 @@ fn behind(
             .map(|coord| (coord, first.max(coord.origin()), last.min(coord.max_voxel())))
             .collect();
     let (lo, hi) = over(BEYOND);
-    let within = |at: Vec3, times: f32| at.distance(asked.centre) <= radius * times;
+    let within = Ball { centre: asked.centre, radius };
     Under { volume, flip, bricks: &bricks, from: [asked.centre; 2], lo, hi, within }
         .behind(&[asked.surface], twins)
 }
