@@ -482,6 +482,10 @@ unsafe extern "C" {
     fn libc_getuid() -> u32;
 }
 
+/// The file the lock is on, among the state files. Whoever writes
+/// `update.state` holds it.
+pub(super) const LOCK_FILE: &str = "update.lock";
+
 /// The lock over the whole apply, and over every read-modify-write of
 /// `update.state`: [`Lock`], which says why it is a lock of the system's and
 /// never deleted.
@@ -492,7 +496,7 @@ unsafe extern "C" {
 /// started ([`Lock::let_go`]), or the newly installed build would silently skip
 /// its own first state write.
 pub fn lock() -> Result<Lock, Refusal> {
-    let path = crate::paths::state_file("update.lock")
+    let path = crate::paths::state_file(LOCK_FILE)
         .ok_or_else(|| Refusal::CannotReplace("there is nowhere to keep the lock".into()))?;
     Lock::take(&path).map_err(|why| match why {
         NotLocked::ByAnother => Refusal::AlreadyUpdating,
@@ -510,7 +514,17 @@ pub fn lock() -> Result<Lock, Refusal> {
 ///
 /// The order is the whole design. Everything before the final `rename` is
 /// non-destructive, and the `rename` is the only irreversible step.
-pub fn install(target: &Target, staged: &Path, previous_sha256: &Hash) -> Result<(), Refusal> {
+///
+/// `signed` is the digest the signed manifest gives the file, which Windows
+/// asks again of what landed ([`swap_windows`]); elsewhere the rename moves the
+/// very file that was verified.
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn install(
+    target: &Target,
+    staged: &Path,
+    signed: &Hash,
+    previous_sha256: &Hash,
+) -> Result<(), Refusal> {
     if self_update_disabled() {
         return Err(Refusal::HandOverOnly);
     }
@@ -541,7 +555,7 @@ pub fn install(target: &Target, staged: &Path, previous_sha256: &Hash) -> Result
     }
     #[cfg(windows)]
     {
-        swap_windows(target, staged, previous_sha256, &exclusive_probe)
+        swap_windows(target, staged, signed, previous_sha256, &exclusive_probe)
     }
     #[cfg(all(not(windows), not(target_os = "macos")))]
     install_unix(target, staged, previous_sha256)
@@ -560,6 +574,8 @@ const EXCLUSIVE_BUDGET: std::time::Duration = std::time::Duration::from_secs(60)
 const ASIDE_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 #[cfg(any(windows, test))]
 const INTO_PLACE_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(any(windows, test))]
+const BACK_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Whether the staged file can be opened for exclusive access yet.
 ///
@@ -611,6 +627,7 @@ fn exclusive_probe(path: &Path) -> Result<(), Refusal> {
 fn swap_windows(
     target: &Target,
     staged: &Path,
+    signed: &Hash,
     previous_sha256: &Hash,
     probe: &dyn Fn(&Path) -> Result<(), Refusal>,
 ) -> Result<(), Refusal> {
@@ -667,45 +684,50 @@ fn swap_windows(
         Refusal::CannotReplace(format!("could not move the running build aside ({why})"))
     })?;
 
+    // From here every failure puts the old build back, and says so, or says
+    // that it could not and where the old build is. The note goes with it: it
+    // would send its reader to a file that is no longer there.
+    let restore = |why: String| -> Refusal {
+        let back = retry(BACK_BUDGET, || {
+            let _ = std::fs::remove_file(&target.path);
+            let _ = std::fs::remove_dir_all(&target.path);
+            std::fs::rename(&old, &target.path)
+        });
+        Refusal::CannotReplace(match back {
+            Ok(()) => {
+                let _ = std::fs::remove_file(target.recovery_note());
+                format!("{why}, so the old build was put back")
+            }
+            Err(not) => format!(
+                "{why}, and the old build could not be put back ({not}): it is {}",
+                old.display()
+            ),
+        })
+    };
+
     // 4. Rename the new one into place. **This is the only moment the app has no
     //    binary at its own path.** On failure the aside goes straight back.
     if let Err(why) = retry(INTO_PLACE_BUDGET, || std::fs::rename(staged, &target.path)) {
-        let _ = std::fs::rename(&old, &target.path);
-        return Err(Refusal::CannotReplace(format!(
-            "could not install the new build, so the old one was put back ({why})"
-        )));
+        return Err(restore(format!("could not install the new build ({why})")));
     }
 
     // 5. **Hash the result rather than trusting the return code.** IBM
     //    documents antivirus-contended installs that report success and leave
-    //    corrupted files behind, and this is the last moment we can tell.
+    //    corrupted files behind, and this is the last moment we can tell. It is
+    //    held to the digest the manifest signed: the staged file it was once
+    //    held to had just been renamed away, so nothing was compared.
     //
-    //    Every failure from here on restores. An earlier draft used `?` on this
+    //    An earlier draft used `?` on this
     //    hash, which returned early with the old build still parked aside and
     //    something unusable at the target path -- the precise state this whole
     //    sequence exists to avoid, reached by the error handling rather than by
     //    the error. A test that renamed a directory into place caught it.
-    let restore = |why: String| -> Refusal {
-        let _ = std::fs::remove_file(&target.path);
-        let _ = std::fs::remove_dir_all(&target.path);
-        let _ = std::fs::rename(&old, &target.path);
-        Refusal::CannotReplace(why)
-    };
-    let installed = match sha256_of(&target.path) {
-        Ok(digest) => digest,
+    match crate::sha256::of_file(&target.path) {
+        Ok(installed) if installed == *signed => {}
+        Ok(_) => return Err(restore("the installed file is not the one that was signed".into())),
         Err(why) => {
-            return Err(restore(format!(
-                "could not read back the installed build, so the old one was put back ({why})"
-            )));
+            return Err(restore(format!("could not read back the installed build ({why})")));
         }
-    };
-    if let Ok(expected) = sha256_of(staged)
-        && installed != expected
-    {
-        return Err(restore(
-            "the installed file did not match what was verified, so the old build was put back"
-                .into(),
-        ));
     }
 
     // 6. The recovery note STAYS. It is the entire remedy for the one Windows
@@ -1130,7 +1152,13 @@ mod tests {
         let staged = dir.join("staged");
         std::fs::write(&staged, b"the new build").expect("writable");
 
-        install(&target, &staged, &Hash::of(b"irrelevant-for-this-test")).expect("install works");
+        install(
+            &target,
+            &staged,
+            &sha256_of(&staged).unwrap(),
+            &Hash::of(b"irrelevant-for-this-test"),
+        )
+        .expect("install works");
 
         // Both names exist and hold what they should.
         assert!(target.path.exists(), "the target must never be absent");
@@ -1154,7 +1182,7 @@ mod tests {
         for (n, bytes) in [(1u8, &b"build two"[..]), (2, &b"build three"[..])] {
             let staged = dir.join(format!("staged{n}"));
             std::fs::write(&staged, bytes).expect("writable");
-            install(&target, &staged, &Hash::of(b"x"))
+            install(&target, &staged, &sha256_of(&staged).unwrap(), &Hash::of(b"x"))
                 .unwrap_or_else(|why| panic!("install {n} failed: {why:?}"));
             assert_eq!(std::fs::read(&target.path).unwrap(), bytes);
         }
@@ -1176,7 +1204,8 @@ mod tests {
         let original_digest = sha256_of(&target.path).unwrap();
         let staged = dir.join("staged");
         std::fs::write(&staged, b"the new build").expect("writable");
-        install(&target, &staged, &original_digest).expect("install works");
+        install(&target, &staged, &sha256_of(&staged).unwrap(), &original_digest)
+            .expect("install works");
 
         // Someone swaps the parked copy for something else.
         std::fs::write(target.old(), b"not the build you kept").expect("writable");
@@ -1199,7 +1228,8 @@ mod tests {
         let original_digest = sha256_of(&target.path).unwrap();
         let staged = dir.join("staged");
         std::fs::write(&staged, b"the new build").expect("writable");
-        install(&target, &staged, &original_digest).expect("install works");
+        install(&target, &staged, &sha256_of(&staged).unwrap(), &original_digest)
+            .expect("install works");
 
         revert(&target, &original_digest).expect("the digest matches");
         assert_eq!(std::fs::read(&target.path).unwrap(), original);
@@ -1501,7 +1531,8 @@ mod tests {
         // Install a build that (pretend) does not start.
         let staged = dir.join("staged");
         std::fs::write(&staged, b"a build that will not start").expect("writable");
-        install(&target, &staged, &good_digest).expect("install works");
+        install(&target, &staged, &sha256_of(&staged).unwrap(), &good_digest)
+            .expect("install works");
         assert_eq!(std::fs::read(&target.path).unwrap(), b"a build that will not start");
 
         // The marker the failed build would have left, having never drawn.
@@ -1586,7 +1617,10 @@ mod tests {
         let staged = dir.join("staged.exe");
         std::fs::write(&staged, b"the new build").expect("writable");
 
-        swap_windows(&target, &staged, &Hash::of(b"digest"), &|_| Ok(())).expect("the swap works");
+        swap_windows(&target, &staged, &Hash::of(b"the new build"), &Hash::of(b"digest"), &|_| {
+            Ok(())
+        })
+        .expect("the swap works");
 
         assert_eq!(std::fs::read(&target.path).unwrap(), b"the new build");
         assert_eq!(std::fs::read(target.old()).unwrap(), old_bytes, "the old build is parked");
@@ -1603,8 +1637,11 @@ mod tests {
         let dir = Scratch::new("apply-win-note");
         let target = fake_target(&dir);
         let staged = dir.join("staged.exe");
-        std::fs::write(&staged, b"new").expect("writable");
-        swap_windows(&target, &staged, &Hash::of(b"digest"), &|_| Ok(())).expect("swap works");
+        std::fs::write(&staged, b"the new build").expect("writable");
+        swap_windows(&target, &staged, &Hash::of(b"the new build"), &Hash::of(b"digest"), &|_| {
+            Ok(())
+        })
+        .expect("swap works");
 
         let note = std::fs::read_to_string(target.recovery_note()).unwrap();
         let parked = target.old();
@@ -1635,7 +1672,7 @@ mod tests {
                 Ok(())
             }
         };
-        swap_windows(&target, &staged, &Hash::of(b"digest"), &probe)
+        swap_windows(&target, &staged, &Hash::of(b"the new build"), &Hash::of(b"digest"), &probe)
             .expect("it should wait and then succeed");
         assert_eq!(tries.get(), 3, "it must retry rather than give up on the first refusal");
         assert_eq!(std::fs::read(&target.path).unwrap(), b"the new build");
@@ -1653,8 +1690,14 @@ mod tests {
         // Never written: the scanner took it.
 
         let started = web_time::Instant::now();
-        let refusal = swap_windows(&target, &staged, &Hash::of(b"digest"), &exclusive_probe)
-            .expect_err("a vanished payload must refuse");
+        let refusal = swap_windows(
+            &target,
+            &staged,
+            &Hash::of(b"the new build"),
+            &Hash::of(b"digest"),
+            &exclusive_probe,
+        )
+        .expect_err("a vanished payload must refuse");
         assert_eq!(refusal, Refusal::Quarantined);
         assert!(
             started.elapsed() < EXCLUSIVE_BUDGET,
@@ -1676,8 +1719,14 @@ mod tests {
         let staged = dir.join("staged.exe");
         std::fs::create_dir_all(staged.join("blocker")).expect("writable");
 
-        let refusal = swap_windows(&target, &staged, &Hash::of(b"digest"), &|_| Ok(()))
-            .expect_err("a directory landing at the target must be caught");
+        let refusal = swap_windows(
+            &target,
+            &staged,
+            &Hash::of(b"the new build"),
+            &Hash::of(b"digest"),
+            &|_| Ok(()),
+        )
+        .expect_err("a directory landing at the target must be caught");
         assert!(matches!(refusal, Refusal::CannotReplace(_)), "got {refusal:?}");
         // **The install survived intact.** This is the whole point: whatever
         // goes wrong after the aside, the user ends up with a working binary at
@@ -1688,17 +1737,24 @@ mod tests {
     }
 
     /// Antivirus-contended installs are documented to report success and leave
-    /// a corrupted file, so the result is hashed rather than trusted.
+    /// a corrupted file, so what landed is held to the digest that was signed,
+    /// and one that is not it goes, the old build back in its place.
     #[test]
     fn the_installed_file_is_hashed_rather_than_trusted() {
         let dir = Scratch::new("apply-win-hash");
         let target = fake_target(&dir);
+        let before = std::fs::read(&target.path).unwrap();
         let staged = dir.join("staged.exe");
-        std::fs::write(&staged, b"the new build").expect("writable");
-        swap_windows(&target, &staged, &Hash::of(b"digest"), &|_| Ok(())).expect("swap works");
-        // The post-swap hash is taken from the file that landed; if the rename
-        // had silently produced something else this is where it would be caught.
-        assert_eq!(sha256_of(&target.path).unwrap(), Hash::of(b"the new build"));
+        std::fs::write(&staged, b"the new bui").expect("writable");
+        let signed = Hash::of(b"the new build");
+        let refusal = swap_windows(&target, &staged, &signed, &Hash::of(b"digest"), &|_| Ok(()))
+            .expect_err("a file that is not the one signed was kept");
+        assert!(
+            matches!(&refusal, Refusal::CannotReplace(why) if why.contains("put back")),
+            "got {refusal:?}"
+        );
+        assert_eq!(std::fs::read(&target.path).unwrap(), before, "the old build is not back");
+        assert!(!target.old().exists() && !target.recovery_note().exists(), "a trace is left");
     }
 
     #[test]
@@ -1982,7 +2038,10 @@ mod tests {
         let staged = dir.join("staged");
         std::fs::write(&staged, b"a new build").expect("writable");
 
-        assert_eq!(install(&target, &staged, &Hash::of(b"digest")), Err(Refusal::HandOverOnly));
+        assert_eq!(
+            install(&target, &staged, &sha256_of(&staged).unwrap(), &Hash::of(b"digest")),
+            Err(Refusal::HandOverOnly)
+        );
         assert_eq!(std::fs::read(&target.path).unwrap(), before, "the bundle was not touched");
         assert!(!target.old().exists(), "nothing was parked inside the bundle");
     }

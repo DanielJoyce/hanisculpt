@@ -111,10 +111,10 @@ impl Key {
         // one is due (issue 288). What decides is what is asked when the
         // listener is made: one made while another deadline is asked for is
         // not owed the ring lost, and if the old deadline is asked for again
-        // after that, it is not rung, for `set` takes it as rung. Nothing in the application goes back
-        // to an `Instant` it has left: a row past its time does not come
-        // back, and the other sources stay at their deadline until it is
-        // done.
+        // after that, it is not rung, for `set` takes it as rung. A source can
+        // go back to an `Instant` it has left (the autosave's and the
+        // thumbnails' are nothing for a while and may come back the same), but
+        // the window makes its listener once, so only a test can meet that.
         if let Some(rung) = state.rung
             && state.asked == Some(rung)
         {
@@ -321,14 +321,24 @@ mod tests {
     /// wall clock, which load breaks.
     #[test]
     fn a_deadline_ahead_is_never_rung_early() {
-        let clock = Arc::new(Clock::default());
-        let key = Key(Arc::clone(&clock));
-        let due = Instant::now() + Duration::from_millis(50);
-        clock.set(Some(due));
-        let mut listener = key.listen();
-        assert!(rung_within(&mut listener), "the clock never rang");
-        let heard = Instant::now();
-        assert!(heard >= due, "rung {:?} early", due - heard);
+        let mut ahead = Duration::from_millis(50);
+        loop {
+            let clock = Arc::new(Clock::default());
+            let key = Key(Arc::clone(&clock));
+            let due = Instant::now() + ahead;
+            clock.set(Some(due));
+            let mut listener = key.listen();
+            // Held up past the deadline, the test would hear nothing early: it
+            // asks again, further ahead (issue 308).
+            if Instant::now() >= due {
+                ahead *= 2;
+                continue;
+            }
+            assert!(rung_within(&mut listener), "the clock never rang");
+            let heard = Instant::now();
+            assert!(heard >= due, "rung {:?} early", due - heard);
+            return;
+        }
     }
 
     /// The review of pull request 259. A ring that went into a listener

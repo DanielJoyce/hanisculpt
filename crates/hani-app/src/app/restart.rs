@@ -193,9 +193,16 @@ fn put_in_place(Swap { staged, offer, target }: Swap) -> Result<u64, String> {
     // than blocking behind someone else's 33 MB.
     let lock = apply::lock().map_err(refused)?;
     apply::gates(&target, build_number(), build_commit()).map_err(refused)?;
+    // What was staged is this payload: there is no file without one.
+    let signed = offer
+        .payload
+        .as_ref()
+        .map(|payload| payload.sha256)
+        .ok_or(crate::update::Refusal::UnsupportedPlatform)
+        .map_err(refused)?;
     // What we are reverting TO, recorded before anything moves.
     let previous = apply::sha256_of(&target.path).map_err(refused)?;
-    apply::install(&target, &staged, &previous).map_err(refused)?;
+    apply::install(&target, &staged, &signed, &previous).map_err(refused)?;
     // **The swap is done, so the record goes down before anything that follows
     // can fail.** A log that said only "relaunch failed" would leave a
     // maintainer unable to tell whether the new build is at the target path,

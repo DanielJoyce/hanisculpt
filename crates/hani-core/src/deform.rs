@@ -662,6 +662,17 @@ mod tests {
         }
     }
 
+    /// Pull request 715: what is read between voxels reaches one past the
+    /// last of them, and a body that ends on a brick's side is worked out in
+    /// the brick past it too. Without that voxel 103 of these are unlike.
+    #[test]
+    fn a_body_that_ends_at_a_brick_s_side_is_whole() {
+        let size = Vec3::new(28.0, 20.0, 24.0);
+        let body = block(Vec3::splat(2.0) - size * 0.5, size);
+        let how = Deformation { kind: DeformKind::Taper, axis: Axis::Y, amount: 4.0 };
+        assert_eq!(unlike_every_voxel(&body, how), 0);
+    }
+
     /// A place in the box of `size` from `low` that a deform takes, or says
     /// came from, out of the voxels worked out for the box ([`voxels_round`]).
     fn out_of_its_box(how: Deformation, low: Vec3, size: Vec3) -> Option<String> {

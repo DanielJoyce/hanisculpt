@@ -532,7 +532,7 @@ fn the_lights_are_kept_by_the_timer_once_still() {
 /// is not held anywhere: how late a ring may come, which would be a test by
 /// the wall clock.
 #[test]
-fn each_lit_row_goes_out_by_the_timer_when_its_time_comes() {
+fn each_lit_row_goes_out_when_its_own_time_comes() {
     let lit = super::super::BUTTON_LIT;
     let mut app = quiet();
     update(&mut app, Message::PreferencesOpened);

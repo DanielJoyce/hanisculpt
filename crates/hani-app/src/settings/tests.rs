@@ -742,7 +742,7 @@ const BARE_WRITERS: [(&str, usize, Stands); 4] = [
     ("app/phases.rs", 1, Stands::ALogWrittenAsItGoes),
     ("app/replay.rs", 1, Stands::ALogWrittenAsItGoes),
     ("crash.rs", 1, Stands::TheCrashReport),
-    ("update/apply.rs", 17, Stands::TheUpdater),
+    ("update/apply.rs", 16, Stands::TheUpdater),
 ];
 
 /// The lines of `code` that write a file with no door, or bring a function
