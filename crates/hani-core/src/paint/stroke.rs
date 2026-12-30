@@ -1184,13 +1184,13 @@ mod tests {
             Pigment { finish: Finish::Gloss, opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
         assert_eq!(Finish::held(laid(chrome, gloss, Holds::Finish, 0.4)), Some(Finish::Chrome));
         assert_eq!(laid(chrome, gloss, Holds::Finish, 0.5), Finish::Gloss.coat(255));
-        assert_eq!(
-            laid(Finish::Chrome.coat(128), gloss, Holds::Finish, 0.4),
-            Finish::Gloss.coat(179)
-        );
+        // Which it is and its coverage, to a 255th: it is kept finer.
+        let is = |held: Rgba| (Finish::held(held), held[3]);
+        let turned = laid(Finish::Chrome.coat(128), gloss, Holds::Finish, 0.4);
+        assert_eq!(is(turned), (Some(Finish::Gloss), 179));
         assert_eq!(laid(BARE, gloss, Holds::Finish, 0.4), Finish::Gloss.coat(102));
         let eraser = Pigment { mode: Mode::Erase, ..gloss };
-        assert_eq!(laid(chrome, eraser, Holds::Finish, 0.5), Finish::Chrome.coat(128));
+        assert_eq!(is(laid(chrome, eraser, Holds::Finish, 0.5)), (Some(Finish::Chrome), 128));
 
         let mut volume = cube();
         volume.add_layer("Varnish", crate::paint::layers::Blend::Varnish).expect("room");
