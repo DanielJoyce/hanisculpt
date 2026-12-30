@@ -7,7 +7,7 @@
 //!
 //! Every icon also exists as a file under `assets/icons/`, **generated from
 //! this data** by the `write_the_svg_twins` test rather than maintained beside
-//! it. At twenty-one icons, keeping a file and a drawing in step by hand is not
+//! it. At this many icons, keeping a file and a drawing in step by hand is not
 //! a bet worth taking, and generating them means the contact sheet cannot
 //! flatter a drawing the application does not actually have.
 //!
@@ -153,6 +153,25 @@ const MAXIMISE: Glyph = Glyph {
 };
 
 // --- the viewport's own chrome -----------------------------------------------
+
+/// Ruler: Measure. A ruler on the slant, with three marks on one edge.
+const RULER: Glyph = Glyph {
+    subs: &[
+        Sub {
+            segs: &[
+                Seg::Move(3.0, 15.5),
+                Seg::Line(15.5, 3.0),
+                Seg::Line(21.0, 8.5),
+                Seg::Line(8.5, 21.0),
+                Seg::Close,
+            ],
+            ink: Ink::Stroke,
+        },
+        Sub { segs: &[Seg::Move(6.1, 12.4), Seg::Line(8.6, 14.9)], ink: Ink::Stroke },
+        Sub { segs: &[Seg::Move(9.25, 9.25), Seg::Line(11.75, 11.75)], ink: Ink::Stroke },
+        Sub { segs: &[Seg::Move(12.4, 6.1), Seg::Line(14.9, 8.6)], ink: Ink::Stroke },
+    ],
+};
 
 /// Info: the circled "i" that opens the stats readout.
 ///
@@ -851,6 +870,7 @@ pub enum IconName {
     Minimise,
     Maximise,
     Info,
+    Ruler,
     Bug,
     CaretDown,
     CaretRight,
@@ -890,11 +910,12 @@ impl IconName {
     /// first thing outside them that needs the whole set takes the
     /// `cfg(test)` off.
     #[cfg(test)]
-    pub const ALL: [IconName; 34] = [
+    pub const ALL: [IconName; 35] = [
         IconName::Close,
         IconName::Minimise,
         IconName::Maximise,
         IconName::Info,
+        IconName::Ruler,
         IconName::Bug,
         IconName::CaretDown,
         IconName::CaretRight,
@@ -967,6 +988,7 @@ impl IconName {
             IconName::Minimise => &MINIMISE,
             IconName::Maximise => &MAXIMISE,
             IconName::Info => &INFO,
+            IconName::Ruler => &RULER,
             IconName::Bug => &BUG,
             IconName::CaretDown => &CARET_DOWN,
             IconName::CaretRight => &CARET_RIGHT,
@@ -1138,7 +1160,7 @@ fn file_stem(name: IconName) -> String {
 /// One icon as a standalone SVG document.
 ///
 /// **Generated from the same `&'static` data the application draws**, rather
-/// than hand-written beside it: with twenty-one icons, keeping a file and a
+/// than hand-written beside it: with this many icons, keeping a file and a
 /// drawing in step by hand is not a bet worth taking, and generating them means
 /// the contact sheet cannot flatter a drawing the application does not have.
 ///
@@ -1241,7 +1263,7 @@ fn to_svg(name: IconName) -> String {
             // No double hyphen anywhere in here. XML forbids `--` inside a
             // comment, and the first version of this line named the cargo
             // command that generates the file -- which contains `-- --ignored`
-            // -- so all twenty-one files were unparseable XML. They rendered
+            // -- so every file were unparseable XML. They rendered
             // in nothing, and the only reason it surfaced is that something
             // tried to rasterise one.
             "<!-- Generated from crates/hani-app/src/icon.rs by the\n",

@@ -7,7 +7,7 @@ use glam::{IVec3, Vec3};
 use proptest::prelude::*;
 
 use super::field::{BARE, PaintField, Rgba};
-use super::layers::{Blend, LayerMeta, composite_voxel};
+use super::layers::{Blend, CLAY, LayerMeta, composite_voxel};
 use crate::body::Document;
 use crate::undo::{Change, Entry, History};
 use crate::volume::Volume;
@@ -132,8 +132,11 @@ fn what_is_seen_is_the_stack_put_together() {
     let metas = volume.layers().metas();
     let shown = volume.display_paint().at(ON);
     // The crease the composite read there: the rolling ball's.
-    let flat =
-        composite_voxel([(&metas[0], RED), (&metas[1], BLUE)].into_iter(), volume.crease_at(ON));
+    let flat = composite_voxel(
+        [(&metas[0], RED), (&metas[1], BLUE)].into_iter(),
+        volume.crease_at(ON),
+        CLAY,
+    );
     assert_eq!(shown, flat);
     assert_ne!(shown, RED, "the wash did nothing");
 
@@ -1110,7 +1113,7 @@ fn what_a_flatten_costs() {
                 let metas: Vec<LayerMeta> = stack.iter().map(|(meta, _)| meta.clone()).collect();
                 let fields: Vec<&PaintField> = stack.iter().map(|(_, field)| *field).collect();
                 let start = Instant::now();
-                let flat = super::layers::merge_fields(&metas, &fields);
+                let flat = super::layers::merge_fields(&metas, &fields, CLAY);
                 let kept: Vec<PaintField> = metas
                     .iter()
                     .zip(&fields)
@@ -1462,4 +1465,51 @@ fn the_active_blend_is_the_active_layers() {
         let layers = volume.layers();
         assert_eq!(layers.active_blend(), layers.metas()[at].blend, "layer {at}");
     }
+}
+
+/// The film over bare surface is seen over the colour the surface shows, and
+/// a merge and a flatten keep it; paint that covers, and a film over it, are
+/// what they were (issue 268).
+#[test]
+fn a_film_over_bare_surface_is_seen_over_its_colour() {
+    let green = [92, 138, 88];
+    let seen = |bare: [u8; 3], under: Option<Rgba>, blend: Blend| {
+        let mut volume = Volume::new(1.0);
+        volume.seed_sphere(Vec3::ZERO, 8.0);
+        let everywhere = (IVec3::splat(-20), IVec3::splat(20));
+        if let Some(under) = under {
+            volume.edit_paint(everywhere.0, everywhere.1, |_, _, _, _| under);
+        }
+        volume.add_layer("Film", blend).expect("room");
+        volume.edit_paint(everywhere.0, everywhere.1, |_, _, _, _| [240, 200, 40, 255]);
+        volume.set_bare(bare);
+        volume.take_dirty(&mut Vec::new());
+        volume
+    };
+    let at = IVec3::new(8, 0, 0);
+    for blend in [Blend::Glaze, Blend::Wash, Blend::Contrast, Blend::Multiply, Blend::Screen] {
+        let over_clay = seen(CLAY, None, blend).display_paint().at(at);
+        let mut volume = seen(green, None, blend);
+        let over_green = volume.display_paint().at(at);
+        assert_ne!(over_clay, over_green, "{blend:?} does not read the surface");
+        // What a green coat under it gives, where nothing pools.
+        if blend == Blend::Glaze {
+            let coated = seen(CLAY, Some([92, 138, 88, 255]), blend).display_paint().at(at);
+            assert_eq!(over_green, coated);
+        }
+        // A copy is over the same surface.
+        assert_eq!(volume.duplicated(IVec3::ZERO).bare(), green);
+        volume.flatten_layers().expect("room");
+        volume.take_dirty(&mut Vec::new());
+        if blend == Blend::Glaze || blend == Blend::Multiply || blend == Blend::Screen {
+            // A flatten keeps no pooling, and a ball is a little convex.
+            let flat = volume.display_paint().at(at);
+            let near = flat.iter().zip(over_green).all(|(a, b)| a.abs_diff(b) <= 3);
+            assert!(near, "{blend:?} flattened: {flat:?} for {over_green:?}");
+        }
+    }
+    let covered = |bare| seen(bare, Some(RED), Blend::Wash).display_paint().at(at);
+    assert_eq!(covered(CLAY), covered(green), "a wash over paint reads the bare surface");
+    let plain = |bare| seen(bare, None, Blend::Normal).display_paint().at(at);
+    assert_eq!(plain(CLAY), plain(green));
 }

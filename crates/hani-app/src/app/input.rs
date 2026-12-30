@@ -313,7 +313,7 @@ impl Hani {
             SpaceMouseSetting::Save => {}
         }
         if persist && let Err(why) = self.spacemouse.config.save(&self.places) {
-            self.status = format!("the SpaceMouse settings were not kept: {why}");
+            self.status = crate::files::not_kept("the SpaceMouse settings", why);
         }
     }
 

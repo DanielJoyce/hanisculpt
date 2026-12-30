@@ -54,6 +54,24 @@ screenshot you did not read is not evidence.
 ./scripts/shot.sh /tmp/out.png
 ```
 
+## In a container
+
+There is no compositor and no `/dev/uinput`, so it is Xvfb, Mesa's lavapipe
+and `xdotool`, with folders of its own for the settings:
+
+```bash
+Xvfb :9 -screen 0 1440x900x24 &
+export DISPLAY=:9 XDG_CONFIG_HOME=/tmp/h/c XDG_DATA_HOME=/tmp/h/d XDG_STATE_HOME=/tmp/h/s
+./target/release/hanisculpt &
+window=$(xdotool search --sync --onlyvisible --name HaniSculpt | head -1)
+xdotool windowfocus --sync "$window"     # without it no key arrives
+xdotool mousemove --window "$window" 420 418 click 1 key w
+import -window root /tmp/out.png
+```
+
+No window manager runs, so nothing gives the window the focus by itself.
+There is no pen.
+
 ## A pen
 
 The `pen` commands of `drive.py` make a second device, a tablet with one pen,

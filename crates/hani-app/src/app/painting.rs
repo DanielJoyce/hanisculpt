@@ -485,7 +485,7 @@ impl Hani {
             crate::ui::number(
                 &self.drafts,
                 "paint.fill_like",
-                "Runs over paint within, levels",
+                "Runs over paint within",
                 f32::from(like),
                 0.0..=255.0,
                 |levels| Message::Painting(PaintingMessage::FillLike(levels.round() as u8)),
@@ -538,15 +538,16 @@ impl Hani {
                  leaves it free"
             }
             (false, true) => {
-                "Takes paint off the whole body by this opacity, where the mask leaves it free"
+                "Takes this layer's paint off the whole body by this opacity, where the mask \
+                 leaves it free"
             }
             (true, false) => {
                 "Lays the varnish's finish at full strength over the whole body where the \
                  mask leaves it free"
             }
             (true, true) => {
-                "Takes the varnish off the whole body at full strength, where the mask leaves \
-                 it free"
+                "Takes this layer's varnish off the whole body at full strength, where the \
+                 mask leaves it free"
             }
         }
     }
@@ -1562,7 +1563,7 @@ mod tests {
         let mut app = app();
         let swatch = app.palette.slots[1].colour.swatch().into_rgba8();
         let colour = [swatch[0], swatch[1], swatch[2]];
-        let clay = crate::app::paints::UNPAINTED;
+        let clay = hani_core::paint::layers::CLAY;
         assert_ne!(colour, clay, "the fixture's filament is the clay's colour");
         set(&mut app, PaintingMessage::Colour(colour));
         // Wide, so that the middle of the stroke is all of the colour.

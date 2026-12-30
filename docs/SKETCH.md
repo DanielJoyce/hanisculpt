@@ -174,8 +174,8 @@ point of it is more than 6 px (twice the fit's 3 px) from the path drawn.
 A knot is taken within 12 px, the nearest first, which is the ring cut's
 reach for its handles.
 
-Every action has a control or a pointer gesture as well as its key: under
-Xvfb no key arrives, and a tablet has none.
+Every action has a control or a pointer gesture as well as its key: a
+tablet has no keyboard.
 
 ### 4.4 What it means, for a tool that takes a region
 

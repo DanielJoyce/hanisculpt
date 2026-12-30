@@ -76,12 +76,8 @@ pub(super) struct Kept {
 }
 
 fn keep(places: &crate::paths::Places, kept: Kept) -> Result<(), String> {
-    let path = places.config_file(FILE).ok_or("no settings directory")?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
-    }
-    std::fs::write(path, written(kept.pooling, kept.reach, kept.sparkle))
-        .map_err(|why| why.to_string())
+    let text = written(kept.pooling, kept.reach, kept.sparkle);
+    crate::files::keep(places.config_file(FILE).as_deref(), &text)
 }
 
 impl Hani {
@@ -129,21 +125,32 @@ impl Hani {
             sparkle: painting.sparkle,
         };
         if let Err(why) = keep(&self.places, kept) {
-            self.status = format!("the pooling was not kept: {why}");
+            self.status = crate::files::not_kept("the pooling", why);
         }
     }
 
-    /// Give every body the pooling in hand, where one has another: run on
+    /// The colour of the surface nobody painted, as the material in hand
+    /// shows it.
+    pub(super) fn bare_colour(&self) -> [u8; 3] {
+        self.lighting.setting.material().colour()
+    }
+
+    /// Give every body the pooling in hand and the colour of the bare
+    /// surface a film is seen over, where one has another: run on
     /// every frame, so that a body made since is given it. A comparison a
     /// body when nothing changed.
     pub(super) fn keep_pooling(&mut self) {
         let (pooling, reach) = (self.painting.pooling, self.painting.pooling_reach);
+        let bare = self.bare_colour();
         for (_, volume) in self.doc.bodies_mut() {
             if volume.pooling() != pooling {
                 volume.set_pooling(pooling);
             }
             if volume.pooling_reach() != reach {
                 volume.set_pooling_reach(reach);
+            }
+            if volume.bare() != bare {
+                volume.set_bare(bare);
             }
         }
     }

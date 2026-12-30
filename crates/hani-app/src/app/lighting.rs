@@ -681,13 +681,10 @@ impl Setting {
     /// Write the file at `path`. Nothing, and no fault, where there is no
     /// settings directory, as in a browser.
     pub fn keep_in(&self, path: Option<&std::path::Path>) -> Result<(), String> {
-        let Some(path) = path else {
+        if path.is_none() {
             return Ok(());
-        };
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
         }
-        std::fs::write(path, self.to_text()).map_err(|why| why.to_string())
+        crate::files::keep(path, &self.to_text())
     }
 }
 
@@ -887,6 +884,9 @@ impl Hani {
         // (issue 372; until then a change left no preset lit).
         self.lighting.changed = Some(Instant::now());
         self.publish_lighting();
+        // A film over bare surface is seen over the material.
+        self.keep_pooling();
+        self.remesh_dirty();
     }
 
     /// When the setting will have been still for [`STILL_FOR`], if it has
@@ -915,7 +915,7 @@ impl Hani {
             return;
         }
         if let Err(why) = self.lighting.setting.keep_in(self.places.config_file(FILE).as_deref()) {
-            self.status = format!("the lighting was not kept: {why}");
+            self.status = crate::files::not_kept("the lighting", why);
         }
     }
 

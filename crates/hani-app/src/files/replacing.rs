@@ -61,8 +61,8 @@ pub enum Links {
     Follow,
     /// Refuse it, and make the part readable by its owner alone: for the
     /// updater's download, whose bytes are not checked until they are all
-    /// written, into a folder on the user's `PATH`. A browser has no
-    /// updater.
+    /// written, into a folder on the user's `PATH`, and for a crash net. A
+    /// browser has neither.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Refuse,
 }
@@ -278,6 +278,24 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
         let _ = bytes;
         Err(format!("{name}: {}", std::io::Error::from(std::io::ErrorKind::Unsupported)))
     }
+}
+
+/// Write a settings file at `path`, whole or not at all
+/// ([`write_replacing`]); why not, where the machine has no folder for it.
+pub fn keep(path: Option<&Path>, text: &str) -> Result<(), String> {
+    write_replacing(path.ok_or("no settings directory")?, text.as_bytes())
+}
+
+/// Give the file at `from` the name `to`, which the caller has found free.
+pub fn moved(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::rename(from, to).map_err(|why| why.to_string())
+}
+
+/// What the status line says of anything kept between runs that could not
+/// be written: the one wording. It is as it was set until the application
+/// closes, whatever it is.
+pub fn not_kept(what: impl std::fmt::Display, why: impl std::fmt::Display) -> String {
+    format!("{what} not kept: {why}")
 }
 
 /// What [`set_aside`] did with a file it kept.

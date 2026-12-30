@@ -59,8 +59,8 @@ pub(crate) use replacing::{
     InTheWay, Part, is_part, mark_read_only, part_of, parts_in, refused_write, this_process,
 };
 pub use replacing::{
-    Links, Replacement, STALE, SetAside, put_over_own, replace, same_file, set_aside, sweep,
-    sweep_at_start, takes_a_part, write_replacing,
+    Links, Replacement, STALE, SetAside, keep, moved, not_kept, put_over_own, replace, same_file,
+    set_aside, sweep, sweep_at_start, takes_a_part, write_replacing,
 };
 
 /// A picked file's bytes, or why there are none.

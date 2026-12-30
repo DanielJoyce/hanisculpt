@@ -766,8 +766,7 @@ impl Hani {
             None => foot.into(),
         };
 
-        // **The keys stay.** They are the one thing a first-time user cannot get
-        // anywhere else -- there is no manual.
+        // **The keys stay**: what a first-time user needs before opening Help.
         let key = |keys: &'static str, what: &'static str| {
             row![
                 container(text(keys).size(theme::CAPTION_SIZE).color(theme::ACCENT))
@@ -778,7 +777,7 @@ impl Hani {
         };
         let keys = row![
             column![
-                key("1 to 8", "pick a brush"),
+                key("1 to 8", "pick from the palette"),
                 key("shift", "smooth, while held"),
                 key("ctrl / alt", "carve instead of add"),
                 key("[ and ]", "brush size"),
@@ -788,7 +787,7 @@ impl Hani {
             .width(Length::Fill),
             column![
                 key("x y z", "mirror across a plane"),
-                key("w", "move, turn and scale a body"),
+                key("w", "move and turn, in Transform"),
                 key("m", "mask, to protect what you have"),
                 key("ctrl+Z", "undo, a whole stroke at a time"),
                 key("space", "the current tool's settings"),
@@ -1006,14 +1005,25 @@ impl Hani {
                             path.file_name().unwrap_or(path.as_os_str()).to_string_lossy(),
                         );
                         let (tip, open) = self.recent_row(path);
-                        assembled.push(crate::ui::side_tip(
-                            button(text(label).size(theme::TEXT_SIZE_SMALL))
-                                .width(Length::Fill)
-                                .padding(theme::PAD_MENU_ITEM)
-                                .style(theme::section_heading)
-                                .on_press_maybe(open),
-                            tip,
-                        ))
+                        assembled.push(
+                            row![
+                                container(crate::ui::side_tip(
+                                    button(text(label).size(theme::TEXT_SIZE_SMALL))
+                                        .width(Length::Fill)
+                                        .padding(theme::PAD_MENU_ITEM)
+                                        .style(theme::section_heading)
+                                        .on_press_maybe(open),
+                                    tip,
+                                ))
+                                .width(Length::Fill),
+                                crate::ui::icon_button(icon::IconName::Close, "Forget this file")
+                                    .drawing(crate::ui::Drawing::Inline)
+                                    .fitted(theme::PAD_CHOICE)
+                                    .quiet()
+                                    .on_press(Message::RecentForgotten(path.clone())),
+                            ]
+                            .align_y(iced::Alignment::Center),
+                        )
                     });
 
                 let mut items = column![
@@ -1176,13 +1186,13 @@ impl Hani {
                 // See `app/help.rs`.
                 keyed(
                     "Help",
-                    "",
+                    "?",
                     "The pages of help, with a search",
                     Some(Message::Help(crate::message::HelpMessage::Opened))
                 ),
                 keyed(
                     "Keyboard shortcuts",
-                    "?",
+                    "",
                     "Every key and what it does",
                     Some(Message::ShortcutsOpened)
                 ),
@@ -1696,7 +1706,7 @@ impl Hani {
                         // and a button that says so beats one that no-ops.
                         .on_press_maybe((!current).then_some(Message::OrientFace(facing))),
                     format!(
-                        "Turn the model so this face looks {}",
+                        "Turn the model so that this face looks {}. Exact, and turned back the same way",
                         crate::navcube::facing_label(facing).to_lowercase()
                     ),
                 ))
@@ -1707,11 +1717,7 @@ impl Hani {
             text(format!("{} FACE", crate::navcube::facing_label(menu.facing).to_uppercase()))
                 .size(theme::CAPTION_SIZE)
                 .color(theme::TEXT_MUTE),
-            text("move it to").size(theme::CAPTION_SIZE).color(theme::TEXT_DIM),
             choices,
-            text("exact, and reversible by turning back")
-                .size(theme::CAPTION_SIZE)
-                .color(theme::TEXT_DIM),
         ]
         .spacing(theme::S3);
 
@@ -2166,21 +2172,6 @@ impl Hani {
         column![
             header,
             readout,
-            // Where the tuned settings are kept was written here as a path,
-            // and paths are not what a panel says (`docs/WORKSPACES.md`).
-            // Only the case where they cannot be kept at all is said.
-            {
-                let unkept: Element<'_, Message> =
-                    if spacemouse::Config::path(&self.places).is_none() {
-                        text("Settings cannot be saved: no config directory")
-                            .size(theme::LABEL_SIZE)
-                            .color(theme::WARN)
-                            .into()
-                    } else {
-                        column![].into()
-                    };
-                unkept
-            },
             row![
                 crate::ui::tip(
                     button(text("Invert all").size(theme::LABEL_SIZE))
@@ -3361,7 +3352,28 @@ impl Hani {
             },
         );
 
-        let mut panel = column![rows].spacing(theme::S2);
+        use crate::app::KeptMessage;
+        let (more, fewer) = (self.palette.takes_another(), self.palette.slots.len() > 1);
+        let count = row![
+            crate::ui::tip_unless(
+                crate::ui::button_secondary(
+                    "Add slot",
+                    more.then_some(Message::Kept(KeptMessage::SlotAdded)),
+                ),
+                "One more slot, after the last",
+                (!more).then_some("A 3MF can name no more"),
+            ),
+            crate::ui::tip_unless(
+                crate::ui::button_secondary(
+                    "Remove last",
+                    fewer.then_some(Message::Kept(KeptMessage::SlotRemoved)),
+                ),
+                "Take the last slot away",
+                (!fewer).then_some("What is not painted prints with the first"),
+            ),
+        ]
+        .spacing(theme::S1);
+        let mut panel = column![rows, count].spacing(theme::S2);
         if super::in_browser::drawn(super::in_browser::Control::SyncFilaments, browser) {
             panel = panel.push(crate::ui::tip(
                 button(text("Sync filaments from printer").size(theme::LABEL_SIZE))

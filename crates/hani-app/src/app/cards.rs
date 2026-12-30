@@ -51,7 +51,7 @@ const SHORTCUTS: [(&str, &str); 27] = [
     ("Ctrl 1 to 4", "Sculpt, Transform, Paint, Print"),
     ("Tab", "Back to the mode before"),
     ("Ctrl comma", "Hide the body; with Alt, show every body"),
-    ("?", "These keys"),
+    ("?", "Help"),
     ("Ctrl ?", "Snip a part of the window to report"),
 ];
 
@@ -198,13 +198,13 @@ mod tests {
         }
     }
 
-    /// "?" brings the shortcuts card up, and Ctrl and comma still hides a
-    /// body, which is why Preferences has no key of its own.
+    /// "?" does what the button of that name does, and Ctrl and comma still
+    /// hides a body, which is why Preferences has no key of its own.
     #[test]
-    fn question_mark_is_the_shortcuts_card() {
+    fn question_mark_is_help() {
         assert!(matches!(
             crate::viewport::shortcut("?", false, true, false),
-            Some(Message::ShortcutsOpened)
+            Some(Message::Help(crate::message::HelpMessage::Opened))
         ));
         assert!(matches!(
             crate::viewport::shortcut(",", true, false, false),

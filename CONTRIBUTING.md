@@ -35,8 +35,9 @@ Add one to any new file.
 
 ## Development
 
-You need a Linux machine with a Vulkan-capable GPU, and a Rust toolchain at
-least as new as the `rust-version` in the workspace manifest. See the
+Linux with a Vulkan driver is where it is developed (a software one, lavapipe,
+runs the tests); Windows and macOS build too. The Rust toolchain is the one
+`rust-toolchain.toml` pins, which `rustup` fetches by itself. See the
 **Building** section of [`README.md`](README.md) to get started.
 
 Then [`docs/`](docs/), for what the code does not say of itself:
@@ -50,7 +51,8 @@ Then [`docs/`](docs/), for what the code does not say of itself:
 - [`DRIVING-THE-APP.md`](docs/DRIVING-THE-APP.md): launching, driving and
   screenshotting the running application, and the traps in doing so.
 
-Before opening a PR:
+Before opening a PR, `scripts/gate.sh` runs the whole gate, the browser's
+clippy included. Its parts, and what it does not run:
 
 - `cargo fmt --all -- --check`: clean.
 - `cargo clippy --workspace --all-targets`: **zero** warnings. CI adds
@@ -67,12 +69,9 @@ Before opening a PR:
   HaniSculpt and any other GPU or CPU hog first: the fast-drag case sits at
   roughly 7.7 ms of its 8 ms budget and a busy desktop alone can fail it.
 
-CI runs a stricter toolchain than a typical local one, and has caught lints
-that did not exist locally. Local green does not guarantee CI green.
-
-**If you changed anything you can see or click, drive it.** Handle picking and
-widget hit-testing both need a compositor, so no test in the suite can tell you
-whether a gizmo handle actually grabs or a preview actually draws. This project
+**If you changed anything you can see or click, drive it.** The tests
+send the application its messages and pointer events, and none of them goes
+through a compositor or looks at the whole window. This project
 has shipped a green-but-dead interaction twice.
 [`docs/DRIVING-THE-APP.md`](docs/DRIVING-THE-APP.md) is how to launch, drive
 and screenshot the running application, and the traps section is worth reading
@@ -93,8 +92,9 @@ documented where it lives:
 - **Nothing allocates in the per-frame path**, and nothing remeshes a brick that
   was not marked dirty. Work scales with what the brush touched, never with the
   size of the model.
-- **Anything touching the filesystem goes through an iced `Task`.** The event
-  loop is the thread that draws; a blocking dialog or write freezes the window.
+- **A dialog, a sculpt read or a long write goes through an iced `Task`.** The
+  event loop is the thread that draws, and it is frozen by anything that
+  blocks. A settings file, a few lines long, is written where it changes.
 - **Anything that parses bytes from disk gets a mutation fuzz, and every fuzz
   ships a control** proving the mutants actually reached the parser rather than
   bouncing off a magic-number check.
@@ -114,7 +114,8 @@ GitHub's own button. **Help > Snip and report** does the same with a picture
 of part of the window, and **Help > Open the issue tracker** opens the list.
 For anything security-sensitive, see [`SECURITY.md`](SECURITY.md) instead.
 
-**On Windows or macOS, include the PEN and PUCK lines from the diagnostics.**
+**On Windows or macOS, include the `tablet:` and `spacemouse:` lines of
+the diagnostics.**
 Those backends are written and compiled but have never met hardware, so a
 report saying which of "listening" or "reading" they show is the most useful
 thing anyone with a tablet or a SpaceMouse can send.

@@ -140,8 +140,13 @@ pub enum Unkept {
 impl std::fmt::Display for Unkept {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Unkept::Refused(why) | Unkept::Unread(why) => write!(f, "settings not kept: {why}"),
-            Unkept::Newer(name) => write!(f, "settings not kept: {name} is from a newer version"),
+            Unkept::Refused(why) | Unkept::Unread(why) => {
+                f.write_str(&crate::files::not_kept("settings", why))
+            }
+            Unkept::Newer(name) => {
+                let why = format!("{name} is from a newer version");
+                f.write_str(&crate::files::not_kept("settings", why))
+            }
         }
     }
 }

@@ -84,16 +84,24 @@ pub(super) struct Held {
     pub slots: Option<Arc<Slots>>,
     pub paints: Vec<SlotPaint>,
     pub kept: KeptAt,
+    /// A picture taken in, whose file is this application's copy: one to
+    /// rename or remove (`app/decal/own_pictures.rs`).
+    pub ours: bool,
 }
 
 impl Held {
+    /// The same picture, this application's copy if `ours`.
+    pub(super) fn taken_in(self, ours: bool) -> Self {
+        Self { ours, ..self }
+    }
+
     /// A picture read into slots, each set to what `kept` holds for it
     /// (from its file), or to the file's own colour.
     #[debug_ensures(ret.paints.len() == ret.slots.as_ref().map_or(0, |slots| slots.colours.len()))]
     pub(super) fn new(name: String, picture: Arc<Picture>, kept: KeptAt, held: &str) -> Self {
         let slots = Slots::read(&picture).ok().map(Arc::new);
         let paints = own_paints(slots.as_deref());
-        Self { name, picture, slots, paints, kept }.set_as(held)
+        Self { name, picture, slots, paints, kept, ours: false }.set_as(held)
     }
 
     /// The same picture with the slots that `lines` of a slot file names set
@@ -333,7 +341,7 @@ impl Hani {
             decal.built_in_file.as_deref(),
         );
         if let Err(why) = kept {
-            self.status = format!("the slots were not kept: {why}");
+            self.status = crate::files::not_kept("the slots", why);
         }
     }
 
@@ -977,6 +985,7 @@ mod through_the_application {
                 name: "Photo".to_string(),
                 picture: picture.clone(),
                 kept: Ok(()),
+                ours: true,
             })))),
         );
         assert!(app.painting.decal.held().slots.is_none(), "a photograph was slotted");

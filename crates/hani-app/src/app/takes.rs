@@ -552,8 +552,11 @@ impl Hani {
         let radius = Radius {
             sizes: Surfaces {
                 bar: absent,
-                card: only(in_paint, radius_on.card),
-                dock: only(in_paint && self.brush.kind == BrushKind::Paint, radius_on.dock),
+                card: only(in_paint && !mask, radius_on.card),
+                dock: only(
+                    in_paint && !mask && self.brush.kind == BrushKind::Paint,
+                    radius_on.dock,
+                ),
             },
             number: Number {
                 on: radius_on,

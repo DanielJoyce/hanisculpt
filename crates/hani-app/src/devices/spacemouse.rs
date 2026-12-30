@@ -482,7 +482,10 @@ impl Shared {
     /// A channel of one, so that a burst of events is one wake and not a
     /// message each: the window that wakes looks at the puck every frame
     /// from then on.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "windows", target_os = "macos")),
+        allow(dead_code)
+    )]
     fn wake(&self) {
         // Pairs with `SpaceMouse::listen`'s: either the window, about to
         // stop asking for frames, sees this event, or this sees it listening.
@@ -503,13 +506,10 @@ impl Shared {
         self.started.elapsed().as_millis() as u64
     }
 
-    // Written only by the evdev backend, which is Linux only. The fields and
-    // the readers are shared, so these stay compiled everywhere rather than
-    // being cfg'd into two shapes -- but with no producer on Windows or macOS
-    // they are dead there, and `-D warnings` is right to say so. Allowed with
-    // a reason rather than silenced: when those platforms grow a Pointer
-    // Input, Wintab or IOKit backend, it calls exactly these.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "windows", target_os = "macos")),
+        allow(dead_code)
+    )]
     fn set_axis(&self, index: usize, value: i32) {
         self.axes[index].store(value, Ordering::Relaxed);
         self.full_scale.fetch_max(value.saturating_abs(), Ordering::Relaxed);
@@ -518,19 +518,16 @@ impl Shared {
         self.wake();
     }
 
-    // Same as `set_axis` above: written only by the evdev backend.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "windows", target_os = "macos")),
+        allow(dead_code)
+    )]
     fn press(&self, index: usize) {
         self.presses[index].fetch_add(1, Ordering::Relaxed);
         self.wake();
     }
 
-    // Written only by the evdev backend, which is Linux only. The fields and
-    // the readers are shared, so these stay compiled everywhere rather than
-    // being cfg'd into two shapes -- but with no producer on Windows or macOS
-    // they are dead there, and `-D warnings` is right to say so. Allowed with
-    // a reason rather than silenced: when those platforms grow a Pointer
-    // Input, Wintab or IOKit backend, it calls exactly these.
+    // Only the evdev reader clears the axes, when its device goes.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn clear_axes(&self) {
         for axis in &self.axes {
@@ -599,7 +596,7 @@ impl Diagnosis {
                 "No six axis device found. Run with --spacemouse to see every input \
                  device and why each was rejected."
             }
-            Diagnosis::Unsupported => "The SpaceMouse is implemented for Linux only so far.",
+            Diagnosis::Unsupported => "There is no SpaceMouse reader for this platform.",
         }
     }
 }
@@ -861,11 +858,7 @@ impl Config {
     /// Write the settings out, or say why not: the caller puts that on the
     /// status line, as the other kept settings do, and sculpting goes on.
     pub fn save(&self, places: &crate::paths::Places) -> Result<(), String> {
-        let path = Self::path(places).ok_or("no settings directory")?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
-        std::fs::write(&path, self.to_text()).map_err(|error| error.to_string())
+        crate::files::keep(Self::path(places).as_deref(), &self.to_text())
     }
 }
 

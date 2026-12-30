@@ -13,12 +13,6 @@ use super::Hani;
 use crate::message::{Message, PaintTouch, PanelSection, TouchSetting};
 use crate::theme;
 
-/// The colour a PLY gives a surface nobody painted: the viewport's clay, as
-/// near as one flat colour can be to a lit material. A warm mid grey, so
-/// that an unpainted part of a model reads as "not painted" and not as a
-/// paint somebody chose.
-pub(super) const UNPAINTED: [u8; 3] = [168, 160, 150];
-
 /// The sizes a baked texture can be, in texels on a side. The middle one is
 /// what the application starts on: at a 28 mm figure it is a texel every 30
 /// microns or so, which is finer than the voxels the paint is in.
@@ -199,15 +193,16 @@ impl Hani {
     ) -> Vec<Vec<[u8; 3]>> {
         use crate::message::ExportFormat;
         let filaments = self.filament_colours();
-        let bake = hani_core::paint::bake::Bake { filaments: &filaments, unpainted: UNPAINTED };
+        let bake =
+            hani_core::paint::bake::Bake { filaments: &filaments, unpainted: self.bare_colour() };
         match format {
             ExportFormat::Ply => bodies
                 .iter()
                 .map(|(meta, mesh, _)| match self.doc.volume(meta.id) {
                     Some(volume) => bake.vertex_colours(volume, mesh),
                     // A body the document no longer holds cannot have been
-                    // exported in the first place. Clay, and not a panic.
-                    None => vec![UNPAINTED; mesh.positions.len()],
+                    // exported in the first place. Bare, and not a panic.
+                    None => vec![self.bare_colour(); mesh.positions.len()],
                 })
                 .collect(),
             ExportFormat::ThreeMf => {
@@ -240,7 +235,8 @@ impl Hani {
         use hani_core::export::unwrap::UnwrapSpec;
 
         let filaments = self.filament_colours();
-        let bake = hani_core::paint::bake::Bake { filaments: &filaments, unpainted: UNPAINTED };
+        let bake =
+            hani_core::paint::bake::Bake { filaments: &filaments, unpainted: self.bare_colour() };
         let spec = UnwrapSpec { size: self.texture_size, ..UnwrapSpec::default() };
         bodies
             .iter()
@@ -248,9 +244,9 @@ impl Hani {
                 let unwrap = mesh.unwrapped(spec);
                 let texture = match self.doc.volume(meta.id) {
                     Some(volume) => unwrap.baked(mesh, volume, &bake, spec.margin),
-                    // As for a PLY in `bake_for`: clay, and not a panic.
+                    // As for a PLY in `bake_for`: bare, and not a panic.
                     None => {
-                        let [red, green, blue] = UNPAINTED;
+                        let [red, green, blue] = self.bare_colour();
                         let texels = spec.size as usize * spec.size as usize;
                         Texture { size: spec.size, rgba: [red, green, blue, 255].repeat(texels) }
                     }
@@ -405,15 +401,9 @@ impl Hani {
                     super::tips::export(format),
                 ))
             });
-        column![
-            text("With the paint as a texture, of size")
-                .size(theme::LABEL_SIZE)
-                .color(theme::TEXT_DIM),
-            sizes,
-            formats
-        ]
-        .spacing(theme::S1)
-        .into()
+        column![text("Texture size").size(theme::LABEL_SIZE).color(theme::TEXT_DIM), sizes, formats]
+            .spacing(theme::S1)
+            .into()
     }
 
     /// The coat the paint stroke lays with the stamp at `centre`. What of
@@ -725,6 +715,7 @@ mod tests {
     use super::*;
     use crate::app::test_support::covered_voxels;
     use hani_core::BrushKind;
+    use hani_core::paint::layers::CLAY;
     use hani_core::testing::Scratch;
 
     fn update(app: &mut Hani, message: Message) {
@@ -945,7 +936,7 @@ mod tests {
         let colours = ply_colours(&std::fs::read(&path).expect("the file should be there"));
         // Near the paint's colour, not exactly it: a stroke has a soft edge.
         let painted = colours.iter().filter(|c| near(**c, colour)).count();
-        let clay = colours.iter().filter(|c| **c == UNPAINTED).count();
+        let clay = colours.iter().filter(|c| **c == CLAY).count();
         assert!(painted > 100, "only {painted} vertices of the PLY are the paint's colour");
         assert!(clay > painted, "the unpainted ball is not clay: {clay} of {}", colours.len());
     }
@@ -994,10 +985,48 @@ mod tests {
                 .filter(|pixel| near([pixel.0[0], pixel.0[1], pixel.0[2]], wanted))
                 .count()
         };
-        let (painted, clay) = (count(colour), count(UNPAINTED));
+        let (painted, clay) = (count(colour), count(CLAY));
         assert!(painted > 200, "only {painted} texels are the paint's colour");
         assert!(clay > painted, "the unpainted ball is not clay: {clay} texels");
         assert!(picture.pixels().all(|pixel| pixel.0[3] == 255), "the picture is not opaque");
+    }
+
+    /// The unpainted material's colour is what a film over bare surface is
+    /// seen over, on a body made since too, and what an export gives the
+    /// surface nobody painted (issue 268).
+    #[test]
+    fn a_film_and_an_export_take_the_unpainted_materials_colour() {
+        use crate::app::lighting::{LightingMessage, Tint, Unpainted};
+        let directory = Scratch::new("bare-colour");
+        let path = directory.join("figure.ply");
+        let mut app = app_on_a_small_ball();
+        let bare = [40, 90, 200];
+        app.doc
+            .active_volume_mut()
+            .add_layer("Glaze", hani_core::paint::layers::Blend::Glaze)
+            .unwrap();
+        update(
+            &mut app,
+            Message::Painting(crate::message::PaintingMessage::Colour([240, 220, 60])),
+        );
+        stroke(&mut app);
+        let seen = |app: &Hani| {
+            let volume = app.doc.active_volume();
+            hani_core::testing::painted_cells(volume, volume.display_paint())
+        };
+        let over_clay = seen(&app);
+        update(&mut app, Message::Lighting(LightingMessage::Material(Unpainted::Resin)));
+        update(&mut app, Message::Lighting(LightingMessage::Colour(Tint::Resin, bare)));
+        assert_ne!(seen(&app), over_clay, "the glaze is still over clay");
+        app.export(crate::message::ExportFormat::Ply, &path);
+        assert!(app.status.starts_with("exported"), "{}", app.status);
+        let colours = ply_colours(&std::fs::read(&path).expect("the file"));
+        assert!(colours.contains(&bare), "the export's bare surface is another colour");
+        assert!(!colours.contains(&CLAY), "the export is still clay");
+
+        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        app.keep_pooling();
+        assert!(app.doc.bodies_mut().all(|(_, volume)| volume.bare() == bare));
     }
 
     /// A body with a gloss varnish on it exports as a GLB whose material
@@ -1122,7 +1151,7 @@ mod tests {
                 .filter(|pixel| near([pixel.0[0], pixel.0[1], pixel.0[2]], wanted))
                 .count()
         };
-        let (painted, clay) = (count(colour), count(UNPAINTED));
+        let (painted, clay) = (count(colour), count(CLAY));
         assert!(painted > 200, "only {painted} texels are the paint's colour");
         assert!(clay > painted, "the unpainted ball is not clay: {clay} texels");
 

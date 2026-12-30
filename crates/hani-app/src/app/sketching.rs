@@ -176,11 +176,7 @@ impl SketchSettings {
         if cfg!(test) || cfg!(target_arch = "wasm32") {
             return Ok(());
         }
-        let path = crate::paths::config_file(FILE).ok_or("no settings directory")?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
-        }
-        std::fs::write(path, self.setting()).map_err(|why| why.to_string())
+        crate::files::keep(crate::paths::config_file(FILE).as_deref(), &self.setting())
     }
 }
 
@@ -700,7 +696,7 @@ impl Hani {
         if self.sketch.settings != before
             && let Err(why) = self.sketch.settings.keep()
         {
-            self.status = format!("sketch settings until the application closes: {why}");
+            self.status = crate::files::not_kept("the sketch's settings", why);
         }
     }
 

@@ -196,12 +196,13 @@ impl Hani {
             crate::ui::number(
                 &self.drafts,
                 "airbrush.flow",
-                "Flow, coats a second",
+                "Flow",
                 airbrush.flow,
                 FLOW_RANGE,
                 |flow| Message::Airbrush(AirbrushMessage::Flow(flow)),
             )
-            .shown(format!("{:.2}", airbrush.flow)),
+            .shown(format!("{:.2} /s", airbrush.flow))
+            .tip("Coats a second at the middle of the spot"),
             checkbox(airbrush.overspray)
                 .label("Overspray")
                 .on_toggle(|on| Message::Airbrush(AirbrushMessage::Overspray(on)))
