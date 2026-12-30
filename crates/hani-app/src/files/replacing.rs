@@ -232,8 +232,9 @@ impl Replacement {
             on_disk.finished = true;
             sync_folder_of(&on_disk.target);
             if let Some(turn) = turn {
-                // As it is read by any path. A share may set the time once the
-                // file is closed.
+                // As it is read by any path. For a server that sets the time
+                // once the file is closed: a local disk does not, so no test
+                // here sees this one.
                 let target = on_disk.target.clone();
                 drop(self);
                 if let Ok(there) = std::fs::symlink_metadata(target) {

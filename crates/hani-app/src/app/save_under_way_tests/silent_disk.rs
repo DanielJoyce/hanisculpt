@@ -5,7 +5,10 @@
 //! that does. Here it says nothing before it is let go, so whatever comes
 //! before that did not wait for it.
 
+use super::closing::until_the_card;
 use super::*;
+use crate::app::pressing::{Screen, stands_down};
+use crate::app::saving::WaitedFor;
 use crate::files::Silent;
 
 impl Running {
@@ -159,18 +162,78 @@ fn an_open_waits_for_no_disk_but_its_own() {
     it.hears_of(silent);
 }
 
+/// An Open waits for its own disk, with a save left on another: it is its own
+/// that is said to be waited for, on the status line and on the card.
+#[test]
+fn an_open_says_that_it_is_its_own_disk_it_waits_for() {
+    if stands_down("the card of an open that waits for its own disk") {
+        return;
+    }
+    let mut it = Running::new("silent-own");
+    let own = it.folder.join("own");
+    std::fs::create_dir_all(&own).expect("a folder");
+    let here = own.join("other.hani");
+    with_ball(6.0).save_project(&here);
+    let (silent, _) = it.saves_to_a_silent_disk();
+    it.send(Message::NewSculpt);
+    drop(it.goes_on());
+    let own = Silent::at(&own);
+    it.send(Message::OpenRecent(here.clone()));
+    assert_eq!(it.app.saves.file_waited_for(), Some(WaitedFor::ItsDisk(&here)));
+    let shown = crate::files::shown_path(&here);
+    assert_eq!(it.app.status, format!("waiting for the disk of {shown} to answer"));
+    until_the_card(&mut it);
+    let words = Screen::of(it.app.view()).words();
+    let card = format!("No answer yet from the disk of {shown}.");
+    assert!(words.iter().any(|(word, _)| *word == card), "{words:?}");
+    drop(own);
+    it.run();
+    assert_eq!(it.app.project_path, Some(here), "{}", it.app.status);
+    assert!(it.app.saves.any_left(), "it waited for the save");
+    it.hears_of(silent);
+}
+
+/// That disk says that it is the file a save has still to reach, by a link: from
+/// then on it is the save that is waited for, and nothing else is said to be.
+#[cfg(unix)]
+#[test]
+fn an_open_says_that_it_waits_for_the_save_once_its_disk_has_answered() {
+    let mut it = Running::new("silent-then-the-save");
+    let (own, there) = (it.folder.join("own"), it.path.clone());
+    std::fs::create_dir_all(&own).expect("a folder");
+    let here = own.join("other.hani");
+    std::os::unix::fs::symlink(&there, &here).expect("a link to it");
+    let work = digest(&it.app);
+    let held = HeldBack::of(&it.app);
+    it.save_to(&there);
+    it.send(Message::NewSculpt);
+    drop(it.goes_on());
+    let own = Silent::at(&own);
+    it.send(Message::OpenRecent(here.clone()));
+    assert_eq!(it.app.saves.file_waited_for(), Some(WaitedFor::ItsDisk(&here)));
+    drop(own);
+    it.run();
+    assert_eq!(it.app.saves.file_waited_for(), Some(WaitedFor::ASave(&there)));
+    let shown = crate::files::shown_path(&there);
+    assert_eq!(it.app.status, format!("waiting for {shown} to be saved"));
+    drop(held);
+    it.app.saves.wait_for_those_left();
+    it.send(Message::SaveAnswered);
+    it.run();
+    assert_eq!(it.app.project_path, Some(here), "{}", it.app.status);
+    assert_eq!(digest(&it.app), work, "what was there before was opened");
+}
+
 /// A share is mounted anew and answers whoever asks after that, and holds the
 /// save that it held. The work saved to the same file since is what the file
-/// has in the end, by whatever road it was saved: by the same path it comes
-/// after the older one, and by a linked folder or a link of another name the
-/// older one finds it there and gives way, with nothing said, nothing left
-/// beside it and nothing of the document touched.
+/// has in the end, by whatever road it was saved: it does not wait for the older
+/// one, not by the same path either, and the older one finds it there and gives
+/// way, with nothing said, nothing left beside it and nothing of the document
+/// touched.
 #[cfg(unix)]
 #[test]
 fn a_save_that_wakes_late_does_not_land_over_a_later_one() {
-    for (road, waits) in
-        [("share/sculpt.hani", true), ("road/sculpt.hani", false), ("other.hani", false)]
-    {
+    for road in ["share/sculpt.hani", "road/sculpt.hani", "other.hani"] {
         let mut it = Running::new("silent-anew");
         let (silent, there) = it.saves_to_a_silent_disk();
         std::os::unix::fs::symlink(it.folder.join("share"), it.folder.join("road"))
@@ -184,19 +247,16 @@ fn a_save_that_wakes_late_does_not_land_over_a_later_one() {
         it.change();
         let (newer, mut second) = (digest(&it.app), it.folder.join(road));
         it.save_to(&second);
-        if waits {
-            let long = Duration::from_millis(2500);
-            assert!(!it.app.autosave.writer.settle_within(long), "{road}: it did not wait");
-        } else {
-            it.run();
-            assert!(in_file(&there) == newer && !it.app.unsaved, "{road}: {}", it.app.status);
-            // One more, of other work and to another file: what the second put
-            // down is not forgotten for it.
-            it.change_again();
-            second = it.folder.join("a copy.hani");
-            it.save_to(&second);
-            it.run();
-        }
+        let long = Duration::from_secs(20);
+        assert!(it.app.autosave.writer.settle_within(long), "{road}: it waits for the older one");
+        it.run();
+        assert!(in_file(&there) == newer && !it.app.unsaved, "{road}: {}", it.app.status);
+        // One more, of other work and to another file: what the second put down
+        // is not forgotten for it.
+        it.change_again();
+        second = it.folder.join("a copy.hani");
+        it.save_to(&second);
+        it.run();
         // What comes of the older one stops no close, being no failure.
         it.send(Message::CloseRequested(iced::window::Id::unique()));
         assert!(!it.closed, "{road}: nothing is late");
@@ -209,11 +269,9 @@ fn a_save_that_wakes_late_does_not_land_over_a_later_one() {
             it.app.status
         );
         assert!(!it.app.status.contains("could not"), "{road}: {}", it.app.status);
-        if !waits {
-            // Of the close's own "waiting for" nothing is left, and in its
-            // place nothing is said.
-            assert_eq!(it.app.status, "", "{road}");
-        }
+        // Of the close's own "waiting for" nothing is left, and in its place
+        // nothing is said.
+        assert_eq!(it.app.status, "", "{road}");
         assert!(crate::files::parts_in(&it.folder.join("share")).is_empty(), "{road}");
     }
 }

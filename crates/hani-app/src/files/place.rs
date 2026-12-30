@@ -28,9 +28,11 @@
 //! anew answers whoever asks after that, and goes on holding whoever asked it
 //! before.
 //!
-//! By another spelling such a share is taken for two disks. So this is for who
-//! waits for whom, and does not by itself keep an older save from landing over
-//! a later one: that is `files/replacing.rs` (`Turn`).
+//! That is for a file to be read ([`Place::waits_for`]), which must not be what
+//! was there before the save. A save waits only for one that is known to go to
+//! its file ([`Place::is`]), once the other's disk has had its time: which of
+//! the two the file has in the end is not kept by who waits for whom, but at
+//! the rename (`files/replacing.rs`, `Turn`).
 
 use std::ffi::OsStr;
 use std::io::{Error, ErrorKind};
@@ -176,15 +178,9 @@ impl Place {
         if self.asked != other.asked && (here.outlasted(&there) || there.outlasted(&here)) {
             return false;
         }
-        let same = |a: Option<&OsStr>, b: Option<&OsStr>| match (a, b) {
-            (Some(a), Some(b)) => {
-                a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
-            }
-            _ => false,
-        };
         let (here, there) = (here.file(), there.file());
         if let (Some(here), Some(there)) = (&here, &there) {
-            return here.parent() == there.parent() && same(here.file_name(), there.file_name());
+            return one_file(here, there);
         }
         let names = |place: &Self, found: Option<PathBuf>| {
             [Some(place.asked.clone()), found].map(|path| path?.file_name().map(OsStr::to_owned))
@@ -192,16 +188,39 @@ impl Place {
         let there = names(other, there);
         names(self, here)
             .iter()
-            .any(|name| there.iter().any(|other| same(name.as_deref(), other.as_deref())))
+            .any(|name| there.iter().any(|other| one_name(name.as_deref(), other.as_deref())))
+    }
+
+    /// Whether the disk has said of both where they are, and it is one file.
+    pub fn is(&self, other: &Self) -> bool {
+        // As in [`Self::may_be`], the one lock after the other.
+        let here = self.disk().clone().file();
+        let there = other.disk().clone().file();
+        here.zip(there).is_some_and(|(here, there)| one_file(&here, &there))
+    }
+
+    /// Whether the disk has answered, if only that it will not say.
+    pub fn is_answered(&self) -> bool {
+        self.disk().answer.is_some()
     }
 
     /// Whether this file, which is to be read, is to wait for one that is still
     /// to be written at `other`: it may be that one, or its own disk has not
     /// said which file it is, by which it cannot be read yet either.
     pub fn waits_for(&self, other: &Self) -> bool {
-        let answered = self.disk().answer.is_some();
-        !answered || self.may_be(other)
+        !self.is_answered() || self.may_be(other)
     }
+}
+
+/// Whether two files that were found are one. Case does not count, as in
+/// [`Place::may_be`].
+fn one_file(here: &Path, there: &Path) -> bool {
+    here.parent() == there.parent() && one_name(here.file_name(), there.file_name())
+}
+
+fn one_name(a: Option<&OsStr>, b: Option<&OsStr>) -> bool {
+    let plain = |name: &OsStr| name.to_string_lossy().to_lowercase();
+    a.zip(b).is_some_and(|(a, b)| plain(a) == plain(b))
 }
 
 /// `path` with its own links followed, in the canonical name of its folder.
@@ -384,10 +403,13 @@ mod tests {
             after.tell_from(std::slice::from_ref(&before));
             assert!(before.disk().answer.is_none(), "{path}");
             assert_eq!((after.may_be(&before), before.may_be(&after)), (one, one), "{path}");
+            // A save does not wait for what nobody knows.
+            assert!(!after.is(&before) && !before.is(&after), "{path}");
         }
         drop(silent);
         before.find();
-        assert!(found(&folder.join("road/s.hani")).may_be(&before));
+        let after = found(&folder.join("road/s.hani"));
+        assert!(after.may_be(&before) && after.is(&before));
     }
 
     /// A file that the disk answered for is not the one of its name on a disk

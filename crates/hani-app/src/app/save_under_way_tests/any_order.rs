@@ -17,6 +17,7 @@ use super::closing::{a_long_wait, until_the_card};
 use super::*;
 use crate::app::pressing::{Screen, stands_down};
 use crate::app::save_waits::SaveWaits;
+use crate::app::saving::WaitedFor;
 use crate::message::WaitChoice;
 
 /// How many ways there are to name a file: the last is the first one's, by a
@@ -195,6 +196,21 @@ impl Run {
         self.send(Message::SaveChosen(Some(path)));
     }
 
+    /// Nobody can go on before something has waited [`PATIENCE`], and here it
+    /// is done at once. A save that comes late knows a later one's file by its
+    /// length and by its time, to two seconds: a file from before the wait, of
+    /// the run's first or of a save that is forgotten, is not to have the time
+    /// of one saved after it.
+    ///
+    /// [`PATIENCE`]: crate::app::save_waits::PATIENCE
+    fn have_waited(&self) {
+        let before = std::time::SystemTime::now() - Duration::from_secs(60);
+        for name in &self.names[..2] {
+            let file = std::fs::File::options().write(true).open(name).expect("the file");
+            file.set_modified(before).expect("its time");
+        }
+    }
+
     fn does(&mut self, does: Does) {
         match does {
             // The prompt, answered with Save, is up until that is down.
@@ -222,6 +238,7 @@ impl Run {
             }
             Does::GoOn => {
                 let were = self.it.app.saves.under_way();
+                let first = !self.it.app.saves.any_left();
                 if self.it.app.saves.waits != SaveWaits::Not {
                     self.it.app.saves.waits = SaveWaits::Answerable;
                     self.send(Message::WaitAnswered(WaitChoice::GoOn));
@@ -229,6 +246,9 @@ impl Run {
                     self.send(Message::WaitAnswered(WaitChoice::Wait));
                 }
                 if were && !self.it.app.saves.under_way() {
+                    if first {
+                        self.have_waited();
+                    }
                     self.behind.append(&mut self.since);
                     let asked = self.it.app.saves.asked();
                     for held in self.disk.iter_mut().filter(|held| held.left_at.is_none()) {
@@ -394,7 +414,7 @@ fn another_document_puts_aside_the_open_that_waits() {
         assert!(run.it.app.unsaved, "it is in no file yet");
         run.does(if chosen { Does::Choose(Some(0)) } else { Does::Open(0) });
         assert_eq!(run.it.app.saves.held().len(), 1, "{}", run.it.app.status);
-        assert_eq!(run.it.app.saves.file_waited_for(), Some(run.names[0].as_path()));
+        assert_eq!(run.it.app.saves.file_waited_for(), Some(WaitedFor::ASave(&run.names[0])));
         run.does(Does::Open(1));
         assert_eq!(run.it.app.project_path.as_ref(), Some(&run.names[1]), "{}", run.it.app.status);
         assert!(run.it.app.saves.held().is_empty() && run.it.app.saves.any_left());

@@ -148,6 +148,41 @@ fn the_card_says_what_is_not_written() {
     the_disk_is_back(&it, held);
 }
 
+/// A press beside the card, by the mouse or a finger, is no answer to it: the
+/// card stays and the close still waits. A menu that was open under it goes, as
+/// at any press elsewhere (`ui/presses.rs`).
+#[test]
+fn a_press_beside_the_card_leaves_it_up() {
+    if stands_down("a press beside the card of a close that waits") {
+        return;
+    }
+    for finger in [false, true] {
+        let mut it = Running::new("close-beside");
+        let path = it.path.clone();
+        let held = HeldBack::of(&it.app);
+        it.save_to(&path);
+        it.send(Message::CloseRequested(iced::window::Id::unique()));
+        a_long_wait(&mut it);
+        for menu in [None, Some(crate::message::TopMenu::File)] {
+            it.app.top_menu = menu;
+            let mut window = Window::new(iced::Size::new(1280.0, 800.0));
+            let update = |app: &mut Hani, message: Message| drop(app.update(message));
+            // The foot of the rail.
+            let at = iced::Point::new(40.0, 700.0);
+            let sent = if finger {
+                window.touch_at(&mut it.app, Hani::view, update, at)
+            } else {
+                window.press_at(&mut it.app, Hani::view, update, at)
+            };
+            assert!(!sent.iter().any(|sent| matches!(sent, Message::WaitAnswered(_))), "{sent:?}");
+            assert!(it.app.offers_to_go_on(), "finger: {finger}, {menu:?}: the card is gone");
+            assert!(it.app.saves.under_way() && it.app.saves.held().len() == 1);
+            assert_eq!(it.app.top_menu, None, "finger: {finger}");
+        }
+        the_disk_is_back(&it, held);
+    }
+}
+
 /// *Save* pressed over and over at the prompt, on a disk that is slow, does
 /// not close the window as the card comes up under the pointer: the button
 /// there is greyed at first. Once it is live, the same press closes it.

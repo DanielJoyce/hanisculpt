@@ -798,6 +798,42 @@ fn an_older_one_gives_way_to_a_later_one_that_is_there() {
     assert_eq!(names_in(&folder.join("share")), ["s.hani"], "a part was left");
 }
 
+/// An older one that is ready and looks as soon as the later one's file is seen
+/// at the target gives way: the later one is known before it is there.
+#[test]
+fn an_older_one_gives_way_at_whatever_moment_it_looks() {
+    let folder = folder("turns-race");
+    let there = folder.join("s.hani");
+    let later_is_there = || {
+        std::fs::metadata(&there).is_ok_and(|there| there.len() == b"the later one".len() as u64)
+    };
+    for round in 0..40 {
+        std::fs::write(&there, b"before").unwrap();
+        let down = PutDown::default();
+        let begun = |number, bytes: &[u8]| {
+            let mut part = Replacement::begin(&there, Links::Follow).unwrap();
+            part.write_all(bytes).unwrap();
+            // So that only the look and the rename are to come.
+            part.file().sync_all().unwrap();
+            part.in_turn(down.turn(number))
+        };
+        let (later, older) = (begun(2, b"the later one"), begun(1, b"older"));
+        let came = std::thread::scope(|scope| {
+            let older = scope.spawn(|| {
+                let since = std::time::Instant::now();
+                while !later_is_there() && since.elapsed() < Duration::from_secs(20) {
+                    std::hint::spin_loop();
+                }
+                older.finish_in_turn().unwrap()
+            });
+            assert_eq!(later.finish_in_turn().unwrap(), Finished::InPlace);
+            older.join().unwrap()
+        });
+        assert_eq!(came, Finished::Overtaken, "round {round}");
+        assert_eq!(std::fs::read(&there).unwrap(), b"the later one", "round {round}");
+    }
+}
+
 /// A file of one length with a later one's is that one's if it was written when
 /// it was, to what a volume keeps of a time; and where an older one's is
 /// nearer, it is the older one's, and is written over.

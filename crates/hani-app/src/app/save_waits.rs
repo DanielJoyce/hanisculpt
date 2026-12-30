@@ -25,13 +25,14 @@
 //! - **New, Open, Recover, an import** go ahead, and the saves are left to
 //!   themselves ([`Hani::leave_the_saves`]). The window lives on, so what they
 //!   come to is still said. Nothing written after them waits for them, but a
-//!   save to the same file, and the window's closing, for which the card comes
-//!   up again. This is offered where every save is to a file. A browser's store
+//!   save to what the disk has said is the same file, and the window's
+//!   closing, for which the card comes up again. This is offered where every save is to a file. A browser's store
 //!   answers by the sculpt's name, and what it answers is the document's.
 //! - **An Open of the very file that a save has still to reach** is not gone on
 //!   with: what is there is what was there before the save. The card has *Keep
 //!   waiting* alone, and asking for anything else puts the Open aside
-//!   ([`Hani::held_for_a_save`]).
+//!   ([`Hani::held_for_a_save`]). Until the Open's own disk has said which file
+//!   it is it may be that one, and it is that disk that the card names.
 
 use std::time::Duration;
 
@@ -39,8 +40,9 @@ use iced::window::Id;
 use iced::{Element, Task};
 use web_time::Instant;
 
+use super::Hani;
 use super::panel::{Reply, question_card};
-use super::{Hani, saving};
+use super::saving::{self, WaitedFor};
 use crate::message::{ConfirmChoice, Message, WaitChoice};
 use crate::theme;
 
@@ -75,7 +77,8 @@ enum Waits {
     AClose,
     /// Another document in this one's place.
     AnotherDocument,
-    /// The very file that is to be opened, which a save has still to reach:
+    /// The very file that is to be opened, which a save has still to reach, or
+    /// may have, its own disk not having said which file it is:
     /// going on without that is reading what was there before it. So there is
     /// nothing to offer but to wait.
     ItsFile,
@@ -236,12 +239,20 @@ impl Hani {
                 go_on("Go on without waiting", "Go on now, written or not"),
             ),
             Waits::ItsFile => {
-                let file = crate::files::shown_path(self.saves.file_waited_for()?);
-                return Some(question_card(
-                    "Still saving",
-                    format!("Not written yet: {file}. It opens once it is written."),
-                    [keep_waiting("Open it once it is written")],
-                ));
+                let shown = crate::files::shown_path;
+                let (title, text, wait) = match self.saves.file_waited_for()? {
+                    WaitedFor::ASave(file) => (
+                        "Still saving",
+                        format!("Not written yet: {}. It opens once it is written.", shown(file)),
+                        "Open it once it is written",
+                    ),
+                    WaitedFor::ItsDisk(file) => (
+                        "Still opening",
+                        format!("No answer yet from the disk of {}.", shown(file)),
+                        "Open it once its disk answers",
+                    ),
+                };
+                return Some(question_card(title, text, [keep_waiting(wait)]));
             }
         };
         // Lowered at the press of Save, so it is what came after.
