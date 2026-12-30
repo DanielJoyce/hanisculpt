@@ -16,7 +16,7 @@ use glam::{IVec3, Vec3};
 use super::alpha::Alpha;
 use super::compound::{Actions, Compound, Layer, Profile};
 use crate::mask::stroke::MaskStroke;
-use crate::paint::stroke::{Lay, Lays, Mode, PaintStroke, Pigment};
+use crate::paint::stroke::{Lay, Mode, PaintStroke, Pigment};
 use crate::pattern::{Pattern, PatternKind};
 use crate::testing::float_in;
 use crate::{Brush, BrushDirection, BrushKind, BrushScratch, MaskOp, MirrorAxis, Stamp, Symmetry};
@@ -145,7 +145,7 @@ fn laid_with(
     };
     let mut paint = PaintStroke::new();
     paint.begin();
-    let red = Pigment { lays: Lays::Colour([200, 30, 20]), opacity: 1.0, mode: Mode::Paint };
+    let red = Pigment { colour: [200, 30, 20], opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
     if matches!(writer, Writer::HeldSmooth | Writer::HeldActions) {
         scratch.smooth_by_frames(true);
     }

@@ -33,9 +33,12 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use contracts::debug_requires;
 
+use super::Finish;
 use super::decal_slots::{SlotInk, Slots};
 use super::field::{PaintField, Rgba, bricks_between};
-use super::stroke::{Lays, Mode, Pigment, laid};
+use super::layers::Holds;
+use super::stroke::{Mode, Pigment, laid};
+
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
 use crate::brush::facing::speaks;
 use crate::brush::{Flip, Twins};
@@ -174,8 +177,8 @@ impl Dab {
 
     /// What a point of the picture at `uv` lays, and how much of it, where
     /// the surface faces the view `facing` squarely (0..=1): the stamp's
-    /// colour or finish, or the picture's colour.
-    fn take(&self, picture: &Picture, uv: Vec2, facing: f32) -> (Lays, f32) {
+    /// colour, or the picture's.
+    fn take(&self, picture: &Picture, uv: Vec2, facing: f32) -> ([u8; 3], f32) {
         let [r, g, b, a] = picture.sample(uv.x, uv.y);
         let edge = self.edge(uv) * facing;
         match self.stamp {
@@ -187,7 +190,7 @@ impl Dab {
                 } else {
                     1.0
                 };
-                (pigment.lays, (1.0 - light).clamp(0.0, 1.0) * a * edge)
+                (pigment.colour, (1.0 - light).clamp(0.0, 1.0) * a * edge)
             }
             None => {
                 let colour = if a > 0.0 {
@@ -195,15 +198,32 @@ impl Dab {
                 } else {
                     [0, 0, 0]
                 };
-                (Lays::Colour(colour), a * edge)
+                (colour, a * edge)
             }
         }
     }
 
     /// What a point of the picture at `uv` lays and how much of it, face
     /// on: what a preview of the dab draws there. See `app/decal.rs`.
-    pub fn shows(&self, picture: &Picture, uv: Vec2) -> (Lays, f32) {
+    pub fn shows(&self, picture: &Picture, uv: Vec2) -> ([u8; 3], f32) {
         self.take(picture, uv, 1.0)
+    }
+
+    /// How much of the stamp's finish is seen at `uv` of the picture once it
+    /// is stamped face on over a voxel of a Varnish layer that holds
+    /// `before`, `free` of it past the mask. None where another finish keeps
+    /// the voxel: a stencil's grey was drawn there as though it laid some
+    /// (issue 509).
+    pub fn shows_finish(&self, picture: &Picture, uv: Vec2, before: Rgba, free: f32) -> f32 {
+        let (_, amount) = self.shows(picture, uv);
+        let Some(stamp) = self.stamp.filter(|_| amount * free > 0.0) else {
+            return 0.0;
+        };
+        if stamp.mode == Mode::Erase {
+            return amount * free;
+        }
+        let after = laid(before, stamp, Holds::Finish, (amount * free).min(1.0));
+        if Finish::held(after) == Some(stamp.finish) { f32::from(after[3]) / 255.0 } else { 0.0 }
     }
 
     /// [`Self::shows`] for a picture read as slots, each slot in its ink's
@@ -295,7 +315,7 @@ impl Volume {
         let takes = self.dab_takes(
             dabs,
             picture.aspect(),
-            (Lays::Colour([0; 3]), 0.0),
+            ([0; 3], 0.0),
             |dab, uv| dab.shows(picture, uv).1,
             |dab, uv, facing| {
                 let laid_here = dab.take(picture, uv, facing);
@@ -304,13 +324,13 @@ impl Volume {
         );
         // Twins are of one paint.
         let stamp = dabs[0].stamp;
-        let opacity = stamp.map_or(1.0, |pigment| pigment.opacity);
-        let mode = stamp.map_or(Mode::Paint, |pigment| pigment.mode);
-        let done = self.lay_takes((lo, hi), takes, |(lays, take), before, free| {
+        let paint = stamp.unwrap_or(Pigment::PLAIN);
+        let holds = self.layers().active_holds();
+        let done = self.lay_takes((lo, hi), takes, |(colour, take), before, free| {
             if take <= 0.0 {
                 return before;
             }
-            laid(before, Pigment { lays, opacity, mode }, (take * free).clamp(0.0, 1.0))
+            laid(before, Pigment { colour, ..paint }, holds, (take * free).clamp(0.0, 1.0))
         });
         // What the last dab of the gesture reached and this one does not is
         // given its paint back, as is the rest of a brick this one is in.
@@ -375,9 +395,8 @@ impl Volume {
                 }
                 let left = 1.0 - above * free;
                 let take = if left > 1e-4 { here * free / left } else { 1.0 };
-                let pigment =
-                    Pigment { lays: Lays::Colour(colour), opacity: 1.0, mode: Mode::Paint };
-                laid(before, pigment, take.clamp(0.0, 1.0))
+                let pigment = Pigment { colour, ..Pigment::PLAIN };
+                laid(before, pigment, Holds::Colour, take.clamp(0.0, 1.0))
             };
             if *place == self.layers().active() {
                 self.lay_takes((lo, hi), takes, lay);
@@ -735,12 +754,61 @@ mod tests {
                     if u < 0.5 { [0, 0, 0, 255] } else { [255, 255, 255, 255] }
                 },
             );
-        let blue = Pigment { lays: Lays::Colour([20, 40, 220]), opacity: 1.0, mode: Mode::Paint };
+        let blue =
+            Pigment { colour: [20, 40, 220], opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
         let mut volume = ball();
         volume.begin_stroke();
         volume.dab(&half, &[front(8.0, Some(blue))], None);
         assert_eq!(volume.paint().at(IVec3::new(-4, 0, 19)), [20, 40, 220, 255]);
         assert_eq!(volume.paint().at(IVec3::new(4, 0, 19)), BARE);
+    }
+
+    /// A stamp of a varnish is previewed where the varnish shows once it is
+    /// laid, and as strongly: a grey of the stencil under half a coat over a
+    /// whole coat of another finish shows nothing (issue 509: it was drawn
+    /// as though it laid some).
+    #[test]
+    fn a_stamp_of_a_varnish_is_previewed_as_it_is_laid() {
+        use crate::paint::layers::Blend;
+        // Black on the left, a grey that lays under half in the middle.
+        let steps = Picture::from_fn(16, 16, |u, _| {
+            let grey = if u < 0.33 { 0 } else { 170 };
+            [grey, grey, grey, 255]
+        });
+        let varnish = |finish| Pigment { finish, ..Pigment::PLAIN };
+        let dab = front(8.0, Some(varnish(Finish::Gloss)));
+        for under in [None, Some(Finish::Matte), Some(Finish::Gloss)] {
+            let mut volume = ball();
+            volume.add_layer("Varnish", Blend::Varnish).expect("room");
+            if let Some(under) = under {
+                volume.coat(varnish(under));
+            }
+            let cells = [IVec3::new(-5, 0, 19), IVec3::new(4, 0, 19)];
+            let before = cells.map(|cell| volume.paint().at(cell));
+            let shown: Vec<f32> = cells
+                .iter()
+                .zip(before)
+                .map(|(cell, before)| {
+                    let offset = cell.as_vec3() * volume.voxel_size() - dab.at;
+                    let uv = dab.picture_at(&steps, offset).expect("on the picture");
+                    dab.shows_finish(&steps, uv, before, 1.0)
+                })
+                .collect();
+            volume.begin_stroke();
+            volume.dab(&steps, &[dab], None);
+            for ((cell, shown), was) in cells.iter().zip(&shown).zip(before) {
+                let after = volume.paint().at(*cell);
+                let gloss = Finish::held(after) == Some(Finish::Gloss);
+                let laid = if gloss { f32::from(after[3]) / 255.0 } else { 0.0 };
+                assert!(
+                    (laid - shown).abs() < 0.05,
+                    "over {under:?} at {cell} it shows {shown} and lays {laid} on {was:?}"
+                );
+            }
+            if under == Some(Finish::Matte) {
+                assert!(shown[0] > 0.9 && shown[1] == 0.0, "the fixture: {shown:?}");
+            }
+        }
     }
 
     /// Dabbed again smaller within one stroke, the first dab's reach that

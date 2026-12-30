@@ -46,7 +46,7 @@ use rayon::prelude::*;
 
 use super::Finish;
 use super::field::{PaintField, PaintSlab, Rgba, stored};
-use super::layers::Blend;
+use super::layers::Holds;
 use super::mirror::Asks;
 use super::stroke::{PaintStroke, Pressed, dab_box, dab_bricks, encode, light};
 use crate::brick::{Brick, BrickCoord, brick_index};
@@ -58,7 +58,8 @@ use crate::volume::plan::Visit;
 
 /// What a voxel holds, as amounts that can be mixed: its coverage, its
 /// colour as light times that coverage, and on a Varnish layer its finish,
-/// which cannot be mixed and is one of them or another.
+/// which cannot be mixed and is one of them or another. What has gathered of
+/// a second finish (`varnish.rs`) is not kept where Smooth changes a voxel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Film {
     coverage: f32,
@@ -283,7 +284,7 @@ impl PaintStroke {
         if brush.radius <= 0.0 || gain <= 0.0 || volume.paint().is_empty() {
             return;
         }
-        let varnish = volume.layers().active_blend() == Blend::Varnish;
+        let varnish = volume.layers().active_holds() == Holds::Finish;
         // Pressure is in the gain, once, and not in the reach as well.
         let stamp = on_its_side(volume, &Stamp { pressure: 1.0, ..*stamp }, brush.radius);
         let voxel_size = volume.voxel_size();

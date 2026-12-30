@@ -274,22 +274,35 @@ pub(crate) fn finish_weighted_at_cells(
     debug_assert_eq!(cells.len(), within.len(), "a place in its cell for each cell");
     let mut at = within.iter();
     corners_at_cells(field.bricks(), coord, cells, |corners| {
-        // In bytes, not through `FinishAmounts`: this is every vertex of a
-        // finished body at every remesh.
-        let weights = corner_weights(at.next().copied().unwrap_or(Vec3::splat(0.5)));
-        let (mut metal, mut flake, mut coat, mut rough) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-        for ([m, f, c, r], weight) in corners.into_iter().zip(weights) {
-            let c = f32::from(c) * weight;
-            metal += f32::from(m) * weight;
-            flake += f32::from(f.min(m)) * weight;
-            coat += c;
-            rough += f32::from(r) * c;
-        }
-        let byte = |value: f32| (value.clamp(0.0, 255.0) + 0.5) as u8;
-        let rough = if coat > 0.0 { byte(rough / coat) } else { 0 };
-        let (metal, coat) = (byte(metal), byte(coat));
-        out.push([metal, byte(flake).min(metal), coat, if coat == 0 { 0 } else { rough }]);
+        out.push(blended(corners, at.next().copied().unwrap_or(Vec3::splat(0.5))));
     });
+}
+
+/// A mesh with no finish at any vertex holds none, as one of a body with none
+/// does, so that the two are the same mesh (`handed_on.rs`).
+pub(crate) fn none_if_bare(finish: &mut Vec<Rgba>) {
+    if finish.iter().all(|vertex| *vertex == super::field::BARE) {
+        finish.clear();
+    }
+}
+
+/// The finish `within` a cell, from the eight voxels at its corners: see
+/// [`finish_weighted_at_cells`]. In bytes, not through [`FinishAmounts`]:
+/// this is every vertex of a finished body at every remesh.
+#[inline]
+pub(crate) fn blended(corners: [Rgba; 8], within: Vec3) -> Rgba {
+    let (mut metal, mut flake, mut coat, mut rough) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    for ([m, f, c, r], weight) in corners.into_iter().zip(corner_weights(within)) {
+        let c = f32::from(c) * weight;
+        metal += f32::from(m) * weight;
+        flake += f32::from(f.min(m)) * weight;
+        coat += c;
+        rough += f32::from(r) * c;
+    }
+    let byte = |value: f32| (value.clamp(0.0, 255.0) + 0.5) as u8;
+    let rough = if coat > 0.0 { byte(rough / coat) } else { 0 };
+    let (metal, coat) = (byte(metal), byte(coat));
+    [metal, byte(flake).min(metal), coat, if coat == 0 { 0 } else { rough }]
 }
 
 /// The finish at a point between voxels, `at` in voxels, blended from the

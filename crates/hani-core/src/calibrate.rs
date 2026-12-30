@@ -23,7 +23,7 @@ use web_time::Instant;
 use glam::Vec3;
 
 use crate::brush::{Brush, BrushDirection, BrushKind, FalloffCurve, Stamp};
-use crate::paint::stroke::{Lay, Lays, Mode, PaintStroke, Pigment};
+use crate::paint::stroke::{Lay, Mode, PaintStroke, Pigment};
 use crate::{BrickMesh, BrushScratch, Pattern, Volume};
 
 /// One count of threads and how long the workload took with it.
@@ -116,7 +116,7 @@ impl Workload {
 
         let paint = Brush { kind: BrushKind::Paint, radius: 5.0, ..brush };
         let pigment =
-            Pigment { lays: Lays::Colour([180, 40, 30]), opacity: 0.8, mode: Mode::Paint };
+            Pigment { colour: [180, 40, 30], opacity: 0.8, mode: Mode::Paint, ..Pigment::PLAIN };
         self.volume.begin_stroke();
         self.stroke.begin();
         for step in 0..stamps {
