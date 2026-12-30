@@ -62,7 +62,7 @@ from typing import NamedTuple
 USUAL = 25.0
 # Seconds between one reading of the yardstick and the next, which keeps it
 # under 5 s of a run, and the fewest readings the caps are held by. The middle of
-# 20 is mostly within 2 in a hundred of the middle of them all; a run has 70 or
+# 20 is mostly within 2 in a hundred of the middle of them all; a run has 65 or
 # more.
 EVERY = 6.0
 READINGS = 20
@@ -98,9 +98,9 @@ class Cap(NamedTuple):
 # The one place for the numbers. The first two are 11 to 17 in a hundred over
 # what the tests took, against the yardstick, in eight jobs of one commit on four
 # models of processor, and the other two 14 or more (docs/PERFORMANCE.md, "A
-# yardstick for the caps"). The offscreen tests are lavapipe's work, which differs less from runner to runner
-# than the yardstick does. Every binary named here must have run. One that is not
-# named is held to OTHERS.
+# yardstick for the caps"). The offscreen tests are lavapipe's work, which differs
+# less from runner to runner than the yardstick does. Every binary named here must
+# have run. One that is not named is held to OTHERS.
 CAPS = {
     "hanisculpt": Cap(1125),
     "hani_core": Cap(575),

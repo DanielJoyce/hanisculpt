@@ -196,9 +196,10 @@ class TheRun(unittest.TestCase):
             os.chmod(binary, 0o755)
             kept_in = os.path.join(folder, "cost")
             yardstick = os.path.join(folder, "yardstick")
-            with open(yardstick, "w", encoding="utf-8") as file:
-                file.write(f"#!/bin/sh\n{yardstick_does}\n")
-            os.chmod(yardstick, 0o755)
+            if yardstick_does is not None:
+                with open(yardstick, "w", encoding="utf-8") as file:
+                    file.write(f"#!/bin/sh\n{yardstick_does}\n")
+                os.chmod(yardstick, 0o755)
             for _ in range(times):
                 done = subprocess.run(
                     [os.path.join(HERE, "test_cost.py"), "run", binary, *arguments],
@@ -239,8 +240,8 @@ class TheRun(unittest.TestCase):
             suite = test_cost.suites_of([listing("suite", ["a::slow"]), kept])[0]
             self.assertEqual(suite.failed, ["a::slow"])
 
-    def test_a_yardstick_that_fails_or_says_nonsense_is_no_fault_of_the_test(self):
-        for does in ("exit 1", "echo", "echo nan", "echo inf", "echo 0", "echo -3", "exec /nowhere"):
+    def test_a_yardstick_that_is_missing_or_fails_or_says_nonsense_is_no_fault_of_the_test(self):
+        for does in ("exit 1", "echo", "echo nan", "echo inf", "echo 0", "echo -3", None):
             done, (kept,) = self.run_of("--exact", "a::quick", yardstick_does=does)
             self.assertEqual((done.returncode, done.stdout), (0, "said by a::quick\n"), does)
             self.assertEqual(kept["test"], "a::quick", does)
