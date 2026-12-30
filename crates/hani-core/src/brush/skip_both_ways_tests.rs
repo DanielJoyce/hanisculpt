@@ -425,9 +425,9 @@ fn dabbed(
 }
 
 /// One dab of the largest and strongest brush the application has, 100 voxels
-/// at 0.8, with the surface where the bricks it reads across are of one value: a layer pushes half the size times the strength,
-/// 40 voxels, and a brick that something two bricks off reached into was left
-/// as it was (issue 874).
+/// at 0.8, with the surface where the bricks it reads across are of one value: a
+/// layer pushes half the size times the strength, 40 voxels, and a brick that
+/// something two bricks off reached into was left as it was (issue 874).
 #[test]
 fn the_largest_dab_leaves_the_field_its_oracle_leaves() {
     let compound = Compound {

@@ -788,9 +788,10 @@ impl Compound {
         // is made over more from about 45 voxels up: at 100, asking in full
         // made a stamp 130 ms and not 105. That is right to 0.00001 of a voxel
         // for one dab, and not for a stroke whose size a pen changes, where it
-        // was seen to be out by up to 0.96 (issue 874). What does anything else
-        // as well asks in full: its push takes the surface to bricks further
-        // off, and held to a brick it was out by up to 3.2 voxels.
+        // was seen to be out by up to 0.96 over two or three dabs and 2.17 over
+        // twelve (issue 874). What does anything else as well asks in full: its
+        // push takes the surface to bricks further off, and held to a brick it
+        // was out by up to 3.2 voxels.
         let widest = radius.max(layer.widest);
         let read_voxels = reads_to(widest).ceil() as i32 + 1;
         let near = if smooths {

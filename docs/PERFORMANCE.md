@@ -8121,4 +8121,5 @@ skipped, 300 of them, of one or two dabs whose size a pen changes:
 and 1.9 for the last of them in 400 of two or three dabs. So a layer that smooths and
 does anything else asks in full. Smooth by itself is left as it was, at a brick: in full
 it was 129.9 to 134.7 ms at 100 and 0.8, and 105.0 to 105.5 as it is. It is out by up to
-0.96 of a voxel in those 400, and by 0.00001 where one dab is all there is.
+0.96 of a voxel in those 400, by up to 2.17 in 16 of 40 strokes of twelve dabs whose size
+and pressure rise and fall together, and by 0.00001 where one dab is all there is.
