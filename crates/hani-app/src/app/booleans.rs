@@ -32,7 +32,7 @@ use hani_core::paint::layers::MAX_LAYERS;
 use iced::Element;
 use iced::widget::{button, row, text};
 
-use super::Hani;
+use super::{BodyInHand, Hani};
 use crate::message::{DockTab, Message, PanelSection};
 use crate::ui::Field;
 use crate::{icon, theme};
@@ -87,6 +87,8 @@ const GHOST: f32 = 0.7;
 
 impl Hani {
     pub(super) fn boolean_changed(&mut self, message: BooleanMessage) {
+        // A bake may take the body in hand into another.
+        let in_hand = self.doc.active();
         let name = match message {
             BooleanMessage::Combine(folder) => {
                 let verb = if self.doc.bool_state(folder).combines { "parted" } else { "combined" };
@@ -168,7 +170,7 @@ impl Hani {
         if changes.is_empty() {
             return;
         }
-        self.commit(hani_core::Entry::new(changes), name);
+        self.commit(hani_core::Entry::new(changes), BodyInHand::Was(in_hand), name);
         self.remesh_dirty();
     }
 

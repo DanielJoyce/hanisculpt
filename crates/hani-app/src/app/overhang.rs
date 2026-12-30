@@ -18,9 +18,14 @@
 //! a read of the outermost bricks of every visible body
 //! (`Volume::lowest_point`), which is a cost for the end of a stroke, and this
 //! is asked for every frame. So it is kept, and found again only when the
-//! undo history's counters or the document's rough bounds have changed:
-//! every finished edit, undo, redo, hide and show moves the first, and a
-//! new document moves the second. In the middle of a stroke it is the
+//! undo history has moved ([`hani_core::History::revision`]) or the
+//! document's rough bounds have: every finished edit, undo, redo, hide and
+//! show moves the first. Not the history's counters, which fall as an entry
+//! is packed, with nothing changed (issue 780). Another document need move
+//! neither: the workbench has a history of its own, whose count can stand
+//! where the model's does, and the bounds are to a whole brick. So the plate
+//! is let go with the document it was found of
+//! (`Hani::let_go_of_what_it_named`). In the middle of a stroke it is the
 //! plate from before the stroke.
 
 use glam::Vec3;
@@ -33,7 +38,7 @@ use crate::message::{Message, OverhangMessage};
 use crate::theme;
 
 /// What the kept plate was found for.
-type Found = (hani_core::HistoryStats, Option<(Vec3, Vec3)>);
+pub(super) type Found = (u64, Option<(Vec3, Vec3)>);
 
 /// The view's own state, in one field of `Hani`.
 #[derive(Debug)]
@@ -41,8 +46,9 @@ pub(super) struct OverhangState {
     pub shown: bool,
     /// The steepest lean from upright the printer manages, in degrees.
     pub steepest: f32,
-    /// The plate, and what it was found for.
-    plate: Option<(Found, f32)>,
+    /// The plate, and what it was found for: `None` until it is looked for,
+    /// and once another document takes this one's place.
+    pub(super) plate: Option<(Found, f32)>,
     /// How many times the plate has been looked for, which is what a test
     /// of "not every frame" has to count.
     #[cfg(test)]
@@ -101,7 +107,7 @@ impl Hani {
         if !self.overhang.shown {
             return [0.0, 0.0];
         }
-        let found: Found = (self.history.stats(), self.doc.world_bounds());
+        let found: Found = (self.history.revision(), self.doc.world_bounds());
         let plate = match self.overhang.plate {
             Some((kept, plate)) if kept == found => plate,
             _ => {
@@ -170,6 +176,8 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::workbench::Piece;
+    use crate::message::WorkbenchMessage;
     use crate::message::{ExportFormat, FormMessage};
 
     fn update(app: &mut Hani, message: Message) {
@@ -270,6 +278,88 @@ mod tests {
         app.publish_mask_view();
         let [strength, gain, limit, _] = app.shared.cavity_view().packed();
         assert!(strength > 0.0 && gain > 0.0 && limit == overhang::limit(45.0));
+    }
+
+    /// The active body made thicker or thinner all over, as one edit.
+    fn bulk(app: &mut Hani, by: f32) {
+        update(app, Message::Form(FormMessage::AmountChanged(by)));
+        update(app, Message::Form(FormMessage::BulkApplied));
+    }
+
+    /// The plate as it is drawn is the one of the document as it stands.
+    fn the_plate_is_this_document_s(app: &mut Hani, when: &str) {
+        let plate = published(app)[1];
+        let lowest = app.lowest_point().map(overhang::plate).expect("a body");
+        assert_eq!(plate, lowest, "{when}: the plate is of another document");
+    }
+
+    /// All that tells the kept plate's document from another.
+    fn key(app: &Hani) -> Found {
+        (app.history.revision(), app.doc.world_bounds())
+    }
+
+    /// The bench's history counts from nothing as the model's did, and its
+    /// ball can lie in the very bricks the model does, so that both stand at
+    /// one count and in one box. Its plate is its own all the same.
+    #[test]
+    fn the_model_s_plate_does_not_go_onto_the_bench() {
+        let mut app = app();
+        set(&mut app, OverhangMessage::Shown(true));
+        bulk(&mut app, -1.0);
+        the_plate_is_this_document_s(&mut app, "the model");
+        let model = key(&app);
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        assert!(app.on_the_bench(), "{}", app.status);
+        assert_eq!(key(&app), model, "the fixture's two documents are told apart");
+        the_plate_is_this_document_s(&mut app, "on the bench");
+    }
+
+    /// And the way back, with as many edits on the bench as bring its count
+    /// level with the model's.
+    #[test]
+    fn the_bench_s_plate_does_not_come_back_with_the_model() {
+        let mut app = app();
+        set(&mut app, OverhangMessage::Shown(true));
+        bulk(&mut app, -1.0);
+        bulk(&mut app, -1.0);
+        let model = key(&app);
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        while app.history.revision() < model.0 {
+            bulk(&mut app, 0.2);
+        }
+        the_plate_is_this_document_s(&mut app, "an edit on the bench");
+        assert_eq!(key(&app), model, "the fixture's two documents are told apart");
+        update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+        the_plate_is_this_document_s(&mut app, "back at the model");
+    }
+
+    /// An undo entry packed after its stroke weighs less, and moves no
+    /// plate: it is found once for the stroke and not again for each entry
+    /// packed (issue 780).
+    #[test]
+    fn packing_the_undo_does_not_look_for_the_plate_again() {
+        use crate::app::test_support::{SIZE, centre_of_viewport, press, release};
+        let mut app = app();
+        set(&mut app, OverhangMessage::Shown(true));
+        update(&mut app, Message::ToolChanged(crate::app::Tool::Mask));
+        // Twice over the same place, so that the second finds a mask there.
+        for _ in 0..2 {
+            press(&mut app, centre_of_viewport());
+            let on = centre_of_viewport() + iced::Vector::new(40.0, 12.0);
+            app.on_pointer(crate::message::PointerEvent::Moved { position: on, size: SIZE });
+            release(&mut app);
+        }
+        published(&mut app);
+        assert!(app.history.is_packing(), "the strokes left nothing to pack");
+        let (loose, finds) = (app.history.stats().bytes, app.overhang.finds);
+        let patience = hani_core::testing::Patience::with("the undo packed");
+        while app.history.is_packing() {
+            update(&mut app, Message::Frame);
+            published(&mut app);
+            patience.wait();
+        }
+        assert!(app.history.stats().bytes < loose, "{loose} bytes stayed as many");
+        assert_eq!(app.overhang.finds, finds, "looked for again with nothing changed");
     }
 
     /// An export says how much overhangs when the view is on, and says

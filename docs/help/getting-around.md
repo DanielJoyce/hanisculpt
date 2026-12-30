@@ -712,7 +712,10 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
 ## Undo, saving and files
 
 - **Ctrl+Z** undoes a whole stroke or action at a time, and **Ctrl+Shift+Z**
-  redoes it. The status line says what was undone or redone.
+  redoes it. The status line says what was undone or redone. If the action put
+  another body in hand, as a *Delete* or a *Merge down* does, the undo puts
+  the one from before it back in hand, and the status line names it. A folder
+  in hand is then put down, as when you pick a body.
 - A sculpt is saved as one `.hani` file holding everything: the bodies, the
   mask, the paint and its layers, and the reference pictures. A file made
   by an older build does not open, and nor does a file damaged in any part:

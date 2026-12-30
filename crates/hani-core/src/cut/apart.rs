@@ -166,14 +166,15 @@ impl Document {
             changes.push(Change::NodeAdded { at: position, id });
             bodies.push(id);
         }
-        let in_hand = self.active() == source;
+        let in_hand = self.active();
         let node = self.remove(at);
         changes.push(Change::NodeRemoved { at, node: Box::new(node) });
-        if in_hand {
+        if in_hand == source {
             self.set_active(bodies[0]);
         }
         let drawn = drawn.map(|drawn| drawn.named(&bodies));
-        Some(Apart { bodies, entry: Entry::new(changes), drawn })
+        let entry = Entry::new(changes).with_hand_from(in_hand, self);
+        Some(Apart { bodies, entry, drawn })
     }
 }
 
@@ -331,9 +332,18 @@ mod tests {
     }
 
     /// An undo puts the source back in hand and a redo the first part, by
-    /// every way of dividing it (issue 802); another body in hand stays so.
+    /// every way of dividing it (issue 802), whichever body has been taken in
+    /// hand since; another in hand when it was divided stays so (issue 811).
     #[test]
     fn an_undo_puts_the_source_in_hand_and_a_redo_its_first_part() {
+        let undo: fn(&mut History, &mut Document) = |history, doc| {
+            let shown = vec![true; doc.node_count()];
+            assert!(matches!(history.undo(doc, &shown), UndoOutcome::Applied(_)));
+        };
+        let redo: fn(&mut History, &mut Document) = |history, doc| {
+            let shown = vec![true; doc.node_count()];
+            assert!(matches!(history.redo(doc, &shown), UndoOutcome::Applied(_)));
+        };
         for (way, divide) in WAYS {
             let (mut doc, source) = two_balls();
             let below = doc.nodes()[1].id;
@@ -345,26 +355,32 @@ mod tests {
             assert_eq!(doc.active(), first, "{way}");
             let mut history = History::default();
             history.push(apart.entry);
-            let undo = |history: &mut History, doc: &mut Document| {
-                let shown = vec![true; doc.node_count()];
-                assert!(matches!(history.undo(doc, &shown), UndoOutcome::Applied(_)), "{way}");
-            };
-            let redo = |history: &mut History, doc: &mut Document| {
-                let shown = vec![true; doc.node_count()];
-                assert!(matches!(history.redo(doc, &shown), UndoOutcome::Applied(_)), "{way}");
-            };
 
+            // Before any step has been taken back: the entry as it was made.
+            doc.set_active(below);
+            undo(&mut history, &mut doc);
+            assert_eq!(doc.active(), source, "{way}, undone with another taken up since");
+            redo(&mut history, &mut doc);
+            assert_eq!(doc.active(), first, "{way}, redone after that");
             for turn in 0..2 {
                 undo(&mut history, &mut doc);
                 assert_eq!(doc.active(), source, "{way}, undone, turn {turn}");
                 redo(&mut history, &mut doc);
                 assert_eq!(doc.active(), first, "{way}, redone, turn {turn}");
             }
+
+            let (mut doc, source) = two_balls();
+            let below = doc.nodes()[1].id;
             doc.set_active(below);
-            undo(&mut history, &mut doc);
-            assert_eq!(doc.active(), below, "{way}, undone with another in hand");
-            redo(&mut history, &mut doc);
-            assert_eq!(doc.active(), below, "{way}, redone with another in hand");
+            let taking = doc.taking_apart(source).expect("a body");
+            let apart = divide(taking, Progress::default().whole()).expect("nobody stopped it");
+            let Ok(apart) = apart else { panic!("{way} did not divide it") };
+            let mut history = History::default();
+            history.push(doc.take_apart(apart).expect("there is room").entry);
+            for step in [undo, redo, undo] {
+                step(&mut history, &mut doc);
+                assert_eq!(doc.active(), below, "{way}, with another in hand all along");
+            }
         }
     }
 

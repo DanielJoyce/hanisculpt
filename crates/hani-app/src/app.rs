@@ -2184,6 +2184,17 @@ fn keeps_the_rename_open(message: &Message) -> bool {
 /// Said when making room in the history has let a deleted body go.
 const LET_A_BODY_GO: &str = "undo history is full: a deleted body can no longer be brought back";
 
+/// What an operation did with the hand, which [`Hani::commit`] is told of
+/// every one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BodyInHand {
+    /// It neither adds nor takes away a row, and leaves the hand where it is.
+    Stays,
+    /// This body was in hand before it, and the one in hand now is what it
+    /// left there: another, or the same.
+    Was(NodeId),
+}
+
 /// What an undo or a redo of the entry called `name` says it did. Said of
 /// one with no name as well, or the line would go on naming what is undone.
 fn step_said(verb: &str, name: Option<&str>) -> String {
@@ -2714,8 +2725,21 @@ impl Hani {
     /// An eviction that takes a deleted body with it wins the status bar
     /// over what the action says of itself, written before this or after:
     /// it is said again as the message ends (`Hani::update_once`).
-    fn commit(&mut self, entry: Entry, name: impl Into<String>) {
+    ///
+    /// `in_hand` says what the operation did with the hand, for an undo to
+    /// put it back (issue 811), and is asked of every one here so that there
+    /// is no second thing to remember. Whoever puts another body in hand does
+    /// it before this.
+    #[contracts::debug_requires(
+        in_hand != BodyInHand::Stays || !entry.changes_rows(),
+        "an operation that adds or takes away a row says which body was in hand before it"
+    )]
+    fn commit(&mut self, entry: Entry, in_hand: BodyInHand, name: impl Into<String>) {
         let before = self.history.stats();
+        let entry = match in_hand {
+            BodyInHand::Stays => entry,
+            BodyInHand::Was(body) => entry.with_hand_from(body, &self.doc),
+        };
         self.history.push(entry.named(name));
         self.unsaved = true;
         self.record_history(before);
@@ -2763,11 +2787,12 @@ impl Hani {
             return;
         }
         let shown = self.saved_nodes();
-        let before = self.body_ids();
+        let (before, in_hand) = (self.body_ids(), self.doc.active());
         match self.history.undo(&mut self.doc, &shown) {
             UndoOutcome::Applied(_) => {
-                self.after_history_step(&before);
-                self.status = step_said("undid", self.history.redo_name());
+                self.after_history_step(&before, in_hand);
+                self.status =
+                    step_said("undid", self.history.redo_name()) + &self.hand_said(in_hand);
             }
             UndoOutcome::Refused(node) => self.refuse_history_step("undo", node),
             UndoOutcome::Nothing => self.status = "nothing to undo".to_string(),
@@ -2789,11 +2814,12 @@ impl Hani {
             return;
         }
         let shown = self.saved_nodes();
-        let before = self.body_ids();
+        let (before, in_hand) = (self.body_ids(), self.doc.active());
         match self.history.redo(&mut self.doc, &shown) {
             UndoOutcome::Applied(_) => {
-                self.after_history_step(&before);
-                self.status = step_said("redid", self.history.undo_name());
+                self.after_history_step(&before, in_hand);
+                self.status =
+                    step_said("redid", self.history.undo_name()) + &self.hand_said(in_hand);
             }
             UndoOutcome::Refused(node) => self.refuse_history_step("redo", node),
             UndoOutcome::Nothing => self.status = "nothing to redo".to_string(),
@@ -2832,7 +2858,14 @@ impl Hani {
     /// planes are built from the field: sixteen other sites already refresh
     /// them, and undo not doing so has been a staleness bug the whole time
     /// there has been one body to see it on.
-    fn after_history_step(&mut self, bodies_before: &[NodeId]) {
+    fn after_history_step(&mut self, bodies_before: &[NodeId], in_hand: NodeId) {
+        // Another body in hand is a body picked: a folder in hand is put
+        // down, or the gizmo would stay on it and move other bodies than the
+        // one the status line names.
+        if self.doc.active() != in_hand {
+            self.body_picked();
+        }
+
         // **A body the step REMOVED has to be forgotten, or it is drawn for
         // ever.** Undoing an added primitive applies `Change::NodeAdded`, which
         // takes the node back out of the document -- and its bricks are then in
@@ -2861,10 +2894,14 @@ impl Hani {
         // An undo or a redo opens no panel, whatever rows it put back or
         // took away. See `app/folds.rs`.
         self.history_steps = self.history_steps.wrapping_add(1);
+        // Before it is said what solo hides: one of a row the step took away
+        // shows nothing at all.
+        self.forget_a_vanished_solo();
         self.unsaved = true;
         self.remesh_dirty();
         self.refresh_overlay();
-        if forgot {
+        // The step may have put another body in hand (`Entry::with_hand_from`).
+        if forgot || self.model_radius_body != self.doc.active() {
             self.refresh_model_radius();
         }
     }
@@ -4475,6 +4512,10 @@ mod transform_tools_tests;
 // `app/two_copies_tests.rs`.
 #[cfg(test)]
 mod two_copies_tests;
+// Which body is in hand after an undo (issue 811). See
+// `app/undo_hand_tests.rs`.
+#[cfg(test)]
+mod undo_hand_tests;
 // LAYERS pressed in the middle of a stroke (issue 684). See
 // `app/layers_in_a_stroke_tests.rs`.
 #[cfg(test)]
