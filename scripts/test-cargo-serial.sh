@@ -100,7 +100,12 @@ speaks "$main/crates/engine" main
 crate "$main/crates/app" app 'engine = { path = "../engine" }\n'
 printf 'fn main() { println!("{}", engine::says()); }\n#[test]\nfn passes() {}\n' >"$main/crates/app/src/main.rs"
 cp "$scripts"/{cargo-serial,seed-target,lock-log,trees,gate}.sh "$main/scripts/"
-: >"$main/scripts/gate_names.py" # it has read every test there is
+# It has read every test there is, and one of each crate passed.
+cat >"$main/scripts/gate_names.py" <<'EOF'
+import sys
+for crate in ("hani-core", "hani-app", "hani-evdev") if sys.argv[1] == "--ran" else ():
+    print("PASS", crate, "passes", sep="\t")
+EOF
 printf '/target\n' >"$main/.gitignore"
 git init -q --bare -b main "$toy/origin"
 git -C "$main" init -q -b main
@@ -190,6 +195,31 @@ rule "but its own is not" prints b
 rm "$toy/elsewhere/.hani-checkout"
 given given "$toy/elsewhere"
 rule "and one that was built in and names nobody" prints "exit 1"
+mkdir "$toy/disk"
+mv "$toy/b/target" "$toy/disk/target"
+ln -s "$toy/disk/target" "$toy/b/target"
+given b "$toy/b/target"
+rule "nor is its own refused when its target is a link to another disk" prints b
+given given "$toy/disk/target"
+rule "though another's is, by whichever name" prints "exit 1"
+rm "$toy/b/target"
+mv "$toy/disk/target" "$toy/b/target"
+# The one with the link is listed after the other here, and then before it.
+ln -s "$main/target" "$toy/given/target"
+given given "$toy/given/target"
+rule "nor is another's its own when its target is a link to that" prints "exit 1"
+rule "and it is told whose it is" grep -q "build folder of $main," "$err"
+given main "$main/target"
+rule "while the one it is goes on using it" prints main
+rm "$toy/given/target"
+mv "$toy/a/target" "$toy/disk/target"
+ln -s "$toy/b/target" "$toy/a/target"
+given a "$toy/b/target"
+rule "whichever of the two git lists first" prints "exit 1"
+given b "$toy/b/target"
+rule "and there too it is still the other's" prints b
+rm "$toy/a/target"
+mv "$toy/disk/target" "$toy/a/target"
 
 # A cargo is writing the main checkout's folder, here a lock held as cargo
 # holds it. The worktree waits, saying so, and has taken nothing until then.
@@ -668,8 +698,7 @@ cat >"$toy/gates/cargo" <<EOF
 #!/bin/bash
 echo "\$1 \$CARGO_BUILD_JOBS \$RUST_TEST_THREADS" >>"$toy/gated"
 [ -n "\${TOY_SILENT:-}" ] || [ "\${CARGO_TERM_QUIET:-}" = true ] || echo "    Finished in no time"
-echo "test result: ok. 1 passed; 0 failed; 0 ignored"
-[ "\$1" = test ] || exit 0
+[ "\$1" = nextest ] || exit 0
 if [ -n "\${TOY_STEPS:-}" ]; then echo "begun a test" >"$toy/events" && read -r -t 120 _ <>"$toy/at/gate"; fi
 if [ -n "\${TOY_LEAVES:-}" ]; then read -r -t 120 _ <>"$toy/at/left" & fi
 [ -z "\${TOY_ENDED:-}" ] || kill -PIPE \$\$
@@ -687,13 +716,13 @@ next "a run begins" "begun two"
 rule "a gate beside it, whose steps pass, has passed" gate
 let_go two
 next "    which ends" "ended two"
-rule "each step ran, with a share" test "$(gated)" = "clippy 4 4,test 4 4,check 4 4"
+rule "each step ran, with a share" test "$(gated)" = "clippy 4 4,nextest 4 4,check 4 4"
 rule "in one place" test "$(tail -n 2 "$log" | head -n 1 | cut -f4-)" = "build${tab}at-1${tab}gate${tab}2"
 rule "a gate with nothing beside it passes" gate
-rule "its tests are not held to a share" test "$(gated)" = "clippy 4 4,test 8 8,check 4 4"
+rule "its tests are not held to a share" test "$(gated)" = "clippy 4 4,nextest 8 8,check 4 4"
 rule "and it has one place" test "$(tail -n 1 "$log" | cut -f4-)" = "build${tab}at-1${tab}gate${tab}1"
 rule "a gate with the machine to itself passes" gate HANI_CARGO_ALONE=1
-rule "its tests have the settings of a run alone" test "$(gated)" = "clippy 4 4,test 8 8,check 4 4"
+rule "its tests have the settings of a run alone" test "$(gated)" = "clippy 4 4,nextest 8 8,check 4 4"
 rule "and it has every place" test "$(tail -n 1 "$log" | cut -f4-)" = "build${tab}at-1${tab}gate${tab}all"
 mkfifo "$toy/at/gate"
 exec {gate_word}<>"$toy/at/gate"
@@ -717,7 +746,7 @@ let_go three
 next "the other ends" "ended three"
 exec {gate_word}>&-
 steps="clippy core release"
-rule "only the step that nothing was beside had no share" test "$(gated)" = "test 4 4,test 8 8,test 4 4"
+rule "only the step that nothing was beside had no share" test "$(gated)" = "nextest 4 4,nextest 8 8,nextest 4 4"
 left_ends() { # what a gate left ends, and its place is free
     echo >"$toy/at/left"
     flock --timeout 20 "$main/.git/hani-cargo-place-1.lock" true
@@ -733,7 +762,7 @@ printf '#!/bin/bash\n/usr/bin/env -S PATH=/usr/bin:/bin find "$@"\nexit 1\n' >"$
 chmod +x "$toy/gates/find"
 steps="core release"
 rule "a gate that cannot look through a temporary folder passes" gate
-rule "and asks at its first step too whether it is alone" test "$(gated)" = "test 8 8,check 4 4"
+rule "and asks at its first step too whether it is alone" test "$(gated)" = "nextest 8 8,check 4 4"
 rm "$toy/gates/find"
 steps="clippy core release"
 rule "a gate on a machine that does not say what it has passes" gate TOY_PAGES=
@@ -822,6 +851,15 @@ built_from_a_path patched
 rule "nor a dependency that the main checkout built from a path" prints patched
 "$main/scripts/seed-target.sh" "$main" "$toy/b" "$toy/bare" 2>"$err"
 rule "and nothing of it is, its build script's work among it" not test -n "$(find "$toy/bare" -name '*some[-_]dep*' -print -quit)"
+rule "and one line names it, and why, and none of our own" \
+    grep -qx "seed-target: left out, and so built here: some-dep (built there from a path)" "$err"
+unfinished="$main/target/debug/.fingerprint/half-built-0123456789abcdef"
+mkdir "$unfinished"
+rm -rf "$toy/bare"
+"$main/scripts/seed-target.sh" "$main" "$toy/b" "$toy/bare" 2>"$err"
+rmdir "$unfinished"
+rule "one that was not finished is named as that" \
+    grep -qx "seed-target: left out, and so built here: half-built (not finished there), some-dep (built there from a path)" "$err"
 
 # trees.sh: the build folder is no untracked file, and goes with the worktree.
 git -C "$toy/plain" checkout -q .

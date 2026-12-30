@@ -480,6 +480,15 @@ pub enum ModelsMessage {
     /// The file was read and kept, or why not, or the dialog was
     /// dismissed.
     FileTaken(Option<Result<crate::app::MapName, String>>),
+    /// The place for the picture of a model that is not made ready came into
+    /// view (`app/making.rs`).
+    PictureWanted(crate::app::MapName),
+    /// A making of that number is over: the model is ready, or why not.
+    Made {
+        name: crate::app::MapName,
+        number: u64,
+        made: Result<(), String>,
+    },
     /// Take the model in hand out of the insert brush in hand.
     Removed,
     /// The name being typed for the model in hand, and its being given.
@@ -693,6 +702,9 @@ pub struct TakenPicture {
     pub name: String,
     pub picture: std::sync::Arc<hani_core::paint::decal::Picture>,
     pub kept: Result<(), String>,
+    /// The file it is kept as is this application's copy, and not one put
+    /// there by hand.
+    pub ours: bool,
 }
 
 /// A change to the Decal touch. See `app/decal.rs`.
@@ -712,6 +724,12 @@ pub enum DecalMessage {
     SlotGiven(usize),
     /// Every slot of the chosen picture back to the file's own colour.
     SlotsReset,
+    /// Typed in the name of the picture chosen, one taken in.
+    NameTyped(String),
+    /// Enter in it: the picture is called that.
+    Renamed,
+    /// Take the picture chosen out of the user's own, and delete its file.
+    Removed,
 }
 
 /// A change to the airbrush. See `app/airbrush.rs`.
@@ -1214,13 +1232,13 @@ pub enum ConfirmChoice {
     Cancel,
 }
 
-/// What the user answered to a close that waits long for a save
-/// (`app/close_waits.rs`).
+/// What the user answered to the card of something that waits long for a save
+/// (`app/save_waits.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CloseChoice {
-    /// Close now, whether or not it is ever written.
-    Close,
-    /// Close once it is written.
+pub enum WaitChoice {
+    /// Go on with what waits now, whether or not it is ever written.
+    GoOn,
+    /// Go on with it once it is written.
     Wait,
 }
 
@@ -1742,6 +1760,10 @@ pub enum Message {
     /// Put the brush whose key row is up on this key, 0 for the key 1.
     KeyPut(usize),
     KeyMenuClosed,
+    /// The key of the brush whose key row is up, back to the palette's own.
+    KeyCleared,
+    /// Every key of the open mode back to the palette's own.
+    KeysReset,
     /// A press that landed neither on the view nor on the card or menu that
     /// is up, which goes. See `ui/presses.rs`.
     PressedElsewhere,
@@ -1798,6 +1820,8 @@ pub enum Message {
     OpenChosen(Option<std::path::PathBuf>),
     /// Open a named file straight from the recent list, with no dialog.
     OpenRecent(std::path::PathBuf),
+    /// Forget one recent file.
+    RecentForgotten(std::path::PathBuf),
     /// Forget every recent file.
     RecentCleared,
     /// Load the crash net left behind by a session that did not save.
@@ -1921,8 +1945,8 @@ pub enum Message {
     CloseRequested(iced::window::Id),
     /// An answer to the unsaved-work prompt.
     ConfirmAnswered(ConfirmChoice),
-    /// The answer to the card a close raises that waits long for a save.
-    CloseAnswered(CloseChoice),
+    /// The answer to the card of something that waits long for a save.
+    WaitAnswered(WaitChoice),
     /// A path chosen by the Save button *inside* the prompt. Separate from
     /// `SaveChosen` because this one continues to the pending action after a
     /// successful write, and must not after a failed one.

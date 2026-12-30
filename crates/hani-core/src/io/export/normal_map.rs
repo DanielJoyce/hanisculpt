@@ -33,6 +33,7 @@ use glam::{Vec3, Vec4};
 use super::ExportMesh;
 use super::texture::Texture;
 use super::unwrap::Unwrap;
+use crate::progress::Stretch;
 use crate::volume::Volume;
 
 /// The unit normal each position of `mesh` is drawn with: its own, or
@@ -111,10 +112,18 @@ impl Unwrap {
     /// The surface's normal, baked onto this unwrap of `mesh` in the frame
     /// [`tangents`] gives it, which is the frame a glTF of this mesh and
     /// this unwrap is written with.
-    pub fn normals_baked(&self, mesh: &ExportMesh, volume: &Volume, margin: u32) -> Texture {
+    ///
+    /// `None` if it was stopped.
+    pub fn normals_baked(
+        &self,
+        mesh: &ExportMesh,
+        volume: &Volume,
+        margin: u32,
+        stretch: Stretch<'_>,
+    ) -> Option<Texture> {
         let normals = vertex_normals(mesh);
         let tangents = tangents(mesh, self, &normals);
-        self.baked_by(mesh, volume, margin, |point, triangle, weights| {
+        self.baked_by(mesh, volume, margin, stretch, |point, triangle, weights| {
             let vertices = mesh.triangles[triangle];
             let places = self.corners[triangle];
             let (mut normal, mut tangent, mut sign) = (Vec3::ZERO, Vec3::ZERO, 1.0);
@@ -141,6 +150,7 @@ impl Unwrap {
 mod tests {
     use super::*;
     use crate::export::unwrap::UnwrapSpec;
+    use crate::progress::Progress;
     use glam::Vec2;
 
     /// Every tangent is unit length and square to its normal, and with its
@@ -195,7 +205,9 @@ mod tests {
             volume.export_mesh_decimated(crate::export::decimate::DecimateSpec::within(0.5));
         let spec = UnwrapSpec { size: 512, ..UnwrapSpec::default() };
         let unwrap = mesh.unwrapped(spec);
-        let picture = unwrap.normals_baked(&mesh, &volume, spec.margin);
+        let picture = unwrap
+            .normals_baked(&mesh, &volume, spec.margin, Progress::default().whole())
+            .expect("nobody stops it");
         let normals = vertex_normals(&mesh);
         let tangents = tangents(&mesh, &unwrap, &normals);
         let (mut checked, mut leaning) = (0, 0);

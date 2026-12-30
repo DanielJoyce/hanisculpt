@@ -354,6 +354,8 @@ impl Message {
             | Message::CardBack
             | Message::UpdateChecked(_)
             | Message::GraphicsNamed(_)
+            // A picture's place seen, and a model made ready: `app/making.rs`.
+            | Message::Models(ModelsMessage::PictureWanted(_) | ModelsMessage::Made { .. })
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left) => Class::ByItself,
             // The brush's size and strength set, by a key or a number: the
@@ -518,6 +520,8 @@ impl Message {
             | Message::KeyMenuOpened(..)
             | Message::KeyPut(..)
             | Message::KeyMenuClosed
+            | Message::KeyCleared
+            | Message::KeysReset
             | Message::PressedElsewhere
             | Message::PreferencesOpened
             | Message::PreferencesClosed
@@ -536,6 +540,7 @@ impl Message {
             | Message::TiltToggled(..)
             | Message::ResetPressurePeak
             | Message::RecentCleared
+            | Message::RecentForgotten(..)
             | Message::WelcomeOpened
             | Message::UpdateDownloadRequested
             | Message::UpdateRevertRequested
@@ -551,7 +556,7 @@ impl Message {
             | Message::WindowMinimise
             | Message::ResizeStarted(..)
             | Message::ConfirmAnswered(ConfirmChoice::Save | ConfirmChoice::Cancel)
-            | Message::CloseAnswered(_)
+            | Message::WaitAnswered(_)
             | Message::SpaceMouse(..)
             | Message::SectionToggled(..)
             | Message::PreferencesFolded(..)
@@ -621,7 +626,7 @@ impl Message {
             | Message::Sketch(..)
             | Message::Airbrush(..)
             | Message::Coats(..)
-            | Message::Decal(DecalMessage::Chosen(..) | DecalMessage::AsStamp(..) | DecalMessage::Soft(..) | DecalMessage::TakeIn | DecalMessage::SlotGiven(..) | DecalMessage::SlotsReset)
+            | Message::Decal(DecalMessage::Chosen(..) | DecalMessage::AsStamp(..) | DecalMessage::Soft(..) | DecalMessage::TakeIn | DecalMessage::SlotGiven(..) | DecalMessage::SlotsReset | DecalMessage::NameTyped(..) | DecalMessage::Renamed | DecalMessage::Removed)
             | Message::PaintTouchChosen(..)
             | Message::PaintTouchChanged(..)
             | Message::MaskCleared

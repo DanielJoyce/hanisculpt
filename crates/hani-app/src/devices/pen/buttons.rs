@@ -287,11 +287,7 @@ impl PenButtons {
     }
 
     fn write_to(&self, path: Option<&std::path::Path>) -> Result<(), String> {
-        let path = path.ok_or("no settings directory")?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
-        }
-        std::fs::write(path, self.to_text()).map_err(|why| why.to_string())
+        crate::files::keep(path, &self.to_text())
     }
 }
 

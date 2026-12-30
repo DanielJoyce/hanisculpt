@@ -576,6 +576,40 @@ mod tests {
         );
     }
 
+    /// Under the middle of a flat face a bulk moves the field by what was asked,
+    /// up and down, from the solid to the empty: a form that is flat pulls
+    /// straight back. With the face in the middle of a brick, and near enough
+    /// to a brick's face on either side that the bulk moves it into a brick
+    /// that was all of one value; by the least and the most a scale allows.
+    /// (To 0.3 of a voxel, for a read between the last voxel of the band and
+    /// one past it.)
+    #[test]
+    fn a_bulk_moves_the_field_under_a_flat_face_by_what_was_asked() {
+        for top in [50.0_f32, 61.5, 66.5] {
+            let mut plate = Volume::new(1.0);
+            let half = Vec3::new(40.0, 40.0, (top - 12.0) / 2.0);
+            let middle = Vec3::new(48.0, 48.0, (top + 12.0) / 2.0);
+            plate.edit_box(middle - half - 4.0, middle + half + 4.0, |at, _| {
+                ((at - middle).abs() - half).max_element().clamp(INSIDE, OUTSIDE)
+            });
+            plate.redistance();
+            let pyramid = FormPyramid::build(&plate, 3);
+            for (level, amount) in
+                [(0, 0.5), (0, -0.5), (1, -1.0), (1, -3.0), (1, 4.0), (2, -11.0), (2, 11.0)]
+            {
+                let bulked = plate.bulked(&pyramid, level, amount).expect("a bulk");
+                for z in 32..96 {
+                    let wanted = (z as f32 - top - amount).clamp(INSIDE, OUTSIDE);
+                    let held = bulked.sample_voxel(IVec3::new(48, 48, z));
+                    assert!(
+                        (held - wanted).abs() < 0.3,
+                        "{amount} at level {level}, the face at {top}: {held} at {z} and not {wanted}"
+                    );
+                }
+            }
+        }
+    }
+
     /// The mask scales the bulk: the free side grows by what was asked, the
     /// protected side does not move by a bit, and between them the surface
     /// is one surface.

@@ -8,7 +8,7 @@
 use super::*;
 use hani_core::testing::NOTHING_WILL_COME;
 use iced::Vector;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::RecvTimeoutError;
 
 /// `update` returns a `Task` now. Tests do not run the iced runtime, so
@@ -28,6 +28,12 @@ pub(super) fn settle_long_work(app: &mut Hani) {
     app.long_work.wait_for_the_answer();
     update(app, Message::Frame);
     assert!(!app.long_work.is_running(), "a frame left the answer waiting: {}", app.status);
+}
+
+/// Export to `path`, and wait until the file is there or was refused.
+pub(super) fn export_to(app: &mut Hani, format: ExportFormat, path: &std::path::Path) {
+    app.export(format, path);
+    settle_long_work(app);
 }
 
 /// [`settle_long_work`] for a press that may have begun none, and with nothing
@@ -179,13 +185,12 @@ impl std::io::Write for StuckDisk {
 /// caller that does not wait finds it busy for as long as it looks.
 pub(super) fn busy_until_waited_for(app: &Hani) -> std::sync::Arc<AtomicBool> {
     let waited_for = std::sync::Arc::new(AtomicBool::new(false));
-    let at_the_end = waited_for.clone();
     let (until, let_go) = std::sync::mpsc::channel::<()>();
-    app.autosave.writer.until_waited_for.lock().expect("the writer").push(until);
+    let held = (waited_for.clone(), until);
+    app.autosave.writer.until_waited_for.lock().expect("the writer").push(held);
     let _ = app.autosave.writer.start("until waited for", move || {
         // A wait the writer is not told of ends too, and is seen as none.
-        let told = let_go.recv_timeout(NOTHING_WILL_COME) != Err(RecvTimeoutError::Timeout);
-        at_the_end.store(told, Ordering::Release);
+        let _ = let_go.recv_timeout(NOTHING_WILL_COME);
     });
     waited_for
 }
@@ -357,8 +362,8 @@ pub(super) fn press(app: &mut Hani, at: Vector) {
     app.on_pointer(PointerEvent::Pressed { button: PointerButton::Left, position: at, size: SIZE });
 }
 
-/// The button let go, and what that began beside the window, a cut or a
-/// revolve, in place.
+/// The button let go, and what that began beside the window, a cut, a
+/// revolve or a model, in place.
 pub(super) fn release(app: &mut Hani) {
     app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
     land_what_was_begun(app);

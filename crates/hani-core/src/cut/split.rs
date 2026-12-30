@@ -118,9 +118,11 @@ use rustc_hash::FxHashMap;
 use crate::apart::{Division, TakingApart, Undivided};
 use crate::body::{Document, GrowthGuard, MAX_BODIES, MAX_NODES, NodeId};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
-use crate::cavity::{DIRECTIONS, face_tables, neighbours_in_brick};
+use crate::cavity::{DIRECTIONS, face_tables};
 use crate::mask::{MaskField, masked};
 use crate::progress::{Progress, Shared, Steps, Stretch, Told, goes_on};
+use crate::project::charged_body;
+use crate::resample::COARSEST_VOXEL_MM;
 use crate::volume::Volume;
 
 /// The volume below which a loose part is debris rather than a part.
@@ -149,7 +151,7 @@ const FACE_WORDS: usize = FACE_SLOTS / 64;
 ///
 /// A brick holds at most `BRICK_VOXELS / 2` components -- a three dimensional
 /// checkerboard, 16,384 of them -- so no real label can reach this value.
-const NO_LABEL: u16 = u16::MAX;
+pub(crate) const NO_LABEL: u16 = u16::MAX;
 
 /// Which local component each of a brick's face voxels belongs to.
 ///
@@ -201,10 +203,12 @@ struct Local {
 /// A brick's label array is 64 KB; allocating one per brick would be 22,000
 /// allocations of it on the dragon, which is most of the pass.
 #[derive(Default)]
-struct Scratch {
-    labels: Vec<u16>,
-    stack: Vec<usize>,
-    neighbours: Vec<usize>,
+pub(crate) struct Scratch {
+    pub(crate) labels: Vec<u16>,
+    /// The runs of solid voxels, a bit a voxel of its line, and the first of
+    /// each line.
+    runs: Vec<u32>,
+    begins: Vec<usize>,
 }
 
 /// Six-connected components of `d < 0.0` inside one dense brick.
@@ -221,32 +225,59 @@ struct Scratch {
 /// not -- and `>= 0.0` is the form [`crate::cavity`] settled on for the reason
 /// its own `OUTSIDE_OR_ON_IT` gives: it is the one that reads `-0.0` as
 /// outside, exactly as the mesher does.
-fn label_dense(data: &[f32; BRICK_VOXELS], scratch: &mut Scratch) -> Vec<u32> {
-    let Scratch { labels, stack, neighbours } = scratch;
+pub(crate) fn label_dense(data: &[f32; BRICK_VOXELS], scratch: &mut Scratch) -> Vec<u32> {
+    let Scratch { labels, runs, begins } = scratch;
     labels.clear();
     labels.resize(BRICK_VOXELS, NO_LABEL);
+    runs.clear();
+    begins.clear();
 
-    let mut sizes: Vec<u32> = Vec::new();
-    for seed in 0..BRICK_VOXELS {
-        if data[seed] >= 0.0 || labels[seed] != NO_LABEL {
-            continue;
-        }
-        let label = u16::try_from(sizes.len()).expect("a brick holds at most 16,384 components");
-        let mut count = 0u32;
-        labels[seed] = label;
-        stack.clear();
-        stack.push(seed);
-        while let Some(voxel) = stack.pop() {
-            count += 1;
-            neighbours_in_brick(voxel, neighbours);
-            for other in neighbours.iter() {
-                if data[*other] < 0.0 && labels[*other] == NO_LABEL {
-                    labels[*other] = label;
-                    stack.push(*other);
+    // The runs of solid voxels of each line along X, in the flat voxel order,
+    // each joined to those it touches in the line before it along Y and the one
+    // before it along Z.
+    let mut sets = Sets::new(0);
+    for (line, values) in data.as_chunks::<BRICK_DIM>().0.iter().enumerate() {
+        begins.push(runs.len());
+        let mut left =
+            (values.iter().enumerate()).fold(0_u32, |bits, (x, d)| bits | u32::from(*d < 0.0) << x);
+        while left != 0 {
+            let from = left.trailing_zeros();
+            let bits = (!(left >> from)).trailing_zeros();
+            let run = if bits == 32 { u32::MAX } else { ((1 << bits) - 1) << from };
+            left &= !run;
+            let label = sets.add();
+            for (beside, there) in [(line % BRICK_DIM > 0, 1), (line >= BRICK_DIM, BRICK_DIM)] {
+                if beside {
+                    let of = begins[line - there]..begins[line - there + 1];
+                    for (other, bits) in of.clone().zip(&runs[of]) {
+                        if bits & run != 0 {
+                            sets.union(label, other as u32);
+                        }
+                    }
                 }
             }
+            runs.push(run);
         }
-        sizes.push(count);
+    }
+    begins.push(runs.len());
+
+    // A set's root is its first run, so the roots come in the order of the
+    // first voxel of each.
+    let mut sizes: Vec<u32> = Vec::new();
+    let mut named: Vec<u16> = vec![NO_LABEL; runs.len()];
+    for (line, labels) in labels.as_chunks_mut::<BRICK_DIM>().0.iter_mut().enumerate() {
+        for run in begins[line]..begins[line + 1] {
+            let root = sets.find(run as u32) as usize;
+            if root == run {
+                named[run] =
+                    u16::try_from(sizes.len()).expect("a brick holds at most 16,384 components");
+                sizes.push(0);
+            }
+            let (label, bits) = (named[root], runs[run]);
+            sizes[usize::from(label)] += bits.count_ones();
+            let from = bits.trailing_zeros() as usize;
+            labels[from..from + bits.count_ones() as usize].fill(label);
+        }
     }
     sizes
 }
@@ -298,16 +329,23 @@ fn walk_brick(brick: &Brick, tables: &[Vec<(usize, usize)>; 6], scratch: &mut Sc
 /// arrive in; keeping the lowest means the root of a set is a property of the
 /// set alone, which is one fewer thing standing between this and the
 /// determinism pass C promises.
-struct Sets {
+pub(crate) struct Sets {
     parent: Vec<u32>,
 }
 
 impl Sets {
-    fn new(count: usize) -> Self {
+    pub(crate) fn new(count: usize) -> Self {
         Self { parent: (0..count as u32).collect() }
     }
 
-    fn find(&mut self, mut label: u32) -> u32 {
+    /// One more, by itself, and its id.
+    fn add(&mut self) -> u32 {
+        let id = self.parent.len() as u32;
+        self.parent.push(id);
+        id
+    }
+
+    pub(crate) fn find(&mut self, mut label: u32) -> u32 {
         while self.parent[label as usize] != label {
             let grandparent = self.parent[self.parent[label as usize] as usize];
             self.parent[label as usize] = grandparent;
@@ -316,7 +354,7 @@ impl Sets {
         label
     }
 
-    fn union(&mut self, one: u32, other: u32) {
+    pub(crate) fn union(&mut self, one: u32, other: u32) {
         let (one, other) = (self.find(one), self.find(other));
         if one == other {
             return;
@@ -441,7 +479,7 @@ impl Document {
     /// pool's demand afterwards is what it already holds. The memory ceiling is
     /// the one that binds, and it is the one that was measured.
     pub fn split_guard(&self, source: NodeId, ceiling: u64) -> Option<String> {
-        let bytes = self.volume(source)?.stats().resident_bytes as f64;
+        let bytes = charged_body(self.volume(source)?).total() as f64;
         if self.rank_cap() == 0 {
             return Some(no_room_for_a_split(self.body_count(), self.node_count()));
         }
@@ -514,12 +552,12 @@ impl Document {
     ///
     /// **The budget is a parameter for the same reason `resolve_visibility`
     /// takes solo as one: it is the only way anything can check the
-    /// arithmetic.** [`Document::growth_guard`] reads real resident bytes and
+    /// arithmetic.** [`Document::growth_guard`] reads what is really held and
     /// the ceiling is six gigabytes, so a test that goes through the public
     /// entry point can only ever observe the fits-easily answer -- and a
     /// refusal proved by calling [`split_refusal`] with hand-written numbers
     /// proves nothing about THIS function, which is where the `2.0 *` and the
-    /// `resident - mask` subtraction live. Both of those are one edit away from
+    /// leaving out of the mask live. Both of those are one edit away from
     /// reaching a user as an out-of-memory kill on a document with unsaved
     /// work, so both are pinned at the boundary by the tests below.
     fn split_masked_guard_against(&self, source: NodeId, guard: &GrowthGuard) -> Option<String> {
@@ -536,8 +574,7 @@ impl Document {
         if self.rank_cap() == 0 {
             return Some(no_room_for_a_split(self.body_count(), self.node_count()));
         }
-        let stats = volume.stats();
-        let field = stats.resident_bytes.saturating_sub(stats.mask_bytes) as f64;
+        let field = charged_body(volume).without_its_mask() as f64;
         split_refusal(guard, 2.0 * field, self.voxel_size())
     }
 
@@ -1092,12 +1129,15 @@ fn split_refusal(guard: &GrowthGuard, bytes: f64, voxel_size: f32) -> Option<Str
     // `workable` is a LINEAR fraction and a body's cost is a shell over a
     // surface, so a body at that fraction of the size costs what this one costs
     // at `voxel_size / workable`. The same square law the resample guard runs,
-    // read the other way round.
+    // read the other way round. With next to no room left that is a size nobody
+    // is offered, and it is left out.
     let coarser = voxel_size / workable.max(f32::MIN_POSITIVE);
-    Some(format!(
-        "{why}. A split holds the original and the parts at the same time, so resampling to \
-         about {coarser:.3} mm first is what would fit"
-    ))
+    let first = if coarser <= COARSEST_VOXEL_MM {
+        format!(", so resampling to about {coarser:.3} mm first is what would fit")
+    } else {
+        String::new()
+    };
+    Some(format!("{why}. A split holds the original and the parts at the same time{first}"))
 }
 
 #[cfg(test)]
@@ -1110,7 +1150,7 @@ mod tests {
     use crate::paint::field::{Rgba, tone};
     use crate::project::{MAX_DOCUMENT_BYTES, MAX_VOLUME_BYTES};
     use crate::undo::History;
-    use crate::voxelise::{VoxeliseOptions, voxelise};
+    use crate::voxelise::{MAX_IMPORT_BYTES, VoxeliseOptions, voxelise};
 
     const VOXEL: f32 = 0.5;
 
@@ -1390,6 +1430,7 @@ mod tests {
             coarsen_to_fit: false,
             refine_to_resolve: false,
             already_reserved: 0.0,
+            most_bytes: MAX_IMPORT_BYTES,
         };
         let (volume, _) = voxelise(&mesh, &options).expect("the fixture should voxelise");
         volume
@@ -1777,6 +1818,18 @@ mod tests {
         assert!(why.contains("0.11"), "0.0565 mm should double to about 0.113 mm: {why}");
     }
 
+    /// With no room left at all no size would fit, and none is named.
+    #[test]
+    fn a_split_with_no_room_left_names_no_voxel_size() {
+        let wanted = 4.0 * 1024.0 * 1024.0 * 1024.0;
+        for room in [0.0, 1024.0] {
+            let guard = GrowthGuard::of(MAX_VOLUME_BYTES - room, 0.0);
+            let why = split_refusal(&guard, wanted, 0.25).expect("there is no room");
+            assert!(why.contains("GB of memory"), "{why}");
+            assert!(why.ends_with("at the same time"), "{why}");
+        }
+    }
+
     #[test]
     fn an_ordinary_body_is_not_refused_and_the_walk_runs() {
         let (doc, id) = document_of(four_loose_parts());
@@ -2079,18 +2132,18 @@ mod tests {
     /// which is the only arrangement that can see either half of that sentence.
     /// The budget is straddled a quarter of a field either side of an exact fit,
     /// so the two directions catch the two edits that would hurt: dropping the
-    /// `2.0 *` lets the tight case through, and dropping the `- mask_bytes`
+    /// `2.0 *` lets the tight case through, and counting the mask in
     /// refuses the roomy one. A refusal proved by handing `split_refusal` its
     /// own answer proves neither.
     #[test]
     fn a_masked_split_is_refused_exactly_when_twice_the_field_stops_fitting() {
         let (doc, id) = document_of(half_masked_sphere());
-        let stats = doc.volume(id).expect("the body is there").stats();
+        let charge = charged_body(doc.volume(id).expect("the body is there"));
         assert!(
-            stats.mask_bytes > 0,
+            charge.mask > 0,
             "the fixture carries no mask, so subtracting one is not being tested"
         );
-        let field = stats.resident_bytes.saturating_sub(stats.mask_bytes) as f64;
+        let field = charge.without_its_mask() as f64;
         let margin = field * 0.25;
 
         let tight = GrowthGuard::of(MAX_VOLUME_BYTES - 2.0 * field + margin, 0.0);
@@ -2224,6 +2277,50 @@ mod tests {
                 1,
                 "a part escaped the folder its source was in"
             );
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+
+        /// The pieces of a brick by runs of bits are those a flood from each voxel
+        /// in turn finds, numbered in the order of their first voxels.
+        #[test]
+        fn a_bricks_pieces_are_what_a_flood_finds(seed in 1_u32.., solid in 1_u32..100) {
+            let mut state = seed;
+            let mut data = [0.0; BRICK_VOXELS];
+            for value in &mut data {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                *value = if state % 100 < solid { -1.0 } else { 0.0 };
+            }
+            let mut scratch = Scratch::default();
+            let sizes = label_dense(&data, &mut scratch);
+            let mut flooded = vec![NO_LABEL; BRICK_VOXELS];
+            let mut counts = Vec::new();
+            let mut beside = Vec::new();
+            for first in 0..BRICK_VOXELS {
+                if data[first] >= 0.0 || flooded[first] != NO_LABEL {
+                    continue;
+                }
+                let label = counts.len() as u16;
+                flooded[first] = label;
+                let (mut piece, mut done) = (vec![first], 0);
+                while done < piece.len() {
+                    crate::cavity::neighbours_in_brick(piece[done], &mut beside);
+                    for other in &beside {
+                        if data[*other] < 0.0 && flooded[*other] == NO_LABEL {
+                            flooded[*other] = label;
+                            piece.push(*other);
+                        }
+                    }
+                    done += 1;
+                }
+                counts.push(piece.len() as u32);
+            }
+            proptest::prop_assert!(sizes == counts);
+            proptest::prop_assert!(scratch.labels == flooded);
         }
     }
 }

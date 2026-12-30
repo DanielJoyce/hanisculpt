@@ -41,8 +41,8 @@ pub fn hash(cell: IVec3) -> Vec3 {
 
 /// How much of a flake `size` millimetres across is shown where one pixel
 /// spans `footprint` millimetres of the model, `0..=1`: all of it at a
-/// flake a pixel and a third across or more, none at a flake a third of a
-/// pixel across or less.
+/// flake a pixel across or more, none at a flake a third of a pixel across
+/// or less.
 pub fn shown(size: f32, footprint: f32) -> f32 {
     (size * 1.5 / footprint.max(1.0e-6) - 0.5).clamp(0.0, 1.0)
 }
@@ -52,7 +52,7 @@ pub fn shown(size: f32, footprint: f32) -> f32 {
 /// space and `world` the same in the world, `view` the view matrix,
 /// `flake` how much of the surface is flakes (`0..=1`) and `footprint` how
 /// much of the model a pixel spans. `normal` itself, to the bit, where
-/// `flake` is 0 or the flake is wholly faded.
+/// `flake` is 0.
 pub fn glint(
     normal: Vec3,
     world: Vec3,
@@ -63,14 +63,13 @@ pub fn glint(
     footprint: f32,
 ) -> Vec3 {
     let size = size.max(0.01);
-    let shown = shown(size, footprint);
-    if flake <= 0.0 || shown <= 0.0 {
+    if flake <= 0.0 {
         return normal;
     }
     let lean = hash((surface / size).floor().as_ivec3()) - Vec3::splat(0.5);
     let tilted = (world + lean * FLAKE_TILT).normalize();
     let seen = view.transform_vector3(tilted).normalize();
-    normal.lerp(seen, flake * shown).normalize()
+    normal.lerp(seen, flake * shown(size, footprint)).normalize()
 }
 
 #[cfg(test)]
@@ -114,8 +113,8 @@ mod tests {
     }
 
     /// A surface with no flakes, or flakes far smaller than a pixel, is lit
-    /// about its own normal, the very bits of it; a flake a pixel across or
-    /// more leans away from it, by no more than the tilt allows.
+    /// about its own normal; a flake a pixel across or more is shown whole
+    /// and leans away from it, by no more than the tilt allows.
     #[test]
     fn a_flake_leans_only_where_it_is_shown() {
         let world = Vec3::new(0.3, 0.8, 0.5).normalize();
@@ -124,7 +123,8 @@ mod tests {
         let at = Vec3::new(1.23, -4.5, 6.7);
         assert_eq!(glint(normal, world, view, at, 0.2, 0.0, 0.01), normal);
         assert_eq!(shown(0.2, 1.0), 0.0);
-        assert_eq!(glint(normal, world, view, at, 0.2, 1.0, 1.0), normal);
+        assert_eq!((shown(0.2, 0.2), shown(0.2, 0.4)), (1.0, 0.25));
+        assert!(glint(normal, world, view, at, 0.2, 1.0, 1.0).abs_diff_eq(normal, 1.0e-6));
         let leant = glint(normal, world, view, at, 0.2, 1.0, 0.01);
         let angle = leant.dot(normal).clamp(-1.0, 1.0).acos().to_degrees();
         assert!(angle > 0.1 && angle < 20.0, "{angle} degrees");

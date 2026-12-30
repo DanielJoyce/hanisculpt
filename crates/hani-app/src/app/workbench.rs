@@ -56,6 +56,8 @@ pub(super) struct Bench {
     pub(super) doc: super::lost_card::Lendable,
     history: History,
     camera: OrbitCamera,
+    /// Which one it is (`Hani::document`).
+    pub(super) document: u64,
     /// These two are also set by a save that is answered with the bench up
     /// (`app/saving.rs`).
     pub(super) unsaved: bool,
@@ -90,9 +92,7 @@ impl Hani {
     /// (`app/saving.rs`), and so does work let go and not yet replaced
     /// (`app/let_go.rs`).
     pub(super) fn document_unsaved(&self) -> bool {
-        self.bench.as_ref().map_or(self.unsaved, |bench| bench.unsaved)
-            || self.saves.hold_a_change()
-            || self.let_go_of_a_change()
+        self.document_marked() || self.saves.hold_a_change() || self.let_go_of_a_change()
     }
 
     /// Whether the title bar marks what is on the screen as not saved.
@@ -130,6 +130,7 @@ impl Hani {
         // Whatever gesture is in flight is on the document being set aside
         // (or the piece about to go), and ends there before the piece is
         // made of it (`app/flush.rs`).
+        let document = self.document;
         let ended = self.end_gestures();
         // And a shape placed in the document is joined in it, the insert in
         // hand being put away for the piece (issue 360). One that could not
@@ -147,6 +148,7 @@ impl Hani {
             None => {
                 self.bench = Some(Box::new(Bench {
                     doc,
+                    document,
                     history: std::mem::take(&mut self.history),
                     camera: self.camera,
                     unsaved: self.unsaved,
@@ -181,6 +183,7 @@ impl Hani {
         // A gesture in flight is the piece's, and ends on the piece, whose
         // history goes with it (`app/flush.rs`).
         let (_piece, paid) = self.replace_document(|_| bench.doc);
+        self.document = bench.document;
         self.history = bench.history;
         // What the piece's history let go went with the piece.
         self.let_a_body_go = false;

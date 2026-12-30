@@ -78,26 +78,40 @@ pub fn assert_file_holds(path: &std::path::Path, bytes: &[u8], what: &str) {
     }
 }
 
-/// FNV-1a, 64 bits.
-struct Fnv(u64);
+/// A digest made eight bytes at a time. A byte at a time, as it was (FNV-1a),
+/// it was most of what the application's dearest test took.
+///
+/// Each step can be undone, so two runs of words that differ in one word have
+/// two digests. The shift brings the high bits down: a product only carries
+/// upward, and without it the signs of two voxels, both turned, would cancel.
+struct Digest(u64);
 
-impl Fnv {
+impl Digest {
     fn new() -> Self {
         Self(0xcbf2_9ce4_8422_2325)
     }
 
-    fn take(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
-        }
+    fn take(&mut self, word: u64) {
+        let product = (self.0 ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = product ^ (product >> 32);
     }
 }
 
-/// The FNV-1a digest of `bytes`.
+/// The digest of `bytes`, and of how many there are.
 pub fn digest_of(bytes: &[u8]) -> u64 {
-    let mut hash = Fnv::new();
-    hash.take(bytes);
+    let mut hash = Digest::new();
+    hash.take(bytes.len() as u64);
+    let (words, rest) = bytes.as_chunks::<8>();
+    words.iter().for_each(|word| hash.take(u64::from_le_bytes(*word)));
+    let mut last = [0; 8];
+    last[..rest.len()].copy_from_slice(rest);
+    hash.take(u64::from_le_bytes(last));
     hash.0
+}
+
+/// Two voxels in the word a digest takes of them.
+fn both_bits(first: f32, second: f32) -> u64 {
+    u64::from(first.to_bits()) | u64::from(second.to_bits()) << 32
 }
 
 /// The bricks `volume` stores, in their order: by z, then y, then x.
@@ -108,30 +122,25 @@ fn in_order(volume: &Volume) -> Vec<BrickCoord> {
 }
 
 /// Every bit of `volume`'s field in one number: each brick it stores, in
-/// order, by its place and then by each voxel of it, x fastest. FNV-1a, 64
-/// bits.
+/// order, by its place and then by each voxel of it, x fastest.
 ///
 /// The place is taken in too, so a brick of [`OUTSIDE`] stored where
 /// another volume stores none is another number, though it reads the same;
-/// how a brick is kept, a tile or dense, is not. Numbers it made are
-/// written down in tests and tickets, so what it makes of a field is not to
-/// change.
+/// how a brick is kept, a tile or dense, is not. The numbers in tickets of
+/// before 2026-12-30 are of another hash, and are not to be held to these.
 pub fn field_digest(volume: &Volume) -> u64 {
-    let mut hash = Fnv::new();
+    let mut hash = Digest::new();
     for coord in in_order(volume) {
         for part in coord.0.to_array() {
-            hash.take(&part.to_le_bytes());
+            hash.take(u64::from(part as u32));
         }
         match volume.brick(coord) {
             Some(Brick::Dense(values)) => {
-                for value in values.iter() {
-                    hash.take(&value.to_bits().to_le_bytes());
-                }
+                let (pairs, _) = values.as_chunks::<2>();
+                pairs.iter().for_each(|&[a, b]| hash.take(both_bits(a, b)));
             }
             Some(Brick::Uniform(value)) => {
-                for _ in 0..BRICK_VOXELS {
-                    hash.take(&value.to_bits().to_le_bytes());
-                }
+                (0..BRICK_VOXELS / 2).for_each(|_| hash.take(both_bits(*value, *value)));
             }
             None => unreachable!("a brick the volume stores"),
         }
@@ -302,22 +311,22 @@ mod tests {
     use crate::testing::tests::{Kept, kept, pair, volume};
     use proptest::prelude::*;
 
-    /// [`field_digest`] as it was, a voxel at a time.
+    /// [`field_digest`], a voxel at a time.
     fn digest_by_voxel(volume: &Volume) -> u64 {
         let mut coords: Vec<_> = volume.brick_coords().collect();
         coords.sort_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
         let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-        let mut take = |word: u32| {
-            for byte in word.to_le_bytes() {
-                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
-            }
+        let mut take = |word: u64| {
+            hash = (hash ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            hash ^= hash >> 32;
         };
         for coord in coords {
             for part in coord.0.to_array() {
-                take(part as u32);
+                take(u64::from(part as u32));
             }
-            for at in cells_of(coord) {
-                take(volume.sample_voxel(at).to_bits());
+            let mut cells = cells_of(coord).map(|at| u64::from(volume.sample_voxel(at).to_bits()));
+            while let (Some(first), Some(second)) = (cells.next(), cells.next()) {
+                take(first | second << 32);
             }
         }
         hash
@@ -447,14 +456,14 @@ mod tests {
         (0..4).map(|at| BrickCoord::new(at % 2, at / 2, 0))
     }
 
-    /// The digest of a small field, as the loop that asked voxel by voxel
+    /// The digest of a small field, as a script apart from this code
     /// made it: a number written down is held to by its own value and not
     /// by the code beside it.
     #[test]
     fn a_digest_written_down_is_the_digest() {
         assert_eq!(field_digest(&volume(&[])), 0xcbf2_9ce4_8422_2325);
         let mixed = [Kept::Tile(-1.0), Kept::Absent, Kept::Dense(0.25, vec![(77, -0.5)])];
-        assert_eq!(field_digest(&volume(&mixed)), 0xaa64_0ff8_0f58_b797);
+        assert_eq!(field_digest(&volume(&mixed)), 0xffeb_5180_6bd1_ea7a);
     }
 
     /// The edge cases of the digest by name: a stored brick of the
@@ -473,6 +482,9 @@ mod tests {
         differ(&[], &[Kept::Dense(OUTSIDE, Vec::new())]);
         differ(&[Kept::Tile(-1.0)], &[Kept::Absent, Kept::Tile(-1.0)]);
         differ(&[Kept::Tile(0.0)], &[Kept::Tile(-0.0)]);
+        // Two signs turned, which a hash that only carries upward loses.
+        let turned = Kept::Dense(0.0, vec![(1, -0.0), (77, -0.0)]);
+        differ(&[Kept::Dense(0.0, Vec::new())], &[turned]);
         let (tile, dense) = (of(&[Kept::Tile(-1.0)]), of(&[Kept::Dense(-1.0, Vec::new())]));
         assert_eq!(field_digest(&tile), field_digest(&dense));
         assert!(same_bricks_and_field(&tile, &dense));

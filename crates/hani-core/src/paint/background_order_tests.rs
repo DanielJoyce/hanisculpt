@@ -10,7 +10,7 @@ use proptest::prelude::*;
 
 use super::background_tests::{HIGH, LOW, VOXEL, in_background, rods, shown};
 use crate::paint::layers::Blend;
-use crate::testing::Patience;
+use crate::testing::{Patience, float_in};
 use crate::undo::StrokeEdit;
 use crate::volume::Volume;
 
@@ -361,7 +361,7 @@ fn step() -> impl Strategy<Value = Step> {
         1 => (0usize..4, 0usize..4).prop_map(|(from, to)| Step::Reorder { from, to }),
         2 => reach.prop_map(Step::Reach),
         1 => (0.0f32..1.0).prop_map(Step::Pooling),
-        2 => (at(), 0.3f32..1.6).prop_map(|(at, ball)| Step::Ask { at, ball }),
+        2 => (at(), float_in(0.3..1.6)).prop_map(|(at, ball)| Step::Ask { at, ball }),
         1 => Just(Step::Ahead),
         1 => Just(Step::Finish),
     ]
@@ -383,6 +383,18 @@ proptest! {
     ) {
         let off = differ(&steps);
         prop_assert!(off.is_some_and(|(_, by)| by <= 1), "{:?}", off);
+    }
+}
+
+/// The two sequences this found while it was written (pull request 835): a
+/// relief asked for again after frames, for a stroke that carves and for a reach.
+#[test]
+fn what_changes_the_shape_after_a_frame_leaves_the_films_right() {
+    let carved = [Step::Frames(2), Step::Sculpt { at: Vec3::ZERO, radius: 0.3, adds: false }];
+    let hidden = [Step::Frames(1), Step::Show { layer: 1, shown: false }, Step::Reach(0.3)];
+    for steps in [&carved[..], &hidden] {
+        let off = differ(steps);
+        assert!(off.is_some_and(|(_, by)| by <= 1), "{steps:?}: {off:?}");
     }
 }
 

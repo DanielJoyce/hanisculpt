@@ -6,6 +6,66 @@
 
 use super::*;
 
+/// How often a mesh is made into a body at most, for one that comes to more
+/// than was worked out.
+const TRIES: usize = 4;
+
+/// The mesh of a file made into a body, for the document that is to be it:
+/// what an import does off the thread that draws. It is made at the size that
+/// suits the mesh, or at the finest that keeps to `ceiling` bytes.
+/// `voxel_size` is the document's, for a mesh that suggests none.
+///
+/// What a size comes to is worked out from the mesh's surface before it is
+/// made, and is a guess: one that comes to more is made again, coarser by the
+/// square law, and one that still does after [`TRIES`] is the caller's to
+/// refuse.
+pub(super) fn mesh_to_import(
+    path: std::path::PathBuf,
+    voxel_size: f32,
+    ceiling: u64,
+) -> Result<crate::message::Imported, hani_core::import::ImportError> {
+    use hani_core::voxelise::{VoxeliseOptions, voxel_for_mesh, voxelise};
+    let started = Instant::now();
+    // A file picked in a browser is held by name. See `files.rs`.
+    let mesh = crate::files::read_mesh(&path)?;
+    // Measured on the mesh, because by the time there is a volume the mesh is
+    // gone and its bounding box has been centred on the origin -- which
+    // destroys the one tell there is.
+    let resting_up = hani_core::resting_up(&mesh.positions);
+    // `already_reserved` stays at zero, which is what `at` gives and what a
+    // REPLACING import needs: `adopt_import` swaps the whole document and
+    // `rebuild_everything` empties the pool, so the model on screen while this
+    // runs is not competing with the one being built. An import that JOINS a
+    // document has to pass the pool's watermark here instead, or the two will
+    // overflow it between them with nothing reporting it.
+    let options = VoxeliseOptions::at(voxel_size).within(ceiling);
+    // Asked of the MESH, not of the document. The document's size is whatever
+    // the last thing on screen was built at -- 0.25 mm for the starting ball --
+    // and inheriting it meant a three million triangle model was voxelised at
+    // the resolution chosen for a sphere, and that the same file imported twice
+    // gave two different results.
+    let mut options = VoxeliseOptions { voxel_size: voxel_for_mesh(&mesh, &options), ..options };
+    let (mut volume, mut report) = voxelise(&mesh, &options)?;
+    for _ in 1..TRIES {
+        let bytes = hani_core::project::charged_body(&volume).total();
+        if bytes <= ceiling {
+            break;
+        }
+        let over = bytes as f64 / ceiling.max(1) as f64;
+        options.voxel_size = volume.voxel_size() * over.sqrt() as f32 * 1.03;
+        // Let go first: there is room for one of them.
+        drop(volume);
+        (volume, report) = voxelise(&mesh, &options)?;
+    }
+    Ok(crate::message::Imported {
+        volume,
+        report,
+        source: path,
+        elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
+        resting_up,
+    })
+}
+
 impl Hani {
     /// Throw the sculpt away and start again from a fresh sphere.
     ///
@@ -533,6 +593,26 @@ impl Hani {
         self.refresh_overlay();
     }
 
+    /// Why an imported model is not taken in, where the document it would be
+    /// is past the memory ceiling: Save would refuse it, and the one in hand
+    /// would be gone for it (issue 607). It was made to fit the ceiling by an
+    /// estimate ([`mesh_to_import`]), so this is for where that fell short, or
+    /// the ceiling was lowered meanwhile.
+    pub(super) fn no_room_to_import(&self, imported: &crate::message::Imported) -> Option<String> {
+        let bytes = hani_core::project::charged_body(&imported.volume).total();
+        (bytes > self.ceiling).then(|| {
+            // "could not" is what the header colours a refusal by.
+            format!(
+                "could not import {}: it comes to about {}, past the {:.0} memory ceiling, until \
+                 it is smaller{}",
+                crate::files::shown_path(&imported.source),
+                hani_core::Gigabytes::rounded_up(bytes as f64),
+                hani_core::Gigabytes(self.ceiling as f64),
+                super::ceiling::OR_RAISED,
+            )
+        })
+    }
+
     /// Swap an imported model in, modelled on `open_project`.
     ///
     /// Three things here are individually silent when wrong.
@@ -594,203 +674,6 @@ impl Hani {
         self.publish_camera();
         self.rebuild_everything();
         self.refresh_overlay();
-    }
-
-    /// Weld every visible body and write them all out to a chosen path.
-    ///
-    /// Refuses to write anything that would not print. A slicer given a mesh
-    /// with holes either rejects it or fills it wrong, and finding that out
-    /// after a failed print is worse than being told here.
-    ///
-    /// **The refusal happens before a file is begun.** Everything is welded
-    /// and validated into memory, the verdict is taken, and only then is
-    /// the file written, by the one writer, beside the last export and
-    /// renamed over it, so that a refusal or a failure leaves the last good
-    /// export as it was.
-    ///
-    /// **The status line names how many bodies were omitted, unconditionally
-    /// -- including when the answer is none.** The eye is one bit in a
-    /// forty-byte node record with no integrity check of any kind, and it is
-    /// the bit that decides whether a part reaches the printer: a single
-    /// flipped bit is a perfectly legal value that loads without error. The
-    /// brick stream is defended by a checked distance decode and the node table
-    /// is defended by nothing, so this line is the whole of that defence and it
-    /// costs one format string. Making it conditional -- "only say it when
-    /// something was hidden" -- would mean silence is ambiguous between
-    /// "nothing was hidden" and "the count was never computed", which is
-    /// exactly the reading it exists to prevent.
-    ///
-    /// `saved_visibility` and never `display_visibility`: a view mode must not
-    /// decide what reaches a print.
-    pub(super) fn export(&mut self, format: ExportFormat, path: &std::path::Path) {
-        let started = Instant::now();
-        let mut visible = Vec::new();
-        self.doc.saved_visibility(&mut visible);
-        // Decimated or not, what comes back is welded, validated and judged
-        // by the same verdict below. A decimated body that would not print is
-        // handed back at full density by the decimator itself, and says so.
-        let (mut bodies, decimated) = match self.export_detail.tolerance_mm() {
-            None => (self.doc.export_bodies(&visible), None),
-            Some(tolerance_mm) => {
-                let spec = hani_core::export::decimate::DecimateSpec::within(tolerance_mm);
-                let (bodies, reports) = self.doc.export_bodies_decimated(&visible, spec);
-                let total = hani_core::export::decimate::DecimateReport::summed(&reports);
-                (bodies, Some(total))
-            }
-        };
-        let omitted = self.doc.body_count().saturating_sub(bodies.len());
-
-        // Per body, never over the union: a document whose second body is
-        // empty sums to a printable report while half the print is missing.
-        if let Err(why) = hani_core::export::document_verdict(&bodies) {
-            self.status = format!("not exported, {why}");
-            log::error!("refusing to export: {why}");
-            return;
-        }
-
-        // Paints are worked out on screen and stored nowhere, and a file has
-        // to hold something: a colour a vertex for a PLY, a filament a
-        // triangle for a 3MF. See `app/paints.rs`.
-        let colours = self.bake_for(format, &mut bodies);
-
-        let summary =
-            hani_core::MeshReport::summed(bodies.iter().map(|(_, _, report)| *report)).summary();
-        let parts: Vec<(&str, &hani_core::ExportMesh)> =
-            bodies.iter().map(|(meta, mesh, _)| (meta.name.as_str(), mesh)).collect();
-
-        let filaments = self.palette.as_filaments();
-        // Read once, here, rather than inside the writer: both of these walk the
-        // user's OrcaSlicer presets off disk, which is not something an export
-        // writer should be doing per body.
-        let placement =
-            hani_core::export::threemf::Placement { plate_centre: crate::slicer::plate_centre() };
-        let settings = crate::slicer::project_settings_body(&self.palette);
-        // By the one writer: the file before it is left as it was by a
-        // failure. In a browser, a download. See `files.rs`.
-        let write = || {
-            crate::files::replace(path, |file| {
-                match format {
-                    ExportFormat::Stl => hani_core::export::stl::write_all(&parts, file)?,
-                    ExportFormat::Obj => hani_core::export::obj::write_all(&parts, file)?,
-                    // The 3MF carries the user's own filament slots, sits on their
-                    // bed, and names the presets their slicer already has -- none of
-                    // which the geometry knows anything about.
-                    ExportFormat::ThreeMf => hani_core::export::threemf::write_project(
-                        &parts,
-                        &hani_core::export::threemf::Project {
-                            filaments: filaments.clone(),
-                            placement,
-                            settings: settings.as_deref(),
-                        },
-                        file,
-                    )?,
-                    ExportFormat::Textured => self.write_textured(&bodies, path, file)?,
-                    ExportFormat::Glb => self.write_glb(&bodies, file)?,
-                    ExportFormat::Ply => {
-                        let coloured: Vec<hani_core::export::ply::Coloured<'_>> = bodies
-                            .iter()
-                            .zip(&colours)
-                            .map(|((_, mesh, _), colours)| hani_core::export::ply::Coloured {
-                                mesh,
-                                colours,
-                            })
-                            .collect();
-                        hani_core::export::ply::write_all(&coloured, file)?;
-                    }
-                }
-                Ok(())
-            })
-        };
-
-        match write() {
-            Ok(()) => {
-                let bytes = crate::files::size(path);
-                // STL has nowhere to put an object boundary, so several bodies
-                // arrive in a slicer as one part. Said here rather than
-                // discovered after slicing.
-                let fused = matches!(format, ExportFormat::Stl) && parts.len() > 1;
-                // No silent fallback. Without the user's presets the file still
-                // opens, but OrcaSlicer invents a machine named after it and
-                // displaces whatever printer they had selected -- which looks
-                // like the application broke their slicer rather than like a
-                // setting that could not be read.
-                let unbound = matches!(format, ExportFormat::ThreeMf) && settings.is_none();
-                // What the decimation did, in the decimator's own words, or
-                // nothing at all for a full export: the line an existing
-                // export writes is unchanged.
-                let decimation =
-                    decimated.map(|report| format!("; {}", report.summary())).unwrap_or_default();
-                // And how much of it overhangs, when the overhang view is
-                // on and so somebody is asking. See `app/overhang.rs`.
-                let decimation = format!("{decimation}{}", self.overhang_summary(&bodies));
-                self.status = format!(
-                    "exported {} of {} bodies; {omitted} hidden{}: {summary}{decimation} to {} \
-                     ({:.1} MB, {:.0} ms){}",
-                    parts.len(),
-                    self.doc.body_count(),
-                    if fused { " (STL fuses them into one part)" } else { "" },
-                    crate::files::shown_path(path),
-                    bytes as f64 / (1024.0 * 1024.0),
-                    started.elapsed().as_secs_f64() * 1000.0,
-                    if unbound {
-                        ". No printer named: pick your machine in OrcaSlicer, then export again"
-                    } else {
-                        ""
-                    }
-                );
-                log::info!("{}", self.status);
-            }
-            Err(error) => {
-                self.status =
-                    format!("could not write {}: {error}", crate::files::shown_path(path));
-                log::error!("{}", self.status);
-            }
-        }
-    }
-
-    /// Export the sculpt to a staging file and open it in OrcaSlicer.
-    ///
-    /// A staging path under the state directory rather than a dialog: this is a
-    /// handoff and not a save, the file is the slicer's input rather than the
-    /// user's document, and asking where to put something they will not look
-    /// for again is a question with no useful answer.
-    ///
-    /// 3MF rather than STL, because it carries units. An STL does not, so a
-    /// slicer has to guess millimetres, and every slicer guessing right is a
-    /// convention rather than a guarantee.
-    ///
-    /// Runs on the update thread, like `export` already does. The export itself
-    /// is the slow half and it is the same work the Export buttons do.
-    pub(super) fn hand_to_slicer(&mut self) {
-        let Some(slicer) = crate::slicer::find() else {
-            self.status = "could not find OrcaSlicer: install it and try again".to_string();
-            return;
-        };
-        let Some(staged) = self.places.state_file("handoff.3mf") else {
-            self.status = "could not work out where to put the file".to_string();
-            return;
-        };
-        if let Some(parent) = staged.parent()
-            && let Err(error) = std::fs::create_dir_all(parent)
-        {
-            self.status = format!("could not make {}: {error}", crate::files::shown_path(parent));
-            return;
-        }
-
-        self.export(ExportFormat::ThreeMf, &staged);
-        // `export` refuses a model that would not print, and says so in the
-        // status. Handing the slicer a file that was never written would
-        // replace that message with a less useful one.
-        if !staged.is_file() || self.status.contains("not exported") {
-            return;
-        }
-
-        match crate::slicer::open(&slicer, &staged) {
-            Ok(()) => {
-                self.status = format!("opened in {}", crate::files::shown_path(&slicer));
-            }
-            Err(why) => self.status = format!("could not open the slicer: {why}"),
-        }
     }
 }
 
@@ -1078,7 +961,7 @@ mod export_tests {
         let mut app = app_with_bodies(12);
         hide(&mut app, 4);
 
-        app.export(ExportFormat::Obj, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Obj, &path);
 
         assert!(
             app.status.contains("exported 11 of 12 bodies; 1 hidden"),
@@ -1122,7 +1005,7 @@ mod export_tests {
             ExportDetail::Full,
             "a fresh application should not decimate"
         );
-        app.export(ExportFormat::Stl, &full);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &full);
         assert!(app.status.contains("exported 1 of 1 bodies"), "{}", app.status);
         assert!(
             !app.status.contains("within"),
@@ -1132,7 +1015,7 @@ mod export_tests {
 
         update(&mut app, Message::ExportDetailChanged(ExportDetail::Draft));
         assert_eq!(app.export_detail, ExportDetail::Draft, "the setting did not arrive");
-        app.export(ExportFormat::Stl, &draft);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &draft);
         assert!(app.status.contains("exported 1 of 1 bodies"), "{}", app.status);
         assert!(
             app.status.contains("triangles, within") && app.status.contains("mm of the sculpt"),
@@ -1158,7 +1041,7 @@ mod export_tests {
         let path = directory.join("one.stl");
         let mut app = app();
 
-        app.export(ExportFormat::Stl, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &path);
 
         assert!(
             app.status.contains("exported 1 of 1 bodies; 0 hidden"),
@@ -1198,7 +1081,7 @@ mod export_tests {
             "the fixture is not actually hiding anything on screen"
         );
 
-        app.export(ExportFormat::Obj, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Obj, &path);
 
         assert!(
             app.status.contains("exported 11 of 12 bodies; 1 hidden"),
@@ -1239,7 +1122,7 @@ mod export_tests {
         let path = directory.join("one.stl");
         let mut app = app();
 
-        app.export(ExportFormat::Stl, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &path);
         let written = std::fs::read(&path).expect("the file should be there");
 
         let (mesh, report) = app.doc.active_volume().export_mesh();
@@ -1267,7 +1150,7 @@ mod export_tests {
             crate::palette::SlotColour::read("#123456").expect("a colour");
         app.palette.slots[1].material = crate::palette::SlotText::clean("PETG").unwrap();
 
-        app.export(ExportFormat::ThreeMf, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::ThreeMf, &path);
         let written =
             String::from_utf8_lossy(&std::fs::read(&path).expect("the file should be there"))
                 .into_owned();
@@ -1291,16 +1174,12 @@ mod export_tests {
         let path = directory.join("plain.3mf");
         let mut app = app();
 
-        app.export(ExportFormat::ThreeMf, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::ThreeMf, &path);
         let written =
             String::from_utf8_lossy(&std::fs::read(&path).expect("the file should be there"))
                 .into_owned();
 
-        // The default palette must still be the writer's own defaults. Asserted
-        // on the settings part rather than on the whole file's bytes, because
-        // the placement transform is read from the developer's own OrcaSlicer
-        // presets -- a byte comparison here would pass or fail depending on
-        // which printer the machine running the suite happens to have selected.
+        // The default palette must still be the writer's own defaults.
         for colour in hani_core::export::threemf::Filaments::default().colours {
             assert!(
                 written.contains(&format!("\"{colour}\"")),
@@ -1316,15 +1195,16 @@ mod export_tests {
     /// with no transform that was the plate's front-left corner with half the
     /// sculpt below z = 0 -- reported from OrcaSlicer against a real export on
     /// 2026-09-02. The centring half needs the user's plate size and is absent
-    /// on a machine with no OrcaSlicer; the drop onto the bed is unconditional
-    /// and is what this pins.
+    /// on a machine with no OrcaSlicer, as this test's is
+    /// (`an_export_is_centred_on_the_plate_of_the_slicer_it_finds` has one);
+    /// the drop onto the bed is unconditional and is what this pins.
     #[test]
     fn an_exported_model_sits_on_the_bed_rather_than_half_under_it() {
         let directory = Scratch::new("export-on-bed");
         let path = directory.join("placed.3mf");
         let mut app = app();
 
-        app.export(ExportFormat::ThreeMf, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::ThreeMf, &path);
         let written =
             String::from_utf8_lossy(&std::fs::read(&path).expect("the file should be there"))
                 .into_owned();
@@ -1370,7 +1250,7 @@ mod export_tests {
         let path = directory.join("three.stl");
         let mut app = app_with_bodies(3);
 
-        app.export(ExportFormat::Stl, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &path);
         assert!(app.status.contains("exported 3 of 3 bodies"), "{}", app.status);
         assert!(
             app.status.contains("STL fuses them into one part"),
@@ -1396,7 +1276,7 @@ mod export_tests {
         let empty = app.doc.nodes()[1].id;
         *app.doc.volume_mut(empty).expect("a body") = Volume::new(1.0);
 
-        app.export(ExportFormat::Obj, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Obj, &path);
 
         assert!(app.status.starts_with("not exported"), "reported: {}", app.status);
         assert!(app.status.contains("Body 2"), "the refusal must name the body: {}", app.status);
@@ -1420,7 +1300,9 @@ mod export_tests {
         let blocked = crate::files::InTheWay::of(&path);
 
         let mut app = app_with_bodies(1);
-        app.export(ExportFormat::Stl, &path);
+        // What is in the way is in the way of this thread's parts.
+        app.long_work.threads = false;
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &path);
 
         assert!(app.status.contains("could not"), "reported: {}", app.status);
         assert_eq!(std::fs::read(&path).unwrap(), b"the previous export, which must survive");
@@ -1440,7 +1322,7 @@ mod export_tests {
         }
         let why = crate::files::refused_write(&path).expect("a file marked read-only");
         let mut app = app_with_bodies(1);
-        app.export(ExportFormat::Stl, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &path);
 
         assert!(app.status.contains(&why), "reported: {}", app.status);
         assert_eq!(std::fs::read(&path).unwrap(), b"an export its person marked read-only");
@@ -1449,32 +1331,20 @@ mod export_tests {
 
     /// **The detail guard measures the whole document, not the active body.**
     ///
-    /// It never did: `too_fine_for_the_pool` reads `doc_stats`, which is a sum
-    /// over every body, and the numbers below are what makes the difference
-    /// visible. Two bodies of 0.8 GiB each is 1.6 GiB, and one halving of the
-    /// voxel quadruples a shell -- 6.4 GiB, past the ceiling. Either body ALONE
-    /// would come to 3.2 GiB and be admitted. A guard that asked the active
-    /// body would step straight past the ceiling with the second body's bricks
-    /// unaccounted for, and the first thing to report it would be the machine
-    /// swapping.
+    /// One halving of the voxel quadruples a shell. The ceiling here holds
+    /// three times what the document is charged, so either body ALONE would be
+    /// admitted, and a guard that asked the active body would step straight past
+    /// it with the second body's bricks unaccounted for.
     #[test]
     fn a_two_body_document_over_the_ceiling_refuses_the_finer_step() {
         let mut app = app_with_bodies(2);
         assert_eq!(app.doc.body_count(), 2);
 
-        // `doc_stats` really is the sum, measured rather than assumed.
-        let per_body: usize =
-            app.doc.bodies().map(|(_, volume)| volume.stats().resident_bytes).sum();
-        assert_eq!(app.doc_stats.resident_bytes, per_body);
-        assert!(
-            app.doc_stats.resident_bytes > app.doc.active_volume().stats().resident_bytes,
-            "the fixture's two bodies must not cost the same as one"
-        );
-
-        let each = 0.8 * 1024.0 * 1024.0 * 1024.0;
-        assert!(each * 4.0 < MAX_VOLUME_BYTES, "either body alone has to be admitted");
-        assert!(each * 2.0 * 4.0 > MAX_VOLUME_BYTES, "the pair has to be refused");
-        app.doc_stats.resident_bytes = (each * 2.0) as usize;
+        app.ceiling = app.charged() * 3;
+        for (_, volume) in app.doc.bodies() {
+            let alone = hani_core::project::charged_body(volume).total();
+            assert!(alone * 4 < app.ceiling, "either body alone has to be admitted");
+        }
 
         let before = app.doc.voxel_size();
         update(&mut app, Message::Resample(before / 2.0));
@@ -1482,7 +1352,7 @@ mod export_tests {
 
         assert!(app.doc.voxel_size() > before / 2.0, "the halving should not have been allowed");
         assert!(
-            app.status.contains("finest the mesh pool holds"),
+            app.status.contains("the finest that fits"),
             "the cap should be reported: {}",
             app.status
         );

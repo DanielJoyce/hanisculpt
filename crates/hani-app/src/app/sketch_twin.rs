@@ -23,7 +23,8 @@
 //! of the second round found that region wrong in any view turned off the
 //! mirror plane: a region mirrored on the glass is not what the mirrored
 //! cut takes, which is a wedge from the mirrored eye. So the twin is a
-//! line and no region.
+//! line and no region. What a closed line's twin takes of the surface seen is
+//! shaded with what the line itself does (`app/sketch_shade.rs`).
 
 use rayon::prelude::*;
 
@@ -143,7 +144,7 @@ impl Hani {
     /// Whether each of `points`, in the world and on the glass, has the model
     /// between it and the eye.
     fn hidden_by_the_model(&self, points: &[(Vec3, Vec2)]) -> Vec<bool> {
-        let volumes = self.drawn_volumes();
+        let bodies = self.drawn_ray_bodies();
         let (camera, size) = (&self.camera, self.viewport_size);
         let slack = HIDES_VOXELS * self.doc.voxel_size();
         points
@@ -151,14 +152,9 @@ impl Hani {
             .map(|(at, pixel)| {
                 let (origin, ray) = camera.ray_through_pixel(*pixel, size);
                 let reach = (*at - origin).dot(ray) / ray.length_squared() - slack / ray.length();
-                reach > 0.0 && first_surface_of(&volumes, origin, ray, reach).is_some()
+                reach > 0.0 && first_surface_of(&bodies, origin, ray, reach).is_some()
             })
             .collect()
-    }
-
-    /// The drawn bodies' volumes, for work spread over the cores.
-    fn drawn_volumes(&self) -> Vec<&hani_core::Volume> {
-        self.drawn_bodies().into_iter().filter_map(|body| self.doc.volume(body)).collect()
     }
 
     /// Where the cut of `line` meets the first surface of a drawn body, as
@@ -178,7 +174,7 @@ impl Hani {
             pixels.splice(0..0, before.into_iter().rev());
             pixels.extend(after);
         }
-        let volumes = self.drawn_volumes();
+        let bodies = self.drawn_ray_bodies();
         let (camera, size, reach) = (&self.camera, self.viewport_size, self.camera.reach());
         let meets = |pixel: Vec2| {
             let (origin, ray) = if closed {
@@ -190,7 +186,7 @@ impl Hani {
             } else {
                 camera.ray_through_pixel(pixel, size)
             };
-            first_surface_of(&volumes, origin, ray, reach).map(|enter| origin + ray * enter)
+            first_surface_of(&bodies, origin, ray, reach).map(|enter| origin + ray * enter)
         };
         let met: Vec<(Vec2, Option<Vec3>)> =
             pixels.par_iter().map(|pixel| (*pixel, meets(*pixel))).collect();
@@ -229,9 +225,9 @@ impl Hani {
             return (Vec::new(), Vec::new());
         };
         let corners: Vec<Option<Vec2>> = self
-            .drawn_volumes()
+            .drawn_ray_bodies()
             .iter()
-            .filter_map(|volume| volume.world_bounds())
+            .map(|body| body.bounds())
             .flat_map(|(low, high)| {
                 (0..8).map(move |bits| {
                     let pick =
@@ -425,9 +421,8 @@ mod tests {
                     continue;
                 }
                 let (origin, ray) = app.camera.ray_through_pixel(Vec2::new(x, SIZE.y * 0.5), size);
-                let bodies = app.drawn_bodies();
-                let Some(enter) = app.first_surface(&bodies, origin, ray, app.camera.reach())
-                else {
+                let bodies = app.drawn_ray_bodies();
+                let Some(enter) = first_surface_of(&bodies, origin, ray, app.camera.reach()) else {
                     continue;
                 };
                 asked += 1;

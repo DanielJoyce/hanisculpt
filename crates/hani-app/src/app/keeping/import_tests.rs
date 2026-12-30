@@ -117,7 +117,7 @@ fn an_import_that_cannot_be_written_says_so() {
     std::fs::create_dir_all(&directory).unwrap();
     let _blocked = crate::files::InTheWay::of(&directory.join("gouge.brush"));
     let said = import(&mut app, &["Gouge = push:-1\n"]);
-    let kept = "imported 1: Gouge; but Gouge is kept until the application closes: ";
+    let kept = "imported 1: Gouge; but Gouge not kept: ";
     assert!(said.starts_with(kept), "{said}");
 }
 

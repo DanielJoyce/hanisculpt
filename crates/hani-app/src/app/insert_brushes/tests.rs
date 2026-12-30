@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::super::test_support::{app_of_its_own, solid_voxels};
+use super::super::test_support::{app_of_its_own, land_what_was_begun, solid_voxels};
 use super::*;
 use crate::app::read_room::ROOMY;
 use crate::message::{PointerButton, PointerEvent};
@@ -43,6 +43,7 @@ fn drag(app: &mut Hani, from: Vec2, to: Vec2) {
         update(app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));
     }
     update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+    land_what_was_begun(app);
     app.finish_placed();
 }
 
@@ -408,9 +409,10 @@ const AT: (u32, u32) = (52, 40);
 #[test]
 fn a_model_s_picture_is_drawn_from_it() {
     let lit = |pixels: &[u8]| pixels.chunks(4).filter(|pixel| pixel[0] > 60).count();
-    let ball = drawn(Model::BuiltIn(Form::Ball), ROOMY, AT).expect("a picture");
-    let ring = drawn(Model::BuiltIn(Form::Torus), ROOMY, AT).expect("a picture");
-    let gear = drawn(Model::Kept(kept_gear("Gear to picture", 12)), ROOMY, AT).expect("a picture");
+    let ball = drawn(Model::BuiltIn(Form::Ball), ROOMY.into(), AT).expect("a picture");
+    let ring = drawn(Model::BuiltIn(Form::Torus), ROOMY.into(), AT).expect("a picture");
+    let gear =
+        drawn(Model::Kept(kept_gear("Gear to picture", 12)), ROOMY.into(), AT).expect("a picture");
     assert_eq!(ball.len(), (AT.0 * AT.1 * 4) as usize);
     let area = (AT.0 * AT.1) as usize;
     for (what, pixels) in [("ball", &ball), ("ring", &ring), ("gear", &gear)] {
@@ -419,9 +421,32 @@ fn a_model_s_picture_is_drawn_from_it() {
     assert_ne!(ball, ring);
     assert_ne!(ring, gear);
     assert!(
-        drawn(Model::Kept(MapName::new("Never kept anywhere").expect("a name")), ROOMY, AT)
+        drawn(Model::Kept(MapName::new("Never kept anywhere").expect("a name")), ROOMY.into(), AT)
             .is_none()
     );
+}
+
+/// A picture of a model kept as a project goes by the ceiling as it is now:
+/// not shown once the ceiling is under what the model is charged, shown again
+/// when it is raised, and drawn once for as long as it does not change (issue
+/// 607).
+#[test]
+fn a_kept_model_s_pictures_follow_the_ceiling() {
+    let mut app = app();
+    // A body no other test keeps: the library is one for them all, and gives
+    // the same bytes the name they were kept under first.
+    let before = solid_voxels(&app);
+    drag(&mut app, MIDDLE, MIDDLE + Vec2::new(40.0, 0.0));
+    assert_ne!(solid_voxels(&app), before, "the body is the one every test begins with");
+    new_brush(&mut app, "Pictured under a ceiling");
+    send(&mut app, ModelsMessage::BodyAdded);
+    let Some(Insert::Model(name)) = app.inserts.what else { panic!("the body was not added") };
+    let shown =
+        |room| picture(Model::Kept(name), Asking::from(room), (52, 40)).map(|handle| handle.id());
+    let high = shown(ROOMY).expect("a picture under the shipped ceiling");
+    assert_eq!(shown(ROOMY), Some(high), "the picture was drawn twice");
+    assert_eq!(shown(ReadRoom::under(1)), None, "a model past the ceiling shows its picture");
+    assert!(shown(ROOMY).is_some(), "raised again, the ceiling shows no picture");
 }
 
 /// The pictures to look at: a row of models, written where
@@ -454,7 +479,7 @@ fn pictures_of_models_to_look_at() {
     };
     let mut row = ::image::RgbaImage::new(AT.0 * (shown.len() as u32 + 1), AT.1);
     for (at, (_, model)) in shown.iter().chain([&("Body".to_string(), body_model)]).enumerate() {
-        let pixels = drawn(*model, ROOMY, AT).expect("a picture");
+        let pixels = drawn(*model, ROOMY.into(), AT).expect("a picture");
         let picture = ::image::RgbaImage::from_raw(AT.0, AT.1, pixels).unwrap();
         ::image::imageops::overlay(&mut row, &picture, (at as u32 * AT.0) as i64, 0);
     }
@@ -586,6 +611,7 @@ fn a_model_added_is_placed_and_one_cut_is_made_at_once() {
             update(app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));
         }
         update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+        land_what_was_begun(app);
     };
     let mut app = app();
     new_brush(&mut app, "Placed and cut gears");
@@ -643,6 +669,7 @@ fn a_join_and_a_pick_with_no_frame_between_read_the_rows_as_they_are() {
     }
     app.handle_moves();
     message(&mut app, released());
+    land_what_was_begun(&mut app);
     assert!(app.waiting_shape().is_some(), "{}", app.status);
     assert_eq!(app.pick_mask().len(), app.doc.node_count(), "placing left the rows out of step");
     // Put away, which joins it, and at once a press with Ctrl held, which
@@ -662,6 +689,7 @@ fn a_join_and_a_pick_with_no_frame_between_read_the_rows_as_they_are() {
     }
     app.handle_moves();
     message(&mut app, released());
+    land_what_was_begun(&mut app);
     assert!(app.waiting_shape().is_some(), "{}", app.status);
     app.finish_placed();
     assert_eq!(app.pick_mask().len(), app.doc.node_count(), "joining left the rows out of step");

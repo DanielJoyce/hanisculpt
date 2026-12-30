@@ -295,6 +295,17 @@ use: set down twice at two sizes, it is what it is set down once at each
 field already and is lent at the size it is set down at, as a body of the
 document is.
 
+**Beside the window** (issue 230). A model taken up, or whose picture comes
+into view, is made ready on a thread of its own (`app/making.rs`): one at a
+time, the one in hand before any picture, and ended when it is of no more
+use. Until then a press sets nothing down and the status bar says why. The
+making at the size it is set down at is a long work (`app/set_down.rs`): the
+shape stays drawn as the drag had it and comes into the document whole, as
+one step of undo, after whatever was done meanwhile. To place the coarse
+making at once and change it for the fine one later was not done: it needs a
+second writer of the undo entry. What the window is held for is in
+[`PERFORMANCE.md`](PERFORMANCE.md).
+
 **What was made is a cache**, held in memory for the session, under the
 exemplar's hash and the fineness it was made at: at most 768 MiB of field,
 the oldest let go first (but always the newest). Nothing of it is on the
@@ -343,7 +354,13 @@ session with the library, as the brushes are.
   brush file names them, and the library holds them.
 - Taking a model out of a brush leaves it in the library, and nothing
   removes a model from the library yet (the one picker, stage 3).
-- A model is made ready on the thread that draws, the first time it is
-  taken up or shown: a mesh of a few hundred thousand triangles holds the
-  window for a second or two then, and a set-down at a fine voxel for
-  several.
+- In a browser, which has no threads, a model is made ready on the thread
+  that draws, the first time it is taken up or shown, and again as it is
+  set down.
+- A body moved while a model is on its way to it is given the model where the
+  drag had it. A body's symmetry frame moves with it but is not where it
+  stands (it has no scale, and can be put back by itself), and the field
+  made would be resampled as it lands.
+- A making that is ended ends between two of its steps: the reading of its
+  file is one step.
+- *Add body* writes the body's `.hani` on the thread that draws.

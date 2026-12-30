@@ -16,8 +16,8 @@ mod autosave;
 // the save. See `app/writer.rs` and `app/saving.rs`.
 mod saving;
 mod writer;
-// A close that waits for a disk that does not answer.
-mod close_waits;
+// What waits for a save, on a disk that does not answer.
+mod save_waits;
 // Where the crash net is written, and a refused one kept. See `app/net.rs`.
 mod net;
 // Boolean groups in the list and on the model. See `app/booleans.rs`.
@@ -30,6 +30,8 @@ pub(crate) use radial::RadialMessage;
 // A shape set down in Sculpt, placed and joined when done. See
 // `app/placed.rs`.
 mod placed;
+// What a drag of an insert made, put in the document: `app/set_down.rs`.
+mod set_down;
 pub(crate) use booleans::BooleanMessage;
 mod cards;
 // The gizmo on a folder. See `app/group_gizmo.rs`.
@@ -135,6 +137,11 @@ mod part_tool;
 // Work on the document longer than a frame, beside the window:
 // `app/long_work.rs`.
 mod long_work;
+// The models of the insert brushes made ready, beside it too:
+// `app/making.rs`.
+mod making;
+// An export, which is such work: `app/exporting.rs`.
+mod exporting;
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
 mod smooth_body;
 // What a project may come to as it is opened: `app/read_room.rs`.
@@ -253,20 +260,21 @@ mod strokes;
 mod working_size;
 
 use std::collections::VecDeque;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use web_time::Instant;
 
 use glam::{Vec2, Vec3};
+use hani_core::resample::COARSEST_VOXEL_MM;
 use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, Change, Document,
     DropRefusal, DropTarget, Entry, History, HistoryStats, MaskField, MaskFilter, MaskRecipe,
     MirrorAxis, MoveStroke, NodeId, NodeMeta, Stamp, Stroke, Symmetry, UndoOutcome, VolumeStats,
     lean_normal,
 };
-// The tests of the body guards fill the pool to the shipped ceiling, and
-// many tests make bodies of their own.
+// Many tests make bodies of their own.
 #[cfg(test)]
-use hani_core::{MAX_VOLUME_BYTES, Volume};
+use hani_core::Volume;
 use iced::{Subscription, Task};
 
 use self::let_go::LetGoFor;
@@ -458,7 +466,6 @@ pub(crate) const HALFSPACE_FEATHER_VOXELS: f32 = 2.0;
 /// permanently one press out of reach. The print size field reaches
 /// intermediate sizes continuously; the buttons only halve.
 const FINEST_VOXEL_MM: f32 = 0.03;
-const COARSEST_VOXEL_MM: f32 = 2.0;
 
 /// Largest angle a fully tilted pen steers the stroke by.
 ///
@@ -810,6 +817,10 @@ pub struct Hani {
     /// a new sculpt, a file opened, a model imported, the workbench up or
     /// put away. A message that does it opens no panel. See `app/folds.rs`.
     documents: u64,
+    /// Which document is in place: what [`Self::documents`] was when it was put
+    /// there. One that comes back from the workbench is the one it was, so a
+    /// save that comes down late knows its own (`app/saving.rs`).
+    document: u64,
     /// How many undos and redos have been applied. A message that steps the
     /// history, by whatever road, opens no panel (issue 343). See
     /// `app/folds.rs`.
@@ -1191,6 +1202,9 @@ pub struct Hani {
     facing: facing::FacingChoice,
     /// The work being done beside the window. See `app/long_work.rs`.
     long_work: long_work::LongWork,
+    makings: making::Makings,
+    /// The export among it. See `app/exporting.rs`.
+    exports: exporting::Exports,
     /// The whole-body Smooth. See `app/smooth_body.rs`.
     smooth_body: smooth_body::SmoothBodyState,
     /// The reference pictures and the floor, the document's: saved in the
@@ -1984,9 +1998,20 @@ fn key_event(
         // A key held is one press, but for the few that are meant to go on:
         // `viewport::acts_while_held` says which.
         iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-            key, modifiers, repeat, ..
-        }) => (!repeat || crate::viewport::acts_while_held(&key, modifiers))
-            .then_some(Message::KeyPressed { key, modifiers }),
+            key,
+            modified_key,
+            modifiers,
+            repeat,
+            ..
+        }) => {
+            // The key comes without its modifiers, a shifted slash as "/",
+            // and "?" is over another key on another layout: it is told by
+            // what it types.
+            let question = matches!(&modified_key, iced::keyboard::Key::Character(c) if c == "?");
+            let key = if question { modified_key } else { key };
+            (!repeat || crate::viewport::acts_while_held(&key, modifiers))
+                .then_some(Message::KeyPressed { key, modifiers })
+        }
         // The window moved to a screen of another density, or the system's
         // factor changed: the pictures made at the pixels there were are
         // made again. See `Hani::picture_pixels`.
@@ -2277,8 +2302,8 @@ impl Hani {
         app.replay_from_environment();
         app.begin_lending();
         let mut boot = Vec::new();
-        // **Asked whether the welcome screen is up or not**, unlike the
-        // articles. The user who most needs to hear that their build is stale
+        // **Asked whether the welcome screen is up or not.**
+        // The user who most needs to hear that their build is stale
         // is the one who turned the welcome screen off, and the answer goes to
         // the status line as well as the card.
         //
@@ -2332,11 +2357,11 @@ impl Hani {
                             // Stop revert -> notify -> update -> crash -> revert
                             // becoming a loop with a network fetch per cycle.
                             app.update_settings.skip_build = Some(pending.build);
-                            crate::update::store(&app.update_settings);
                             app.status = format!(
                                 "build {} would not start, so the build you had is back",
                                 pending.build
                             );
+                            app.keep_update_settings();
                         }
                         Err(why) => app.status = why.to_string(),
                     },
@@ -2381,10 +2406,7 @@ impl Hani {
         app.update_settings = settings.clone();
         let floor = crate::update::floor();
         let running = build_number();
-        let welcome_up = app.welcome;
-        if settings.when != crate::update::When::Never
-            && (settings.when == crate::update::When::Always || welcome_up)
-        {
+        if settings.when == crate::update::When::Always {
             boot.push(Task::perform(
                 async move { crate::update::check(running, &settings, floor).ok().flatten() },
                 Message::UpdateChecked,
@@ -2504,6 +2526,7 @@ impl Hani {
             expanded: PanelSection::ALL
                 .map(|which| which.open_by_default(crate::message::Workspace::default())),
             documents: 0,
+            document: 0,
             history_steps: 0,
             stats_open: false,
             overlay: hani_gpu::OverlayBatch::default(),
@@ -2605,6 +2628,8 @@ impl Hani {
             deform: deform::DeformState::default(),
             facing: facing::FacingChoice::default(),
             long_work: long_work::LongWork::default(),
+            makings: making::Makings::default(),
+            exports: exporting::Exports::default(),
             smooth_body: smooth_body::SmoothBodyState::default(),
             references: hani_core::reference::References::default(),
             reference_view: references::ReferencesState::default(),
@@ -2942,8 +2967,15 @@ impl Hani {
         // `app/sketch_tube.rs`.
         self.tube_follows_the_sketch();
         self.after_a_message(before);
+        // The models that are wanted and not ready, and one that has landed. See
+        // `app/making.rs` and `app/set_down.rs`.
+        self.forget_what_came();
+        let making = self.go_on_making();
         self.lend_the_document();
-        task
+        match making {
+            Some(making) => Task::batch([task, making]),
+            None => task,
+        }
     }
 
     /// Handle one message.
@@ -3041,6 +3073,7 @@ impl Hani {
             },
             message => (message, None),
         };
+        self.settle_the_bare_colour_for(&message);
         if self.renaming.is_some() && !keeps_the_rename_open(&message) {
             self.commit_rename();
         }
@@ -3102,8 +3135,9 @@ impl Hani {
         // window, waits for the saves under way, and comes again when they
         // are down. No number's release carries one, so nothing is owed
         // after it. See `app/saving.rs`.
-        let Some(message) = self.held_for_a_save(message) else {
-            return paid;
+        let message = match self.held_for_a_save(message) {
+            ControlFlow::Continue(message) => message,
+            ControlFlow::Break(word) => return Task::batch([paid, word]),
         };
         // Whatever is about the document as something to keep finds the
         // document in its place and not a piece off the workbench. See
@@ -3223,7 +3257,9 @@ impl Hani {
                 // A finger held still on the model. See `app/touch.rs`.
                 self.touch_held();
                 // A body made since is given the pooling. See `app/pooling.rs`.
-                self.keep_pooling();
+                if self.keep_pooling() {
+                    self.remesh_dirty();
+                }
                 // The shape read in the background: what arrived filed, and
                 // stamps and films that waited on it laid. See
                 // `app/shape_reading.rs`.
@@ -3235,6 +3271,7 @@ impl Hani {
                 // Work on the document done on its own thread, put in
                 // place. See `app/long_work.rs`.
                 self.long_work_frame();
+                let exported = self.after_the_export();
                 // The lights, kept once still. See `app/lighting.rs`.
                 self.keep_lighting_when_still();
                 // **The update took.** Cleared on the first drawn frame, which
@@ -3284,6 +3321,7 @@ impl Hani {
                 // See `app/pen.rs`.
                 let tasks = Task::batch([
                     autosaved,
+                    exported,
                     self.ask_the_monitor(),
                     self.ask_for_the_pen(),
                     self.replay_frame(),
@@ -3345,6 +3383,8 @@ impl Hani {
                 self.put_the_cards_away();
             }
             Message::KeyPut(key) => self.put_on_key(key),
+            Message::KeyCleared => self.clear_key(),
+            Message::KeysReset => self.reset_keys(),
             Message::PreferencesOpened => {
                 self.top_menu = None;
                 self.preferences = true;
@@ -3356,7 +3396,7 @@ impl Hani {
                 self.shortcuts = true;
             }
             Message::ShortcutsClosed => self.shortcuts = false,
-            Message::LongWorkStopped => self.stop_long_work(),
+            Message::LongWorkStopped => return self.long_work_stopped(),
             // See `app/help.rs`.
             Message::Help(message) => return self.help_changed(message),
             Message::About(open) => return self.about_changed(open),
@@ -3496,14 +3536,9 @@ impl Hani {
             }
             Message::UpdateInstallRequested(id) => return self.install_requested(id),
             Message::UpdateCheckSet(on) => {
-                // `Always` rather than `Welcome` when switched back on, matching
-                // the default settled 2026-08-30: the person who most needs to
-                // hear their build is stale is the one who turned the welcome
-                // screen off, so tying the check to that screen would silence it
-                // for exactly them.
                 self.update_settings.when =
                     if on { crate::update::When::Always } else { crate::update::When::Never };
-                crate::update::store(&self.update_settings);
+                self.keep_update_settings();
                 // Turning it off also clears what a past check said. Leaving the
                 // card up would be an update notice on a screen whose switch
                 // now reads "off", which is the sort of thing that gets filed as
@@ -3514,7 +3549,9 @@ impl Hani {
             }
             Message::WelcomeOnStartupSet(show) => {
                 self.welcome_on_startup = show;
-                crate::welcome::set_on_startup(show);
+                if let Err(why) = crate::welcome::set_on_startup(show) {
+                    self.status = crate::files::not_kept("the welcome screen's setting", why);
+                }
             }
             Message::SymmetryAxisToggled(axis) => self.toggle_mirror(axis),
             // See `app/radial.rs`.
@@ -3617,7 +3654,9 @@ impl Hani {
                         // thing the user pressed a button to get.
                         let mut said = match self.palette.save(&self.places) {
                             Ok(()) => format!("synced {loaded} filament{}", plural(loaded)),
-                            Err(why) => format!("synced, but not saved: {why}"),
+                            Err(why) => {
+                                format!("synced; {}", crate::files::not_kept("the filaments", why))
+                            }
                         };
                         // Never a silent partial sync: an empty head is left
                         // alone deliberately, and the user should hear which.
@@ -4206,6 +4245,10 @@ impl Hani {
             Message::Undo => self.undo(),
             Message::Redo => self.redo(),
             Message::Export(format) => {
+                // Before a file is asked for that would not be written.
+                if self.still_at_long_work() {
+                    return Task::none();
+                }
                 return Task::perform(pick_export_target(format), move |path| {
                     Message::ExportChosen(format, path)
                 });
@@ -4267,7 +4310,7 @@ impl Hani {
                 if cfg!(target_arch = "wasm32") && !crate::web::window_buttons() => {}
             Message::CloseRequested(id) => return self.guard(PendingAction::Quit(id)),
             Message::ConfirmAnswered(choice) => return self.answer_confirm(choice),
-            Message::CloseAnswered(choice) => return self.close_answered(choice),
+            Message::WaitAnswered(choice) => return self.wait_answered(choice),
             Message::SavedThenContinue(path) => {
                 let Some(path) = path else {
                     // The save dialog was dismissed. That is not an answer to
@@ -4283,10 +4326,19 @@ impl Hani {
             // is not an error and must leave everything alone.
             Message::OpenRequested => return self.guard(PendingAction::Open),
             Message::OpenRecent(path) => return self.guard(PendingAction::OpenRecent(path)),
+            Message::RecentForgotten(path) => {
+                let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+                self.status = match self.recent.take_off(&path) {
+                    Ok(()) => format!("{} is off the recent files", crate::files::shown(name)),
+                    Err(why) => crate::files::not_kept("the recent files", why),
+                };
+            }
             Message::RecentCleared => {
-                self.recent.clear();
                 self.top_menu = None;
-                self.status = "recent files cleared".to_string();
+                self.status = match self.recent.clear() {
+                    Ok(()) => "recent files cleared".to_string(),
+                    Err(why) => crate::files::not_kept("the recent files", why),
+                };
             }
             Message::RecoverAutosave => return self.guard(PendingAction::RecoverAutosave),
             // Asks nothing: it touches no document, only a net left by
@@ -4308,49 +4360,11 @@ impl Hani {
                 // written for, but still twelve dropped frames if it ran on the
                 // thread that draws, and a scan or a fine voxel size scales it
                 // straight past that.
+                let ceiling = self.ceiling;
                 return Task::perform(
                     async move {
-                        let started = Instant::now();
-                        // A file picked in a browser is held by name. See
-                        // `files.rs`.
-                        let outcome = crate::files::read_mesh(&path).and_then(|mesh| {
-                            // Measured on the mesh, because by the time there
-                            // is a volume the mesh is gone and its bounding box
-                            // has been centred on the origin -- which destroys
-                            // the one tell there is.
-                            let resting_up = hani_core::resting_up(&mesh.positions);
-                            // `already_reserved` stays at zero, which is what
-                            // `at` gives and what a REPLACING import needs:
-                            // `adopt_import` swaps the whole document and
-                            // `rebuild_everything` empties the pool, so the
-                            // model on screen while this runs is not competing
-                            // with the one being built. An import that JOINS a
-                            // document -- "Import as a new body", deferred out
-                            // of this arc -- has to pass the pool's watermark
-                            // here instead, or the two will overflow it
-                            // between them with nothing reporting it.
-                            let options = hani_core::voxelise::VoxeliseOptions::at(voxel_size);
-                            // Asked of the MESH, not of the document. The
-                            // document's size is whatever the last thing on
-                            // screen was built at -- 0.25 mm for the starting
-                            // ball -- and inheriting it meant a three million
-                            // triangle model was voxelised at the resolution
-                            // chosen for a sphere, and that the same file
-                            // imported twice gave two different results.
-                            let options = hani_core::voxelise::VoxeliseOptions::at(
-                                hani_core::voxelise::voxel_for_mesh(&mesh, &options),
-                            );
-                            hani_core::voxelise::voxelise(&mesh, &options).map(
-                                |(volume, report)| crate::message::Imported {
-                                    volume,
-                                    report,
-                                    source: path.clone(),
-                                    elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
-                                    resting_up,
-                                },
-                            )
-                        });
-                        crate::message::ImportPayload::new(outcome)
+                        let read = document_io::mesh_to_import(path, voxel_size, ceiling);
+                        crate::message::ImportPayload::new(read)
                     },
                     Message::ImportLoaded,
                 );
@@ -4358,6 +4372,11 @@ impl Hani {
             Message::ImportLoaded(payload) => {
                 match payload.take() {
                     Some(Ok(imported)) => {
+                        if let Some(why) = self.no_room_to_import(&imported) {
+                            self.status = why;
+                            log::warn!("{}", self.status);
+                            return self.replace_now(LetGoFor::AFile, None);
+                        }
                         let read = crate::message::ImportPayload::new(Ok(imported));
                         return self
                             .replace_now(LetGoFor::AFile, Some(PendingAction::ImportRead(read)));
@@ -4408,6 +4427,10 @@ impl Hani {
                 return self.save_may_be_done();
             }
             Message::ExportRequested(format) => {
+                // Before a file is asked for that would not be written.
+                if self.still_at_long_work() {
+                    return Task::none();
+                }
                 return Task::perform(pick_export_target(format), move |path| {
                     Message::ExportChosen(format, path)
                 });
@@ -4491,6 +4514,10 @@ mod ceiling_tests;
 // (issue 557). See `app/ceiling.rs`.
 #[cfg(test)]
 mod ceiling_preference_tests;
+// The doors that work out a body before they make it, held to what Save is
+// held to (issue 607). See `app/ceiling_doors_tests.rs`.
+#[cfg(test)]
+mod ceiling_doors_tests;
 #[cfg(test)]
 mod row_tests;
 #[cfg(test)]
@@ -4547,6 +4574,8 @@ mod sketch_shade_tests;
 // `app/sketch_stroke_tests.rs`.
 #[cfg(test)]
 mod sketch_stroke_tests;
+#[cfg(test)]
+mod slicer_tests;
 // That stroke laid over the frames after it (issue 414). See
 // `app/sketch_stroke_frames_tests.rs`.
 #[cfg(test)]

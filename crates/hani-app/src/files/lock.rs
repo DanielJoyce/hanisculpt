@@ -142,7 +142,7 @@ mod tests {
         let one = Lock::wait_shared(&path).expect("a first share");
         let (taken, waited) = mpsc::channel();
         let other = path.clone();
-        std::thread::spawn(move || {
+        let second = std::thread::spawn(move || {
             let share = Lock::wait_shared(&other).expect("a second share");
             taken.send(()).expect("the test is waiting");
             drop(share);
@@ -153,6 +153,7 @@ mod tests {
             "taken whole beside a share"
         );
         drop(one);
+        second.join().expect("the second share is let go");
         Lock::take(&path).expect("not taken whole once the shares are let go");
     }
 

@@ -610,7 +610,11 @@ mod tests {
             /// to say more than two fifths of what it may be.
             #[test]
             fn the_scale_bar_is_a_round_length_that_fits(
-                px_per_mm in hani_core::testing::float_in(0.001..5000.0),
+                // As many zooms in each decade, from 0.001 to 5,000 pixels a
+                // millimetre: drawn evenly over the pixels, one in 5,000 is
+                // under 1, where the bar is of metres (arithmetic).
+                px_per_mm in hani_core::testing::float_in(-3.0..3.69)
+                    .prop_map(|decade| 10.0_f32.powf(decade)),
                 most_px in 40.0_f32..400.0,
             ) {
                 let (millimetres, pixels) = scale(px_per_mm, most_px).expect("a bar");
@@ -641,8 +645,7 @@ mod tests {
                 let mut camera = OrbitCamera::framing(Vec3::new(3.0, -2.0, 1.0), 32.0);
                 camera.orbit_radians(Vec2::new(turn.0, turn.1));
                 let pixel = Vec2::new(x, y);
-                let (origin, ray) =
-                    camera.ray(OrbitCamera::ndc_from_pixels(pixel, size), size.x / size.y);
+                let (origin, ray) = camera.ray_through_pixel(pixel, size);
                 let drawn = camera.pixel_of(origin + ray * along, size).expect("in front");
                 prop_assert!((drawn - pixel).length() < 0.05, "{} drawn at {}", pixel, drawn);
             }

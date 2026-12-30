@@ -71,8 +71,8 @@ use hani_core::{BrushDirection, BrushScratch, Stamp, Symmetry, Volume};
 use iced::widget::image::Handle;
 
 use super::adding::Kind;
+use super::models::{Asking, Without};
 use super::presets::{Preset, StampOf};
-use super::read_room::ReadRoom;
 
 /// How big the slab in a picture is, in voxels, and the shape of the
 /// picture.
@@ -228,9 +228,9 @@ fn ground_for(actions: &Actions) -> Ground {
     }
 }
 
-/// The slab after a stroke of the brush. A model kept as a project is
-/// read where there is `room` for it (`app/models.rs`).
-fn stroked(preset: &Preset, room: ReadRoom, without: &mut Option<u64>) -> Volume {
+/// The slab after a stroke of the brush, and why it is `without` its model,
+/// where it is (`app/models.rs`).
+fn stroked(preset: &Preset, asking: Asking, without: &mut Option<Without>) -> Volume {
     let radius = radius_of(preset);
     if let Some(Kind::Map(map)) = preset.add.map(|setup| setup.what) {
         // A map, stamped in the middle of flat ground. One whose file is
@@ -314,8 +314,8 @@ fn stroked(preset: &Preset, room: ReadRoom, without: &mut Option<u64>) -> Volume
                             ..seat
                         },
                     );
-                let ready = super::models::ready_to_picture(name, room)
-                    .map_err(|limit| *without = limit)
+                let ready = super::models::ready_to_picture(name, asking)
+                    .map_err(|why| *without = Some(why))
                     .ok();
                 if let (Some(ready), Some(seat)) = (ready, seat) {
                     let lent = solid::Lent::on(
@@ -508,18 +508,17 @@ pub(super) fn size(tall: usize) -> (usize, usize) {
 
 /// The picture of a brush, `tall` pixels high.
 #[cfg(test)]
-pub(super) fn pixels(preset: &Preset, room: ReadRoom, tall: usize) -> Vec<u8> {
-    seen(&copied(&stroked(preset, room, &mut None)), tall)
+pub(super) fn pixels(preset: &Preset, asking: impl Into<Asking>, tall: usize) -> Vec<u8> {
+    seen(&copied(&stroked(preset, asking.into(), &mut None)), tall)
 }
 
 /// A picture kept: the slab after the brush, its picture as last asked for
-/// and how tall that was, and, where its model was left out for want of
-/// memory, the bytes that model was held to.
+/// and how tall that was, and, where its model was left out, why.
 struct Picture {
     slab: FieldRegion,
     tall: usize,
     handle: Handle,
-    without: Option<u64>,
+    without: Option<Without>,
     /// When it was last asked for, in askings.
     asked: u64,
 }
@@ -530,10 +529,16 @@ type Pictures = (HashMap<String, Picture>, u64);
 /// The picture of a brush, `tall` pixels high, as something to draw: made
 /// the first time it is asked for and kept. Asked for at another size, it is
 /// looked at again and the brush not run again. See the module
-/// documentation. One made without its model for want of memory is made
-/// again once there is more (`models::ready_to_picture`, issue 824). `most`
-/// pictures are kept, or this one alone.
-pub(super) fn handle(preset: &Preset, room: ReadRoom, tall: usize, most: usize) -> Handle {
+/// documentation. One made without its model is made again once the model is
+/// ready, or there is more memory for it (`models::ready_to_picture`, issue
+/// 824). `most` pictures are kept, or this one alone.
+pub(super) fn handle(
+    preset: &Preset,
+    asking: impl Into<Asking>,
+    tall: usize,
+    most: usize,
+) -> Handle {
+    let asking = asking.into();
     static KEPT: LazyLock<Mutex<Pictures>> = LazyLock::new(Mutex::default);
     let drawn = |slab: &FieldRegion| {
         let (across, down) = size(tall);
@@ -545,7 +550,7 @@ pub(super) fn handle(preset: &Preset, room: ReadRoom, tall: usize, most: usize) 
     *askings += 1;
     let asked = *askings;
     if let Some(found) = kept.get_mut(&key)
-        && found.without.is_none_or(|limit| !room.is_more_than(limit))
+        && found.without.is_none_or(|why| !why.is_over(asking.room))
     {
         found.asked = asked;
         if found.tall != tall {
@@ -554,7 +559,7 @@ pub(super) fn handle(preset: &Preset, room: ReadRoom, tall: usize, most: usize) 
         return found.handle.clone();
     }
     let mut without = None;
-    let made = |without| copied(&stroked(preset, room, without));
+    let made = |without| copied(&stroked(preset, asking, without));
     #[cfg(test)]
     let made = |without| tests::kept(&key).unwrap_or_else(|| made(without));
     let slab = made(&mut without);
@@ -595,7 +600,10 @@ mod tests {
             let read = |file, left| regions_read(file, left);
             let written = |slabs: &Vec<FieldRegion>| regions_written(slabs);
             Keeping { read, written }.of_this_build("brush-slabs", || {
-                core().iter().map(|preset| copied(&stroked(preset, ROOMY, &mut None))).collect()
+                core()
+                    .iter()
+                    .map(|preset| copied(&stroked(preset, ROOMY.into(), &mut None)))
+                    .collect()
             })
         });
         slabs.get(at).cloned()
@@ -673,8 +681,10 @@ mod tests {
         };
         // The stroke's line crosses the middle of the picture half way.
         let (mid_x, mid_y) = (WIDTH as f32 * 0.5, HEIGHT as f32 * 0.5);
-        let (draw, band) =
-            (stroked(&named("Draw"), ROOMY, &mut None), stroked(&named("Band"), ROOMY, &mut None));
+        let (draw, band) = (
+            stroked(&named("Draw"), ROOMY.into(), &mut None),
+            stroked(&named("Band"), ROOMY.into(), &mut None),
+        );
         let (top, shoulder) = (height(&draw, mid_x, mid_y), height(&draw, mid_x, mid_y + 3.0));
         assert!(top > 1.0, "Draw raised its picture by only {top} voxels");
         let (flat_top, flat_shoulder) =
@@ -689,12 +699,12 @@ mod tests {
         );
 
         assert!(
-            height(&stroked(&named("Crease"), ROOMY, &mut None), mid_x, mid_y) < -0.5,
+            height(&stroked(&named("Crease"), ROOMY.into(), &mut None), mid_x, mid_y) < -0.5,
             "Crease is no groove"
         );
 
         // Rivets in a row: up at one, down between two.
-        let row = stroked(&named("Rivet row"), ROOMY, &mut None);
+        let row = stroked(&named("Rivet row"), ROOMY.into(), &mut None);
         let along: Vec<f32> = (9..WIDTH - 9).map(|x| height(&row, x as f32, mid_y)).collect();
         let rivets = along.windows(2).filter(|pair| pair[0] <= 0.3 && pair[1] > 0.3).count();
         assert!(rivets >= 3, "a row of {rivets} rivets");
@@ -704,7 +714,7 @@ mod tests {
         let does =
             |preset: &Preset| preset.custom.or_else(|| Actions::of(preset.kind)).expect("a brush");
         assert_eq!(ground_for(&does(&smooth)), Ground::Rippled);
-        let (before, after) = (slab(Ground::Rippled), stroked(&smooth, ROOMY, &mut None));
+        let (before, after) = (slab(Ground::Rippled), stroked(&smooth, ROOMY.into(), &mut None));
         let rough = |volume: &Volume, y: f32| {
             let heights: Vec<f32> = (26..46).map(|x| height(volume, x as f32, y)).collect();
             heights.iter().copied().fold(f32::MIN, f32::max)
@@ -738,7 +748,7 @@ mod tests {
         let ridge = slab(Ground::Ridged);
         assert!(top(&ridge) > 2.5, "the fixture's ridge is {} voxels tall", top(&ridge));
         let after = |name: &str| {
-            let volume = stroked(&named(name), ROOMY, &mut None);
+            let volume = stroked(&named(name), ROOMY.into(), &mut None);
             (wide(&volume), top(&volume))
         };
         let (was_wide, was_tall) = (wide(&ridge), top(&ridge));
@@ -842,7 +852,7 @@ mod timing {
         let mut took: Vec<(f64, &str)> = Vec::new();
         for preset in super::super::presets::core() {
             let started = web_time::Instant::now();
-            slabs.push(copied(&stroked(preset, ROOMY, &mut None)));
+            slabs.push(copied(&stroked(preset, ROOMY.into(), &mut None)));
             took.push((started.elapsed().as_secs_f64() * 1000.0, preset.name.as_str()));
         }
         let all: f64 = took.iter().map(|(ms, _)| ms).sum();

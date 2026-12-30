@@ -31,15 +31,15 @@
 
 use super::*;
 use crate::message::{
-    AddMessage, AfterFetch, AirbrushMessage, CeilingMessage, CloseChoice, CoatsMessage,
-    ConfirmChoice, CoresMessage, DecalMessage, DeformMessage, DesignerMessage, DockTab,
-    DockWidthMessage, ExportDetail, ExportFormat, FacingMessage, FormMessage, HelpMessage,
-    HollowMessage, ImportPayload, KeepMessage, KeySetting, LayersMessage, LensMessage, MapsMessage,
-    MaskGenerator, MeasureMessage, ModelsMessage, OverhangMessage, PaintTouch, PaintingMessage,
-    PanelSection, PointerButton, PointerEvent, RackMessage, Rail, ReferenceMessage, RevolveMessage,
-    RingMessage, ScaleMessage, ShelfMessage, SketchMessage, SmoothBodyMessage, SnipMessage,
-    SpaceMouseSetting, StudioMessage, TopMenu, TouchPhase, TouchSetting, TurnMessage,
-    WorkbenchMessage, Workspace,
+    AddMessage, AfterFetch, AirbrushMessage, CeilingMessage, CoatsMessage, ConfirmChoice,
+    CoresMessage, DecalMessage, DeformMessage, DesignerMessage, DockTab, DockWidthMessage,
+    ExportDetail, ExportFormat, FacingMessage, FormMessage, HelpMessage, HollowMessage,
+    ImportPayload, KeepMessage, KeySetting, LayersMessage, LensMessage, MapsMessage, MaskGenerator,
+    MeasureMessage, ModelsMessage, OverhangMessage, PaintTouch, PaintingMessage, PanelSection,
+    PointerButton, PointerEvent, RackMessage, Rail, ReferenceMessage, RevolveMessage, RingMessage,
+    ScaleMessage, ShelfMessage, SketchMessage, SmoothBodyMessage, SnipMessage, SpaceMouseSetting,
+    StudioMessage, TopMenu, TouchPhase, TouchSetting, TurnMessage, WaitChoice, WorkbenchMessage,
+    Workspace,
 };
 use iced::Vector;
 
@@ -177,6 +177,8 @@ walk! {
     Message::KeyMenuOpened(_) => Message::KeyMenuOpened(0),
     Message::KeyPut(_) => Message::KeyPut(0),
     Message::KeyMenuClosed => Message::KeyMenuClosed,
+    Message::KeyCleared => Message::KeyCleared,
+    Message::KeysReset => Message::KeysReset,
     Message::PressedElsewhere => Message::PressedElsewhere,
     Message::PreferencesOpened => Message::PreferencesOpened,
     Message::PreferencesClosed => Message::PreferencesClosed,
@@ -247,6 +249,7 @@ walk! {
     Message::OpenChosen(_) => Message::OpenChosen(None),
     Message::OpenRecent(_) => Message::OpenRecent(std::path::PathBuf::new()),
     Message::RecentCleared => Message::RecentCleared,
+    Message::RecentForgotten(_) => Message::RecentForgotten(std::path::PathBuf::new()),
     Message::RecoverAutosave => Message::RecoverAutosave,
     Message::DiscardAutosave => Message::DiscardAutosave,
     Message::WelcomeOpened => Message::WelcomeOpened,
@@ -291,7 +294,7 @@ walk! {
     Message::ConfirmAnswered(ConfirmChoice::Discard) =>
         Message::ConfirmAnswered(ConfirmChoice::Discard),
     Message::ConfirmAnswered(_) => Message::ConfirmAnswered(ConfirmChoice::Cancel),
-    Message::CloseAnswered(_) => Message::CloseAnswered(CloseChoice::Wait),
+    Message::WaitAnswered(_) => Message::WaitAnswered(WaitChoice::Wait),
     Message::SavedThenContinue(_) => Message::SavedThenContinue(None),
     Message::SpaceMouse(_) => Message::SpaceMouse(SpaceMouseSetting::Deadzone(0.1)),
     Message::SectionToggled(_) => Message::SectionToggled(PanelSection::Bodies),

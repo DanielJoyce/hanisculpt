@@ -16,8 +16,8 @@
 //!   SHA-256 of its bytes ([`hash`]). Bytes the library already has, taken
 //!   in again under any name, are the item they were: nothing more is
 //!   kept but the name, and what was taken in says which item it is.
-//! * **The index** says what each is called, what kind of thing it is,
-//!   and its tags, as `key = value` lines a person can read and mend
+//! * **The index** says what each is called, and what kind of thing it
+//!   is, as `key = value` lines a person can read and mend
 //!   ([`index`]). The name is a label and can change; every name an item
 //!   has had still finds it, so a brush that named it still does.
 //! * **What comes with the application** (the six pictures, the three
@@ -35,7 +35,7 @@
 //!
 //! ```text
 //! library/
-//!   index.conf         what each item is called, its kind and its tags
+//!   index.conf         what each item is called and its kind
 //!   taken-in.conf      which files of the folders used before were taken in
 //!   items/
 //!     9f86d081...0a08.png
@@ -316,7 +316,6 @@ impl Library {
                     hash,
                     kind,
                     names: Vec::new(),
-                    tags: Vec::new(),
                     extension,
                     unknown: Vec::new(),
                 });

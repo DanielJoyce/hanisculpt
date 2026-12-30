@@ -218,14 +218,9 @@ pub(super) fn take_up(map: MapOf) -> Result<(), String> {
         relief.build();
         return Ok(());
     }
-    let beside = move || {
-        if let Ok(pool) = super::cores::pool_beside_the_window() {
-            pool.install(|| relief.build());
-        }
-    };
     // Where there is no thread or no pool to be had, the stamp that wants a
     // size builds it.
-    let _ = std::thread::Builder::new().name(crate::crash::OUTLIVED.to_string()).spawn(beside);
+    let _ = super::long_work::beside_the_window(move || relief.build());
     Ok(())
 }
 

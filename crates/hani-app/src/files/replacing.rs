@@ -41,6 +41,13 @@
 //! - **Setting aside.** [`set_aside`] moves a file to a name where nothing
 //!   is, and never over another. One kept at its new name whose old name
 //!   could not be taken away is kept, and says so: [`SetAside::Linked`].
+//! - **Turns.** A replacement given a [`Turn`] is never put over one that was
+//!   asked for later, by whatever path either was asked for: a save whose
+//!   disk held it, and the save that did not wait for it (issue 747).
+//!
+//! - **Several at once.** What is one thing in several files, a model and its
+//!   pictures, is written whole and synced part by part ([`Replacement::ready`])
+//!   and only then put in place, each by a rename ([`Ready::put`]).
 //!
 //! A writer dropped without [`Replacement::finish`] takes its part away and
 //! leaves the old file as it was. In a browser there are no files: a
@@ -48,9 +55,11 @@
 //! download of the file's name when it is finished, and
 //! [`write_replacing`], the front for a kept file, refuses.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::cmp::Reverse;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 /// What a replacement does with a link at its path.
@@ -61,8 +70,8 @@ pub enum Links {
     Follow,
     /// Refuse it, and make the part readable by its owner alone: for the
     /// updater's download, whose bytes are not checked until they are all
-    /// written, into a folder on the user's `PATH`. A browser has no
-    /// updater.
+    /// written, into a folder on the user's `PATH`, and for a crash net. A
+    /// browser has neither.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Refuse,
 }
@@ -84,15 +93,40 @@ pub struct Replacement {
 struct OnDisk {
     /// The file replaced: the path asked for, with its links followed.
     target: PathBuf,
-    part: PathBuf,
+    /// Before the part, so that it is closed before that is taken away.
     file: std::fs::File,
+    part: PartFile,
     /// The old file's mode, given to the new when it is finished: under
     /// [`Links::Follow`], when there was an old file.
     #[cfg(unix)]
     keep: Option<u32>,
-    /// The part's place among those open, given back on drop.
+    turn: Option<Turn>,
+}
+
+/// A part on the disk: taken away when this is dropped, unless it was renamed
+/// into place.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+struct PartFile {
+    path: PathBuf,
+    /// Its place among those open, given back on drop.
     _slot: Slot,
-    finished: bool,
+    in_place: bool,
+}
+
+/// A file written whole and synced, that needs only to be put in place of the
+/// one at its path. Dropped, it leaves the old file as it was and nothing
+/// beside it. It holds no file open, so there may be as many as are wanted.
+#[derive(Debug)]
+pub struct Ready {
+    #[cfg(not(target_arch = "wasm32"))]
+    target: PathBuf,
+    #[cfg(not(target_arch = "wasm32"))]
+    part: PartFile,
+    #[cfg(not(target_arch = "wasm32"))]
+    turn: Option<Turn>,
+    #[cfg(target_arch = "wasm32")]
+    inner: Download,
 }
 
 impl Replacement {
@@ -148,12 +182,11 @@ impl Replacement {
             Ok(Self {
                 inner: OnDisk {
                     target,
-                    part,
                     file,
+                    part: PartFile { path: part, _slot: slot, in_place: false },
                     #[cfg(unix)]
                     keep,
-                    _slot: slot,
-                    finished: false,
+                    turn: None,
                 },
             })
         }
@@ -168,6 +201,18 @@ impl Replacement {
         }
     }
 
+    /// Have it give way to one asked for later ([`Self::finish_in_turn`]). A
+    /// browser's downloads land beside each other.
+    pub fn in_turn(self, turn: Turn) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Self { inner: self.inner.in_turn(turn) };
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = turn;
+            self
+        }
+    }
+
     /// The part, open to read and write: for a caller that sets its mode.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn file(&self) -> &std::fs::File {
@@ -178,34 +223,177 @@ impl Replacement {
     /// over the old, and its folder synced. A failure leaves the old file
     /// as it was and takes the part away. In a browser, hand its bytes over
     /// as a download.
-    pub fn finish(mut self) -> std::io::Result<()> {
+    pub fn finish(self) -> std::io::Result<()> {
+        self.finish_in_turn().map(|_| ())
+    }
+
+    /// [`Self::finish`], but where the file of one asked for later stands
+    /// already: that one is left as it is, and the part taken away. Looked at
+    /// last, with only the rename to come. What a later one puts there between
+    /// the look and the rename is still replaced.
+    pub fn finish_in_turn(self) -> std::io::Result<Finished> {
+        self.ready()?.put_in_turn()
+    }
+
+    /// All of [`Self::finish`] that takes long or is likely to fail, with the
+    /// old file as it was: the mode, the sync and the closing of the part.
+    pub fn ready(self) -> std::io::Result<Ready> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let on_disk = &mut self.inner;
             #[cfg(unix)]
-            if let Some(mode) = on_disk.keep {
+            if let Some(mode) = self.inner.keep {
                 use std::os::unix::fs::PermissionsExt;
-                on_disk.file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+                self.inner.file.set_permissions(std::fs::Permissions::from_mode(mode))?;
             }
-            on_disk.file.sync_all()?;
-            std::fs::rename(&on_disk.part, &on_disk.target)?;
-            on_disk.finished = true;
-            sync_folder_of(&on_disk.target);
-            Ok(())
+            self.inner.file.sync_all()?;
+            let OnDisk { target, part, turn, .. } = self.inner;
+            Ok(Ready { target, part, turn })
+        }
+        #[cfg(target_arch = "wasm32")]
+        Ok(Ready { inner: self.inner })
+    }
+}
+
+impl Ready {
+    /// Whether nothing is seen to be in the way of [`Ready::put`]: asked of
+    /// every one of several files before the first is put, so that one that is
+    /// refused leaves the others as they were.
+    pub fn has_room(&self) -> std::io::Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.target.is_dir() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::IsADirectory,
+                "a folder is where the file goes",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Put it in place of the old file, and sync the folder. In a browser, hand
+    /// its bytes over as a download.
+    pub fn put(self) -> std::io::Result<()> {
+        self.put_in_turn().map(|_| ())
+    }
+
+    fn put_in_turn(mut self) -> std::io::Result<Finished> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(turn) = &self.turn {
+                let there = std::fs::symlink_metadata(&self.target);
+                if there.is_ok_and(|there| turn.is_over(&there)) {
+                    return Ok(Finished::Overtaken);
+                }
+                // Known before it is there, so that an older one finds it at
+                // whatever moment it looks.
+                turn.put_down(&std::fs::symlink_metadata(&self.part.path)?);
+            }
+            if let Err(error) = std::fs::rename(&self.part.path, &self.target) {
+                self.turn.iter().for_each(Turn::nothing_put_down);
+                return Err(error);
+            }
+            self.part.in_place = true;
+            sync_folder_of(&self.target);
+            if let Some(turn) = &self.turn
+                && let Ok(there) = std::fs::symlink_metadata(&self.target)
+            {
+                // As it is read by any path. For a server that sets the time
+                // late: a local disk does not, so no test here sees this one.
+                turn.put_down(&there);
+            }
+            Ok(Finished::InPlace)
         }
         #[cfg(target_arch = "wasm32")]
         {
             self.inner.hand_over();
-            Ok(())
+            Ok(Finished::InPlace)
         }
     }
 }
 
+/// What came of [`Replacement::finish_in_turn`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub enum Finished {
+    /// The file is in place of the old one.
+    InPlace,
+    /// One asked for later is there, and is as it was.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Overtaken,
+}
+
+/// The files that the replacements of this run with a [`Turn`] have put down,
+/// each with the how many-th it was asked for as.
+///
+/// They are known by what is read of a file through any path to it, its length
+/// and when it was written ([`Put`]), and not by a path: a linked folder, a
+/// share mounted twice or mounted anew give one file several. Nor by its
+/// inode, which a share or a stick may number anew.
+#[derive(Debug, Clone, Default)]
+pub struct PutDown(Arc<Mutex<Vec<(u64, Put)>>>);
+
+impl PutDown {
+    /// Forget them: for when nothing asked for before now is still to land.
+    pub fn forget(&self) {
+        self.files(Vec::clear);
+    }
+
+    /// The turn of the `number`-th asked for.
+    pub fn turn(&self, number: u64) -> Turn {
+        Turn { number, down: self.clone() }
+    }
+
+    /// No disk is to be asked in `with`: whoever is held by one would hold
+    /// everybody.
+    fn files<T>(&self, with: impl FnOnce(&mut Vec<(u64, Put)>) -> T) -> T {
+        with(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// The place of a replacement among those of this run ([`PutDown`]).
+#[derive(Debug)]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub struct Turn {
+    number: u64,
+    down: PutDown,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
-impl Drop for OnDisk {
+impl Turn {
+    /// Whether `there` is a file that was asked for after this one. Of several
+    /// as long as it is, the one written nearest to its time.
+    fn is_over(&self, there: &std::fs::Metadata) -> bool {
+        let Ok(there) = Put::of(there) else {
+            return false;
+        };
+        let which = |(number, put): &(u64, Put)| Some((there.apart(put)?, Reverse(*number)));
+        let nearest = |files: &mut Vec<_>| files.iter().filter_map(which).min();
+        self.down.files(nearest).is_some_and(|(_, Reverse(number))| number > self.number)
+    }
+
+    fn put_down(&self, file: &std::fs::Metadata) {
+        if let Ok(put) = Put::of(file) {
+            self.down.files(|files| files.push((self.number, put)));
+        }
+    }
+
+    fn nothing_put_down(&self) {
+        self.down.files(|files| files.retain(|(number, _)| *number != self.number));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl OnDisk {
+    fn in_turn(mut self, turn: Turn) -> Self {
+        self.turn = Some(turn);
+        self
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for PartFile {
     fn drop(&mut self) {
-        if !self.finished {
-            let _ = std::fs::remove_file(&self.part);
+        if !self.in_place {
+            let _ = std::fs::remove_file(&self.path);
         }
     }
 }
@@ -280,6 +468,24 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
     }
 }
 
+/// Write a settings file at `path`, whole or not at all
+/// ([`write_replacing`]); why not, where the machine has no folder for it.
+pub fn keep(path: Option<&Path>, text: &str) -> Result<(), String> {
+    write_replacing(path.ok_or("no settings directory")?, text.as_bytes())
+}
+
+/// Give the file at `from` the name `to`, which the caller has found free.
+pub fn moved(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::rename(from, to).map_err(|why| why.to_string())
+}
+
+/// What the status line says of anything kept between runs that could not
+/// be written: the one wording. It is as it was set until the application
+/// closes, whatever it is.
+pub fn not_kept(what: impl std::fmt::Display, why: impl std::fmt::Display) -> String {
+    format!("{what} not kept: {why}")
+}
+
 /// What [`set_aside`] did with a file it kept.
 #[derive(Debug)]
 pub enum SetAside {
@@ -346,30 +552,45 @@ pub fn put_over_own(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 
-/// A file [`put_over_own`] put somewhere, as it is known again: its size, and
-/// when it was written, in seconds. A move changes neither.
+/// A file that [`put_over_own`] or a [`Turn`] put somewhere, as it is known
+/// again: its size, and when it was written. A move changes neither.
+#[derive(Debug)]
 struct Put {
     bytes: u64,
-    written: u64,
+    /// Since 1970.
+    written: Duration,
 }
+
+/// How far apart the times may be that are read of one file. A volume may keep
+/// them to two seconds (FAT), and say one until it is unmounted and another
+/// after.
+const ONE_TIME: Duration = Duration::from_secs(2);
 
 impl Put {
     fn of(data: &std::fs::Metadata) -> std::io::Result<Self> {
         let written = data.modified()?.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-        Ok(Self { bytes: data.len(), written: written.as_secs() })
+        Ok(Self { bytes: data.len(), written })
     }
 
     fn line(&self) -> String {
-        format!("{} {}\n", self.bytes, self.written)
+        format!("{} {}\n", self.bytes, self.written.as_secs())
     }
 
-    /// Whether `line` is of this file. A volume may keep times to two seconds
-    /// (FAT), and say one until it is unmounted and another after.
+    /// Whether `line` is of this file. A line has whole seconds.
     fn is(&self, line: &str) -> bool {
-        line.split_once(' ').is_some_and(|(bytes, written)| {
-            bytes.parse() == Ok(self.bytes)
-                && written.parse().is_ok_and(|written: u64| written.abs_diff(self.written) <= 2)
-        })
+        let noted = line.split_once(' ').and_then(|(bytes, written)| {
+            let written = Duration::from_secs(written.parse().ok()?);
+            Some(Self { bytes: bytes.parse().ok()?, written })
+        });
+        let whole =
+            Self { bytes: self.bytes, written: Duration::from_secs(self.written.as_secs()) };
+        noted.is_some_and(|noted| whole.apart(&noted).is_some())
+    }
+
+    /// How far apart the two were written, if they may be one file.
+    fn apart(&self, other: &Self) -> Option<Duration> {
+        let apart = self.written.abs_diff(other.written);
+        (self.bytes == other.bytes && apart <= ONE_TIME).then_some(apart)
     }
 }
 
@@ -469,7 +690,7 @@ fn set_aside_by(
 /// `path` with every link followed to the file it names, there or not: a
 /// relative link from the folder the link is in.
 #[cfg(not(target_arch = "wasm32"))]
-fn followed(path: &Path) -> std::io::Result<PathBuf> {
+pub(super) fn followed(path: &Path) -> std::io::Result<PathBuf> {
     /// As many links as Linux follows before it gives up (`ELOOP`).
     const MOST: usize = 40;
     let mut path = path.to_path_buf();

@@ -33,9 +33,14 @@ status line says how far it is, and **Stop** beside it gives it up and leaves
 the model as it was. Changing the model before it is done, or while *Split*
 asks whether to go on, gives it up too, and the status line says so. A revolve is given up only if the whole model is
 replaced, turned or scaled: its new body comes beside whatever else you did
-meanwhile. A line drawn for a cut or a revolve that is given up is gone; one
-kept up by *Edit* stays while another work has to end first. In the browser
-each is done at once, and there is no Stop.
+meanwhile. An export, the fit test's and *Open in OrcaSlicer* among them, is
+written while you go on too, one at a time with the others. The file is of the
+model as it was when you asked for it, whatever you change, open or begin
+meanwhile. Nothing is put in place of an older file until every file of the
+export is written, its pictures too: stopped before that, or with the disk full,
+it leaves the older ones as they were. A line drawn for a cut or a revolve that
+is given up is gone; one kept up by *Edit* stays while another work has to end
+first. In the browser each is done at once, and there is no Stop.
 
 Rest the pointer on a button to see what it does.
 
@@ -62,7 +67,8 @@ as it was. A number typed and not entered is not in use yet.
     (*show overhangs* and how far past upright a face may lean),
     SLICER AND PRINTER (the printer's *Host* and *Port*, the slicer's
     *Presets*, *Check the printer* and *Open in OrcaSlicer*) and
-    FILAMENTS (the filament slots and *Sync filaments from printer*);
+    FILAMENTS (the filament slots, *Add slot*, *Remove last* and *Sync
+    filaments from printer*);
   - **Tool** holds the settings of what is in hand. In Sculpt and Paint:
     *Save*, *Save as new...* and *Revert* over the panels for any tool but
     the mask, *Save* and *Revert* pressable once the brush has changed;
@@ -239,9 +245,13 @@ as it was. A number typed and not entered is not in use yet.
   - A stroke laid along a sketched line: *Lazy* and *Size from pressure*.
   - Cut: all of the brush's controls but the mirror planes. Measure: all
     of them.
+  - *Pick from model*, until the press that takes the colour: all of the
+    brush's controls, and not the touch's own. That press paints nothing.
   - *Feature size* and *Depth*, while the pattern is None.
 
-  Flatten and Clay level to a plane and take no tilt from the pen.
+  A brush that levels to a plane takes no tilt from the pen: Flatten, Clay,
+  and any of your own with *Level* above zero in EFFECT. Under the mask the
+  tilt turns the pattern, so it does nothing while the pattern is None.
 
   In Transform and Print the brush's controls are not shown at all.
 - **X**, **Y** and **Z** mirror strokes across a plane. Symmetry is each
@@ -283,8 +293,9 @@ as it was. A number typed and not entered is not in use yet.
   **Through** turned off. **Flip** masks the other side, and
   **Edit** keeps the line up until **Apply**. **Feather** is how far the
   mask fades either side of the line, in voxels: wider than the shape
-  itself, and no part of it is wholly masked. The shading shows what will be
-  masked, as it does for the cut.
+  itself, and no part of it is wholly masked. The shading shows the part of
+  the surface the shape works on, whatever it does there: masks it, or, with
+  the keys below, unmasks it or softens its edges.
   - Held when the line is used: **Ctrl** or **Alt** unmasks; **Shift**
     softens the mask's edges inside the region, one pass of the mask's
     *Blur*. The pen's eraser and its Invert and Smooth buttons
@@ -436,7 +447,7 @@ as it was. A number typed and not entered is not in use yet.
     line as well, and a bow drawn into that side leaves what lies
     between them.
     A line that crosses itself takes alternate regions, and the shading
-    shows which.
+    shows which. What the mask protects is not shaded.
   - A **closed** shape takes what it circles, all the way through, as a
     cylinder straight along the view. With **Through** turned off it goes
     as deep as the model it circles and no deeper, so a wall behind a
@@ -448,14 +459,16 @@ as it was. A number typed and not entered is not in use yet.
     cut goes straight along the view and not out from your eye. The far
     side, what is hidden behind the model, and what the mask protects
     are not shaded. While you turn, pan or zoom the view the shape is
-    drawn without its shading, which comes back a moment after the view
-    rests.
+    drawn without its shading, which comes back once the view rests: in
+    well under a second on most screens, and in a few seconds on a 4K
+    screen with a finely detailed model, or in the browser.
   - **Flip** takes the other side: the right of an open line, or the
     outside of a closed shape, which always goes through. Flip is off
     each time the cut is taken up.
   - With a mirror on, a faint line shows the mirror of your line where
-    it lies on the surface. It is not shaded, and it does not show
-    where an open line is carried on past its ends.
+    it lies on the surface, dotted where the model hides it. What the
+    mirror of a closed shape takes is shaded too; that of an open line is
+    the faint line alone.
   - With **Ctrl** held when the line is finished, it masks instead of
     cutting. It never parts a body in two.
   - The status line says the shape, how many bricks were cut and how
@@ -577,6 +590,12 @@ With the Transform tool up, press a folder's row to move, turn or scale
 everything in it at once with the gizmo; press a body's row to go back to
 moving that body alone.
 
+A drag of the gizmo goes in steps: a move in whole voxels, a turn in quarter
+turns, and a scale in twentieths of the size. Hold **Shift** to go freely. Moves
+and turns in steps keep the surface exactly as it is, unless the body has been
+scaled, or moved or turned freely, since the gizmo was taken up. The status
+line says *exact*, or *will resample*, as you drag.
+
 **+**, **−** and **∩** in COMBINE, on the Model tab of Sculpt, Transform
 and Print, put the active body and
 the body below it into a new combining folder. While you work on a row of
@@ -626,8 +645,11 @@ A model is kept exactly as it came: the file itself, or for a body, its
 shape as a HaniSculpt file. Each time it is set down it is made from that,
 at the size you drag it to, so it never wears. A mesh file bigger than 64 MB,
 or a body bigger than 256 MB, is refused, and the status line says how big
-it was. A large mesh takes a few seconds to make ready the first time it is
-used. Your insert brushes are
+it was. A large mesh takes a moment to make ready the first time it is
+used, and again each time it is set down at a new size. You can go on
+working meanwhile: the shape stays drawn where you let it go until it is
+there, and *Stop* beside the status line gives it up. The next one can be
+dragged out once it is there. In a browser the page waits instead. Your insert brushes are
 brush files like the others, and their models are in the library beside
 your pictures, so a brush works in every sculpt. In a browser they last
 until the page is closed.
@@ -690,10 +712,9 @@ the map is draped down it.
   dragged leaves no body: drag it out further. A map none of whose
   heights is above zero only lowers the surface, and leaves none however
   far it is dragged, nor with Ctrl or Alt
-  held, which turns it inside out to raise it. (Over a surface already
-  shaped with a brush, one under a voxel can still leave a thin body.) A
-  part of a map that does, however low, is in the body wherever the
-  surface under it lies.
+  held, which turns it inside out to raise it. A part of a map that does
+  rise by one is in the body wherever the surface under it lies, unless it
+  is a crumb of up to three voxels beside a larger part.
 
 ## Preferences
 
@@ -779,6 +800,8 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   autosave is off. A copy there is no memory to open is not one of these: it
   keeps its name, and **File > Recover** goes on offering it, after the
   others where there are several.
+- The cross on a recent file takes that one off the list; the file stays.
+  *Clear recent files* empties the list.
 - A recent file that is gone leaves the list when you press it. One this
   build cannot read is greyed until the next start or until it opens, with
   the reason in its tooltip.
@@ -787,13 +810,28 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   *saving* until it is down, and the `*` in the title, which marks work in
   no file, goes only then, and stays if you have changed something since.
   Quitting, *New*, *Open*, *Import* and a restart into an update wait for
-  the save; if it fails, they do not go ahead. If the disk has not
-  answered within five seconds of your quitting, a card names what is not
-  written, and you can *Keep waiting* or *Close without waiting*; closing
-  leaves the last autosave, if there is one, to be offered at the next start.
-  A sculpt that takes more than half the memory ceiling (below) is saved with the window held until
-  the file is down, and a change that would take the sculpt and the copy
-  being written past the ceiling waits for the save first.
+  the save; if it fails, they do not go ahead. Quitting and that restart wait
+  for an export as well, and the card below can end that: *Close without
+  waiting* stops it and leaves the older file as it was, unless the new one is
+  being put in its place just then, which is let finish.
+- **A disk that does not answer.** If a save has kept one of those waiting
+  for five seconds, a card names what is not written, and you can *Keep
+  waiting* or go on without it. *Close without waiting* leaves the last
+  autosave, if there is one, to be offered at the next start. *Go on without
+  waiting*, for *New*, *Open*, *Recover* and *Import*, puts the other sculpt
+  in place and leaves the save to itself: if the disk comes back the file is
+  written, unless something newer is there by then, and the status line says
+  so, as it does if it cannot be written. What you save next does not wait for
+  it, unless it goes to the same file and the disk is only slow. A file of the
+  same name takes about two seconds longer, to save or to open, while the disk
+  that does not answer cannot say which file it has. *Open* of the file that is not written waits until it is,
+  and is not offered to go on, since what is there until then is the older
+  one. In a browser it is offered for a download, not for a sculpt being kept
+  in the browser.
+- While a sculpt of more than half the memory ceiling (below) is being
+  written, your first change to it waits until the writing has read all of
+  the sculpt. It does not wait for the disk to finish, unless what is to be
+  written does not fit under the ceiling beside the sculpt.
 - *Open* and *Import* ask about work not saved before you choose a file,
   and again when it comes in if you have changed something since.
 - A save is written beside the file and put in its place only when it is
@@ -812,8 +850,13 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   copied layer, a layer's blend or metal changed where that would put the
   layers together, a coat, a Fill and a decal's own layer. A change that
   adds nothing is never refused. A spongechop is asked as if all four of
-  its layers covered the sculpt, so it is refused a little early, by up to
-  about a quarter of what it adds.
+  its layers covered the sculpt, so it is refused a little early, by about a
+  quarter of what it adds.
+- A finer working size that would come to more than the ceiling is made at the
+  finest size that fits, and the status line says which. A copy of a body, a
+  mask made or filtered over the whole body, and an import that would pass the
+  ceiling are refused, with the sculpt and its undo as they were. *Transform*
+  makes a body no larger than fits.
 - A stroke, of paint or of a sculpting brush, is asked when it begins. A
   stroke begun under the ceiling is finished, so one stroke can take a
   sculpt over it. Past the ceiling no stroke is taken, the eraser and
@@ -822,9 +865,10 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   still work.
 - A sculpt past the ceiling is not saved, nor saved aside, and the status
   line says how much it comes to and what to do: remove or merge paint
-  layers, or raise the ceiling in Preferences, which lets the next Save
-  through at once (of the saving aside it says so once, until the sculpt
-  has been saved again or another is opened). A file or a model that comes to more
+  layers, or, where the computer has the memory for it, raise the ceiling in
+  Preferences, which lets the next Save through at once (of the saving aside
+  it says so once, until the sculpt has been saved again or another is
+  opened). A file or a model that comes to more
   than the ceiling is not opened, and the status line says both numbers.
 - **What the computer can spare.** A file or a model that comes to more than
   the memory the computer has free as you open it is not opened either: the
@@ -839,8 +883,9 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   computer* downloads it. The browser asks before you leave with work not
   saved. **Save** asks before it replaces another sculpt of the same name.
 
-**?** on the keyboard shows every key on one card.
+**?** on the keyboard opens this help, as the **?** in the title bar does.
+**Help > Keyboard shortcuts** shows every key on one card.
 
-**Ctrl ?** snips a part of the window to report: drag across it, draw on it,
+**Ctrl ?**, which a browser does not have, snips a part of the window to report: drag across it, draw on it,
 say what should be different, and open an issue on GitHub with the picture on
 the clipboard to paste in.

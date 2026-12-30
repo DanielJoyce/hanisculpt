@@ -55,7 +55,7 @@ use iced::{Element, Length};
 use super::adding::{AddState, Insert, Setup};
 use super::insert_turn::{Pictured, Sheet};
 use super::library;
-use super::models::{self, MOST_MODELS, Model, SIMPLE_SHAPES};
+use super::models::{self, Asking, MOST_MODELS, Model, SIMPLE_SHAPES};
 use super::presets::{Preset, Presets};
 use super::read_room::ReadRoom;
 use super::{Hani, MapName};
@@ -156,6 +156,12 @@ impl AddState {
         }
     }
 
+    /// Whether `what` is one of the models of the insert brush in hand.
+    pub(super) fn group_holds(&self, what: Insert) -> bool {
+        let group = self.group.as_ref();
+        group.is_some_and(|group| model_of(what).is_some_and(|of| group.models.contains(&of)))
+    }
+
     /// The models of the insert brush in hand, for the brush in hand to be
     /// compared with the palette's and kept: none when what is in hand is
     /// not an insert brush's.
@@ -187,25 +193,33 @@ enum PictureOf {
     Kept(Hash),
 }
 
-/// The pictures kept, one a model, each with the pixels it was made at.
-type Pictures = HashMap<PictureOf, ((u32, u32), Handle)>;
+/// A picture kept, one a model, with what it was made at: its pixels, and
+/// the memory ceiling, as a model kept as a project may be past another
+/// (`app/ceiling.rs`).
+struct Kept {
+    size: (u32, u32),
+    ceiling: u64,
+    handle: Handle,
+}
+
+type Pictures = HashMap<PictureOf, Kept>;
 
 fn pictures() -> std::sync::MutexGuard<'static, Pictures> {
-    static PICTURES: LazyLock<Mutex<Pictures>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    static PICTURES: LazyLock<Mutex<Pictures>> = LazyLock::new(Mutex::default);
     PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The pixels of a model's picture, standing as it goes on: RGBA, `width` by
 /// `height`. Nothing for a model that cannot be found or
-/// made ready, or a project there is no `room` for (`app/models.rs`).
-fn drawn(model: Model, room: ReadRoom, (width, height): (u32, u32)) -> Option<Vec<u8>> {
+/// made ready, or is not yet (`app/models.rs`).
+fn drawn(model: Model, asking: Asking, (width, height): (u32, u32)) -> Option<Vec<u8>> {
     let sheet = Sheet { width, height, span: PICTURE_SPAN, surface: false };
     match model {
         Model::BuiltIn(form) => {
             Some(super::insert_turn::small_picture(&Pictured::Shape(form), &sheet))
         }
         Model::Kept(name) => {
-            let ready = models::ready_to_picture(name, room).ok()?;
+            let ready = models::ready_to_picture(name, asking).ok()?;
             Some(super::insert_turn::small_picture(
                 &Pictured::Model(&ready.volume, ready.extent),
                 &sheet,
@@ -216,21 +230,27 @@ fn drawn(model: Model, room: ReadRoom, (width, height): (u32, u32)) -> Option<Ve
 
 /// A model's picture at `size` in pixels, drawn the first time it is wanted
 /// and kept for the session by what the model is made of. One wanted at
-/// another size takes the place of the one kept.
-fn picture(model: Model, room: ReadRoom, size: (u32, u32)) -> Option<Handle> {
+/// another size takes the place of the one kept. A kept model's is drawn again
+/// when the memory ceiling has changed too, so that one the ceiling refuses to
+/// set down shows no picture, and shows it once the ceiling is raised (issue
+/// 607). One there was no room for is asked for again
+/// (`models::ready_to_picture`).
+fn picture(model: Model, asking: Asking, size: (u32, u32)) -> Option<Handle> {
     let key = match model {
         Model::BuiltIn(form) => PictureOf::BuiltIn(form as u8),
         Model::Kept(name) => {
             PictureOf::Kept(library::library().find(library::Kind::Shape, name)?.hash)
         }
     };
-    if let Some((at, handle)) = pictures().get(&key)
-        && *at == size
+    let ceiling = asking.room.ceiling();
+    if let Some(kept) = pictures().get(&key)
+        && kept.size == size
+        && (matches!(key, PictureOf::BuiltIn(_)) || kept.ceiling == ceiling)
     {
-        return Some(handle.clone());
+        return Some(kept.handle.clone());
     }
-    let handle = Handle::from_rgba(size.0, size.1, drawn(model, room, size)?);
-    pictures().insert(key, (size, handle.clone()));
+    let handle = Handle::from_rgba(size.0, size.1, drawn(model, asking, size)?);
+    pictures().insert(key, Kept { size, ceiling, handle: handle.clone() });
     Some(handle)
 }
 
@@ -279,6 +299,8 @@ impl Hani {
                 self.status = format!("that file cannot be a model: {why}");
             }
             ModelsMessage::FileTaken(Some(Ok(name))) => self.put_in_group(Model::Kept(name)),
+            ModelsMessage::PictureWanted(name) => self.picture_wanted(name),
+            ModelsMessage::Made { name, number, made } => self.model_made(name, number, made),
             ModelsMessage::Removed => {
                 if let Err(why) = self.remove_in_hand() {
                     self.status = why;
@@ -335,7 +357,7 @@ impl Hani {
         }
         self.status = match written {
             Ok(()) => format!("insert brush made: {name}"),
-            Err(why) => format!("insert brush made until the application closes: {why}"),
+            Err(why) => crate::files::not_kept(&name, why),
         };
     }
 
@@ -380,7 +402,7 @@ impl Hani {
         self.add_changed(AddMessage::Chosen(Some(insert_of(model))));
         self.status = match written {
             Ok(()) => format!("{} added to {name}", model.label()),
-            Err(why) => format!("{} added to {name}, {why}", model.label()),
+            Err(why) => format!("{} added to {name}; {why}", model.label()),
         };
     }
 
@@ -406,7 +428,7 @@ impl Hani {
         self.add_changed(AddMessage::Chosen(Some(next.map_or(Insert::Nothing, insert_of))));
         self.status = match written {
             Ok(()) => format!("{} taken out of {name}", model.label()),
-            Err(why) => format!("{} taken out of {name}, {why}", model.label()),
+            Err(why) => format!("{} taken out of {name}; {why}", model.label()),
         };
         Ok(())
     }
@@ -439,7 +461,7 @@ impl Hani {
         self.add_changed(AddMessage::Chosen(Some(insert_of(renamed))));
         self.status = match written {
             Ok(()) => format!("{} is called {} now", from.as_str(), to.as_str()),
-            Err(why) => format!("{} is called {} now, {why}", from.as_str(), to.as_str()),
+            Err(why) => format!("{} is called {} now; {why}", from.as_str(), to.as_str()),
         };
         Ok(())
     }
@@ -453,21 +475,41 @@ impl Hani {
         };
         let palette = self.studio.presets.palette();
         let Some(kept) = palette.iter().find(|(preset, _)| preset.name == group.name) else {
-            return Err(format!("but {} is not on the palette any more", group.name));
+            return Err(format!("{} is not on the palette any more", group.name));
         };
         let preset = Preset { models: group.models.clone(), ..kept.0.clone() }.settled();
         drop(palette);
         if !self.studio.presets.put(preset.clone()) {
-            return Err("but there is no room to keep the brush".to_string());
+            return Err("there is no room to keep the brush".to_string());
         }
         Presets::write(&self.places, &preset)
-            .map_err(|why| format!("kept until the application closes: {why}"))
+            .map_err(|why| crate::files::not_kept(&group.name, why))
     }
 
     /// A model's picture, at the pixels it has on its button.
     pub(super) fn model_picture(&self, model: Model) -> Option<Handle> {
         let pixels = |logical| self.picture_pixels(logical) as u32;
-        picture(model, self.read_room(), (pixels(PICTURE_WIDTH), pixels(PICTURE_HEIGHT)))
+        picture(model, self.asking(), (pixels(PICTURE_WIDTH), pixels(PICTURE_HEIGHT)))
+    }
+
+    /// `face`, which has no picture of `model` in it because that is not made
+    /// ready yet, asking for that once it is seen (`app/making.rs`); or `face`
+    /// as it is.
+    pub(super) fn asks_for_its_model<'a>(
+        &self,
+        model: Model,
+        face: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let Asking { room, beside } = self.asking();
+        match model {
+            Model::Kept(name) if beside && models::is_yet_to_be_made(name, room) => {
+                iced::widget::sensor(face)
+                    .key(name)
+                    .on_show(move |_| Message::Models(ModelsMessage::PictureWanted(name)))
+                    .into()
+            }
+            _ => face,
+        }
     }
 
     /// A row of the insert brush in hand's models, each its picture, the
@@ -484,11 +526,14 @@ impl Hani {
                     .into(),
                 // A model that cannot be read is still listed, to be taken
                 // out: its name stands for its picture.
-                None => iced::widget::text(model.label().to_string())
-                    .size(theme::CAPTION_SIZE)
-                    .width(Length::Fixed(PICTURE_WIDTH as f32))
-                    .height(Length::Fixed(PICTURE_HEIGHT as f32))
-                    .into(),
+                // One not made ready yet is asked for as it comes into view.
+                None => {
+                    let name = iced::widget::text(model.label().to_string())
+                        .size(theme::CAPTION_SIZE)
+                        .width(Length::Fixed(PICTURE_WIDTH as f32))
+                        .height(Length::Fixed(PICTURE_HEIGHT as f32));
+                    self.asks_for_its_model(*model, name.into())
+                }
             };
             crate::ui::tip(
                 button(face)

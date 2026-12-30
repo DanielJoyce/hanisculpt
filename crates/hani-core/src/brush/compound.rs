@@ -99,6 +99,14 @@ pub const GATHER: f32 = 0.2;
 /// other side of the line.
 pub(super) const MOST_GATHER: f32 = 0.5;
 
+/// How far from where a voxel is a gather reads at most, in voxels: `share`
+/// of its distance from the line, which is at most `radius` voxels, and no
+/// further than `most`. It is not `share` of `most`: a light gather under a
+/// large brush reads as far as a hard one does.
+pub(super) fn gather_reach(radius: f32, share: f32, most: f32) -> f32 {
+    (radius * share.min(MOST_GATHER)).min(most)
+}
+
 /// The most of the middle of a stroke that may be flat. Less than all of
 /// it, so that a brush always has a rim that tapers and never a wall.
 pub const MOST_PLATEAU: f32 = 0.95;
@@ -632,9 +640,14 @@ impl Compound {
 
         // Two boxes: the one written is the brush's own reach, the one read
         // is that grown by however far the warps read from.
+        let gathered = gather_reach(
+            radius / voxel_size,
+            GATHER * gain * actions.gather.abs(),
+            PINCH_PULL_VOXELS,
+        );
         let reach_voxels = gain
-            * (actions.push.abs() * displacement
-                + (actions.pinch.abs() + actions.gather.abs()) * PINCH_PULL_VOXELS);
+            * (actions.push.abs() * displacement + actions.pinch.abs() * PINCH_PULL_VOXELS)
+            + gathered;
         let reach = reach_voxels * voxel_size;
         let extent = Vec3::splat(radius);
         let (lo, hi) = volume.voxel_bounds(centre - extent, centre + extent);
@@ -689,7 +702,7 @@ impl Compound {
             reach: radius,
             alone: actions.alone(direction),
             plane: actions.only_levels().then_some(Plane { point: plane_point, normal }),
-            covered: None,
+            layer: false,
         };
         let decide = |preview: &BrickPreview| verdict.of(preview);
 
@@ -801,6 +814,12 @@ impl Compound {
                         read = true;
                     }
                     if read {
+                        // Or the read is off the edge of the copy.
+                        debug_assert!(
+                            from.distance(position) <= reach * 1.001 + voxel_size * 1.0e-3,
+                            "a read {} off, of a reach of {reach}",
+                            from.distance(position)
+                        );
                         held = region.sample(from / voxel_size);
                     }
                 }
@@ -2277,7 +2296,9 @@ mod tests {
 
     mod properties {
         use super::*;
+        use crate::testing::float_in;
         use proptest::prelude::*;
+        use proptest::test_runner::TestCaseResult;
 
         fn side() -> impl Strategy<Value = Side> {
             prop_oneof![Just(Side::Both), Just(Side::Fill), Just(Side::Cut)]
@@ -2306,6 +2327,28 @@ mod tests {
             prop::sample::select(Shape::ALL.to_vec())
         }
 
+        /// The rule of [`any_brush_by_runs_is_that_brush`], of one brush.
+        fn by_runs_is_by_voxels(
+            actions: Actions,
+            profile: Profile,
+            strength: f32,
+            adds: bool,
+            voxel_size: f32,
+        ) -> TestCaseResult {
+            let actions = actions.legal();
+            prop_assume!(!actions.is_nothing());
+            let compound = Compound {
+                actions,
+                radius: 19.4 * voxel_size,
+                strength,
+                profile,
+                pattern: Pattern::default(),
+            };
+            let direction = if adds { BrushDirection::Add } else { BrushDirection::Subtract };
+            let _ = by_runs_and_by_voxels(&compound, direction, "a brush of any amounts");
+            Ok(())
+        }
+
         proptest! {
             // Each case is two strokes on a ball: fewer of them.
             #![proptest_config(ProptestConfig::with_cases(48))]
@@ -2318,22 +2361,28 @@ mod tests {
                 actions in loose(),
                 shape in shape(),
                 plateau in prop_oneof![Just(0.0_f32), 0.0_f32..0.95],
-                strength in 0.05_f32..1.0,
+                strength in float_in(0.05..1.0),
                 adds in any::<bool>(),
-                voxel_size in prop_oneof![Just(1.0_f32), Just(0.0625_f32), 0.1_f32..2.0],
+                voxel_size in prop_oneof![Just(1.0_f32), Just(0.0625_f32), float_in(0.1..2.0)],
             ) {
-                let actions = actions.legal();
-                prop_assume!(!actions.is_nothing());
-                let compound = Compound {
-                    actions,
-                    radius: 19.4 * voxel_size,
-                    strength,
-                    profile: Profile { shape, plateau },
-                    pattern: Pattern::default(),
-                };
-                let direction =
-                    if adds { BrushDirection::Add } else { BrushDirection::Subtract };
-                let _ = by_runs_and_by_voxels(&compound, direction, "a brush of any amounts");
+                by_runs_is_by_voxels(actions, Profile { shape, plateau }, strength, adds, voxel_size)?;
+            }
+        }
+
+        /// The two cases that pull request 72 recorded: a push out with a
+        /// pinch and a little smoothing, and a gather with nothing beside it.
+        #[test]
+        fn a_pinch_and_a_gather_by_runs_are_those_brushes() {
+            let pinch = Actions {
+                push: -0.9991511,
+                pinch: 2.3461907,
+                smooth: 0.0016068296,
+                ..Actions::default()
+            };
+            let gather = Actions { gather: 1.0132395, ..Actions::default() };
+            let profile = Profile { shape: Shape::Smooth, plateau: 0.0 };
+            for (actions, strength) in [(pinch, 0.507989), (gather, 0.05)] {
+                by_runs_is_by_voxels(actions, profile, strength, false, 1.0).unwrap();
             }
         }
 
@@ -2442,7 +2491,7 @@ mod tests {
                 shape in shape(),
                 plateau in 0.0_f32..0.95,
                 radius in 3.0_f32..14.0,
-                strength in 0.05_f32..=1.0,
+                strength in float_in(0.05..=1.0),
                 subtract in any::<bool>(),
             ) {
                 let compound = Compound {

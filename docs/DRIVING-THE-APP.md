@@ -54,6 +54,27 @@ screenshot you did not read is not evidence.
 ./scripts/shot.sh /tmp/out.png
 ```
 
+## In a container
+
+With no desktop, on a virtual screen: Xvfb, `xdotool` and ImageMagick, with
+Mesa's software Vulkan (`mesa-vulkan-drivers`) and `libxkbcommon-x11-0`,
+without which the window does not open. The three `XDG_` folders keep the run
+out of your own settings.
+
+```bash
+DIR=$(mktemp -d)
+export DISPLAY=:77 XDG_CONFIG_HOME=$DIR/config XDG_DATA_HOME=$DIR/data XDG_STATE_HOME=$DIR/state
+Xvfb :77 -screen 0 1600x1000x24 &
+target/debug/hanisculpt &
+W=$(xdotool search --onlyvisible --name hanisculpt)
+xdotool windowsize $W 1600 1000
+xdotool windowfocus $W                  # or no key is heard: no window manager gives it the focus
+xdotool mousemove 700 500 key space     # the Space card, at the pointer
+import -window root $DIR/out.png
+```
+
+Seen on 2026-12-30: keys, the pointer and the tips all answer.
+
 ## A pen
 
 The `pen` commands of `drive.py` make a second device, a tablet with one pen,

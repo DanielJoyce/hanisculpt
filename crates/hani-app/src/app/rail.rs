@@ -252,7 +252,7 @@ impl Hani {
                 ),
                 Rail::Place => (IconName::Plus, "Place", "A drag on the model sets the part down"),
                 Rail::Measure => (
-                    IconName::Info,
+                    IconName::Ruler,
                     if on { "on" } else { "Measure" },
                     "Measure: click two points on the model",
                 ),

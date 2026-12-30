@@ -260,7 +260,7 @@ fn what_was_asked_of_the_old_window_closes_the_new() {
     let held = HeldBack::of(&app);
     update(&mut app, Message::SaveChosen(Some(scratch.join("sculpt.hani"))));
     update(&mut app, Message::CloseRequested(gone));
-    closes(&mut app, Message::CloseAnswered(crate::message::CloseChoice::Close));
+    closes(&mut app, Message::WaitAnswered(crate::message::WaitChoice::GoOn));
     // Written before its folder goes, or it makes the folder again.
     drop(held);
     app.autosave.writer.settle_or_fail();

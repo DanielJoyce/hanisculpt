@@ -641,6 +641,12 @@ mod tests {
         assert!(!same_field(&volume(&[]), &tile));
         assert!(same_field(&dense(-1.0, &[(77, -0.5)]), &dense(-1.0, &[(77, -0.5)])));
         assert!(!same_field(&dense(-1.0, &[]), &dense(-1.0, &[(77, -0.5)])));
+        // To the very last voxel, which an index drawn from all of them is
+        // about once in 32,768.
+        for odd in [0, BRICK_VOXELS - 1] {
+            let odd = dense(-1.0, &[(odd, -0.5)]);
+            assert!(!same_field(&dense(-1.0, &[]), &odd) && !same_field(&tile, &odd));
+        }
         assert!(!same_field(&dense(0.0, &[]), &dense(-0.0, &[])));
         assert!(!same_field(&dense(0.25, &[(77, 0.0)]), &dense(0.25, &[(77, -0.0)])));
     }

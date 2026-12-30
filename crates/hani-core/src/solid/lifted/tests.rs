@@ -7,7 +7,7 @@
 //! low plateau on a flat face along the grid, and for maps drawn at
 //! random.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use glam::{IVec3, Mat3, Vec3};
 use proptest::prelude::*;
@@ -129,16 +129,15 @@ struct Judged {
     /// Voxels inside it that are outside the body shown by a voxel or
     /// more.
     outside: usize,
-    /// Voxels the stroke raised, outside the body before and more than a
-    /// voxel inside the body shown, that are not inside it. Nought by the
-    /// body's own rule, which keeps any piece with such a voxel in it (the
-    /// review of pull request 280 said so of the rule before this one, and
-    /// it is so of this one): it holds the bookkeeping across bricks, and
-    /// what can fail is `apart`.
+    /// Voxels of the pieces of what the stroke raised that are not in it and
+    /// stand a voxel off the body before all the same ([`proud`]), crumbs of
+    /// under [`CRUMB`] left out. It was a count of voxels that had been outside
+    /// and are more than a voxel inside by the field now, which on a thin ring at
+    /// the edge of a square reads over a voxel where the surface rose less.
     missing: usize,
-    /// Pieces of it with no voxel where the stroke raised the surface by
-    /// more than a voxel, read either way [`PROUD`] says: the body's own
-    /// rule, read back from the bodies.
+    /// Pieces of it that nowhere stand a voxel off the body before: see
+    /// [`proud`], which finds how far by itself and not by the body's own rule
+    /// (issue 315).
     specks: usize,
     /// Edges of its mesh that only one triangle uses.
     open_edges: usize,
@@ -215,6 +214,9 @@ const FAR_APART: f32 = 4.0;
 /// found it 0.3376 away (issue 306, the third seed). Only those points
 /// are looked at again, so the figures under the bound are as they were.
 ///
+/// `crumbs` are the voxels of pieces of under [`CRUMB`], which are not lifted: the
+/// surface round those counts as had.
+///
 /// Only where the stamp raised the surface by a third of a voxel or more
 /// along the line: what a stamp lowers is not in what it added, and a line
 /// on which nothing moved says nothing.
@@ -222,13 +224,18 @@ fn apart(
     before: &Volume,
     shown: &Volume,
     made: &Volume,
+    crumbs: &[Vec3],
     seats: &[Seat],
     lift: Lift,
 ) -> (f32, usize) {
     let sign = lift.sign();
     let now = |at: Vec3| sign * shown.sample_world(at);
     let was = |at: Vec3| sign * before.sample_world(at);
-    let united = |at: Vec3| (sign * before.sample_world(at)).min(made.sample_world(at));
+    let united = |at: Vec3| {
+        let union = (sign * before.sample_world(at)).min(made.sample_world(at));
+        let crumb = crumbs.iter().any(|crumb| crumb.distance_squared(at) < 4.0);
+        if crumb { union.min(now(at)) } else { union }
+    };
     let mut ways: Vec<Vec3> = (0..27)
         .filter(|index| *index != 13)
         .map(|index| (IVec3::new(index % 3, index / 3 % 3, index / 9) - IVec3::ONE).as_vec3())
@@ -288,6 +295,34 @@ fn nearer(united: &dyn Fn(Vec3) -> f32, point: Vec3, nearest: f32) -> f32 {
     })
 }
 
+/// Where a surface crosses the lines from `voxel`, inside it, to the 26 beside.
+fn met_from(now: &dyn Fn(Vec3) -> f32, voxel: IVec3) -> Vec<Vec3> {
+    let at = voxel.as_vec3();
+    let ways = (0..27).filter(|way| *way != 13).filter_map(|way| {
+        let way = (IVec3::new(way % 3, way / 3 % 3, way / 9) - IVec3::ONE).as_vec3();
+        let far = way.length();
+        crossing(now, at + way, -way / far, 0.0, far).map(|along| at + way * (1.0 - along / far))
+    });
+    ways.collect()
+}
+
+/// Whether `voxel` of what was lifted, or the surface shown on a line from it to
+/// one of the 26 beside it, is over `most` voxels off the body before, over
+/// [`SPREAD`] ways. Asked of a hundredth less or more than [`PROUD`]: a top falls
+/// between the lines too.
+fn proud(before: &Volume, shown: &Volume, voxel: IVec3, sign: f32, most: f32) -> bool {
+    let now = |at: Vec3| sign * shown.sample_world(at);
+    let was = |at: Vec3| sign * before.sample_world(at);
+    let at = voxel.as_vec3();
+    std::iter::once(at).chain(met_from(&now, voxel)).any(|point| {
+        // Straight down first, which is as far for most.
+        let down = (-before.gradient_world(point) * sign).try_normalize();
+        let far = down.and_then(|down| crossing(&was, point, down, 0.0, FAR_APART));
+        let far = far.unwrap_or(FAR_APART);
+        was(point) > 0.0 && far > most && nearer(&was, point, far) > most
+    })
+}
+
 /// How many ways [`nearer`] looks.
 const SPREAD: usize = 4096;
 
@@ -324,10 +359,9 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
             .then(|| (local.x + local.y * size.x + local.z * size.x * size.y) as usize)
     };
     let mut judged = Judged::default();
-    let (mut differs, mut inside, mut proud) =
-        (vec![false; cells], vec![false; cells], vec![false; cells]);
-    let fields =
-        |voxel: IVec3| (sign * before.sample_voxel(voxel), sign * shown.sample_voxel(voxel));
+    let (mut differs, mut inside) = (vec![false; cells], vec![false; cells]);
+    let mut dropped = HashSet::new();
+    let mut larger = HashSet::new();
     let voxels = touched.iter().flat_map(|coord| {
         let bricks = [before, shown, made].map(|volume| volume.brick(*coord));
         (0..BRICK_VOXELS).map(move |index| {
@@ -346,29 +380,8 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
         let index = index_of(voxel).expect("a voxel of a brick touched");
         differs[index] = (is - was).abs() > 0.5;
         inside[index] = own < 0.0;
-        // How far the surface rose, read at the voxel, or where the surface
-        // shown crosses the edge to a neighbour outside it, as the field
-        // before there over how steep it is at the voxel, never less than
-        // one.
-        let steep = || {
-            let across =
-                |step: IVec3| before.sample_voxel(voxel + step) - before.sample_voxel(voxel - step);
-            let steep = Vec3::new(across(IVec3::X), across(IVec3::Y), across(IVec3::Z)).length();
-            (steep * 0.5).max(1.0)
-        };
-        proud[index] = own < 0.0
-            && (was - is > PROUD
-                || is > INSIDE
-                    && [IVec3::X, -IVec3::X, IVec3::Y, -IVec3::Y, IVec3::Z, -IVec3::Z].iter().any(
-                        |step| {
-                            let (was_beside, is_beside) = fields(voxel + *step);
-                            is_beside >= 0.0
-                                && (was + (was_beside - was) * is / (is - is_beside)) / steep()
-                                    > PROUD
-                        },
-                    ));
-        if was >= 0.0 && is < -1.0 && own >= 0.0 {
-            judged.missing += 1;
+        if own >= 0.0 && was - is > DIFFERS && is.max(-was - ROOT) < 0.0 {
+            dropped.insert(voxel);
         }
         if own < 0.0 {
             judged.inside += 1;
@@ -401,10 +414,12 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
         }
         judged.pieces += 1;
         let mut stands = false;
+        let mut piece = Vec::new();
         seen[start] = true;
         reached.push(start);
         while let Some(index) = reached.pop() {
-            stands |= proud[index];
+            piece.push(at(index));
+            stands = stands || proud(before, shown, at(index), sign, PROUD - 0.01);
             for step in [IVec3::X, -IVec3::X, IVec3::Y, -IVec3::Y, IVec3::Z, -IVec3::Z] {
                 if let Some(next) = index_of(at(index) + step)
                     && inside[next]
@@ -418,9 +433,29 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
         if !stands {
             judged.specks += 1;
         }
+        if piece.len() >= CRUMB {
+            larger.extend(piece);
+        }
     }
     judged.open_edges = made.export_mesh().1.boundary_edges;
-    (judged.apart, judged.lines) = apart(before, shown, made, seats, lift);
+    // What was dropped as a crumb is not missed.
+    let mut crumbs = Vec::new();
+    for piece in joined(dropped) {
+        let beside = || {
+            piece.iter().any(|voxel| {
+                (0..343).any(|way| {
+                    let step = IVec3::new(way % 7, way / 7 % 7, way / 49) - 3;
+                    step.length_squared() <= 9 && larger.contains(&(*voxel + step))
+                })
+            })
+        };
+        if piece.len() < CRUMB && beside() {
+            crumbs.extend(piece.iter().map(|voxel| voxel.as_vec3()));
+        } else if piece.iter().any(|voxel| proud(before, shown, *voxel, sign, PROUD + 0.01)) {
+            judged.missing += piece.len();
+        }
+    }
+    (judged.apart, judged.lines) = apart(before, shown, made, &crumbs, seats, lift);
     judged
 }
 
@@ -449,7 +484,7 @@ fn sound(judged: &Judged) -> Result<(), String> {
     let faults = [
         (judged.plate, "voxels of a plate where the map did nothing"),
         (judged.outside, "voxels outside the body the drag showed"),
-        (judged.missing, "voxels the map raised by more than a voxel are missing"),
+        (judged.missing, "voxels of pieces the map raised by more than a voxel are missing"),
         (judged.specks, "pieces the map nowhere raised by more than a voxel"),
         (judged.open_edges, "open edges in its mesh"),
     ];
@@ -588,9 +623,9 @@ fn what_was_added_has_a_root_and_what_was_not_is_nothing() {
         let united = before.sample_world(point).min(made.sample_world(point));
         assert!(united < -0.9, "{along} voxels off the join the union is at {united}");
     }
-    // And no deeper than its root, which is a voxel and a half.
+    // And as deep as its root, which is a voxel and a half, and no deeper.
     let under = made.sample_world(seat.centre - Vec3::Y * 2.0);
-    assert!(under > 0.0, "two voxels down it is {under}: the root is deeper than it should be");
+    assert!((under - 0.5).abs() < 0.2, "two voxels down it is {under}, and the root ends at 1.5");
 
     let (_, _, nothing) = lift_of(&relief, &[seat], false, Lift::Taken);
     assert_eq!(nothing.brick_count(), 0, "a stud took something out of the ball");
@@ -702,7 +737,7 @@ fn a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing() {
         let relief = plateau(high / 20.0);
         for (name, seat) in seats {
             let (before, shown, made) = lift_on(&body, &relief, &[seat], false, Lift::Added);
-            let rise = apart(&before, &shown, &Volume::new(1.0), &[seat], Lift::Added).0;
+            let rise = apart(&before, &shown, &Volume::new(1.0), &[], &[seat], Lift::Added).0;
             let judged = judge(&before, &shown, &made, &[seat], Lift::Added);
             eprintln!(
                 "a plateau {high} voxels high {name}, {rise:.3} off the stamped body: {} voxels \
@@ -747,7 +782,7 @@ fn a_relief_under_a_voxel_high_over_a_narrow_pit_leaves_nothing() {
         let said = format!("a plateau {high} voxels high {body}, {lift:?}");
         let body = stamped_as(deep, wide, turned);
         let (before, shown, made) = lift_on(&body, &plateau(high / 20.0), &[aslant], true, lift);
-        let rise = apart(&before, &shown, &Volume::new(1.0), &[aslant], lift).0;
+        let rise = apart(&before, &shown, &Volume::new(1.0), &[], &[aslant], lift).0;
         let judged = judge(&before, &shown, &made, &[aslant], lift);
         eprintln!("{said} stands {rise:.3} off the body: {judged:?}");
         if high < PROUD {
@@ -829,10 +864,54 @@ fn a_piece_is_whole_across_the_faces_of_its_bricks() {
         assert!((over - 0.8).abs() < 1e-4, "{what}: over the top, in the brick above: {over}");
     }
 
-    let ball = |at: Vec3| at.distance(Vec3::splat(15.5)) - 32.0;
-    let made =
-        lifted(&stroke((IVec3::splat(-20), IVec3::splat(52)), |_| OUTSIDE, ball), Lift::Added);
-    assert_eq!(made.sample_voxel(IVec3::splat(16)), INSIDE, "a ball added is hollow");
+    for (lift, none) in [(Lift::Added, OUTSIDE), (Lift::Taken, INSIDE)] {
+        let ball = |at: Vec3| lift.sign() * (at.distance(Vec3::splat(15.5)) - 32.0);
+        let made = lifted(&stroke((IVec3::splat(-20), IVec3::splat(52)), |_| none, ball), lift);
+        assert_eq!(made.sample_voxel(IVec3::splat(16)), INSIDE, "{lift:?}: a ball is hollow");
+        // And where the brick within is held as one value before and after,
+        // as a field is once it has been made a distance again: what is
+        // drawn is half as steep as one, so that it has to be.
+        let mut drawn = Volume::new(1.0);
+        let (lo, hi) = (IVec3::splat(-20), IVec3::splat(52));
+        if lift == Lift::Taken {
+            let body = |at: Vec3| 0.5 * (at.distance(Vec3::splat(15.5)) - 34.0);
+            drawn.edit_voxels(lo, hi, |_, at, _| body(at).clamp(INSIDE, OUTSIDE));
+            drawn.redistance();
+        }
+        let within = crate::BrickCoord::new(0, 0, 0);
+        assert_eq!(one_value(drawn.brick(within)), Some(none), "{lift:?}: not a tile before");
+        drawn.begin_stroke();
+        drawn.edit_voxels(lo, hi, |_, at, _| (0.5 * ball(at)).clamp(INSIDE, OUTSIDE));
+        drawn.redistance();
+        assert_eq!(one_value(drawn.brick(within)), Some(-none), "{lift:?}: not a tile after");
+        let made = lifted(&drawn, lift);
+        assert_eq!(made.sample_voxel(IVec3::splat(16)), INSIDE, "{lift:?}: hollow of tiles");
+    }
+}
+
+/// The band round a piece is whole where it is in bricks the piece itself is
+/// not in: beside its brick across a face, an edge and a corner. A cube a
+/// voxel in from every side of its brick, put where there was
+/// nothing or cut out of what was solid, comes back as it was drawn.
+#[test]
+fn the_band_round_a_piece_is_whole_in_the_bricks_beside_it() {
+    let side = BRICK_DIM as f32;
+    let cube = |at: Vec3| {
+        let out =
+            (at - Vec3::splat(side * 1.5 - 0.5)).abs() - Vec3::splat((side - 1.0) / 2.0 - 0.5);
+        out.max(Vec3::ZERO).length() + out.max_element().min(0.0)
+    };
+    let (lo, hi) = (IVec3::splat(BRICK_DIM as i32 - 4), IVec3::splat(2 * BRICK_DIM as i32 + 3));
+    for (lift, none) in [(Lift::Added, OUTSIDE), (Lift::Taken, INSIDE)] {
+        let made = lifted(&stroke((lo, hi), |_| none, |at| lift.sign() * cube(at)), lift);
+        for at in 0..40 * 40 * 40 {
+            let voxel = lo + IVec3::new(at % 40, at / 40 % 40, at / 1600);
+            let (held, drawn) = (made.sample_voxel(voxel), cube(voxel.as_vec3()));
+            // Less than [`DIFFERS`] of a change is no part of what was added.
+            let off = (held - drawn.clamp(INSIDE, OUTSIDE)).abs();
+            assert!(off <= DIFFERS, "{lift:?} at {voxel}: {held}, and drawn {drawn}");
+        }
+    }
 }
 
 /// The reading at the surface is read the way round that adds where the
@@ -976,9 +1055,16 @@ fn lifts_what_it_added(case: &Lifting) -> TestCaseResult {
 /// The maps and seats [`whatever_the_map_what_is_lifted_is_what_it_added`]
 /// failed on, as they shrank: the first two when maps were held at their
 /// largest and a map's own body was lifted without its plate (pull request
-/// 280), the last three when a relief a voxel high was read at its surface
-/// (pull request 311). Their seeds drew them from the strategy before
-/// `float_in`, which draws others from the same seeds (issue 534).
+/// 280), the last three while a relief a voxel high came to be read at its
+/// surface (pull request 311), when the two surfaces were held to one voxel.
+/// They are held to two now ([`MOST_APART`]), and none of the last three
+/// fails for a relief read at the voxels alone: a bump a voxel high that is
+/// lost leaves the surface a voxel out. The first of those three is the bump of
+/// [`a_relief_that_rises_a_voxel_between_voxels_is_kept`], which holds that
+/// rule by asking for the body.
+///
+/// Their seeds drew them from the strategy before `float_in`, which draws
+/// others from the same seeds (issue 534).
 #[test]
 fn the_maps_once_lifted_wrong_lift_what_they_added() {
     for case in [
@@ -989,6 +1075,34 @@ fn the_maps_once_lifted_wrong_lift_what_they_added() {
             toward: (0.0, 0.0, 0.0),
             half: 12.0,
             twin: false,
+            turned: false,
+            taken: true,
+        },
+        // A ring at the edge of the square that rises under a voxel, and by the
+        // field now is over one (pull request 857).
+        Lifting {
+            bumps: vec![Bump { at: (0.0, 0.0), wide: 0.12, high: 0.06, lean: (0.0, 0.0) }],
+            rim: 0.040_055_864,
+            out: (0.872_578_74, 0.267_463_54, 0.034_861_084),
+            toward: (-0.826_874_85, 0.282_715_35, -0.124_666_795),
+            half: 31.227_524,
+            twin: false,
+            turned: true,
+            taken: true,
+        },
+        // With crumbs dropped, one of two voxels here that is 3.6 deep.
+        Lifting {
+            bumps: vec![Bump {
+                at: (0.0, 0.0),
+                wide: 0.316_548_02,
+                high: -0.324_902_27,
+                lean: (-0.253_667_15, 0.0),
+            }],
+            rim: 0.043_570_776,
+            out: (-0.100_355_23, 0.650_326, 0.0),
+            toward: (-0.676_088_63, 0.0, 0.0),
+            half: 14.234_325,
+            twin: true,
             turned: false,
             taken: true,
         },
@@ -1044,5 +1158,301 @@ fn the_maps_once_lifted_wrong_lift_what_they_added() {
         },
     ] {
         lifts_what_it_added(&case).unwrap();
+    }
+}
+
+/// How far the surface shown rises off the body before, at the furthest of where
+/// 33 by 33 lines out of a seat's square meet it and of where it crosses the
+/// lines between the voxels: a true distance, over 4,096 ways from each point
+/// that could be the furthest.
+fn risen(before: &Volume, shown: &Volume, seat: &Seat, lift: Lift) -> f32 {
+    let sign = lift.sign();
+    let now = |at: Vec3| sign * shown.sample_world(at);
+    let was = |at: Vec3| sign * before.sample_world(at);
+    let reach = seat.half + 8.0;
+    let mut points: Vec<Vec3> = (0..33 * 33)
+        .filter_map(|index| {
+            let (u, v) = ((index % 33) as f32 / 16.0 - 1.0, (index / 33) as f32 / 16.0 - 1.0);
+            let foot = seat.centre + (seat.frame.x_axis * u + seat.frame.y_axis * v) * seat.half;
+            let out = seat.frame.z_axis;
+            crossing(&now, foot, out, sign * reach, -sign * reach).map(|met| foot + out * met)
+        })
+        .collect();
+    for coord in shown.brick_coords() {
+        if same_brick(before.brick(coord), shown.brick(coord)) {
+            continue;
+        }
+        points.extend(
+            (0..BRICK_VOXELS)
+                .map(|index| voxel_at(coord, index))
+                .filter(|at| at.as_vec3().distance(seat.centre) < seat.half * 1.5)
+                .filter(|at| {
+                    let reads = sign * shown.sample_voxel(*at);
+                    reads < 0.0 && reads > -2.0
+                })
+                .flat_map(|at| met_from(&now, at)),
+        );
+    }
+    let mut most = 0.0_f32;
+    for point in points {
+        if was(point) <= 0.0 {
+            continue;
+        }
+        let ways = [-seat.frame.z_axis * sign, -before.gradient_world(point) * sign];
+        let near = (ways.iter().filter_map(|way| way.try_normalize()))
+            .filter_map(|way| crossing(&was, point, way, 0.0, FAR_APART))
+            .fold(FAR_APART, f32::min);
+        if near > most {
+            most = most.max(nearer(&was, point, near));
+        }
+    }
+    most
+}
+
+/// Whether a low relief is kept turns on how far it truly rises, on bodies whose
+/// field is no distance too: the ball with a bump, a pit, a groove and rows of
+/// strokes in it (issue 316). It read the fields' difference, and kept films
+/// under a voxel on a groove and dropped others over it on a pit.
+#[test]
+fn a_film_is_kept_by_how_far_it_rises_on_a_shaped_body() {
+    use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
+    let brushed = |kind, direction, passes: usize, radius| {
+        let mut volume = ball();
+        let mut scratch = BrushScratch::new();
+        let brush = Brush { kind, radius, strength: 0.8, ..Brush::default() };
+        for _ in 0..passes {
+            for step in -6..=6 {
+                let out = Vec3::new(step as f32 * 0.06, 1.0, 0.0).normalize();
+                let stamp = Stamp::new(CENTRE + out * RADIUS, out, direction);
+                brush.apply(&mut volume, &stamp, &mut scratch);
+            }
+        }
+        scratch.settle(&mut volume);
+        volume
+    };
+    let bodies = [
+        ("a bump", stamped(1.5)),
+        ("a narrow bump", stamped_as(3.0, 0.15, false)),
+        ("a pit", stamped_as(6.0, 0.12, true)),
+        ("a groove", brushed(BrushKind::Draw, BrushDirection::Subtract, 1, 8.0)),
+        ("a ridge", brushed(BrushKind::Draw, BrushDirection::Add, 3, 8.0)),
+        ("a swelling", brushed(BrushKind::Inflate, BrushDirection::Add, 3, 8.0)),
+        ("a narrow swelling", brushed(BrushKind::Inflate, BrushDirection::Add, 3, 5.0)),
+    ];
+    let seats = [
+        ("on top", Seat::on_top(20.0)),
+        ("aslant", Seat::on(Vec3::new(0.05, 1.0, 0.03), Vec3::new(1.0, 0.2, 0.4), 20.0)),
+    ];
+    let (mut wrong, mut films, mut kept) = (Vec::new(), 0, 0);
+    for (body, volume) in &bodies {
+        for high in [0.95_f32, 1.05] {
+            for (place, seat) in seats {
+                for (turned, lift) in [(false, Lift::Added), (true, Lift::Taken)] {
+                    let relief = plateau(high / 20.0);
+                    let (before, shown, made) = lift_on(volume, &relief, &[seat], turned, lift);
+                    let rise = risen(&before, &shown, &seat, lift);
+                    let has = made.brick_count() > 0;
+                    films += 1;
+                    kept += usize::from(has);
+                    // Lines and lattice find the highest point of a film to
+                    // about this.
+                    if (rise - PROUD).abs() > 0.03 && has != (rise > PROUD) {
+                        wrong.push(format!(
+                            "{high} on {body} {place}, {lift:?}: rises {rise:.3}, kept {has}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {films} ({kept} kept): {wrong:#?}", wrong.len());
+    assert!((films / 4..films * 3 / 4).contains(&kept), "{kept} of {films} kept");
+}
+
+/// A top that stands a hundredth of a voxel past one inside a cell, between the
+/// edges to the voxels beside it, is kept (issue 313). The draw is one of 400 low
+/// round bumps 0.97 to 1.07 of a voxel high: read on those edges alone the ones
+/// that rose 1.0049 and 1.0093 were dropped, and with the cells' diagonals none
+/// over 1.0023.
+#[test]
+fn a_top_inside_a_cell_is_kept() {
+    let bump = Bump { at: (0.0, 0.0), wide: 0.364_597, high: 0.076_061_055, lean: (0.0, 0.0) };
+    let relief = Relief::of(&map_of(&[bump], 0.0)).expect("a shape");
+    let seat = Seat::on(
+        Vec3::new(-0.434_224_78, 0.7, 0.254_761_22),
+        Vec3::new(0.787_001_1, 0.290_011_3, 0.544_538_9),
+        14.0,
+    );
+    let (before, shown, made) = lift_of(&relief, &[seat], true, Lift::Taken);
+    let rise = risen(&before, &shown, &Seat { half: 2.0, ..seat }, Lift::Taken);
+    assert!((1.005..1.012).contains(&rise), "the top rises {rise}");
+    assert_eq!(pieces(&made).len(), 1);
+}
+
+/// A map's own body tells how far off it is at its sides as over its top (issue
+/// 284). Its side was a step: 144 to 305 voxels said three voxels clear beside
+/// one inside, and a ray at a Shingle's side went through 23 times in 1,213.
+/// With a slope for a side and the redistance left out 164 to 936 voxels read
+/// more than three quarters of a voxel further than they are.
+#[test]
+fn a_map_of_its_own_is_met_at_its_sides() {
+    let ways = [
+        (Vec3::X, Vec3::Y),
+        (Vec3::Y, Vec3::X),
+        (Vec3::Z, Vec3::X),
+        (Vec3::new(0.6, 0.0, 0.8), Vec3::Y),
+        (Vec3::new(-0.8, 0.0, 0.6), Vec3::Y),
+    ];
+    let mut wrong = Vec::new();
+    for kind in BuiltInMap::ALL {
+        let relief = Relief::of(&kind.map()).expect("a shape");
+        // Aslant the band runs over the faces of bricks that are held.
+        let out = Vec3::new(0.35, 1.0, -0.2);
+        let seats = [
+            Seat::on_top(32.0),
+            Seat::on(out, Vec3::X, 14.0),
+            Seat::on(out, Vec3::Z, 18.6),
+            Seat::on(-out, Vec3::Y, 25.0),
+        ];
+        for (seat, (turned, lift)) in seats
+            .into_iter()
+            .flat_map(|seat| [(false, Lift::Added), (true, Lift::Taken)].map(|lift| (seat, lift)))
+        {
+            let half = seat.half;
+            let (_, _, made) = lift_of(&relief, &[seat], turned, lift);
+            let empty = |coord: &BrickCoord| {
+                made.brick(*coord).and_then(Brick::is_collapsible) == Some(OUTSIDE)
+            };
+            assert_eq!(made.brick_coords().filter(empty).count(), 0, "{kind:?}: empty bricks");
+            let (lo, hi) = made.world_bounds().expect("a body");
+            let mut too_far = BTreeSet::new();
+            for coord in made.brick_coords() {
+                for at in (0..BRICK_VOXELS).map(|index| voxel_at(coord, index)) {
+                    let reads = made.sample_voxel(at);
+                    for step in [IVec3::X, IVec3::Y, IVec3::Z] {
+                        let next = made.sample_voxel(at + step);
+                        if (reads < 0.0) == (next < 0.0) {
+                            continue;
+                        }
+                        let met = at.as_vec3() + step.as_vec3() * (reads / (reads - next));
+                        for way in 0..125 {
+                            let voxel = at + IVec3::new(way % 5, way / 5 % 5, way / 25) - 2;
+                            let off = met.distance(voxel.as_vec3());
+                            if off < 2.25 && made.sample_voxel(voxel).abs() > off + 0.75 {
+                                too_far.insert(voxel.to_array());
+                            }
+                        }
+                    }
+                }
+            }
+            let too_far = too_far.len();
+            let (mut rays, mut missed) = (0, 0);
+            for (way, across) in ways {
+                let up = way.cross(across);
+                for index in 0..50 * 50 {
+                    let (i, j) = ((index % 50) as f32 - 25.0, (index / 50) as f32 - 25.0);
+                    let over = across * (i * 1.63 + 0.21) + up * (j * 1.63 + 0.37);
+                    let from = (lo + hi) * 0.5 + over - way * 60.0;
+                    let met = (0..1200)
+                        .any(|step| made.sample_world(from + way * (step as f32 * 0.1)) < -0.02);
+                    if met {
+                        rays += 1;
+                        let ray = crate::raycast::raycast(&made, from, way, 400.0);
+                        missed += usize::from(ray.is_none());
+                    }
+                }
+            }
+            eprintln!(
+                "{kind:?} {half}, {lift:?}: {too_far} voxels read too far, {missed} of {rays} rays missed"
+            );
+            if too_far > 0 || missed > 2 || rays < 100 {
+                wrong.push(format!("{kind:?} {half}, {lift:?}: {too_far}, {missed} of {rays}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A map that runs well off the body under it leaves no crumbs of a voxel or
+/// two (issue 286): there were four round a Stud and eight round a Horn, on a
+/// ball the map is two and a half to three times as wide as.
+#[test]
+fn a_map_wider_than_its_body_leaves_no_crumbs() {
+    let aslant = Seat::on(Vec3::new(0.4, 1.0, 0.3), Vec3::new(1.0, 0.2, 0.4), 100.0);
+    for (kind, seat) in [
+        (BuiltInMap::Stud, Seat::on_top(125.0)),
+        (BuiltInMap::Horn, Seat::on_top(100.0)),
+        (BuiltInMap::Horn, aslant),
+        (BuiltInMap::Shingle, Seat::on_top(100.0)),
+    ] {
+        let relief = Relief::of(&kind.map()).expect("a shape");
+        for (turned, lift) in [(false, Lift::Added), (true, Lift::Taken)] {
+            let (_, _, made) = lift_of(&relief, &[seat], turned, lift);
+            let sizes = pieces(&made);
+            let least = sizes.iter().min().copied().unwrap_or(0);
+            assert!(least > 20 && sizes.len() < 4, "{kind:?}, {lift:?}: {sizes:?}");
+        }
+    }
+}
+
+/// How many voxels each piece of a body has.
+fn pieces(volume: &Volume) -> Vec<usize> {
+    let inside = (volume.brick_coords())
+        .flat_map(|coord| (0..BRICK_VOXELS).map(move |index| voxel_at(coord, index)))
+        .filter(|voxel| volume.sample_voxel(*voxel) < 0.0)
+        .collect();
+    joined(inside).iter().map(Vec::len).collect()
+}
+
+/// `left` in pieces, joined across faces.
+fn joined(mut left: HashSet<IVec3>) -> Vec<Vec<IVec3>> {
+    let mut pieces = Vec::new();
+    while let Some(from) = left.iter().next().copied() {
+        left.remove(&from);
+        let (mut piece, mut done) = (vec![from], 0);
+        while done < piece.len() {
+            for step in DIRECTIONS {
+                piece.extend(left.take(&(piece[done] + step)));
+            }
+            done += 1;
+        }
+        pieces.push(piece);
+    }
+    pieces
+}
+
+/// A piece of fewer voxels within three of one that has as many is a crumb of it,
+/// and is not lifted.
+const CRUMB: usize = 4;
+
+/// A small piece is a crumb only beside a larger one (the review of pull request
+/// 857). A ridge a voxel and a half across and two high at 45 degrees to the grid
+/// is nothing but pieces of a few voxels, and is lifted; and so is a spike of a
+/// voxel or two well away from a plateau.
+#[test]
+fn a_small_piece_by_itself_is_kept() {
+    let seat = Seat { centre: Vec3::new(64.0, 100.4, 64.0), ..Seat::on_top(20.0) };
+    let high = |far: f32, wide: f32, high: f32| high / 20.0 * (1.0 - (far / wide).powi(2)).max(0.0);
+    let ridge = VectorMap::from_fn(257, |u, v| {
+        let along = ((u + v) * 0.5_f32.sqrt()).abs();
+        let across = (u - v) * 0.5_f32.sqrt() * 20.0;
+        Vec3::new(0.0, 0.0, if along < 0.6 { high(across, 0.75, 2.0) } else { 0.0 })
+    });
+    let spike = VectorMap::from_fn(257, |u, v| {
+        let (u, v) = (u * 20.0, v * 20.0);
+        let mound = high(Vec3::new(u + 8.0, v, 0.0).length(), 6.0, 4.0);
+        Vec3::new(0.0, 0.0, mound + high(Vec3::new(u - 8.25, v, 0.0).length(), 1.0, 2.0))
+    });
+    for (name, map) in [("ridge", ridge), ("spike", spike)] {
+        let relief = Relief::of(&map).expect("a shape");
+        let (before, shown, made) = lift_on(&block(100.4), &relief, &[seat], false, Lift::Added);
+        let judged = judge(&before, &shown, &made, &[seat], Lift::Added);
+        let sizes = pieces(&made);
+        let small = sizes.iter().filter(|size| **size < CRUMB).count();
+        let larger = usize::from(name == "spike");
+        assert!(small > 0 && sizes.len() - small == larger, "{name}: {sizes:?}");
+        if let Err(fault) = sound(&judged) {
+            panic!("{name}: {fault}");
+        }
     }
 }

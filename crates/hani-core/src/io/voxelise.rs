@@ -56,6 +56,7 @@ use crate::brick::{
 };
 use crate::export::ExportMesh;
 use crate::import::ImportError;
+use crate::progress::{Progress, Steps, Stretch};
 use crate::volume::Volume;
 
 /// Longest dimension, in millimetres, below which a model is assumed to be in
@@ -185,7 +186,7 @@ const MAX_PEEL_ROUNDS: usize = 4;
 /// too generous for a laptop with 8 GB and too mean for a workstation with 64.
 /// Reading the available memory and taking a fraction of it is the honest
 /// version and is not done.
-const MAX_IMPORT_BYTES: f64 = 4.0 * 1024.0 * 1024.0 * 1024.0;
+pub const MAX_IMPORT_BYTES: f64 = 4.0 * 1024.0 * 1024.0 * 1024.0;
 
 /// How an imported mesh should be placed on the lattice.
 #[derive(Debug, Clone, Copy)]
@@ -260,6 +261,10 @@ pub struct VoxeliseOptions {
     /// An `f64` because [`VERTEX_CAPACITY`] is one: every consumer of it
     /// divides.
     pub already_reserved: f64,
+    /// The most voxel data the import may come to, by the estimate made before
+    /// it is built. [`MAX_IMPORT_BYTES`], or less where whoever asks keeps to
+    /// less ([`VoxeliseOptions::within`]).
+    pub most_bytes: f64,
 }
 
 impl VoxeliseOptions {
@@ -273,7 +278,14 @@ impl VoxeliseOptions {
             coarsen_to_fit: true,
             refine_to_resolve: true,
             already_reserved: 0.0,
+            most_bytes: MAX_IMPORT_BYTES,
         }
+    }
+
+    /// The same, held to `ceiling` bytes too: a model that would come to more
+    /// is made at the finest size that does not.
+    pub fn within(self, ceiling: u64) -> Self {
+        Self { most_bytes: self.most_bytes.min(ceiling as f64), ..self }
     }
 }
 
@@ -394,12 +406,25 @@ pub fn voxelise(
     mesh: &ExportMesh,
     options: &VoxeliseOptions,
 ) -> Result<(Volume, VoxeliseReport), ImportError> {
+    let made = voxelise_telling(mesh, options, Progress::default().whole())?;
+    Ok(made.expect("nobody has this progress to stop it by"))
+}
+
+/// [`voxelise`], telling how far the first attempt is, which is the only one
+/// unless it refines. `None` if it was stopped.
+pub fn voxelise_telling(
+    mesh: &ExportMesh,
+    options: &VoxeliseOptions,
+    stretch: Stretch<'_>,
+) -> Result<Option<(Volume, VoxeliseReport)>, ImportError> {
     let requested = options.voxel_size;
     let mut attempt = *options;
     let mut best: Option<(Volume, VoxeliseReport)> = None;
 
     for step in 0..=MAX_REFINE_STEPS {
-        let (volume, mut report) = voxelise_once(mesh, &attempt)?;
+        let Some((volume, mut report)) = voxelise_once(mesh, &attempt, stretch)? else {
+            return Ok(None);
+        };
 
         // The ceilings pushed back. Whatever we already have is the best this
         // machine can do, and re-refining would only ask the same question.
@@ -420,13 +445,14 @@ pub fn voxelise(
         attempt.voxel_size = finer;
     }
 
-    Ok(best.expect("the loop always runs at least once and keeps its result"))
+    Ok(Some(best.expect("the loop always runs at least once and keeps its result")))
 }
 
 fn voxelise_once(
     mesh: &ExportMesh,
     options: &VoxeliseOptions,
-) -> Result<(Volume, VoxeliseReport), ImportError> {
+    stretch: Stretch<'_>,
+) -> Result<Option<(Volume, VoxeliseReport)>, ImportError> {
     if mesh.triangles.is_empty() {
         return Err(ImportError::Empty);
     }
@@ -446,20 +472,17 @@ fn voxelise_once(
     // asked for exactness (`coarsen_to_fit: false`) and for the pathological
     // case where even the coarsened estimate does not settle.
     let mut voxel_size = voxel_size;
-    if let Err(refusal) =
-        preflight(&corners, aabb_min, aabb_max, voxel_size, options.already_reserved)
-    {
+    if let Err(refusal) = preflight(&corners, aabb_min, aabb_max, voxel_size, options) {
         if !options.coarsen_to_fit {
             return Err(refusal);
         }
-        let workable =
-            workable_voxel_for(surface_area(&corners), voxel_size, options.already_reserved)
-                .expect("preflight refused, so a workable size exists");
+        let workable = workable_voxel_for(surface_area(&corners), voxel_size, options)
+            .expect("preflight refused, so a workable size exists");
         // Five percent over the exact fit, because the estimate is an
         // estimate and landing at 100% of a ceiling helps nobody.
         report.coarsened_from_mm = voxel_size;
         voxel_size = workable * 1.05;
-        preflight(&corners, aabb_min, aabb_max, voxel_size, options.already_reserved)?;
+        preflight(&corners, aabb_min, aabb_max, voxel_size, options)?;
     }
     report.voxel_mm = voxel_size;
 
@@ -489,16 +512,28 @@ fn voxelise_once(
         options.repair_broken_scan_lines,
     );
     report.repaired_scan_lines = sign.broken_lines;
+    if stretch.is_stopped() {
+        return Ok(None);
+    }
     let bins = bin_triangles(&corners, lattice_min, lattice_max, voxel_size);
 
     let flips = std::sync::atomic::AtomicUsize::new(0);
+    let steps = Steps::new(stretch, bins.runs().len());
     let mut built: Vec<(BrickCoord, Brick)> = bins
         .runs()
         .par_iter()
         .filter_map(|(coord, triangles)| {
-            fill_brick(*coord, triangles, &corners, &sign, voxel_size, &flips)
+            if !steps.goes_on() {
+                return None;
+            }
+            let brick = fill_brick(*coord, triangles, &corners, &sign, voxel_size, &flips);
+            steps.step(1);
+            brick
         })
         .collect();
+    if !steps.goes_on() {
+        return Ok(None);
+    }
     report.isolated_sign_flips = flips.into_inner();
 
     // Everything the triangles did not reach is homogeneous, and which of the
@@ -523,6 +558,7 @@ fn voxelise_once(
     if !any_inside {
         // Not one negative voxel anywhere. That is an open sheet -- a scan
         // patch, a plane, a surface with no thickness -- rather than a solid.
+        // Or it is a solid so thin that no voxel's middle falls inside it.
         // Note it still produces plenty of dense bricks, because a distance
         // field forms around the sheet; only the sign says it encloses nothing.
         // Refuse by name rather than swapping an empty model over the user's
@@ -530,7 +566,12 @@ fn voxelise_once(
         // result would report "0 triangles, NOT watertight: 0 holes", which is
         // actively misleading as an import failure.
         return Err(ImportError::Malformed(
-            "there is no enclosed volume in it, only an open surface".into(),
+            if is_closed(&corners) {
+                "it is too thin at this size: nothing would be left of it"
+            } else {
+                "there is no enclosed volume in it, only an open surface"
+            }
+            .into(),
         ));
     }
 
@@ -560,13 +601,32 @@ fn voxelise_once(
     volume.mark_everything_dirty();
 
     report.lost_triangles = count_lost_surface(&volume, &corners, voxel_size);
-    Ok((volume, report))
+    Ok(Some((volume, report)))
 }
 
 // --- placement ---------------------------------------------------------------
 
 /// Every triangle as three world space corners, after placement.
 type Corners = Vec<[Vec3; 3]>;
+
+/// Whether every edge is gone along as often one way as the other, corners at
+/// one place being one corner. Asked only of a mesh that is refused.
+fn is_closed(corners: &Corners) -> bool {
+    // Adding zero makes a negative zero the positive one.
+    let place = |at: Vec3| (at + Vec3::ZERO).to_array().map(f32::to_bits);
+    let mut edges = rustc_hash::FxHashMap::<_, i32>::default();
+    for triangle in corners {
+        for (from, to) in [(0, 1), (1, 2), (2, 0)] {
+            let (from, to) = (place(triangle[from]), place(triangle[to]));
+            if from < to {
+                *edges.entry((from, to)).or_default() += 1;
+            } else if to < from {
+                *edges.entry((to, from)).or_default() -= 1;
+            }
+        }
+    }
+    edges.values().all(|along| *along == 0)
+}
 
 fn bounds(corners: &Corners) -> (Vec3, Vec3) {
     let mut minimum = Vec3::splat(f32::INFINITY);
@@ -639,7 +699,7 @@ pub fn voxel_for_mesh(mesh: &ExportMesh, options: &VoxeliseOptions) -> f32 {
     let area = surface_area(&corners) * scale * scale;
     let wanted = (area / corners.len() as f64).sqrt() as f32;
 
-    match workable_voxel_for(area, wanted, 0.0) {
+    match workable_voxel_for(area, wanted, options) {
         Some(coarser) => coarser,
         None => wanted,
     }
@@ -843,15 +903,16 @@ pub(crate) fn estimated_vertices(area: f64, voxel_size: f32) -> f64 {
 /// [`voxelise_once`] calls this directly for the size it will actually import
 /// at, and a retry judging against an empty pool would coarsen to a size that
 /// still does not fit and then report success.
-fn workable_voxel_for(area: f64, voxel_size: f32, already_reserved: f64) -> Option<f32> {
+fn workable_voxel_for(area: f64, voxel_size: f32, options: &VoxeliseOptions) -> Option<f32> {
     let vertices = estimated_vertices(area, voxel_size);
     // Clamped to leave a thousandth of the pool, so that a caller which has
     // already filled it names a very coarse size rather than dividing by zero
     // and returning an infinity the retry would then import at. Nothing should
     // reach the clamp: `GrowthGuard` refuses an add long before the pool is
     // that full, and this is the backstop rather than the guard.
-    let headroom = (VERTEX_CAPACITY - already_reserved).max(VERTEX_CAPACITY / 1000.0);
-    let over = (estimated_bytes(area, voxel_size) / MAX_IMPORT_BYTES).max(vertices / headroom);
+    let headroom = (VERTEX_CAPACITY - options.already_reserved).max(VERTEX_CAPACITY / 1000.0);
+    let over =
+        (estimated_bytes(area, voxel_size) / options.most_bytes.max(1.0)).max(vertices / headroom);
     (over > 1.0).then(|| (voxel_size as f64 * over.sqrt()) as f32)
 }
 
@@ -860,10 +921,10 @@ fn preflight(
     minimum: Vec3,
     maximum: Vec3,
     voxel_size: f32,
-    already_reserved: f64,
+    options: &VoxeliseOptions,
 ) -> Result<(), ImportError> {
     let area = surface_area(corners);
-    if let Some(workable) = workable_voxel_for(area, voxel_size, already_reserved) {
+    if let Some(workable) = workable_voxel_for(area, voxel_size, options) {
         let extent = maximum - minimum;
         return Err(ImportError::Malformed(format!(
             "it is {:.0} x {:.0} x {:.0} mm, which at {:.3} mm would need about {:.1} GB: \
@@ -1725,23 +1786,60 @@ mod tests {
 
     const VOXEL: f32 = 0.5;
 
+    /// An import joining a pool that has so many vertices spoken for.
+    fn beside(already_reserved: f64) -> VoxeliseOptions {
+        VoxeliseOptions { already_reserved, ..VoxeliseOptions::at(VOXEL) }
+    }
+
+    /// Whoever asks may keep to less than an import may come to, and never to
+    /// more: the memory ceiling is one (issue 607).
+    #[test]
+    fn a_model_is_made_at_the_finest_size_the_ceiling_it_is_given_holds() {
+        let mut ball = Volume::new(VOXEL);
+        ball.seed_sphere(Vec3::ZERO, 20.0);
+        ball.mark_everything_dirty();
+        let (mesh, _) = ball.export_mesh();
+
+        let free = VoxeliseOptions::at(VOXEL);
+        let (whole, told) = voxelise(&mesh, &free).expect("it fits");
+        assert_eq!(told.voxel_mm, VOXEL);
+        let whole = crate::project::charged_body(&whole).total();
+
+        let ceiling = whole / 2;
+        let held = free.within(ceiling);
+        let (made, told) = voxelise(&mesh, &held).expect("it is made coarser");
+        let made = crate::project::charged_body(&made).total();
+        assert!(made <= ceiling, "{made} bytes under a ceiling of {ceiling}");
+        assert!(told.voxel_mm > VOXEL && told.coarsened_from_mm == VOXEL, "{told:?}");
+        assert!(
+            voxel_for_mesh(&mesh, &held) >= voxel_for_mesh(&mesh, &free),
+            "the size a model is suggested at does not know the ceiling"
+        );
+        assert_eq!(free.within(u64::MAX).most_bytes, MAX_IMPORT_BYTES);
+    }
+
     /// The workable-size arithmetic, tested without building anything: any
     /// input that actually trips the ceilings produces, by construction, a
     /// capacity-scale volume, which is not something a unit test should build.
     #[test]
     fn the_workable_voxel_grows_with_the_square_root_of_the_overshoot() {
         // A modest surface at a sane voxel fits and asks for nothing.
-        assert_eq!(workable_voxel_for(600.0, 0.25, 0.0), None, "a 10 mm cube at 0.25 mm fits");
+        assert_eq!(
+            workable_voxel_for(600.0, 0.25, &beside(0.0)),
+            None,
+            "a 10 mm cube at 0.25 mm fits"
+        );
 
         // A surface big enough to blow the vertex ceiling names a size...
         let area = 500_000.0; // mm^2, a large scanned model
-        let workable = workable_voxel_for(area, 0.05, 0.0).expect("this cannot fit at 0.05 mm");
+        let workable =
+            workable_voxel_for(area, 0.05, &beside(0.0)).expect("this cannot fit at 0.05 mm");
         assert!(workable > 0.05, "workable must be coarser than the refused size");
 
         // ...and that size, with the retry's own five percent margin, fits --
         // the fixpoint the coarsen-to-fit path depends on.
         assert_eq!(
-            workable_voxel_for(area, workable * 1.05, 0.0),
+            workable_voxel_for(area, workable * 1.05, &beside(0.0)),
             None,
             "the size the preflight names must itself pass the preflight"
         );
@@ -1779,7 +1877,7 @@ mod tests {
         let area = SHARE * VERTEX_CAPACITY / VERTEX_FACTOR * (voxel as f64 * voxel as f64);
 
         assert_eq!(
-            workable_voxel_for(area, voxel, 0.0),
+            workable_voxel_for(area, voxel, &beside(0.0)),
             None,
             "the fixture must fit an empty pool, or it is testing the wrong thing"
         );
@@ -1788,13 +1886,13 @@ mod tests {
         // needs. Below is the pair the plan asked for, as near as the ceilings
         // allow it to be built.
         let already = 0.8 * VERTEX_CAPACITY;
-        let workable = workable_voxel_for(area, voxel, already)
+        let workable = workable_voxel_for(area, voxel, &beside(already))
             .expect("20% of the pool cannot hold a 30% import");
         assert!(workable > voxel, "the import has to be told a COARSER size, not {workable}");
         // And the size it names fits in what is left, with the retry's margin:
         // the same fixpoint as above, now against a pool that is not empty.
         assert_eq!(
-            workable_voxel_for(area, workable * 1.05, already),
+            workable_voxel_for(area, workable * 1.05, &beside(already)),
             None,
             "the size named for a partly full pool must itself fit that pool"
         );
@@ -1818,14 +1916,14 @@ mod tests {
 
         for held in 0..3 {
             assert_eq!(
-                workable_voxel_for(area, voxel, each * held as f64),
+                workable_voxel_for(area, voxel, &beside(each * held as f64)),
                 None,
                 "import {} of four should still fit",
                 held + 1
             );
         }
         assert!(
-            workable_voxel_for(area, voxel, each * 3.0).is_some(),
+            workable_voxel_for(area, voxel, &beside(each * 3.0)).is_some(),
             "the fourth import must be refused rather than left to overflow the pool"
         );
     }
@@ -1839,7 +1937,7 @@ mod tests {
     /// lattice of one brick, or panics, depending on the model.
     #[test]
     fn an_import_into_a_full_pool_is_refused_with_a_finite_size() {
-        let workable = workable_voxel_for(500_000.0, 0.25, VERTEX_CAPACITY)
+        let workable = workable_voxel_for(500_000.0, 0.25, &beside(VERTEX_CAPACITY))
             .expect("a full pool cannot hold anything more");
         assert!(workable.is_finite(), "a full pool named {workable} as a voxel size");
         assert!(workable > 0.25);
@@ -2062,11 +2160,13 @@ mod tests {
     /// surface to build at a quarter of the voxel for the same answer: the
     /// wedge is one thickness all the way across, and what is lost is
     /// counted at its triangles' middles (issue 197).
-    fn thin_wedge() -> ExportMesh {
+    ///
+    /// `thinnest` is the share of 1.2 mm its thin end is thick.
+    fn thin_wedge(thinnest: f32) -> ExportMesh {
         let mut mesh = cube(Vec3::new(-100.0, -10.0, -0.6), Vec3::new(100.0, 10.0, 0.6));
         for p in &mut mesh.positions {
             let along = (p.x + 100.0) / 200.0;
-            p.z *= 0.05 + 0.95 * along;
+            p.z *= thinnest + (1.0 - thinnest) * along;
         }
         mesh
     }
@@ -2082,10 +2182,14 @@ mod tests {
     /// what this does.
     #[test]
     fn a_wall_thinner_than_a_voxel_makes_the_import_refine_itself() {
-        let mesh = thin_wedge();
+        let mesh = thin_wedge(0.05);
 
         // The control: told not to refine, it loses the plate's surface.
-        let asked = VoxeliseOptions { refine_to_resolve: false, ..VoxeliseOptions::at(VOXEL) };
+        let asked = VoxeliseOptions {
+            centre: false,
+            refine_to_resolve: false,
+            ..VoxeliseOptions::at(VOXEL)
+        };
         let (_, coarse) = voxelise(&mesh, &asked).expect("the plate should voxelise");
         let lost = coarse.lost_triangles as f64 / coarse.triangles.max(1) as f64;
         assert!(
@@ -2122,6 +2226,39 @@ mod tests {
             "refining to {} mm did not save any surface: {lost} lost before, {still_lost} after",
             refined.voxel_mm
         );
+    }
+
+    /// It stops at the first size that resolves the model, and not at the
+    /// finest it is allowed.
+    #[test]
+    fn an_import_that_one_halving_resolves_is_halved_once() {
+        let (_, refined) =
+            voxelise(&thin_wedge(0.12), &VoxeliseOptions::at(VOXEL)).expect("should voxelise");
+        let lost = refined.lost_triangles as f64 / refined.triangles.max(1) as f64;
+        assert_eq!(
+            (refined.voxel_mm, refined.refined_from_mm),
+            (VOXEL / 2.0, VOXEL),
+            "lost {lost}"
+        );
+        assert!(lost <= LOST_SURFACE_BUDGET, "the fixture still loses {lost}");
+    }
+
+    /// A finer try that does not fit comes back coarser than it was asked for,
+    /// and what was built at the size asked is kept: the pool here has room for
+    /// the wedge at that size, and not for four times its vertices.
+    #[test]
+    fn an_import_with_no_room_to_refine_is_kept_at_the_size_it_was_asked_for() {
+        let mesh = thin_wedge(0.05);
+        let corners: Corners =
+            mesh.triangles.iter().map(|at| at.map(|at| mesh.positions[at as usize])).collect();
+        let vertices = estimated_vertices(surface_area(&corners), VOXEL);
+        let options = VoxeliseOptions {
+            already_reserved: VERTEX_CAPACITY - 2.0 * vertices,
+            ..VoxeliseOptions::at(VOXEL)
+        };
+        let (_, report) = voxelise(&mesh, &options).expect("should voxelise");
+        let sizes = (report.voxel_mm, report.refined_from_mm, report.coarsened_from_mm);
+        assert_eq!(sizes, (VOXEL, 0.0, 0.0));
     }
 
     /// A model that does not need refining must not pay for it -- neither in
@@ -2415,6 +2552,7 @@ mod tests {
                 coarsen_to_fit: false,
                 refine_to_resolve: false,
                 already_reserved: 0.0,
+                most_bytes: MAX_IMPORT_BYTES,
             },
         )
         .expect("a sphere should voxelise");
@@ -2567,6 +2705,7 @@ mod tests {
                 coarsen_to_fit: false,
                 refine_to_resolve: false,
                 already_reserved: 0.0,
+                most_bytes: MAX_IMPORT_BYTES,
             },
         );
         // `Volume` has no `Debug`, so the success case cannot be unwrapped into
@@ -2591,15 +2730,46 @@ mod tests {
             triangles: vec![[0, 1, 2], [0, 2, 3]],
             slots: Vec::new(),
         };
-        assert!(
-            voxelise(&mesh, &VoxeliseOptions::at(VOXEL)).is_err(),
-            "a flat sheet produced a model rather than an error"
-        );
+        let refused = voxelise(&mesh, &VoxeliseOptions::at(VOXEL)).err().expect("a flat sheet");
+        assert!(refused.to_string().contains("only an open surface"), "{refused}");
+    }
+
+    /// A closed plate between two layers of voxels is not called open.
+    #[test]
+    fn a_plate_too_thin_for_the_voxel_is_refused_as_that() {
+        let plate = cube(Vec3::new(-5.0, 0.1 * VOXEL, -5.0), Vec3::new(5.0, 0.3 * VOXEL, 5.0));
+        let options = VoxeliseOptions {
+            centre: false,
+            refine_to_resolve: false,
+            ..VoxeliseOptions::at(VOXEL)
+        };
+        let refused = voxelise(&plate, &options).err().expect("nothing is left of it");
+        assert!(refused.to_string().contains("too thin at this size"), "{refused}");
     }
 
     #[test]
     fn an_empty_mesh_is_refused() {
         assert!(voxelise(&ExportMesh::default(), &VoxeliseOptions::at(VOXEL)).is_err());
+    }
+
+    /// Stopped before it or in the middle of it, it gives nothing; left alone,
+    /// it tells all of its part.
+    #[test]
+    fn a_stopped_making_gives_nothing() {
+        let mut ball = Volume::new(0.5);
+        ball.seed_sphere(Vec3::ZERO, 20.0);
+        let (mesh, _) = ball.export_mesh();
+        let options = VoxeliseOptions::at(0.5);
+        let whole = Progress::default();
+        assert!(voxelise_telling(&mesh, &options, whole.whole()).expect("made").is_some());
+        assert_eq!(whole.thousandths(), 1000);
+        let before = Progress::default();
+        before.stop();
+        let halfway = Progress::that_stops_at(500);
+        for progress in [before, halfway] {
+            assert!(voxelise_telling(&mesh, &options, progress.whole()).expect("read").is_none());
+            assert!(progress.thousandths() < 1000, "it was done to the end");
+        }
     }
 
     /// Rayon splits the work differently from run to run, so a `min` that
@@ -2660,6 +2830,7 @@ mod preflight_calibration {
                     coarsen_to_fit: false,
                     refine_to_resolve: false,
                     already_reserved: 0.0,
+                    most_bytes: MAX_IMPORT_BYTES,
                 },
             )
             .expect("the fixture should voxelise");
