@@ -6,6 +6,8 @@
 mod course;
 #[cfg(test)]
 mod course_tests;
+#[cfg(test)]
+pub(super) mod probe;
 mod store;
 mod trace;
 
@@ -357,6 +359,8 @@ impl MoveStroke {
 
     /// Write the way as it stands, where the steps from `from` on reach.
     fn write(&mut self, volume: &mut Volume, from: usize, skipping: Skipping) {
+        #[cfg(test)]
+        probe::lap(0);
         let boxes = self.boxes(from);
         let found = {
             let _scanning = tally::during(Part::Scanning);
@@ -376,6 +380,8 @@ impl MoveStroke {
             let grids = Grids::kept(&self.store);
             self.survey(volume, from, grids, skipping, 0).find(&boxes)
         };
+        #[cfg(test)]
+        probe::lap(1);
         let store = &self.store;
         for (owner, &(lo, hi)) in boxes.iter().enumerate() {
             let decide = |which, coord| match found.of(owner, coord) {

@@ -5464,7 +5464,7 @@ The paint's strokes went across the cores already, by a way of their own; a
 Move's paint, and any edit of a box of it, did not. The three grids share one plan
 (`volume/plan.rs`), and the mask and the paint one way across the cores
 (`volume/side_write.rs`). A Move tells each door what it cannot change
-(`LockedFills` in `brush/move_stroke.rs`): what lies outside every falloff, a
+(then `LockedFills`, now `Survey` in `brush/move_stroke/trace.rs`): what lies outside every falloff, a
 brick wholly protected, and a brick of one value where all the warp can read is
 that value. An edit of the mask marks the bricks that changed and those whose
 mesh reads them, no longer its whole box. What each operation leaves is the same
@@ -7676,10 +7676,11 @@ then doing the same work twice a frame. Three things were done:
 - **An edit says by the voxel what it leaves alone, and is told what the brick
   holds** (`Leave` in `volume.rs`), at the mask's and the paint's doors as at
   the field's. Move is the first to use it there: the lock knows which blocks of
-  4 voxels held one value (`brush/locked_fills.rs`), and a block that comes from
+  4 voxels held one value (now `brush/move_stroke/store.rs`), and a block that comes from
   one value and holds it is passed over. Blocks of 8 were tried and are slower.
 - **Of the moves of one frame only the last drag is laid**, and any that uses
-  its lock up (`Hani::move_to`): the next lays the whole drag anew.
+  its lock up: the next lays the whole drag anew. (Since issue 860 all that is new
+  of a drag is one pass.)
 - **What the paint is out by is worked out once**, as a lock is let go
   (`MoveStroke::leave_the_drift`).
 

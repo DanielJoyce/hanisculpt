@@ -302,6 +302,8 @@ impl Survey<'_> {
             let voxel = lo + IVec3::new(index % 4, index / 4 % 4, index / 16);
             let at = voxel.as_vec3();
             *source = self.past.of_free(at, self.until, free).map(|source| source.at);
+            #[cfg(test)]
+            super::probe::add(if free.is_some() { 4 } else { 5 }, 1);
             if self.skipping == Skipping::Off {
                 // From where it is, which is what the lock has of it.
                 *source = source.or(Some(at));

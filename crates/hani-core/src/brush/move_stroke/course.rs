@@ -142,7 +142,11 @@ impl Course {
     /// leaves it the share `free`.
     pub fn back(&self, mut at: Vec3, free: f32, from: usize) -> Vec3 {
         let mut step = from;
+        #[cfg(test)]
+        super::probe::add(0, 1);
         while step > 0 {
+            #[cfg(test)]
+            super::probe::add(1, 1);
             let nearest = self.nearest(step, |place| at.distance(place));
             if nearest.gap >= 0.0 {
                 step = step.saturating_sub(Reach::lasts(nearest.gap, self.reach.step));
@@ -188,7 +192,11 @@ impl Course {
         hi += SLACK;
         let mut step = self.steps();
         let mut reached = false;
+        #[cfg(test)]
+        super::probe::add(2, 1);
         while step > 0 {
+            #[cfg(test)]
+            super::probe::add(3, 1);
             if !reached && step < until {
                 return None;
             }
