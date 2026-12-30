@@ -123,7 +123,6 @@ impl Coarse {
     }
 
     /// What this one holds, in bytes.
-    #[cfg(test)]
     pub(super) fn held(&self) -> usize {
         size_of_val(self.blocks.as_slice())
     }

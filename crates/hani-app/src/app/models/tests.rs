@@ -177,14 +177,14 @@ fn a_mesh_is_made_ready_from_its_exemplar_alone() {
     assert!(same_field(&after.volume, &first.volume), "made again, it is not what it was");
     // The exemplar is what went in, whatever has been made of it.
     let located = library::library().locate(library::Kind::Shape, name).expect("there");
-    assert_eq!(&*located.at.bytes().expect("bytes"), gear.as_bytes());
+    assert_eq!(&*located.bytes().expect("bytes"), gear.as_bytes());
 }
 
 /// What was made is held to the bytes of its fields, and one longest not asked
 /// for goes (`app/cache.rs`).
 #[test]
 fn what_was_made_is_held_to_its_bytes() {
-    assert_eq!(made().most(), MOST_MADE_BYTES);
+    assert_eq!(made().most(), bounds::HERE.models);
     let name =
         keep("Ready gear weighed", gear_obj(9, 4.0, 6.0, 2.0).as_bytes(), "obj").expect("kept");
     forget_made();
@@ -248,13 +248,13 @@ proptest! {
             let model = keep_in(library, &name, &bytes, extension).expect("kept");
             let located = library.locate(library::Kind::Shape, model).expect("found");
             prop_assert_eq!(located.hash, Hash::of(&bytes));
-            prop_assert_eq!(&*located.at.bytes().expect("read"), &bytes[..]);
+            prop_assert_eq!(&*located.bytes().expect("read"), &bytes[..]);
         }
         let opened = Library::open(scratch.to_path_buf());
         let labels = opened.labels(library::Kind::Shape);
         prop_assert_eq!(labels.len(), 1);
         let located = opened.locate(library::Kind::Shape, labels[0]).expect("found again");
-        prop_assert_eq!(&*located.at.bytes().expect("read"), &bytes[..]);
+        prop_assert_eq!(&*located.bytes().expect("read"), &bytes[..]);
     }
 }
 

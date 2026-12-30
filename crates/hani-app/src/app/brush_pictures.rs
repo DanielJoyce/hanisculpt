@@ -33,7 +33,7 @@ use std::sync::{Arc, LazyLock};
 
 use hani_core::brush::alpha::Alpha;
 
-use super::cache::Cache;
+use super::cache::{Cache, bounds};
 #[cfg(test)]
 use super::library::Library;
 use super::library::{self, Kind, Located, Taken};
@@ -136,18 +136,18 @@ fn held(
     Ok((taken.label, alpha))
 }
 
-/// The most the pictures read come to, in bytes: 64 of the largest there is,
-/// 512 heights a side (arithmetic). One in hand is held by its brush.
-const MOST_PICTURE_BYTES: usize = 64 << 20;
+/// What a picture read comes to, in bytes.
+fn bytes_of(alpha: &Alpha) -> usize {
+    alpha.size() * alpha.size() * size_of::<f32>()
+}
 
 /// The pictures read, by what they are: two names of one picture are one
 /// picture, read once. One for the application and not `Hani`'s: a brush file
-/// is read, and a stamp made, where there is no `Hani`.
+/// is read, and a stamp made, where there is no `Hani`. One in hand is held by
+/// its brush. The bound is with the others (`app/cache/bounds.rs`).
 fn pictures() -> &'static Cache<Hash, Arc<Alpha>> {
-    static PICTURES: LazyLock<Cache<Hash, Arc<Alpha>>> = LazyLock::new(|| {
-        let bytes = |alpha: &Arc<Alpha>| alpha.size() * alpha.size() * size_of::<f32>();
-        Cache::of_bytes(MOST_PICTURE_BYTES, bytes)
-    });
+    static PICTURES: LazyLock<Cache<Hash, Arc<Alpha>>> =
+        LazyLock::new(|| Cache::of_bytes(bounds::HERE.pictures, |alpha| bytes_of(alpha)));
     &PICTURES
 }
 
@@ -179,7 +179,7 @@ pub(super) fn found_in(library: &Library, name: MapName) -> Result<(MapName, Arc
 fn picture_of(name: MapName, located: Option<Located>) -> Result<(MapName, Arc<Alpha>), String> {
     let located = located.ok_or_else(|| format!("there is no picture called {}", name.as_str()))?;
     let read = || {
-        let bytes = located.at.bytes()?;
+        let bytes = located.bytes_at_the_window()?;
         decode(name.as_str(), &bytes).map(Arc::new).map_err(|why| why.to_string())
     };
     let alpha = pictures().try_get_or_make(&located.hash, read)?;
@@ -189,13 +189,13 @@ fn picture_of(name: MapName, located: Option<Located>) -> Result<(MapName, Arc<A
 /// Forget the pictures read: the library is read again with the brushes,
 /// and what a name finds may have changed.
 pub(super) fn forget_kept() {
-    let_go();
+    pictures().clear();
 }
 
 /// Let every picture go, for the memory: each is read again when it is next
-/// wanted. Says how many bytes they came to.
+/// wanted. Says how many bytes came free.
 pub(super) fn let_go() -> usize {
-    pictures().clear()
+    pictures().let_go(bytes_of)
 }
 
 /// Ask for a picture and take it in. `None` when the dialog is dismissed.

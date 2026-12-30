@@ -91,6 +91,7 @@ mod leaning_tests;
 use std::ops::Deref;
 use std::sync::OnceLock;
 
+use contracts::debug_ensures;
 use glam::{IVec3, Mat3, Vec2, Vec3};
 use rayon::prelude::*;
 
@@ -517,6 +518,15 @@ impl Relief {
             samples * size_of::<f32>() + coarse::Coarse::bytes(lo, hi)
         };
         size_of_val(self.map.vectors.as_slice()) + LEVELS.iter().map(level).sum::<usize>()
+    }
+
+    /// What it holds now, in bytes: [`Relief::most_bytes`] without the sizes
+    /// that are not built.
+    #[debug_ensures(ret <= self.most_bytes())]
+    pub fn held_bytes(&self) -> usize {
+        let levels = self.levels.iter().filter_map(|level| level.get()?.as_ref());
+        let held = |level: &Level| size_of_val(level.field.layout().2) + level.coarse.held();
+        size_of_val(self.map.vectors.as_slice()) + levels.map(held).sum::<usize>()
     }
 }
 
@@ -1644,11 +1654,9 @@ mod tests {
         for map in maps {
             let relief = Relief::of(&map).expect("a shape");
             let said = relief.most_bytes();
+            assert!(relief.held_bytes() < said, "a size that is not built is said to be held");
             relief.build();
-            let levels = relief.levels.iter().filter_map(|level| level.get()?.as_ref());
-            let held: usize =
-                levels.map(|level| size_of_val(level.field.layout().2) + level.coarse.held()).sum();
-            assert_eq!(said, held + size_of_val(relief.map.vectors.as_slice()));
+            assert_eq!(said, relief.held_bytes());
             assert_eq!(said, relief.most_bytes());
         }
     }

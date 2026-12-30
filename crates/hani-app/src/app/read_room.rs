@@ -63,6 +63,9 @@ impl Machine {
 pub(crate) struct ReadRoom {
     ceiling: u64,
     machine: Machine,
+    /// What is known to be free whatever the machine says: see
+    /// [`ReadRoom::with_at_least`].
+    at_least: u64,
 }
 
 impl ReadRoom {
@@ -70,7 +73,16 @@ impl ReadRoom {
     /// what it can spare.
     #[cfg(test)]
     pub(crate) const fn under(ceiling: u64) -> Self {
-        Self { ceiling, machine: Machine::SILENT }
+        Self { ceiling, machine: Machine::SILENT, at_least: 0 }
+    }
+
+    /// The same, where `spare` bytes are known to be free though the machine
+    /// may say less: what it said before this application let some of its own
+    /// go, and that. A page's memory never shrinks, so in a browser the answer
+    /// does not move for what was let go, and elsewhere what was let go is not
+    /// all given back.
+    pub(super) fn with_at_least(self, spare: u64) -> Self {
+        Self { at_least: spare, ..self }
     }
 
     /// The memory ceiling, in bytes.
@@ -78,10 +90,11 @@ impl ReadRoom {
         self.ceiling
     }
 
-    /// The bytes a project may come to now, and what the machine said it can
-    /// spare where that is what holds it.
+    /// The bytes a project may come to now, and what the machine can spare
+    /// where that is what holds it.
     fn now(self) -> (u64, Option<u64>) {
-        match (self.machine.spare)().filter(|spare| *spare > 0) {
+        let said = (self.machine.spare)().unwrap_or(0);
+        match Some(said.max(self.at_least)).filter(|spare| *spare > 0) {
             Some(spare) if spare.max(LEAST) < self.ceiling => (spare.max(LEAST), Some(spare)),
             _ => (self.ceiling, None),
         }
@@ -131,8 +144,8 @@ pub(crate) struct Refusal {
     limit: u64,
     /// How many bytes the file has, or nought where that is not known.
     length: u64,
-    /// What the machine said it can spare, where the read was held to that
-    /// and not to the ceiling.
+    /// What the machine can spare, where the read was held to that and not to
+    /// the ceiling.
     spare: Option<u64>,
     /// What the machine has in all, where it says.
     total: Option<u64>,
@@ -150,10 +163,10 @@ impl Refusal {
         self.for_want_of_memory().then_some(self.limit)
     }
 
-    /// Whether it was refused for what the machine had to spare, and not by the
-    /// ceiling: with more to spare the same file opens.
-    pub(super) fn held_by_the_machine(&self) -> bool {
-        self.for_want_of_memory() && self.spare.is_some()
+    /// What the machine had to spare, where it was refused for that and not by
+    /// the ceiling: with more to spare the same file opens.
+    pub(super) fn held_by_the_machine(&self) -> Option<u64> {
+        self.spare.filter(|_| self.for_want_of_memory())
     }
 
     /// The words, after "could not read <file>: ". Held to the ceiling they
@@ -203,16 +216,17 @@ impl Refusal {
 /// Let go, for the memory, of what is kept only so as not to be made again: the
 /// models made ready, the shapes of maps and the brush pictures, each made
 /// again when it is next wanted. The panels' own pictures are not of a size to
-/// matter, and would be drawn again at once. Whether there was any.
-pub(super) fn let_what_is_kept_go() -> bool {
+/// matter, and would be drawn again at once. How many bytes came free: what the
+/// hand or a thread holds still is not among them.
+pub(super) fn let_what_is_kept_go() -> u64 {
     let gone = [super::models::let_go(), super::maps::let_go(), super::brush_pictures::let_go()];
-    gone.iter().sum::<usize>() > 0
+    gone.iter().sum::<usize>() as u64
 }
 
 impl Hani {
     /// What a project read now is held to.
     pub(super) fn read_room(&self) -> ReadRoom {
-        ReadRoom { ceiling: self.ceiling, machine: self.machine }
+        ReadRoom { ceiling: self.ceiling, machine: self.machine, at_least: 0 }
     }
 }
 

@@ -3,6 +3,7 @@
 //! Models made ready beside the window (issue 230). A test hears of a making
 //! when it hands the task on, and not before.
 
+use super::super::library;
 use super::super::models::{Model, Without};
 use super::super::test_support::{
     answers_of, app_of_its_own, centre_of_viewport, press, release, update,
@@ -138,6 +139,101 @@ fn a_choice_refused_in_a_browser_leaves_what_is_in_hand() {
     assert_eq!(app.inserts.waits_for(), None);
     press(&mut app, centre_of_viewport());
     assert!(app.inserts.press.is_some(), "{}", app.status);
+}
+
+/// The brushes read again, the name of the model in hand may find another file:
+/// that one is taken up in its place, so that the drag shows what is set down.
+/// One that is what it was stays in hand, and is not made again.
+#[test]
+fn the_model_in_hand_is_taken_up_again_when_the_brushes_are_read_again() {
+    for (beside_it, teeth) in [(true, [16, 17]), (false, [18, 19])] {
+        let name = format!("Gear read again {beside_it}");
+        let gear = kept(&name, teeth[0]);
+        let mut app = beside(&format!("Read again {beside_it}"), &[gear]);
+        app.makings.beside = beside_it;
+        let task = chosen(&mut app, gear);
+        heard(&mut app, task);
+        let first = app.inserts.lent.clone().expect("in hand");
+        let task = app.update(Message::Studio(StudioMessage::BrushesReloaded));
+        heard(&mut app, task);
+        let same = app.inserts.lent.as_ref().expect("in hand still");
+        assert!(Arc::ptr_eq(&first, same), "it was made again");
+
+        library::library().remove(library::Kind::Shape, gear).expect("it was there");
+        assert_eq!(kept(&name, teeth[1]), gear);
+        let task = app.update(Message::Studio(StudioMessage::BrushesReloaded));
+        assert!(app.inserts.lent.is_none() || !beside_it, "the old file's is in hand");
+        heard(&mut app, task);
+        assert_eq!(app.inserts.what, Some(Insert::Model(gear)));
+        let ceiling = app.read_room().ceiling();
+        let after = app.inserts.lent.as_ref().expect("in hand again");
+        assert!(after.is_still(gear, ceiling), "the old file's is in hand");
+        assert!(app.status.starts_with("brushes read again: "), "{}", app.status);
+    }
+}
+
+/// A making of the old file, under way as the brushes are read again, is ended,
+/// and that of the new one begun with nothing to wait for.
+#[test]
+fn a_making_of_the_old_file_is_ended_when_the_brushes_are_read_again() {
+    let gear = kept("Gear under way", 24);
+    let mut app = beside("Under way read again", &[gear]);
+    let of_the_old = chosen(&mut app, gear);
+    library::library().remove(library::Kind::Shape, gear).expect("it was there");
+    assert_eq!(kept("Gear under way", 25), gear);
+    let of_the_new = app.update(Message::Studio(StudioMessage::BrushesReloaded));
+    heard(&mut app, of_the_new);
+    let new = app.inserts.lent.clone().expect("in hand");
+    assert!(new.is_still(gear, app.read_room().ceiling()));
+    heard(&mut app, of_the_old);
+    let after = app.inserts.lent.as_ref().expect("in hand still");
+    assert!(Arc::ptr_eq(&new, after), "the old file's was taken for it");
+}
+
+/// One whose name finds nothing any more is put away and the reason said, made
+/// beside the window or not, though it was what was in hand before itself.
+#[test]
+fn a_model_in_hand_that_is_gone_is_put_away_when_the_brushes_are_read_again() {
+    for (beside_it, teeth) in [(true, 20), (false, 21)] {
+        let name = format!("Gear gone {beside_it}");
+        let gear = kept(&name, teeth);
+        let mut app = beside(&format!("Gone {beside_it}"), &[gear]);
+        app.makings.beside = beside_it;
+        for _ in 0..2 {
+            let task = chosen(&mut app, gear);
+            heard(&mut app, task);
+        }
+        assert!(app.inserts.lent.is_some());
+        library::library().remove(library::Kind::Shape, gear).expect("it was there");
+        let task = app.update(Message::Studio(StudioMessage::BrushesReloaded));
+        heard(&mut app, task);
+        assert!(app.inserts.lent.is_none());
+        assert_eq!(app.inserts.what, None, "{}", app.status);
+        assert!(app.status.starts_with(&name), "{}", app.status);
+        assert!(under_way(&app).is_none());
+    }
+}
+
+/// A model whose file was changed on the disk is not made ready, and its
+/// picture does not read the file again at every drawing; taken in again, it is
+/// put right.
+#[test]
+fn a_model_changed_on_the_disk_is_refused_until_it_is_taken_in_again() {
+    let scratch = hani_core::testing::Scratch::new("model-changed");
+    *library::library() = library::Library::open(scratch.join("library"));
+    let gear = kept("Gear changed", 22);
+    let items = std::fs::read_dir(scratch.join("library").join("items")).expect("items");
+    let file = items.map(|entry| entry.expect("an item").path()).next().expect("the gear");
+    let other = models::tests::gear_obj(22, 8.0, 12.0, 4.0);
+    std::fs::write(&file, &other).expect("written");
+    let mut asking = Asking::from(super::super::read_room::ROOMY);
+    assert!(models::ready_to_picture(gear, &asking).is_err());
+    asking.beside = true;
+    assert!(!models::is_yet_to_be_made(gear, &asking), "it is read at every drawing");
+    let why = models::ready(gear, Fineness::Preview, asking.room).err().expect("refused");
+    assert!(why.ends_with("changed on the disk since it was taken in"), "{why}");
+    assert_eq!(kept("Gear changed", 22), gear);
+    models::ready(gear, Fineness::Preview, asking.room).expect("it was put right");
 }
 
 /// Pictures are made one after another as they are asked for; one gives way to

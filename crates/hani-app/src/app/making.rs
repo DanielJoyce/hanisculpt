@@ -166,22 +166,54 @@ impl Hani {
         self.makings.wanted.retain(|wanted| *wanted != name);
         let waits = self.inserts.waits_for() == Some(name);
         match made {
-            Ok(ready) => {
-                if waits {
-                    self.inserts.lent = Some(ready);
-                    self.refresh_turn_picture();
-                } else {
-                    self.picture_while_it_is_there(name, ready);
-                }
-            }
+            Ok(ready) if !waits => self.picture_while_it_is_there(name, ready),
             Err(_) if !waits => {}
+            made => self.what_waits_was_made(name, made),
+        }
+    }
+
+    /// The model kept as `name`, which is in hand and waits, is ready; or it
+    /// cannot be, and is put away again with the reason.
+    fn what_waits_was_made(&mut self, name: MapName, made: Result<Arc<Ready>, String>) {
+        match made {
+            Ok(ready) => {
+                self.inserts.lent = Some(ready);
+                self.refresh_turn_picture();
+            }
             Err(why) => {
                 // As it was before, where that is of the same insert brush.
                 let before = self.makings.before.take();
                 let before = before.filter(|what| self.inserts.group_holds(*what));
                 self.add_changed(AddMessage::Chosen(before));
+                // That one was refused too, where it is made at once.
+                if !self.makings.beside && self.inserts.waits_for() == Some(name) {
+                    self.add_changed(AddMessage::Chosen(None));
+                }
                 self.say(format!("{}: {why}", name.as_str()));
             }
+        }
+    }
+
+    /// The library was read again, and the name of the model in hand may find
+    /// another file, or none: it is taken up again, as a press would make it,
+    /// and one that is what it was stays in hand.
+    pub(super) fn take_the_model_up_again(&mut self) {
+        // What is being made may be of the file from before. If it is wanted
+        // still, it is begun again after this message.
+        if let Some(under_way) = self.makings.under_way.take() {
+            under_way.progress.stop();
+        }
+        let Some(Insert::Model(name)) = self.inserts.what else {
+            return;
+        };
+        let room = self.read_room();
+        if self.inserts.lent.as_ref().is_some_and(|ready| ready.is_still(name, room.ceiling())) {
+            return;
+        }
+        self.inserts.lent = None;
+        if !self.makings.beside {
+            let made = models::ready(name, Fineness::Preview, room);
+            self.what_waits_was_made(name, made);
         }
     }
 

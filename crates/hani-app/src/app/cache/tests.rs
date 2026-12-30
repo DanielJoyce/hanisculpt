@@ -103,6 +103,37 @@ fn two_that_ask_at_once_are_given_the_same_one() {
     assert_eq!((cache.made(), cache.len()), (1, 1));
 }
 
+/// Nor is there a moment between looking whether another made it first and
+/// keeping it: each is weighed before that, and here waits there until the
+/// other is weighed as well.
+#[test]
+fn two_made_at_once_are_one_however_they_fall() {
+    static BOTH_WEIGH: Barrier = Barrier::new(2);
+    let cache = Cache::of_bytes(100, |_: &Arc<u8>| {
+        BOTH_WEIGH.wait();
+        1
+    });
+    let ask = || cache.get_or_make(&0_u8, || Arc::new(7));
+    let (one, other) = std::thread::scope(|scope| {
+        let (one, other) = (scope.spawn(ask), scope.spawn(ask));
+        (one.join().expect("made"), other.join().expect("made"))
+    });
+    assert!(Arc::ptr_eq(&one, &other), "two that asked at once were given two");
+    assert_eq!((cache.made(), cache.len(), cache.weight()), (1, 1, 1));
+}
+
+/// What is let go for the memory is counted where it came free, by what it held
+/// and not by what it was weighed at.
+#[test]
+fn what_another_holds_is_let_go_and_not_counted() {
+    let cache = Cache::of_bytes(100, |_: &Arc<usize>| 10);
+    let held = [3, 4, 5].map(|bytes| cache.get_or_make(&bytes, || Arc::new(bytes)));
+    let three = held.into_iter().next().expect("three");
+    assert_eq!(cache.let_go(|bytes| *bytes), 9);
+    assert_eq!((*three, cache.len(), cache.weight()), (3, 0, 0));
+    assert_eq!(cache.let_go(|bytes| *bytes), 0);
+}
+
 /// A panic in what makes, or in what looks, leaves the cache as it was and
 /// open to the next who asks.
 #[test]
@@ -125,6 +156,7 @@ fn a_panic_while_making_leaves_it_whole() {
 enum Step {
     Ask(u8),
     Put(u8, usize),
+    Keep(u8, usize),
     Remove(u8),
     View,
 }
@@ -133,6 +165,7 @@ fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         3 => (0..12_u8).prop_map(Step::Ask),
         4 => (0..12_u8, 0..60_usize).prop_map(|(key, weight)| Step::Put(key, weight)),
+        2 => (0..12_u8, 0..60_usize).prop_map(|(key, weight)| Step::Keep(key, weight)),
         1 => (0..12_u8).prop_map(Step::Remove),
         1 => Just(Step::View),
     ]
@@ -159,6 +192,12 @@ proptest! {
                     list.retain(|(held, ..)| *held != key);
                     list.push((key, weight, view));
                     cache.put(key, weight);
+                }
+                Step::Keep(key, weight) => {
+                    let at = list.iter().position(|(held, ..)| *held == key);
+                    let first = at.map_or(weight, |at| list.remove(at).1);
+                    list.push((key, first, view));
+                    prop_assert_eq!(cache.keep(key, weight), first);
                 }
                 Step::Remove(key) => {
                     list.retain(|(held, ..)| *held != key);

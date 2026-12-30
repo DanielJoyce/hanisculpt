@@ -26,10 +26,9 @@
 //!   another voxel, it is made again from the mesh, never from what was
 //!   made before, so nothing wears with use.
 //! * **What was made is a cache** ([`forget_made`]): held in memory for the
-//!   session, at most [`MOST_MADE_BYTES`] of it, what was asked for longest
-//!   ago let go first (`app/cache.rs`), and gone when the application closes.
-//!   Nothing of it is on the disk, and throwing it away costs only the making
-//!   again.
+//!   session, up to a bound (`app/cache/bounds.rs`), what was asked for longest
+//!   ago let go first, and gone when the application closes. Nothing of it is on
+//!   the disk, and throwing it away costs only the making again.
 //! * **It is done beside the window** where there are threads: `app/making.rs`
 //!   for what is in hand and for the pictures, a long work as it is set down.
 //! * **Not super large**: an exemplar over [`MOST_BYTES`] is refused when it
@@ -45,7 +44,7 @@ use hani_core::progress::{Progress, Stretch};
 use hani_core::solid::Form;
 
 use super::adding::Kind;
-use super::cache::Cache;
+use super::cache::{Cache, bounds};
 use super::library::{self, BuiltInItem, Library};
 use super::maps::MapName;
 use super::read_room::ReadRoom;
@@ -114,10 +113,6 @@ pub(super) const READABLE: crate::files::Readable = crate::files::Readable {
 /// How many of its own voxels a mesh's preview is across its longest
 /// side: enough to see what it is in a picture and while it is dragged.
 const PREVIEW_ACROSS: f32 = 96.0;
-
-/// The most of what was made that is held, in bytes of field: past it what was
-/// asked for longest ago is let go. A few figures' worth.
-pub(super) const MOST_MADE_BYTES: usize = 768 * 1024 * 1024;
 
 /// How many exemplars are remembered as refused.
 const MOST_REFUSALS: usize = 1024;
@@ -358,6 +353,11 @@ impl Ready {
         Some(Self { volume, extent, meshed, serial, charged: 0, key: None })
     }
 
+    /// What it takes in memory, in bytes.
+    fn bytes(&self) -> usize {
+        self.volume.stats().resident_bytes
+    }
+
     /// Whether this is what is kept under `key`, and `ceiling` holds it.
     fn is_for(&self, key: &Key, ceiling: u64) -> bool {
         self.key.as_ref() == Some(key) && self.charged <= ceiling
@@ -390,20 +390,18 @@ struct Key {
 
 /// What has been made, by what it was made from. One for the application and
 /// not `Hani`'s: it is made on threads that have no `Hani`, and asked for by
-/// functions that have none. One of more than [`MOST_MADE_BYTES`] by itself is
-/// given to who asked and not kept: what is in hand holds its own
-/// (`AddState::lent`).
+/// functions that have none. One of more than the bound by itself is given to
+/// who asked and not kept: what is in hand holds its own (`AddState::lent`).
 fn made() -> &'static Cache<Key, Arc<Ready>> {
-    static MADE: LazyLock<Cache<Key, Arc<Ready>>> = LazyLock::new(|| {
-        Cache::of_bytes(MOST_MADE_BYTES, |ready| ready.volume.stats().resident_bytes)
-    });
+    static MADE: LazyLock<Cache<Key, Arc<Ready>>> =
+        LazyLock::new(|| Cache::of_bytes(bounds::HERE.models, |ready| ready.bytes()));
     &MADE
 }
 
 /// Throw away everything that was made, and what was refused. Nothing breaks:
 /// what is wanted again is made again from its exemplar.
 pub(super) fn forget_made() {
-    let_go();
+    made().clear();
     refusals().clear();
 }
 
@@ -416,10 +414,17 @@ pub(super) fn made_at(hash: Hash) -> (usize, usize) {
     (drags, of_it.len() - drags)
 }
 
+/// What the models kept come to, in bytes.
+#[cfg(test)]
+pub(super) fn weight() -> usize {
+    made().weight()
+}
+
 /// Let what was made go, for the memory. What was refused stays known.
-/// Says how many bytes it came to.
+/// Says how many bytes came free: not those of the one in hand, or of one being
+/// set down.
 pub(super) fn let_go() -> usize {
-    made().clear()
+    made().let_go(Ready::bytes)
 }
 
 /// Whether the model whose exemplar is `hash` has been made at
@@ -602,7 +607,11 @@ pub(super) fn made_ready(
     if let Some(ready) = made().get_if(&key, |ready| ready.charged <= room.ceiling()) {
         return Ok(Some(ready));
     }
-    let bytes = located.at.bytes()?;
+    let bytes = located.bytes().inspect_err(|_| {
+        // Gone or changed on the disk: a picture does not read it again at every
+        // drawing. Taken in hand it is, and so once the brushes are read again.
+        refusals().put(located.hash, None);
+    })?;
     let ready = match make(&bytes, &extension, fineness, room, stretch) {
         Ok(Some(ready)) => Arc::new(Ready { key: Some(key), ..ready }),
         Ok(None) => return Ok(None),
@@ -616,8 +625,7 @@ pub(super) fn made_ready(
         }
     };
     refusals().remove(&located.hash);
-    made().put(key, ready.clone());
-    Ok(Some(ready))
+    Ok(Some(made().keep(key, ready)))
 }
 
 /// Make an exemplar the field that is set down. `None` if it was stopped.

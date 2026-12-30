@@ -30,14 +30,22 @@
 //! [`Cache::get_or_make`] lets the lock go while it makes. Another thread is
 //! not held up by a model of seconds, and a panic in what makes leaves the
 //! cache as it was. Two that ask for the same thing at once may each make it:
-//! the first to be done is kept, and both are given that one.
+//! the first to be done is kept, and both are given that one ([`Cache::keep`]).
+//!
+//! # The bounds of the large ones
+//!
+//! Those counted in hundreds of megabytes are in `app/cache/bounds.rs`, together,
+//! smaller in a browser. [`Cache::let_go`] empties one of them for the memory and
+//! says how much of it came free.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::hash::Hash;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use contracts::debug_ensures;
+
+pub(super) mod bounds;
 
 /// A bounded cache. See the module documentation.
 pub(super) struct Cache<K, V> {
@@ -106,6 +114,22 @@ impl<K: Clone + Eq + Hash, V> Kept<K, V> {
         entry.view = self.view;
         Some(&entry.value)
     }
+
+    /// Keep `value`, of `weight`, under `key`, where nothing is, and trim to
+    /// `most`.
+    fn insert(&mut self, key: K, value: V, weight: usize, most: usize) {
+        self.asked += 1;
+        #[cfg(test)]
+        {
+            self.made += 1;
+        }
+        if weight > most && self.view.is_none() {
+            return;
+        }
+        self.weight += weight;
+        self.entries.insert(key, Entry { value, weight, asked: self.asked, view: self.view });
+        self.trim(most);
+    }
 }
 
 impl<K: Clone + Eq + Hash, V: Clone> Cache<K, V> {
@@ -171,18 +195,22 @@ impl<K: Clone + Eq + Hash, V: Clone> Cache<K, V> {
         let weight = (self.weigh)(&value);
         let mut kept = self.kept();
         kept.remove(&key);
-        kept.asked += 1;
-        #[cfg(test)]
-        {
-            kept.made += 1;
+        kept.insert(key, value, weight, self.most);
+    }
+
+    /// Keep `value` under `key` as [`Cache::put`] does, unless another came to
+    /// be kept there first, and give the one that is: `value` or that. It is
+    /// weighed before the lock is taken, and looked for and kept under one, so
+    /// that no two who made the same thing are given two.
+    #[debug_ensures(self.is_whole())]
+    pub(super) fn keep(&self, key: K, value: V) -> V {
+        let weight = (self.weigh)(&value);
+        let mut kept = self.kept();
+        if let Some(first) = kept.touch(&key) {
+            return first.clone();
         }
-        if weight > self.most && kept.view.is_none() {
-            return;
-        }
-        let entry = Entry { value, weight, asked: kept.asked, view: kept.view };
-        kept.weight += weight;
-        kept.entries.insert(key, entry);
-        kept.trim(self.most);
+        kept.insert(key, value.clone(), weight, self.most);
+        value
     }
 
     /// What is kept under `key`, or what `make` makes, kept from now on. The
@@ -195,13 +223,7 @@ impl<K: Clone + Eq + Hash, V: Clone> Cache<K, V> {
         if let Some(value) = self.get(key) {
             return Ok(value);
         }
-        let made = make()?;
-        // Another may have made it meanwhile, and its is the one others have.
-        if let Some(value) = self.get(key) {
-            return Ok(value);
-        }
-        self.put(key.clone(), made.clone());
-        Ok(made)
+        make().map(|made| self.keep(key.clone(), made))
     }
 
     /// [`Cache::try_get_or_make`], of what can always be made.
@@ -226,14 +248,16 @@ impl<K: Clone + Eq + Hash, V: Clone> Cache<K, V> {
         kept.weight = kept.entries.values().map(|entry| entry.weight).sum();
     }
 
-    /// Let everything go, and say what it weighed.
-    pub(super) fn clear(&self) -> usize {
-        let gone = {
-            let mut kept = self.kept();
-            kept.weight = 0;
-            std::mem::take(&mut kept.entries)
-        };
-        gone.values().map(|entry| entry.weight).sum()
+    /// Let everything go.
+    pub(super) fn clear(&self) {
+        drop(self.taken_out());
+    }
+
+    /// Everything that was kept, which is not any more.
+    fn taken_out(&self) -> HashMap<K, Entry<V>> {
+        let mut kept = self.kept();
+        kept.weight = 0;
+        std::mem::take(&mut kept.entries)
     }
 
     /// What holds between any two calls: the weight is that of what is kept,
@@ -273,6 +297,16 @@ impl<K: Clone + Eq + Hash, V: Clone> Cache<K, V> {
     #[cfg(test)]
     pub(super) fn made(&self) -> usize {
         self.kept().made
+    }
+}
+
+impl<K: Clone + Eq + Hash, T> Cache<K, Arc<T>> {
+    /// Let everything go, for the memory, and say how many bytes came free: the
+    /// `bytes` of each that nothing else holds. What the hand or a thread has
+    /// still takes its memory, and is not counted.
+    pub(super) fn let_go(&self, bytes: impl Fn(&T) -> usize) -> usize {
+        let gone = self.taken_out().into_values();
+        gone.filter_map(|entry| Arc::into_inner(entry.value)).map(|value| bytes(&value)).sum()
     }
 }
 

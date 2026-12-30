@@ -19,8 +19,8 @@
 //!   taken in at the start and left as it is (`app/library/moving.rs`).
 //! * **Making them shapes.** A map is made a shape once, when it is first
 //!   wanted ([`relief`]), its finer sizes built when it is taken up
-//!   ([`take_up`]). The shapes last asked for are kept, up to
-//!   [`MOST_SHAPE_BYTES`], and one in hand is held by what has it in hand
+//!   ([`take_up`]). The shapes last asked for are kept, up to a bound
+//!   (`app/cache/bounds.rs`), and one in hand is held by what has it in hand
 //!   (`AddState::shape`). What each takes: `what_a_stamp_costs` in the core.
 //!
 //! In a browser there is no directory: a map taken in is held for the
@@ -31,7 +31,7 @@ use std::sync::{Arc, LazyLock};
 
 use hani_core::solid::{BuiltInMap, MAX_MAP_SIZE, Relief, VectorMap};
 
-use super::cache::Cache;
+use super::cache::{Cache, bounds};
 #[cfg(test)]
 use super::library::Library;
 use super::library::{self, BuiltInItem, Kind, Located};
@@ -187,19 +187,12 @@ enum Made {
     Kept(Hash),
 }
 
-/// The most the shapes kept come to, in bytes, every size of each counted
-/// ([`Relief::most_bytes`]). The three that come with the application are
-/// 35 MB together, one that leans three half-widths past its square is 115 MB,
-/// and the largest there is, whose finest size is the most a region holds, is
-/// 330 MB (arithmetic): so any one map is kept, and two of the largest by
-/// turns are each made again.
-const MOST_SHAPE_BYTES: usize = 384 << 20;
-
-/// The shapes kept. One for the application and not `Hani`'s: a brush's
-/// picture asks for them, and that is made where there is no `Hani`.
+/// The shapes kept, every size of each counted, built or not
+/// ([`Relief::most_bytes`]). One for the application and not `Hani`'s: a
+/// brush's picture asks for them, and that is made where there is no `Hani`.
 fn shapes() -> &'static Cache<Made, Arc<Relief>> {
     static SHAPES: LazyLock<Cache<Made, Arc<Relief>>> =
-        LazyLock::new(|| Cache::of_bytes(MOST_SHAPE_BYTES, |shape| shape.most_bytes()));
+        LazyLock::new(|| Cache::of_bytes(bounds::HERE.shapes, |shape| shape.most_bytes()));
     &SHAPES
 }
 
@@ -256,7 +249,7 @@ fn shape_of(map: MapOf, located: Option<Located>) -> Result<Arc<Relief>, String>
     shapes().try_get_or_make(&made, || {
         let read = match (map, located) {
             (MapOf::BuiltIn(kind), _) => kind.map(),
-            (_, Some(located)) => read_bytes(&located.at.bytes()?)?,
+            (_, Some(located)) => read_bytes(&located.bytes_at_the_window()?)?,
             (_, None) => unreachable!("said above"),
         };
         let shape = Relief::of(&read).map_err(|why| format!("{}: {why}", map.label()))?;
@@ -265,9 +258,10 @@ fn shape_of(map: MapOf, located: Option<Located>) -> Result<Arc<Relief>, String>
 }
 
 /// Let every shape go, for the memory: each is made again when it is next
-/// wanted. Says how many bytes they came to.
+/// wanted. Says how many bytes came free: of the sizes that were built, of the
+/// shapes that nobody has in hand or is building.
 pub(super) fn let_go() -> usize {
-    shapes().clear()
+    shapes().let_go(Relief::held_bytes)
 }
 
 /// The most the shapes kept may come to, what they do, and how many were ever

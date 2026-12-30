@@ -210,10 +210,13 @@ of 256 pixels a side (a tenth of them the same as another) and 100 maps of
 | Of that, reading the note (400 lines) | 0.24 |
 | The two folders listed, as the stores did at the start before (median of 9) | 0.16 to 0.31 |
 | Opening a library that is not there | 0.02 to 0.11 |
+| A file hashed as it is read, 1 MiB of it (median of 9) | 4.4 |
+| The same, 128 MiB | 558 |
 
 The build machine is an Intel i7-10850H, 12 threads, with the scratch
 directory on tmpfs, and it was shared with other builds while these ran
-(load average 27 to 32): the spread is that. So a start with nothing new
+(load average 27 to 32): the spread is that. The two rows of hashing are from
+a later run that had the machine to itself (load average 6). So a start with nothing new
 costs about 2 ms more than before with 400 files: a look at each file's
 size and time, the index and the note read, and the `items` directory
 listed for the sweep. That is more than the hashing of what is new, which
@@ -307,16 +310,24 @@ second writer of the undo entry. What the window is held for is in
 [`PERFORMANCE.md`](PERFORMANCE.md).
 
 **What was made is a cache**, held in memory for the session, under the
-exemplar's hash and the fineness it was made at: at most 768 MiB of field,
+exemplar's hash and the fineness it was made at: at most 768 MiB of field
+(256 in a browser),
 what was asked for longest ago let go first. One larger than that by itself
 is not kept: the brush in hand holds it, and its pictures are drawn as it is
 made. Nothing of it is on the disk; it is thrown away when the application
 closes, when brushes are read again, and before Open refuses a sculpt for want
 of memory, and what is wanted after that is made again from its exemplar.
-The shapes of maps are kept the same way, at most 384 MiB of them, and the
-brush pictures, at most 64 (`app/cache.rs`).
+The shapes of maps are kept the same way, at most 384 MiB of them (128 in a
+browser), and the brush pictures, at most 64 (24): `app/cache.rs`, and the
+bounds in `app/cache/bounds.rs`.
 Nothing breaks when it is gone
 (`a_mesh_is_made_ready_from_its_exemplar_alone`).
+
+**An item's file is checked against its hash as it is read.** One changed on
+the disk since it was taken in is refused as a missing one is, and taken in
+again it is put right. A model's is always checked. A picture's or a map's is
+read on the thread that draws, and one of more than 1 MiB, 4.4 ms of hashing,
+is taken as it is.
 
 **Not super large.** An exemplar over the limit is refused when it is
 added, with its size and the limit on the status line: 256 MiB for a body's

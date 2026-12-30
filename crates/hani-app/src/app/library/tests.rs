@@ -340,6 +340,44 @@ fn an_item_that_cannot_be_written_leaves_the_library_as_it_was() {
     assert_eq!(Library::open(scratch.library()).index, library.index);
 }
 
+/// An item's file changed on the disk is not handed out as the item, nor what
+/// is read from it kept under the item's hash; taken in again it is put right,
+/// though it was as long. At the window one too long to hash there is taken as
+/// it is.
+#[test]
+fn a_file_changed_on_the_disk_is_not_the_item() {
+    use crate::app::{brush_pictures, maps};
+    let scratch = Scratch::new("changed");
+    let mut library = Library::open(scratch.library());
+    let long = MOST_HASHED_AT_THE_WINDOW + 1;
+    let items = [
+        (Kind::Height, "Lichen", "png", png(3), png(4)),
+        (Kind::Vector, "Fold", "exr", exr(0.5), exr(0.7)),
+        (Kind::Colour, "Long", "png", vec![1; long], vec![2; long]),
+    ];
+    for (kind, called, extension, was, now) in items {
+        library.take_in(kind, name(called), &was, extension).unwrap();
+        let located = library.locate(kind, name(called)).unwrap();
+        assert_eq!(&*located.bytes().unwrap(), &was[..]);
+        let Where::File(path) = &located.at else { panic!("it is in a file") };
+        std::fs::write(path, &now).unwrap();
+        let why = located.bytes().unwrap_err();
+        assert_eq!(why, format!("{}: changed on the disk since it was taken in", path.display()));
+        match kind {
+            Kind::Height => assert_eq!(brush_pictures::found_in(&library, name(called)), Err(why)),
+            Kind::Vector => {
+                let shape = maps::relief_in(&library, maps::MapOf::Named(name(called)));
+                assert_eq!(shape.err(), Some(why));
+            }
+            _ => assert_eq!(&*located.bytes_at_the_window().unwrap(), &now[..]),
+        }
+        library.take_in(kind, name(called), &was, extension).unwrap();
+        assert_eq!(&*located.bytes().expect("put right"), &was[..]);
+        std::fs::remove_file(path).unwrap();
+        assert!(located.bytes().is_err() && located.bytes_at_the_window().is_err());
+    }
+}
+
 /// The folders used before, with a brush file naming what is in them.
 struct Before {
     scratch: Scratch,
@@ -661,4 +699,14 @@ fn what_the_library_costs_a_start() {
     let none = Library::open(scratch.join("empty"));
     drop(none);
     println!("opening no library at all: {:.3} ms", started.elapsed().as_secs_f64() * 1000.0);
+    // What it costs to check a file as it is read.
+    for long in [MOST_HASHED_AT_THE_WINDOW, 128 << 20] {
+        let bytes: Vec<u8> = (0..long).map(|at| (at * 31 % 251) as u8).collect();
+        let took = (0..9).map(|_| {
+            let started = std::time::Instant::now();
+            assert_ne!(Hash::of(&bytes), Hash::of(b"another"));
+            started.elapsed().as_secs_f64() * 1000.0
+        });
+        println!("{} MiB hashed: median {:.2} ms of 9", long >> 20, median(took.collect()));
+    }
 }

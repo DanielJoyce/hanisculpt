@@ -203,7 +203,7 @@ fn a_body_added_to_a_new_insert_brush_is_set_down_in_a_new_document() {
     assert_eq!(app.doc.active_volume().paint().is_empty(), painted, "paint came with it");
     // The exemplar is the bytes that were kept, whatever was made of it.
     let located = library::library().locate(library::Kind::Shape, model).expect("there");
-    assert_eq!(Hash::of(&located.at.bytes().expect("bytes")), item.hash);
+    assert_eq!(Hash::of(&located.bytes().expect("bytes")), item.hash);
 }
 
 /// Models taken in from files, chosen from the row, renamed, taken out:

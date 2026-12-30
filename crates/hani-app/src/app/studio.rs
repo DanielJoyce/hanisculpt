@@ -528,6 +528,7 @@ impl Hani {
                 self.inserts.forget_the_shape();
                 self.status =
                     format!("brushes read again: {} of your own", self.studio.presets.list.len());
+                self.take_the_model_up_again();
                 return Task::none();
             }
             _ => {}

@@ -5,6 +5,7 @@
 
 use super::adding::{Insert, Kind, Setup};
 use super::cache::Cache;
+use super::cache::bounds::Bounds;
 use super::insert_brushes::ModelPictures;
 use super::maps::{self, MapName, MapOf};
 use super::models::{self, Fineness, MOST_MODELS, Model};
@@ -12,7 +13,7 @@ use super::paint_preview::PaintPictures;
 use super::pictures::Pictures;
 use super::presets::{self, Preset};
 use super::pressing::{self, Screen};
-use super::read_room::ROOMY;
+use super::read_room::{ROOMY, let_what_is_kept_go};
 use super::swatch::{MOST_TILES, Tiles};
 use super::test_support::{app, app_of_its_own, press, release, update};
 use super::{Hani, Message, brush_pictures, library};
@@ -191,6 +192,42 @@ fn what_a_name_found_before_is_let_go_when_the_brushes_are_read_again() {
     assert_ne!(app.tile_picture(&brush).handle.id(), tile, "the tile is of the old file");
 }
 
+/// What is let go for the memory is what comes free: of a map the sizes that
+/// were built, and of what the hand has nothing.
+#[test]
+fn what_is_let_go_is_counted_as_it_comes_free() {
+    let (one, other) = (MapOf::Named(taken_in(0, 0.2)), MapOf::Named(taken_in(1, 0.2)));
+    let in_hand = maps::relief(other).expect("a shape");
+    let shape = maps::relief(one).expect("a shape").held_bytes();
+    assert!(shape < in_hand.most_bytes() / 2, "it was built whole");
+    let picture = brush_pictures::take_in("scratches.png", &a_picture_file(0, 64));
+    let picture = picture.map(|(_, read)| read.size() * read.size() * 4).expect("a picture");
+    let gear = models::tests::gear_obj(9, 9.0, 12.0, 4.0);
+    let gear = models::keep("Gear let go", gear.as_bytes(), "obj").expect("kept");
+    let ready = models::ready(gear, Fineness::Preview, ROOMY).expect("ready");
+    assert_eq!(let_what_is_kept_go(), (shape + picture) as u64);
+    let model = ready.volume.stats().resident_bytes as u64;
+    drop(ready);
+    assert_eq!(let_what_is_kept_go(), 0, "it was all let go");
+    models::ready(gear, Fineness::Preview, ROOMY).expect("ready");
+    assert_eq!(let_what_is_kept_go(), model);
+}
+
+/// In a browser the three bounds are a tenth of the page, and one ordinary
+/// large model with its drag, or one large map, is kept there still.
+#[test]
+fn a_browser_keeps_less_and_one_large_thing_still_fits() {
+    let (desktop, browser) = (Bounds::of(false), Bounds::of(true));
+    assert_eq!(super::cache::bounds::HERE, desktop);
+    let all = |bounds: Bounds| (bounds.models + bounds.shapes + bounds.pictures) as u64;
+    assert!(all(browser) <= (4 << 30) / 10, "{} of a page", all(browser));
+    let large = maps::relief(MapOf::Named(taken_in(0, 3.0))).expect("a shape").most_bytes();
+    for bounds in [desktop, browser] {
+        // `docs/LIBRARY.md`: a figure of 130 MB, and a mesh's 114 and 19.
+        assert!(bounds.models >= 133_000_000 && bounds.shapes >= large, "{bounds:?}, {large}");
+    }
+}
+
 /// However many brush pictures are shown, what is kept of them is within its
 /// bound.
 #[test]
@@ -221,8 +258,8 @@ fn resident() -> f64 {
     pages * 4096.0 / f64::from(1 << 20)
 }
 
-/// What is held once every map, model and brush picture of a library was shown
-/// once, and what a frame of the brush palette and of the paint rack costs. A
+/// What is held once every map of a library was taken up, every size of it
+/// built, and every model and brush picture of it asked for; and what a frame of the brush palette and of the paint rack costs. A
 /// measurement, run by hand in release: `HANI_CARGO_ALONE=1
 /// scripts/cargo-serial.sh test --release -p hani-app -- --ignored --nocapture
 /// what_the_caches_hold`.
@@ -288,6 +325,10 @@ fn what_the_caches_hold() {
         }
         told(what);
     }
-    super::read_room::let_what_is_kept_go();
-    told("what is kept let go");
+    let mib = |bytes: usize| bytes as f64 / f64::from(1 << 20);
+    let kept = [models::weight(), maps::most_weight_and_made().1].map(mib);
+    let pictures = mib(brush_pictures::most_weight_and_made().1);
+    eprintln!("kept: models {:.0} MiB, maps {:.0}, pictures {pictures:.0}", kept[0], kept[1]);
+    let freed = let_what_is_kept_go();
+    told(&format!("what is kept let go, {:.0} MiB of it free", mib(freed as usize)));
 }

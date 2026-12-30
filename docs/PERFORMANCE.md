@@ -8260,12 +8260,13 @@ and pressure rise and fall together, and by 0.00001 where one dab is all there i
 
 ### What is kept so as not to be made twice has a bound (2026-12-30, issue 460)
 
-Not a change made for speed. The memory of the process after each thing of a library
-was shown once, by `what_the_caches_hold`, release, on the build machine to itself
+Not a change made for speed. The memory of the process as each thing of a library is
+asked for once, by `what_the_caches_hold`, release, on the build machine to itself
 (load average over five minutes 6.6 before and 5.7 after), in MiB over what it began
-with:
+with. The maps are taken up for a brush, which builds every size of each; the tile of
+one builds less:
 
-| After | Before | After |
+| Once these are asked for | Before | After |
 |---|---:|---:|
 | the 3 maps that come with it | 35 | 36 |
 | 6 more, which lean three half-widths past their square | 735 | 415 |
@@ -8275,7 +8276,14 @@ with:
 
 With twice the maps it would be 700 more before and the same after (arithmetic): the
 shapes of maps stop at 384 MiB, the brush pictures at 64, the models at 768 as before.
-Let go for the memory, 262 MiB of the 772 went back to the system there and then.
+Let go for the memory, 502 MiB of the 772 came free, the models 94, the maps 344 and
+the pictures 64, and 262 of it went back to the system there and then (load average 6.1
+over five minutes). The rest the allocator keeps for what is asked for next, so what the
+system says is spare is less than what is: Open counts what came free by the first.
+
+In a browser the three stop at 256, 128 and 24 MiB, 408 together where these come to
+1,216, a tenth of the 4 GiB a page has (arithmetic; not measured in one). The reasons
+are beside them in `app/cache/bounds.rs`.
 
 A frame, the middle of 200, milliseconds:
 

@@ -146,8 +146,9 @@ pub enum Where {
 }
 
 impl Where {
-    /// The bytes, read if they are in a file.
-    pub fn bytes(&self) -> Result<Arc<[u8]>, String> {
+    /// The bytes, read if they are in a file, whatever they are now: an item's
+    /// are read by [`Located::bytes`].
+    fn bytes(&self) -> Result<Arc<[u8]>, String> {
         match self {
             Where::Held(bytes) => Ok(bytes.clone()),
             Where::File(path) => std::fs::read(path)
@@ -163,7 +164,37 @@ impl Where {
 pub struct Located {
     pub hash: Hash,
     pub label: MapName,
-    pub at: Where,
+    at: Where,
+}
+
+/// The most bytes hashed on the thread that draws: 4.4 ms of it, measured
+/// (`docs/LIBRARY.md`).
+const MOST_HASHED_AT_THE_WINDOW: usize = 1 << 20;
+
+impl Located {
+    /// Its bytes. A file that is not what was taken in, changed on the disk
+    /// since, is refused as a missing one is: what is made of an item is kept
+    /// under its hash, and would be another's.
+    #[debug_ensures(ret.as_ref().is_err() || Hash::of(ret.as_ref().unwrap()) == self.hash)]
+    pub fn bytes(&self) -> Result<Arc<[u8]>, String> {
+        self.bytes_hashed_to(usize::MAX)
+    }
+
+    /// [`Located::bytes`], where they are read on the thread that draws: a file
+    /// of more than [`MOST_HASHED_AT_THE_WINDOW`] is taken as it is.
+    pub fn bytes_at_the_window(&self) -> Result<Arc<[u8]>, String> {
+        self.bytes_hashed_to(MOST_HASHED_AT_THE_WINDOW)
+    }
+
+    fn bytes_hashed_to(&self, most: usize) -> Result<Arc<[u8]>, String> {
+        let bytes = self.at.bytes()?;
+        match &self.at {
+            Where::File(path) if bytes.len() <= most && Hash::of(&bytes) != self.hash => {
+                Err(format!("{}: changed on the disk since it was taken in", path.display()))
+            }
+            _ => Ok(bytes),
+        }
+    }
 }
 
 /// Where an item's bytes come from as it is taken in.
@@ -332,7 +363,7 @@ impl Library {
     }
 
     /// Keep an item's bytes: its file written by the one writer
-    /// (`files/replacing.rs`), unless one of that name and size is there;
+    /// (`files/replacing.rs`), unless it is there;
     /// or, held for the session, held.
     fn write_file(
         &mut self,
@@ -344,7 +375,14 @@ impl Library {
             if let std::collections::hash_map::Entry::Vacant(slot) = self.held.entry(hash) {
                 slot.insert(match source {
                     Source::Bytes(bytes) => Arc::from(bytes),
-                    Source::File(path) => Where::File(path.to_path_buf()).bytes()?,
+                    Source::File(path) => {
+                        let bytes = Where::File(path.to_path_buf()).bytes()?;
+                        if Hash::of(&bytes) != hash {
+                            let path = path.display();
+                            return Err(format!("{path} changed while it was being read"));
+                        }
+                        bytes
+                    }
                 });
             }
             return Ok(());
@@ -357,7 +395,12 @@ impl Library {
             }
         };
         if std::fs::metadata(&path).is_ok_and(|kept| kept.is_file() && kept.len() == length) {
-            return Ok(());
+            // Changed on the disk to as many bytes, it is written again.
+            let same = |bytes: &[u8]| std::fs::read(&path).is_ok_and(|kept| kept == bytes);
+            match source {
+                Source::Bytes(bytes) if !same(bytes) => {}
+                _ => return Ok(()),
+            }
         }
         moving::interruption()?;
         std::fs::create_dir_all(&items).map_err(|why| format!("{}: {why}", items.display()))?;
