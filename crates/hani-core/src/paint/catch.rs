@@ -764,8 +764,8 @@ impl Volume {
         let twins: Vec<Twin> = symmetry
             .twins(centre)
             .stamps(&stamp)
-            .map(|(flip, twin)| {
-                let asks = Asks::of(&stamp, &twin, flip, voxel_size);
+            .map(|twin| {
+                let asks = Asks::of(&stamp, &twin, voxel_size);
                 let (lo, hi) = dab_box(self, &brush, &asks);
                 let pressed = Pressed::new(self, &brush, &twin, &asks, known);
                 let image = asks

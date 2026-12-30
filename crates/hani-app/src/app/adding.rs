@@ -581,7 +581,7 @@ pub(super) fn with_solids<R>(
     solids.extend(lent.iter().map(|lent| lent as &dyn Solid));
     let twins: Vec<Mirrored<'_>> = solids
         .iter()
-        .flat_map(|solid| flips.iter().map(|flip| Mirrored { of: *solid, flip: *flip }))
+        .flat_map(|solid| flips.iter().map(|flip| Mirrored::new(*solid, *flip)))
         .collect();
     solids.extend(twins.iter().map(|twin| twin as &dyn Solid));
     then(&solids)
@@ -911,7 +911,7 @@ impl Hani {
         let mut join = |solid: &dyn Solid| {
             state.join.add(volume, solid, how);
             for flip in twins.copies() {
-                let twin = Mirrored { of: solid, flip: *flip };
+                let twin = Mirrored::new(solid, *flip);
                 state.join.add(volume, &twin, how);
             }
         };

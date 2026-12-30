@@ -6,7 +6,7 @@ use glam::{IVec3, Vec3};
 use proptest::prelude::*;
 
 use super::*;
-use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Symmetry};
+use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, MirrorAxis, Symmetry};
 use crate::mask::stroke::{MaskOp, MaskReach, MaskStroke};
 use crate::mask::{PROTECTED, UNMASKED};
 use crate::testing::float_in;
@@ -220,8 +220,7 @@ fn a_mask_fades_where_the_surface_turns_away() {
     let stamp = on(Vec3::Z * 18.0, Vec3::Z);
     let radius = 40.0;
     let side = OneSide::found(&bare, &stamp, radius * VOXEL);
-    let one =
-        OneSide::of(&bare, &side, &side, Flip::IDENTITY, radius * VOXEL, &mut Default::default());
+    let one = OneSide::of(&bare, &side, &side, radius * VOXEL, &mut Default::default());
     let bricks: Vec<BrickCoord> =
         crate::paint::field::bricks_between(IVec3::splat(-1), IVec3::splat(0)).collect();
     let shares = one.of_bricks(&bare, &bricks);
@@ -534,7 +533,7 @@ proptest! {
         let radius = 40.0 * VOXEL;
         let stamp = on(way * (shift + thick * 0.5), way);
         let found = OneSide::found(&volume, &stamp, 8.0 * VOXEL);
-        let one = OneSide::of(&volume, &found, &found, Flip::IDENTITY, radius, &mut Default::default());
+        let one = OneSide::of(&volume, &found, &found, radius, &mut Default::default());
         let bricks: Vec<BrickCoord> = crate::paint::field::bricks_between(
             IVec3::splat(-1), IVec3::splat(0),
         ).collect();
@@ -628,4 +627,57 @@ fn what_one_side_costs() {
             }
         }
     }
+}
+
+/// A twin is asked for of the stroke's own stamp, never of another twin.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "a stamp a symmetry carried is no stroke's own")]
+fn a_twin_given_as_the_stroke_s_own_stamp_is_refused() {
+    let stamp = Stamp::new(Vec3::splat(2.0), Vec3::Y, BrushDirection::Add);
+    let twin = Symmetry::X.twins(Vec3::ZERO).copies()[0].carry(&stamp);
+    let volume = Volume::new(VOXEL);
+    let _ = behind(&volume, &twin, &twin, 1.0, &mut Twins::default());
+}
+
+/// What is kept from stamp to stamp is had again by the copy it was kept for,
+/// which a carried stamp alone says (issues 605 and 839): along a stroke near
+/// the middle, where the copies come over the same bricks, each twin's shares
+/// are those worked out with nothing kept. The folded sheet is not its own image,
+/// so that no twin has another's.
+#[test]
+fn a_twin_has_again_only_what_was_kept_for_its_copy() {
+    // Three voxels thick, its folds as steep as 60 degrees.
+    let folds = |at: Vec3| 3.0 * (at.x * 0.5 + at.y * 0.25 + 0.4).sin();
+    let volume = solid(|at| {
+        let sheet = (at.z - folds(at)).abs() * 0.6 - 1.5;
+        sheet.max(at.abs().max_element() - 22.0)
+    });
+    let radius = 7.0 * VOXEL;
+    let symmetry = Symmetry::X.with_radial(4, MirrorAxis::Z);
+    let bricks: Vec<BrickCoord> = bricks_between(IVec3::splat(-2), IVec3::splat(1)).collect();
+    let mut kept = Twins::default();
+    let mut told = 0;
+    for step in 0..6 {
+        // On a flank, which the undersides of the folds beside it face.
+        let at = Vec3::new(step as f32 * 0.4 - 2.5, 1.5, 0.0);
+        let at = at + Vec3::Z * (folds(at) + 2.5);
+        let stamp = on(at, volume.gradient_world(at * VOXEL));
+        let stamp = OneSide::found(&volume, &stamp, radius);
+        kept.start();
+        for twin in symmetry.twins(Vec3::ZERO).stamps(&stamp) {
+            let shares = |twins: &mut Twins| {
+                let mut side = OneSide::of(&volume, &stamp, &twin, radius, twins);
+                let shares = side.of_bricks(&volume, &bricks);
+                side.behind = None;
+                (shares, side.of_bricks(&volume, &bricks))
+            };
+            let (with, _) = shares(&mut kept);
+            let (alone, by_the_way_it_faces) = shares(&mut Twins::default());
+            told += usize::from(alone != by_the_way_it_faces);
+            assert!(with == alone, "stamp {step}, by {:?}", twin.twin);
+        }
+    }
+    // Control: what is behind is asked, and has a say.
+    assert!(told > 20 && kept.held() > 0, "it had a say for {told} twins");
 }
