@@ -157,11 +157,12 @@ impl Hani {
         self.frame_at_middle(id);
 
         let what = kind.label().to_lowercase();
-        self.commit(Entry::new(vec![Change::NodeAdded { at, id }]), format!("added a {what}"));
-
         let note = format!("added a {what} {:.1} mm across", half * 2.0);
+        let in_hand = self.doc.active();
         self.body_picked();
         self.select_body_saying(id, note);
+        let added = vec![Change::NodeAdded { at, id }];
+        self.commit(Entry::new(added), BodyInHand::Was(in_hand), format!("added a {what}"));
         self.remesh_dirty();
         self.refresh_overlay();
     }
@@ -260,10 +261,10 @@ impl Hani {
         self.frame_from(new_id, id);
 
         let note = format!("duplicated {name} as {copy_name}");
-        self.commit(Entry::new(vec![Change::NodeAdded { at: at + 1, id: new_id }]), note.clone());
-
         self.body_picked();
-        self.select_body_saying(new_id, note);
+        self.select_body_saying(new_id, note.clone());
+        let added = vec![Change::NodeAdded { at: at + 1, id: new_id }];
+        self.commit(Entry::new(added), BodyInHand::Was(id), note);
         self.remesh_dirty();
         self.refresh_overlay();
     }
@@ -433,6 +434,7 @@ impl Hani {
         from: &str,
         into: &str,
     ) {
+        let in_hand = self.doc.active();
         let Some((outcome, taken)) = self.doc.take_merged(merged) else {
             self.status = format!("{from} not merged: {into} is not below it any more");
             return;
@@ -445,7 +447,8 @@ impl Hani {
             format!("merged {from} into {into}; {} bricks changed", outcome.bricks)
         };
         // After the merge's own line, so an eviction wins the status.
-        self.commit(outcome.entry, format!("merged {from} into {into}"));
+        let name = format!("merged {from} into {into}");
+        self.commit(outcome.entry, BodyInHand::Was(in_hand), name);
         // Before the document is measured, which would make a Dynamic brush
         // the larger for the body being so.
         self.refresh_model_radius();
@@ -637,7 +640,7 @@ impl Hani {
         // The name is written to the file, so changing it is a change to the
         // document.
         self.status = format!("renamed {} to {name}", before.name);
-        self.commit(Entry::new(vec![change]), self.status.clone());
+        self.commit(Entry::new(vec![change]), BodyInHand::Stays, self.status.clone());
     }
 
     /// Snapshot the outline, make one edit to it, and hand back the change that
@@ -743,11 +746,15 @@ impl Hani {
         // document.
         let done = format!("{} {}", if after.visible { "showed" } else { "hid" }, after.name);
         let change = Change::Outline { before: outline_before, after: self.doc.outline() };
-        self.commit(Entry::new(vec![change]), done);
+        let in_hand = self.doc.active();
         match moved_to {
-            Some(next) => self.select_body_saying(next, note),
+            Some(next) => {
+                self.body_picked();
+                self.select_body_saying(next, note);
+            }
             None => self.status = note,
         }
+        self.commit(Entry::new(vec![change]), BodyInHand::Was(in_hand), done);
     }
 
     /// Turn every eye in the document on, as ONE undo entry, and leave solo.
@@ -789,7 +796,11 @@ impl Hani {
             }
         });
         let rows = if shown == 1 { "row" } else { "rows" };
-        self.commit(Entry::new(vec![change]), format!("showed {shown} hidden {rows}"));
+        self.commit(
+            Entry::new(vec![change]),
+            BodyInHand::Stays,
+            format!("showed {shown} hidden {rows}"),
+        );
         self.status = if left_solo {
             format!("left solo, showing {shown} hidden {rows}")
         } else {
@@ -875,7 +886,7 @@ impl Hani {
         });
         // Turning an eye on is written to the file, so this half of the gesture
         // is a change to the document even though the mode itself is not.
-        self.commit(Entry::new(vec![change]), format!("showed {name}"));
+        self.commit(Entry::new(vec![change]), BodyInHand::Stays, format!("showed {name}"));
         self.status = format!("solo: {name}; its eye was off and is now on");
     }
 
@@ -983,6 +994,7 @@ impl Hani {
     /// [`Hani::let_go_of`] is what releases the meshes of what went.
     pub(super) fn remove_body(&mut self, id: NodeId) {
         let name = self.doc.node(id).map_or_else(String::new, |node| node.name.clone());
+        let in_hand = self.doc.active();
         let Some(changes) = self.doc.delete_subtree(id) else {
             return;
         };
@@ -1003,7 +1015,7 @@ impl Hani {
         };
         // After the delete's own line, so an eviction that took an older
         // deleted body with it wins the status.
-        self.commit(Entry::new(changes), self.status.clone());
+        self.commit(Entry::new(changes), BodyInHand::Was(in_hand), self.status.clone());
         self.refresh_model_radius();
         self.remesh_dirty();
         self.refresh_overlay();
@@ -1044,7 +1056,8 @@ impl Hani {
         // The tree is written to the file, so grouping is a change to the
         // document.
         self.status = format!("grouped into {name}");
-        self.commit(Entry::new(changes), self.status.clone());
+        let in_hand = BodyInHand::Was(self.doc.active());
+        self.commit(Entry::new(changes), in_hand, self.status.clone());
     }
 
     /// Dissolve the folder the active row sits in; its children rise out of it.
@@ -1064,7 +1077,8 @@ impl Hani {
         };
 
         self.status = format!("dissolved {name}");
-        self.commit(Entry::new(changes), self.status.clone());
+        let in_hand = BodyInHand::Was(self.doc.active());
+        self.commit(Entry::new(changes), in_hand, self.status.clone());
     }
 
     /// Pick a row up. The row's own press, and nothing more than arming.
@@ -1221,7 +1235,8 @@ impl Hani {
         };
         // The tree is written to the file, so a reorder is a change to the
         // document even though not one voxel moved.
-        self.commit(Entry::new(changes), self.status.clone());
+        let in_hand = BodyInHand::Was(self.doc.active());
+        self.commit(Entry::new(changes), in_hand, self.status.clone());
     }
 
     /// Fold a folder's children away, or show them again.
@@ -1243,7 +1258,11 @@ impl Hani {
         };
 
         let done = if collapsed { "folded" } else { "unfolded" };
-        self.commit(Entry::new(changes), format!("{done} {}", self.body_name(folder)));
+        self.commit(
+            Entry::new(changes),
+            BodyInHand::Stays,
+            format!("{done} {}", self.body_name(folder)),
+        );
     }
 
     /// The first `Group n` no folder in the document is called.
@@ -1558,6 +1577,22 @@ impl Hani {
         self.status = format!("left solo: {name} is hidden, so it was showing nothing");
     }
 
+    /// What an undo or a redo did with the hand, to be said after what it
+    /// undid: nothing where `was` is in hand still. Said because the hand
+    /// goes back though another body was picked since, and may go to one
+    /// that is not drawn.
+    pub(super) fn hand_said(&self, was: NodeId) -> String {
+        let now = self.doc.active();
+        let Some(at) = self.doc.index_of(now).filter(|_| now != was) else {
+            return String::new();
+        };
+        let (mut kept, mut drawn) = (Vec::new(), Vec::new());
+        self.doc.saved_visibility(&mut kept);
+        self.doc.display_visibility(self.solo, &mut drawn);
+        let hidden = if kept[at] && !drawn[at] { ", hidden by solo" } else { "" };
+        format!("; {} in hand{hidden}", self.body_name(now))
+    }
+
     /// Drop solo the moment the row it names stops existing.
     ///
     /// A dangling `Some(id)` is worse than either state it sits between:
@@ -1578,7 +1613,7 @@ impl Hani {
     /// the incoming document numbers its rows from 1 again, so a stale id names
     /// a real and perfectly innocent body rather than nothing. See
     /// [`Hani::rebuild_everything`], which clears solo outright.
-    fn forget_a_vanished_solo(&mut self) {
+    pub(super) fn forget_a_vanished_solo(&mut self) {
         if let Some(id) = self.solo
             && self.doc.index_of(id).is_none()
         {
@@ -3417,42 +3452,24 @@ mod body_panel_tests {
         );
     }
 
-    /// **The residual, said out loud: undoing a duplicate of a row that is not
-    /// the last one leaves the selection on the row BELOW, not on the original.**
-    ///
-    /// It is `Document::remove`'s documented policy and not an accident there:
-    /// a row taken out of the list is replaced on screen by the one below it,
-    /// which is the right answer for the delete that policy was written for,
-    /// and its header says restoring the selection is the business of whatever
-    /// built the undo entry. `Change::NodeAdded` carries no room to do that --
-    /// it is a position and an id, and the plan's own budget for it is "about
-    /// 8 bytes of history".
-    ///
-    /// Fixing it means widening that variant with the row that was active
-    /// before the add, and giving its inverse the symmetric behaviour on redo,
-    /// which changes what undoing a DELETE selects as well. That is a change to
-    /// the undo model rather than to duplicate, so it is named here instead of
-    /// smuggled in: when someone makes it, this test fails and this comment is
-    /// what they should read.
-    ///
-    /// Nothing about the geometry is at stake -- the document is otherwise
-    /// restored exactly, which the test above pins.
+    /// Undoing a duplicate of a row that is not the last one puts the original
+    /// in hand, and not the row below the copy, which [`Document::remove`]
+    /// takes up: the entry says which body was in hand (issue 811).
     #[test]
-    fn undoing_a_duplicate_from_the_middle_of_the_list_leaves_the_selection_below_it() {
+    fn undoing_a_duplicate_from_the_middle_of_the_list_puts_the_original_in_hand() {
         let mut app = app();
         let original = app.doc.active();
         let last = cheap_body(&mut app, "Last");
 
         update(&mut app, Message::BodyDuplicated);
+        let copy = app.doc.active();
+        assert!(copy != original && copy != last, "the copy is not in hand");
         update(&mut app, Message::Undo);
 
         assert_eq!(names(&app), ["Body 1", "Last"], "the copy is still in the document");
-        assert_eq!(
-            app.doc.active(),
-            last,
-            "the selection no longer lands below the removed row -- read this test's header"
-        );
-        assert_ne!(app.doc.active(), original);
+        assert_eq!(app.doc.active(), original, "undone");
+        update(&mut app, Message::Redo);
+        assert_eq!(app.doc.active(), copy, "done again");
     }
 
     /// The document a save would write right now.

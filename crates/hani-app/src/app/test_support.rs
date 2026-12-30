@@ -411,7 +411,7 @@ pub(super) fn split_the_mask_off(app: &mut Hani) {
 /// (which sends no release at all): the step, and its release owed.
 pub(super) fn amount_step(amount: f32) -> Message {
     Message::FieldSet(
-        "mask.amount",
+        "mask.amount".into(),
         Box::new(Message::MaskAmountChanged(amount)),
         crate::ui::Release::Owed(Box::new(Message::MaskAmountReleased)),
     )
@@ -616,4 +616,9 @@ pub(super) fn with_an_update(app: &mut Hani, folder: &Scratch) {
 /// session left, which `Hani::offers_a_net` asks.
 pub(super) fn wrote_a_net(app: &Hani) -> bool {
     app.net.written().is_some_and(std::path::Path::is_file)
+}
+
+/// `typed` in the field of a number that is `over`, and not entered.
+pub(super) fn typed_in(field: impl Into<crate::ui::Field>, typed: &str, over: f32) -> Message {
+    Message::FieldEdited(field.into(), crate::ui::Draft { typed: typed.to_string(), over })
 }

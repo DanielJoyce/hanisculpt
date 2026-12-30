@@ -19,11 +19,11 @@
 use web_time::Instant;
 
 use hani_core::extract::Extraction;
-use hani_core::{Change, Entry, NodeId, Volume};
+use hani_core::{Change, NodeId, Volume};
 use iced::Element;
 use iced::widget::{column, row};
 
-use super::Hani;
+use super::{BodyInHand, Hani};
 use crate::message::{HollowMessage, Message};
 use crate::theme;
 
@@ -201,13 +201,15 @@ impl Hani {
             None => self.frame_at_middle(id),
         }
         changes.push(Change::NodeAdded { at, id });
-        self.commit(Entry::new(changes), format!("added {}", self.body_name(id)));
+        let in_hand = self.doc.active();
         if chosen {
             self.body_picked();
             self.select_body_saying(id, note);
         } else {
             self.status = note;
         }
+        let name = format!("added {}", self.body_name(id));
+        self.commit(hani_core::Entry::new(changes), BodyInHand::Was(in_hand), name);
         self.remesh_dirty();
         self.refresh_overlay();
         Some(id)

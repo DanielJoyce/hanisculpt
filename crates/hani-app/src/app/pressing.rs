@@ -278,6 +278,43 @@ impl<'a> Screen<'a> {
         );
         said
     }
+
+    /// The keys `keys` pressed one after another between two frames, with
+    /// `modifiers` held, and what the view sent.
+    pub(super) fn type_keys(
+        &mut self,
+        keys: &[iced::keyboard::Key],
+        modifiers: iced::keyboard::Modifiers,
+    ) -> Vec<Message> {
+        let held = Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers));
+        let presses = keys.iter().map(|key| {
+            let mut event = super::test_support::key_window_event("x", modifiers);
+            if let Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: pressed,
+                modified_key,
+                text,
+                ..
+            }) = &mut event
+            {
+                (*pressed, *modified_key) = (key.clone(), key.clone());
+                *text = match key {
+                    iced::keyboard::Key::Character(typed) => Some(typed.clone()),
+                    _ => None,
+                };
+            }
+            event
+        });
+        let events: Vec<Event> = std::iter::once(held).chain(presses).collect();
+        let mut said = Vec::new();
+        let _ = self.interface.update(
+            &events,
+            mouse::Cursor::Unavailable,
+            &mut self.renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut said,
+        );
+        said
+    }
 }
 
 /// A press as the running application gets one: the pointer moved onto

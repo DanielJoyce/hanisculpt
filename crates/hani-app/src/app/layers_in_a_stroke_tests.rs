@@ -245,7 +245,7 @@ fn a_click_on_a_row_ends_the_stroke_and_chooses_the_layer() {
 fn an_opacity_dragged_across_a_stroke_ends_it() {
     let to = |app: &mut Hani, opacity: f32| {
         let set = Box::new(Message::Layers(LayersMessage::Opacity(1, opacity)));
-        update(app, Message::FieldSet("layer.opacity", set, crate::ui::Release::Nothing));
+        update(app, Message::FieldSet("layer.opacity".into(), set, crate::ui::Release::Nothing));
         assert_eq!(app.doc.active_volume().layers().metas()[1].opacity, opacity);
     };
     let mut app = three_layers();
