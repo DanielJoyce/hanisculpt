@@ -44,15 +44,19 @@
 //!
 //! It is made at the pixels the screen has (issue 258), and again when those
 //! change. Running the brush is most of the cost and looking at what it did
-//! is little: 570 ms and 17 ms for the 31 brushes that come with the
-//! application at 72 by 28 pixels, 570 and 44 at the size a tile has at
-//! 200%, measured in the dev profile on the build machine. So the slab is
+//! is little: 730 ms and 17 ms for the 31 brushes that come with the
+//! application at 72 by 28 pixels, 730 and 48 at the size a tile has at
+//! 200%, measured in the dev profile on a four-core container
+//! (`what_the_pictures_cost`). So the slab is
 //! kept (a quarter of a megabyte, by arithmetic) and only looked at again.
 //! The slab is not made finer for more pixels: a brush smooths and pushes by
 //! the voxel, and would be another brush on a finer one.
 //!
 //! iced gives every image handle an identity of its own, so making one afresh
 //! on every draw would also upload it afresh on every draw.
+//!
+//! The tests, each a process of its own, read the slabs of the application's
+//! own brushes from a file that one of them makes (`app/kept_by_tests.rs`).
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -550,7 +554,10 @@ pub(super) fn handle(preset: &Preset, room: ReadRoom, tall: usize, most: usize) 
         return found.handle.clone();
     }
     let mut without = None;
-    let slab = copied(&stroked(preset, room, &mut without));
+    let made = |without| copied(&stroked(preset, room, without));
+    #[cfg(test)]
+    let made = |without| tests::kept(&key).unwrap_or_else(|| made(without));
+    let slab = made(&mut without);
     let handle = drawn(&slab);
     while kept.len() >= most.max(1)
         && !kept.contains_key(&key)
@@ -565,9 +572,34 @@ pub(super) fn handle(preset: &Preset, room: ReadRoom, tall: usize, most: usize) 
 
 #[cfg(test)]
 mod tests {
+    use std::sync::OnceLock;
+
+    use hani_core::testing::{regions_read, regions_written};
+
+    use super::super::kept_by_tests::Keeping;
     use super::super::presets::{Presets, core};
     use super::*;
     use crate::app::read_room::ROOMY;
+
+    /// The slabs of the brushes that come with the application, one after
+    /// another, once this process has read them.
+    static SLABS: OnceLock<Vec<FieldRegion>> = OnceLock::new();
+
+    /// What of a slab the picture of a brush that comes with the application
+    /// is made of, by the brush's key, from the file one process of a run
+    /// keeps them in: every test that draws the palette draws them all. None
+    /// of these brushes has a model that could be left out.
+    pub(super) fn kept(key: &str) -> Option<FieldRegion> {
+        let at = core().iter().position(|preset| preset.key() == key)?;
+        let slabs = SLABS.get_or_init(|| {
+            let read = |file, left| regions_read(file, left);
+            let written = |slabs: &Vec<FieldRegion>| regions_written(slabs);
+            Keeping { read, written }.of_this_build("brush-slabs", || {
+                core().iter().map(|preset| copied(&stroked(preset, ROOMY, &mut None))).collect()
+            })
+        });
+        slabs.get(at).cloned()
+    }
 
     /// As many pictures are kept as are asked to be: the one longest not
     /// asked for goes, and those a palette goes on drawing stay. They were
@@ -607,7 +639,9 @@ mod tests {
             .iter()
             .map(|preset| (preset.name.as_str(), pixels(preset, ROOMY, HEIGHT)))
             .collect();
-        for (name, picture) in &pictures {
+        for (preset, (name, picture)) in core().iter().zip(&pictures) {
+            let kept = kept(&preset.key()).map(|slab| seen(&slab, HEIGHT));
+            assert_eq!(kept.as_ref(), Some(picture), "{name} is kept as another");
             assert_eq!(picture.len(), WIDTH * HEIGHT * 4, "{name}");
             assert!(picture.chunks(4).all(|pixel| pixel[3] == 255), "{name} has holes in it");
             let changed = grounds.iter().map(|ground| apart(picture, ground)).min().unwrap_or(0);
@@ -722,6 +756,16 @@ mod tests {
         assert_eq!(ground_for(&Actions::CLAY), Ground::Flat);
     }
 
+    /// A test's palette has the pictures of the application's own brushes
+    /// from the file, and draws only another's.
+    #[test]
+    fn a_palette_in_a_test_reads_the_pictures_kept() {
+        let changed = Presets::parse("Mine = brush:Draw, plateau:0.8").list.remove(0);
+        assert!(kept(&changed.key()).is_none(), "a brush of the user's was kept");
+        let _ = handle(&core()[0], ROOMY, HEIGHT, 1);
+        assert!(SLABS.get().is_some(), "the palette ran a brush whose slab is kept");
+    }
+
     /// A picture is made once for a brush and is the same picture however
     /// often it is asked for, and a brush that is changed is another
     /// brush with another.
@@ -794,34 +838,25 @@ mod timing {
     #[test]
     #[ignore = "a measurement, not a claim: run by hand"]
     fn what_the_pictures_cost() {
-        for tall in [24, 36, 48] {
-            let slabs: Vec<FieldRegion> = super::super::presets::core()
-                .iter()
-                .map(|preset| copied(&stroked(preset, ROOMY, &mut None)))
-                .collect();
+        let mut slabs = Vec::new();
+        let mut took: Vec<(f64, &str)> = Vec::new();
+        for preset in super::super::presets::core() {
+            let started = web_time::Instant::now();
+            slabs.push(copied(&stroked(preset, ROOMY, &mut None)));
+            took.push((started.elapsed().as_secs_f64() * 1000.0, preset.name.as_str()));
+        }
+        let all: f64 = took.iter().map(|(ms, _)| ms).sum();
+        println!("{} pictures in {all:.0} ms", took.len());
+        took.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (ms, name) in took {
+            println!("{ms:7.1} ms  {name}");
+        }
+        for tall in [24, 28, 36, 48] {
             let looked = web_time::Instant::now();
             for slab in &slabs {
                 std::hint::black_box(seen(slab, tall));
             }
             println!("looked at, {tall} high: {:.1} ms", looked.elapsed().as_secs_f64() * 1000.0);
         }
-        let started = web_time::Instant::now();
-        let brushes = super::super::presets::core();
-        let mut slowest = (0.0_f64, "");
-        for preset in brushes {
-            let one = web_time::Instant::now();
-            std::hint::black_box(pixels(preset, ROOMY, HEIGHT));
-            let took = one.elapsed().as_secs_f64() * 1000.0;
-            if took > slowest.0 {
-                slowest = (took, preset.name.as_str());
-            }
-        }
-        println!(
-            "{} pictures in {:.0} ms, the slowest {} at {:.1} ms",
-            brushes.len(),
-            started.elapsed().as_secs_f64() * 1000.0,
-            slowest.1,
-            slowest.0
-        );
     }
 }

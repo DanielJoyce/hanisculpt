@@ -18,9 +18,9 @@
 //! underneath with a skirt and a floor, and hands that mesh to the
 //! voxeliser an imported model goes through ([`crate::voxelise`]). What
 //! comes back is a body: the map's shape standing on a flat plate. It is
-//! built at several sizes, and a stamp reads the one that is no finer
-//! than itself, so that what it reads is a distance for as far as the
-//! field wants one.
+//! built at several sizes, each when a stamp first reads it, and a stamp
+//! reads the one that is no finer than itself, so that what it reads is a
+//! distance for as far as the field wants one.
 //!
 //! # Set down on the surface as it is, and not on a flat
 //!
@@ -71,7 +71,7 @@
 //! of the model: it grows as the cube of the drag that sizes it.
 //! A box of more than [`crate::region::MAX_SAMPLES`] voxels is too big, and
 //! [`Join::stamp`] says so ([`TooBig`]) and leaves the body as it was.
-//! [`Draped::fits`] is the same question asked beforehand, for whatever
+//! [`Square::fits`] is the same question asked beforehand, for whatever
 //! sizes a stamp to hold it at the largest that does.
 //!
 //! The bound was what a copy of the body holds: a stamp read the body as it
@@ -87,6 +87,9 @@ mod coarse;
 mod ending_tests;
 #[cfg(test)]
 mod leaning_tests;
+
+use std::ops::Deref;
+use std::sync::OnceLock;
 
 use glam::{IVec3, Mat3, Vec2, Vec3};
 use rayon::prelude::*;
@@ -367,7 +370,7 @@ impl Level {
     /// Nothing for one it cannot be built at, nor for one whose field is
     /// more than a region holds, for a map that leans or rises many times
     /// its own width: a stamp that would read that level is as big or
-    /// bigger, and is refused for it ([`Draped::fits`]).
+    /// bigger, and is refused for it ([`Square::fits`]).
     fn of(
         map: &VectorMap,
         across: usize,
@@ -413,7 +416,12 @@ impl Level {
 
 /// A map made a shape. See the module documentation.
 pub struct Relief {
-    levels: Vec<Level>,
+    /// What the shape is of, for the sizes of it not built yet.
+    map: VectorMap,
+    /// The shape at each of [`LEVELS`], built when a stamp first reads it: a
+    /// brush's picture reads the coarsest, and the finest is most of what the
+    /// three cost. `None` in one that cannot be built.
+    levels: [OnceLock<Option<Level>>; LEVELS.len()],
     /// The deepest the map digs and the highest it rises, in half-widths
     /// of the square: at most nothing, and at least nothing.
     low: f32,
@@ -424,21 +432,9 @@ pub struct Relief {
 }
 
 impl Relief {
-    /// The shape of `map`, at each of the sizes a stamp reads.
+    /// The shape of `map`, built at the coarsest size it can be, which is
+    /// what says that it is one.
     pub fn of(map: &VectorMap) -> Result<Self, MapError> {
-        Self::at(map, &LEVELS)
-    }
-
-    /// [`Relief::of`] for a test whose stamps are all under 128 voxels
-    /// across: without the finest level, which none of them reads and which
-    /// is most of what the three cost to build.
-    #[cfg(test)]
-    pub(super) fn for_small_stamps(map: &VectorMap) -> Result<Self, MapError> {
-        Self::at(map, &LEVELS[..2])
-    }
-
-    /// The shape of `map` at the sizes of `levels` alone.
-    fn at(map: &VectorMap, levels: &[usize]) -> Result<Self, MapError> {
         // What the map does, read on the finest grid a shape is built on.
         let finest = LEVELS[LEVELS.len() - 1];
         let (mut low, mut high, mut lean) = (0.0_f32, 0.0_f32, 0.0_f32);
@@ -454,27 +450,50 @@ impl Relief {
         if high - low < 1.0e-4 {
             return Err(MapError::NoShape);
         }
-        let floor = floor_of(low);
-        let levels: Vec<Level> = levels
-            .iter()
-            .filter_map(|across| Level::of(map, *across, floor, low, high, lean))
-            .collect();
-        if levels.is_empty() {
+        let relief = Self { map: map.clone(), levels: Default::default(), low, high, lean };
+        if (0..LEVELS.len()).all(|size| relief.built(size).is_none()) {
             return Err(MapError::NoShape);
         }
-        Ok(Self { levels, low, high, lean })
+        Ok(relief)
+    }
+
+    /// Every size of the shape, those not built yet built now: so that no
+    /// stamp waits for one. A stamp that wants the one being built waits for
+    /// it, and does not build it beside.
+    pub fn build(&self) {
+        for size in 0..LEVELS.len() {
+            self.built(size);
+        }
+    }
+
+    /// Whether every size of the shape has been built.
+    pub fn is_built(&self) -> bool {
+        self.levels.iter().all(|level| level.get().is_some())
+    }
+
+    /// The level of `LEVELS[size]`, built if it was not.
+    fn built(&self, size: usize) -> Option<&Level> {
+        let build = || {
+            let floor = floor_of(self.low);
+            Level::of(&self.map, LEVELS[size], floor, self.low, self.high, self.lean)
+        };
+        self.levels[size].get_or_init(build).as_ref()
     }
 
     /// The level a stamp `across` voxels of the model reads: the finest
     /// that is no finer than the stamp, so that a voxel of the shape is
     /// at least a voxel of the model and its field is a distance for as
     /// far as the model's is.
+    ///
+    /// Building one is work for every thread there is, so this is not to be
+    /// called from inside such work: [`Draped::on`] asks it once.
     fn level(&self, across: f32) -> &Level {
-        self.levels
-            .iter()
+        let finest = LEVELS.iter().rposition(|level| *level as f32 <= across).unwrap_or(0);
+        (0..=finest)
             .rev()
-            .find(|level| level.across as f32 <= across)
-            .unwrap_or(&self.levels[0])
+            .chain(finest + 1..LEVELS.len())
+            .find_map(|size| self.built(size))
+            .expect("a relief has a level, or it is not made")
     }
 
     /// The highest it rises over the square and the deepest it digs
@@ -601,7 +620,7 @@ impl Heights {
 
     /// The deepest and the highest ground there can be under a stamp of
     /// `half` voxels from its middle to its edge: what fits on this fits on
-    /// any ([`Draped::samples`]), and nothing is measured to know it. As far
+    /// any ([`Square::samples`]), and nothing is measured to know it. As far
     /// as is looked, and the last step of a ray.
     pub fn worst(half: f32) -> Self {
         let far = 1.0 + OUTSIDE / half;
@@ -787,16 +806,12 @@ impl std::fmt::Display for TooBig {
     }
 }
 
-/// A map's shape set down on a surface: to [`Join::stamp`], a DISPLACEMENT
-/// of the body it is set down on, up and down ([`Draped::displaced`]).
-///
-/// It was a [`super::Solid`] as well, what is under its displaced surface
-/// down to the plate's floor, and a stamp left as a body of its own was
-/// built from that: the map's shape on a square slab (issue 278). A body
-/// of its own is now what the stamp added, `solid/lifted.rs`.
-pub struct Draped<'a> {
+/// Where a stamp goes, and so how big it is: its square, the surface under
+/// it and which way out it is. The shape itself is not read, which is what
+/// [`Draped`] adds, so that a size can be tried ([`Square::samples`]) from
+/// inside work for every thread and with no level built for it.
+pub struct Square<'a> {
     relief: &'a Relief,
-    level: &'a Level,
     heights: &'a Heights,
     centre: Vec3,
     frame: Mat3,
@@ -807,6 +822,26 @@ pub struct Draped<'a> {
     /// Turned inside out: what the map raises is dug, and what it digs
     /// is raised.
     turned: bool,
+}
+
+/// A map's shape set down on a surface: to [`Join::stamp`], a DISPLACEMENT
+/// of the body it is set down on, up and down ([`Draped::displaced`]).
+///
+/// It was a [`super::Solid`] as well, what is under its displaced surface
+/// down to the plate's floor, and a stamp left as a body of its own was
+/// built from that: the map's shape on a square slab (issue 278). A body
+/// of its own is now what the stamp added, `solid/lifted.rs`.
+pub struct Draped<'a> {
+    square: Square<'a>,
+    level: &'a Level,
+}
+
+impl<'a> Deref for Draped<'a> {
+    type Target = Square<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.square
+    }
 }
 
 /// The least change that is one, in voxels: less than this is the rounding
@@ -849,43 +884,13 @@ impl<'a> Draped<'a> {
         voxel_size: f32,
         turned: bool,
     ) -> Option<Self> {
-        (half.is_finite() && half > 0.0 && voxel_size > 0.0 && centre.is_finite()).then(|| Self {
-            relief,
-            level: relief.level(2.0 * half / voxel_size),
-            heights,
-            centre,
-            frame,
-            half,
-            voxel_size,
-            turned,
-        })
+        let square = Square::on(relief, heights, centre, frame, half, voxel_size, turned)?;
+        Some(Self { level: relief.level(2.0 * half / voxel_size), square })
     }
 
     /// World units to a voxel of the level read.
     fn scale(&self) -> f32 {
         self.half / (self.level.across as f32 * 0.5)
-    }
-
-    /// How far from the middle of the square the shape reaches, in
-    /// half-widths: the square, and as far past it as the shape leans.
-    fn wide(&self) -> f32 {
-        1.0 + self.relief.lean.max(0.0)
-    }
-
-    /// The heights the displaced surface is between, over the surface it
-    /// is draped on, in half-widths.
-    fn span(&self) -> (f32, f32) {
-        let (low, high) = (self.relief.low, self.relief.high);
-        if self.turned { (-high, -low) } else { (low, high) }
-    }
-
-    /// A point of the world in the stamp's own square: across, up, and
-    /// its height over the stamp's plane, each in half-widths.
-    ///
-    /// The frame may be a mirror's, its axes the other way round: a
-    /// stamp in a mirror is the stamp set down in the mirrored frame.
-    fn local(&self, point: Vec3) -> Vec3 {
-        self.frame.transpose() * (point - self.centre) / self.half
     }
 
     /// What the level's field says at a point of the square and a
@@ -992,7 +997,51 @@ impl<'a> Draped<'a> {
     }
 }
 
-impl Draped<'_> {
+impl<'a> Square<'a> {
+    /// [`Draped::on`] without the shape. `None` for a square of no size or
+    /// that is nowhere.
+    pub fn on(
+        relief: &'a Relief,
+        heights: &'a Heights,
+        centre: Vec3,
+        frame: Mat3,
+        half: f32,
+        voxel_size: f32,
+        turned: bool,
+    ) -> Option<Self> {
+        (half.is_finite() && half > 0.0 && voxel_size > 0.0 && centre.is_finite()).then_some(Self {
+            relief,
+            heights,
+            centre,
+            frame,
+            half,
+            voxel_size,
+            turned,
+        })
+    }
+
+    /// How far from the middle of the square the shape reaches, in
+    /// half-widths: the square, and as far past it as the shape leans.
+    fn wide(&self) -> f32 {
+        1.0 + self.relief.lean.max(0.0)
+    }
+
+    /// The heights the displaced surface is between, over the surface it
+    /// is draped on, in half-widths.
+    fn span(&self) -> (f32, f32) {
+        let (low, high) = (self.relief.low, self.relief.high);
+        if self.turned { (-high, -low) } else { (low, high) }
+    }
+
+    /// A point of the world in the stamp's own square: across, up, and
+    /// its height over the stamp's plane, each in half-widths.
+    ///
+    /// The frame may be a mirror's, its axes the other way round: a
+    /// stamp in a mirror is the stamp set down in the mirrored frame.
+    fn local(&self, point: Vec3) -> Vec3 {
+        self.frame.transpose() * (point - self.centre) / self.half
+    }
+
     /// A box that holds every point the stamp can change
     /// ([`Draped::displaced`] is `None` outside it): the square and as far
     /// past it as the shape leans, from [`MARGIN`] under the deepest the
@@ -1035,7 +1084,7 @@ impl Draped<'_> {
     }
 
     /// How many voxels of `volume` the stamp's box is: what
-    /// [`Draped::fits`] holds to [`crate::region::MAX_SAMPLES`]. Nought for
+    /// [`Square::fits`] holds to [`crate::region::MAX_SAMPLES`]. Nought for
     /// a stamp whose frame is no frame.
     ///
     /// For what sets several stamps down in one move, a map in each of a
@@ -1113,7 +1162,7 @@ impl Join {
     ///
     /// A stamp whose box is more than one may be is not set down, and the
     /// body is as it was before the call: [`TooBig`], which
-    /// [`Draped::fits`] says beforehand.
+    /// [`Square::fits`] says beforehand.
     ///
     /// What does not reach the body is not set down, where the model ends
     /// under the stamp (`solid/loose.rs`). For stamps that are set down
@@ -1262,14 +1311,12 @@ mod tests {
     /// the plate under it, which a height cannot say.
     #[test]
     fn the_maps_that_come_with_it_lean_over_themselves() {
-        let whole = Relief::of(&BuiltInMap::Stud.map()).expect("a shape");
-        assert_eq!(whole.levels.len(), LEVELS.len());
         for kind in BuiltInMap::ALL {
             // Read at its middle size alone.
-            let relief = Relief::for_small_stamps(&kind.map()).expect("a shape");
+            let relief = Relief::of(&kind.map()).expect("a shape");
             let (low, high) = relief.span();
             assert!(low > -0.01 && high > 0.2, "{kind:?} is between {low} and {high}");
-            let level = &relief.levels[1];
+            let level = relief.level(64.0);
             let half = level.across as i32 / 2;
             let mut hangs = 0;
             for y in -half..=half {
@@ -1300,7 +1347,7 @@ mod tests {
     /// voxels.
     #[test]
     fn a_stamp_is_draped_on_the_surface() {
-        let relief = Relief::for_small_stamps(&BuiltInMap::Stud.map()).expect("a shape");
+        let relief = Relief::of(&BuiltInMap::Stud.map()).expect("a shape");
         let volume = stamped(&relief, false);
         let (_, high) = relief.span();
         let top = top_at(&volume, 0.0, 0.0);
@@ -1360,7 +1407,7 @@ mod tests {
             let dome = (1.0 - (u * u + v * v) / 0.36).max(0.0);
             Vec3::new(0.0, 0.0, -0.2 * dome)
         });
-        let relief = Relief::for_small_stamps(&pit).expect("a shape");
+        let relief = Relief::of(&pit).expect("a shape");
         let (low, high) = relief.span();
         assert!((low + 0.2).abs() < 0.01 && high.abs() < 1.0e-4);
         let dug = top_at(&stamped(&relief, false), 0.0, 0.0);
@@ -1384,7 +1431,7 @@ mod tests {
     /// (issue 281).
     #[test]
     fn a_stamp_is_one_stroke() {
-        let relief = Relief::for_small_stamps(&BuiltInMap::Horn.map()).expect("a shape");
+        let relief = Relief::of(&BuiltInMap::Horn.map()).expect("a shape");
         let untouched = ball();
         let same = |one: &Volume, other: &Volume| {
             (0..130).all(|z| {
@@ -1422,7 +1469,7 @@ mod tests {
         wall.edit_voxels(IVec3::splat(-60), IVec3::new(70, 120, 120), |_, at, _| {
             (at.x - 65.0).clamp(INSIDE, OUTSIDE)
         });
-        let relief = Relief::for_small_stamps(&BuiltInMap::Horn.map()).expect("a shape");
+        let relief = Relief::of(&BuiltInMap::Horn.map()).expect("a shape");
         for (which, body) in [Volume::new(1.0), ball(), wall].iter().enumerate() {
             for half in [5.0, 31.0, 70.0] {
                 for turn in 0..12 {
@@ -1456,7 +1503,7 @@ mod tests {
         for kind in BuiltInMap::ALL {
             // Its finest level is not what makes a stamp too big, and is most
             // of what a relief costs to make.
-            let relief = Relief::for_small_stamps(&kind.map()).expect("a shape");
+            let relief = Relief::of(&kind.map()).expect("a shape");
             let untouched = ball();
             let mut volume = ball();
             let mut join = Join::new();
@@ -1501,18 +1548,13 @@ mod tests {
             axis in [float_in(-1.0..1.0), float_in(-1.0..1.0), float_in(-1.0..1.0)],
             angle in proptest::prop_oneof![proptest::strategy::Just(0.0), float_in(0.0..6.3)],
         ) {
-            let empty = || {
-                let mut field = FieldRegion::new();
-                Volume::new(1.0).snapshot(IVec3::ZERO, IVec3::ONE, &mut field);
-                let coarse = coarse::Coarse::of(&field, IVec3::ZERO, IVec3::ONE, 1.0);
-                Level { across, field, coarse }
-            };
-            let relief = Relief { levels: vec![empty()], low, high, lean };
+            let map = VectorMap::from_fn(3, |_, _| Vec3::ZERO);
+            let relief = Relief { map, levels: Default::default(), low, high, lean };
             let heights = Heights::flat();
             let frame =
                 Mat3::from_axis_angle(Vec3::from_array(axis).normalize_or(Vec3::Z), angle);
             let half = (across as f32 + wider) * 0.5;
-            let stamp = Draped::on(&relief, &heights, CENTRE, frame, half, 1.0, false)
+            let stamp = Square::on(&relief, &heights, CENTRE, frame, half, 1.0, false)
                 .expect("a stamp");
             let (lo, hi) = Level::reads(across, low, high, lean);
             proptest::prop_assert!(
@@ -1521,6 +1563,37 @@ mod tests {
                 stamp.samples(&Volume::new(1.0)),
             );
         }
+    }
+
+    /// A size of a map's shape is built when a stamp first reads it, and not
+    /// before: the coarsest with the shape, for that says it is one; no
+    /// other by trying a square of any size; and each by the stamp that is as
+    /// big as it, once.
+    #[test]
+    fn a_size_is_built_when_a_stamp_first_reads_it() {
+        let relief = Relief::of(&BuiltInMap::Stud.map()).expect("a shape");
+        let built = || relief.levels.each_ref().map(|level| level.get().is_some());
+        assert_eq!(built(), [true, false, false]);
+        let heights = Heights::flat();
+        for half in [10.0, 40.0, 80.0] {
+            let square = Square::on(&relief, &heights, CENTRE, frame(), half, 1.0, false);
+            assert!(square.expect("a square").samples(&Volume::new(1.0)) > 0);
+        }
+        assert_eq!(built(), [true, false, false], "a size was built to be measured");
+        let read = |half: f32| {
+            let stamp = Draped::on(&relief, &heights, CENTRE, frame(), half, 1.0, false);
+            std::ptr::from_ref(stamp.expect("a stamp").level)
+        };
+        assert_eq!(read(31.0), read(10.0), "a small stamp has a level of its own");
+        assert_eq!(built(), [true, false, false], "a small stamp built a finer size");
+        let finest = read(64.0);
+        assert_eq!(built(), [true, false, true]);
+        assert_eq!(read(80.0), finest, "the finest was built twice");
+        assert!(!relief.is_built());
+        relief.build();
+        assert_eq!(built(), [true, true, true]);
+        assert!(relief.is_built());
+        assert_eq!(read(64.0), finest, "a size that was built was built again");
     }
 
     /// A map that leans three half-widths past its square and rises four has
@@ -1536,8 +1609,7 @@ mod tests {
         let relief = Relief::of(&map).expect("a shape");
         let (lo, hi) = Level::reads(128, relief.low, relief.high, relief.lean);
         assert!(!FieldRegion::holds(lo, hi), "the finest level would be held: {lo} to {hi}");
-        let built: Vec<usize> = relief.levels.iter().map(|level| level.across).collect();
-        assert_eq!(built, [32, 64]);
+        assert_eq!([32.0, 64.0, 128.0].map(|across| relief.level(across).across), [32, 64, 64]);
         assert!(top_at(&stamped(&relief, false), 0.0, 0.0) > 2.0, "nothing was set down");
     }
 
@@ -1549,7 +1621,7 @@ mod tests {
     /// test noticed.
     #[test]
     fn the_heights_are_of_the_surface_before_the_stroke() {
-        let relief = Relief::for_small_stamps(&BuiltInMap::Horn.map()).expect("a shape");
+        let relief = Relief::of(&BuiltInMap::Horn.map()).expect("a shape");
         let mut volume = ball();
         let top = CENTRE + Vec3::Y * RADIUS;
         let bits =
@@ -1583,7 +1655,12 @@ mod tests {
         {
             let started = web_time::Instant::now();
             let relief = Relief::of(&map).expect("a shape");
-            println!("{name}: its shape at three sizes in {:?}", started.elapsed());
+            println!("{name}: its shape at its coarsest in {:?}", started.elapsed());
+            for across in LEVELS {
+                let started = web_time::Instant::now();
+                relief.level(across as f32);
+                println!("  and at {across} in {:?}", started.elapsed());
+            }
             let stamps = [200.0, 60.0].map(|ball| [32.0, 90.0, 120.0].map(|half| (ball, half)));
             for (ball, half) in stamps.into_iter().flatten() {
                 let mut volume = Volume::new(1.0);
