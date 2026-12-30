@@ -138,7 +138,7 @@ fn the_back_of_the_next_flank_of_a_fold_stays_bare() {
     };
     let bare = solid(VOXEL, false, |at| fold(at).abs() - HALF, |_| BARE);
     let mut backs = 0.0;
-    for step in 0..8 {
+    for step in 0..std::env::var("STEPS").map_or(8, |n| n.parse().unwrap()) {
         let from = Vec3::new(0.2 + 0.45 * step as f32, 0.1 * step as f32, 9.0);
         let at = crate::raycast(&bare, from, -Vec3::Z, 20.0).expect("the sheet").position;
         let mut volume = bare.duplicated(IVec3::ZERO);
@@ -401,7 +401,7 @@ fn a_twin_has_the_marks_it_would_work_out() {
             let asked = Under { flip, ..under(&volume, &bricks, at, (lo, hi), within) };
             let given = asked.behind(&[stamp.surface], &mut twins).expect("something to ask");
             let own = asked.behind(&[stamp.surface], &mut Twins::default()).expect("the same");
-            assert!(!own.marks.is_empty(), "the fixture");
+            assert!(!own.marks.bricks.is_empty(), "the fixture");
             for (coord, lo, hi) in &bricks {
                 for (voxel, _) in each(*coord, *lo, *hi) {
                     assert_eq!(given.mark(voxel), own.mark(voxel), "{voxel} by {flip:?}");
@@ -554,4 +554,241 @@ fn a_mark_is_what_it_says() {
     let share = |x: i32, faces: f32| behind.share(IVec3::new(x, 0, 0), faces);
     assert_eq!([share(0, 0.0), share(1, 0.0), share(1, 0.4)], [1.0, 0.0, 0.4]);
     assert_eq!([share(2, 1.0), share(3, 0.3), share(-1, 0.3)], [0.0, 0.3, 0.3]);
+}
+
+/// Ridges along y whose flanks rise at `degrees`, `high` mm from the foot of
+/// one to its crest, on a deep block with its crests at nought.
+fn ridges(high: f32, degrees: f32) -> impl Fn(Vec3) -> f32 + Sync + Copy {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let half = high * cos / sin;
+    move |at: Vec3| {
+        // Off the nearest crest.
+        let x = (at.x + half).rem_euclid(half * 2.0) - half;
+        (x.abs() * sin + at.z * cos).max(-high - 2.0 - at.z)
+    }
+}
+
+/// `cargo test --release -p hani-core what_ridges_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a claim: run by hand, in release"]
+fn what_ridges_cost() {
+    use crate::brush::{Brush, BrushKind};
+    use crate::paint::stroke::{Lay, PaintStroke, Pigment};
+    const FINE: f32 = 0.1;
+    let median = |mut of: Vec<f64>| {
+        of.sort_by(f64::total_cmp);
+        of[of.len() / 2]
+    };
+    let forms: [(&str, f32, f32); 3] =
+        [("flat", 3.4, 0.0), ("ridges of 66", 1.37, 66.0), ("saw", 3.4, 60.0)];
+    for (name, high, degrees) in forms {
+        let mut volume = Volume::new(FINE);
+        let (lo, hi) = (Vec3::new(-24.0, -24.0, -9.0), Vec3::new(24.0, 24.0, 1.0));
+        let shape = ridges(high, degrees);
+        volume.edit_box(lo, hi, |at, _| {
+            let held = if degrees > 0.0 { shape(at) } else { at.z.max(-5.4 - at.z) };
+            (held / FINE).clamp(INSIDE, OUTSIDE)
+        });
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        if std::env::var("FORM").is_ok_and(|of| of != name) {
+            continue;
+        }
+        for radius in [48.0_f32, 100.0] {
+            if std::env::var_os("FORM").is_some() && radius < 50.0 {
+                continue;
+            }
+            let brush = Brush { kind: BrushKind::Paint, radius: radius * FINE, ..Brush::default() };
+            let (mut first, mut later) = (Vec::new(), Vec::new());
+            let faults = || {
+                std::fs::read_to_string("/proc/self/stat").map_or(0, |s| {
+                    s.rsplit(") ")
+                        .next()
+                        .unwrap()
+                        .split(" ")
+                        .nth(7)
+                        .unwrap()
+                        .parse::<u64>()
+                        .unwrap()
+                })
+            };
+            let was = faults();
+            for _ in 0..std::env::var("ROUNDS").map_or(5, |n| n.parse().unwrap()) {
+                let mut stroke = PaintStroke::new();
+                volume.begin_stroke();
+                for step in 0..std::env::var("STEPS").map_or(8, |n| n.parse().unwrap()) {
+                    let down = high * 0.4;
+                    let along = Vec3::Y * (step as f32 - 4.0) * brush.radius * 0.15;
+                    let at = if degrees > 0.0 {
+                        Vec3::new(down * cos / sin, 0.0, -down)
+                    } else {
+                        Vec3::ZERO
+                    };
+                    let stamp = on(at + along, Vec3::new(sin, 0.0, cos));
+                    let started = web_time::Instant::now();
+                    stroke.stamp(&mut volume, &brush, &stamp, &Lay::loaded(Pigment::PLAIN));
+                    let took = started.elapsed().as_secs_f64() * 1e3;
+                    if step == 0 { first.push(took) } else { later.push(took) }
+                }
+                let _ = volume.end_stroke();
+            }
+            eprintln!(
+                "{name}, {radius}: faults {} first {:.1}, later {:.1}",
+                faults() - was,
+                median(first),
+                median(later)
+            );
+        }
+    }
+}
+
+#[test]
+fn oracle_839() {
+    use super::super::behind_old as old;
+    let mut seed = 7_u64;
+    let mut roll = move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((seed >> 33) as f32) / (1u64 << 31) as f32
+    };
+    let saw = ridges(3.4, 60.0);
+    let r66 = ridges(1.4, 66.0);
+    let shapes: Vec<(&str, Box<dyn Fn(Vec3) -> f32 + Sync>)> = vec![
+        ("ridge", Box::new(ridge(66.0))),
+        ("saw", Box::new(saw)),
+        ("r66", Box::new(r66)),
+        ("rough", Box::new(|at| over(rough, at))),
+        ("crumpled", Box::new(|at| over(crumpled, at).abs() - 0.3)),
+        ("leaf", Box::new(leaf(0.6))),
+        ("thin", Box::new(|at: Vec3| at.z.abs() - 0.12)),
+        ("ball", Box::new(|at: Vec3| at.length() - 2.0)),
+        ("box", Box::new(|at: Vec3| slab(at, Vec3::new(4.0, 1.0, 3.0)))),
+        (
+            "bodies",
+            Box::new(|at: Vec3| {
+                let at = Vec3::new(at.x.rem_euclid(3.0) - 1.5, at.y.rem_euclid(3.0) - 1.5, at.z);
+                slab(at, Vec3::new(0.9, 0.9, 2.0))
+            }),
+        ),
+    ];
+    let (mut some, mut asked_of) = (0, 0);
+    for (name, shape) in &shapes {
+        let mut volume = solid(VOXEL, false, |at| shape(at), |_| BARE);
+        for round in 0..40 {
+            let radius = [0.3, 0.6, 1.0, 1.7, 3.0, 5.0][round % 6];
+            let mut twins = Twins::default();
+            let from = Vec3::new(roll() - 0.5, roll() - 0.5, 0.0) * 8.0;
+            let way = Vec3::new(roll() - 0.5, roll() - 0.5, 0.0) * radius;
+            if round % 9 == 8 {
+                let c = Vec3::new(roll() - 0.5, roll() - 0.5, roll() - 0.5) * 6.0;
+                volume.edit_box(c - 2.0, c + 2.0, |at, v| {
+                    v.min(((at - c).length() - 1.0) / VOXEL).max(INSIDE)
+                });
+            }
+            let mut last: Option<Stamp> = None;
+            for step in 0..6 {
+                if step == 4 && round % 5 == 0 {
+                    let c = from + way * 0.5;
+                    volume.edit_box(c - 2.0, c + 2.0, |at, v| {
+                        v.max((0.7 - (at - c).length()) / VOXEL).min(OUTSIDE)
+                    });
+                }
+                let x = from + way * step as f32 * 0.5 + Vec3::Z * 11.0;
+                let Some(hit) = crate::raycast(&volume, x, -Vec3::Z, 24.0) else { continue };
+                let at = hit.position;
+                let normal = volume.gradient_world(at);
+                if normal.length() < 0.1 {
+                    continue;
+                }
+                let stamp = super::super::facing::on_its_side(&volume, &on(at, normal), radius);
+                let prior = last.unwrap_or(stamp);
+                last = Some(stamp);
+                twins.start();
+                let flips = [
+                    Flip::IDENTITY,
+                    Flip::mirror(Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO),
+                    Flip::mirror(Vec3::new(1.0, -1.0, 1.0), Vec3::Y * 0.5 * VOXEL),
+                    Flip::mirror(Vec3::new(-1.0, -1.0, 1.0), Vec3::ZERO),
+                ];
+                let turned = Flip {
+                    linear: glam::Mat3::from_cols(Vec3::Y, Vec3::NEG_X, Vec3::Z),
+                    offset: Vec3::ZERO,
+                    ..Flip::IDENTITY
+                };
+                for flip in flips.into_iter().chain([turned]) {
+                    let flip = VoxelFlip::of(flip, VOXEL);
+                    let axis = stamp.normal.normalize();
+                    let within = |to: Vec3, times: f32| {
+                        let along = at - prior.centre;
+                        let t = if along.length() > 0.0 {
+                            ((to - prior.centre).dot(along) / along.length_squared())
+                                .clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let gap = to - (prior.centre + along * t);
+                        let depth = gap.dot(axis);
+                        if round % 3 == 0 {
+                            gap.length() <= radius * times
+                        } else {
+                            depth.abs() <= radius * times && (gap - axis * depth).length() <= radius
+                        }
+                    };
+                    let boxed = |times: f32| {
+                        let r = radius * times * 1.45;
+                        volume.voxel_bounds(at.min(prior.centre) - r, at.max(prior.centre) + r)
+                    };
+                    let (lo, hi) = boxed(1.0);
+                    let (one, other) = flip.map_or((lo, hi), |f| (f.image(lo), f.image(hi)));
+                    let (first, end) = (one.min(other), one.max(other));
+                    let bricks: Vec<_> = crate::paint::field::bricks_between(
+                        BrickCoord::containing(first).0,
+                        BrickCoord::containing(end).0,
+                    )
+                    .map(|coord| (coord, first.max(coord.origin()), end.min(coord.max_voxel())))
+                    .collect();
+                    // Sometimes a box that cuts the form off close by.
+                    let (lo, hi) = if round % 3 == 0 {
+                        volume.voxel_bounds(
+                            at.min(prior.centre) - radius * BEYOND,
+                            at.max(prior.centre) + radius * BEYOND,
+                        )
+                    } else {
+                        boxed(BEYOND)
+                    };
+                    let sides = [stamp.surface.and(prior.surface), stamp.surface];
+                    let new = Under {
+                        volume: &volume,
+                        flip,
+                        bricks: &bricks,
+                        from: [prior.centre, at],
+                        lo,
+                        hi,
+                        within,
+                    }
+                    .behind(&sides, &mut twins);
+                    let was = old::Under {
+                        volume: &volume,
+                        flip,
+                        bricks: &bricks,
+                        from: [prior.centre, at],
+                        lo,
+                        hi,
+                        within,
+                    }
+                    .behind(&sides, &mut old::Twins::default());
+                    asked_of += 1;
+                    some += usize::from(was.is_some());
+                    for (coord, lo, hi) in &bricks {
+                        for (voxel, _) in each(*coord, *lo, *hi) {
+                            assert!(
+                                old::same(&new, &was, voxel),
+                                "{name} round {round} step {step} r {radius} {voxel} by {flip:?}: {:?}",
+                                new.as_ref().map(|n| n.mark(voxel))
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("{name}: {some} of {asked_of}");
+    }
 }

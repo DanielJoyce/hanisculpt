@@ -73,6 +73,9 @@ mod build_up;
 pub mod compound;
 // What is behind the side of the model a stamp is on, and that side.
 pub(crate) mod behind;
+#[cfg(test)]
+#[allow(dead_code)]
+mod behind_old;
 pub(crate) mod facing;
 // How far a smooth reaches. See `brush/reach.rs`.
 pub mod reach;

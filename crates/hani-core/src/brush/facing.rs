@@ -272,29 +272,57 @@ impl<'a> Slope<'a> {
     /// them (arithmetic: 30 cubed of 32 cubed).
     #[inline]
     pub fn read(&self) -> Vec3 {
-        if let Brick::Dense(values) = self.field {
-            const ROW: usize = BRICK_DIM;
-            const PLANE: usize = BRICK_DIM * BRICK_DIM;
-            let inner = |at: usize| (1..BRICK_DIM - 1).contains(&(at % BRICK_DIM));
-            let index = self.index;
-            if inner(index) && inner(index / ROW) && inner(index / PLANE) {
-                return Vec3::new(
-                    values[index + 1] - values[index - 1],
-                    values[index + ROW] - values[index - ROW],
-                    values[index + PLANE] - values[index - PLANE],
-                ) * 0.5;
-            }
+        const ROW: usize = BRICK_DIM;
+        const PLANE: usize = BRICK_DIM * BRICK_DIM;
+        // The places along x, y and z, all but the first and the last of each.
+        const INNER: usize = BRICK_DIM - 2;
+        let index = self.index;
+        let inner = |place: usize| place.wrapping_sub(1) < INNER;
+        if let Brick::Dense(values) = self.field
+            && inner(index % ROW)
+            && inner(index / ROW % ROW)
+            && inner(index / PLANE)
+        {
+            return Vec3::new(
+                values[index + 1] - values[index - 1],
+                values[index + ROW] - values[index - ROW],
+                values[index + PLANE] - values[index - PLANE],
+            ) * 0.5;
         }
-        crate::surface::gradient(
-            |voxel| {
-                let coord = BrickCoord::containing(voxel);
-                self.bricks.get(&coord).map_or(OUTSIDE, |brick| {
-                    let local = voxel - coord.origin();
-                    brick.get(local.x as usize, local.y as usize, local.z as usize)
-                })
-            },
-            self.voxel,
-        )
+        self.at_an_edge()
+    }
+
+    /// The same where one or more of the six are in the bricks beside, and only
+    /// those looked up there.
+    #[inline(never)]
+    fn at_an_edge(&self) -> Vec3 {
+        let held = |brick: &Brick, index: usize| match brick {
+            Brick::Dense(values) => values[index],
+            Brick::Uniform(value) => *value,
+        };
+        let beside = |step: IVec3, index: usize| {
+            let coord = BrickCoord(BrickCoord::containing(self.voxel).0 + step);
+            self.bricks.get(&coord).map_or(OUTSIDE, |brick| held(brick, index))
+        };
+        let along = |axis: IVec3, step: usize| {
+            let (at, whole) = (self.index / step % BRICK_DIM, step * (BRICK_DIM - 1));
+            let after = if at + 1 < BRICK_DIM {
+                held(self.field, self.index + step)
+            } else {
+                beside(axis, self.index - whole)
+            };
+            let before = if at > 0 {
+                held(self.field, self.index - step)
+            } else {
+                beside(-axis, self.index + whole)
+            };
+            after - before
+        };
+        Vec3::new(
+            along(IVec3::X, 1),
+            along(IVec3::Y, BRICK_DIM),
+            along(IVec3::Z, BRICK_DIM * BRICK_DIM),
+        ) * 0.5
     }
 }
 
