@@ -51,13 +51,20 @@ pub(super) const MOVE_SETTLE_VOXELS: f32 = 0.25;
 ///
 /// Such a lock keeps the cross-section's edge, and folds it: the edge behind
 /// the material takes the strip it passes over again with every lock, which is
-/// a ripple in the wake. What it may not do is come apart. Measured with a
-/// brush of 40 voxels pulled 90 and 120 voxels out of a ball and along it
-/// (`long_lock_tests.rs`): with no mask nothing came loose up to half of the
-/// radius, the longest tried and what the smooth curve carries without
-/// folding. Over a mask feathered over 8 voxels or more nothing did up to a
-/// fifth, and at a quarter specks of a voxel or two were left in the air and
-/// holes in the clay.
+/// a ripple in the wake. What it may not do is take a solid body apart.
+/// Measured with a brush of 40 voxels pulled 90 and 120 voxels out of a ball
+/// 150 in radius and along it (`long_lock_tests.rs`): with no mask nothing came loose up
+/// to half of the radius, the longest tried and what the smooth curve carries
+/// without folding. Over a mask feathered over 8 voxels or more nothing did up
+/// to a fifth, and at a quarter specks of a voxel or two were left in the air
+/// and holes in the clay.
+///
+/// **A wall thinner than the brush is another matter.** Short locks tear one
+/// as well, and long ones tear it more: of a wall of 10 voxels, that brush at
+/// a flat middle of 0.95 and 30 voxels straight out, 31 short locks left one
+/// piece with holes in it and three of the longest cut a disc off (the third
+/// review of pull request 848). What a lock reads does not say how thick the
+/// body is under it, so the share is the same there.
 const LONGEST_SHARE: f32 = 0.5;
 const LONGEST_SHARE_MASKED: f32 = 0.2;
 

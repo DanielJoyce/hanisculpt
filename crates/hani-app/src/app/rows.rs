@@ -52,11 +52,18 @@
 //!   on the list of what waits first has everything owed laid, there and
 //!   then, and the stroke ended if it was let go, so that it sees a
 //!   finished row. That is the one place a row can still hold the window.
-//!   (A drag of Move, below, is held to a time there.)
-//!   What waits (`Class::lets_rows_wait`): the frame; the pointer, or a
-//!   finger, moving or coming up; the keys held round it changing; and a key
+//!   (A drag of Move, below, is held to a number of locks there.)
+//!   What waits (`Class::lets_rows_wait`): the frame; the pointer moving or
+//!   coming up, and a finger; the keys held round it changing; and a key
 //!   that does nothing of its own. A shortcut's letter is one of those: what
 //!   it asks for is a message after it, which is asked in its turn.
+//! - **What moves the camera waits too** ([`Hani::rows_wait_for`]): the
+//!   wheel, a press of the right or the middle button or on the cube, a
+//!   finger, the lens and the SpaceMouse. A move is kept with its own camera,
+//!   and one of Move as a place on the body, so the view has no part in what
+//!   is left. The view framed on the body does have it laid, for it goes by
+//!   how large the body is; and so does a second button pressed in a stroke,
+//!   which ends the stroke.
 //! - **Frames are asked for while anything is owed** (`app/redraw.rs`,
 //!   `Why::Rows`).
 //! - **A row owed is a stroke under way** to what waits for a stroke's
@@ -120,9 +127,15 @@
 //!   is up either.
 //!
 //! What can still take more is a way so long that the locks would have to go
-//! further than one may without the clay coming apart (`LONGEST_SHARE` in the
-//! core's `move_stroke.rs`), over a mask a fifth of the radius each; and a
-//! brush of which one lock is past the limit by itself.
+//! further than one may (`LONGEST_SHARE` in the core's `move_stroke.rs`), over
+//! a mask a fifth of the radius each; and a brush of which one lock is past the
+//! limit by itself. **Symmetry makes both of them common**: a lock is made in
+//! every copy, and is counted so, and with eight copies of a brush of 40
+//! voxels one lock is past the limit. The way is then as many locks as it has
+//! fifths of the radius, and is not cut short: the material ends where the hand
+//! was. A press, a tool or a save waits over a second for 18 mm of it over a
+//! mask, and up to four with a mirror besides (measured in the third review of
+//! pull request 848). A quicker lock is issue 860's.
 //!
 //! Off unless set ([`Rows::budget`]): the application sets it for its
 //! window, and a test and a picture lay a move whole, as the relief is
@@ -142,7 +155,7 @@ use super::Hani;
 use super::phases::Phase;
 use super::shift_smooths::Begun;
 use crate::camera::OrbitCamera;
-use crate::message::Message;
+use crate::message::{Message, PointerEvent};
 
 /// How many times the pointer's line is halved to find where a step ends.
 /// Twelve is a four thousandth of the line: under a hundredth of a
@@ -353,8 +366,9 @@ enum Step {
 }
 
 /// Whether `message` lets what is owed go on waiting: the frame, the
-/// pointer or a finger moving or coming up, the keys held changing, and a
-/// key that does nothing of its own. Anything else has it laid first.
+/// pointer moving or coming up, a finger, the wheel, the keys held changing,
+/// and a key that does nothing of its own. Anything else has it laid first,
+/// but for what [`Hani::rows_wait_for`] adds.
 pub(super) fn lets_rows_wait(message: &Message) -> bool {
     message.class().lets_rows_wait()
 }
@@ -551,6 +565,18 @@ impl Hani {
         !self.studio.rows.owed.is_empty()
     }
 
+    /// Whether what is owed goes on waiting at `message`: [`lets_rows_wait`],
+    /// and what of a press and of the View menu only moves the camera.
+    pub(super) fn rows_wait_for(&self, message: &Message) -> bool {
+        match message {
+            Message::Pointer(PointerEvent::Pressed { button, position, .. }) => {
+                self.only_moves_the_view(*button, Vec2::new(position.x, position.y))
+            }
+            Message::Lens(_) => true,
+            message => lets_rows_wait(message),
+        }
+    }
+
     /// Whether a stroke along a sketched line is still being laid.
     pub(super) fn laying_a_line(&self) -> bool {
         self.studio.rows.line && self.rows_owed()
@@ -574,7 +600,7 @@ impl Hani {
 
     /// Lay everything owed, here and now, and end its stroke if it was let
     /// go: what any message that does not let it wait
-    /// ([`lets_rows_wait`]) does first, so that it sees a finished stroke.
+    /// ([`Hani::rows_wait_for`]) does first, so that it sees a finished stroke.
     ///
     /// Meshed too, asked from among several moves handled together or not:
     /// what asks for it here is about to change what the rest is laid with.
@@ -650,8 +676,9 @@ impl Hani {
             self.studio.rows.unmeshed = false;
             self.remesh_dirty();
             // The ring stands where Move holds the material, for as long as
-            // the button is down.
-            if self.move_grab.is_some() && self.drag.is_some() {
+            // the button is down: the stroke's, and not one that turns the
+            // view after it.
+            if self.move_grab.is_some() && self.drag.is_some_and(|drag| drag.kind.is_a_stroke()) {
                 self.hover = self.move_grab;
                 self.refresh_overlay();
             }

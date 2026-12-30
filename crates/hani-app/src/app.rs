@@ -3079,9 +3079,9 @@ impl Hani {
         // What a row of stamps or a sketched line's stroke still owes is
         // laid, and the stroke ended if it was let go, before anything that
         // reads or changes the body: an undo, a save, another press each see
-        // a finished stroke. After the moves, which a row has to take in
-        // first. See `app/rows.rs`.
-        if self.rows_owed() && !rows::lets_rows_wait(&message) {
+        // a finished stroke. What only moves the view goes by it. After the
+        // moves, which a row has to take in first. See `app/rows.rs`.
+        if self.rows_owed() && !self.rows_wait_for(&message) {
             // But for the rest of a drag of Move, which an undo would only
             // take back.
             if matches!(message, Message::Undo) {

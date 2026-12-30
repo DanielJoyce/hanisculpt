@@ -247,8 +247,10 @@ impl Class {
             Self::ByItself
                 | Self::Moving
                 | Self::Release
+                | Self::Wheel
                 | Self::HeldKey
                 | Self::FingerMoved
+                | Self::FingerDown
                 | Self::FingerUp
                 | Self::Letter
                 | Self::SaveIsDown

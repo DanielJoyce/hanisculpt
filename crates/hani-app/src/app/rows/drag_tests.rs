@@ -7,13 +7,17 @@
 //! which takes it back; and none of them waits for more than a few locks,
 //! however far behind the hand the material is.
 
+use hani_core::MirrorAxis;
 use hani_core::brush::compound::{Profile, Shape};
 
 use super::super::cross_section_tests::{DRAGGED, VOXEL, bump, pixels, pulled};
-use super::super::row_tests::{CENTRE, line, moved, pressed, released};
+use super::super::row_tests::{CENTRE, SIZE, line, moved, pressed, released};
 use super::super::test_support::{Scratch, digest, press_the_puck, resampled_to, update};
 use super::*;
-use crate::message::{ConfirmChoice, LayersMessage, PointerEvent, Rail, StudioMessage};
+use crate::app::RadialMessage;
+use crate::message::{
+    ConfirmChoice, LayersMessage, LensMessage, PointerButton, PointerEvent, Rail, StudioMessage,
+};
 use crate::spacemouse::ButtonAction;
 
 /// No time at all: a frame lays the one lock every frame lays.
@@ -329,14 +333,7 @@ fn locks_laid(app: &mut Hani) -> u32 {
 #[test]
 fn what_cannot_wait_for_a_drag_waits_for_a_few_locks() {
     type Deed = (&'static str, fn() -> Message);
-    let deeds: [Deed; 8] = [
-        ("the wheel", || {
-            Message::Pointer(PointerEvent::Scrolled {
-                amount: 1.0,
-                position: iced::Vector::new(CENTRE[0], CENTRE[1]),
-                size: super::super::row_tests::SIZE,
-            })
-        }),
+    let deeds: [Deed; 7] = [
         ("a press", || pressed([CENTRE[0], CENTRE[1] + 60.0])),
         ("another tool", || Message::RailChosen(Rail::Brush)),
         ("a flat middle set", || Message::Studio(StudioMessage::PlateauChanged(0.1))),
@@ -377,6 +374,153 @@ fn what_cannot_wait_for_a_drag_waits_for_a_few_locks() {
             assert!(frames <= A_FEW, "{behind:?}: the model goes on moving after the pen is up");
         }
     }
+}
+
+/// What only moves the view has none of a drag laid for it, and the rest,
+/// laid over the frames after, is the same to the bit as with the view left
+/// alone: the wheel with the button down or up, and once it is up the view
+/// turned and panned, by a button and by the cube, and its lens.
+///
+/// The wheel had all of it laid as it came, and with eight copies over a mask
+/// that was 1.2 s (the third review of pull request 848).
+#[test]
+fn what_moves_the_view_lets_the_drag_wait_and_leaves_it_the_same() {
+    // An edge of the cube, as its middle is the front the view is at.
+    let edge = |app: &Hani| {
+        let (corner, size) = crate::navcube::corner_rect(app.viewport_size);
+        let across = (0..size.x as u32).map(|out| corner + Vec2::new(out as f32, 0.5 * size.y));
+        let on = |at: &Vec2| crate::navcube::pick(&app.camera, app.viewport_size, *at).is_some();
+        across.into_iter().find(on).expect("the cube is in its corner").to_array()
+    };
+    let turned = |app: &mut Hani, button: PointerButton, from: [f32; 2]| {
+        let at = |to: [f32; 2]| iced::Vector::new(to[0], to[1]);
+        let to = [from[0] - 40.0, from[1] + 25.0];
+        for event in [
+            PointerEvent::Pressed { button, position: at(from), size: SIZE },
+            PointerEvent::Moved { position: at(to), size: SIZE },
+            PointerEvent::Released { button },
+        ] {
+            update(app, Message::Pointer(event));
+        }
+    };
+    let wheel = |app: &mut Hani| {
+        update(
+            app,
+            Message::Pointer(PointerEvent::Scrolled {
+                amount: 1.0,
+                position: iced::Vector::new(CENTRE[0], CENTRE[1]),
+                size: SIZE,
+            }),
+        );
+    };
+    type Deed<'a> = (&'static str, bool, &'a dyn Fn(&mut Hani));
+    let deeds: [Deed; 6] = [
+        ("the wheel in the drag", false, &wheel),
+        ("the wheel", true, &wheel),
+        ("a turn", true, &|app| turned(app, PointerButton::Right, CENTRE)),
+        ("a pan", true, &|app| turned(app, PointerButton::Middle, CENTRE)),
+        ("the cube", true, &|app| turned(app, PointerButton::Left, edge(app))),
+        ("the lens", true, &|app| update(app, Message::Lens(LensMessage::Flipped))),
+    ];
+    for (what, let_go, deed) in deeds {
+        let (mut app, ..) = far_behind(Behind::OneWay, let_go);
+        frames_until_laid(&mut app);
+        let whole = digest(&app);
+
+        let (mut app, fresh, _) = far_behind(Behind::OneWay, let_go);
+        let (had, saw) = (digest(&app), app.camera);
+        deed(&mut app);
+        // The cube's click flies there over the frames.
+        assert!(app.camera != saw || app.flight.is_some(), "{what}: the view did not move");
+        assert!(app.rows_owed(), "{what}: the rest was laid for it");
+        assert_eq!(digest(&app), had, "{what}: some of it was laid for it");
+        // One lock a frame, the first with the way that is over the limit.
+        frames_until_laid(&mut app);
+        assert_eq!(digest(&app), whole, "{what}: the drag is another for it");
+        if !let_go {
+            update(&mut app, released());
+        }
+        assert_eq!(app.move_grab, None, "{what}: the stroke is not ended");
+        update(&mut app, Message::Undo);
+        assert_eq!(digest(&app), fresh, "{what}: not one undo");
+    }
+}
+
+/// The ring is not put back at what Move holds by the frames that lay the
+/// rest, once the button that is down turns the view.
+#[test]
+fn a_view_turned_after_a_drag_has_no_ring_at_the_material() {
+    let (mut app, ..) = owing(true);
+    let at = |to: [f32; 2]| iced::Vector::new(to[0], to[1]);
+    let button = PointerButton::Right;
+    let press = PointerEvent::Pressed { button, position: at(CENTRE), size: SIZE };
+    update(&mut app, Message::Pointer(press));
+    update(&mut app, moved([CENTRE[0] + 60.0, CENTRE[1] + 25.0]));
+    update(&mut app, Message::Frame);
+    // And one in which the pointer is still, which finds no hover anew.
+    update(&mut app, Message::Frame);
+    assert!(app.rows_owed() && app.move_grab.is_some(), "the fixture owes nothing");
+    assert_ne!(app.hover, app.move_grab, "the ring is at the material");
+}
+
+/// Eight copies of the brush of [`far_behind`] over a mask, of which one lock
+/// is past the limit by itself. What is promised of them: every copy is
+/// counted; the way is not cut short, so the material ends where the hand is;
+/// it takes a lock for each fifth of the radius and no more; and an undo lays
+/// none of it.
+///
+/// Not that the wait is short: 1.2 s for 18 mm in release (the third review of
+/// pull request 848). Issue 860 is the quicker lock.
+#[test]
+fn eight_copies_over_a_mask_end_where_the_hand_is_in_a_lock_a_fifth() {
+    let behind = || {
+        let mut app = pulled(flat_to(0.95), 8.0, true);
+        resampled_to(&mut app, 0.2);
+        // Round the axis the ball stands on, so that they are side by side
+        // and not one over another.
+        update(&mut app, Message::Radial(RadialMessage::Copies(8.0)));
+        update(&mut app, Message::Radial(RadialMessage::Axis(MirrorAxis::Y)));
+        let fresh = digest(&app);
+        app.studio.rows.budget = NO_TIME;
+        let across = pixels(&app, 4.5);
+        let (from, to) = ([CENTRE[0] - across, CENTRE[1]], [CENTRE[0] + across, CENTRE[1]]);
+        update(&mut app, moved(from));
+        update(&mut app, pressed(from));
+        update(&mut app, Message::Frame);
+        for &at in &line(from, to, 3)[1..] {
+            update(&mut app, moved(at));
+            update(&mut app, Message::Frame);
+        }
+        assert!(app.rows_owed(), "the fixture owes nothing");
+        (app, fresh, to)
+    };
+    let (mut app, fresh, to) = behind();
+    assert_eq!(app.most_locks(), Some(1), "one lock is past the limit: a copy is not counted");
+    let from_the_pointer = |app: &Hani| {
+        let holds = app.move_grab.expect("the button is down");
+        let wants = app.view_plane_point(Vec2::from(to), holds);
+        (holds + app.move_stroke.applied()).distance(wants)
+    };
+    let way = from_the_pointer(&app);
+    app.finish_owed_rows();
+    let short = from_the_pointer(&app);
+    assert!(short <= 0.25 * 0.2 + 1.0e-3, "the way was cut short: {short} mm from the pointer");
+    let whole = digest(&app);
+
+    let (mut app, ..) = behind();
+    update(&mut app, Message::RailChosen(Rail::Brush));
+    assert_eq!(digest(&app), whole, "another tool finds it elsewhere");
+    // The frame that is counted with them, and one for the ends of the way.
+    let most = (way / (0.2 * 8.0)).ceil() as u32 + 2;
+    let locks = locks_laid(&mut app);
+    assert!(locks <= most, "{locks} locks for {way} mm, and not {most}");
+
+    let (mut app, ..) = behind();
+    update(&mut app, Message::Undo);
+    assert!(!app.rows_owed(), "some of it is owed after an undo");
+    assert_eq!(digest(&app), fresh, "not the document before the drag");
+    let locks = locks_laid(&mut app);
+    assert!(locks <= 2, "{locks} locks laid to be taken back");
 }
 
 /// A brush of 5 voxels goes next to no way in a lock, which costs next to

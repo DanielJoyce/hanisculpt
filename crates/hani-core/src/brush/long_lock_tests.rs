@@ -2,9 +2,10 @@
 
 //! A Move whose locks go further than what cannot fold
 //! ([`MoveStroke::lock_again`]), for a hand further ahead than there is time
-//! to lay: it ends where the short ones do, in one piece, and how rough it
-//! leaves its wake. With a brush of 40 voxels, the most the slowest rows of
-//! the application's table have, on a ball with small bumps all over the way.
+//! to lay: it ends where the short ones do, a solid ball in one piece, and how
+//! rough it leaves its wake. With a brush of 40 voxels, the most the slowest
+//! rows of the application's table have, on a ball with small bumps all over
+//! the way.
 
 use glam::IVec3;
 
@@ -152,12 +153,13 @@ fn ripple(volume: &Volume) -> f32 {
     most
 }
 
-/// Asked to go as far as they may, the locks of a drag along the surface, out
-/// of it and back across the mask end where the short ones do, and the clay is
+/// Asked to go as far as they may, the locks of a drag along a solid ball, out
+/// of it and back across the mask end where the short ones do, and the ball is
 /// one piece with no hole in it, over a mask feathered over eight voxels and
-/// wider, and with none.
+/// wider, and with none. Nothing is promised of a wall thinner than the brush
+/// (`LONGEST_SHARE`).
 #[test]
-fn the_longest_locks_tear_nothing() {
+fn the_longest_locks_leave_a_solid_ball_in_one_piece() {
     let ways = [Vec3::X, Vec3::Z, Vec3::new(0.8, 0.0, 0.6), Vec3::new(-0.6, 0.0, 0.8)];
     for feather in [None, Some(8.0), Some(25.0)] {
         let before = ball(feather);
