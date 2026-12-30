@@ -5,6 +5,7 @@
 use super::*;
 use crate::brick::BRICK_DIM;
 use crate::brush::FalloffCurve;
+use crate::brush::alpha::Alpha;
 use crate::brush::compound::{Actions, Compound, Layer, Profile};
 use crate::tally::{Grid, counted};
 
@@ -161,4 +162,21 @@ fn a_layer_copies_nothing_it_does_not_change_and_visits_its_reach() {
     // A ball of the root of two of the radius, and three voxels for its rim.
     let reach = (4.0 / 3.0 * std::f64::consts::PI * (40.0 * 2.0_f64.sqrt() + 3.0).powi(3)) as u64;
     assert!(tally.visited_in(Grid::Field) <= reach, "{tally:?}, and {reach} in reach");
+}
+
+/// A layer keeps what it gave a brick's voxels, 128 KB of it, for a brick it
+/// gave something, and a tip that is empty there gives nothing.
+#[test]
+fn a_layer_keeps_nothing_of_a_brick_its_tip_is_empty_over() {
+    let bricks = |heights: &[f32]| {
+        let tip = Alpha::from_heights(4, 4, heights).expect("a square of heights");
+        let (compound, mut volume, stamp) = wide(Actions::DRAW);
+        let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
+        volume.begin_stroke();
+        layer.begin(true);
+        compound.lay(&mut volume, &stamp, Some(&tip), &mut layer, &mut scratch);
+        layer.bricks()
+    };
+    assert_eq!(bricks(&[0.0; 16]), 0);
+    assert!(bricks(&[1.0; 16]) > 0, "a tip that is not empty laid nothing");
 }

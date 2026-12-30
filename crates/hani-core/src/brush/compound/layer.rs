@@ -845,25 +845,27 @@ impl Compound {
             let mut weights = [0.0_f32; BRICK_DIM];
             let weights = &mut weights[..values.len()];
             print.weights(first, voxel_size, weights);
+            if !plain {
+                for (step, weight) in weights.iter_mut().enumerate().filter(|(_, w)| **w > 0.0) {
+                    let position = (first + IVec3::X * step as i32).as_vec3() * voxel_size;
+                    *weight *= pattern.weight(position);
+                    if let Some(image) = tip {
+                        *weight *= frame.height(image, position - centre, inverse_radius);
+                    }
+                }
+            }
+            // Before a brick of the layer is asked for: one is made for it.
             if weights.iter().all(|weight| *weight <= 0.0) {
                 return false;
             }
             let (brick, row): (usize, usize) = covering.place(first);
             let slots = &covering.slots((brick, row))[..weights.len()];
             let mut changed = false;
-            for (step, shaped) in weights.iter().enumerate().filter(|(_, shaped)| **shaped > 0.0) {
+            for (step, &patterned) in
+                weights.iter().enumerate().filter(|(_, weight)| **weight > 0.0)
+            {
                 let voxel = first + IVec3::X * step as i32;
                 let position = voxel.as_vec3() * voxel_size;
-                let mut patterned: f32 = *shaped;
-                if !plain {
-                    patterned *= pattern.weight(position);
-                    if let Some(image) = tip {
-                        patterned *= frame.height(image, position - centre, inverse_radius);
-                    }
-                    if patterned <= 0.0 {
-                        continue;
-                    }
-                }
                 let weight: f32 = patterned * free;
 
                 // Only a stamp that gives the voxel more than any before it
