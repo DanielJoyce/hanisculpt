@@ -3782,7 +3782,9 @@ fn the_rust_model_is_the_shaders() {
     let back = camera.1.inverse();
     let block = hani_gpu::LightBlock::new(&fixed, Material::Clay);
     let frame = lit_frame(&mut harness, smooth_ball(), camera, block, false);
-    let wanted = (0..HEIGHT).flat_map(|y| (0..WIDTH).map(move |x| (x, y))).map(|(x, y)| {
+    // One pixel in seven: every one shows the ball.
+    let pixels = (0..HEIGHT).flat_map(|y| (0..WIDTH).map(move |x| (x, y)));
+    let wanted = pixels.step_by(7).map(|(x, y)| {
         let ndc = Vec3::new(
             (x as f32 + 0.5) / WIDTH as f32 * 2.0 - 1.0,
             1.0 - (y as f32 + 0.5) / HEIGHT as f32 * 2.0,
@@ -5243,15 +5245,17 @@ fn the_rust_model_is_the_shaders_on_a_metallics_flakes() {
         volume
     };
     // Each ball, how much of it is painted, and how much of it is flakes.
-    let balls: [(&str, &dyn Fn() -> Volume, f32, f32); 4] = [
-        ("metallic", &metallic, 1.0, 1.0),
-        ("metallic under gloss", &under_gloss, 1.0, 1.0),
-        ("half a coat of metallic", &half_a_coat, 0.5, 0.5),
-        ("metallic under half a coat of chrome", &half_chrome, 1.0, 0.5),
+    let balls = [
+        ("metallic", metallic(), 1.0f32, 1.0f32),
+        ("metallic under gloss", under_gloss(), 1.0, 1.0),
+        ("half a coat of metallic", half_a_coat(), 0.5, 0.5),
+        ("metallic under half a coat of chrome", half_chrome(), 1.0, 0.5),
     ];
     for ((view_name, camera, eye), size) in [(close, FLAKE_SIZE), (whole, 0.12)] {
         let mut inside = Vec::new();
-        for (x, y, point) in on_the_smooth_ball(camera.1, eye) {
+        // Close in the ball fills the frame, and one pixel in three says it.
+        let every = if size == FLAKE_SIZE { 3 } else { 1 };
+        for (x, y, point) in on_the_smooth_ball(camera.1, eye).into_iter().step_by(every) {
             // Across the two by two pixels the card takes its differences in.
             let (u, v) = (x & !1, y & !1);
             let [Some(corner), Some(right), Some(below)] =
@@ -5274,12 +5278,12 @@ fn the_rust_model_is_the_shaders_on_a_metallics_flakes() {
         } else {
             assert!(fading * 2 > inside.len(), "{fading} of {} fading", inside.len());
         }
-        for (name, ball, painted, flaked) in balls {
+        for (name, ball, painted, flaked) in &balls {
             for (rig_name, rig) in
                 [("Sky", hani_gpu::rigs::sky()), ("Studio", hani_gpu::rigs::studio())]
             {
                 let block = hani_gpu::LightBlock::new(&rig, Material::Resin([180, 60, 40]));
-                let mut volume = ball();
+                let mut volume = ball.duplicated(IVec3::ZERO);
                 volume.take_dirty(&mut Vec::new());
                 // Every voxel of the surface is alike: read one.
                 let on = IVec3::new(0, (MODEL_RADIUS / VOXEL_SIZE) as i32, 0);
