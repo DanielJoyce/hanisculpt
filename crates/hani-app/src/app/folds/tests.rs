@@ -781,9 +781,7 @@ fn a_brush_kept_opens_yours_and_a_key_picks_from_a_shut_group() {
 
     shut(&mut app, PanelSection::SculptBrushes);
     update(&mut app, Message::LibraryKey(2));
-    let now = app.preset_now(String::new());
-    let palette = app.studio.presets.palette();
-    assert_eq!(Hani::lit(&palette, &now), Some(2), "the key did not pick from a shut SCULPT");
+    assert_eq!(app.lit(), Some(2), "the key did not pick from a shut SCULPT");
     assert!(!open(&app, PanelSection::SculptBrushes), "picking a brush opened SCULPT");
 }
 

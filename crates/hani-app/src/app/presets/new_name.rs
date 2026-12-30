@@ -13,7 +13,15 @@
 //!
 //! **Case does not tell two brushes apart.** The panel's heading shows a
 //! brush's name in capitals, so "draw" kept beside Draw would be two
-//! brushes called DRAW.
+//! brushes called DRAW, and "Straße" beside "STRASSE" two called STRASSE
+//! ([`heading`], issue 820).
+//!
+//! **A number at the end of a name is counted on from.** "Clay 2" taken
+//! suggests "Clay 3" and not "Clay 2 2".
+//!
+//! **A brush taken in from a file is never kept over one there is**
+//! (issue 817): [`Taken::arriving`] says whether it is one there is, and
+//! otherwise which name is free for it.
 //!
 //! Names that differ in anything else are two brushes, also when their
 //! files would be called the same ("Wet clay" and "wet-clay", or two names
@@ -25,7 +33,7 @@ use std::path::Path;
 
 use contracts::debug_ensures;
 
-use super::{LONGEST_NAME, Presets, files_in, named};
+use super::{LONGEST_NAME, Preset, Presets, files_in, lines_of, named};
 
 /// Why a new brush was not given the name typed for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,36 +53,106 @@ impl fmt::Display for Refused {
     }
 }
 
-/// The names a new brush may not have.
+/// A name as the panel's heading shows it, in capitals, made one text for
+/// every name that reads the same there. Capitals alone would leave "ẞ"
+/// apart from "SS" and from "ß", so it is put in capitals, in small letters
+/// and in capitals again.
+fn heading(name: &str) -> String {
+    name.to_uppercase().to_lowercase().to_uppercase()
+}
+
+/// `name` without the number at its end, and that number: what a space
+/// parts from the rest, written as a number is ("7", and not "07").
+fn counted(name: &str) -> Option<(&str, u32)> {
+    let (stem, digits) = name.rsplit_once(' ')?;
+    let number: u32 = digits.parse().ok()?;
+    (!stem.is_empty() && number.to_string() == digits).then_some((stem, number))
+}
+
+/// What becomes of a brush taken in from a file.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::app) enum Arriving {
+    /// It is this brush, the same in every setting.
+    There(String),
+    /// It is a new one under this name.
+    New(String),
+}
+
+/// A brush whose name a new one may not have.
 #[derive(Debug)]
-pub(super) struct Taken(Vec<String>);
+struct Held {
+    name: String,
+    /// Its name as names are compared: [`heading`].
+    heading: String,
+    /// What it is: [`Preset::key`].
+    key: String,
+}
+
+/// The names a new brush may not have, and what the brush of each is.
+#[derive(Debug)]
+pub(in crate::app) struct Taken(Vec<Held>);
 
 impl Taken {
     /// Those of the brushes on this palette, and of those in the files of
     /// this directory, if there is one.
     pub fn of(presets: &Presets, directory: Option<&Path>) -> Self {
-        let mut names: Vec<String> =
-            presets.palette().iter().map(|(preset, _)| preset.name.clone()).collect();
+        let mut taken = Self(Vec::new());
+        for (preset, _) in presets.palette() {
+            taken.add(preset);
+        }
         // Every name in the files, and not `Presets::load_from`, which
         // stops at as many brushes as the palette holds.
         for file in directory.map(files_in).unwrap_or_default() {
             let Ok(text) = std::fs::read_to_string(&file) else {
                 continue;
             };
-            names.extend(crate::paths::entries(&text).filter_map(|(key, _)| named(key)));
+            for preset in lines_of(&text) {
+                taken.add(&preset);
+            }
         }
-        Self(names)
+        taken
+    }
+
+    /// `preset` is kept: its name is taken from now on.
+    pub fn add(&mut self, preset: &Preset) {
+        self.0.push(Held {
+            name: preset.name.clone(),
+            heading: heading(&preset.name),
+            key: preset.key(),
+        });
+    }
+
+    /// What becomes of `preset`, read from a file. One whose name is free
+    /// is new. One whose name is taken is there already if the brush of
+    /// that name, or one of the names counted on from it, is the same in
+    /// every setting: so a pack taken in twice brings nothing the second
+    /// time, also where the first gave a brush of it a number.
+    pub fn arriving(&self, preset: &Preset) -> Arriving {
+        if self.by(&preset.name).is_none() {
+            return Arriving::New(preset.name.clone());
+        }
+        let key = preset.key();
+        let same: Vec<&Held> = self.0.iter().filter(|held| held.key == key).collect();
+        if !same.is_empty() {
+            let names = std::iter::once(preset.name.clone()).chain(counting_on(&preset.name));
+            for name in names.take(self.0.len() + 1) {
+                let name = heading(&name);
+                if let Some(held) = same.iter().find(|held| held.heading == name) {
+                    return Arriving::There(held.name.clone());
+                }
+            }
+        }
+        Arriving::New(self.numbered(&preset.name))
     }
 
     /// The brush that has this name, if one does.
     pub fn by(&self, name: &str) -> Option<&str> {
-        let name = name.to_lowercase();
-        self.0.iter().map(String::as_str).find(|held| held.to_lowercase() == name)
+        let name = heading(name);
+        self.0.iter().find(|held| held.heading == name).map(|held| held.name.as_str())
     }
 
-    /// `name` with the first number from 2 that makes it no brush's,
-    /// shortened to leave room for the number. Empty when nothing is left
-    /// of `name`.
+    /// `name` with the first number that makes it no brush's: from 2, or
+    /// on from the number it ends in. Empty when nothing is left of `name`.
     #[debug_ensures(self.by(&ret).is_none(), "the name is no brush's")]
     #[debug_ensures(ret.is_empty() || named(&ret).as_ref() == Some(&ret), "it is kept as it is")]
     pub fn numbered(&self, name: &str) -> String {
@@ -82,16 +160,24 @@ impl Taken {
             return String::new();
         };
         // One of these is free: there are more of them than names taken.
-        (2..self.0.len() + 3)
-            .map(|number| {
-                let number = format!(" {number}");
-                let room = LONGEST_NAME - number.chars().count();
-                let stem: String = name.chars().take(room).collect();
-                format!("{}{number}", stem.trim_end())
-            })
+        counting_on(&name)
+            .take(self.0.len() + 1)
             .find(|candidate| self.by(candidate).is_none())
             .unwrap_or_default()
     }
+}
+
+/// The names counted on from `name`: "Clay" by "Clay 2", and "Clay 2" by
+/// "Clay 3", each shortened to leave room for its number.
+fn counting_on(name: &str) -> impl Iterator<Item = String> + use<> {
+    let (stem, last) = counted(name).unwrap_or((name, 1));
+    let stem = stem.to_string();
+    (u64::from(last) + 1..).map(move |number| {
+        let number = format!(" {number}");
+        let room = LONGEST_NAME - number.chars().count();
+        let stem: String = stem.chars().take(room).collect();
+        format!("{}{number}", stem.trim_end())
+    })
 }
 
 #[cfg(test)]
@@ -128,6 +214,72 @@ mod tests {
         }
     }
 
+    /// Two names the heading shows the same are one name, the ticket's
+    /// (issue 820) and others whose capitals or small letters are not a
+    /// letter for a letter.
+    #[test]
+    fn a_name_is_taken_that_reads_the_same_in_capitals() {
+        for (held, typed) in [
+            ("Straße", "STRASSE"),
+            ("STRASSE", "straße"),
+            ("STRAẞE", "Strasse"),
+            ("ΟΔΟΣ", "οδοσ"),
+            ("οδος", "οδοσ"),
+            ("ﬁne", "Fine"),
+            ("ı", "i"),
+        ] {
+            let taken = Taken::of(&holding(&[held]), None);
+            assert_eq!(taken.by(typed), Some(held), "{typed}");
+        }
+    }
+
+    /// A number a space parts from the name is counted on from, to the
+    /// first that is free; what is no number written as one is a name.
+    #[test]
+    fn a_number_at_the_end_is_counted_on_from() {
+        let taken = Taken::of(&holding(&["Clay 2", "Clay 4", "Knob 9"]), None);
+        for (name, next) in [
+            ("Clay", "Clay 3"),
+            ("Clay 2", "Clay 3"),
+            ("Clay 3", "Clay 5"),
+            ("Knob 9", "Knob 10"),
+            ("Knob", "Knob 2"),
+            ("Knob 0.5", "Knob 0.5 2"),
+            ("Knob 07", "Knob 07 2"),
+            ("Knob2", "Knob2 2"),
+            ("7", "7 2"),
+            ("Knob 4294967295", "Knob 4294967296"),
+            ("Knob 4294967296", "Knob 4294967296 2"),
+        ] {
+            assert_eq!(taken.numbered(name), next, "{name}");
+        }
+    }
+
+    /// What becomes of a brush from a file: new, there already under its
+    /// name or a number given to it, or new under the next.
+    #[test]
+    fn a_brush_from_a_file_is_new_or_there_already() {
+        let brush = |line: &str| lines_of(line).next().expect("a brush");
+        let mut presets = holding(&["Mine"]);
+        presets.put(brush("Mine 2 = lazy:20"));
+        presets.put(brush("Mine 4 = lazy:40"));
+        let taken = Taken::of(&presets, None);
+        for (line, becomes) in [
+            ("Mine = brush:Draw", Arriving::There("Mine".into())),
+            ("MINE = brush:Draw", Arriving::There("Mine".into())),
+            ("mine = lazy:20", Arriving::There("Mine 2".into())),
+            ("Mine = lazy:40", Arriving::There("Mine 4".into())),
+            ("Mine = lazy:50", Arriving::New("Mine 3".into())),
+            ("Mine 2 = lazy:40", Arriving::There("Mine 4".into())),
+            ("Mine 2 = brush:Draw", Arriving::New("Mine 3".into())),
+            // Of another name, the same settings are another brush.
+            ("Yours = lazy:20", Arriving::New("Yours".into())),
+            ("Clay = brush:Clay", Arriving::There("Clay".into())),
+        ] {
+            assert_eq!(taken.arriving(&brush(line)), becomes, "{line}");
+        }
+    }
+
     /// The number goes on the end of a name of any length, in characters:
     /// a name of 24 letters of two bytes each is cut to 22 of them.
     #[test]
@@ -142,11 +294,19 @@ mod tests {
     }
 
     proptest! {
+        /// Two names that read the same in capitals are one name, and so
+        /// are two that do in small letters.
+        #[test]
+        fn names_that_read_the_same_are_one(name in "[a-zß-ÿΑ-ωİıſẞﬁ]{1,8}") {
+            prop_assert_eq!(heading(&name.to_uppercase()), heading(&name));
+            prop_assert_eq!(heading(&heading(&name)), heading(&name));
+        }
+
         /// Whatever a brush is called and however many of its numbers are
         /// taken, what is suggested is free, and is a name kept as it is.
         #[test]
         fn a_numbered_name_is_free_as_it_will_be_kept(
-            name in "[a-cÉß字😀 =#]{0,30}",
+            name in "[a-cÉß字😀 =#]{0,30}( [0-9]{1,3})?",
             already in 0usize..15,
         ) {
             let mut presets = Presets::default();
