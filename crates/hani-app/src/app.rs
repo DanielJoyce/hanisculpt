@@ -4293,14 +4293,18 @@ impl Hani {
             Message::OpenRequested => return self.guard(PendingAction::Open),
             Message::OpenRecent(path) => return self.guard(PendingAction::OpenRecent(path)),
             Message::RecentForgotten(path) => {
-                self.recent.forget(&path);
                 let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-                self.status = format!("{} is off the recent files", crate::files::shown(name));
+                self.status = match self.recent.take_off(&path) {
+                    Ok(()) => format!("{} is off the recent files", crate::files::shown(name)),
+                    Err(why) => crate::files::not_kept("the recent files", why),
+                };
             }
             Message::RecentCleared => {
-                self.recent.clear();
                 self.top_menu = None;
-                self.status = "recent files cleared".to_string();
+                self.status = match self.recent.clear() {
+                    Ok(()) => "recent files cleared".to_string(),
+                    Err(why) => crate::files::not_kept("the recent files", why),
+                };
             }
             Message::RecoverAutosave => return self.guard(PendingAction::RecoverAutosave),
             // Asks nothing: it touches no document, only a net left by

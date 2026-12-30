@@ -109,8 +109,87 @@ fn a_picture_put_there_by_hand_is_left_alone() {
     let at = app.painting.decal.own.iter().position(|held| held.name == "Eagle").unwrap();
     send(&mut app, DecalMessage::Chosen(DecalPick::Own(at)));
     send(&mut app, DecalMessage::Removed);
-    assert_eq!(app.status, "Eagle not removed: its file is not one HaniSculpt wrote");
+    assert_eq!(app.status, "Eagle not removed: its file is not known to be HaniSculpt's copy");
     assert_eq!(std::fs::read(folder.join("Eagle.png")).unwrap(), bytes(201));
+}
+
+/// The next start over the same folders, with the picture `name` chosen.
+fn next_start(app: &Hani, name: &str) -> Hani {
+    let mut next = app_of_its_own();
+    next.painting.decal = DecalState::kept(&app.places);
+    choose(&mut next, name);
+    next
+}
+
+fn choose(app: &mut Hani, name: &str) {
+    let at = app.painting.decal.own.iter().position(|held| held.name == name);
+    send(app, DecalMessage::Chosen(DecalPick::Own(at.expect("the picture"))));
+}
+
+/// The same picture put there by hand under another name is a person's own,
+/// and does not make the copy any less ours.
+#[test]
+fn the_same_picture_under_another_name_is_not_the_copy() {
+    let (app, folder) = with_pictures(&["Eagle"]);
+    std::fs::write(folder.join("Mine.png"), bytes(0)).unwrap();
+    let mut next = next_start(&app, "Mine");
+    send(&mut next, DecalMessage::Removed);
+    assert_eq!(files(&folder), ["Eagle.png", "Mine.png"]);
+    choose(&mut next, "Eagle");
+    send(&mut next, DecalMessage::Removed);
+    assert_eq!(files(&folder), ["Mine.png"], "{}", next.status);
+}
+
+/// One picture taken in under two names is two copies, each its own to
+/// rename and remove.
+#[test]
+fn two_copies_of_one_picture_go_one_at_a_time() {
+    let (mut app, folder) = with_pictures(&[]);
+    take_in(&mut app, "Eagle", 7);
+    take_in(&mut app, "Hawk", 7);
+    send(&mut app, DecalMessage::Removed);
+    assert_eq!(files(&folder), ["Eagle.png"], "{}", app.status);
+    let mut next = next_start(&app, "Eagle");
+    rename(&mut next, "Kite");
+    assert_eq!(files(&folder), ["Kite.png"], "{}", next.status);
+    let mut last = next_start(&app, "Kite");
+    send(&mut last, DecalMessage::Removed);
+    assert!(files(&folder).is_empty(), "{}", last.status);
+}
+
+/// A name that differs in its capitals alone may be another file's.
+#[test]
+fn a_rename_in_other_capitals_is_never_over_another_file() {
+    let (mut app, folder) = with_pictures(&["Wolf"]);
+    std::fs::write(folder.join("wolf.png"), bytes(200)).unwrap();
+    if files(&folder).len() == 1 {
+        return; // The two are one name to this file system.
+    }
+    rename(&mut app, "wolf");
+    assert_eq!(app.status, "Wolf not renamed: wolf is another picture's name");
+    assert_eq!(std::fs::read(folder.join("wolf.png")).unwrap(), bytes(200));
+    assert_eq!(std::fs::read(folder.join("Wolf.png")).unwrap(), bytes(0));
+}
+
+/// What the status says of a removal is what became of the files: the list
+/// that cannot be written is no part of it, and a picture whose file is
+/// gone takes its slots.
+#[test]
+fn a_removal_is_whole_whatever_is_missing() {
+    let (mut app, folder) = with_pictures(&["Eagle", "Wolf"]);
+    send(&mut app, DecalMessage::SlotGiven(0));
+    std::fs::remove_file(folder.join("Wolf.png")).unwrap();
+    send(&mut app, DecalMessage::Removed);
+    assert_eq!((app.status.as_str(), files(&folder)), ("Wolf removed", vec!["Eagle.png".into()]));
+    let list = folder.with_extension("taken");
+    assert!(!std::fs::read_to_string(&list).unwrap().contains("Wolf"));
+
+    send(&mut app, DecalMessage::SlotGiven(0));
+    let blocked = crate::files::InTheWay::of(&list);
+    send(&mut app, DecalMessage::Removed);
+    assert_eq!(app.status, "Eagle removed");
+    drop(blocked);
+    assert!(files(&folder).is_empty());
 }
 
 #[test]

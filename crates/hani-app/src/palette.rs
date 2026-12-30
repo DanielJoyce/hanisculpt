@@ -238,6 +238,7 @@ impl Palette {
     /// tail can never reach a triangle.
     pub fn parse(text: &str) -> Self {
         let mut palette = Self::default();
+        let mut named = 0;
         for (key, value) in crate::paths::entries(text) {
             let Some(index) = key
                 .strip_prefix("slot")
@@ -253,15 +254,17 @@ impl Palette {
                 palette.slots.push(Slot::numbered(palette.slots.len() + 1));
             }
             palette.slots[index].apply_line(value);
+            named = named.max(index + 1);
         }
         // How many there are, where the file says: fewer than the defaults
-        // is a choice too.
+        // is a choice too. A slot the file names is never cut, having been
+        // added by hand under a count that was not changed.
         let count = crate::paths::entries(text)
             .find(|(key, _)| *key == "slots")
             .and_then(|(_, value)| value.parse::<usize>().ok())
             .filter(|count| (1..=MAX_SLOTS).contains(count));
         if let Some(count) = count {
-            palette.slots.truncate(count);
+            palette.slots.truncate(count.max(named));
         }
         palette
     }
@@ -438,6 +441,9 @@ mod tests {
         }
         assert_eq!(palette.slots.len(), MAX_SLOTS);
         assert!(!palette.takes_another());
+        // One added by hand under the count of the rest is one more.
+        let text = format!("{}slot5 = Bone, #EEEEDD, PLA\n", Palette::default().to_config());
+        assert_eq!(Palette::parse(&text).slots.len(), 5);
         for count in ["0", "-1", "999", "x"] {
             let text = format!("slots = {count}\n");
             assert_eq!(Palette::parse(&text), Palette::default(), "{count}");

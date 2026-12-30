@@ -209,7 +209,7 @@ fn read_picture(path: &Path) -> Result<(String, Arc<Picture>, bool), String> {
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
     let file_name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
     let (name, picture) = picture_of(&file_name, &bytes)?;
-    let ours = path.parent().is_some_and(|folder| own_pictures::is_ours(folder, &bytes));
+    let ours = own_pictures::is_ours(path, &bytes);
     Ok((name, picture, ours))
 }
 
@@ -293,7 +293,7 @@ pub(super) fn taken_from(
                 Path::new(&file_name).extension().map_or("png".into(), |of| of.to_string_lossy());
             let (name, kept) = keep_picture(directory, &bytes, &extension, &name);
             // A copy that failed is held for this run alone.
-            let ours = kept.is_err() || own_pictures::is_ours(directory, &bytes);
+            let ours = kept.is_err() || own_pictures::has_ours(directory, &name);
             TakenPicture { name, picture, kept, ours }
         }
         None => TakenPicture { name, picture, kept: Ok(()), ours: true },
@@ -338,7 +338,7 @@ fn keep_picture(
             let path = directory.join(format!("{name}.{extension}"));
             let written = crate::files::write_replacing(&path, bytes);
             if written.is_ok()
-                && let Err(why) = own_pictures::note(directory, bytes)
+                && let Err(why) = own_pictures::note(&path, bytes)
             {
                 // The picture is kept all the same, as one put there by hand.
                 log::warn!("{name} is not listed as a copy of ours: {why}");
@@ -469,8 +469,8 @@ impl Hani {
         let decal = &self.painting.decal;
         let DecalPick::Own(at) = decal.chosen else { return None };
         let held = decal.own.get(at)?;
-        let greyed =
-            (!held.ours).then_some("Not a copy HaniSculpt made, so its file is left alone");
+        let greyed = (!held.ours)
+            .then_some("Not known to be HaniSculpt's own copy, so its file is left alone");
         let send = Message::Decal;
         let shown = decal.typed.as_deref().unwrap_or(&held.name);
         let mut name = text_input("name this picture", shown)

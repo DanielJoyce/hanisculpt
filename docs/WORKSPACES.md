@@ -176,7 +176,8 @@ What it writes to the data directory is the user's own work, each made
 and unmade where it is used: the brushes (`brushes/`, the brush studio's
 save and remove), the racks (`racks/`, RACK's *New rack*, *Delete rack*
 and its name), the pictures and maps taken in (`library/`) and the decals
-taken in (`decals/`, with their slots beside them). The state directory
+taken in (`decals/`, with their slots beside them, and `decals.taken`, the
+list of which files there are its own copies). The state directory
 holds what the application keeps for itself (the autosave, the update's
 record, a crash report), which is no setting.
 

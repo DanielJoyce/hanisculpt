@@ -141,7 +141,9 @@ impl Hani {
     /// body when nothing changed.
     pub(super) fn keep_pooling(&mut self) {
         let (pooling, reach) = (self.painting.pooling, self.painting.pooling_reach);
-        let bare = self.bare_colour();
+        // Not while it changes: a film over a whole body takes over half a
+        // second to put together again, and a drag of the colour stuttered.
+        let bare = self.lighting_kept_at().is_none().then(|| self.bare_colour());
         for (_, volume) in self.doc.bodies_mut() {
             if volume.pooling() != pooling {
                 volume.set_pooling(pooling);
@@ -149,7 +151,7 @@ impl Hani {
             if volume.pooling_reach() != reach {
                 volume.set_pooling_reach(reach);
             }
-            if volume.bare() != bare {
+            if let Some(bare) = bare.filter(|bare| *bare != volume.bare()) {
                 volume.set_bare(bare);
             }
         }

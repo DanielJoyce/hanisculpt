@@ -808,8 +808,16 @@ mod tests {
         app.recent.record(&two);
         update(&mut app, Message::RecentForgotten(two));
         assert_eq!(app.recent.paths(), [scratch.join("one.hani")]);
+        for asked in [Message::RecentForgotten(scratch.join("one.hani")), Message::RecentCleared] {
+            let blocked = crate::files::InTheWay::of(&scratch.join("recent"));
+            update(&mut app, asked);
+            assert!(app.status.starts_with("the recent files not kept: "), "{}", app.status);
+            drop(blocked);
+        }
+        app.recent.record(&scratch.join("one.hani"));
         update(&mut app, Message::RecentCleared);
         assert!(app.recent.is_empty());
+        assert_eq!(app.status, "recent files cleared");
     }
 
     /// A skipped build is offered again from Preferences, and its row is

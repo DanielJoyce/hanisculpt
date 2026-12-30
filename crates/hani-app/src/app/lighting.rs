@@ -884,9 +884,6 @@ impl Hani {
         // (issue 372; until then a change left no preset lit).
         self.lighting.changed = Some(Instant::now());
         self.publish_lighting();
-        // A film over bare surface is seen over the material.
-        self.keep_pooling();
-        self.remesh_dirty();
     }
 
     /// When the setting will have been still for [`STILL_FOR`], if it has
@@ -914,6 +911,10 @@ impl Hani {
         if self.lighting.changed.take().is_none() {
             return;
         }
+        // A film over bare surface is seen over the material, and is put
+        // together again once the colour is still.
+        self.keep_pooling();
+        self.remesh_dirty();
         if let Err(why) = self.lighting.setting.keep_in(self.places.config_file(FILE).as_deref()) {
             self.status = crate::files::not_kept("the lighting", why);
         }

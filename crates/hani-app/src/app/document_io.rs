@@ -624,6 +624,9 @@ impl Hani {
     /// decide what reaches a print.
     pub(super) fn export(&mut self, format: ExportFormat, path: &std::path::Path) {
         let started = Instant::now();
+        // The films over the material's colour as it is now, if it was
+        // changed this moment.
+        self.keep_lighting();
         let mut visible = Vec::new();
         self.doc.saved_visibility(&mut visible);
         // Decimated or not, what comes back is welded, validated and judged

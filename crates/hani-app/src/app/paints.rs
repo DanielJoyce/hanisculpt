@@ -1016,7 +1016,14 @@ mod tests {
         let over_clay = seen(&app);
         update(&mut app, Message::Lighting(LightingMessage::Material(Unpainted::Resin)));
         update(&mut app, Message::Lighting(LightingMessage::Colour(Tint::Resin, bare)));
+        // Not at each step of a drag of the colour, which stuttered, but once
+        // it is still.
+        update(&mut app, Message::Frame);
+        assert_eq!(seen(&app), over_clay, "the film was put together during the drag");
+        app.keep_lighting();
         assert_ne!(seen(&app), over_clay, "the glaze is still over clay");
+        update(&mut app, Message::Lighting(LightingMessage::Colour(Tint::Resin, [9, 9, 9])));
+        update(&mut app, Message::Lighting(LightingMessage::Colour(Tint::Resin, bare)));
         app.export(crate::message::ExportFormat::Ply, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let colours = ply_colours(&std::fs::read(&path).expect("the file"));
@@ -1024,7 +1031,7 @@ mod tests {
         assert!(!colours.contains(&CLAY), "the export is still clay");
 
         update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
-        app.keep_pooling();
+        update(&mut app, Message::Frame);
         assert!(app.doc.bodies_mut().all(|(_, volume)| volume.bare() == bare));
     }
 
