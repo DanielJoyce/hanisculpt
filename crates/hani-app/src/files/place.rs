@@ -218,6 +218,12 @@ fn one_file(here: &Path, there: &Path) -> bool {
     here.parent() == there.parent() && one_name(here.file_name(), there.file_name())
 }
 
+/// Whether what is written to the one and to the other is written to one file,
+/// by whatever links and however either is spelt. No, where a disk does not say.
+pub(super) fn go_to_one_file(here: &Path, there: &Path) -> bool {
+    whole(here).is_ok_and(|here| whole(there).is_ok_and(|there| one_file(&here, &there)))
+}
+
 fn one_name(a: Option<&OsStr>, b: Option<&OsStr>) -> bool {
     let plain = |name: &OsStr| name.to_string_lossy().to_lowercase();
     a.zip(b).is_some_and(|(a, b)| plain(a) == plain(b))

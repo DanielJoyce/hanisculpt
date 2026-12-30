@@ -514,7 +514,9 @@ fn expand_by_one(coords: &mut Vec<crate::brick::BrickCoord>) {
 #[cfg(test)]
 pub(crate) mod golden {
     use super::ExportMesh;
-    use glam::Vec3;
+    use super::textured::{Textured, write_obj};
+    use super::unwrap::Unwrap;
+    use glam::{Vec2, Vec3};
 
     /// One component of a unit vector down a cube's body diagonal, near enough
     /// to `1/sqrt(3)`. A literal rather than a computed value: this module is
@@ -581,6 +583,40 @@ pub(crate) mod golden {
         ExportMesh { positions, normals, triangles, slots }
     }
 
+    /// The bodies an OBJ is pinned with beside the one cube, a name to each: a
+    /// box, one with nothing in it, one with no normals, and the first mirrored,
+    /// its triangles turned to face outward again.
+    fn several_bodies() -> [(&'static str, ExportMesh); 4] {
+        let bare = ExportMesh { normals: Vec::new(), ..cube() };
+        let mut mirrored = cube();
+        for at in mirrored.positions.iter_mut().chain(&mut mirrored.normals) {
+            at.x = -at.x;
+        }
+        for triangle in &mut mirrored.triangles {
+            triangle.swap(1, 2);
+        }
+        [("Left", cube()), ("Nothing", ExportMesh::default()), ("Bare", bare), ("Right", mirrored)]
+    }
+
+    /// Places on a picture for `mesh`, by hand: more of them than it has
+    /// vertices, and on no texel's edge.
+    fn unwrap(mesh: &ExportMesh) -> Unwrap {
+        let points = if mesh.triangles.is_empty() { 0 } else { 11 };
+        let at = |of: usize| (of % points.max(1)) as u32;
+        Unwrap {
+            points: (0..points)
+                .map(|point| Vec2::new(point as f32 * 5.3, 60.7 - point as f32 * 4.1))
+                .collect(),
+            corners: (0..mesh.triangles.len())
+                .map(|of| [at(of), at(of + 4), at(of * 3 + 1)])
+                .collect(),
+            chart_of: vec![0; mesh.triangles.len()],
+            charts: Vec::new(),
+            size: 64,
+            texels_per_unit: 1.0,
+        }
+    }
+
     /// Where the goldens live: beside the container fixtures, because they are
     /// the same kind of thing --- a committed file that does not change when
     /// this code does.
@@ -642,10 +678,38 @@ pub(crate) mod golden {
         let mut threemf = Vec::new();
         super::threemf::write_all(&bodies, &mut threemf).expect("writing to a vector cannot fail");
 
-        vec![("export-cube.stl", stl), ("export-cube.obj", obj), ("export-cube.3mf", threemf)]
+        let several = several_bodies();
+        let named = several.each_ref().map(|(name, mesh)| (*name, mesh));
+        let mut plain = Vec::new();
+        super::obj::write_all(&named, &mut plain).expect("writing to a vector cannot fail");
+        let unwraps = several.each_ref().map(|(_, mesh)| unwrap(mesh));
+        let textured: Vec<Textured<'_>> = named
+            .iter()
+            .zip(&unwraps)
+            .map(|((name, mesh), unwrap)| Textured { name, mesh, unwrap, picture: "m_1.png" })
+            .collect();
+        let mut pictured = Vec::new();
+        write_obj(&textured, "m.mtl", &mut pictured).expect("writing to a vector cannot fail");
+
+        vec![
+            ("export-cube.stl", stl),
+            ("export-cube.obj", obj),
+            ("export-cube.3mf", threemf),
+            ("export-bodies.obj", plain),
+            ("export-bodies-textured.obj", pictured),
+        ]
     }
 
-    /// Writes the three goldens. A one-off act rather than a check, so it
+    /// The two of several bodies were made by the two writers there were before
+    /// one wrote both (issue 515).
+    #[test]
+    fn every_golden_is_what_is_written() {
+        for (name, bytes) in each_golden() {
+            assert_bytes(name, &bytes);
+        }
+    }
+
+    /// Writes the goldens. A one-off act rather than a check, so it
     /// takes *two* deliberate steps:
     ///
     /// ```text
