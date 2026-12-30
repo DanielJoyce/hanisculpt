@@ -20,7 +20,7 @@
 //! that start beside it wait for it once, and none reads half a file.
 //!
 //! **Where it cannot be kept, it is made.** A folder that takes no locks or
-//! no file, or a binary that cannot be found: the process meshes the ball
+//! no file, or a binary that cannot be found: each start meshes the ball
 //! itself, as every process did before.
 
 use std::ffi::OsString;

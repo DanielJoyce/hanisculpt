@@ -10,20 +10,15 @@
 //! held for as long as the application runs that no figure counts, so there
 //! it is not kept.
 //!
-//! **They keep its meshes too,** and each start hands copies of them on. A
-//! start that meshed the whole ball took 41 ms of processor time and takes 5
-//! with the kept ones (measured in the dev profile, on four threads; issue
-//! 631).
-//!
-//! **The meshes are kept on disk, the ball in memory.** Under cargo-nextest,
-//! which the tests run under since 2026-12-29, each test is a process, and
-//! what is kept in memory lasts one test. 1,451 tests start an application
-//! over this ball, and each meshed it again. So the meshes are kept in a
-//! file beside the test binary, which one process makes and the rest read
-//! (`on_disk.rs`, issue 840): 0.045 s of processor time a test less, 63 s
-//! over the run (docs/PERFORMANCE.md, "The starting ball's meshes on
-//! disk"). The ball itself is still seeded in each process; keeping its
-//! 40 MB on disk was not tried.
+//! **They keep its meshes too, on disk.** Each test is a process
+//! (cargo-nextest), and 1,450 of them start an application over this ball. So
+//! its meshes are in a file beside the test binary, which one process makes
+//! and every start reads into meshes of its own (`on_disk.rs`, issue 840).
+//! They are not kept in memory besides: memory touched for the first time was
+//! the most of what a start cost (issue 850; docs/PERFORMANCE.md, "What a
+//! test's start reads"). The ball itself is seeded in each process, 16 ms,
+//! some 11 of it the writing of its 40 MB, which reading them from a file
+//! would write all the same.
 
 use glam::Vec3;
 use hani_core::Volume;
