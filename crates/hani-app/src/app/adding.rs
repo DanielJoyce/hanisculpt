@@ -952,23 +952,45 @@ impl Hani {
     }
 
     /// Draw a cable of the brush's radius through `points`, and its
-    /// mirrors, without touching the body: its tube swept along the path
-    /// and its ends on the coarse grid. See `app/insert_preview.rs`.
+    /// mirrors, without touching the body: the surface of the very pieces
+    /// that are set down, and, added to the body in hand, its soft join.
+    /// See `app/insert_preview.rs`.
     pub(super) fn preview_cable(&mut self, points: &[Vec3], closed: bool) {
-        let mut mesh = super::insert_preview::tube_mesh(points, self.brush.radius, closed);
-        for end in self.cable_ends(points, closed) {
-            mesh.extend(super::insert_preview::coarse_mesh(&[&end]));
-        }
+        use super::insert_preview::{
+            Onto, cable_cell, carried_cell, copied, straightened, surface_of, too_many_copies,
+        };
+        let radius = self.brush.radius;
+        // To a fiftieth of the radius, which is not to be seen.
+        let pieces = self.cable_pieces(&straightened(points, radius * 0.02), closed);
         let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
-        let one = mesh.len();
-        for flip in twins.copies() {
-            for index in 0..one {
-                let mirrored = mesh[index].map(|corner| flip.point(corner));
-                mesh.push(mirrored);
-            }
-        }
-        self.inserts.preview = mesh;
+        let long: f32 = points.windows(2).map(|run| run[0].distance(run[1])).sum();
+        let all = long * (twins.copies().len() + 1) as f32;
+        // Many copies of a long thin cable are too much to mesh each where it
+        // is at every move. One is meshed and the others are drawn from it,
+        // without the join, which is not the same at each.
+        let repeated = !twins.copies().is_empty() && too_many_copies(radius, all);
+        let cell = if repeated { carried_cell(radius, long, all) } else { cable_cell(radius, all) };
+        // A body of its own joins nothing, and what a cut takes is the
+        // cable's own shape inside the body.
+        let joins = !self.inserts.separate && !self.preview_cuts() && !repeated;
+        let onto =
+            joins.then(|| Onto { body: self.doc.active_volume(), blend: self.inserts.blend });
+        let drawn = |flips: &[hani_core::brush::Flip]| {
+            with_solids(&pieces, None, flips, |solids| surface_of(solids, cell, onto))
+        };
+        self.inserts.preview =
+            if repeated { copied(drawn(&[]), twins.copies()) } else { drawn(twins.copies()) };
         self.refresh_overlay();
+    }
+
+    /// Whether what is drawn now takes away: a drag's as it was begun, and
+    /// one along a sketch by the invert key as it would be at Apply.
+    pub(super) fn preview_cuts(&self) -> bool {
+        if self.inserts.press.is_some() {
+            self.inserts.cut
+        } else {
+            self.stroke_direction() == BrushDirection::Subtract
+        }
     }
 
     /// A cable in hand set down along `points` at once, as a drag that
@@ -1022,14 +1044,10 @@ impl Hani {
         if let Some((shown, cut)) = self.on_its_way() {
             draw(shown, cut);
         }
-        let cut = if self.inserts.press.is_some() {
-            self.inserts.cut
-        } else if self.inserts.sketched.is_some() {
-            self.stroke_direction() == BrushDirection::Subtract
-        } else {
+        if self.inserts.press.is_none() && self.inserts.sketched.is_none() {
             return;
-        };
-        draw(&self.inserts.preview, cut);
+        }
+        draw(&self.inserts.preview, self.preview_cuts());
     }
 
     /// The map `relief` with this seat, to be set down here and in each mirror

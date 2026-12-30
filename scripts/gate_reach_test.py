@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.dont_write_bytecode = True  # no scripts/__pycache__
@@ -710,16 +711,12 @@ class WhatDiffers(ARepository):
             when, what = gate_reach.touched(self.root, "HEAD").split(" ", 1)
             return int(when), what
 
-        def later_than(when):
-            """Wait for the disk's clock, which may go on by 4 ms at a time: two
-            moves of one moment are told apart by nothing."""
-            with tempfile.NamedTemporaryFile() as clock:
-                while os.stat(clock.name).st_ctime_ns <= when:
-                    os.utime(clock.name)
-
         first, _ = touched()
         for folder in ("crates", "crates/hani-core", "crates/hani-core/src", "."):
-            later_than(first)
+            # A file system's clock moves by the kernel's tick, 10 ms at the
+            # longest: two folders moved within one have the same time, and
+            # neither is the later.
+            time.sleep(0.02)
             whole = os.path.normpath(os.path.join(self.root, folder))
             os.rename(whole, whole + ".away")
             os.rename(whole + ".away", whole)
