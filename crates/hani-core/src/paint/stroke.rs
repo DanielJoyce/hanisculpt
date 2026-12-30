@@ -64,7 +64,9 @@ use crate::volume::plan::Visit;
 use crate::paint::ball::field_read_within;
 use crate::paint::catch::{CatchScratch, Drybrush, Frame, Sponge, ball_for, raised, shut};
 use crate::paint::far_field::Region;
+use crate::paint::layers::Holds;
 use crate::paint::mirror::Asks;
+use crate::paint::varnish::Varnished;
 use crate::paint::{Finish, linear, srgb};
 use crate::surface;
 use crate::volume::Volume;
@@ -79,32 +81,32 @@ pub enum Mode {
     Erase,
 }
 
-/// What a pigment lays: a colour, or on a Varnish layer a finish.
+/// What is on the brush: a colour and a varnish's finish, of which the layer
+/// takes the one it holds ([`Holds`]).
 ///
-/// A finish is a category and not a colour (issue 434). A voxel of a
-/// Varnish layer holds one finish's code, and laying another over it keeps
-/// one of the two, never a third that a mix of the two codes would read
-/// as. So a finish is never handed to the arithmetic of colour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lays {
-    /// sRGB.
-    Colour([u8; 3]),
-    /// A varnish's finish.
-    Finish(Finish),
-}
-
-/// What is on the brush.
+/// The brush does not say which, so that a colour cannot be laid as a finish
+/// nor a finish as a colour: until issue 509 it did, and the engine laid
+/// either on any layer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pigment {
-    pub lays: Lays,
+    /// sRGB: what a layer of colour takes.
+    pub colour: [u8; 3],
+    /// What a Varnish layer takes.
+    pub finish: Finish,
     /// How much of it a full touch of the brush lays, 0..=1.
     pub opacity: f32,
     pub mode: Mode,
 }
 
+impl Pigment {
+    /// Black, or a matte varnish, laid whole.
+    pub const PLAIN: Self =
+        Self { colour: [0; 3], finish: Finish::Matte, opacity: 1.0, mode: Mode::Paint };
+}
+
 impl Default for Pigment {
     fn default() -> Self {
-        Self { lays: Lays::Colour([0, 0, 0]), opacity: 1.0, mode: Mode::Paint }
+        Self::PLAIN
     }
 }
 
@@ -144,15 +146,17 @@ impl Lay {
 }
 
 /// What a voxel holds once `amount` of a full touch of `pigment` is laid
-/// over `before`. `amount` is the stroke's coverage of the voxel, 0..=1,
-/// and the pigment's opacity scales it.
+/// over `before`, on a layer that `holds` the one or the other. `amount` is
+/// the stroke's coverage of the voxel, 0..=1, and the pigment's opacity
+/// scales it.
 ///
-/// Straight alpha in and out, a colour mixed in linear light. A finish is
-/// not mixed: the voxel keeps the finish with the larger share of its
-/// coverage, the new one on a tie. Nothing laid is `before` to the bit,
-/// and a voxel left with no coverage is bare.
-pub fn laid(before: Rgba, pigment: Pigment, amount: f32) -> Rgba {
-    Ready::of(pigment).over(before, amount)
+/// Straight alpha in and out, a colour mixed in linear light. A finish is a
+/// category and is not mixed (issue 434): the voxel keeps one, and what is
+/// laid of another gathers until it takes over (`paint/varnish.rs`).
+/// Nothing laid is `before` to the bit, and a voxel left with no coverage is
+/// bare.
+pub fn laid(before: Rgba, pigment: Pigment, holds: Holds, amount: f32) -> Rgba {
+    Ready::of(pigment, holds).over(before, amount)
 }
 
 /// sRGB to linear light, a byte at a time, from a table: a stamp asks this
@@ -246,10 +250,10 @@ enum Over {
 }
 
 impl Ready {
-    fn of(pigment: Pigment) -> Self {
-        let over = match pigment.lays {
-            Lays::Colour(colour) => Over::Colour(colour.map(light)),
-            Lays::Finish(finish) => Over::Finish(finish),
+    fn of(pigment: Pigment, holds: Holds) -> Self {
+        let over = match holds {
+            Holds::Colour => Over::Colour(pigment.colour.map(light)),
+            Holds::Finish => Over::Finish(pigment.finish),
         };
         Self { over, opacity: pigment.opacity, mode: pigment.mode }
     }
@@ -258,16 +262,27 @@ impl Ready {
     #[debug_requires(!amount.is_nan() && !self.opacity.is_nan(), "an amount is a number")]
     #[debug_ensures(ret == crate::paint::field::stored(ret), "laid as paint is stored")]
     #[debug_ensures(self.mode != Mode::Erase || ret[3] <= before[3], "an eraser adds nothing")]
-    #[debug_ensures(self.mode == Mode::Erase || ret[3] >= before[3], "paint takes nothing off")]
+    #[debug_ensures(
+        self.mode == Mode::Erase
+            || ret[3] >= before[3]
+            || matches!(self.over, Over::Finish(_)) && Finish::held(before).is_none(),
+        "paint takes nothing off that is there"
+    )]
     fn over(&self, before: Rgba, amount: f32) -> Rgba {
         let a = (amount * self.opacity).clamp(0.0, 1.0);
         let under_a = f32::from(before[3]) / 255.0;
         let alpha = |coverage: f32| (coverage.clamp(0.0, 1.0) * 255.0).round() as u8;
         match (self.mode, self.over) {
             // What is left is what was there, colour or finish, less.
-            (Mode::Erase, _) => {
+            (Mode::Erase, over) => {
+                let varnished = match over {
+                    Over::Colour(_) => None,
+                    Over::Finish(_) => Varnished::erased(before, a),
+                };
                 let [r, g, b, _] = before;
-                crate::paint::field::stored([r, g, b, alpha(under_a * (1.0 - a))])
+                varnished.unwrap_or_else(|| {
+                    crate::paint::field::stored([r, g, b, alpha(under_a * (1.0 - a))])
+                })
             }
             (Mode::Paint, Over::Colour(over)) => {
                 let under = [light(before[0]), light(before[1]), light(before[2])];
@@ -276,19 +291,7 @@ impl Ready {
                 let [r, g, b] = encode([mix(0), mix(1), mix(2)]);
                 crate::paint::field::stored([r, g, b, alpha(coverage)])
             }
-            (Mode::Paint, Over::Finish(finish)) => {
-                if a <= 0.0 {
-                    return crate::paint::field::stored(before);
-                }
-                // The coverage is laid as a colour's is; the code is one of
-                // the two, the one with the larger share of it.
-                let kept = under_a * (1.0 - a);
-                let finish = match Finish::held(before) {
-                    Some(was) if kept > a => was,
-                    _ => finish,
-                };
-                finish.coat(alpha(a + kept))
-            }
+            (Mode::Paint, Over::Finish(finish)) => Varnished::laid(before, finish, a),
         }
     }
 }
@@ -800,7 +803,7 @@ impl PaintStroke {
         // side of a drybrush. A stroke that has not moved has none.
         let travel = stamp.tangent.normalize_or_zero();
         let lay = *lay;
-        let ready = Ready::of(lay.pigment);
+        let ready = Ready::of(lay.pigment, volume.layers().active_holds());
 
         // Each brick of the stamp with its own coverage, taken out for the
         // stamp and put back after it, the bricks written across every
@@ -1042,7 +1045,7 @@ mod tests {
     }
 
     fn pigment(colour: [u8; 3], opacity: f32) -> Pigment {
-        Pigment { lays: Lays::Colour(colour), opacity, mode: Mode::Paint }
+        Pigment { colour, opacity, ..Pigment::PLAIN }
     }
 
     fn on(centre: Vec3, normal: Vec3) -> Stamp {
@@ -1106,15 +1109,23 @@ mod tests {
             assert_eq!(srgb(linear([byte; 3])), [byte; 3], "byte {byte} does not survive");
             let before = [byte, 255 - byte, byte / 2, 200];
             for mode in [Mode::Paint, Mode::Erase] {
-                let brush = Pigment { lays: Lays::Colour(RED), opacity: 1.0, mode };
-                assert_eq!(laid(before, brush, 0.0), before);
-                assert_eq!(laid(before, Pigment { opacity: 0.0, ..brush }, 1.0), before);
-                assert_eq!(laid(BARE, brush, 0.0), BARE, "nothing over nothing, {mode:?}");
+                let brush = Pigment { colour: RED, opacity: 1.0, mode, ..Pigment::PLAIN };
+                assert_eq!(laid(before, brush, Holds::Colour, 0.0), before);
+                assert_eq!(
+                    laid(before, Pigment { opacity: 0.0, ..brush }, Holds::Colour, 1.0),
+                    before
+                );
+                assert_eq!(
+                    laid(BARE, brush, Holds::Colour, 0.0),
+                    BARE,
+                    "nothing over nothing, {mode:?}"
+                );
             }
             // Half of it taken off again: the colour is kept as it was.
             let erased = laid(
                 before,
-                Pigment { lays: Lays::Colour(RED), opacity: 1.0, mode: Mode::Erase },
+                Pigment { colour: RED, opacity: 1.0, mode: Mode::Erase, ..Pigment::PLAIN },
+                Holds::Colour,
                 0.5,
             );
             assert_eq!(erased, [byte, 255 - byte, byte / 2, 100]);
@@ -1158,14 +1169,18 @@ mod tests {
         let green = [GREEN[0], GREEN[1], GREEN[2], 255];
         // All of it, over anything, is the colour.
         for before in [BARE, green, [9, 9, 9, 40]] {
-            assert_eq!(laid(before, red, 1.0), [200, 30, 20, 255], "over {before:?}");
+            assert_eq!(
+                laid(before, red, Holds::Colour, 1.0),
+                [200, 30, 20, 255],
+                "over {before:?}"
+            );
         }
         // Half of it over bare clay is the colour at half coverage.
-        assert_eq!(laid(BARE, red, 0.5), [200, 30, 20, 128]);
+        assert_eq!(laid(BARE, red, Holds::Colour, 0.5), [200, 30, 20, 128]);
         // Half of it over a full coat of green is half way between the two
         // as light, which is not half way between their bytes.
         let [r, g, b] = mixed(GREEN, RED, 0.5);
-        assert_eq!(laid(green, red, 0.5), [r, g, b, 255]);
+        assert_eq!(laid(green, red, Holds::Colour, 0.5), [r, g, b, 255]);
         let averaged = [115, 95, 30];
         assert!(
             (0..3).any(|c| (i32::from([r, g, b][c]) - averaged[c]).abs() > 20),
@@ -1174,7 +1189,7 @@ mod tests {
         );
         // Over half a coat, what shows of the green is what the red left
         // uncovered of it: the coverage adds up as two films do.
-        let over_half = laid([GREEN[0], GREEN[1], GREEN[2], 128], red, 0.5);
+        let over_half = laid([GREEN[0], GREEN[1], GREEN[2], 128], red, Holds::Colour, 0.5);
         assert_eq!(over_half[3], 192, "half over half is three quarters");
         let share = 0.5 / (0.5 + (128.0 / 255.0) * 0.5);
         let [r, g, b] = mixed(GREEN, RED, share);
@@ -1183,9 +1198,12 @@ mod tests {
         // two together are kept to what a coat can be: no more than all of
         // it, and no less than none.
         for before in [BARE, green] {
-            assert_eq!(laid(before, pigment(RED, 0.5), 1.0), laid(before, red, 0.5));
-            assert_eq!(laid(before, pigment(RED, 3.0), 1.0), [200, 30, 20, 255]);
-            assert_eq!(laid(before, red, -0.5), before);
+            assert_eq!(
+                laid(before, pigment(RED, 0.5), Holds::Colour, 1.0),
+                laid(before, red, Holds::Colour, 0.5)
+            );
+            assert_eq!(laid(before, pigment(RED, 3.0), Holds::Colour, 1.0), [200, 30, 20, 255]);
+            assert_eq!(laid(before, red, Holds::Colour, -0.5), before);
         }
     }
 
@@ -1194,10 +1212,10 @@ mod tests {
     /// the layers under it: `paint/layers.rs`, `Film`.
     #[test]
     fn an_eraser_takes_off() {
-        let eraser = Pigment { lays: Lays::Colour(RED), opacity: 1.0, mode: Mode::Erase };
-        assert_eq!(laid([GREEN[0], GREEN[1], GREEN[2], 255], eraser, 1.0), BARE);
-        assert_eq!(laid(BARE, eraser, 1.0), BARE);
-        assert_eq!(laid([30, 160, 40, 200], eraser, 0.25), [30, 160, 40, 150]);
+        let eraser = Pigment { colour: RED, opacity: 1.0, mode: Mode::Erase, ..Pigment::PLAIN };
+        assert_eq!(laid([GREEN[0], GREEN[1], GREEN[2], 255], eraser, Holds::Colour, 1.0), BARE);
+        assert_eq!(laid(BARE, eraser, Holds::Colour, 1.0), BARE);
+        assert_eq!(laid([30, 160, 40, 200], eraser, Holds::Colour, 0.25), [30, 160, 40, 150]);
     }
 
     /// A finish is a category and not a colour (issue 434). Gloss laid at a
@@ -1211,15 +1229,20 @@ mod tests {
     #[test]
     fn a_soft_edge_between_two_finishes_is_one_or_the_other() {
         let chrome = Finish::Chrome.coat(255);
-        let gloss = Pigment { lays: Lays::Finish(Finish::Gloss), opacity: 1.0, mode: Mode::Paint };
-        assert_eq!(laid(chrome, gloss, 0.4), chrome);
-        assert_eq!(laid(chrome, gloss, 0.5), Finish::Gloss.coat(255));
-        assert_eq!(laid(Finish::Chrome.coat(128), gloss, 0.4), Finish::Gloss.coat(179));
-        assert_eq!(laid(BARE, gloss, 0.4), Finish::Gloss.coat(102));
+        let gloss =
+            Pigment { finish: Finish::Gloss, opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
+        assert_eq!(Finish::held(laid(chrome, gloss, Holds::Finish, 0.4)), Some(Finish::Chrome));
+        assert_eq!(laid(chrome, gloss, Holds::Finish, 0.5), Finish::Gloss.coat(255));
+        // Which it is and its coverage, to a 255th: it is kept finer.
+        let is = |held: Rgba| (Finish::held(held), held[3]);
+        let turned = laid(Finish::Chrome.coat(128), gloss, Holds::Finish, 0.4);
+        assert_eq!(is(turned), (Some(Finish::Gloss), 179));
+        assert_eq!(laid(BARE, gloss, Holds::Finish, 0.4), Finish::Gloss.coat(102));
         let eraser = Pigment { mode: Mode::Erase, ..gloss };
-        assert_eq!(laid(chrome, eraser, 0.5), Finish::Chrome.coat(128));
+        assert_eq!(is(laid(chrome, eraser, Holds::Finish, 0.5)), (Some(Finish::Chrome), 128));
 
         let mut volume = cube();
+        volume.add_layer("Varnish", crate::paint::layers::Blend::Varnish).expect("room");
         volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, _, _, _| chrome);
         dab(&mut volume, &brush(4.0), &on(ON_FLAT, Vec3::Z), &Lay::loaded(gloss));
         let held: Vec<Option<Finish>> =
@@ -1245,7 +1268,7 @@ mod tests {
             (0..=12).map(|step| on(ON_FLAT + Vec3::X * (step as f32 * 0.5), Vec3::Z)).collect();
 
         for under in [BARE, [GREEN[0], GREEN[1], GREEN[2], 255]] {
-            let coat = laid(under, half_red, 1.0);
+            let coat = laid(under, half_red, Holds::Colour, 1.0);
 
             // A click: the falloff, to the bit, measured across the face.
             let mut volume = cube();
@@ -1258,7 +1281,11 @@ mod tests {
             for (voxel, position, paint) in near(&volume, ON_FLAT, 5.0) {
                 let across = Vec3::new(position.x - ON_FLAT.x, position.y, 0.0).length();
                 let coverage = (brush.falloff.weight(across / 4.0) * 255.0).round() as u8;
-                assert_eq!(paint, laid(under, half_red, f32::from(coverage) / 255.0), "{voxel}");
+                assert_eq!(
+                    paint,
+                    laid(under, half_red, Holds::Colour, f32::from(coverage) / 255.0),
+                    "{voxel}"
+                );
             }
             drop(volume.end_stroke());
 
@@ -1323,8 +1350,11 @@ mod tests {
             stroke.begin();
             stroke.stamp(&mut volume, &brush, &stamps[0], &Lay::loaded(half_red));
             let twice = volume.paint().at((ON_FLAT / VOXEL).as_ivec3());
-            assert_eq!(twice, laid(laid(under, half_red, 1.0), half_red, 1.0));
-            assert_ne!(twice, laid(under, half_red, 1.0));
+            assert_eq!(
+                twice,
+                laid(laid(under, half_red, Holds::Colour, 1.0), half_red, Holds::Colour, 1.0)
+            );
+            assert_ne!(twice, laid(under, half_red, Holds::Colour, 1.0));
             let second = volume.end_stroke().expect("a second stroke");
 
             // And each is one undo, back to what was there.
@@ -1345,7 +1375,7 @@ mod tests {
     fn a_return_pass_beside_the_first_leaves_no_paler_seam() {
         let brush = brush(4.0);
         let half_red = pigment(RED, 0.5);
-        let coat = laid(BARE, half_red, 1.0);
+        let coat = laid(BARE, half_red, Holds::Colour, 1.0);
         let gap = 3.0;
         let out = (0..=24).map(|step| on(ON_FLAT + Vec3::X * (step as f32 * 0.5), Vec3::Z));
         let back = (0..=24)
@@ -1963,7 +1993,7 @@ mod tests {
         let before = near(&volume, ON_FLAT, 4.0);
         assert!(before.iter().all(|v| v.2[3] == 255), "the base coat is not whole");
         let sponge = Sponge { density: 0.3, grain_mm: 1.0, edges: 0.0, ..Sponge::PLAIN };
-        let eraser = Pigment { lays: Lays::Colour(RED), opacity: 1.0, mode: Mode::Erase };
+        let eraser = Pigment { colour: RED, opacity: 1.0, mode: Mode::Erase, ..Pigment::PLAIN };
         dab(&mut volume, &brush, &stamp, &lay(eraser, Catch::Specks(sponge)));
         let after = near(&volume, ON_FLAT, 4.0);
         let chipped = after.iter().filter(|v| v.2[3] < 128).count();
@@ -2067,8 +2097,12 @@ mod timing {
             let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
             let stamp = Stamp::new(Vec3::new(0.0, 0.0, 30.0), Vec3::Z, BrushDirection::Add)
                 .with_tangent(Vec3::X);
-            let pigment =
-                Pigment { lays: Lays::Colour([200, 30, 20]), opacity: 0.8, mode: Mode::Paint };
+            let pigment = Pigment {
+                colour: [200, 30, 20],
+                opacity: 0.8,
+                mode: Mode::Paint,
+                ..Pigment::PLAIN
+            };
             // As a stroke lays them: twenty stamps a quarter of a radius
             // apart, where most of what a stamp covers the one before it has
             // covered already.
@@ -2106,10 +2140,20 @@ mod timing {
             let loaded = time_of(&mut volume, pigment, Catch::All);
             let dry = time_of(&mut volume, pigment, Catch::Raised(Drybrush::default()));
             let sponge = time_of(&mut volume, pigment, Catch::Specks(Sponge::default()));
-            // A varnish's finish over the colour the rounds above left.
-            let varnish =
-                Pigment { lays: Lays::Finish(Finish::Gloss), opacity: 1.0, mode: Mode::Paint };
+            // A varnish's finish, on a layer of its own over the colour.
+            let varnish = Pigment {
+                finish: Finish::Gloss,
+                opacity: 1.0,
+                mode: Mode::Paint,
+                ..Pigment::PLAIN
+            };
+            let _ = volume.end_stroke();
+            volume.add_layer("Varnish", crate::paint::layers::Blend::Varnish).expect("room");
+            volume.begin_stroke();
             let varnish = time_of(&mut volume, varnish, Catch::All);
+            let _ = volume.end_stroke();
+            volume.set_active_layer(0);
+            volume.begin_stroke();
             // And loaded again over a mask that is partial everywhere and
             // changes smoothly, so that no brick of it is uniform and a stamp
             // reads a byte a voxel.

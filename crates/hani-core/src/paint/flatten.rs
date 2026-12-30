@@ -60,6 +60,7 @@ use super::field::{BARE, PaintBrick, PaintField, Rgba};
 use super::finish::{FinishAmounts, finish_voxel};
 use super::layers::{Blend, LayerMeta, MAX_LAYERS, composite_voxel};
 use crate::brick::{BRICK_VOXELS, BrickCoord};
+use crate::progress::{Shared, Told};
 
 /// What a stack flattens to.
 pub(crate) struct Flattened {
@@ -108,72 +109,8 @@ pub(crate) fn flatten(
     let room = generated + varnishes <= MAX_LAYERS;
     let keep = lowest.is_none() || (!covered && !metal_coded && room);
 
-    let mut coords: Vec<BrickCoord> =
-        fields.iter().flat_map(|field| field.bricks().keys().copied()).collect();
-    coords.sort_unstable_by_key(|coord| (coord.0.x, coord.0.y, coord.0.z));
-    coords.dedup();
-
-    // Each brick on its own, across every core, as the stack is put
-    // together for drawing; and a voxel no shown layer has paint at is
-    // left bare without being worked out, most of every brick, which is
-    // nothing but the band round the surface. Both found needed in review,
-    // when a flatten in release took twice main's.
-    let one_brick = |coord: &BrickCoord| -> Option<(BrickCoord, [Option<PaintBrick>; 5])> {
-        let bricks: Vec<(&LayerMeta, &PaintBrick)> = metas
-            .iter()
-            .zip(fields)
-            .filter(|(meta, _)| shown(meta))
-            .filter_map(|(meta, field)| field.brick(*coord).map(|brick| (meta, brick)))
-            .collect();
-        if bricks.is_empty() {
-            return None;
-        }
-        let finishers: Vec<&PaintBrick> = bricks
-            .iter()
-            .filter(|(meta, _)| meta.metal || varnish(meta))
-            .map(|(_, brick)| *brick)
-            .collect();
-        let mut brick = BrickOut::default();
-        for voxel in 0..BRICK_VOXELS {
-            if bricks.iter().all(|(_, brick)| brick.rgba_at(voxel)[3] == 0) {
-                continue;
-            }
-            let layers = || bricks.iter().map(|(meta, brick)| (*meta, brick.rgba_at(voxel)));
-            let colour = composite_voxel(layers(), 0.0);
-            let finish = if finishers.iter().any(|brick| brick.rgba_at(voxel)[3] != 0) {
-                FinishAmounts::from_bytes(finish_voxel(layers(), 0.0))
-            } else {
-                FinishAmounts::NONE
-            };
-            let [paint, flakes, chrome] = shared_out(colour, finish);
-            brick.set(Out::Paint, voxel, paint);
-            brick.set(Out::Flakes, voxel, flakes);
-            brick.set(Out::Chrome, voxel, chrome);
-            if !keep {
-                let [smoother, rougher] = coat_of(finish);
-                brick.set(Out::Smoother, voxel, smoother);
-                brick.set(Out::Rougher, voxel, rougher);
-            }
-        }
-        Some((*coord, brick.done()))
-    };
-    let built: Vec<(BrickCoord, [Option<PaintBrick>; 5])> = {
-        use rayon::prelude::*;
-        coords.par_iter().filter_map(one_brick).collect()
-    };
-    let mut out = Laid::default();
-    for (coord, bricks) in built {
-        for (brick, field) in bricks.into_iter().zip(&mut out.fields) {
-            if let Some(brick) = brick {
-                field.insert(coord, brick);
-            }
-        }
-    }
-    for field in &mut out.fields {
-        field.collapse();
-    }
-
-    let [paint, flakes, chrome, smoother, rougher] = out.fields;
+    let [paint, flakes, chrome, smoother, rougher] =
+        put_together(metas, fields, !keep, None).unwrap_or_default();
     let mut above = Vec::new();
     let new = |name: &str, meta: LayerMeta, field: PaintField| Above {
         meta: LayerMeta { name: name.to_string(), ..meta },
@@ -212,12 +149,97 @@ pub(crate) fn flatten(
     Ok(Flattened { paint, above })
 }
 
+/// The stack put together as the five fields of [`Laid`], bottom to top: the
+/// paint, the flakes, the chrome, and, where `varnishes` are asked for, the
+/// coat as the two that give it. `None` where it was stopped.
+pub(crate) fn put_together(
+    metas: &[LayerMeta],
+    fields: &[&PaintField],
+    varnishes: bool,
+    told: Told<'_>,
+) -> Option<[PaintField; 5]> {
+    let shown = |meta: &LayerMeta| meta.visible && meta.opacity > 0.0;
+    let varnish = |meta: &LayerMeta| meta.blend == Blend::Varnish;
+    let mut coords: Vec<BrickCoord> =
+        fields.iter().flat_map(|field| field.bricks().keys().copied()).collect();
+    coords.sort_unstable_by_key(|coord| (coord.0.x, coord.0.y, coord.0.z));
+    coords.dedup();
+
+    // Each brick on its own, across every core, as the stack is put
+    // together for drawing; and a voxel no shown layer has paint at is
+    // left bare without being worked out, most of every brick, which is
+    // nothing but the band round the surface. Both found needed in review,
+    // when a flatten in release took twice main's.
+    let shared = Shared::of(told, coords.len());
+    let one_brick = |coord: &BrickCoord| -> Option<(BrickCoord, [Option<PaintBrick>; 5])> {
+        if !Shared::takes_the_next(&shared) {
+            return None;
+        }
+        let bricks: Vec<(&LayerMeta, &PaintBrick)> = metas
+            .iter()
+            .zip(fields)
+            .filter(|(meta, _)| shown(meta))
+            .filter_map(|(meta, field)| field.brick(*coord).map(|brick| (meta, brick)))
+            .collect();
+        if bricks.is_empty() {
+            return None;
+        }
+        let finishers: Vec<&PaintBrick> = bricks
+            .iter()
+            .filter(|(meta, _)| meta.metal || varnish(meta))
+            .map(|(_, brick)| *brick)
+            .collect();
+        let mut brick = BrickOut::default();
+        for voxel in 0..BRICK_VOXELS {
+            if bricks.iter().all(|(_, brick)| brick.rgba_at(voxel)[3] == 0) {
+                continue;
+            }
+            let layers = || bricks.iter().map(|(meta, brick)| (*meta, brick.rgba_at(voxel)));
+            let colour = composite_voxel(layers(), 0.0);
+            let finish = if finishers.iter().any(|brick| brick.rgba_at(voxel)[3] != 0) {
+                FinishAmounts::from_bytes(finish_voxel(layers(), 0.0))
+            } else {
+                FinishAmounts::NONE
+            };
+            let [paint, flakes, chrome] = shared_out(colour, finish);
+            brick.set(Out::Paint, voxel, paint);
+            brick.set(Out::Flakes, voxel, flakes);
+            brick.set(Out::Chrome, voxel, chrome);
+            if varnishes {
+                let [smoother, rougher] = coat_of(finish);
+                brick.set(Out::Smoother, voxel, smoother);
+                brick.set(Out::Rougher, voxel, rougher);
+            }
+        }
+        Some((*coord, brick.done()))
+    };
+    let built: Vec<(BrickCoord, [Option<PaintBrick>; 5])> = {
+        use rayon::prelude::*;
+        coords.par_iter().filter_map(one_brick).collect()
+    };
+    if shared.is_some_and(|shared| !shared.goes_on()) {
+        return None;
+    }
+    let mut out = Laid::default();
+    for (coord, bricks) in built {
+        for (brick, field) in bricks.into_iter().zip(&mut out.fields) {
+            if let Some(brick) = brick {
+                field.insert(coord, brick);
+            }
+        }
+    }
+    for field in &mut out.fields {
+        field.collapse();
+    }
+    Some(out.fields)
+}
+
 /// A flatten refused: the layers it would need, more than a body holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TooManyLayers(pub usize);
 
 /// Whether a varnish's brick holds a metal's code anywhere it has paint.
-fn holds_a_metal_code(brick: &PaintBrick) -> bool {
+pub(crate) fn holds_a_metal_code(brick: &PaintBrick) -> bool {
     (0..BRICK_VOXELS).any(|voxel| Finish::held(brick.rgba_at(voxel)).is_some_and(Finish::is_metal))
 }
 
@@ -274,6 +296,12 @@ fn coat_of(finish: FinishAmounts) -> [Rgba; 2] {
     let clear = [Finish::Gloss, Finish::Satin, Finish::Matte];
     let roughness = |finish: Finish| finish.roughness_and_metal().0;
     let varnish = |finish: Finish, amount: f32| finish.coat(byte(amount));
+    // One of the three, as nearly as a byte holds a roughness, is laid whole
+    // on the one layer: satin's reads back a little rougher than it is, and
+    // took a second layer for a 255th of a coat of matte.
+    if let Some(one) = clear.into_iter().find(|one| byte(roughness(*one)) == byte(rough)) {
+        return [varnish(one, coat), BARE];
+    }
     if rough <= roughness(Finish::Gloss) {
         return [varnish(Finish::Gloss, coat), BARE];
     }

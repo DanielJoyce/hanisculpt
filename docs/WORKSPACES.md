@@ -100,7 +100,7 @@ how a panel is before it is first folded.
 | Tool | Save, Save as new, Revert (not a panel) | | with any tool but the mask | |
 | | PAINT IN HAND | the ways of painting, the colour in hand, *flat colour, no light*, *Coat the body* | always | open |
 | | TOUCH | the touch buttons and the chosen touch's settings | with any tool but the mask | open |
-| | SIZE | the radius, the brush sizes, Opacity | always | open |
+| | SIZE | the radius, the brush sizes, Opacity (with the mask in hand its Strength, and Opacity for *Coat the body*) | always | open |
 | | FALLOFF | the edge, drawn | always | open |
 | | STROKE, SYMMETRY, PATTERN | as Sculpt's | always | open |
 | | MASK | as Sculpt's | while the mask is in hand | open |
@@ -1186,7 +1186,7 @@ each of its controls has one home:
 | The brush's name, or *Mask*, on the heading | SIZE's heading |
 | Radius | SIZE |
 | The brush sizes (Paint, the paint brush) | SIZE |
-| Strength, or Opacity while painting | SIZE |
+| Strength, or Opacity while painting (both with Paint's mask in hand) | SIZE |
 | *scale with model* | SIZE |
 | The edge drawn | FALLOFF |
 | *Profile*'s shapes and *Flat middle* (a brush on the field) | FALLOFF |

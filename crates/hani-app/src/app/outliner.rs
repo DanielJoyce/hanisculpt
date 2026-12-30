@@ -8,6 +8,8 @@
 use super::apart::Said;
 use super::long_work::{Of, Witness, Words, made_then_meshed};
 use super::*;
+use hani_core::paint::flatten::TooManyLayers;
+use hani_core::paint::layers::MAX_LAYERS;
 
 /// How much of a merge, in thousandths, is the union: the rest is the meshes.
 /// By `what_a_stop_takes` (`app/engine_profile.rs`).
@@ -347,6 +349,15 @@ impl Hani {
                 return;
             }
         };
+
+        if let Err(TooManyLayers(needed)) = self.doc.merge_has_room(source) {
+            let into = self.doc.node(target).map_or_else(String::new, |node| node.name.clone());
+            self.status = format!(
+                "could not merge {name}: {into} may need {needed} layers of paint, more than \
+                 {MAX_LAYERS}; flatten its layers or merge some first"
+            );
+            return;
+        }
 
         // It reads the bricks the merge would change, and changes none: some
         // milliseconds on a large body, asked before the merge rather than to
@@ -3013,6 +3024,33 @@ mod body_panel_tests {
             "the merged body is not the union of the two"
         );
         assert!(app.status.contains("bricks changed"), "the merge said nothing: {}", app.status);
+    }
+
+    /// A merge into a body that has no room for the metal's layer is refused,
+    /// and says what to do; with room, the metal comes.
+    #[test]
+    fn a_merge_that_needs_too_many_layers_is_refused_and_says_so() {
+        use hani_core::paint::layers::{Blend, LayerMeta};
+        use hani_core::paint::stroke::Pigment;
+        let (mut app, upper, lower) = two_to_merge();
+        let volume = app.doc.volume_mut(upper).expect("a field");
+        let meta = volume.layers().metas()[0].clone();
+        volume.set_layer_meta(0, LayerMeta { metal: true, ..meta });
+        volume.coat(Pigment { colour: [200, 160, 60], ..Pigment::PLAIN });
+        let into = app.doc.volume_mut(lower).expect("a field");
+        while into.layers().len() < MAX_LAYERS {
+            into.add_layer("More", Blend::Normal).expect("room");
+        }
+        merge_down(&mut app);
+        assert_eq!(app.doc.body_count(), 2, "it merged");
+        assert!(app.status.contains("layers of paint"), "{}", app.status);
+        assert!(app.pending_merge.is_none());
+
+        app.doc.volume_mut(lower).expect("a field").delete_layer(1);
+        merge_down(&mut app);
+        assert_eq!(app.doc.body_count(), 1, "{}", app.status);
+        let metas = app.doc.volume(lower).expect("a field").layers().metas();
+        assert!(metas.iter().any(|meta| meta.metal), "the metal was lost");
     }
 
     /// One ctrl+Z, and both bodies are back. A merge is one gesture, so half of

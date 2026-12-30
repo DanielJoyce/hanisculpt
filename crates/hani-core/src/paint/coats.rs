@@ -20,7 +20,7 @@ use super::field::PaintField;
 #[cfg(test)]
 use super::field::Rgba;
 use super::layers::{Blend, LayerId, crease_from, voxel_of};
-use super::stroke::{Lays, Mode, Pigment, laid};
+use super::stroke::{Pigment, laid};
 use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::mask::free;
 use crate::volume::Volume;
@@ -174,11 +174,24 @@ impl Volume {
         }
     }
 
-    /// Fill the active layer: `paint` says, for each voxel of the band,
-    /// what colour or finish and how much of it. The mask holds it back.
-    fn fill_active(&mut self, paint: impl Fn(&Volume, IVec3, Surface) -> Option<(Lays, f32)>) {
+    /// Lay `pigment` over the whole of the active layer: its colour, or its
+    /// finish on a Varnish layer. The mask holds it back.
+    pub fn coat(&mut self, pigment: Pigment) {
+        let Some((low, high)) = self.world_bounds() else {
+            return;
+        };
+        let holds = self.layers().active_holds();
+        let (lo, hi) = self.voxel_bounds(low, high);
+        self.edit_paint(lo, hi, |_, _, held, protection| {
+            laid(held, pigment, holds, free(protection))
+        });
+    }
+
+    /// Fill the active layer, one of colour: `paint` says, for each voxel of
+    /// the band, what colour and how much of it. The mask holds it back.
+    fn fill_active(&mut self, paint: impl Fn(&Volume, IVec3, Surface) -> Option<([u8; 3], f32)>) {
         let coords: Vec<BrickCoord> = self.paintable_bricks().collect();
-        let mut wanted: Vec<Option<(Lays, f32)>> = vec![None; BRICK_VOXELS];
+        let mut wanted: Vec<Option<([u8; 3], f32)>> = vec![None; BRICK_VOXELS];
         for coord in coords {
             let origin = coord.origin();
             let mut any = false;
@@ -196,14 +209,15 @@ impl Volume {
                 continue;
             }
             let wanted = &wanted;
+            let holds = self.layers().active_holds();
             let mut whole = [Visit { coord, lo: origin, hi: coord.max_voxel(), state: () }];
             self.edit_paint_bricks(&mut whole, |(), _, index, _, held, _, protection| {
-                let Some((lays, amount)) = wanted[index] else {
+                let Some((colour, amount)) = wanted[index] else {
                     return held;
                 };
                 let free = free(protection);
-                let pigment = Pigment { lays, opacity: 1.0, mode: Mode::Paint };
-                laid(held, pigment, (amount * free).clamp(0.0, 1.0))
+                let pigment = Pigment { colour, ..Pigment::PLAIN };
+                laid(held, pigment, holds, (amount * free).clamp(0.0, 1.0))
             });
         }
     }
@@ -254,7 +268,7 @@ impl Volume {
         }
         let at = self.layers().active();
         self.reorder_layer(at, 0);
-        self.fill_active(|_, _, _| Some((Lays::Colour(colour), 1.0)));
+        self.fill_active(|_, _, _| Some((colour, 1.0)));
         true
     }
 
@@ -266,7 +280,7 @@ impl Volume {
         if self.coat_layer(&name, Blend::Varnish).is_none() {
             return false;
         }
-        self.fill_active(|_, _, _| Some((Lays::Finish(finish), 1.0)));
+        self.coat(Pigment { finish, ..Pigment::PLAIN });
         true
     }
 
@@ -284,7 +298,7 @@ impl Volume {
             if zenithal.shadows && value > 0.0 && volume.shadowed(surface.position, light, length) {
                 value *= 0.25;
             }
-            Some((Lays::Colour(zenithal.colour(value)), 1.0))
+            Some((zenithal.colour(value), 1.0))
         });
         true
     }
@@ -312,22 +326,22 @@ impl Volume {
         let dabbed = |share: f32, value: f32| ((share * 1.2 - value) / 0.2).clamp(0.0, 1.0);
 
         self.coat_layer("Spongechop: dark", Blend::Normal);
-        self.fill_active(|_, _, _| Some((Lays::Colour(chop.dark), 1.0)));
+        self.fill_active(|_, _, _| Some((chop.dark, 1.0)));
         self.coat_layer("Spongechop: middle", Blend::Normal);
         self.fill_active(|_, _, surface| {
             let (middle, _) = Spongechop::shares(weight(surface));
             let amount = dabbed(middle, speck(surface, 0));
-            (amount > 0.0).then_some((Lays::Colour(chop.middle), amount))
+            (amount > 0.0).then_some((chop.middle, amount))
         });
         self.coat_layer("Spongechop: light", Blend::Normal);
         self.fill_active(|_, _, surface| {
             let (_, bright) = Spongechop::shares(weight(surface));
             let amount = dabbed(bright, speck(surface, 1));
-            (amount > 0.0).then_some((Lays::Colour(chop.bright), amount))
+            (amount > 0.0).then_some((chop.bright, amount))
         });
         if let Some(contrast) = chop.contrast {
             self.coat_layer("Spongechop: contrast", Blend::Contrast);
-            self.fill_active(|_, _, _| Some((Lays::Colour(contrast), 1.0)));
+            self.fill_active(|_, _, _| Some((contrast, 1.0)));
         }
         true
     }

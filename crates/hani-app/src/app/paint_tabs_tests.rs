@@ -97,7 +97,7 @@ fn no_number_is_drawn_twice_on_a_tab_of_paint() {
         let keys = tab_keys(&app, *tab);
         assert!(twice(&keys).is_empty(), "the mask, {tab:?}: twice {keys:?}");
         if *tab == DockTab::Tool {
-            assert!(!keys.is_empty(), "the mask's Tool tab drew no number");
+            assert!(keys.contains(&"brush.strength"), "the mask's Tool tab: {keys:?}");
         }
     }
 }
@@ -112,6 +112,76 @@ fn the_opacity_is_sizes_alone() {
     let keys = tab_keys(&app, DockTab::Tool);
     assert_eq!(keys.iter().filter(|key| **key == "paint.opacity").count(), 1, "{keys:?}");
     assert_eq!(keys_of(|| app.paint_in_hand()), Vec::<&str>::new());
+}
+
+/// With the mask in hand SIZE has the mask's strength, so the opacity *Coat
+/// the body* lays by is drawn over the button, once on the tab, and it is
+/// what the coat lays by. On a Varnish layer and under Smooth, where the coat
+/// reads none, it is greyed (issue 355).
+#[test]
+fn coat_the_bodys_opacity_is_drawn_with_the_mask_in_hand() {
+    let mut app = crate::app::test_support::with_ball(10.0);
+    app.welcome = false;
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    open_everything(&mut app);
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    let opacity = |app: &Hani| -> Vec<bool> {
+        crate::ui::numbers_drawn_by(|| app.dock_blocks(app.desk.now, DockTab::Tool))
+            .into_iter()
+            .filter(|drawn| drawn.key == "paint.opacity")
+            .map(|drawn| drawn.greyed)
+            .collect()
+    };
+    assert_eq!(opacity(&app), [false], "one live opacity");
+    assert!(tab_keys(&app, DockTab::Tool).contains(&"brush.strength"), "the mask's strength");
+    update(&mut app, Message::Painting(PaintingMessage::Opacity(0.5)));
+    update(&mut app, Message::Painting(PaintingMessage::Coated));
+    let most = crate::app::test_support::most_covered(&crate::app::test_support::painted(&app));
+    assert!((127..=128).contains(&most), "laid by {most} of 255, and not by half");
+
+    update(&mut app, Message::Layers(crate::message::LayersMessage::Added));
+    let varnish = hani_core::paint::layers::Blend::Varnish;
+    update(&mut app, Message::Layers(crate::message::LayersMessage::Blended(1, varnish)));
+    assert_eq!(opacity(&app), [true], "live on a Varnish layer, where nothing reads it");
+    update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
+    assert_eq!(opacity(&app), [false]);
+    app.touch.kind = PaintTouch::Smooth;
+    assert_eq!(opacity(&app), [true], "live under Smooth, with the coat greyed");
+}
+
+/// On a Varnish layer the brush lays its finish, and takes it off, at full
+/// strength, so the opacity is greyed on every surface and its drag refused;
+/// a decal stamped in a colour goes on a layer of its own by the opacity, and
+/// has it.
+#[test]
+fn a_varnish_greys_the_opacity_it_does_not_read() {
+    use super::takes::{Heeds, State, why};
+    use crate::message::LayersMessage;
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    let weight = |app: &Hani| {
+        let weight = app.takes().weight;
+        (weight.number.on.bar, weight.number.on.dock, weight.drag)
+    };
+    let (live, greyed) =
+        ((State::Live, State::Live, Heeds::Heeded), (State::Greyed, State::Greyed, Heeds::Refused));
+    assert_eq!(weight(&app), live);
+    let varnish = hani_core::paint::layers::Blend::Varnish;
+    update(&mut app, Message::Layers(LayersMessage::Blended(0, varnish)));
+    for mode in [PaintMode::Paint, PaintMode::Erase] {
+        app.painting.mode = mode;
+        assert_eq!(weight(&app), greyed, "{mode:?}");
+        assert_eq!(app.why_greyed(super::takes::Greyable::Weight), why::VARNISH_UNWEIGHED);
+    }
+    app.painting.mode = PaintMode::Paint;
+    app.touch.kind = PaintTouch::Decal;
+    app.painting.decal.as_stamp = true;
+    app.painting.varnish = false;
+    assert_eq!(weight(&app), live, "a stamp in a colour");
+    app.painting.varnish = true;
+    assert_eq!(weight(&app), greyed, "a stamp of the varnish");
+    app.touch.kind = PaintTouch::Smooth;
+    assert_eq!(weight(&app), live, "Smooth's strength");
 }
 
 /// Pooling, Pooling reach and Sparkle are drawn once, on Paint's Layers
