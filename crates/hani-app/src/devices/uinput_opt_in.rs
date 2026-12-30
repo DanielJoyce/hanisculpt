@@ -27,6 +27,7 @@ pub const VARIABLE: &str = "HANI_TEST_UINPUT";
 /// Written to the stream itself rather than through `eprintln!`, which the
 /// test harness keeps back unless the test fails: a skip that nobody sees is
 /// a green tick from a test that never ran.
+#[expect(clippy::disallowed_methods, reason = "past the harness, as said above")]
 pub fn asked_for(test: &str) -> bool {
     if std::env::var_os(VARIABLE).is_some_and(|value| value == "1") {
         return true;

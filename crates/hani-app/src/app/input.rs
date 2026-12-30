@@ -378,7 +378,8 @@ impl Hani {
                     modifiers.command(),
                     modifiers.shift(),
                     modifiers.alt(),
-                ) else {
+                )
+                .or_else(|| self.lens_key(character.as_str(), modifiers)) else {
                     return Task::none();
                 };
                 // A key that means nothing in the open mode does nothing: W
