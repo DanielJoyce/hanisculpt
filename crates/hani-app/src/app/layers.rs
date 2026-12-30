@@ -20,6 +20,7 @@ use super::Hani;
 use crate::icon;
 use crate::message::{LayersMessage, Message, PanelSection};
 use crate::theme;
+use crate::ui::Field;
 
 /// A gesture on one layer that is one undo entry however many messages it
 /// takes.
@@ -643,7 +644,7 @@ impl Hani {
         .align_y(Alignment::Center);
         let opacity = crate::ui::number(
             &self.drafts,
-            "layer.opacity",
+            Field::of("layer.opacity", meta.id.into()),
             "Layer opacity",
             meta.opacity,
             0.0..=1.0,

@@ -152,7 +152,8 @@ impl Hani {
     /// The bar over the viewport.
     pub(super) fn context_bar(&self) -> Element<'_, Message> {
         let line = self
-            .context_bar_items()
+            .drafts
+            .drawing(crate::ui::Surface::Bar, || self.context_bar_items())
             .into_iter()
             .fold(row![].spacing(theme::S3).align_y(Alignment::Center), |line, item| {
                 line.push(item)

@@ -39,6 +39,10 @@ each is done at once, and there is no Stop.
 
 Rest the pointer on a button to see what it does.
 
+A number is dragged by its slider or typed in its field: **Enter** sets it, with
+or without its unit, and **Escape** drops what you typed. A number typed and not
+entered is not in use yet.
+
 ## The window
 
 - **The tool rail**, down the left, picks the kind of tool: a brush, Move,

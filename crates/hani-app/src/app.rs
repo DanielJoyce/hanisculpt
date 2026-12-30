@@ -852,9 +852,9 @@ pub struct Hani {
     /// 200 mm bust's and scale the brush by forty. See
     /// [`Hani::rescale_radius`].
     model_radius_body: NodeId,
-    /// What is typed in the working-size field, before it is committed. Held as
-    /// text so a half-typed number is not rounded or rejected mid-keystroke.
-    pub(crate) working_size_field: String,
+    /// The longest side of the body in hand, as `detail_advice` says it: worked
+    /// out with it, for the working size's field.
+    pub(crate) longest_mm: f32,
     /// The cached one-line readout of what the current resolution means.
     ///
     /// CACHED because computing it reads the body's outermost bricks, and the
@@ -2504,7 +2504,7 @@ impl Hani {
             sizing: None,
             dynamic_radius: false,
             model_radius: ball_mm,
-            working_size_field: String::new(),
+            longest_mm: 0.0,
             detail_advice: String::new(),
             breadcrumbs: crate::breadcrumbs::Breadcrumbs::new(),
             crumbed_status: String::new(),
@@ -2561,7 +2561,7 @@ impl Hani {
             saves: saving::Saves::default(),
             let_go: None,
             last_activity: Instant::now(),
-            drafts: crate::ui::Drafts::new(),
+            drafts: crate::ui::Drafts::default(),
             owed: crate::ui::Owed::new(),
             // ON, which is what Thomas asked for, and the bench now supports
             // it: 8.03, 7.89 and 7.88 ms across three runs on a quiet machine
@@ -2996,10 +2996,11 @@ impl Hani {
         // done by a person: the Up and Down keys and Ctrl and the wheel step a
         // slider with no release, so a run of them is paid by the next
         // thing done. Asked of the wrapper, which says whose number it is.
+        self.drafts.forget_undrawn();
         let paid = self.pay_what_others_owe(&message);
         let (message, then) = match message {
             Message::FieldSet(key, carried, release) => (*carried, self.field_set(key, release)),
-            Message::FieldReleased(key) => match self.owed.remove(key) {
+            Message::FieldReleased(key) => match self.owed.remove(&key) {
                 Some(owed) => (owed, None),
                 None => return paid,
             },
@@ -3781,10 +3782,10 @@ impl Hani {
                 self.cube_menu = None;
             }
             Message::FieldEdited(key, typed) => {
-                self.drafts.insert(key, typed);
+                self.drafts.typed(key, typed);
             }
             Message::FieldDropped(key) => {
-                self.drafts.remove(key);
+                self.drafts.drop_draft(key);
             }
             // Unwrapped in `update` before it reaches here. Kept as arms
             // rather than `unreachable!`, so a test that dispatches one
@@ -3799,7 +3800,7 @@ impl Hani {
                 };
             }
             Message::FieldReleased(key) => {
-                if let Some(owed) = self.owed.remove(key) {
+                if let Some(owed) = self.owed.remove(&key) {
                     return self.dispatch(owed);
                 }
             }
@@ -4165,16 +4166,7 @@ impl Hani {
                 });
             }
             Message::Resample(voxel_size) => self.resample(voxel_size),
-            Message::WorkingSizeTyped(text) => self.working_size_field = text,
-            Message::WorkingSizeCommitted => {
-                match self.working_size_field.trim().parse::<f32>() {
-                    Ok(mm) => self.set_working_size(mm),
-                    Err(_) => {
-                        self.status = "could not resize: type a size in millimetres".into();
-                    }
-                }
-                self.working_size_field.clear();
-            }
+            Message::WorkingSize(longest_mm) => self.set_working_size(longest_mm),
             Message::SpaceMouse(setting) => self.configure_spacemouse(setting),
             Message::SectionToggled(section) => {
                 let open = &mut self.expanded[section as usize];
@@ -4395,6 +4387,8 @@ mod both_views_tests;
 mod camera_tests;
 #[cfg(test)]
 mod cut_tests;
+#[cfg(test)]
+mod drafts_tests;
 // What the common operations share of the engine's cost (issue 667). See
 // `app/engine_profile.rs`.
 #[cfg(test)]

@@ -581,7 +581,7 @@ mod tests {
         update(
             &mut app,
             Message::FieldSet(
-                SOFT_KEYS[0],
+                SOFT_KEYS[0].into(),
                 Box::new(Message::Boolean(BooleanMessage::Soft(first, 2.0))),
                 crate::ui::Release::Owed(Box::new(Message::Boolean(BooleanMessage::SoftDone))),
             ),

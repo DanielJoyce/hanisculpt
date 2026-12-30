@@ -1494,7 +1494,8 @@ mod mask_verb_tests {
         let mut app = masked();
         let before = stored_mask(&app);
         let entries = app.history.stats().undo_entries;
-        update(&mut app, Message::FieldEdited("mask.amount", "0.6".to_string()));
+        let typing = app.mask_amount_number().typing("0.6");
+        update(&mut app, typing);
         let entered = app.mask_amount_number().submitted();
         update(&mut app, entered);
         assert!(app.mask_grab.is_none(), "the amount entered left the filter open");
@@ -1515,7 +1516,7 @@ mod mask_verb_tests {
         update(
             &mut app,
             Message::FieldSet(
-                "mask.amount",
+                "mask.amount".into(),
                 Box::new(Message::MaskAmountChanged(0.6)),
                 crate::ui::Release::Owed(Box::new(Message::MaskAmountReleased)),
             ),
@@ -1624,7 +1625,7 @@ mod mask_verb_tests {
         let mut twin = masked();
         update(&mut twin, amount_step(0.3));
         update(&mut twin, amount_step(0.6));
-        update(&mut twin, Message::FieldReleased("mask.amount"));
+        update(&mut twin, Message::FieldReleased("mask.amount".into()));
 
         let mut app = masked();
         let entries = app.history.stats().undo_entries;
@@ -1633,7 +1634,7 @@ mod mask_verb_tests {
         update(&mut app, amount_step(0.6));
         update(&mut app, Message::Frame);
         update(&mut app, Message::Frame);
-        update(&mut app, Message::FieldReleased("mask.amount"));
+        update(&mut app, Message::FieldReleased("mask.amount".into()));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for one drag");
         assert_eq!(stored_mask(&app), stored_mask(&twin), "the frames made the filter compound");
     }
@@ -1673,7 +1674,7 @@ mod mask_verb_tests {
         let mut twin = masked();
         update(&mut twin, amount_step(0.3));
         update(&mut twin, amount_step(0.6));
-        update(&mut twin, Message::FieldReleased("mask.amount"));
+        update(&mut twin, Message::FieldReleased("mask.amount".into()));
         stored_mask(&twin)
     }
 
@@ -1690,7 +1691,7 @@ mod mask_verb_tests {
             update(&mut app, message.clone());
         }
         update(&mut app, amount_step(0.6));
-        update(&mut app, Message::FieldReleased("mask.amount"));
+        update(&mut app, Message::FieldReleased("mask.amount".into()));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "{what} split the drag");
         assert!(stored_mask(&app) == unbroken, "{what} made the filter compound");
     }
@@ -1763,7 +1764,7 @@ mod mask_verb_tests {
         let mut app = masked();
         let original = stored_mask(&app);
         update(&mut app, amount_step(0.3));
-        update(&mut app, Message::FieldReleased("mask.amount"));
+        update(&mut app, Message::FieldReleased("mask.amount".into()));
         let first = stored_mask(&app);
         assert_ne!(first, original, "the first change moved nothing");
         update(&mut app, amount_step(0.6));

@@ -281,6 +281,8 @@ impl Hani {
 
     /// Recompute the cached readout. See the field for why it is cached.
     pub(super) fn refresh_detail_advice(&mut self) {
+        let bounds = self.doc.active_volume().surface_bounds();
+        self.longest_mm = bounds.map_or(0.0, |(lo, hi)| (hi - lo).max_element());
         self.detail_advice = self.measure_detail_advice();
     }
 
@@ -296,11 +298,11 @@ impl Hani {
     /// where a filament nozzle lays down 0.4 mm lines and cannot use anything
     /// like this much.
     fn measure_detail_advice(&self) -> String {
-        let Some((lo, hi)) = self.doc.active_volume().surface_bounds() else {
+        if self.longest_mm <= 0.0 {
             return "no model".into();
-        };
+        }
         let voxel_size = self.doc.voxel_size();
-        let longest = (hi - lo).max_element();
+        let longest = self.longest_mm;
         let across = (longest / voxel_size).round() as i64;
         let verdict = if voxel_size <= RESIN_XY_MM {
             "at or below what a resin printer resolves"
@@ -344,8 +346,7 @@ mod working_size_tests {
         let longest_before = (was.1 - was.0).max_element();
         let voxel_before = app.doc.voxel_size();
 
-        app.working_size_field = "30".into();
-        update(&mut app, Message::WorkingSizeCommitted);
+        update(&mut app, Message::WorkingSize(30.0));
 
         let now = app.doc.active_volume().surface_bounds().expect("still a surface");
         let longest_after = (now.1 - now.0).max_element();
@@ -408,8 +409,7 @@ mod working_size_tests {
         let across_before =
             ((bounds.1 - bounds.0).max_element() / app.doc.voxel_size()).round() as i64;
 
-        app.working_size_field = "12".into();
-        update(&mut app, Message::WorkingSizeCommitted);
+        update(&mut app, Message::WorkingSize(12.0));
 
         let bounds = app.doc.active_volume().surface_bounds().expect("a surface");
         let across_after =
@@ -428,19 +428,37 @@ mod working_size_tests {
         let mut app = app();
         let voxel_before = app.doc.voxel_size();
 
-        app.working_size_field = "0.001".into();
-        update(&mut app, Message::WorkingSizeCommitted);
+        update(&mut app, Message::WorkingSize(0.001));
 
         assert_eq!(app.doc.voxel_size(), voxel_before, "the model was resized anyway");
         assert!(app.status.contains("could not resize"), "no refusal shown: {}", app.status);
+    }
+
+    /// Type `typed` in the working size's field and press *Enter*.
+    fn type_a_size(app: &mut Hani, typed: &str) {
+        let typing = app.working_size().typing(typed);
+        update(app, typing);
+        let entered = app.working_size().submitted();
+        update(app, entered);
+    }
+
+    /// As in every number's field, a unit is no harm (issue 459).
+    #[test]
+    fn a_size_is_read_past_its_unit() {
+        let mut app = app();
+        type_a_size(&mut app, "30 mm");
+        assert!((app.longest_mm - 30.0).abs() < 0.5, "{} mm: {}", app.longest_mm, app.status);
+        assert!(app.drafts.is_empty());
     }
 
     #[test]
     fn nonsense_in_the_field_is_refused_rather_than_parsed_as_zero() {
         let mut app = app();
         let voxel_before = app.doc.voxel_size();
-        app.working_size_field = "big".into();
-        update(&mut app, Message::WorkingSizeCommitted);
+        type_a_size(&mut app, "big");
+        assert_eq!(app.doc.voxel_size(), voxel_before);
+        // Said, for a number that reads and is no length.
+        type_a_size(&mut app, "0");
         assert_eq!(app.doc.voxel_size(), voxel_before);
         assert!(app.status.contains("could not resize"), "{}", app.status);
     }
