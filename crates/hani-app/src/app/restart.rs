@@ -399,7 +399,7 @@ impl Hani {
         }
     }
 
-    /// The end of an install that waited for a save, and the save failed.
+    /// The end of an install that waited for a save or an export, and that failed.
     /// The words of the failure are on the status line, and what is in no
     /// file is asked about whatever was let go: whoever pressed Install over a
     /// save under way took it for saved.
@@ -412,7 +412,14 @@ impl Hani {
         self.note_in_place(build);
         self.status = failure;
         self.the_answer_stands(LetGoFor::ARestart);
-        if self.confirm.is_some() || self.restart.install == Install::Leaving {
+        // With every change in a file, what failed was an export, or a save of
+        // what is in a file already: there is nothing to ask about, and the
+        // restart would take the words of it away before they are read. The
+        // next start uses the build.
+        if self.confirm.is_some()
+            || self.restart.install == Install::Leaving
+            || !self.document_unsaved()
+        {
             return Task::none();
         }
         self.guard(PendingAction::Restart(id))
@@ -448,6 +455,7 @@ impl Hani {
     pub(super) fn leave(&mut self) -> Task<Message> {
         self.restart.install = Install::Leaving;
         self.net = super::net::Net::off();
+        self.leave_the_export();
         // The window there is. It may not be the one that was asked to close:
         // that one is gone if the graphics card was lost while the question
         // was up, and another is open in its place.
@@ -493,7 +501,7 @@ impl Hani {
         // Stop revert -> notify -> update -> crash -> revert becoming a loop
         // with a network fetch per cycle.
         self.update_settings.skip_build = Some(build);
-        crate::update::store(&self.update_settings);
+        self.keep_update_settings();
         journal::ok(Step::Revert, Some(build));
         // Left, it would take the next start of the old build for one of this.
         if let Some(marker) = apply::marker_path(&target) {

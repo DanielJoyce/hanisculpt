@@ -180,7 +180,7 @@ fn merge_a_voxel_at_a_time(into: &mut Volume, other: &Volume) {
     let stack = other.layer_stack();
     let metas: Vec<LayerMeta> = stack.iter().map(|(meta, _)| meta.clone()).collect();
     let fields: Vec<&PaintField> = stack.iter().map(|(_, field)| *field).collect();
-    let flat = merge_fields(&metas, &fields);
+    let flat = merge_fields(&metas, &fields, crate::paint::layers::CLAY);
     let in_hand = into.layers().active();
     let mut changed = Vec::new();
     into.edit_each_layer(|into, at| {

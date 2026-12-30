@@ -114,7 +114,8 @@ pub fn state_file(name: &str) -> Option<PathBuf> {
 }
 
 /// The three directories as one value, handed to what reads and writes the
-/// application's files when it is built.
+/// application's files when it is built, and with them where the slicer and
+/// its presets are looked for, which are not the application's own.
 ///
 /// **So that a test's application never looks at the user's.** The
 /// constructor the tests build through used to read the real crash report
@@ -129,6 +130,7 @@ pub struct Places {
     config: Option<PathBuf>,
     data: Option<PathBuf>,
     state: Option<PathBuf>,
+    slicer: crate::slicer::Roots,
 }
 
 impl Places {
@@ -154,22 +156,30 @@ impl Places {
     /// The user's own, worked out from the environment as the table at the
     /// top of this module says.
     fn resolved() -> Self {
-        Self { config: config_directory(), data: data_directory(), state: state_directory() }
+        Self {
+            config: config_directory(),
+            data: data_directory(),
+            state: state_directory(),
+            slicer: crate::slicer::Roots::of_user(),
+        }
     }
 
-    /// Three folders inside `root`, for a test.
+    /// Three folders inside `root`, for a test, and a machine beside them
+    /// with no slicer on it.
     #[cfg(test)]
     pub(crate) fn under(root: &std::path::Path) -> Self {
         Self {
             config: Some(root.join("config")),
             data: Some(root.join("data")),
             state: Some(root.join("state")),
+            slicer: crate::slicer::Roots::under(&root.join("machine")),
         }
     }
 
     /// What [`Places::of_user`] would be if the environment named `config`,
     /// `data` and `state` as the user's three folders, as `XDG_CONFIG_HOME`
-    /// and the others do: a folder named for the application in each.
+    /// and the others do: a folder named for the application in each. No
+    /// slicer is looked for.
     #[cfg(test)]
     pub(crate) fn in_bases(
         config: &std::path::Path,
@@ -180,6 +190,7 @@ impl Places {
             config: Some(config.join(APPLICATION)),
             data: Some(data.join(APPLICATION)),
             state: Some(state.join(APPLICATION)),
+            slicer: crate::slicer::Roots::default(),
         }
     }
 
@@ -205,6 +216,17 @@ impl Places {
     /// A state file. See [`state_file`].
     pub fn state_file(&self, name: &str) -> Option<PathBuf> {
         Some(self.state.as_ref()?.join(name))
+    }
+
+    /// Where a slicer and its presets are looked for. See `slicer.rs`.
+    pub(crate) fn slicer_roots(&self) -> &crate::slicer::Roots {
+        &self.slicer
+    }
+
+    /// These, with a slicer looked for in `slicer`.
+    #[cfg(test)]
+    pub(crate) fn with_slicer_roots(self, slicer: crate::slicer::Roots) -> Self {
+        Self { slicer, ..self }
     }
 
     /// The three folders there are, for what is asked of each: the sweep of
@@ -357,6 +379,18 @@ mod tests {
             );
             assert!(path.ends_with("thing"));
             assert!(path.is_absolute(), "{} is not absolute", path.display());
+        }
+    }
+
+    /// The user's places look for a slicer on the user's machine, and a
+    /// test's on one of its own (issue 318).
+    #[test]
+    fn a_slicer_is_looked_for_on_the_users_machine_and_never_by_a_test() {
+        let users = crate::slicer::Roots::of_user();
+        assert_eq!(Places::resolved().slicer_roots(), &users);
+        let scratch = hani_core::testing::Scratch::new("whose-slicer");
+        for tests in [Places::of_user(), Places::of_this_test(), Places::under(&scratch)] {
+            assert_ne!(tests.slicer_roots(), &users);
         }
     }
 

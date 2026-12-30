@@ -50,6 +50,10 @@ pub enum KeptMessage {
     SlotMaterial(usize, String),
     /// Enter in any of a slot's fields: write `filaments.conf`.
     SlotsKept,
+    /// One more slot, after the last.
+    SlotAdded,
+    /// The last slot gone.
+    SlotRemoved,
 }
 
 /// What is typed in the fields, before it is kept.
@@ -181,11 +185,7 @@ fn write(path: Option<std::path::PathBuf>, body: &str) -> Result<(), String> {
     if cfg!(test) {
         return Ok(());
     }
-    let path = path.ok_or("no settings directory")?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
-    }
-    std::fs::write(&path, body).map_err(|why| format!("{}: {why}", path.display()))
+    crate::files::keep(path.as_deref(), body)
 }
 
 /// What the printer's fields hold, as a file, or why they cannot be kept.
@@ -215,6 +215,21 @@ pub(super) fn slicer_file(datadir: &str) -> Result<String, String> {
 }
 
 impl Hani {
+    /// Keep the updater's settings, and say so if they could not be.
+    pub(super) fn keep_update_settings(&mut self) {
+        if let Err(why) = crate::update::store(&self.update_settings) {
+            self.status = crate::files::not_kept("the update settings", why);
+        }
+    }
+
+    /// Keep the filament slots, and say `said` if they were.
+    fn keep_slots(&mut self, said: String) {
+        self.status = match self.palette.save(&self.places) {
+            Ok(()) => said,
+            Err(why) => crate::files::not_kept("the filaments", why),
+        };
+    }
+
     pub(super) fn kept_changed(&mut self, message: KeptMessage) {
         match message {
             KeptMessage::Host(host) => self.kept.host = host,
@@ -225,25 +240,25 @@ impl Hani {
                 {
                     Ok(()) if self.kept.host.trim().is_empty() => "no printer set".to_string(),
                     Ok(()) => format!("printer set to {}", self.kept.host.trim()),
-                    Err(why) => format!("the printer was not kept: {why}"),
+                    Err(why) => crate::files::not_kept("the printer", why),
                 };
             }
             KeptMessage::Datadir(datadir) => self.kept.datadir = datadir,
             KeptMessage::DatadirKept => {
                 self.status = match slicer_file(&self.kept.datadir)
-                    .and_then(|body| write(crate::paths::config_file(SLICER_FILE), &body))
+                    .and_then(|body| write(self.places.config_file(SLICER_FILE), &body))
                 {
                     Ok(()) if self.kept.datadir.trim().is_empty() => {
                         "the slicer's presets will be looked for".to_string()
                     }
                     Ok(()) => format!("the slicer's presets are in {}", self.kept.datadir.trim()),
-                    Err(why) => format!("the slicer's folder was not kept: {why}"),
+                    Err(why) => crate::files::not_kept("the slicer's folder", why),
                 };
             }
             KeptMessage::SkipCleared => {
                 self.update_settings.skip_build = None;
-                crate::update::store(&self.update_settings);
                 self.status = "a skipped build will be offered again".to_string();
+                self.keep_update_settings();
             }
             KeptMessage::SlotName(index, name) if index < self.palette.slots.len() => {
                 self.kept.slot_draft(index).name = Some(name);
@@ -257,16 +272,27 @@ impl Hani {
             KeptMessage::SlotName(..)
             | KeptMessage::SlotColour(..)
             | KeptMessage::SlotMaterial(..) => {}
+            KeptMessage::SlotAdded => {
+                self.palette.add();
+                let count = self.palette.slots.len();
+                self.keep_slots(format!("{count} filament slots"));
+            }
+            KeptMessage::SlotRemoved => {
+                self.palette.remove_last();
+                let count = self.palette.slots.len();
+                self.kept.slots.truncate(count);
+                self.keep_slots(match count {
+                    1 => "1 filament slot".to_string(),
+                    count => format!("{count} filament slots"),
+                });
+            }
             KeptMessage::SlotsKept => match slots_kept(&self.palette.slots, &self.kept.slots) {
                 Err(why) => self.status = why,
                 Ok(slots) => {
                     // The fields show what was kept, cleaned, from here on.
                     self.palette.slots = slots;
                     self.kept.slots.clear();
-                    self.status = match self.palette.save(&self.places) {
-                        Ok(()) => "filaments kept".to_string(),
-                        Err(why) => format!("the filaments were not kept: {why}"),
-                    };
+                    self.keep_slots("filaments kept".to_string());
                 }
             },
         }
@@ -745,6 +771,31 @@ mod tests {
         assert!(app.status.starts_with("slot 2"), "{}", app.status);
     }
 
+    /// A slot is added after the last and the last removed, kept at once,
+    /// and what was typed in one gone is not in the next of its number.
+    #[test]
+    fn a_filament_slot_is_added_and_removed() {
+        let mut app = app();
+        let kept = |app: &Hani| crate::palette::Palette::load(&app.places);
+        let usual = app.palette.slots.len();
+        update(&mut app, Message::Kept(KeptMessage::SlotAdded));
+        assert_eq!(app.palette.slots.len(), usual + 1);
+        assert_eq!(kept(&app), app.palette, "{}", app.status);
+        update(&mut app, Message::Kept(KeptMessage::SlotName(usual, "Bone".into())));
+        for left in (1..=usual).rev() {
+            update(&mut app, Message::Kept(KeptMessage::SlotRemoved));
+            assert_eq!(app.palette.slots.len(), left);
+            assert_eq!(kept(&app), app.palette);
+        }
+        update(&mut app, Message::Kept(KeptMessage::SlotRemoved));
+        assert_eq!(app.palette.slots.len(), 1, "the first slot went");
+        for _ in 0..usual {
+            update(&mut app, Message::Kept(KeptMessage::SlotAdded));
+        }
+        update(&mut app, Message::Kept(KeptMessage::SlotsKept));
+        assert!(app.palette.slots.iter().all(|slot| slot.name.as_str() != "Bone"));
+    }
+
     /// The recent files are cleared from the File menu.
     #[test]
     fn the_recent_files_can_be_cleared() {
@@ -753,8 +804,20 @@ mod tests {
         app.recent = crate::recent::Recent::load_from(Some(scratch.join("recent")));
         app.recent.record(&scratch.join("one.hani"));
         assert!(!app.recent.is_empty());
+        let two = scratch.join("two.hani");
+        app.recent.record(&two);
+        update(&mut app, Message::RecentForgotten(two));
+        assert_eq!(app.recent.paths(), [scratch.join("one.hani")]);
+        for asked in [Message::RecentForgotten(scratch.join("one.hani")), Message::RecentCleared] {
+            let blocked = crate::files::InTheWay::of(&scratch.join("recent"));
+            update(&mut app, asked);
+            assert!(app.status.starts_with("the recent files not kept: "), "{}", app.status);
+            drop(blocked);
+        }
+        app.recent.record(&scratch.join("one.hani"));
         update(&mut app, Message::RecentCleared);
         assert!(app.recent.is_empty());
+        assert_eq!(app.status, "recent files cleared");
     }
 
     /// A skipped build is offered again from Preferences, and its row is

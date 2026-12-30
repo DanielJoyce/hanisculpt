@@ -16,8 +16,6 @@
 //! the rack in hand's first eight paints, which are not set here (see
 //! `app/rack.rs`), and Print's do nothing.
 
-use std::path::Path;
-
 use crate::message::Workspace;
 
 /// How many keys there are.
@@ -59,8 +57,9 @@ impl Keys {
         key: usize,
         default: impl Fn(usize) -> Option<String>,
     ) -> Option<String> {
-        let set = self.of(mode)?.get(key)?;
-        set.clone().or_else(|| default(key))
+        let keys = self.of(mode)?;
+        let elsewhere = |own: &String| keys.iter().any(|set| set.as_ref() == Some(own));
+        keys.get(key)?.clone().or_else(|| default(key).filter(|own| !elsewhere(own)))
     }
 
     /// Which key, if any, picks the brush called `name` in `mode`.
@@ -96,6 +95,39 @@ impl Keys {
             keys[was] = displaced;
         }
         keys[key] = Some(name.to_string());
+    }
+
+    /// Whether `key` in `mode` is one a user has put a brush on.
+    pub(crate) fn is_set(&self, mode: Workspace, key: usize) -> bool {
+        self.of(mode).and_then(|keys| keys.get(key)).is_some_and(Option::is_some)
+    }
+
+    /// Give `key` in `mode` back to the palette's own brush. Where that
+    /// brush was put on another key, that key goes back too, and so on: a
+    /// brush is on one key at most.
+    pub(crate) fn clear(
+        &mut self,
+        mode: Workspace,
+        key: usize,
+        default: impl Fn(usize) -> Option<String>,
+    ) {
+        let mut next = Some(key).filter(|key| *key < KEYS);
+        while let Some(key) = next {
+            let Some(keys) = self.of_mut(mode) else {
+                return;
+            };
+            keys[key] = None;
+            // Each turn takes one key off the set, so this ends.
+            next = default(key)
+                .and_then(|own| keys.iter().position(|set| set.as_deref() == Some(own.as_str())));
+        }
+    }
+
+    /// Give every key of `mode` back to the palette.
+    pub(crate) fn reset(&mut self, mode: Workspace) {
+        if let Some(keys) = self.of_mut(mode) {
+            *keys = Default::default();
+        }
     }
 
     /// The keys written as `keys.conf` holds them.
@@ -148,16 +180,8 @@ impl Keys {
         if cfg!(test) {
             return Ok(());
         }
-        let path = crate::paths::config_file(FILE).ok_or("no settings directory")?;
-        save_to(&path, &self.to_text())
+        crate::files::keep(crate::paths::config_file(FILE).as_deref(), &self.to_text())
     }
-}
-
-fn save_to(path: &Path, text: &str) -> Result<(), String> {
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory).map_err(|why| why.to_string())?;
-    }
-    std::fs::write(path, text).map_err(|why| why.to_string())
 }
 
 #[cfg(test)]
@@ -206,6 +230,40 @@ mod tests {
             prop_assert_eq!(Keys::from_text(&keys.to_text()), keys.clone());
             // Transform's keys are their own.
             prop_assert_eq!(keys.name(Workspace::Transform, 0, default), Some("Draw".to_string()));
+        }
+    }
+
+    proptest! {
+        /// Whatever is put on whichever keys and cleared from them, in any
+        /// order, each brush is on one key at most, a key cleared picks the
+        /// palette's own, and a reset is the keys nobody has set.
+        #[test]
+        fn a_key_cleared_is_the_palettes_and_no_brush_is_on_two(
+            does in proptest::collection::vec(
+                (0usize..KEYS, proptest::option::of(0usize..PLACES.len())), 1..20,
+            ),
+        ) {
+            // Fewer places than keys, as Transform has.
+            let default = |key: usize| default(key).filter(|_| key != KEYS - 1);
+            let mut keys = Keys::default();
+            for (key, brush) in does {
+                match brush {
+                    Some(brush) => keys.put(Workspace::Sculpt, key, PLACES[brush], default),
+                    None => {
+                        keys.clear(Workspace::Sculpt, key, default);
+                        prop_assert!(!keys.is_set(Workspace::Sculpt, key));
+                        prop_assert_eq!(keys.name(Workspace::Sculpt, key, default), default(key));
+                    }
+                }
+                let mut names: Vec<String> =
+                    (0..KEYS).filter_map(|key| keys.name(Workspace::Sculpt, key, default)).collect();
+                let all = names.len();
+                names.sort();
+                names.dedup();
+                prop_assert_eq!(names.len(), all, "a brush is on two keys: {:?}", keys);
+            }
+            keys.reset(Workspace::Sculpt);
+            prop_assert_eq!(keys, Keys::default());
         }
     }
 

@@ -10,6 +10,7 @@ use super::*;
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::mask::{PROTECTED, UNMASKED};
 use crate::paint::field::{BARE, Rgba, tone};
+use crate::testing::float_in;
 
 /// Where the sphere's surface is along a ray from the origin through
 /// `(24, y, 0)`, which is how a bump is measured without assuming it has
@@ -383,7 +384,7 @@ proptest::proptest! {
         shape in proptest::sample::select(&Shape::ALL),
         plateau in 0.0..=MOST_PLATEAU,
         radius in 0.5_f32..200.0,
-        voxel_size in 0.05_f32..2.0,
+        voxel_size in float_in(0.05..2.0),
         from in 0.0_f32..=1.0,
         apart in 1.0_f32..4.0,
     ) {

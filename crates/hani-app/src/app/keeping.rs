@@ -276,7 +276,7 @@ impl Hani {
                 self.numbers_kept();
                 self.status = match Presets::write(&self.places, &preset) {
                     Ok(()) => format!("brush saved: {}", from.name),
-                    Err(why) => format!("brush saved until the application closes: {why}"),
+                    Err(why) => crate::files::not_kept(&from.name, why),
                 };
             }
             KeepMessage::SaveAsOpened => {
@@ -351,7 +351,7 @@ impl Hani {
         self.numbers_kept();
         self.status = match Presets::write(&self.places, &preset) {
             Ok(()) => format!("brush kept: {name}"),
-            Err(why) => format!("brush kept until the application closes: {why}"),
+            Err(why) => crate::files::not_kept(&name, why),
         };
         true
     }

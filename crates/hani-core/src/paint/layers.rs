@@ -90,9 +90,10 @@ pub type LayerId = u32;
 /// The most layers a body may hold, to start (`docs/PAINT-RACK.md`).
 pub const MAX_LAYERS: usize = 16;
 
-/// The bare clay, as the exports draw it. Under a blend where nothing is
-/// painted yet, this is what is under it.
-pub const CLAY: [u8; 3] = [150, 140, 130];
+/// The colour of a body's bare surface until it is given another
+/// ([`crate::Volume::set_bare`]), sRGB: the viewport's clay. What is under a
+/// blend where nothing is painted yet.
+pub const CLAY: [u8; 3] = [170, 166, 162];
 
 /// How a layer lies over what is under it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -681,6 +682,14 @@ impl Layers {
         self.metas.iter().any(|meta| meta.visible && meta.blend.reads_the_shape())
     }
 
+    /// Whether a shown layer's colour depends on what is under it, and so on
+    /// the bare surface's.
+    pub(crate) fn reads_the_ground(&self) -> bool {
+        self.metas
+            .iter()
+            .any(|meta| meta.visible && !matches!(meta.blend, Blend::Normal | Blend::Varnish))
+    }
+
     /// The composite, while the stack is not plain.
     pub(crate) fn composite(&self) -> &PaintField {
         &self.composite
@@ -1047,6 +1056,12 @@ impl Layers {
         (out, f(active_paint))
     }
 
+    /// Take what `other`, the same layers, was put together to.
+    pub(crate) fn put_together_as(&mut self, other: &Layers) {
+        self.composite = other.composite.clone();
+        self.finish = other.finish.clone();
+    }
+
     /// The same layers, every one empty: what a body rebuilt by a pass
     /// that fills each layer from its source starts from.
     pub(crate) fn emptied(&self) -> Layers {
@@ -1063,7 +1078,8 @@ impl Layers {
     /// colour and the finish. The rest of it stays as it is, and one never
     /// put together is so from end to end.
     ///
-    /// `crease` gives how concave the surface is at a voxel (-1..=1), and is
+    /// `ground` is the colour of the bare surface, sRGB. `crease` gives how
+    /// concave the surface is at a voxel (-1..=1), and is
     /// asked only where a layer that pools has paint: it is a reading of the
     /// relief, and most voxels of a brick have none.
     pub(crate) fn put_together(
@@ -1072,6 +1088,7 @@ impl Layers {
         active_paint: &PaintField,
         voxels: Altered,
         composed: &mut Composed,
+        ground: [u8; 3],
         crease: impl Fn(IVec3) -> f32 + Sync,
     ) {
         let metas = self.metas();
@@ -1139,7 +1156,7 @@ impl Layers {
                 };
                 let stack = || layers.iter().map(|(meta, row)| (*meta, row[x]));
                 if let Some(colour) = &mut colour {
-                    colour[x] = composite_voxel(stack(), crease);
+                    colour[x] = composite_voxel(stack(), crease, ground);
                 }
                 if let Some(finish) = &mut finish {
                     // Only where a varnish or a metal has paint: with
@@ -1308,6 +1325,7 @@ impl Layers {
         &mut self,
         index: usize,
         active_paint: &mut PaintField,
+        ground: [u8; 3],
     ) -> Result<Merged, MergeRefused> {
         self.realise();
         if index == 0 || index >= self.metas.len() {
@@ -1347,12 +1365,12 @@ impl Layers {
         let (merged, kept) = match split {
             Some((over, past)) => {
                 let lower = self.field(below, active_paint);
-                (merge_fields(&pair, &[lower, &over]), (!past.is_empty()).then_some(past))
+                (merge_fields(&pair, &[lower, &over], ground), (!past.is_empty()).then_some(past))
             }
             None => {
                 let lower = self.field(below, active_paint);
                 let upper = self.field(index, active_paint);
-                (merge_fields(&pair, &[lower, upper]), None)
+                (merge_fields(&pair, &[lower, upper], ground), None)
             }
         };
         let merged_meta = LayerMeta {
@@ -1399,6 +1417,7 @@ impl Layers {
     pub(crate) fn flatten(
         &mut self,
         active_paint: &mut PaintField,
+        ground: [u8; 3],
     ) -> Result<(), super::flatten::TooManyLayers> {
         if self.metas.is_empty() {
             return Ok(());
@@ -1406,7 +1425,7 @@ impl Layers {
         let metas = self.metas();
         let fields: Vec<&PaintField> =
             (0..metas.len()).map(|index| self.field(index, active_paint)).collect();
-        let flat = super::flatten::flatten(&metas, &fields)?;
+        let flat = super::flatten::flatten(&metas, &fields, ground)?;
         *active_paint = flat.paint;
         self.metas.clear();
         self.fields.clear();
@@ -1434,7 +1453,11 @@ impl Layers {
 /// A set of layers put together into one field, with no crease anywhere:
 /// what a merge and a flatten keep. A wash or a contrast loses its pooling
 /// in a merge, which is why the panel says what merging does.
-pub(crate) fn merge_fields(metas: &[LayerMeta], fields: &[&PaintField]) -> PaintField {
+pub(crate) fn merge_fields(
+    metas: &[LayerMeta],
+    fields: &[&PaintField],
+    ground: [u8; 3],
+) -> PaintField {
     let mut coords: Vec<BrickCoord> =
         fields.iter().flat_map(|field| field.bricks().keys().copied()).collect();
     coords.sort_unstable_by_key(|coord| (coord.0.x, coord.0.y, coord.0.z));
@@ -1451,7 +1474,11 @@ pub(crate) fn merge_fields(metas: &[LayerMeta], fields: &[&PaintField]) -> Paint
         let data = brick.make_dense();
         let mut any = false;
         for (voxel, slot) in data.iter_mut().enumerate() {
-            *slot = composite_voxel(bricks.iter().map(|(meta, b)| (*meta, b.rgba_at(voxel))), 0.0);
+            *slot = composite_voxel(
+                bricks.iter().map(|(meta, b)| (*meta, b.rgba_at(voxel))),
+                0.0,
+                ground,
+            );
             any |= slot[3] != 0;
         }
         if any {
@@ -1463,15 +1490,17 @@ pub(crate) fn merge_fields(metas: &[LayerMeta], fields: &[&PaintField]) -> Paint
 }
 
 /// One voxel of the stack put together, from its layers bottom to top with
-/// what each holds there, and how concave the surface is there. See the
-/// module documentation for the arithmetic.
+/// what each holds there, how concave the surface is there, and the colour
+/// of the bare surface under them all. See the module documentation for the
+/// arithmetic.
 #[debug_ensures(ret[3] != 0 || ret == BARE, "a voxel with no coverage has no colour")]
 #[inline(always)]
 pub(crate) fn composite_voxel<'a>(
     layers: impl Iterator<Item = (&'a LayerMeta, Rgba)>,
     crease: f32,
+    ground: [u8; 3],
 ) -> Rgba {
-    let clay = [f32::from(CLAY[0]) / 255.0, f32::from(CLAY[1]) / 255.0, f32::from(CLAY[2]) / 255.0];
+    let bare = ground.map(|channel| f32::from(channel) / 255.0);
     let mut p = [0.0_f32; 3];
     let mut a = 0.0_f32;
     for (meta, rgba) in layers {
@@ -1486,7 +1515,7 @@ pub(crate) fn composite_voxel<'a>(
         let colour =
             [f32::from(rgba[0]) / 255.0, f32::from(rgba[1]) / 255.0, f32::from(rgba[2]) / 255.0];
         let under =
-            [clay[0] * (1.0 - a) + p[0], clay[1] * (1.0 - a) + p[1], clay[2] * (1.0 - a) + p[2]];
+            [bare[0] * (1.0 - a) + p[0], bare[1] * (1.0 - a) + p[1], bare[2] * (1.0 - a) + p[2]];
         // A film's target is a full coat of it over what is under, as thick
         // as the crease makes it; less than a full coat is that much of the
         // way there.
@@ -1524,6 +1553,8 @@ pub fn over_undercoat(under: [u8; 3], paint: [u8; 3], blend: Blend, crease: f32)
         ]
         .into_iter(),
         crease,
+        // Under an opaque coat, so none of it is seen.
+        CLAY,
     );
     [r, g, b]
 }
@@ -1550,6 +1581,14 @@ const _: () = assert!(BRICK_VOXELS == BRICK_DIM * BRICK_DIM * BRICK_DIM);
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    /// [`super::composite_voxel`] over the clay.
+    fn composite_voxel<'a>(
+        layers: impl Iterator<Item = (&'a LayerMeta, Rgba)>,
+        crease: f32,
+    ) -> Rgba {
+        super::composite_voxel(layers, crease, CLAY)
+    }
 
     fn meta(blend: Blend, opacity: f32) -> LayerMeta {
         LayerMeta { blend, opacity, ..LayerMeta::plain(1, "test") }
@@ -1857,7 +1896,7 @@ mod tests {
         layers.reorder(1, 0);
         assert_eq!(layers.metas()[0].id, second);
         assert_eq!(layers.active(), 1, "the active layer did not follow its move");
-        layers.flatten(&mut active).expect("room");
+        layers.flatten(&mut active, CLAY).expect("room");
         assert!(layers.is_plain());
         // The red one is on top now, normal and opaque: it is what shows.
         assert_eq!(active.at(glam::IVec3::new(1, 1, 1)), [255, 0, 0, 255]);

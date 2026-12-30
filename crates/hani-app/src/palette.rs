@@ -67,6 +67,14 @@ pub(crate) struct Palette {
     pub slots: Vec<Slot>,
 }
 
+impl Palette {
+    /// The colour of each slot.
+    pub(crate) fn swatches(&self) -> Vec<[u8; 3]> {
+        let bytes = |slot: &Slot| slot.colour.swatch().into_rgba8();
+        self.slots.iter().map(bytes).map(|[red, green, blue, _]| [red, green, blue]).collect()
+    }
+}
+
 impl Default for Palette {
     /// **Derived from [`Filaments::default`], not restated.**
     ///
@@ -238,6 +246,7 @@ impl Palette {
     /// tail can never reach a triangle.
     pub fn parse(text: &str) -> Self {
         let mut palette = Self::default();
+        let mut named = 0;
         for (key, value) in crate::paths::entries(text) {
             let Some(index) = key
                 .strip_prefix("slot")
@@ -253,8 +262,39 @@ impl Palette {
                 palette.slots.push(Slot::numbered(palette.slots.len() + 1));
             }
             palette.slots[index].apply_line(value);
+            named = named.max(index + 1);
+        }
+        // How many there are, where the file says: fewer than the defaults
+        // is a choice too. A slot the file names is never cut, having been
+        // added by hand under a count that was not changed.
+        let count = crate::paths::entries(text)
+            .find(|(key, _)| *key == "slots")
+            .and_then(|(_, value)| value.parse::<usize>().ok())
+            .filter(|count| (1..=MAX_SLOTS).contains(count));
+        if let Some(count) = count {
+            palette.slots.truncate(count.max(named));
         }
         palette
+    }
+
+    /// Whether one more slot can be printed with.
+    pub fn takes_another(&self) -> bool {
+        self.slots.len() < MAX_SLOTS
+    }
+
+    /// One more slot, at the end: the others keep their numbers.
+    pub fn add(&mut self) {
+        if self.takes_another() {
+            self.slots.push(Slot::numbered(self.slots.len() + 1));
+        }
+    }
+
+    /// The last slot gone. The first stays: what is not painted prints with
+    /// it.
+    pub fn remove_last(&mut self) {
+        if self.slots.len() > 1 {
+            self.slots.pop();
+        }
     }
 
     /// The config text for this palette, ready to write back.
@@ -263,6 +303,7 @@ impl Palette {
             "# HaniSculpt filament slots: name, colour, material.\n\
              # Written by \"Sync filaments from printer\", and safe to edit by hand.\n",
         );
+        text.push_str(&format!("slots = {}\n", self.slots.len()));
         for (index, slot) in self.slots.iter().enumerate() {
             text.push_str(&format!(
                 "slot{} = {}, {}, {}\n",
@@ -287,7 +328,6 @@ impl Palette {
             return Err("no config directory to write to".to_string());
         };
         crate::files::write_replacing(&path, self.to_config().as_bytes())
-            .map_err(|why| format!("could not write {why}"))
     }
 
     /// What the 3MF writer needs.
@@ -392,6 +432,31 @@ impl Slot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// However many slots there are, that many are read back, fewer than
+    /// the defaults too; none past what a 3MF can name, nor the first gone.
+    #[test]
+    fn as_many_slots_are_read_back_as_were_kept() {
+        let mut palette = Palette::default();
+        for _ in 0..MAX_SLOTS + 2 {
+            palette.remove_last();
+            assert_eq!(Palette::parse(&palette.to_config()), palette);
+        }
+        assert_eq!(palette.slots.len(), 1);
+        for _ in 0..MAX_SLOTS + 2 {
+            palette.add();
+            assert_eq!(Palette::parse(&palette.to_config()), palette);
+        }
+        assert_eq!(palette.slots.len(), MAX_SLOTS);
+        assert!(!palette.takes_another());
+        // One added by hand under the count of the rest is one more.
+        let text = format!("{}slot5 = Bone, #EEEEDD, PLA\n", Palette::default().to_config());
+        assert_eq!(Palette::parse(&text).slots.len(), 5);
+        for count in ["0", "-1", "999", "x"] {
+            let text = format!("slots = {count}\n");
+            assert_eq!(Palette::parse(&text), Palette::default(), "{count}");
+        }
+    }
 
     /// A field of a fixture, which is clean as written.
     fn text(written: &str) -> SlotText {
@@ -570,8 +635,9 @@ slot3 = Green, #00B050, PLA
             present: true,
         }]);
         let config = palette.to_config();
+        // One line says how many slots there are.
         let slot_lines =
-            config.lines().filter(|line| line.trim_start().starts_with("slot")).count();
+            config.lines().filter(|line| line.trim_start().starts_with("slot")).count() - 1;
         assert_eq!(slot_lines, palette.slots.len(), "the reply added a line of its own");
         assert!(!palette.slots[0].name.as_str().contains('\n'));
 
@@ -648,7 +714,7 @@ slot3 = Green, #00B050, PLA
         palette.slots[0].name = text("Changed");
         let blocked = crate::files::InTheWay::of(&path);
         let refused = palette.save(&places).expect_err("a blocked write was let through");
-        assert!(refused.starts_with("could not write"), "{refused}");
+        assert!(refused.starts_with("filaments.conf: "), "{refused}");
         assert_eq!(std::fs::read(&path).unwrap(), kept, "a failed write changed the palette kept");
         drop(blocked);
         assert_eq!(crate::files::parts_in(path.parent().unwrap()), Vec::<String>::new());

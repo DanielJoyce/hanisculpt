@@ -27,19 +27,8 @@ use crate::theme;
 
 /// The update tick's tip, wherever it is drawn: here, the welcome screen
 /// and the Help menu, which are one setting.
-pub(super) const fn updates_tip(when: crate::update::When) -> &'static str {
-    use crate::update::When;
-    match when {
-        // What the switch does when it is thrown (`Message::UpdateCheckSet`).
-        When::Never | When::Always => {
-            "Ask whether there is a newer build each time the application starts"
-        }
-        // Set in `update.conf` by hand.
-        When::Welcome => {
-            "Ask whether there is a newer build when the application starts with its welcome screen"
-        }
-    }
-}
+pub(super) const UPDATES_TIP: &str =
+    "Ask whether there is a newer build each time the application starts";
 
 /// The welcome tick's tip, here and on the welcome screen.
 pub(super) const WELCOME_TIP: &str = "Show the welcome screen each time the application starts";
@@ -229,7 +218,7 @@ impl Hani {
                     .label("Check for updates")
                     .on_toggle(Message::UpdateCheckSet)
                     .text_size(theme::LABEL_SIZE),
-                updates_tip(self.update_settings.when),
+                UPDATES_TIP,
             ));
             // See `app/kept_settings.rs`.
             if let Some(skipped) = self.skipped_build_row() {

@@ -91,6 +91,11 @@ own *Reset* puts it back to clay.
 
 Polystyrene and resin each keep their own colour.
 
+A glaze, a wash or a contrast laid on bare surface is seen over the
+material's colour, and a PLY, an OBJ or a GLB with the paint in it gives the
+bare surface that colour. Change the material and both follow. A flattened or
+merged layer keeps the colour it was put together over.
+
 ## Reset
 
 Each panel has a *Reset* of its own, and neither touches the other's.

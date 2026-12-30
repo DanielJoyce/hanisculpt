@@ -555,6 +555,19 @@ impl Document {
     #[contracts::debug_ensures(ret.node_count() == self.node_count())]
     #[contracts::debug_ensures(ret.active() == self.active())]
     pub fn snapshot(&self) -> Document {
+        self.copied_by(|volume| volume.duplicated(IVec3::ZERO))
+    }
+
+    /// [`Document::snapshot`] with the paint of each body as it is seen beside
+    /// its layers, for what reads that and not the layers: an export on another
+    /// thread ([`Document::export_bodies`], `paint::bake`), whose colours and
+    /// finishes are then those of this document, to the bit.
+    #[contracts::debug_ensures(ret.node_count() == self.node_count())]
+    pub fn snapshot_as_seen(&self) -> Document {
+        self.copied_by(Volume::duplicated_as_seen)
+    }
+
+    fn copied_by(&self, copy: impl Fn(&Volume) -> Volume) -> Document {
         // Every field by name, so that one added to the document is asked about
         // here by the compiler.
         let Self { voxel_size, nodes, active, next_id, booleans, frames } = self;
@@ -562,10 +575,7 @@ impl Document {
             voxel_size: *voxel_size,
             nodes: nodes
                 .iter()
-                .map(|node| {
-                    let volume = node.volume().map(|volume| volume.duplicated(IVec3::ZERO));
-                    Node::from_meta(node.meta(), volume)
-                })
+                .map(|node| Node::from_meta(node.meta(), node.volume().map(&copy)))
                 .collect(),
             active: *active,
             next_id: *next_id,
@@ -2689,6 +2699,34 @@ mod tests {
         for (_, volume) in doc.bodies() {
             assert_eq!(volume.voxel_size(), 0.25, "a body was left on the old lattice");
         }
+    }
+
+    /// A copy as it is seen has the colour and the finish the document has over
+    /// every voxel, which any other copy has not until it is meshed.
+    #[test]
+    fn a_copy_as_it_is_seen_has_the_documents_colours_and_finishes() {
+        use crate::paint::layers::Blend;
+        let mut doc = Document::new(1.0);
+        let volume = doc.active_volume_mut();
+        volume.seed_sphere(Vec3::ZERO, 8.0);
+        let all = IVec3::splat(12);
+        volume.edit_paint(-all, all, |_, _, _, _| [200, 40, 30, 255]);
+        volume.add_layer("Wash", Blend::Wash).expect("room");
+        volume.edit_paint(-all, all, |_, _, _, _| [20, 30, 90, 180]);
+        volume.add_layer("Varnish", Blend::Varnish).expect("room");
+        volume.edit_paint(-all, all, |_, _, _, _| crate::paint::Finish::Gloss.coat(255));
+        volume.take_dirty(&mut Vec::new());
+        let seen = |doc: &Document| -> Vec<_> {
+            let volume = doc.active_volume();
+            (-9..9)
+                .map(|x| IVec3::new(x, 0, 0))
+                .map(|at| (volume.display_paint().at(at), format!("{:?}", volume.finish_at(at))))
+                .collect()
+        };
+        let there = seen(&doc);
+        assert!(there.iter().any(|(colour, _)| colour[3] > 0), "nothing is painted");
+        assert_eq!(seen(&doc.snapshot_as_seen()), there);
+        assert_ne!(seen(&doc.snapshot()), there, "any copy has them");
     }
 
     /// Bodies rebuilt from the document while it goes on being looked at: it

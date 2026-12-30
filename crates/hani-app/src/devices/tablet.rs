@@ -131,7 +131,7 @@ impl Diagnosis {
                 "cannot read /dev/input, add your user to the input group"
             }
             Diagnosis::PipeFailed => "the pen pipe could not be set up",
-            Diagnosis::Unsupported => "pen pressure is Linux only so far",
+            Diagnosis::Unsupported => "there is no pen reader for this platform",
         }
     }
 }
@@ -147,12 +147,6 @@ struct Shared {
     in_proximity: AtomicBool,
     /// The two pen ends, tracked separately because proximity is either of
     /// them and the kernel reports them as different tools.
-    ///
-    /// Only the evdev reader sets it and only Linux has one, so off Linux it is
-    /// written by nobody and read by nobody. Kept rather than `cfg`'d out: the
-    /// struct is shared and a second shape for two platforms costs more than
-    /// the allow.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     tool_tip: AtomicBool,
     tool_eraser: AtomicBool,
     tilt_x: AtomicU32,
@@ -241,36 +235,26 @@ impl Shared {
         self.started.elapsed().as_millis() as u64
     }
 
-    // Written only by the evdev backend, which is Linux only. The fields and
-    // the readers are shared, so these stay compiled everywhere rather than
-    // being cfg'd into two shapes -- but with no producer on Windows or macOS
-    // they are dead there, and `-D warnings` is right to say so. Allowed with
-    // a reason rather than silenced: when those platforms grow a Pointer
-    // Input, Wintab or IOKit backend, it calls exactly these.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// Every reader and `Tablet::feed` say so of each event.
     fn touch(&self) {
         self.last_event_ms.store(self.now_ms(), Ordering::Relaxed);
         self.seen.store(true, Ordering::Relaxed);
         self.wake();
     }
 
-    /// Record that the reading pipe could not be set up. Kept rather than
-    /// cfg'd to Windows for the reason the setters above are.
+    /// Record that the reading pipe could not be set up. Only the
+    /// Windows reader has one that can fail to be.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     fn set_pipe_failure(&self, why: String) {
         *self.pipe_failure.lock().expect("tablet state poisoned") = Some(why);
     }
 
-    // Same as the rest of these: written by the evdev reader alone.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn set_pressure(&self, value: f32) {
         self.pressure.store(value.to_bits(), Ordering::Relaxed);
         self.peak.fetch_max(value.to_bits(), Ordering::Relaxed);
         self.touch();
     }
 
-    // Written by the evdev reader alone; see `tool_tip`.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn set_tilt(&self, tilt: Vec2) {
         self.tilt_x.store(tilt.x.to_bits(), Ordering::Relaxed);
         self.tilt_y.store(tilt.y.to_bits(), Ordering::Relaxed);
@@ -281,8 +265,6 @@ impl Shared {
     ///
     /// Proximity is either end. Pressure and tilt are cleared when both are
     /// gone, so a lifted pen cannot leave a stale value scaling later strokes.
-    // Written by the evdev reader alone; see `tool_tip`.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn set_tool(&self, tip: Option<bool>, eraser: Option<bool>) {
         if let Some(down) = tip {
             self.tool_tip.store(down, Ordering::Relaxed);
@@ -302,7 +284,7 @@ impl Shared {
     }
 
     /// Convenience for tests and for dropping every tool at once.
-    // Written by the evdev reader alone; see `tool_tip`.
+    // The evdev reader and the tests alone.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn set_proximity(&self, present: bool) {
         self.set_tool(Some(present), Some(false));
@@ -563,13 +545,10 @@ pub fn shape(raw: f32, curve: f32) -> f32 {
 /// Devices differ by more than an order of magnitude here, so nothing may
 /// assume a fixed maximum. A device reporting a degenerate range is treated as
 /// full pressure rather than dividing by zero.
-// Written only by the evdev backend, which is Linux only. The fields and
-// the readers are shared, so these stay compiled everywhere rather than
-// being cfg'd into two shapes -- but with no producer on Windows or macOS
-// they are dead there, and `-D warnings` is right to say so. Allowed with
-// a reason rather than silenced: when those platforms grow a Pointer
-// Input, Wintab or IOKit backend, it calls exactly these.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "windows", target_os = "macos")),
+    allow(dead_code)
+)]
 fn normalise(value: i32, minimum: i32, maximum: i32) -> f32 {
     if maximum <= minimum {
         return 1.0;
@@ -582,13 +561,10 @@ fn normalise(value: i32, minimum: i32, maximum: i32) -> f32 {
 /// Scaled against the larger half of the range rather than mapped across the
 /// whole of it, so that an upright pen reading zero comes out as exactly zero
 /// even on a device whose range is slightly lopsided, like -64 to 63.
-// Written only by the evdev backend, which is Linux only. The fields and
-// the readers are shared, so these stay compiled everywhere rather than
-// being cfg'd into two shapes -- but with no producer on Windows or macOS
-// they are dead there, and `-D warnings` is right to say so. Allowed with
-// a reason rather than silenced: when those platforms grow a Pointer
-// Input, Wintab or IOKit backend, it calls exactly these.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "windows", target_os = "macos")),
+    allow(dead_code)
+)]
 fn normalise_signed(value: i32, minimum: i32, maximum: i32) -> f32 {
     let extent = minimum.abs().max(maximum.abs());
     if extent == 0 {
@@ -1719,7 +1695,7 @@ mod tests {
 ///
 /// They run only when `HANI_TEST_UINPUT=1` is set, because on a desktop
 /// where `/dev/uinput` is writable the device is made on that desktop (issue
-/// 194); see `crate::uinput_opt_in`. Asked for, they still skip when
+/// 194); see [`hani_evdev::uinput::asked_for`]. Asked for, they still skip when
 /// `/dev/uinput` is not writable, which is the case on most build machines.
 /// A skip is printed rather than passing quietly, because a green tick from a
 /// test that never ran is worse than no test.
@@ -1727,7 +1703,7 @@ mod tests {
 mod uinput_tests {
     use super::*;
     use glam::Vec2;
-    use hani_evdev::uinput::VirtualDevice;
+    use hani_evdev::uinput::{VARIABLE, VirtualDevice, asked_for, running, skipping};
     use hani_evdev::{
         AbsInfo, AbsoluteAxisCode, AttributeSet, EventType, InputEvent, KeyCode, UinputAbsSetup,
     };
@@ -1799,14 +1775,8 @@ mod uinput_tests {
     /// Poll until `predicate` holds, up to roughly twelve seconds. The scanner
     /// rescans every two, and udev takes a moment to apply permissions to a
     /// freshly created node.
-    fn wait_for(predicate: impl FnMut() -> bool) -> bool {
-        polled(120, predicate)
-    }
-
-    /// Poll until `predicate` holds, up to `times` polls a tenth of a second
-    /// apart.
-    fn polled(times: u32, mut predicate: impl FnMut() -> bool) -> bool {
-        for _ in 0..times {
+    fn wait_for(mut predicate: impl FnMut() -> bool) -> bool {
+        for _ in 0..120 {
             if predicate() {
                 return true;
             }
@@ -1815,41 +1785,17 @@ mod uinput_tests {
         false
     }
 
-    /// Whether this process can actually OPEN the node of a device it created.
-    ///
-    /// This is what tells "the scanner is broken" apart from "this machine
-    /// cannot do the test", and the two are indistinguishable at the assertion
-    /// itself. Two things have to go right and only the first is obvious:
-    ///
-    /// 1. Write access to `/dev/uinput`, which is enough to CREATE a device --
-    ///    so `build` succeeds and the earlier skip never fires.
-    /// 2. Read access to the `/dev/input/eventN` node udev then makes for it,
-    ///    which is what the scanner opens. On a CI runner the node appears and
-    ///    is owned by root, so opening it fails and no scanner however correct
-    ///    could ever have seen the device. (Checking only that the node EXISTS
-    ///    is not enough, and was measured not to be: it came back true on the
-    ///    runner and the test failed anyway.)
-    ///
-    /// **A node this process cannot open is a fact about the machine and is
-    /// worth skipping over; a node it CAN open that the scanner still missed is
-    /// a real failure and must stay one.**
-    fn can_read_own_node(device: &mut VirtualDevice) -> bool {
-        device
-            .enumerate_dev_nodes_blocking()
-            .is_ok_and(|nodes| nodes.flatten().any(|path| std::fs::File::open(path).is_ok()))
-    }
-
     #[test]
     fn a_virtual_tablet_is_found_and_its_pressure_reaches_the_brush() {
-        if !crate::uinput_opt_in::asked_for(
-            "a_virtual_tablet_is_found_and_its_pressure_reaches_the_brush",
-        ) {
+        const TEST: &str = "a_virtual_tablet_is_found_and_its_pressure_reaches_the_brush";
+        if !asked_for(TEST, std::env::var_os(VARIABLE)) {
             return;
         }
         let Some(mut stylus) = build("HaniSculpt test stylus", true) else {
-            eprintln!(
-                "skipping: cannot create a uinput device. Needs write access to /dev/uinput, \
-                 usually via the input group."
+            skipping(
+                TEST,
+                "cannot create a uinput device. Needs write access to /dev/uinput, \
+                 usually via the input group.",
             );
             return;
         };
@@ -1858,16 +1804,17 @@ mod uinput_tests {
         let _touchscreen = build("HaniSculpt test touchscreen", false);
 
         // Asked first, and not after twelve seconds of waiting for a scanner
-        // that could never have seen the device (issue 195). Three seconds
-        // for udev to give the new node its permissions.
-        if !polled(30, || can_read_own_node(&mut stylus)) {
-            eprintln!(
-                "skipping: the virtual stylus was created but its /dev/input node cannot be opened by \
+        // that could never have seen the device (issue 195).
+        if stylus.readable_node().is_none() {
+            skipping(
+                TEST,
+                "the virtual stylus was created but its /dev/input node cannot be opened by \
                  this process, so nothing could have seen it. That needs udev and \
-                 membership of the input group, which a CI container has not got."
+                 membership of the input group.",
             );
             return;
         }
+        running(TEST);
 
         let tablet = Tablet::start();
 

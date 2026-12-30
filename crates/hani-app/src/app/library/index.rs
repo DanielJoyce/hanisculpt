@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The library's index: what each item is called, what kind of thing it
-//! is, and its tags, as plain text a person can read and mend.
+//! is, as plain text a person can read and mend.
 //!
 //! The file is the `key = value` lines every other file of the
 //! application is (`crate::paths::entries`), with a format number at the
@@ -14,7 +14,6 @@
 //! kind = height
 //! name = Brick wall
 //! also = Brick wall copy
-//! tags = stone, wall
 //! extension = png
 //! ```
 //!
@@ -25,7 +24,6 @@
 //!   out to be the same bytes, or before it was renamed. Names are one to
 //!   a kind: a picture and a map may both be called `Ear`, as they could
 //!   when each had a folder of its own.
-//! * `tags` is room for tags, separated by commas. Nothing sets them yet.
 //!
 //! A key this build does not know is kept where it was and written back:
 //! at the top, or in its item's block. A block whose kind this build does
@@ -80,7 +78,6 @@ pub struct Item {
     /// Every name that finds it, the first the label it is listed under.
     /// Empty only for an item a person has taken the names from by hand.
     pub names: Vec<MapName>,
-    pub tags: Vec<String>,
     /// What its file is called after its hash: `png`, `jpg`, `exr`.
     pub extension: String,
     /// Keys of its block this build does not know, in order.
@@ -224,9 +221,6 @@ impl Index {
             for (at, name) in item.names.iter().enumerate() {
                 line(&mut text, if at == 0 { "name" } else { "also" }, name.as_str());
             }
-            if !item.tags.is_empty() {
-                line(&mut text, "tags", &item.tags.join(", "));
-            }
             line(&mut text, "extension", &item.extension);
             for (key, value) in &item.unknown {
                 line(&mut text, key, value);
@@ -323,7 +317,6 @@ fn item_of(lines: &[(String, String)]) -> Option<Item> {
     let mut kind = None;
     let mut extension = None;
     let mut names = Vec::new();
-    let mut tags = Vec::new();
     let mut unknown = Vec::new();
     for (key, value) in &lines[1..] {
         match key.as_str() {
@@ -341,13 +334,10 @@ fn item_of(lines: &[(String, String)]) -> Option<Item> {
                     names.push(name);
                 }
             }
-            "tags" => tags.extend(
-                value.split(',').map(str::trim).filter(|tag| !tag.is_empty()).map(String::from),
-            ),
             _ => unknown.push((key.clone(), value.clone())),
         }
     }
-    Some(Item { hash, kind: kind?, names, tags, extension: extension?, unknown })
+    Some(Item { hash, kind: kind?, names, extension: extension?, unknown })
 }
 
 #[cfg(test)]
@@ -376,14 +366,13 @@ pub(super) mod tests {
             proptest::array::uniform32(any::<u8>()),
             0..4usize,
             proptest::collection::vec(a_name(), 0..4),
-            proptest::collection::vec("[a-z][a-z0-9 ]{0,8}[a-z0-9]", 0..3),
             "[a-z0-9]{1,8}",
             proptest::collection::vec(
-                (a_key(&["item", "kind", "name", "also", "tags", "extension"]), a_value()),
+                (a_key(&["item", "kind", "name", "also", "extension"]), a_value()),
                 0..3,
             ),
         )
-            .prop_map(|(hash, kind, mut names, tags, extension, unknown)| {
+            .prop_map(|(hash, kind, mut names, extension, unknown)| {
                 names.dedup();
                 let mut seen = Vec::new();
                 names.retain(|name| {
@@ -391,14 +380,7 @@ pub(super) mod tests {
                     seen.push(*name);
                     new
                 });
-                Item {
-                    hash: Hash::of(&hash),
-                    kind: Kind::ALL[kind],
-                    names,
-                    tags,
-                    extension,
-                    unknown,
-                }
+                Item { hash: Hash::of(&hash), kind: Kind::ALL[kind], names, extension, unknown }
             })
     }
 

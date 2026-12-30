@@ -51,8 +51,6 @@ use devices::input_watch;
 use devices::raw_hid;
 #[cfg(target_os = "windows")]
 use devices::raw_input;
-#[cfg(all(test, target_os = "linux"))]
-use devices::uinput_opt_in;
 use devices::{pen, spacemouse, tablet};
 mod files;
 mod gizmo;

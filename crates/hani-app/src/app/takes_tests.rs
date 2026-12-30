@@ -833,6 +833,8 @@ const ALONG_TIP: &str = "A row of stamps along the stroke, at the brush's size";
 const TIP_TIP: &str = "Where the picture is bright the brush works, its top along the stroke";
 /// A picture of the picker under TIP and Stamp (`picture_picker`).
 const PICTURE_TIP: &str = "This picture across the tip";
+/// The same under Stamp.
+const PRESSED_TIP: &str = "Press this picture";
 /// Radial's Axis (`symmetry_panel`).
 const AXIS_TIP: &str = "The axis the radial copies turn about";
 /// The largest of a painter's sizes, and of a drybrush's
@@ -1756,7 +1758,7 @@ fn what_is_under_a_greyed_stamp_that_is_on_is_drawn_greyed() {
                     assert_eq!(number.said, Some(why), "{row:?}: what {key} says");
                 }
             }
-            for tip in [PICTURE_TIP, ALONG_TIP] {
+            for tip in [PRESSED_TIP, ALONG_TIP] {
                 let drawn = dock.tips.iter().any(|said| said == tip);
                 assert_eq!(drawn, on, "{row:?} with Stamp {on}: {tip:?} drawn");
                 if on {

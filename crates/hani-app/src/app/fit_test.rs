@@ -13,9 +13,12 @@
 //! lattice the real keys will be cut on.
 
 use hani_core::part::coupon::{CLEARANCES_MM, coupon};
+use hani_core::part::{KeyKind, KeySpec};
+use hani_core::progress::{Progress, Steps};
 use iced::Task;
 
 use super::Hani;
+use super::exporting::{CameTo, part, put_in_place, words_for};
 use crate::message::Message;
 
 /// Ask where the fit test goes. In a browser, a download of this name.
@@ -31,60 +34,74 @@ impl Hani {
     }
 
     /// The second half: make the test for the key as it is set, and write
-    /// it to `path` as an STL.
+    /// it to `path` as an STL, beside the window (`app/exporting.rs`).
     pub(super) fn write_fit_test(&mut self, path: &std::path::Path) {
-        let made = match coupon(self.key_spec, self.doc.voxel_size()) {
-            Ok(made) => made,
-            Err(why) => {
-                self.status = format!("no fit test: {why}");
-                return;
-            }
-        };
-        let (plate, plate_report) = made.plate.export_mesh();
-        let peg = made.peg.as_ref().map(|peg| peg.export_mesh());
-        // The same verdict an export of the model is held to: nothing is
-        // written that would not print.
-        let sound = plate_report.is_printable()
-            && peg.as_ref().is_none_or(|(_, report)| report.is_printable());
-        if !sound {
-            self.status = "no fit test: the pieces did not close".to_string();
-            log::error!("a fit test for {:?} did not close", self.key_spec);
+        if self.still_at_long_work() {
             return;
         }
-        let mut parts: Vec<(&str, &hani_core::ExportMesh)> = vec![("Fit test plate", &plate)];
-        if let Some((mesh, _)) = &peg {
-            parts.push(("Fit test peg", mesh));
-        }
-        // A file on the desktop, by the one writer; a download in a browser.
-        let write =
-            || crate::files::replace(path, |file| hani_core::export::stl::write_all(&parts, file));
-        self.status = match write() {
-            Ok(()) => format!(
-                "fit test written to {}: {} {} from {:.2} to {:.2} mm, tightest at the end with \
-                 the corner cut off. Print it, and set Clearance to the one that fits",
-                crate::files::shown_path(path),
-                CLEARANCES_MM.len(),
-                match self.key_spec.kind {
-                    hani_core::part::KeyKind::Peg => "sockets and a peg,",
-                    hani_core::part::KeyKind::PinHole => "pin holes,",
-                    hani_core::part::KeyKind::MagnetPocket => "magnet pockets,",
-                },
-                CLEARANCES_MM[0],
-                CLEARANCES_MM[CLEARANCES_MM.len() - 1],
-            ),
-            Err(error) => {
-                format!("could not write {}: {error}", crate::files::shown_path(path))
-            }
-        };
-        log::info!("{}", self.status);
+        let words = words_for("making a fit test".to_string(), "no fit test".to_string());
+        let (key, voxel_size, to) = (self.key_spec, self.doc.voxel_size(), path.to_path_buf());
+        let write = move |progress: &Progress| write(key, voxel_size, &to, progress);
+        self.begin_writing(words, path, write, Hani::say);
     }
+}
+
+/// Make the fit test of `key` and put it at `path`. `None` if it was stopped.
+fn write(
+    key: KeySpec,
+    voxel_size: f32,
+    path: &std::path::Path,
+    progress: &Progress,
+) -> Option<CameTo> {
+    let made = match coupon(key, voxel_size) {
+        Ok(made) => made,
+        Err(why) => return Some(Err(format!("no fit test: {why}"))),
+    };
+    if progress.is_stopped() {
+        return None;
+    }
+    let (plate, plate_report) = made.plate.export_mesh();
+    if progress.is_stopped() {
+        return None;
+    }
+    let peg = made.peg.as_ref().map(|peg| peg.export_mesh());
+    // The same verdict an export of the model is held to: nothing is
+    // written that would not print.
+    let sound =
+        plate_report.is_printable() && peg.as_ref().is_none_or(|(_, report)| report.is_printable());
+    if !sound {
+        log::error!("a fit test for {key:?} did not close");
+        return Some(Err("no fit test: the pieces did not close".to_string()));
+    }
+    let mut parts: Vec<(&str, &hani_core::ExportMesh)> = vec![("Fit test plate", &plate)];
+    if let Some((mesh, _)) = &peg {
+        parts.push(("Fit test peg", mesh));
+    }
+    let steps = Steps::new(progress.stretch(900..1000), 1);
+    let written = part(path, &steps, |out| hani_core::export::stl::write_all(&parts, out));
+    if let Err(why) = put_in_place(written.map(|file| vec![file]), path, progress)? {
+        return Some(Err(why));
+    }
+    Some(Ok(format!(
+        "fit test written to {}: {} {} from {:.2} to {:.2} mm, tightest at the end with \
+         the corner cut off. Print it, and set Clearance to the one that fits",
+        crate::files::shown_path(path),
+        CLEARANCES_MM.len(),
+        match key.kind {
+            KeyKind::Peg => "sockets and a peg,",
+            KeyKind::PinHole => "pin holes,",
+            KeyKind::MagnetPocket => "magnet pockets,",
+        },
+        CLEARANCES_MM[0],
+        CLEARANCES_MM[CLEARANCES_MM.len() - 1],
+    )))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::settle_long_work;
     use crate::message::KeySetting;
-    use hani_core::part::KeyKind;
     use hani_core::testing::Scratch;
 
     fn update(app: &mut Hani, message: Message) {
@@ -116,6 +133,7 @@ mod tests {
         let history = app.history.stats();
 
         update(&mut app, Message::FitTestChosen(Some(path.clone())));
+        settle_long_work(&mut app);
         assert!(app.status.starts_with("fit test written to"), "{}", app.status);
         assert!(app.status.contains("6 sockets and a peg, from 0.05 to 0.40 mm"), "{}", app.status);
         let with_a_peg = triangles(&path);
@@ -131,6 +149,7 @@ mod tests {
 
         update(&mut app, Message::KeySettingChanged(KeySetting::Kind(KeyKind::PinHole)));
         update(&mut app, Message::FitTestChosen(Some(path.clone())));
+        settle_long_work(&mut app);
         assert!(app.status.contains("6 pin holes, from"), "{}", app.status);
         let holes_only = triangles(&path);
         assert!(holes_only < with_a_peg, "{holes_only} triangles against {with_a_peg}");
@@ -138,6 +157,7 @@ mod tests {
         // A bigger key is a bigger test: the setting is the one used.
         update(&mut app, Message::KeySettingChanged(KeySetting::Radius(4.0)));
         update(&mut app, Message::FitTestChosen(Some(path.clone())));
+        settle_long_work(&mut app);
         assert!(triangles(&path) > holes_only * 2, "{} against {holes_only}", triangles(&path));
 
         // The dialog dismissed is nothing done.
@@ -149,6 +169,7 @@ mod tests {
 
         // Somewhere it cannot be written is said, and is not a panic.
         update(&mut app, Message::FitTestChosen(Some(directory.join("no/such/place.stl"))));
+        settle_long_work(&mut app);
         assert!(app.status.starts_with("could not write"), "{}", app.status);
     }
 
@@ -164,6 +185,7 @@ mod tests {
         crate::app::test_support::resampled_to(&mut app, 0.5);
         assert_eq!(app.doc.voxel_size(), 0.5);
         update(&mut app, Message::FitTestChosen(Some(path.clone())));
+        settle_long_work(&mut app);
         assert!(app.status.starts_with("no fit test: that key is too narrow"), "{}", app.status);
         assert!(app.status.contains("0.33 mm"), "{}", app.status);
         assert!(!path.exists(), "a fit test was written anyway");

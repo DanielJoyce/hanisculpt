@@ -16,6 +16,7 @@
 
 use super::*;
 use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
+use crate::testing::float_in;
 
 /// A form standing on flat ground.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -377,6 +378,35 @@ fn a_form() -> impl proptest::strategy::Strategy<Value = Form> {
     ]
 }
 
+/// The rule of [`more_gain_never_leaves_a_form_standing_taller`], of one form
+/// and two gains.
+fn stands_no_taller(
+    form: Form,
+    radius: f32,
+    (one, other): (f32, f32),
+    by_pressure: bool,
+    frames: bool,
+) -> proptest::test_runner::TestCaseResult {
+    let (less, more) = if one < other { (one, other) } else { (other, one) };
+    let start = ground_with(form, radius);
+    let stands = |gain: f32| {
+        let pressing = if by_pressure { (1.0, gain) } else { (gain, 1.0) };
+        standing(&smoothed_over(&start, form, radius, pressing, frames, 2), form)
+    };
+    let (gentle, strong) = (stands(less), stands(more));
+    proptest::prop_assert!(
+        strong <= gentle + 0.05,
+        "{:?} under a brush of {}: {} at {}, {} at {}",
+        form,
+        radius,
+        strong,
+        more,
+        gentle,
+        less
+    );
+    Ok(())
+}
+
 proptest::proptest! {
     // Few and no large brush: a case is four passes, and its cost goes as the
     // cube of the radius (issue 650). A brush of 30 is above.
@@ -390,23 +420,20 @@ proptest::proptest! {
     fn more_gain_never_leaves_a_form_standing_taller(
         form in a_form(),
         radius in 4.0_f32..=20.0,
-        one in 0.05_f32..=1.0,
-        other in 0.05_f32..=1.0,
+        one in float_in(0.05..=1.0),
+        other in float_in(0.05..=1.0),
         by_pressure in proptest::bool::ANY,
         frames in proptest::bool::ANY,
     ) {
-        let (less, more) = if one < other { (one, other) } else { (other, one) };
-        let start = ground_with(form, radius);
-        let stands = |gain: f32| {
-            let pressing = if by_pressure { (1.0, gain) } else { (gain, 1.0) };
-            standing(&smoothed_over(&start, form, radius, pressing, frames, 2), form)
-        };
-        let (gentle, strong) = (stands(less), stands(more));
-        proptest::prop_assert!(
-            strong <= gentle + 0.05,
-            "{:?} under a brush of {}: {} at {}, {} at {}", form, radius, strong, more, gentle, less
-        );
+        stands_no_taller(form, radius, (one, other), by_pressure, frames)?;
     }
+}
+
+/// The case that pull request 250 recorded: a thin horn under a brush larger
+/// than the property draws now, two strengths far apart.
+#[test]
+fn a_thin_horn_stands_no_taller_for_more_strength() {
+    stands_no_taller(Form::Horn(2.0), 27.04002, (0.9974616, 0.6165287), false, false).unwrap();
 }
 
 /// Not a test: how tall each form stands after two passes, by the gain, for

@@ -213,11 +213,8 @@ impl Hani {
         self.status = match self.pen_buttons.bindings.keep() {
             Ok(()) => format!("{}: {}", button.label(), action.label()),
             Err(why) => {
-                format!(
-                    "{}: {} until the application closes: {why}",
-                    button.label(),
-                    action.label()
-                )
+                let set = format!("{}: {},", button.label(), action.label());
+                crate::files::not_kept(set, why)
             }
         };
     }

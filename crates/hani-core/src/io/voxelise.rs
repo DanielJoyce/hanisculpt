@@ -2077,11 +2077,13 @@ mod tests {
     /// surface to build at a quarter of the voxel for the same answer: the
     /// wedge is one thickness all the way across, and what is lost is
     /// counted at its triangles' middles (issue 197).
-    fn thin_wedge() -> ExportMesh {
+    ///
+    /// `thinnest` is the share of 1.2 mm its thin end is thick.
+    fn thin_wedge(thinnest: f32) -> ExportMesh {
         let mut mesh = cube(Vec3::new(-100.0, -10.0, -0.6), Vec3::new(100.0, 10.0, 0.6));
         for p in &mut mesh.positions {
             let along = (p.x + 100.0) / 200.0;
-            p.z *= 0.05 + 0.95 * along;
+            p.z *= thinnest + (1.0 - thinnest) * along;
         }
         mesh
     }
@@ -2097,7 +2099,7 @@ mod tests {
     /// what this does.
     #[test]
     fn a_wall_thinner_than_a_voxel_makes_the_import_refine_itself() {
-        let mesh = thin_wedge();
+        let mesh = thin_wedge(0.05);
 
         // The control: told not to refine, it loses the plate's surface.
         let asked = VoxeliseOptions { refine_to_resolve: false, ..VoxeliseOptions::at(VOXEL) };
@@ -2137,6 +2139,39 @@ mod tests {
             "refining to {} mm did not save any surface: {lost} lost before, {still_lost} after",
             refined.voxel_mm
         );
+    }
+
+    /// It stops at the first size that resolves the model, and not at the
+    /// finest it is allowed.
+    #[test]
+    fn an_import_that_one_halving_resolves_is_halved_once() {
+        let (_, refined) =
+            voxelise(&thin_wedge(0.12), &VoxeliseOptions::at(VOXEL)).expect("should voxelise");
+        let lost = refined.lost_triangles as f64 / refined.triangles.max(1) as f64;
+        assert_eq!(
+            (refined.voxel_mm, refined.refined_from_mm),
+            (VOXEL / 2.0, VOXEL),
+            "lost {lost}"
+        );
+        assert!(lost <= LOST_SURFACE_BUDGET, "the fixture still loses {lost}");
+    }
+
+    /// A finer try that does not fit comes back coarser than it was asked for,
+    /// and what was built at the size asked is kept: the pool here has room for
+    /// the wedge at that size, and not for four times its vertices.
+    #[test]
+    fn an_import_with_no_room_to_refine_is_kept_at_the_size_it_was_asked_for() {
+        let mesh = thin_wedge(0.05);
+        let corners: Corners =
+            mesh.triangles.iter().map(|at| at.map(|at| mesh.positions[at as usize])).collect();
+        let vertices = estimated_vertices(surface_area(&corners), VOXEL);
+        let options = VoxeliseOptions {
+            already_reserved: VERTEX_CAPACITY - 2.0 * vertices,
+            ..VoxeliseOptions::at(VOXEL)
+        };
+        let (_, report) = voxelise(&mesh, &options).expect("should voxelise");
+        let sizes = (report.voxel_mm, report.refined_from_mm, report.coarsened_from_mm);
+        assert_eq!(sizes, (VOXEL, 0.0, 0.0));
     }
 
     /// A model that does not need refining must not pay for it -- neither in

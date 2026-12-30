@@ -25,6 +25,7 @@ use glam::Vec3;
 
 use super::{linear, srgb};
 use crate::export::ExportMesh;
+use crate::progress::{Progress, Steps};
 use crate::volume::Volume;
 
 /// What a bake needs to know that the document does not hold.
@@ -72,10 +73,25 @@ impl Bake<'_> {
     /// The paint is read from the body at the vertex and not carried by the
     /// mesh, so this is as good for a decimated mesh as for a dense one.
     pub fn vertex_colours(&self, volume: &Volume, mesh: &ExportMesh) -> Vec<[u8; 3]> {
+        let progress = Progress::default();
+        self.vertex_colours_telling(volume, mesh, &Steps::new(progress.whole(), 0))
+            .expect("nobody has this progress to stop it by")
+    }
+
+    /// [`Bake::vertex_colours`], a step a vertex. `None` if it was stopped.
+    pub fn vertex_colours_telling(
+        &self,
+        volume: &Volume,
+        mesh: &ExportMesh,
+        steps: &Steps<'_>,
+    ) -> Option<Vec<[u8; 3]>> {
         if volume.display_paint().is_empty() {
-            return vec![self.unpainted; mesh.positions.len()];
+            return Some(vec![self.unpainted; mesh.positions.len()]);
         }
-        mesh.positions.iter().map(|position| self.surface_colour(volume, *position)).collect()
+        let colour = |(index, position): (usize, &Vec3)| {
+            steps.goes_on_to(index).then(|| self.surface_colour(volume, *position))
+        };
+        mesh.positions.iter().enumerate().map(colour).collect()
     }
 
     /// The filament each vertex of `mesh` prints in, 1-based, or 0 for
@@ -91,25 +107,41 @@ impl Bake<'_> {
     /// Empty when nothing is assigned, on [`ExportMesh::slots`]' own rule
     /// that an unassigned mesh carries no slots at all.
     pub fn printed_slots(&self, volume: &Volume, mesh: &ExportMesh) -> Vec<u8> {
+        let progress = Progress::default();
+        self.printed_slots_telling(volume, mesh, &Steps::new(progress.whole(), 0))
+            .expect("nobody has this progress to stop it by")
+    }
+
+    /// [`Bake::printed_slots`], a step a vertex. `None` if it was stopped.
+    pub fn printed_slots_telling(
+        &self,
+        volume: &Volume,
+        mesh: &ExportMesh,
+        steps: &Steps<'_>,
+    ) -> Option<Vec<u8>> {
         let paint = volume.display_paint();
         if paint.is_empty() {
-            return Vec::new();
+            return Some(Vec::new());
         }
         let voxel_size = volume.voxel_size();
         let slots: Vec<u8> = mesh
             .positions
             .iter()
-            .map(|position| {
+            .enumerate()
+            .map(|(index, position)| {
+                if !steps.goes_on_to(index) {
+                    return None;
+                }
                 let [red, green, blue, coverage] =
                     paint.at((*position / voxel_size).round().as_ivec3());
-                if coverage >= HALF_COVERED {
+                Some(if coverage >= HALF_COVERED {
                     nearest([red, green, blue], self.filaments)
                 } else {
                     0
-                }
+                })
             })
-            .collect();
-        if slots.iter().all(|slot| *slot == 0) { Vec::new() } else { slots }
+            .collect::<Option<_>>()?;
+        Some(if slots.iter().all(|slot| *slot == 0) { Vec::new() } else { slots })
     }
 }
 
@@ -149,6 +181,8 @@ mod tests {
     use super::*;
     use crate::brick::{INSIDE, NARROW_BAND, OUTSIDE};
     use crate::clip::ClipPlane;
+    use crate::paint::fill::Fill;
+    use crate::paint::stroke::{Mode, Pigment};
 
     const VOXEL: f32 = 0.5;
     const HALF: f32 = 12.0;
@@ -185,7 +219,7 @@ mod tests {
     #[test]
     fn painted_colour_is_laid_over_the_clay() {
         use crate::brush::{Brush, BrushDirection, BrushKind, FalloffCurve, Stamp};
-        use crate::paint::stroke::{Lay, Mode, PaintStroke, Pigment};
+        use crate::paint::stroke::{Lay, PaintStroke};
 
         const RED: [u8; 3] = [200, 30, 30];
         assert_eq!(nearest(RED, &FILAMENTS), 3, "the fixture: red is the third filament");
@@ -282,6 +316,34 @@ mod tests {
         let colours = bake.vertex_colours(&volume, &mesh);
         assert_eq!(colours.len(), mesh.positions.len());
         assert!(colours.iter().all(|colour| *colour == CLAY));
+    }
+
+    /// Both give nothing once they are stopped, and look at it as they go.
+    #[test]
+    fn a_stopped_bake_gives_nothing() {
+        let mut volume = grooved_cube();
+        let red = Pigment { colour: [200, 30, 30], mode: Mode::Paint, ..Pigment::PLAIN };
+        let lines = Fill {
+            stop_at_creases: None,
+            stop_at_edges: None,
+            crease_gain: 1.0,
+            limit: usize::MAX,
+            into_the_line: 0,
+            room: crate::GrowthGuard::of(0.0, 0.0),
+        };
+        assert!(volume.fill_colour(Vec3::X * HALF, red, 255, lines).voxels > 0);
+        let (mesh, _) = volume.export_mesh();
+        for stops_at in [0, 500] {
+            let (colours, slots) =
+                (Progress::that_stops_at(stops_at), Progress::that_stops_at(stops_at));
+            let of = mesh.positions.len();
+            let steps = Steps::new(colours.whole(), of);
+            assert!(bake().vertex_colours_telling(&volume, &mesh, &steps).is_none());
+            assert!(steps.done() < of, "every vertex was coloured");
+            let steps = Steps::new(slots.whole(), of);
+            assert!(bake().printed_slots_telling(&volume, &mesh, &steps).is_none());
+            assert!(steps.done() < of, "every vertex was given a filament");
+        }
     }
 
     #[test]

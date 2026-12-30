@@ -592,8 +592,11 @@ impl Hani {
         let in_paint = now == Workspace::Paint;
         let radius = Radius {
             sizes: Sizes {
-                menu: only(in_paint, brush(reads.radius)),
-                dock: only(in_paint && self.brush.kind == BrushKind::Paint, radius_on.dock),
+                menu: only(in_paint && !mask, brush(reads.radius)),
+                dock: only(
+                    in_paint && !mask && self.brush.kind == BrushKind::Paint,
+                    radius_on.dock,
+                ),
             },
             number: Number {
                 on: radius_on,

@@ -518,6 +518,8 @@ impl Message {
             | Message::KeyMenuOpened(..)
             | Message::KeyPut(..)
             | Message::KeyMenuClosed
+            | Message::KeyCleared
+            | Message::KeysReset
             | Message::PressedElsewhere
             | Message::PreferencesOpened
             | Message::PreferencesClosed
@@ -536,6 +538,7 @@ impl Message {
             | Message::TiltToggled(..)
             | Message::ResetPressurePeak
             | Message::RecentCleared
+            | Message::RecentForgotten(..)
             | Message::WelcomeOpened
             | Message::UpdateDownloadRequested
             | Message::UpdateRevertRequested
@@ -621,7 +624,7 @@ impl Message {
             | Message::Sketch(..)
             | Message::Airbrush(..)
             | Message::Coats(..)
-            | Message::Decal(DecalMessage::Chosen(..) | DecalMessage::AsStamp(..) | DecalMessage::Soft(..) | DecalMessage::TakeIn | DecalMessage::SlotGiven(..) | DecalMessage::SlotsReset)
+            | Message::Decal(DecalMessage::Chosen(..) | DecalMessage::AsStamp(..) | DecalMessage::Soft(..) | DecalMessage::TakeIn | DecalMessage::SlotGiven(..) | DecalMessage::SlotsReset | DecalMessage::NameTyped(..) | DecalMessage::Renamed | DecalMessage::Removed)
             | Message::PaintTouchChosen(..)
             | Message::PaintTouchChanged(..)
             | Message::MaskCleared

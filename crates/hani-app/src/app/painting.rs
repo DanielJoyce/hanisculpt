@@ -518,7 +518,7 @@ impl Hani {
             crate::ui::number(
                 &self.drafts,
                 "paint.fill_like",
-                "Runs over paint within, levels",
+                "Runs over paint within",
                 f32::from(like),
                 0.0..=255.0,
                 |levels| Message::Painting(PaintingMessage::FillLike(levels.round() as u8)),
@@ -571,15 +571,16 @@ impl Hani {
                  leaves it free"
             }
             (false, true) => {
-                "Takes paint off the whole body by this opacity, where the mask leaves it free"
+                "Takes this layer's paint off the whole body by this opacity, where the mask \
+                 leaves it free"
             }
             (true, false) => {
                 "Lays the varnish's finish at full strength over the whole body where the \
                  mask leaves it free"
             }
             (true, true) => {
-                "Takes the varnish off the whole body at full strength, where the mask leaves \
-                 it free"
+                "Takes this layer's varnish off the whole body at full strength, where the \
+                 mask leaves it free"
             }
         }
     }
@@ -1595,7 +1596,7 @@ mod tests {
         let mut app = app();
         let swatch = app.palette.slots[1].colour.swatch().into_rgba8();
         let colour = [swatch[0], swatch[1], swatch[2]];
-        let clay = crate::app::paints::UNPAINTED;
+        let clay = hani_core::paint::layers::CLAY;
         assert_ne!(colour, clay, "the fixture's filament is the clay's colour");
         set(&mut app, PaintingMessage::Colour(colour));
         // Wide, so that the middle of the stroke is all of the colour.
@@ -1605,7 +1606,7 @@ mod tests {
         // A colour for every vertex: the paint, the clay, and the stroke's
         // soft edge between them, which is neither.
         let path = directory.join("painted.ply");
-        app.export(ExportFormat::Ply, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Ply, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let colours = ply_colours(&std::fs::read(&path).expect("the file should be there"));
         // The colour to within a few levels: all of it is only where every
@@ -1621,7 +1622,7 @@ mod tests {
 
         // A picture: texels of the colour, and more of clay.
         let path = directory.join("painted.obj");
-        app.export(ExportFormat::Textured, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Textured, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let picture = image::open(directory.join("painted_1.png"))
             .expect("the picture beside the OBJ")
@@ -1634,7 +1635,7 @@ mod tests {
         // A filament for every triangle: the second, where the stroke is,
         // and no other anywhere.
         let path = directory.join("painted.3mf");
-        app.export(ExportFormat::ThreeMf, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::ThreeMf, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let written =
             String::from_utf8_lossy(&std::fs::read(&path).expect("the file should be there"))
@@ -1652,7 +1653,7 @@ mod tests {
         // And a body nobody painted is exported as it always was.
         let mut plain = self::app();
         let path = directory.join("plain.3mf");
-        plain.export(ExportFormat::ThreeMf, &path);
+        crate::app::test_support::export_to(&mut plain, ExportFormat::ThreeMf, &path);
         let written =
             String::from_utf8_lossy(&std::fs::read(&path).expect("the file should be there"))
                 .into_owned();

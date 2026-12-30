@@ -38,9 +38,10 @@ source remains supported and is the same code.
 In scope:
 
 - the desktop application: `hani-app` (iced shell, input), `hani-gpu`
-  (wgpu renderer), `hani-core` (engine, file formats)
-- **parsing untrusted files**: `.hani` project containers and imported
-  STL, OBJ and 3MF. This is the largest attack surface here: a 3MF is a ZIP of
+  (wgpu renderer), `hani-core` (engine, file formats), `hani-evdev` (Linux
+  input, over libc)
+- **parsing untrusted files**: `.hani` project containers, imported STL, OBJ
+  and 3MF, OpenEXR maps, PNG and JPEG pictures, and brush and rack files. This is the largest attack surface here: a 3MF is a ZIP of
   XML, and a project file is raw binary that describes its own allocations.
   The readers are mutation-fuzzed and the growth paths are bounded, but a file
   that panics, hangs, exhausts memory or reads out of bounds is a valid report.
@@ -92,21 +93,24 @@ In scope:
   the HTTPS one; the host in `printer.conf` is validated when it is read, not
   only when it is written.
 - reading input devices directly, below the window system, on all three
-  platforms: `evdev` (`/dev/input`) on Linux, which requires membership of the
+  platforms: `evdev` (`/dev/input`) on Linux for a SpaceMouse, and for a pen
+  under X11 (under Wayland the compositor gives the pen), which requires membership of the
   `input` group; Raw Input on Windows; IOKit on macOS, which requires Input
   Monitoring. A pen and a six-axis puck are the only devices matched, and only
   their own usages are read
 - files the application writes without being asked: the autosave and recent
   list, under `$XDG_STATE_HOME` / `$XDG_CONFIG_HOME` on Linux,
-  `%LOCALAPPDATA%` / `%APPDATA%` on Windows, and Application Support on macOS
+  `%LOCALAPPDATA%` / `%APPDATA%` on Windows, and Application Support on macOS;
+  the last crash's report beside the autosave; and on Linux a `.desktop` entry
+  and its icons under `$XDG_DATA_HOME`
 
 Out of scope:
 
 - vulnerabilities that require an already-compromised machine or an attacker
   who can already write to the user's config directory
 - reports from automated scanners with no plausible impact
-- the `input` group requirement itself. Reading a tablet or a SpaceMouse means
-  reading `/dev/input`; that is a documented prerequisite, not a defect.
+- the `input` group requirement itself. Reading a SpaceMouse, or a tablet under
+  X11, means reading `/dev/input`; that is a documented prerequisite, not a defect.
 - geometry that is *wrong* rather than unsafe. A model that imports with holes
   in it is a bug (please file it as one), but it is not a security issue.
 
