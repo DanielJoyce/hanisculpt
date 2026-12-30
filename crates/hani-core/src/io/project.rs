@@ -23,7 +23,7 @@
 //! cap checked before anything is read, and never trusting a number from inside
 //! the file without bounding it first.
 //!
-//! # The exact layout, at container version 6
+//! # The exact layout, at container version 5
 //!
 //! Every number is little-endian. The same layout, record by record, is in
 //! `docs/guidelines/formats.md`.
@@ -123,10 +123,12 @@ const MAGIC: &[u8; 8] = b"HANISC\x00\x01";
 /// build ([`ProjectError::NewerFile`]). The
 /// maintainer, 2026-12-15: "we have no users, no customers" (issue 436), so
 /// nothing converts an older layout. 5 is the first whose sections are read
-/// and written by one table (`project/sections.rs`), and 6 the first whose
-/// layers say a decal made them and whose finishes are four bytes that say
-/// so (`paint/varnish.rs`).
-const CONTAINER_VERSION: u16 = 6;
+/// and written by one table (`project/sections.rs`).
+///
+/// It stays where a file of before reads as it did and what is new is a value
+/// no build had written: a layer's decal flag (`paint/layer_file.rs`), and
+/// what has gathered of a second varnish (`paint/varnish.rs`).
+const CONTAINER_VERSION: u16 = 5;
 
 /// Version of how each body's streams are *encoded*: its bricks, then its
 /// mask. Kept apart from the container version because the two change for

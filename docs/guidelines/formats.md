@@ -14,7 +14,7 @@ paths:
 ---
 # Documents, import and export
 
-- **One format is read: the current one** (`io/project.rs`). Nothing converts an older one (`ProjectError::OlderFile`), and no `.hani` is committed as a fixture (issue 436). `ProjectError` has no `Display`: its words are the application's, in `app/refused_project.rs`. A new stream per body bumps the field version, any other change the container version.
+- **One format is read: the current one** (`io/project.rs`). Nothing converts an older one (`ProjectError::OlderFile`), and no `.hani` is committed as a fixture (issue 436). `ProjectError` has no `Display`: its words are the application's, in `app/refused_project.rs`. A new stream per body bumps the field version, any other change the container's, save a value no build wrote before: old files read as they did.
 - **The sections are one table** (`io/project/sections.rs`), read by one loop, written by one; a new section is a row. Refused, with the file: a tag that is no row, a section twice or out of order, a length past its cap, or for paint and layers past what the ceiling has left (before a byte is read), cut short, one that does not decode, or past the memory ceiling.
 - **The layout,** container 5, field 3, little-endian:
 

@@ -155,6 +155,21 @@ mod tests {
         held
     }
 
+    /// A finish with nothing gathering is the four bytes it was before any
+    /// could gather, its code and its coverage, so that a file of before
+    /// reads as it did (`CONTAINER_VERSION` in `io/project.rs`).
+    #[test]
+    fn a_finish_alone_is_its_code_and_its_coverage() {
+        for finish in Finish::ALL {
+            for coverage in 1..=255 {
+                let held = [finish.code(), 0, 0, coverage];
+                let read = Varnished::read(held).expect("a finish");
+                assert_eq!((read.finish, read.gathering), (finish, None), "{held:?}");
+                assert_eq!((read.bytes(), finish.coat(coverage)), (held, held));
+            }
+        }
+    }
+
     /// Bytes that nothing writes are no finish: a stray byte beside a code
     /// (issue 509, `[3, 9, 9, 255]` read as Gloss), a second code with
     /// nothing gathered, the same code twice, a code there is not.
