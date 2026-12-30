@@ -26,7 +26,7 @@
 use super::part_tool::CutDrag;
 use super::sketch_cut_tests::v;
 use super::sketch_stroke::{STEP_PX, stroke_pixels};
-use super::test_support::{BodyBytes, app, body_bytes, update};
+use super::test_support::{BodyBytes, app, body_bytes, tips_of, update};
 use super::*;
 use crate::message::{PaintTouch, SketchMessage, StudioMessage, Workspace};
 use crate::sketch::Shape;
@@ -634,13 +634,6 @@ fn shift_does_not_step_the_stroke_s_line() {
 }
 
 // --- the strip ------------------------------------------------------------------
-
-/// What the tips `draw` makes say, in the order made.
-fn tips_of<T>(draw: impl FnOnce() -> T) -> Vec<String> {
-    crate::ui::DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
-    drop(draw());
-    crate::ui::DRAWN_TIPS.with(|tips| tips.take())
-}
 
 /// **The strip is on the bar where the user reaches it**, in Sculpt and in
 /// Paint, with a tip on every button; with a shape chosen, Edit; and a

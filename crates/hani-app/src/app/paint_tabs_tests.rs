@@ -8,9 +8,9 @@
 //! on one tab type into each other (issue 348), and a number in two places
 //! is a number the user cannot find twice the same way.
 
+use super::test_support::tips_of;
 use super::*;
 use crate::message::{DockTab, PaintMode, PaintTouch, PaintingMessage, Rail, Workspace};
-use crate::ui::DRAWN_TIPS;
 
 /// The three numbers FILM holds, and nothing else draws.
 const FILM: [&str; 3] = ["paint.pooling", "paint.pooling_reach", "paint.sparkle"];
@@ -33,13 +33,6 @@ fn open_everything(app: &mut Hani) {
 /// The draft keys of the numbers `draw` makes, in the order made.
 fn keys_of<T>(draw: impl FnOnce() -> T) -> Vec<&'static str> {
     crate::ui::numbers_drawn_by(draw).into_iter().map(|drawn| drawn.key).collect()
-}
-
-/// What the tips `draw` makes say, in the order made.
-fn tips_of<T>(draw: impl FnOnce() -> T) -> Vec<String> {
-    DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
-    drop(draw());
-    DRAWN_TIPS.with(|tips| tips.take())
 }
 
 /// The keys of the dock on `tab` of the open workspace, BODIES with it.

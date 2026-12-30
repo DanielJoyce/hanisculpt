@@ -494,7 +494,7 @@ fn today(row: Row) -> &'static str {
         Row::Picking => "GGGxx OGGGx GGGc -GG - -- GG Gx xx - G G-Gx ---",
         Row::Insert => "LL-++ SGG-x GG-p -G- - -- -- -x xx - G L--+ ---",
         Row::Place => "---xx S---x ---p --- - -- -- -x xx - - L-L+ ---",
-        Row::PlaceCable => "LL-++ S---x ---p --- - -- -- -x xx - - L-L+ ---",
+        Row::PlaceCable => "LL-++ S---x ---p --- - -- -- -x xx - L L-L+ ---",
         Row::Compound => "LLL++ SLLL+ LLLp -LL L LL LL L+ +x L L L-L+ ---",
     }
 }

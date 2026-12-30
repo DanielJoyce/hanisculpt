@@ -147,6 +147,8 @@ def main(script=SCRIPT):
                 + [f"--user-data-dir={profile}/profile", f"http://127.0.0.1:{server.server_port}/"],
                 stdout=said,
                 stderr=said,
+                # What it leaves in the temporary folder goes with the profile.
+                env={**os.environ, "TMPDIR": profile},
             )
             try:
                 passed, failed = heard(told, running)
