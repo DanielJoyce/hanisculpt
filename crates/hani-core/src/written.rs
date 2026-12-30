@@ -238,7 +238,8 @@ mod tests {
             set_relief_in_background(false);
             assert!(body.films_wait_for_relief());
         };
-        let states: [(&str, &dyn Fn(&mut Volume)); 3] =
+        type Lay<'a> = &'a dyn Fn(&mut Volume);
+        let states: [(&str, Lay<'_>); 3] =
             [("all of it done", &done), ("painted since", &painted), ("a film waits", &waiting)];
         for (what, begin) in states {
             let mut body = a_washed_crease();
