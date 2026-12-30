@@ -1083,7 +1083,8 @@ mod tests {
             let blocks = Blocks::of(&solid, 1.0, REACH, lo, hi);
             for index in 0..(BLOCKS * BLOCKS * BLOCKS) as i32 {
                 let across = BLOCKS as i32;
-                let block = IVec3::new(index % across, index / across % across, index / 64);
+                let block =
+                    IVec3::new(index % across, index / across % across, index / (across * across));
                 // The steepest way is the diagonal, so these two of its
                 // voxels are the nearest and the furthest.
                 let low = block << BLOCK_SHIFT;

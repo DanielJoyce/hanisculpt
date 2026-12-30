@@ -814,6 +814,12 @@ impl Compound {
                         read = true;
                     }
                     if read {
+                        // Or the read is off the edge of the copy.
+                        debug_assert!(
+                            from.distance(position) <= reach * 1.001 + voxel_size * 1.0e-3,
+                            "a read {} off, of a reach of {reach}",
+                            from.distance(position)
+                        );
                         held = region.sample(from / voxel_size);
                     }
                 }

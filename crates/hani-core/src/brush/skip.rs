@@ -28,8 +28,11 @@
 //! is asked with how far the widest stamp of the stroke reads, and not this
 //! one (`near` in `compound/layer.rs`). It had a rule of its own besides, that a
 //! brick it had covered was done in full. That could not do what it was for,
-//! since the voxels left out were left out before the brick was covered, and
-//! no stroke of `skip_both_ways_tests.rs` differed without it (issue 565).
+//! since the voxels left out were left out before the brick was covered (issue
+//! 565). Without it a layer that smooths may differ from the oracle by the last
+//! bits of a float: 62 to 306 voxels of one stroke in a hundred, by 4.8e-7 of a
+//! voxel at the most, measured in the review of pull request 863. No stroke of
+//! `skip_both_ways_tests.rs` does.
 //!
 //! Each rule holds for any weight in `0..=1`, so a mask that scales the
 //! weight leaves every one of them true. What a brush leaves alone is asked
