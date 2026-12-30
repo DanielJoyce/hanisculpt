@@ -43,7 +43,8 @@ picture and a map may both be called `Ear`.
 in the library too, under its fixed names: `library::built_in(kind, name)`
 finds it, and a name of one of them, in any capitals, is refused for taking
 in and for renaming either way. `picture`, which a brush file uses for
-"the picture in hand", is refused as a height's name, as it was. They are worked out, not kept, so they have no file and no line.
+"the picture in hand", is refused as a height's name, as it was. They are
+worked out, not kept, so they have no file and no line.
 
 ### On disk
 
