@@ -19,9 +19,13 @@ use super::Hani;
 use crate::message::Message;
 use crate::theme;
 
+/// In place of the letter of the key that switches the projection, which is
+/// chosen (`app/view_lens.rs`).
+const LENS_KEY: &str = "";
+
 /// Every key and held modifier, as the shortcuts card lists them: the key,
 /// and what it does. In the order a user meets them.
-pub(super) const SHORTCUTS: [(&str, &str); 27] = [
+const SHORTCUTS: [(&str, &str); 27] = [
     ("Left drag", "Sculpt, paint or mask with the tool in hand"),
     ("Ctrl or Alt, held", "Carve instead of add; erase paint; unmask"),
     ("Shift, held", "Smooth while held"),
@@ -41,7 +45,7 @@ pub(super) const SHORTCUTS: [(&str, &str); 27] = [
     ("C", "Cut in Sculpt; Part in Transform"),
     ("W", "Move, turn and scale a body, in Transform"),
     ("F", "Frame the body"),
-    ("O", "Perspective or orthographic view"),
+    (LENS_KEY, "Perspective or orthographic view"),
     ("Ctrl Z, Ctrl Shift Z", "Undo, redo"),
     ("Ctrl G, Ctrl Shift G", "Group bodies, ungroup them, in Transform"),
     ("Ctrl 1 to 4", "Sculpt, Transform, Paint, Print"),
@@ -92,17 +96,26 @@ impl Hani {
         .into()
     }
 
+    /// Every line of the shortcuts card, [`LENS_KEY`] the letter it is.
+    pub(super) fn shortcuts(&self) -> [(String, &'static str); SHORTCUTS.len()] {
+        let lens = self.settings.get(&crate::settings::PERSPECTIVE_KEY);
+        SHORTCUTS.map(|(key, what)| {
+            (if key == LENS_KEY { lens.to_string() } else { key.to_string() }, what)
+        })
+    }
+
     /// Help, Keyboard shortcuts.
     pub(super) fn shortcuts_card(&self) -> Element<'_, Message> {
-        let line = |(key, what): (&'static str, &'static str)| {
+        let line = |(key, what): &(String, &'static str)| {
             row![
-                container(text(key).size(theme::LABEL_SIZE).color(theme::ACCENT))
+                container(text(key.clone()).size(theme::LABEL_SIZE).color(theme::ACCENT))
                     .width(Length::Fixed(170.0)),
-                text(what).size(theme::LABEL_SIZE).color(theme::TEXT_DIM).width(Length::Fill),
+                text(*what).size(theme::LABEL_SIZE).color(theme::TEXT_DIM).width(Length::Fill),
             ]
             .spacing(theme::S3)
         };
-        let half = SHORTCUTS.len().div_ceil(2);
+        let lines = self.shortcuts();
+        let half = lines.len().div_ceil(2);
         let card = container(
             column![
                 row![
@@ -112,10 +125,10 @@ impl Hani {
                 ]
                 .align_y(Alignment::Center),
                 row![
-                    column(SHORTCUTS[..half].iter().copied().map(line).map(Element::from))
+                    column(lines[..half].iter().map(line).map(Element::from))
                         .spacing(theme::S2)
                         .width(Length::Fill),
-                    column(SHORTCUTS[half..].iter().copied().map(line).map(Element::from))
+                    column(lines[half..].iter().map(line).map(Element::from))
                         .spacing(theme::S2)
                         .width(Length::Fill),
                 ]

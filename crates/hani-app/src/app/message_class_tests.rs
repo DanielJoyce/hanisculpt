@@ -437,6 +437,7 @@ fn what_keeps_the_gizmo_armed() {
                 | Message::SizingEnded(_)
                 | Message::MaskPeekEnded
                 | Message::CameraFramedOnActive
+                | Message::Lens(_)
                 | Message::SaveAnswered
                 | Message::Shelf(ShelfMessage::Saved { .. })
         )

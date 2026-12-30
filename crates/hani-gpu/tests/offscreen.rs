@@ -1095,6 +1095,92 @@ fn overlay_geometry_draws_in_front_and_is_hidden_behind() {
     assert!(ring_pixels < changed, "the ring covered as much as a filled quad");
 }
 
+/// The ball and a ring lying on it, in both views: the ball covers what it
+/// should, a ring on its near side shows as well with Perspective off as on,
+/// and one on its far side is hidden. The box an orthographic view draws is
+/// some 6 m deep in the application, so it is here, and the bias that pulls
+/// a line off the surface is one for both (issue 420).
+#[test]
+fn a_ring_on_the_ball_shows_alike_in_both_views() {
+    let Some(harness) = Harness::new("orthographic render") else {
+        return;
+    };
+    let distance = MODEL_RADIUS * 3.0;
+    // As high at the target as the perspective view is.
+    let half = distance * (45f32.to_radians() * 0.5).tan();
+    let aspect = WIDTH as f32 / HEIGHT as f32;
+    let orthographic = glam::camera::rh::proj::directx::orthographic(
+        -half * aspect,
+        half * aspect,
+        -half,
+        half,
+        distance - 3_000.0,
+        distance + 3_000.0,
+    ) * view_matrix(distance);
+    let mut renderer = SculptRenderer::new(&harness.device, &harness.queue, TARGET_FORMAT);
+    renderer.resize(&harness.device, WIDTH, HEIGHT);
+    let mut volume = Volume::new(VOXEL_SIZE);
+    volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS);
+    upload_all(&mut renderer, &harness.device, &harness.queue, &mut volume);
+
+    let toward_eye = Vec3::new(0.45, 0.35, 1.0).normalize();
+    let right = toward_eye.cross(Vec3::Y).normalize();
+    let up = right.cross(toward_eye).normalize();
+    // A circle of the ball itself, half its radius across, on either side.
+    let (across, along) = (MODEL_RADIUS * 0.5, MODEL_RADIUS * 0.75_f32.sqrt());
+    let mut near_side = Vec::new();
+    for (view, view_projection) in
+        [("perspective", view_projection(distance)), ("orthographic", orthographic)]
+    {
+        let uniforms =
+            Uniforms { view_projection: view_projection.to_cols_array_2d(), ..uniforms(distance) };
+        renderer.write_uniforms(&harness.queue, &uniforms);
+        renderer.write_overlay(
+            &harness.device,
+            &harness.queue,
+            &OverlayBatch::default(),
+            view_projection,
+        );
+        let bare = harness.frame(&renderer);
+        dump(view, &bare);
+        if view == "orthographic" {
+            let radius = 0.5 * MODEL_RADIUS * HEIGHT as f32 / half;
+            let disc = std::f32::consts::PI * radius * radius;
+            let lit = coverage(&bare).0 as f32;
+            assert!((lit / disc - 1.0).abs() < 0.02, "{lit} pixels lit, and the ball is {disc}");
+        }
+        for side in [1.0, -1.0] {
+            let at = |step: i32| {
+                let turn = step as f32 / 256.0 * std::f32::consts::TAU;
+                toward_eye * (along * side) + (right * turn.cos() + up * turn.sin()) * across
+            };
+            let mut ring = OverlayBatch::default();
+            for step in 0..256 {
+                ring.push_line(at(step), at(step + 1), [1.0, 0.1, 0.0, 1.0]);
+            }
+            renderer.write_overlay(&harness.device, &harness.queue, &ring, view_projection);
+            let frame = harness.frame(&renderer);
+            dump(&format!("{view}-ring-{side}"), &frame);
+            let (before, after) = (bare.as_chunks::<4>().0, frame.as_chunks::<4>().0);
+            let drawn = before.iter().zip(after).filter(|(a, b)| a[..3] != b[..3]).count() as f32;
+            println!("{view} {side}: {drawn} pixels of the ring");
+            if side > 0.0 {
+                near_side.push(drawn);
+            } else {
+                assert_eq!(drawn, 0.0, "{view}: a ring behind the ball shows through it");
+            }
+        }
+    }
+    let [perspective, orthographic] = near_side[..] else { unreachable!("two views") };
+    assert!(perspective > 100.0, "the ring barely drew: {perspective} pixels");
+    // Perspective draws the near side larger, and so the ring longer.
+    let longer = distance / (distance - along);
+    assert!(
+        orthographic * longer > perspective,
+        "{orthographic} pixels of a ring that shows {perspective} in perspective"
+    );
+}
+
 /// An imported model has to actually be visible.
 ///
 /// Every other check on the voxeliser is numeric, and the class of bug that

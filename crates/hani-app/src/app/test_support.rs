@@ -245,6 +245,16 @@ pub(super) fn with_ball(radius_mm: f32) -> Hani {
     Hani::with_tablet_over(crate::tablet::Tablet::inert(), radius_mm)
 }
 
+/// The starting ball of `app` seen through the other projection or the same,
+/// framed as an application that opened under it frames it. The lens is
+/// kept, and the next [`app`] of the thread opens under it: with the
+/// projection changed and no more, a view would be at the distance of
+/// whichever test, or case of a property, went before.
+pub(super) fn ball_seen(app: &mut Hani, orthographic: bool) {
+    update(app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
+    app.open_under(app.camera.lens(), MODEL_RADIUS_MM);
+}
+
 /// Give `app` a memory ceiling of `bytes` in place of the one set in
 /// Preferences (`app/ceiling.rs`), for every door that asks it: Save, the
 /// autosave, Open, Recover, a model, and every road that grows the

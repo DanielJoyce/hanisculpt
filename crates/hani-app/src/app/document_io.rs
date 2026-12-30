@@ -739,7 +739,7 @@ impl Hani {
                 // on and so somebody is asking. See `app/overhang.rs`.
                 let decimation = format!("{decimation}{}", self.overhang_summary(&bodies));
                 self.status = format!(
-                    "exported {} of {} bodies; {omitted} hidden{} -- {summary}{decimation} to {} \
+                    "exported {} of {} bodies; {omitted} hidden{}: {summary}{decimation} to {} \
                      ({:.1} MB, {:.0} ms){}",
                     parts.len(),
                     self.doc.body_count(),

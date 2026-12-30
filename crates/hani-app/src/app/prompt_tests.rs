@@ -485,7 +485,7 @@ fn every_refusal_in_the_install_path_reaches_the_card() {
         let _ = withdrawn.go_on_with_the_restart(iced::window::Id::unique());
         assert_eq!(
             withdrawn.update_failure.as_deref(),
-            Some("the update was withdrawn -- switch checking back on and look again"),
+            Some("the update was withdrawn: switch checking back on and look again"),
             "the withdrawn-offer arm returned in silence and blanked the card"
         );
     }

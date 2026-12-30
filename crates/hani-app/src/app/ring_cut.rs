@@ -270,11 +270,7 @@ impl Hani {
             let nearest = Handle::ALL
                 .into_iter()
                 .filter_map(|which| {
-                    let at = super::measure::to_pixels(
-                        &self.camera,
-                        ring.handle(which),
-                        self.viewport_size,
-                    )?;
+                    let at = self.camera.pixel_of(ring.handle(which), self.viewport_size)?;
                     Some((which, at.distance(pixel)))
                 })
                 .min_by(|a, b| a.1.total_cmp(&b.1));
@@ -289,7 +285,7 @@ impl Hani {
                 .points
                 .iter()
                 .filter_map(|(k, at)| {
-                    let on = super::measure::to_pixels(&self.camera, *at, self.viewport_size)?;
+                    let on = self.camera.pixel_of(*at, self.viewport_size)?;
                     Some((*k, on.distance(pixel)))
                 })
                 .min_by(|a, b| a.1.total_cmp(&b.1));
@@ -305,8 +301,7 @@ impl Hani {
                 .iter()
                 .enumerate()
                 .filter_map(|(at, key)| {
-                    let on =
-                        super::measure::to_pixels(&self.camera, key.centre, self.viewport_size)?;
+                    let on = self.camera.pixel_of(key.centre, self.viewport_size)?;
                     Some((at, on.distance(pixel)))
                 })
                 .min_by(|a, b| a.1.total_cmp(&b.1));
@@ -561,7 +556,7 @@ impl Hani {
     fn move_handle(&mut self, held: Held, pixel: Vec2) {
         let ring = held.ring;
         let size = self.viewport_size;
-        let on_screen = |point: Vec3| super::measure::to_pixels(&self.camera, point, size);
+        let on_screen = |point: Vec3| self.camera.pixel_of(point, size);
         let drag = pixel - held.pixel;
         // How far along `way` (from `from`, a radius long in the model) the
         // drag went, in radii.
@@ -1253,10 +1248,8 @@ pub(super) mod tests {
             })
             .expect("points");
         let target = point + Vec3::X * 1.5;
-        let from = super::super::measure::to_pixels(&app.camera, point, app.viewport_size)
-            .expect("on screen");
-        let to = super::super::measure::to_pixels(&app.camera, target, app.viewport_size)
-            .expect("on screen");
+        let from = app.camera.pixel_of(point, app.viewport_size).expect("on screen");
+        let to = app.camera.pixel_of(target, app.viewport_size).expect("on screen");
         update(
             &mut app,
             Message::Pointer(PointerEvent::Pressed {
@@ -1328,9 +1321,10 @@ pub(super) mod tests {
     /// pointer as a user does.
     fn drag_handle(app: &mut Hani, which: Handle, by: Vector) {
         let ring = app.ring_cut.proposal.as_ref().expect("a cut").ring;
-        let at =
-            super::super::measure::to_pixels(&app.camera, ring.handle(which), app.viewport_size)
-                .expect("the handle is on the screen");
+        let at = app
+            .camera
+            .pixel_of(ring.handle(which), app.viewport_size)
+            .expect("the handle is on the screen");
         let at = Vector { x: at.x, y: at.y };
         update(
             app,
@@ -1358,8 +1352,8 @@ pub(super) mod tests {
         // Along the normal's way on the screen.
         let way = |app: &Hani, from: Vec3, to: Vec3| {
             let size = app.viewport_size;
-            let a = super::super::measure::to_pixels(&app.camera, from, size).expect("on screen");
-            let b = super::super::measure::to_pixels(&app.camera, to, size).expect("on screen");
+            let a = app.camera.pixel_of(from, size).expect("on screen");
+            let b = app.camera.pixel_of(to, size).expect("on screen");
             let d = (b - a).normalize_or_zero() * 30.0;
             Vector { x: d.x, y: d.y }
         };
@@ -1558,8 +1552,7 @@ pub(super) mod tests {
         let key = proposal.keys[0];
 
         // Drag the key a little across the face.
-        let at = super::super::measure::to_pixels(&app.camera, key.centre, app.viewport_size)
-            .expect("on screen");
+        let at = app.camera.pixel_of(key.centre, app.viewport_size).expect("on screen");
         let start = Vector { x: at.x, y: at.y };
         update(
             &mut app,
@@ -1873,9 +1866,7 @@ pub(super) mod tests {
             let points = proposal.points.iter();
             let (_, point) =
                 points.max_by(|a, b| facing(a.1).total_cmp(&facing(b.1))).expect("one");
-            let pixel = |at: Vec3| {
-                super::super::measure::to_pixels(&app.camera, at, app.viewport_size).expect("seen")
-            };
+            let pixel = |at: Vec3| app.camera.pixel_of(at, app.viewport_size).expect("seen");
             let (from, to) = (pixel(*point), pixel(*point + Vec3::X * 1.5));
             drag(&mut app, from, to);
             assert!(app.ring_cut.held.is_some(), "no point was taken");

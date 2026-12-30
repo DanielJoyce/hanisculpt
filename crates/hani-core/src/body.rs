@@ -2392,7 +2392,7 @@ impl GrowthGuard {
     pub fn no_room_for(&self, bytes: f64, vertices: f64) -> Option<(String, f32)> {
         let (why, fit) = self.shortfall(bytes, vertices)?;
         let workable = (fit.sqrt() * Self::MARGIN) as f32;
-        Some((format!("{why} -- {:.0}% of that size would fit", workable * 100.0), workable))
+        Some((format!("{why}. {:.0}% of that size would fit", workable * 100.0), workable))
     }
 
     /// [`GrowthGuard::no_room_for`] for an add that has **no size lever**.

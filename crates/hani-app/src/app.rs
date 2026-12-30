@@ -3354,7 +3354,7 @@ impl Hani {
                     && !self.welcome
                     && self.status.is_empty()
                 {
-                    self.status = format!("{} -- {}", offer.headline(), crate::links::RELEASE_PAGE);
+                    self.status = format!("{}: {}", offer.headline(), crate::links::RELEASE_PAGE);
                 }
                 self.offer = answer;
             }
@@ -3382,7 +3382,7 @@ impl Hani {
                 // page rather than handing them something that will not work.
                 if offer.requires_reinstall || offer.payload.is_none() {
                     self.status = format!(
-                        "{} needs a full download -- {}",
+                        "{} needs a full download: {}",
                         offer.name(),
                         crate::links::RELEASE_PAGE
                     );
@@ -4471,12 +4471,16 @@ mod two_copies_tests;
 mod layers_in_a_stroke_tests;
 // The cut drawn with the sketch (issue 387). See `app/sketch_cut_tests.rs`.
 #[cfg(test)]
+mod scratch_tests;
+#[cfg(test)]
 mod sketch_cut_tests;
 // The mask drawn with the sketch (issue 388). See `app/sketch_mask_tests.rs`.
 #[cfg(test)]
-mod scratch_tests;
-#[cfg(test)]
 mod sketch_mask_tests;
+// Two hyphens for a dash, and the engine's reading of the environment
+// (issues 547 and 542). See `app/source_tests.rs`.
+#[cfg(test)]
+mod source_tests;
 // What a closed sketch shades is what its cut takes (issue 399). See
 // `app/sketch_shade_tests.rs`.
 #[cfg(test)]

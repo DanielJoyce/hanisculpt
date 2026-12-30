@@ -1243,7 +1243,12 @@ pub(crate) mod tests {
     /// iced::widget::button as b`, then `b(..)`), or a macro that makes a
     /// button.
     pub(crate) fn application_code() -> Vec<(std::path::PathBuf, String)> {
-        let files = rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+        code_under(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))
+    }
+
+    /// [`application_code`], of the crate whose sources are under `src`.
+    pub(crate) fn code_under(src: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
+        let files = rust_files(src);
         let read = |path: &std::path::PathBuf| {
             without_comments(
                 &std::fs::read_to_string(path).expect("a source file reads").replace("\r\n", "\n"),
@@ -1256,15 +1261,38 @@ pub(crate) mod tests {
             .into_iter()
             .filter(|path| {
                 let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default();
-                !(stem == "tests"
-                    || test_modules.contains(stem)
-                    || path.components().any(|part| part.as_os_str() == "tests"))
+                // And what is in the folder of such a module.
+                let within = path.strip_prefix(src).unwrap_or(path);
+                let of_tests = |name: &str| name == "tests" || test_modules.contains(name);
+                !(of_tests(stem)
+                    || within
+                        .components()
+                        .any(|part| part.as_os_str().to_str().is_some_and(of_tests)))
             })
             .map(|path| {
                 let code = split_off_tests(&read(&path)).0;
                 (path, code)
             })
             .collect()
+    }
+
+    /// The strings of `code` (comments gone), as written between their quotes.
+    pub(crate) fn strings_in(code: &str) -> Vec<&str> {
+        let bytes = code.as_bytes();
+        let mut found = Vec::new();
+        let mut at = 0;
+        while at < bytes.len() {
+            if (bytes[at] == b'"' || bytes[at] == b'\'')
+                && let Some(end) = literal_end(code, at)
+            {
+                if bytes[at] == b'"' && end > at {
+                    found.push(&code[at + 1..end]);
+                }
+                at = end;
+            }
+            at += 1;
+        }
+        found
     }
 
     /// If a string, a raw string or a character starts at `at` (on its opening

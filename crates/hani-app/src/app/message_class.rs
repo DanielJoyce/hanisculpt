@@ -37,9 +37,9 @@
 //! messages): there every message inside is named, so that a new one is
 //! asked. The others are matched whole. Everything inside those is a press
 //! on a control of one panel, card or bar, and each is an [`Class::Action`],
-//! or [`Class::InAStroke`] for the lens and the pen's buttons; an answer
-//! that comes back later, put inside one of them, is what splits it. A key
-//! is asked whether it waits for the next key ([`waits_for_the_next_key`]),
+//! or [`Class::Framing`] for the lens and [`Class::InAStroke`] for the pen's
+//! buttons; an answer that comes back later, put inside one of them, is what
+//! splits it. A key is asked whether it waits for the next key ([`waits_for_the_next_key`]),
 //! and whether it does nothing itself ([`does_nothing_itself`]).
 
 use crate::message::{
@@ -117,7 +117,7 @@ pub(super) enum Class {
     AnswerKeeps,
     /// An answer that puts another document in this one's place.
     AnswerOpensAnother,
-    /// The view framed on the active body.
+    /// The view framed on the active body, or its lens changed.
     Framing,
     /// Another tool taken up.
     ToolChange,
@@ -350,19 +350,17 @@ impl Message {
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left) => Class::ByItself,
             // The brush's size and strength set, by a key or a number: the
-            // stroke goes on with them. The keys that show the mask, throw
-            // the lens (which ends what is drawn through it,
-            // `Hani::project`) and set the mirror; undo and redo, and a
-            // button of the pen that is set to one, which end the stroke
-            // themselves (`Hani::settled_for_a_history_step`); and the
-            // pointer coming up over the turn picture, which the stroke's
-            // own release follows.
+            // stroke goes on with them. The keys that show the mask and
+            // set the mirror; undo and redo, and a button of the pen that is
+            // set to one, which end the stroke themselves
+            // (`Hani::settled_for_a_history_step`); and the pointer coming
+            // up over the turn picture, which the stroke's own release
+            // follows.
             Message::SizingStarted(..)
             | Message::BrushRadiusScaled(..)
             | Message::BrushRadiusChanged(..)
             | Message::BrushStrengthChanged(..)
             | Message::MaskPeekStarted
-            | Message::Lens(..)
             | Message::SymmetryAxisToggled(..)
             | Message::PenButton(..)
             | Message::Undo
@@ -425,7 +423,9 @@ impl Message {
             // Framing the active body is how a user gets back to what they
             // are placing, and changes no document state at all: a stroke
             // goes on through it as through the other moves of the camera.
-            Message::CameraFramedOnActive => Class::Framing,
+            // The lens changed does no more; what is drawn through it ends
+            // (`Hani::project`), and the gizmo stays (issue 420).
+            Message::CameraFramedOnActive | Message::Lens(..) => Class::Framing,
             // Changing the tool keeps a placement going, and ends a stroke
             // of the tool put down.
             Message::ToolChanged(_) => Class::ToolChange,

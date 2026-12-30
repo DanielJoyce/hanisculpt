@@ -344,7 +344,7 @@ impl Hani {
             // would look like a dead button.
             self.update_says(
                 Step::Install,
-                "the update was withdrawn -- switch checking back on and look again".to_string(),
+                "the update was withdrawn: switch checking back on and look again".to_string(),
             );
             return Task::none();
         };
@@ -581,7 +581,7 @@ fn not_started(name: &str, refused: &Refused) -> String {
         tries => format!("{tries} tries"),
     };
     format!(
-        "{name} is installed, but starting it failed after {tries} ({}) -- this window is still \
+        "{name} is installed, but starting it failed after {tries} ({}). This window is still \
          the old build; close it and start HaniSculpt again",
         refused.error
     )
