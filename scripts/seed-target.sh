@@ -21,7 +21,8 @@
 #   goes for a dependency that MAIN once built from a path (`[patch]`, a
 #   vendored copy), whatever Cargo.lock says of it, here or there. It is a list
 #   of what may be taken, not of what may not: what does not say where it came
-#   from is not taken.
+#   from is not taken. A dependency left out so is built here at the first
+#   build, and one line at the end names those, with why (issue 623).
 # * It is taken under cargo's own lock on each of MAIN's profiles, shared, so
 #   never from one that a cargo is writing, the maintainer's or an editor's
 #   among them, which hold none of our locks. cargo has let go of it by the
@@ -70,11 +71,12 @@ mkdir "$work"
 
 # What of the profile in the current folder came from a dependency, each path
 # ended by a NUL. cargo names all that one unit builds after the unit's hash.
+# In `left` are the dependencies left out, a line for each, with why.
 dependencies() {
     python3 -I -c '
 import os, re, sys
 
-home, target = sys.argv[1:]
+home, target, left = sys.argv[1:]
 
 # Where the sources of a dependency are: what cargo fetched, and what a build
 # script wrote for it.
@@ -101,15 +103,30 @@ for folder in ["deps"] + [entry.path for entry in os.scandir("build") if entry.i
 # A package is taken whole or not at all. A unit that ran a build script has no
 # .d file and goes with the rest of its package; any other without one was not
 # finished, and nothing says what it came from.
-units, unsure = {}, set()
+units, unsure, fetched_too, elsewhere = {}, set(), set(), {}
 for unit in os.listdir(".fingerprint"):
     package, _, hash = unit.rpartition("-")
     units.setdefault(package, {})[hash] = unit
     files = built.get(hash, [])
     paths = [path for file in files for path in sources(file)]
     ran = any(name.startswith("run-build-script") for name in os.listdir(os.path.join(".fingerprint", unit)))
-    if not all(path.startswith(places) for path in paths) or not (paths or ran):
+    odd = [path for path in paths if not path.startswith(places)]
+    if odd or not (paths or ran):
         unsure.add(package)
+    elsewhere.setdefault(package, []).extend(odd)
+    if not odd and any(path.startswith(places[:-1]) for path in paths):
+        fetched_too.add(package)
+
+# Our own crates are always left out, and that is not said, but of a
+# dependency that has the name of one.
+crates = os.path.join(os.path.dirname(target), "crates")
+with open(left, "a", encoding="utf-8", errors="surrogateescape") as lines:
+    for package in unsure:
+        ours = any(path.startswith("crates/") for path in elsewhere[package])
+        ours = ours or not elsewhere[package] and os.path.isdir(os.path.join(crates, package))
+        if not ours or package in fetched_too:
+            why = "built there from a path" if elsewhere[package] else "not finished there"
+            lines.write(f"{package} ({why})\n")
 
 def show(folder, name):
     sys.stdout.buffer.write(os.fsencode(os.path.join(folder, name)) + b"\0")
@@ -125,7 +142,7 @@ for name in os.listdir("deps"):
     found = HASH.search(name)
     if found and found[1] in hashes:
         show("deps", name)
-' "${CARGO_HOME:-$HOME/.cargo}" "$main/target"
+' "${CARGO_HOME:-$HOME/.cargo}" "$main/target" "$work/left"
 }
 
 # In a subshell for each: cargo's locks are let go when it ends.
@@ -168,6 +185,9 @@ done < <(cd "$main/target" && find . -mindepth 2 -maxdepth 3 -type d -name .fing
 
 if [ "${#taken[@]}" -gt 0 ]; then
     say "took the main checkout's dependencies for ${taken[*]}"
+fi
+if [ -s "$work/left" ]; then
+    say "left out, and so built here: $(sort -u "$work/left" | paste -sd, | sed 's/,/, /g')"
 fi
 : >"$folder/.hani-seeded"
 rm -rf "$work"

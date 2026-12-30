@@ -55,6 +55,9 @@ const NEAR_ENOUGH: f32 = 0.08;
 /// that [`cable_cell`] can hold it to.
 const CABLE_CELLS: f32 = 15_000.0;
 
+/// The widest a cell is, in a cable's radii, that still draws it whole.
+const WIDEST_CELL: f32 = 0.75;
+
 /// A body the shape is drawn as joined to, and how softly.
 #[derive(Clone, Copy)]
 pub(super) struct Onto<'a> {
@@ -75,9 +78,33 @@ pub(super) fn too_many_copies(radius: f32, length: f32) -> bool {
     std::f32::consts::TAU * radius * length / (cell * cell) > MOST_CELLS
 }
 
+/// How many cells one cable and the copies carried from it are drawn with
+/// together, at the most that [`carried_cell`] can hold them to: some
+/// 1.1 million triangles.
+const CARRIED_CELLS: f32 = 400_000.0;
+
+/// The most triangles that are drawn of a cable and the copies carried from
+/// it. The renderer's buffer holds three million on the devices with the
+/// least (`hani_gpu`'s overlay), and other things are drawn from it too.
+pub(super) const MOST_CARRIED: usize = 2_000_000;
+
+/// How big a cell one cable is drawn with that the copies are carried from:
+/// what [`cable_cell`] says of its own `length`, or more where `all` of it,
+/// the copies with it, is long.
+pub(super) fn carried_cell(radius: f32, length: f32, all: f32) -> f32 {
+    let area = std::f32::consts::TAU * radius * all;
+    let together = (area / CARRIED_CELLS).sqrt().min(radius * WIDEST_CELL);
+    cable_cell(radius, length).max(together)
+}
+
 /// `mesh`, and after it each of its copies by `flips`, as the solids'
-/// mirrors are (`solid::with_solids`).
+/// mirrors are (`solid::with_solids`), as many of them as make
+/// [`MOST_CARRIED`] triangles. A cable is drawn no coarser than shows it
+/// whole, so the most copies of the longest are not all drawn.
+#[contracts::debug_ensures(ret.len() <= MOST_CARRIED.max(old(mesh.len())))]
 pub(super) fn copied(mesh: Vec<[Vec3; 3]>, flips: &[Flip]) -> Vec<[Vec3; 3]> {
+    let room = (MOST_CARRIED / mesh.len().max(1)).saturating_sub(1);
+    let flips = &flips[..flips.len().min(room)];
     let each = |flip: &Flip| {
         let flip = *flip;
         mesh.par_iter().map(move |triangle| triangle.map(|corner| flip.point(corner)))
@@ -95,7 +122,7 @@ pub(super) fn copied(mesh: Vec<[Vec3; 3]>, flips: &[Flip]) -> Vec<[Vec3; 3]> {
 /// up to three quarters of it, which still draws it whole.
 pub(super) fn cable_cell(radius: f32, length: f32) -> f32 {
     let area = std::f32::consts::TAU * radius * length;
-    (area / CABLE_CELLS).sqrt().clamp(radius * 0.25, radius * 0.75)
+    (area / CABLE_CELLS).sqrt().clamp(radius * 0.25, radius * WIDEST_CELL)
 }
 
 /// `points` with those left out that a straight run passes within `off` of:

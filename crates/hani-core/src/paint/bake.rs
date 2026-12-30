@@ -85,13 +85,17 @@ impl Bake<'_> {
         mesh: &ExportMesh,
         steps: &Steps<'_>,
     ) -> Option<Vec<[u8; 3]>> {
+        let of = mesh.positions.len();
         if volume.display_paint().is_empty() {
-            return Some(vec![self.unpainted; mesh.positions.len()]);
+            steps.step(of);
+            return Some(vec![self.unpainted; of]);
         }
         let colour = |(index, position): (usize, &Vec3)| {
             steps.goes_on_to(index).then(|| self.surface_colour(volume, *position))
         };
-        mesh.positions.iter().enumerate().map(colour).collect()
+        let colours = mesh.positions.iter().enumerate().map(colour).collect::<Option<_>>()?;
+        steps.through(of);
+        Some(colours)
     }
 
     /// The filament each vertex of `mesh` prints in, 1-based, or 0 for
@@ -121,6 +125,7 @@ impl Bake<'_> {
     ) -> Option<Vec<u8>> {
         let paint = volume.display_paint();
         if paint.is_empty() {
+            steps.step(mesh.positions.len());
             return Some(Vec::new());
         }
         let voxel_size = volume.voxel_size();
@@ -141,6 +146,7 @@ impl Bake<'_> {
                 })
             })
             .collect::<Option<_>>()?;
+        steps.through(mesh.positions.len());
         Some(if slots.iter().all(|slot| *slot == 0) { Vec::new() } else { slots })
     }
 }
@@ -333,6 +339,16 @@ mod tests {
         };
         assert!(volume.fill_colour(Vec3::X * HALF, red, 255, lines).voxels > 0);
         let (mesh, _) = volume.export_mesh();
+        // Not stopped, each tells a step a vertex, of a body with no paint too.
+        for volume in [&volume, &grooved_cube()] {
+            let progress = Progress::default();
+            let of = mesh.positions.len();
+            let steps = Steps::new(progress.whole(), 2 * of);
+            assert!(bake().vertex_colours_telling(volume, &mesh, &steps).is_some());
+            assert_eq!(steps.done(), of);
+            assert!(bake().printed_slots_telling(volume, &mesh, &steps).is_some());
+            assert_eq!(steps.done(), 2 * of);
+        }
         for stops_at in [0, 500] {
             let (colours, slots) =
                 (Progress::that_stops_at(stops_at), Progress::that_stops_at(stops_at));

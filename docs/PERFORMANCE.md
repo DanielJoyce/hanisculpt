@@ -3287,12 +3287,19 @@ columns are the reviewer's, on the same container:
 
 | Radius, copies besides the first | swept | each meshed, 4 threads / 1 | now, 4 threads / 1 |
 |---|---|---|---|
-| 0.25 mm, 1 | 5 ms | 42 / 122 ms | 12 / 26 ms |
-| 0.25 mm, 15 | 61 ms | 354 / 1,306 ms | 36 / 60 ms |
-| 0.25 mm, 31 | 116 ms | 586 / 2,268 ms | 62 / 94 ms |
-| 0.25 mm, 119 | 379 ms | 1,941 / 7,776 ms | 250 / 301 ms |
-| 1 mm, 15, join 1 | 12 ms | 33 / 119 ms | 23 / 31 ms |
-| 1 mm, 119, join 1 | 111 ms | 187 / 771 ms | 136 / 181 ms |
+| 0.25 mm, 1 | 5 ms | 42 / 122 ms | 11 / 23 ms |
+| 0.25 mm, 15 | 61 ms | 354 / 1,306 ms | 31 / 54 ms |
+| 0.25 mm, 31 | 116 ms | 586 / 2,268 ms | 55 / 105 ms |
+| 0.25 mm, 119 | 379 ms | 1,941 / 7,776 ms | 56 / 96 ms, 33 of the 120 drawn |
+| 1 mm, 15, join 1 | 12 ms | 33 / 119 ms | 16 / 29 ms |
+| 1 mm, 119, join 1 | 111 ms | 187 / 771 ms | 41 / 63 ms |
+
+The cells are sized for all the copies together, and no more than two million
+triangles are drawn. Without that the 120 places of a 1 mm cable 113 mm long
+were 3.4 million, which the overlay's one buffer cannot hold (256 MiB by wgpu's
+default, 28 bytes a vertex, and it grew to a power of two), and wgpu panicked,
+as the sweep's did from 477 mm. The buffer is held to the device's limit now
+as well, and says once in the log when it leaves something out.
 
 ### A closed sketch shades what goes (2026-12-21, issue 399)
 
@@ -7101,6 +7108,32 @@ most of the rest (a probe that is not kept, on balls of 20 mm at 0.25 and 0.12
 mm and at three tolerances). The percentage on the status line is told by those
 shares.
 
+### A model made ready, beside the window (issue 230, 2026-12-30)
+
+The time went to the operation's own work, reading, parsing and voxelising a
+mesh, all of it in one call on the thread that draws; the mend is the way the
+long works go, and nothing was made quicker. `what_a_model_holds`
+(`app/models/tests.rs`, ignored), release, on a cloud container of four threads,
+load about 3, one run of each: a mesh of 303,420 triangles, a binary STL of 14.5
+MB, taken in hand and dragged out on the starting ball at 0.25 mm. "Longest" is
+the longest of the release and the frames after it, the landing among them; a
+frame here is what the application does for one and not the drawing of it.
+
+| | Held as it is taken in hand | Ready after | Longest, set down | Down after |
+|---|---:|---:|---:|---:|
+| Its own body, 16 mm, before | 576 ms | 577 ms | 501 ms | 501 ms |
+| now | under 1 ms | 617 ms | 8 ms | 583 ms |
+| Its own body, 35 mm, before | 516 ms | 517 ms | 822 ms | 822 ms |
+| now | under 1 ms | 727 ms | 11 ms | 896 ms |
+| Placed, 16 mm, before | 539 ms | 540 ms | 498 ms | 498 ms |
+| now | under 1 ms | 525 ms | 6 ms | 603 ms |
+| Placed, 35 mm, before | 525 ms | 526 ms | 868 ms | 868 ms |
+| now | under 1 ms | 563 ms | 13 ms | 869 ms |
+
+What is left of the longest is the landing: the undo entry, the meshes handed
+on, and for one that is placed the join drawn. It grows with the shape, and a
+shape larger than 35 mm or at a finer voxel was not timed.
+
 ### The mask at a vertex, blended (issue 743, 2026-12-24)
 
 A vertex reads the mask from the eight voxels round it, as it reads the paint,
@@ -8028,3 +8061,29 @@ was 57 and 64 ms for the Stud.
 
 **Not done:** the Shingle at 240 voxels is 31 to 32 ms more, over the 20 a release was
 given: whole bricks are solved, where only the band about a side needs it.
+
+### Dabs of a layer in any order (2026-12-30, issue 384)
+
+Not a change made for speed. A dab has a voxel when it gives it more by however
+little, and not by a ten thousandth, so a few more are written at a brush's rim.
+`what_a_layer_costs`, whose stamps are dabs, milliseconds a stamp, both versions built
+first and run in turn, three times each, 4 processors:
+
+| Brush | Voxels | Before | After |
+|---|---:|---:|---:|
+| Draw | 12 | 0.73 to 0.80 | 0.73 to 0.75 |
+| Draw | 48 | 11.2 to 11.4 | 9.4 to 11.6 |
+| Clay | 48 | 9.6 to 11.5 | 8.5 to 11.7 |
+| Smooth | 24 | 7.3 to 7.6 | 7.6 to 7.8 |
+| Smooth | 48 | 29.8 to 32.6 | 32.9 to 35.3 |
+| Draw with half a smooth | 48 | 40.3 to 41.0 | 41.9 to 43.6 |
+
+The other rows are within what they differ by from run to run. A stroke that is a line
+has the rule it had, and what it leaves is the same to the bit (36 strokes).
+
+Equal dabs on one spot cost more: each gives every voxel what the last gave it, to
+the bit, and so is worked out in full, where before all but the first were passed
+over. Twenty of them, milliseconds a stamp, by a probe of the review of pull request
+871 (best of three or four, load 3.6 to 3.9): Draw at 48, 4.7 before and 10.9 after;
+Draw at 100, 33 and 77; Draw with half a smooth at 100, 45 and 103. In a row of spaced
+dabs at 100: Draw 61.8 and 62.8, Clay 61.9 and 67.8.

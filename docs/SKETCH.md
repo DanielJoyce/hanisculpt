@@ -836,7 +836,9 @@ As built (`app/sketch_tube.rs`, the tube's mesh in
   whole cable is drawn. A cable whose copies are too many to mesh each where
   it is (`insert_preview::too_many_copies`: a long thin one, mirrored) is
   meshed once without the join, and the others are that mesh carried
-  (`copied`). A body of its own, and a cable taken
+  (`copied`), through each other where they cross. The cells are sized for
+  all the copies together (`carried_cell`), and past two million triangles
+  no more copies are drawn (`MOST_CARRIED`). A body of its own, and a cable taken
   away with the invert key (drawn red), are drawn whole and with no join.
   Runs that are straight on to a fiftieth of the radius are drawn as one,
   and a cell is a quarter of the radius, up to three quarters for a very

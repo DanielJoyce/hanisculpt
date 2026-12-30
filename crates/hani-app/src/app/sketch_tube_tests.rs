@@ -568,6 +568,42 @@ fn the_tube_follows_the_line_a_knot_dragged_and_the_view() {
     assert_ne!(app.inserts.preview, knotted, "the tube stayed when the view turned");
 }
 
+/// The most copies the controls allow, 120 places, of a line that `main` drew
+/// and of one it did not, are drawn with no more triangles than the renderer
+/// has room for (issue 592): it panicked at 2.8 million. The shorter is drawn
+/// in every place.
+#[test]
+fn the_most_copies_of_a_cable_are_not_too_much_to_draw() {
+    for (radius, turns, whole) in [(0.5, 6, true), (0.25, 40, false)] {
+        let mut app = sketching(Insert::Laid, Shape::Freehand);
+        update(&mut app, Message::BrushRadiusChanged(radius));
+        let points: Vec<Vec2> = (0..=turns)
+            .map(|step| {
+                let share = step as f32 / 40.0;
+                on_ball(&app, 0.75 * (share * 44.0).sin(), 0.7 - 1.4 * share)
+            })
+            .collect();
+        draw_up(&mut app, Shape::Freehand, &points, false);
+        for axis in [MirrorAxis::X, MirrorAxis::Y, MirrorAxis::Z] {
+            update(&mut app, Message::SymmetryAxisToggled(axis));
+        }
+        update(&mut app, Message::Radial(super::RadialMessage::Copies(15.0)));
+        update(&mut app, Message::Radial(super::RadialMessage::CopiesDone));
+        let copies = app.framed_symmetry().twins(super::MIRROR_CENTRE).copies().to_vec();
+        assert_eq!(copies.len(), 119);
+        let tube = &app.inserts.preview;
+        let most = super::insert_preview::MOST_CARRIED;
+        assert!((500_000..=most).contains(&tube.len()), "{radius} mm: {}", tube.len());
+        let first = tube[0][0];
+        let drawn = copies.iter().filter(|flip| {
+            let at = flip.point(first);
+            tube.iter().any(|triangle| triangle[0] == at)
+        });
+        let drawn = drawn.count();
+        assert_eq!(drawn == copies.len(), whole, "{radius} mm: {drawn} copies are drawn");
+    }
+}
+
 /// The tube drawn now, against one made afresh from the line up and the
 /// settings as they are.
 fn tube_is_fresh(app: &mut Hani) -> bool {

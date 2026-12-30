@@ -5,6 +5,17 @@ use crate::app::read_room::{ROOMY, ReadRoom};
 use hani_core::testing::{Scratch, same_field};
 use proptest::prelude::*;
 
+/// [`super::make`], left to finish.
+fn make(
+    bytes: &[u8],
+    extension: &str,
+    fineness: Fineness,
+    room: ReadRoom,
+) -> Result<Ready, NotReady> {
+    let made = super::make(bytes, extension, fineness, room, Progress::default().whole());
+    made.map(|made| made.expect("nobody stopped it"))
+}
+
 /// An OBJ of a gear: `teeth` teeth round a disc `thick` millimetres
 /// thick, lying on the bed as a print would (OBJ is Z up). Watertight,
 /// every face outward.
@@ -252,6 +263,49 @@ proptest! {
     }
 }
 
+/// A mesh of a few hundred thousand triangles, a bumpy ball 40 mm across, as a
+/// binary STL and as an OBJ, and how many triangles it has.
+fn a_bumpy_ball() -> (Vec<u8>, String, usize) {
+    let (rings, segments) = (390_usize, 390_usize);
+    let point = |ring: usize, segment: usize| {
+        let theta = ring as f32 / rings as f32 * std::f32::consts::PI;
+        let phi = segment as f32 / segments as f32 * std::f32::consts::TAU;
+        let bump = 1.0 + 0.04 * (theta * 23.0).sin() * (phi * 19.0).sin();
+        Vec3::new(theta.sin() * phi.cos(), theta.sin() * phi.sin(), theta.cos()) * 20.0 * bump
+    };
+    let mut triangles: Vec<[Vec3; 3]> = Vec::new();
+    for ring in 0..rings {
+        for segment in 0..segments {
+            let next = (segment + 1) % segments;
+            let (a, b) = (point(ring, segment), point(ring, next));
+            let (c, d) = (point(ring + 1, segment), point(ring + 1, next));
+            if ring > 0 {
+                triangles.push([a, c, b]);
+            }
+            if ring + 1 < rings {
+                triangles.push([b, c, d]);
+            }
+        }
+    }
+    let mut stl = vec![0_u8; 80];
+    stl.extend_from_slice(&(triangles.len() as u32).to_le_bytes());
+    let mut obj = String::new();
+    for [a, b, c] in &triangles {
+        stl.extend_from_slice(&[0_u8; 12]);
+        for corner in [a, b, c] {
+            for value in corner.to_array() {
+                stl.extend_from_slice(&value.to_le_bytes());
+            }
+            obj.push_str(&format!("v {} {} {}\n", corner.x, corner.y, corner.z));
+        }
+        stl.extend_from_slice(&[0_u8; 2]);
+    }
+    for at in 0..triangles.len() {
+        obj.push_str(&format!("f {} {} {}\n", at * 3 + 1, at * 3 + 2, at * 3 + 3));
+    }
+    (stl, obj, triangles.len())
+}
+
 /// What a model costs to keep and to make ready, by its kind and size: a
 /// measurement, run by hand in release, and what the limit is chosen
 /// from (`docs/LIBRARY.md`, stage 5):
@@ -318,45 +372,7 @@ fn what_a_model_costs() {
             bytes.len() as f64 / 1048576.0,
         );
     }
-    // A mesh of a few hundred thousand triangles: a bumpy ball, 40 mm
-    // across, as a binary STL and as an OBJ.
-    let (rings, segments) = (390_usize, 390_usize);
-    let point = |ring: usize, segment: usize| {
-        let theta = ring as f32 / rings as f32 * std::f32::consts::PI;
-        let phi = segment as f32 / segments as f32 * std::f32::consts::TAU;
-        let bump = 1.0 + 0.04 * (theta * 23.0).sin() * (phi * 19.0).sin();
-        Vec3::new(theta.sin() * phi.cos(), theta.sin() * phi.sin(), theta.cos()) * 20.0 * bump
-    };
-    let mut triangles: Vec<[Vec3; 3]> = Vec::new();
-    for ring in 0..rings {
-        for segment in 0..segments {
-            let next = (segment + 1) % segments;
-            let (a, b) = (point(ring, segment), point(ring, next));
-            let (c, d) = (point(ring + 1, segment), point(ring + 1, next));
-            if ring > 0 {
-                triangles.push([a, c, b]);
-            }
-            if ring + 1 < rings {
-                triangles.push([b, c, d]);
-            }
-        }
-    }
-    let mut stl = vec![0_u8; 80];
-    stl.extend_from_slice(&(triangles.len() as u32).to_le_bytes());
-    let mut obj = String::new();
-    for [a, b, c] in &triangles {
-        stl.extend_from_slice(&[0_u8; 12]);
-        for corner in [a, b, c] {
-            for value in corner.to_array() {
-                stl.extend_from_slice(&value.to_le_bytes());
-            }
-            obj.push_str(&format!("v {} {} {}\n", corner.x, corner.y, corner.z));
-        }
-        stl.extend_from_slice(&[0_u8; 2]);
-    }
-    for at in 0..triangles.len() {
-        obj.push_str(&format!("f {} {} {}\n", at * 3 + 1, at * 3 + 2, at * 3 + 3));
-    }
+    let (stl, obj, triangles) = a_bumpy_ball();
     for (kind, bytes) in [("stl", stl.as_slice()), ("obj", obj.as_bytes())] {
         let parse = time(&mut || {
             let read = hani_core::import::read_named(Path::new(&format!("bumpy.{kind}")), bytes);
@@ -377,11 +393,71 @@ fn what_a_model_costs() {
                 "{} triangles as {kind}: {:.1} MB; parsed in {parse:.0} ms, read through to be \
                  kept in {check:.0} ms, made for the drag in {preview:.0} ms, made at {voxel} mm \
                  in {set_down:.0} ms ({:.1} MB in memory)",
-                triangles.len(),
+                triangles,
                 bytes.len() as f64 / 1048576.0,
                 made.volume.stats().resident_bytes as f64 / 1048576.0,
             );
         }
+    }
+}
+
+/// How long the window's thread is held by a model of 303,420 triangles, from
+/// taking it in hand to its being set down, beside how long a person waits for
+/// it: a measurement, run by hand in release and by itself:
+/// `cargo test --release -p hani-app -- --ignored --nocapture what_a_model_holds`.
+#[test]
+#[ignore = "a measurement, not a claim: run by hand, in release"]
+fn what_a_model_holds() {
+    use crate::app::adding::Insert;
+    use crate::app::test_support::{SIZE, answers_of, app_of_its_own, centre_of_viewport, press};
+    use crate::message::{AddMessage, Message, PointerButton, PointerEvent};
+    let (stl, _, _) = a_bumpy_ball();
+    let name = keep_file("Bumpy held.stl", &stl, ROOMY).expect("kept");
+    let millis = |since: web_time::Instant| since.elapsed().as_secs_f64() * 1000.0;
+    for (separate, pixels) in [(true, 160.0), (true, 350.0), (false, 160.0), (false, 350.0)] {
+        forget_made();
+        let mut app = app_of_its_own();
+        app.welcome = false;
+        app.makings.beside = true;
+        drop(app.update(Message::Add(AddMessage::SeparateToggled(separate))));
+        let started = web_time::Instant::now();
+        let task = app.update(Message::Add(AddMessage::Chosen(Some(Insert::Model(name)))));
+        let taken = millis(started);
+        for answer in answers_of(task) {
+            if let iced_runtime::Action::Output(message) = answer {
+                drop(app.update(message));
+            }
+        }
+        let ready = millis(started);
+        assert!(app.inserts.lent.is_some(), "{}", app.status);
+        press(&mut app, centre_of_viewport());
+        let position = centre_of_viewport() + iced::Vector::new(pixels, 0.0);
+        drop(app.update(Message::Pointer(PointerEvent::Moved { position, size: SIZE })));
+        drop(app.update(Message::Frame));
+        let bodies = app.doc.body_count();
+        let started = web_time::Instant::now();
+        let released = PointerEvent::Released { button: PointerButton::Left };
+        drop(app.update(Message::Pointer(released)));
+        let release = millis(started);
+        let mut frame = 0.0_f64;
+        while app.long_work.is_running() {
+            let one = web_time::Instant::now();
+            drop(app.update(Message::Frame));
+            frame = frame.max(millis(one));
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        let down = millis(started);
+        assert_eq!(app.doc.body_count(), bodies + 1, "{}", app.status);
+        let made = app.doc.nodes().last().and_then(hani_core::Node::volume).expect("a body");
+        let (low, high) = made.surface_bounds().expect("a surface");
+        eprintln!(
+            "{}, {:.0} mm across, {:.1} MB: taken in hand, the window held {taken:.0} ms, ready \
+             after {ready:.0} ms; let go, held {release:.0} ms, the longest frame after it \
+             {frame:.0} ms, down after {down:.0} ms",
+            if separate { "a body of its own" } else { "placed" },
+            (high - low).max_element(),
+            made.stats().resident_bytes as f64 / 1048576.0,
+        );
     }
 }
 

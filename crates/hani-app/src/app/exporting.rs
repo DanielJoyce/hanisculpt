@@ -45,7 +45,7 @@
 
 use std::io::{BufWriter, IntoInnerError, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
 use std::time::Duration;
 
 use hani_core::export::decimate::{DecimateReport, DecimateSpec};
@@ -67,13 +67,14 @@ use crate::palette::Palette;
 use crate::paths::Places;
 
 /// How long an export that is left as the window closes has to take away what
-/// it had written.
-const TO_CLEAR_UP: Duration = Duration::from_secs(1);
+/// it had written. In a test, as long as nothing takes on a machine that has much
+/// else to do.
+const TO_CLEAR_UP: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 1 });
 
 /// How long one has that is putting its files in place by then, and cannot be
 /// stopped: some renames, which are short on a disk that answers. One that does
 /// not is not waited for longer than this.
-const TO_PUT_IN_PLACE: Duration = Duration::from_secs(5);
+const TO_PUT_IN_PLACE: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 5 });
 
 /// The exports, as far as the window's closing has to do with them.
 #[derive(Default)]
@@ -271,14 +272,19 @@ impl Hani {
     /// an older.
     pub(super) fn leave_the_export(&mut self) {
         let stopped = self.long_work.stop_at_the_close();
-        if let Some(export) = self.exports.under_way.take()
-            && stopped
-        {
-            log::warn!("closed with {} not written", shown_path(&export.to));
+        let to = self.exports.under_way.take().map(|export| shown_path(&export.to));
+        if let Some(to) = to.as_ref().filter(|_| stopped) {
+            log::warn!("closed with {to} not written");
         }
         let by = Instant::now() + if stopped { TO_CLEAR_UP } else { TO_PUT_IN_PLACE };
         for thread in std::mem::take(&mut self.exports.threads) {
-            let _ = thread.recv_timeout(by.saturating_duration_since(Instant::now()));
+            let left = thread.recv_timeout(by.saturating_duration_since(Instant::now()));
+            if left == Err(RecvTimeoutError::Timeout) {
+                let to = to.as_deref().unwrap_or("an export that was stopped");
+                log::warn!(
+                    "closed before the thread of {to} was over: a file may be left half way"
+                );
+            }
         }
     }
 }

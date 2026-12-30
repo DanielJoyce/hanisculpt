@@ -191,6 +191,14 @@ jobs:
             exit 1
           fi
 
+      # Issue 652. `scripts/gate.sh --tests NAME` leaves out a binary in which
+      # the script reads no test of that name, so a test it does not read can be
+      # left out there and nothing says so. Here every test ran, and one that it
+      # did not read fails this. So does a crate with none in the log, or no log.
+      - name: Every test is one that the gate can name
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: python3 scripts/gate_names.py --all "$RUNNER_TEMP/tests.log"
+
       # Issue 321. A test that makes a device passes when it skips, and a skip
       # here is a check that has stopped checking. Each is asked for by its
       # name, so that one deleted, ignored or renamed is missed as well. Not in
