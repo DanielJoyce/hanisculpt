@@ -430,6 +430,12 @@ impl Hani {
                 // Where the file went with the attempt there is nothing to
                 // install again, and the card offers the download.
                 self.downloaded_update = self.downloaded_update.take().filter(|it| it.exists());
+                // And one that may not be installed any more, for another
+                // copy installed as new a one, is not on offer.
+                if self.offer.as_ref().is_some_and(|offer| offer.still_admitted().is_err()) {
+                    self.offer = None;
+                    self.downloaded_update = None;
+                }
                 let stays = self.replace_now(LetGoFor::ARestart, None);
                 self.update_shows(why);
                 stays

@@ -325,13 +325,13 @@ impl fmt::Display for Refusal {
             }
             Self::FloorUnreadable => write!(
                 f,
-                "not looking for updates: update.state, which says what this install has \
-                 accepted, cannot be read; delete it to look again"
+                "no update can be looked for or installed: update.state, which says what this \
+                 install has accepted, is damaged; delete it to look again"
             ),
             Self::FloorNotRead(why) => write!(
                 f,
-                "not looking for updates: update.state, which says what this install has \
-                 accepted, could not be opened ({why})"
+                "no update can be looked for or installed: update.state, which says what this \
+                 install has accepted, could not be opened ({why})"
             ),
             Self::SeqImplausible(seq) => {
                 write!(f, "the update claims an implausible number ({seq})")

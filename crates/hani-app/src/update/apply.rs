@@ -586,18 +586,23 @@ const BACK_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 /// its reader to a file that is not there, and goes too.
 #[cfg(any(windows, target_os = "macos", test))]
 fn after_putting_back(why: &str, back: std::io::Result<()>, old: &Path, note: &Path) -> Refusal {
+    // Gone is what the system says is not there, and nothing else: one that
+    // cannot be looked at is where it was, and so is the note.
+    let is_gone = || {
+        std::fs::symlink_metadata(old).is_err_and(|why| why.kind() == std::io::ErrorKind::NotFound)
+    };
     let said = match back {
         Ok(()) => format!("{why}, so the old build was put back"),
-        Err(not) if std::fs::symlink_metadata(old).is_ok() => {
+        Err(_) if is_gone() => format!(
+            "{why}, and the old build is gone from {}: download HaniSculpt again",
+            old.display()
+        ),
+        Err(not) => {
             return Refusal::CannotReplace(format!(
                 "{why}, and the old build could not be put back ({not}): it is {}",
                 old.display()
             ));
         }
-        Err(_) => format!(
-            "{why}, and the old build is gone from {}: download HaniSculpt again",
-            old.display()
-        ),
     };
     let _ = std::fs::remove_file(note);
     Refusal::CannotReplace(said)
@@ -731,10 +736,7 @@ fn swap_windows(
     //    something unusable at the target path -- the precise state this whole
     //    sequence exists to avoid, reached by the error handling rather than by
     //    the error. A test that renamed a directory into place caught it.
-    //
-    //    Read again for a moment if it cannot be: a scanner may hold a file
-    //    that has just appeared, and that is no reason to take it away.
-    match retry(READ_BACK_BUDGET, || crate::sha256::of_file(&target.path)) {
+    match read_back(&target.path, READ_BACK_BUDGET) {
         Ok(installed) if installed == *signed => {}
         Ok(_) => return Err(restore("the installed file is not the one that was signed".into())),
         Err(why) => {
@@ -845,6 +847,14 @@ pub fn relaunch_within(
             }
         }
     }
+}
+
+/// The digest of what landed at `path`, read again for `budget` if it cannot
+/// be: a scanner may hold a file that has just appeared, and that is no reason
+/// to take it away.
+#[cfg(any(windows, test))]
+fn read_back(path: &Path, budget: std::time::Duration) -> std::io::Result<Hash> {
+    retry(budget, || crate::sha256::of_file(path))
 }
 
 /// Put the old build back over what landed, for `why`, and say what came of it.
@@ -1798,6 +1808,44 @@ mod tests {
         assert!(said.contains("is gone from") && said.contains("download"), "{said}");
         assert_eq!(std::fs::read(&target.path).unwrap(), landed, "it was taken away");
         assert!(!target.recovery_note().exists(), "the note names a file that is not there");
+    }
+
+    /// One that is there and cannot be put back is named, and the note stays,
+    /// and so it is with one that cannot so much as be looked at.
+    #[test]
+    fn an_old_build_that_stays_aside_keeps_the_note_that_names_it() {
+        let dir = Scratch::new("apply-win-aside");
+        let target = fake_target(&dir);
+        let note = target.recovery_note();
+        std::fs::write(&note, "a note").expect("writable");
+        std::fs::write(target.old(), b"the old build").expect("writable");
+        // A name under a file is refused with another error than not found.
+        #[cfg(unix)]
+        let unseen = target.path.join("old");
+        #[cfg(not(unix))]
+        let unseen = target.old();
+        for old in [target.old(), unseen] {
+            let held = Err(std::io::ErrorKind::PermissionDenied.into());
+            let said = after_putting_back("it is damaged", held, &old, &note).to_string();
+            assert!(said.contains(&format!("it is {}", old.display())), "{said}");
+            assert!(note.exists(), "the note went, and {} is there", old.display());
+        }
+    }
+
+    /// What landed is read again where it cannot be at once.
+    #[test]
+    fn what_landed_is_read_again_where_it_cannot_be_at_once() {
+        let dir = Scratch::new("apply-win-read");
+        let landed = dir.join("landed");
+        let read = std::thread::scope(|threads| {
+            threads.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                std::fs::write(dir.join("held"), b"the new build").expect("writable");
+                std::fs::rename(dir.join("held"), &landed).expect("a rename");
+            });
+            read_back(&landed, std::time::Duration::from_secs(60))
+        });
+        assert_eq!(read.expect("it was given up"), Hash::of(b"the new build"));
     }
 
     /// And it is tried again where it does not go at once.

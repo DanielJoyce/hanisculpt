@@ -492,6 +492,18 @@ fn a_failed_install_offers_again_only_what_is_still_there() {
     }
 }
 
+/// And an update another copy has installed meanwhile is not offered again.
+#[test]
+fn an_offer_refused_as_too_old_is_not_offered_again() {
+    let scratch = Scratch::new("restart-withdrawn");
+    let (mut app, _) = installing(&scratch);
+    let offer = app.offer.clone().expect("an offer");
+    crate::update::record_applied(offer.seq, offer.key_epoch, offer.build);
+    update(&mut app, Message::UpdateInstalled(Id::unique(), Err("too old".to_string())));
+    assert!(app.update_button().is_none() && app.downloaded_update.is_none());
+    assert_eq!(app.update_failure.as_deref(), Some("too old"));
+}
+
 /// A damaged record of what was installed is said on the welcome card as well
 /// as on the status line, which the card is over at a start.
 #[test]
