@@ -146,7 +146,6 @@ impl Hani {
         };
         let field = |name| Field::of(name, plane as u64);
         let send = |make: fn(f32) -> ReferenceMessage| move |value| Message::Reference(make(value));
-        let mm = |value: f32| format!("{value:.0} mm");
         block = block
             .push(text(reference.name.clone()).size(theme::LABEL_SIZE).color(theme::TEXT_DIM))
             .push(
@@ -172,7 +171,7 @@ impl Hani {
                     send(ReferenceMessage::Opacity),
                 )
                 .step(0.05)
-                .shown(format!("{:.0}%", reference.opacity * 100.0)),
+                .percent(),
             )
             .push(
                 crate::ui::number(
@@ -184,7 +183,8 @@ impl Hani {
                     send(ReferenceMessage::Width),
                 )
                 .step(1.0)
-                .shown(mm(reference.width)),
+                .shown(format!("{:.0}", reference.width))
+                .unit(" mm"),
             )
             .push(
                 crate::ui::number(
@@ -196,7 +196,8 @@ impl Hani {
                     send(ReferenceMessage::Across),
                 )
                 .step(0.5)
-                .shown(mm(reference.centre[0])),
+                .shown(format!("{:.0}", reference.centre[0]))
+                .unit(" mm"),
             )
             .push(
                 crate::ui::number(
@@ -208,7 +209,8 @@ impl Hani {
                     send(ReferenceMessage::Up),
                 )
                 .step(0.5)
-                .shown(mm(reference.centre[1])),
+                .shown(format!("{:.0}", reference.centre[1]))
+                .unit(" mm"),
             )
             .push(
                 crate::ui::number(
@@ -220,7 +222,8 @@ impl Hani {
                     send(ReferenceMessage::Depth),
                 )
                 .step(0.5)
-                .shown(mm(reference.depth)),
+                .shown(format!("{:.0}", reference.depth))
+                .unit(" mm"),
             )
             .push(
                 row![

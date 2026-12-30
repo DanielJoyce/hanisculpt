@@ -851,6 +851,53 @@ fn choosing_a_longer_list_opens_nothing() {
     assert!(!open(&app, PanelSection::Rack), "choosing a rack with more paints opened RACK");
 }
 
+/// A rack deleted leaves its place to the next, which may have more paints:
+/// none was added, and RACK stays shut (issue 341). It opened.
+#[test]
+fn deleting_the_rack_in_hand_opens_nothing() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Rack(RackMessage::New));
+    let few = app.painting.rack.in_hand;
+    update(&mut app, Message::Rack(RackMessage::New));
+    for at in 0..3 {
+        update(&mut app, Message::Rack(RackMessage::Added(at)));
+    }
+    update(&mut app, Message::Rack(RackMessage::Chosen(few)));
+    shut(&mut app, PanelSection::Rack);
+    update(&mut app, Message::Rack(RackMessage::Deleted));
+    assert_eq!(app.painting.rack.in_hand, few, "the next rack is not in its place");
+    assert_eq!(app.painting.rack.rack().paints.len(), 3);
+    assert!(!open(&app, PanelSection::Rack), "deleting a rack opened RACK");
+    update(&mut app, Message::Rack(RackMessage::Added(3)));
+    assert!(open(&app, PanelSection::Rack), "a paint added did not open RACK");
+}
+
+/// A shut group of brushes builds no tile, and an open one its own: they were
+/// all built and those of a shut one thrown away (issue 341).
+#[test]
+fn a_shut_group_of_brushes_builds_no_tile() {
+    let tiles = |app: &Hani| {
+        let tips = crate::ui::tips_drawn_by(|| drop(app.dock_blocks(app.desk.now, DockTab::Pick)));
+        tips.iter().filter(|tip| tip.starts_with("Take this brush")).count()
+    };
+    for space in [Workspace::Sculpt, Workspace::Transform] {
+        let mut app = app();
+        update(&mut app, Message::WorkspaceChosen(space));
+        let groups = app.offered();
+        assert!(!groups.is_empty(), "{space:?} offers none");
+        for group in &groups {
+            shut(&mut app, group.panel);
+        }
+        assert_eq!(tiles(&app), 0, "{space:?}");
+        for group in &groups {
+            update(&mut app, Message::SectionToggled(group.panel));
+            assert_eq!(tiles(&app), group.places.len(), "{space:?}: {}", group.heading);
+            update(&mut app, Message::SectionToggled(group.panel));
+        }
+    }
+}
+
 /// The pointer pressed at `from`, moved to `to` and let go, on a view of
 /// 800 by 600.
 fn drag(app: &mut Hani, from: (f32, f32), to: (f32, f32)) {

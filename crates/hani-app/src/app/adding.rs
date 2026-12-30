@@ -101,6 +101,14 @@ pub(super) const PLACED: &str = "Placed: the next one, or another brush, joins i
 
 /// What a release in Transform says that set nothing down (issue 283).
 pub(super) const DRAG_FURTHER: &str = "nothing was set down: drag further";
+/// What the release of a map says when it left no body though it was held at
+/// its largest: no drag is further.
+pub(super) const TOO_SLIGHT: &str =
+    "nothing was set down: this map is too slight here, even at its largest";
+
+/// ...and of a drag begun beside the model, or a cable's let go of there
+/// (issue 336), in Sculpt as in Transform.
+pub(super) const OFF_THE_MODEL: &str = "nothing was set down: that is not on the model";
 
 /// ...and of a map none of whose heights is above zero, which only lowers
 /// the surface and so adds nothing, however far it is dragged. The invert key does not help: it turns the map inside
@@ -349,6 +357,9 @@ pub(super) struct AddState {
     /// Whether the map being dragged is held at the largest it can be
     /// stamped at, the drag having gone on past it. See `adding/fit.rs`.
     held: bool,
+    /// Whether the drag in progress was begun beside the model, and joined
+    /// nothing there: its release says that nothing was set down.
+    beside: bool,
     /// A coarse mesh of what a drag holds, drawn until it is set down. See
     /// `app/insert_preview.rs`.
     pub(super) preview: Vec<[Vec3; 3]>,
@@ -390,6 +401,7 @@ impl Default for AddState {
             pieces: Vec::new(),
             cut: false,
             held: false,
+            beside: false,
             preview: Vec::new(),
             sketched: None,
             placed: Vec::new(),
@@ -629,7 +641,7 @@ impl Hani {
                     self.hold_the_brush_under();
                 }
                 self.studio.put_away();
-                self.status = self.how_it_goes_on(what).to_string();
+                self.leave_it_to_the_prompt();
             }
             AddMessage::SeparateToggled(separate) => state.separate = separate,
             AddMessage::BlendChanged(voxels) => {
@@ -692,13 +704,18 @@ impl Hani {
         if start {
             // The shape placed by the last drag is done: joined now. See
             // `app/placed.rs`.
+            let waited = self.rows_placed();
             self.finish_placed();
             self.inserts.press = None;
             self.inserts.last = None;
             self.inserts.pieces.clear();
             self.inserts.held = false;
+            self.inserts.beside = false;
             self.inserts.cut = direction == BrushDirection::Subtract;
             let Some(point) = self.surface_under(pixel) else {
+                // A press beside the model is how a shape placed is joined
+                // with nothing after it, and that is what is said then.
+                self.inserts.beside = self.rows_placed() == waited;
                 return;
             };
             let normal = self.doc.active_volume().gradient_world(point);
@@ -995,7 +1012,12 @@ impl Hani {
         };
         let (seat, drapes, held) = match seat {
             Some(seat) => {
+                // At the largest an insert may be, for the memory there is,
+                // no more than at the largest a stamp may be, is a drag
+                // further (`add_to` holds it there).
+                let at_the_most = seat.half >= self.largest_insert_mm();
                 let (seat, drapes, held) = self.fit(&relief, seat).held();
+                let held = held || at_the_most;
                 // With no size that fits there is nothing to set down.
                 ((!drapes.is_empty()).then_some(seat), drapes, held)
             }
@@ -1073,10 +1095,12 @@ impl Hani {
         let Some(what) = self.inserts.what else {
             return;
         };
+        if std::mem::take(&mut self.inserts.beside) {
+            self.status = OFF_THE_MODEL.to_string();
+        }
         if self.inserts.press.take().is_none() {
             return;
         }
-        self.inserts.held = false;
         // What was previewed is set down now, once. See
         // `app/insert_preview.rs`.
         if !self.inserts.preview.is_empty()
@@ -1100,6 +1124,7 @@ impl Hani {
             self.remesh_dirty();
         }
         self.set_down(what);
+        self.inserts.held = false;
     }
 
     /// What a gesture that adds has set down, once it is whole: baked in,
@@ -1111,6 +1136,12 @@ impl Hani {
         // then joined when done. See `app/placed.rs`.
         let placed = !self.inserts.separate
             && matches!(what, Insert::Shape(_) | Insert::Body(_) | Insert::Model(_) | Insert::Hung);
+        // Nothing to set down, wherever it was to go: said, as a map too
+        // small to leave a body is below.
+        if self.inserts.pieces.is_empty() {
+            let off = self.cursor.is_some_and(|at| self.surface_under(at).is_none());
+            self.status = if off { OFF_THE_MODEL } else { DRAG_FURTHER }.to_string();
+        }
         if !self.inserts.separate && !placed {
             return;
         }
@@ -1186,6 +1217,7 @@ impl Hani {
         });
         if made.world_bounds().is_none() {
             self.status = match (only_lowers, self.inserts.cut) {
+                (false, _) if self.inserts.held => TOO_SLIGHT,
                 (false, _) => DRAG_FURTHER,
                 (true, false) => ONLY_LOWERS,
                 (true, true) => TURNED_ONLY_RAISES,
@@ -1360,8 +1392,7 @@ impl Hani {
         Some(self.how_it_goes_on(what))
     }
 
-    /// The gesture that adds `what`: the prompt, and what taking it up says
-    /// (issue 591).
+    /// The gesture that adds `what`: the prompt (issue 591).
     fn how_it_goes_on(&self, what: Insert) -> &'static str {
         // With a shape on the Stroke strip a cable follows the line drawn.
         // See `app/sketch_tube.rs`.
@@ -1769,7 +1800,7 @@ mod tests {
         choose(&mut app, Insert::Shape(Form::Ball));
         assert!(app.inserting());
         assert_eq!(app.live_brush_name(), "INSERT: BALL");
-        assert_eq!(app.status, "Press, drag to size and turn; Ctrl or Alt takes it out");
+        assert_eq!(app.status_shown().0, "Press, drag to size and turn; Ctrl or Alt takes it out");
         set(&mut app, AddMessage::LiftChanged(0.0));
         drag(&mut app, MIDDLE, MIDDLE + Vec2::new(40.0, 0.0));
         // How far the pointer went, on the ball: what the ball is across.
