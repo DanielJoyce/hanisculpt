@@ -179,7 +179,8 @@ impl Hani {
         )
         .on_release(Message::Lens(LensMessage::Kept))
         .step(1.0)
-        .shown(format!("{degrees:.0}\u{b0}"))
+        .shown(format!("{degrees:.0}"))
+        .unit("°")
         .tip("How wide the view looks, top to bottom: wider looms more, narrower flattens")
         .greyed(lens.orthographic.then_some(NO_ANGLE))
     }

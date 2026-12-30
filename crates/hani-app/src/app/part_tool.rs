@@ -148,12 +148,14 @@ impl Hani {
                 |mm| { Message::KeySettingChanged(KeySetting::Radius(mm)) }
             )
             .step(0.1)
-            .shown(format!("{:.1} mm", key.radius_mm)),
+            .shown(format!("{:.1}", key.radius_mm))
+            .unit(" mm"),
             crate::ui::number(&self.drafts, "key.depth", "Depth", key.depth_mm, 0.5..=8.0, |mm| {
                 Message::KeySettingChanged(KeySetting::Depth(mm))
             })
             .step(0.1)
-            .shown(format!("{:.1} mm", key.depth_mm)),
+            .shown(format!("{:.1}", key.depth_mm))
+            .unit(" mm"),
             // The one that belongs to the machine. About 0.2 for filament and
             // under 0.1 for resin; a test print is the only real answer.
             crate::ui::number(
@@ -165,7 +167,8 @@ impl Hani {
                 |mm| { Message::KeySettingChanged(KeySetting::Clearance(mm)) }
             )
             .step(0.05)
-            .shown(format!("{:.2} mm", key.clearance_mm)),
+            .shown(format!("{:.2}", key.clearance_mm))
+            .unit(" mm"),
             // The real answer: a plate of sockets at six clearances and a
             // peg, to print and try. See `app/fit_test.rs`.
             crate::ui::tip(

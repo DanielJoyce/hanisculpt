@@ -72,7 +72,8 @@ impl Hani {
             Message::BrushRadiusChanged,
         )
         .step(0.05)
-        .shown(format!("{:.2} mm", self.brush.radius))
+        .shown(format!("{:.2}", self.brush.radius))
+        .unit(" mm")
         // Live, the S drag moves it (issue 442).
         .tip(SIZE_DRAG_TIP)
         .greyed(self.greyed_why(greyed, Greyable::Radius));

@@ -163,16 +163,19 @@ impl Hani {
                 &self.drafts,
                 "add.blend",
                 "Soft join",
-                state.blend,
-                0.0..=MOST_BLEND,
-                |voxels| Message::Add(AddMessage::BlendChanged(voxels)),
+                // In the millimetres it is shown in: kept in voxels, it took
+                // "0.40 mm" typed for 0.40 of a voxel.
+                state.blend * voxel_size,
+                0.0..=MOST_BLEND * voxel_size,
+                move |mm| Message::Add(AddMessage::BlendChanged(mm / voxel_size)),
             )
-            .step(0.25)
+            .step(0.25 * voxel_size)
             .shown(if state.separate || state.blend <= 0.0 {
                 "none".to_string()
             } else {
-                format!("{:.2} mm", state.blend * voxel_size)
+                format!("{:.2}", state.blend * voxel_size)
             })
+            .unit(" mm")
             .tip(SOFT_JOIN_TIP)
             .into(),
             crate::ui::number(

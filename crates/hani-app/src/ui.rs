@@ -107,6 +107,8 @@ pub mod named;
 pub mod drafts;
 // The field a number is typed in. See `ui/entry.rs`.
 mod entry;
+// A press anywhere but on a card that is up. See `ui/presses.rs`.
+pub mod presses;
 
 pub use drafts::{Draft, Drafts, Field, Surface};
 
@@ -952,6 +954,7 @@ pub struct Number<'a> {
     range: RangeInclusive<f32>,
     step: f32,
     shown: Option<String>,
+    unit: Unit,
     trailing: Option<Element<'a, Message>>,
     on_release: Option<Message>,
     tip: Option<&'static str>,
@@ -978,6 +981,7 @@ pub fn number<'a>(
         range,
         step: 0.01,
         shown: None,
+        unit: Unit::NONE,
         trailing: None,
         on_release: None,
         tip: None,
@@ -995,10 +999,33 @@ impl<'a> Number<'a> {
         self
     }
 
-    /// How the value is written in its field, with its unit. Two places of
-    /// decimals and no unit if this is not given.
+    /// How the value is written in its field, without its unit
+    /// ([`Number::unit`]), or a word for it. Two places of decimals if this
+    /// is not given.
     pub fn shown(mut self, shown: impl Into<String>) -> Self {
         self.shown = Some(shown.into());
+        self
+    }
+
+    /// The unit the field shows after the number and reads after one typed,
+    /// with the space before it if it has one: `" mm"`, `"%"`.
+    pub fn unit(mut self, after: &'static str) -> Self {
+        self.unit = Unit { after, ..Unit::NONE };
+        self
+    }
+
+    /// A number of times, shown as `x 1.50`, and read with the sign or
+    /// without.
+    pub fn times(mut self) -> Self {
+        self.unit = Unit { before: "x ", ..Unit::NONE };
+        self
+    }
+
+    /// A share of one, shown and read in hundredths, to the whole one: 0.5
+    /// is `50%`, and "50" typed is 0.5.
+    pub fn percent(mut self) -> Self {
+        self.unit = Unit::PERCENT;
+        self.shown = Some(format!("{:.0}", self.value * Unit::PERCENT.per));
         self
     }
 
@@ -1074,19 +1101,26 @@ impl Number<'_> {
     /// be more than was when the field was drawn (`ui/entry.rs`).
     pub fn submitted(&self) -> Message {
         let typed = self.drafts.over(self.field, self.value);
-        entered(self.field, typed, &self.range, &*self.on_change, self.on_release.as_ref())
+        entered(
+            self.field,
+            typed.and_then(|typed| parse_number(typed, self.unit)),
+            &self.range,
+            &*self.on_change,
+            self.on_release.as_ref(),
+        )
     }
 }
 
-/// What *Enter* sends with `typed` in the field: [`Number::submitted`].
+/// What *Enter* sends with `typed` read from the field:
+/// [`Number::submitted`].
 fn entered(
     field: Field,
-    typed: Option<&str>,
+    typed: Option<f32>,
     range: &RangeInclusive<f32>,
     on_change: &dyn Fn(f32) -> Message,
     on_release: Option<&Message>,
 ) -> Message {
-    let Some(typed) = typed.and_then(parse_number) else {
+    let Some(typed) = typed else {
         return Message::FieldSet(field, Box::new(Message::FieldDropped(field)), Release::Nothing);
     };
     let release = match on_release {
@@ -1148,6 +1182,7 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             range,
             step,
             shown,
+            unit,
             trailing,
             on_release,
             tip: hover,
@@ -1166,6 +1201,13 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             None => number,
         };
         let shown = shown.unwrap_or_else(|| format!("{value:.2}"));
+        // A word in the place of a number ("none") has no unit.
+        let shown = match parse_number(&shown, Unit::NONE) {
+            Some(_) => format!("{}{shown}{}", unit.before, unit.after),
+            None => shown,
+        };
+        #[cfg(test)]
+        tests::reads_back(at.name, &shown, unit, value);
         let draft = drafts.over(at, value).filter(|_| !greyed);
         if draft.is_some() {
             drafts.drew(at);
@@ -1186,6 +1228,7 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             let field =
                 field.on_input(move |typed| Message::FieldEdited(at, Draft { typed, over: value }));
             entry::Entry::new(field, at, held, move |typed| {
+                let typed = typed.and_then(|typed| parse_number(typed, unit));
                 entered(at, typed, &range, &*on_change, release.as_ref())
             })
             .into()
@@ -1248,20 +1291,46 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
     }
 }
 
-/// The number in what was typed into a field: the first run of characters
-/// that can make one, so that a unit typed after it or a sign before it does
-/// no harm. `None` when there is none.
-pub fn parse_number(typed: &str) -> Option<f32> {
-    let start = typed.find(|c: char| c.is_ascii_digit() || c == '-' || c == '+' || c == '.')?;
-    let run: String = typed[start..]
-        .chars()
-        .enumerate()
-        .take_while(|&(at, c)| {
-            c.is_ascii_digit() || c == '.' || (at == 0 && (c == '-' || c == '+'))
-        })
-        .map(|(_, c)| c)
-        .collect();
-    run.parse::<f32>().ok().filter(|value| value.is_finite())
+/// What a number's field writes round the number, and takes round one
+/// typed: written once, so that a field reads what it shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Unit {
+    before: &'static str,
+    after: &'static str,
+    /// How many of what is shown make one of the value.
+    per: f32,
+}
+
+impl Unit {
+    /// A number and nothing else.
+    pub const NONE: Self = Self { before: "", after: "", per: 1.0 };
+    const PERCENT: Self = Self { before: "", after: "%", per: 100.0 };
+}
+
+/// The number in what was typed into a field: the digits, with a sign or
+/// without, and then nothing or the field's own `unit`, with a space or
+/// without. `None` for anything else, and the value is left as it is: a
+/// unit that is not the field's ("12 cm" in millimetres would be 12 mm), a
+/// decimal comma ("80,5" would be 80), and what is no number.
+pub fn parse_number(typed: &str, unit: Unit) -> Option<f32> {
+    let typed = typed.trim();
+    let (before, after) = (unit.before.trim(), unit.after.trim());
+    let typed = match typed.split_at_checked(before.len()) {
+        Some((sign, rest)) if sign.eq_ignore_ascii_case(before) => rest.trim_start(),
+        _ => typed,
+    };
+    let digits = typed.len().saturating_sub(after.len());
+    let typed = match typed.split_at_checked(digits) {
+        Some((rest, own)) if own.eq_ignore_ascii_case(after) => rest.trim_end(),
+        _ => typed,
+    };
+    // `f32` reads "inf" and "1e9" too, which nobody means to type here.
+    let plain = typed.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+'));
+    typed
+        .parse::<f32>()
+        .ok()
+        .filter(|value| plain && value.is_finite())
+        .map(|shown| shown / unit.per)
 }
 
 #[cfg(test)]
@@ -1269,17 +1338,50 @@ pub(crate) mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    /// Every number any test draws reads back as the value it stands for,
+    /// to the places it is shown to: a field that shows another unit than
+    /// its value is in takes what is typed for something else.
+    pub(super) fn reads_back(key: &str, shown: &str, unit: Unit, value: f32) {
+        let digits = shown.contains(|c: char| c.is_ascii_digit());
+        let Some(read) = parse_number(shown, unit) else {
+            assert!(!digits, "{key} shows {shown:?} and does not read it, by {unit:?}");
+            return;
+        };
+        let after = |shown: &str| shown.chars().take_while(char::is_ascii_digit).count();
+        let places = shown.split_once('.').map_or(0, |(_, rest)| after(rest));
+        let half = 0.501 * 10.0_f32.powi(-(places as i32)) / unit.per + value.abs() * 1.0e-5;
+        assert!((read - value).abs() <= half, "{key} shows {shown:?} for {value}");
+    }
+
     #[test]
-    fn a_number_is_read_past_its_unit_and_its_label() {
-        assert_eq!(parse_number("3.00 mm"), Some(3.0));
-        assert_eq!(parse_number("x 1.50"), Some(1.5));
-        assert_eq!(parse_number("-0.5"), Some(-0.5));
-        assert_eq!(parse_number("+0.50 mm"), Some(0.5));
-        assert_eq!(parse_number(".25"), Some(0.25));
-        assert_eq!(parse_number("100%"), Some(100.0));
-        assert_eq!(parse_number("off"), None);
-        assert_eq!(parse_number(""), None);
-        assert_eq!(parse_number("-"), None);
+    fn a_number_is_read_with_its_own_unit_or_none() {
+        let mm = Unit { after: " mm", ..Unit::NONE };
+        let times = Unit { before: "x ", ..Unit::NONE };
+        for typed in ["3", "3.00", " 3 mm", "3mm", "3 MM ", "+3 mm", "3."] {
+            assert_eq!(parse_number(typed, mm), Some(3.0), "{typed:?}");
+        }
+        assert_eq!(parse_number("-0.5", mm), Some(-0.5));
+        assert_eq!(parse_number(".25", Unit::NONE), Some(0.25));
+        assert_eq!(parse_number("100%", Unit::PERCENT), Some(1.0));
+        assert_eq!(parse_number("50 %", Unit::PERCENT), Some(0.5));
+        assert_eq!(parse_number("x 1.50", times), Some(1.5));
+        assert_eq!(parse_number("1.5", times), Some(1.5));
+        assert_eq!(parse_number("45 °", Unit { after: "°", ..Unit::NONE }), Some(45.0));
+    }
+
+    /// Read as the digits it begins with, "12 cm" typed as Print size made
+    /// the whole model 12 mm, and "80,5" made it 80.
+    #[test]
+    fn a_number_with_another_unit_or_a_comma_is_refused() {
+        let mm = Unit { after: " mm", ..Unit::NONE };
+        for typed in [
+            "12 cm", "12 m", "12 in", "12\"", "80,5", "80,5 mm", "1,000", "12 mm mm", "12 mm.",
+            "3 4", "1.2.3", "x 2", "off", "", "-", "mm", "%", "5%", "1e3", "inf", "NaN", "5°", "٣",
+        ] {
+            assert_eq!(parse_number(typed, mm), None, "{typed:?}");
+        }
+        assert_eq!(parse_number("12 mm", Unit::NONE), None);
+        assert_eq!(parse_number("12 mm", Unit { after: " vx", ..Unit::NONE }), None);
     }
 
     /// Every source file of the application as the code the interface is made
@@ -1894,7 +1996,8 @@ pub(crate) mod tests {
     fn a_typed_number_is_what_the_slider_would_send() {
         let carried = |drafts: &Drafts| {
             let number =
-                number(drafts, "k", "Radius", 1.0, 0.5..=20.0, Message::BrushRadiusChanged);
+                number(drafts, "k", "Radius", 1.0, 0.5..=20.0, Message::BrushRadiusChanged)
+                    .unit(" mm");
             match number.submitted() {
                 Message::FieldSet(_, carried, Release::Nothing) => format!("{carried:?}"),
                 other => panic!("not a FieldSet under its own key, owing nothing: {other:?}"),
@@ -1906,8 +2009,10 @@ pub(crate) mod tests {
         assert_eq!(carried(&drafts), format!("{:?}", Message::BrushRadiusChanged(4.5)));
         drafts.typed("k".into(), Draft { typed: "400".into(), over: 1.0 });
         assert_eq!(carried(&drafts), format!("{:?}", Message::BrushRadiusChanged(20.0)));
-        drafts.typed("k".into(), Draft { typed: "big".into(), over: 1.0 });
-        assert_eq!(carried(&drafts), format!("{:?}", Message::FieldDropped("k".into())));
+        for refused in ["big", "12 cm", "4,5"] {
+            drafts.typed("k".into(), Draft { typed: refused.into(), over: 1.0 });
+            assert_eq!(carried(&drafts), format!("{:?}", Message::FieldDropped("k".into())));
+        }
     }
 
     /// A number given an `on_release` sends it when a value is entered, as
@@ -1948,9 +2053,12 @@ pub(crate) mod tests {
         /// the value it shows: so pressing enter on a field nobody changed
         /// sets what was already there.
         #[test]
-        fn what_a_field_shows_reads_back(value in -1000.0_f32..1000.0, unit in "( mm| %|°|)") {
-            let shown = format!("{value:.2}{unit}");
-            let read = parse_number(&shown).expect("a shown number reads");
+        fn what_a_field_shows_reads_back(
+            value in -1000.0_f32..1000.0,
+            after in proptest::sample::select(vec!["", " mm", "%", "°", " vx"]),
+        ) {
+            let shown = format!("{value:.2}{after}");
+            let read = parse_number(&shown, Unit { after, ..Unit::NONE }).expect("a shown number reads");
             let rounded: f32 = format!("{value:.2}").parse().unwrap();
             prop_assert_eq!(read, rounded);
         }

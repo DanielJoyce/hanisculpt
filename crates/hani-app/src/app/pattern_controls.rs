@@ -55,7 +55,8 @@ impl Hani {
                     Message::PatternScaleChanged,
                 )
                 .step(0.05)
-                .shown(format!("{:.2} mm", pattern.scale_mm))
+                .shown(format!("{:.2}", pattern.scale_mm))
+                .unit(" mm")
                 .greyed(why),
                 crate::ui::number(
                     &self.drafts,

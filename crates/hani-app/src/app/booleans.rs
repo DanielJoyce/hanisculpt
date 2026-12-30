@@ -413,7 +413,8 @@ impl Hani {
                     move |voxels| Message::Boolean(BooleanMessage::Soft(id, voxels)),
                 )
                 .step(0.5)
-                .shown(format!("{soft:.1} vx"))
+                .shown(format!("{soft:.1}"))
+                .unit(" vx")
                 .on_release(Message::Boolean(BooleanMessage::SoftDone))
                 .tip("How far the join to the rows above is rounded, in voxels. Shapes nearer each other than this are drawn together, touching or not"),
             );

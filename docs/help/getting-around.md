@@ -40,8 +40,9 @@ each is done at once, and there is no Stop.
 Rest the pointer on a button to see what it does.
 
 A number is dragged by its slider or typed in its field: **Enter** sets it, with
-or without its unit, and **Escape** drops what you typed. A number typed and not
-entered is not in use yet.
+or without the unit the field shows, and **Escape** drops what you typed. Another
+unit ("12 cm" in a field of mm) or a decimal comma is refused, and the value stays
+as it was. A number typed and not entered is not in use yet.
 
 ## The window
 
@@ -353,7 +354,7 @@ entered is not in use yet.
   - A closed line makes a loop, with no ends.
   - What is drawn is the cable's centre and radius; the *Soft join*
     where it meets the model is not drawn.
-- **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere puts them away. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
+- **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere, on the 3D view or on a control, puts them away, and the control does what it does. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
 - A brush changed from the one on the palette says so beside its name,
   which goes on being the name of the brush *Save* writes over: Draw with
   *Stamp* turned on is *Draw, changed*.

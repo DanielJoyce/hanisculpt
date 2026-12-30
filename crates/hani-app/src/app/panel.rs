@@ -165,7 +165,8 @@ impl Hani {
     pub fn view(&self) -> Element<'_, Message> {
         let timed = self.phases.enter(super::phases::Phase::View);
         self.drafts.begin_view();
-        let built = self.build_view();
+        let elsewhere = self.a_card_is_up().then_some(Message::PressedElsewhere);
+        let built = crate::ui::presses::whole(self.build_view(), &self.press_kept, elsewhere);
         // While the dock's handle is held, what follows the pointer over
         // the whole window. See `app/dock_width.rs`. A stack whether it is
         // held or not: the interface is the stack's first child either
@@ -201,6 +202,10 @@ impl Hani {
             .height(Length::Fill)
             .style(theme::viewport_well);
 
+        // The view answers for the presses that reach it, and a finger's is
+        // one only when it lifts, moves or has been held (`app/touch.rs`):
+        // with the card shut as it went down, the tap that shut it sculpted.
+        let well = crate::ui::presses::keeps(well, &self.press_kept);
         // The scale bar and the measure, under the overlay's own buttons
         // and whatever menu is up. See `app/measure.rs`.
         let scene = stack![well, self.rulers(), self.measure_controls(), self.overlay()];
@@ -275,7 +280,7 @@ impl Hani {
             // Over everything, and offset down past the bar it drops from.
             Some(which) => stack![
                 body,
-                container(self.top_menu_panel(which))
+                container(crate::ui::presses::keeps(self.top_menu_panel(which), &self.press_kept))
                     .padding(Padding { top: 40.0, ..Padding::ZERO }),
                 self.resize_frame(),
             ]
@@ -373,7 +378,7 @@ impl Hani {
         let menus = TopMenu::ALL.into_iter().fold(
             row![].spacing(theme::S2).align_y(Alignment::Center),
             |assembled, menu| {
-                assembled.push(crate::ui::side_tip(
+                let button = crate::ui::side_tip(
                     button(text(menu.label()).size(theme::TEXT_SIZE_SMALL))
                         .padding(theme::PAD_BUTTON)
                         .style(if self.top_menu == Some(menu) {
@@ -384,7 +389,9 @@ impl Hani {
                         .on_press(Message::TopMenuToggled(menu)),
                     // See `app/tips.rs`.
                     super::tips::top_menu(menu),
-                ))
+                );
+                // Pressed with a menu open, it shuts it or opens its own.
+                assembled.push(crate::ui::presses::keeps(button, &self.press_kept))
             },
         );
 
@@ -1730,6 +1737,8 @@ impl Hani {
         super::at_pointer::card(
             container(body).padding(theme::S4).width(Length::Fixed(WIDTH)).style(theme::menu_card),
             iced::Point::new(menu.at.x, menu.at.y),
+            super::at_pointer::corner,
+            &self.press_kept,
         )
     }
 
@@ -1842,6 +1851,8 @@ impl Hani {
         super::at_pointer::card(
             container(body).padding(theme::S4).width(Length::Fixed(WIDTH)).style(theme::menu_card),
             iced::Point::new(at.x, at.y),
+            super::at_pointer::corner,
+            &self.press_kept,
         )
     }
 
@@ -2020,7 +2031,8 @@ impl Hani {
                 Message::MaskFeatureChanged,
             )
             .step(0.05)
-            .shown(format!("{:.2} mm", self.mask_feature_mm))
+            .shown(format!("{:.2}", self.mask_feature_mm))
+            .unit(" mm")
             .into(),
             // In VOXELS with the millimetres beside it, and the other way round
             // would be wrong: the ceiling is twice the narrow band, which is a
@@ -2038,7 +2050,8 @@ impl Hani {
                 Message::MaskThicknessChanged,
             )
             .step(1.0)
-            .shown(format!("{} vx", self.mask_thickness_voxels))
+            .shown(format!("{}", self.mask_thickness_voxels))
+            .unit(" vx")
             .into(),
             // Here rather than in the bodies panel's verb row, which is icons:
             // this is a mask operation, it reads with the verbs it belongs to,
@@ -2245,7 +2258,8 @@ impl Hani {
                     Message::SpaceMouse(make(m * default))
                 })
                 .step(0.05)
-                .shown(format!("x {multiple:.2}"))
+                .shown(format!("{multiple:.2}"))
+                .times()
                 .on_release(Message::SpaceMouse(SpaceMouseSetting::Save))
             };
         let defaults = SpaceMouseConfig::default();
@@ -2272,7 +2286,8 @@ impl Hani {
                 |value| Message::SpaceMouse(SpaceMouseSetting::StaleMs(value)),
             )
             .step(10.0)
-            .shown(format!("{} ms", config.stale_ms))
+            .shown(format!("{}", config.stale_ms))
+            .unit(" ms")
             .tip("How long the puck reports nothing before it is taken to be let go")
             .on_release(Message::SpaceMouse(SpaceMouseSetting::Save)),
             sensitivity("Pan", config.pan_sens, defaults.pan_sens, SpaceMouseSetting::PanSens),
@@ -3267,7 +3282,8 @@ impl Hani {
             0.0..=f32::MAX,
             Message::WorkingSize,
         )
-        .shown(format!("{longest:.1} mm"))
+        .shown(format!("{longest:.1}"))
+        .unit(" mm")
         .tip("How long the model's longest side is")
         .typed_only()
         .greyed(self.nothing_to_size())
