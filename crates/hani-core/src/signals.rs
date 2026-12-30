@@ -38,7 +38,8 @@
 //! mesher's own normal is the gradient over the one cell, and where a brush
 //! has left the field a little uneven it changes from cell to cell by more
 //! than the surface does, which was seen as a hatch of triangles over a
-//! stroke (issue 178). Only what is drawn has this normal ([`Volume::mesh_drawn`]).
+//! stroke (issue 178). Where the two part by more than a few degrees it is a hard edge
+//! or a thin wall, and the mesher's is the truer ([`Reading::facing`]). Only what is drawn has this normal ([`Volume::mesh_drawn`]).
 //! [`Volume::mesh_brick`], which an export is made from, keeps the mesher's,
 //! and neither the places nor the triangles are touched.
 //!
@@ -139,12 +140,16 @@ const BLOCK: usize = {
     apron_index(across, across, across) + 1
 };
 
-/// How short a gradient, of a field of distances, is still a way for a
-/// surface to face. Between two faces nearer each other than a voxel the
-/// differences either side of one of them come out of the other and all but
-/// cancel: a flat wall `t` voxels thick reads `t / 2`, up to one. Two faces
-/// square to each other read 0.71 at their crease (both arithmetic).
-const FACING_FLOOR: f32 = 0.6;
+/// The cosine of how far the two readings of the way a surface faces, a voxel
+/// either side of a vertex and over its own cell, may be apart and still be
+/// of one surface: 3 degrees. On a stroke of clay, whose hatch the wider one
+/// is there for, nine in ten are nearer than that.
+const AGREED: f32 = 0.998_63;
+
+/// The cosine of how far apart they are of two surfaces: 6 degrees. The wider
+/// reading then goes round a hard edge or through a thin wall, and the cell's
+/// own is of the vertex's face.
+const PARTED: f32 = 0.994_52;
 
 /// What the field says at a point in a lattice cell, from the voxels round it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -230,13 +235,24 @@ impl Reading {
         -self.laplacian / self.gradient.length().clamp(GRADIENT_FLOOR, GRADIENT_CEILING)
     }
 
-    /// The way the surface faces, unless the voxels either side do not say:
-    /// see [`FACING_FLOOR`]. `cell` is the way the vertex's own cell has it,
-    /// and a reading that is turned from it by more than a right angle is of
-    /// another face than the vertex's.
-    fn facing(&self, cell: Vec3) -> Option<Vec3> {
-        let length = self.gradient.length();
-        (length > FACING_FLOOR && self.gradient.dot(cell) > 0.0).then(|| self.gradient / length)
+    /// The way to light a vertex whose own cell has it facing `cell`: this
+    /// reading's where the two agree, the cell's where they part, and between
+    /// the two a blend, so that nothing jumps from one vertex to the next.
+    /// See [`AGREED`] and [`PARTED`].
+    ///
+    /// With this reading everywhere a hard edge was drawn a quarter wider and
+    /// a wall of a voxel twice as far off its face (issue 251).
+    fn facing(&self, cell: Vec3) -> Vec3 {
+        let wide = self.gradient / self.gradient.length();
+        let together = wide.dot(cell);
+        if together >= AGREED {
+            wide
+        } else if together > PARTED {
+            cell.lerp(wide, (together - PARTED) / (AGREED - PARTED)).normalize()
+        } else {
+            // Or not a number, of a gradient of nought.
+            cell
+        }
     }
 }
 
@@ -319,8 +335,8 @@ impl Volume {
                 Reading::of::<CAVITY>(row, *within)
             };
             let normal = Vec3::from_array(vertex.normal);
-            if let Some(facing) = reading.and_then(|reading| reading.facing(normal)) {
-                vertex.normal = facing.to_array();
+            if let Some(reading) = reading {
+                vertex.normal = reading.facing(normal).to_array();
             }
             if CAVITY {
                 out.cavity.push(reading.map_or(CAVITY_FLAT, |read| encode_cavity(read.cavity())));
@@ -351,6 +367,7 @@ mod tests {
     use super::*;
     use crate::brick::{INSIDE, OUTSIDE};
     use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
+    use crate::paint::Finish;
 
     fn ball(radius: f32) -> Volume {
         let mut volume = Volume::new(1.0);
@@ -505,6 +522,12 @@ mod tests {
             }
         }
 
+        // And a cut askew, whose hard rim is lit by neither reading alone.
+        let cut = Vec3::new(-0.7, 0.5, 0.3).normalize();
+        volume.edit_box(Vec3::splat(8.0), Vec3::splat(88.0), |position, now| {
+            now.max((position - Vec3::splat(48.0)).dot(cut) - 14.0).clamp(INSIDE, OUTSIDE)
+        });
+
         let mut seen: FxHashMap<IVec3, ((u8, [u32; 3]), BrickCoord)> = FxHashMap::default();
         let mut shared = 0;
         let mut distinct: FxHashMap<u8, ()> = FxHashMap::default();
@@ -546,7 +569,7 @@ mod tests {
                 let reading =
                     volume.reading_at(mesh.cells[at], scratch.within[at]).expect("a clean ball");
                 assert_eq!(mesh.cavity[at], encode_cavity(reading.cavity()), "{coord:?} {at}");
-                let facing = reading.facing(own[at]).expect("a clean ball");
+                let facing = reading.facing(own[at]);
                 assert_eq!(vertex.normal, facing.to_array(), "{coord:?} {at}");
                 turned += usize::from(facing != own[at]);
                 checked += 1;
@@ -572,6 +595,9 @@ mod tests {
         let middle = Vec3::splat(0.5);
         assert_eq!(read(|at| if at.x < 2.0 { 0.5 } else { OUTSIDE }, middle), None);
         assert_eq!(read(|_| f32::NAN, middle), None);
+        // Nor is a gradient of nought a way to face.
+        let still = read(|_| 0.5, middle).expect("measured");
+        assert_eq!(still.facing(Vec3::Y), Vec3::Y);
         // And the control: a clean linear field is measured, is flat, and
         // faces the way it rises, wherever in the cell it is asked.
         let slope = Vec3::new(0.7, -0.3, 0.2);
@@ -579,7 +605,16 @@ mod tests {
             let flat = read(|at| 0.3 + slope.dot(at), within).expect("a clean field");
             assert!(flat.cavity().abs() < 1.0e-5, "{flat:?}");
             assert!(flat.gradient.distance(slope) < 1.0e-5, "{flat:?}");
-            assert!(flat.facing(slope).is_some() && flat.facing(-slope).is_none(), "{flat:?}");
+            // Taken where the cell says the same within a few degrees, and
+            // left where it does not.
+            let way = slope.normalize();
+            assert!(flat.facing(way).distance(way) < 1.0e-5, "{flat:?}");
+            let across = way.any_orthonormal_vector();
+            let turned = |by: f32| (way + across * by.to_radians().tan()).normalize();
+            assert!(flat.facing(turned(2.5)).distance(way) < 1.0e-5, "{flat:?}");
+            let between = flat.facing(turned(4.5));
+            assert!(between.dot(way) > turned(4.5).dot(way) && between.dot(way) < 0.999_99);
+            assert_eq!([turned(6.5), -way].map(|cell| flat.facing(cell)), [turned(6.5), -way]);
         }
     }
 
@@ -587,9 +622,14 @@ mod tests {
     /// vertex is moved, and not a triangle is another.
     #[test]
     fn a_drawn_brick_is_the_mesh_with_other_normals() {
-        let volume = ball(26.0);
+        // Painted, varnished and masked, so that each has something to differ in.
+        let mut volume = ball(26.0);
+        assert!(volume.base_coat([200, 40, 10]) && volume.varnish_coat(Finish::Gloss));
+        volume.edit_mask(IVec3::splat(8), IVec3::splat(48), |at, _, _| (at.x * 5 % 256) as u8);
+        // What puts the layers together, as a frame does.
+        volume.take_dirty(&mut Vec::new());
         let (mut scratch, mut plain) = (MeshScratch::new(), BrickMesh::default());
-        let mut seen = 0;
+        let (mut seen, mut masked, mut finished) = (0, 0, 0);
         for (coord, drawn) in meshed(&volume) {
             volume.mesh_brick(coord, &mut scratch, &mut plain);
             let places = |mesh: &BrickMesh| -> Vec<[u32; 3]> {
@@ -598,9 +638,13 @@ mod tests {
             assert_eq!(places(&plain), places(&drawn));
             assert_eq!((&plain.indices, &plain.cells), (&drawn.indices, &drawn.cells));
             assert_eq!((&plain.mask, &plain.paint), (&drawn.mask, &drawn.paint));
+            assert_eq!(plain.finish, drawn.finish);
+            masked += drawn.mask.iter().filter(|byte| **byte != 0).count();
+            finished += drawn.finish.iter().filter(|finish| **finish != [0; 4]).count();
             seen += drawn.vertices.len();
         }
         assert!(seen > 1000, "the fixture meshed to {seen} vertices");
+        assert!(masked > 500 && finished > 1000, "{masked} masked, {finished} varnished");
     }
 
     /// Two flat faces that meet in a hard crease, askew through the lattice,
@@ -655,7 +699,7 @@ mod tests {
             let allowed = match out {
                 2.0.. => 0.6,
                 1.5.. => 3.0,
-                1.0.. => 9.0,
+                1.0.. => 7.5,
                 _ => continue,
             };
             assert!(most < allowed, "{out} voxels out a normal is {most} degrees off its face");
@@ -742,18 +786,16 @@ mod tests {
                 (out.length() - radius, out.normalize_or(Vec3::Y))
             })
         };
-        // The most the drawn normals may be off on average. Of a wall under
-        // two voxels thick the mesher's are off by 5 to 31 themselves.
-        for (name, shape, allowed) in [
-            ("a wall of 0.6", wall(0.3), 32.0),
-            ("a wall of 1", wall(0.5), 10.0),
-            ("a wall of 1.4", wall(0.7), 12.0),
-            ("a wall of 2", wall(1.0), 2.5),
-            ("a wall of 3", wall(1.5), 0.5),
-            ("a rod of 1.4", rod(0.7), 11.0),
-            ("a rod of 2", rod(1.0), 4.0),
-            ("a rod of 3", rod(1.5), 2.0),
-            ("a rod of 5", rod(2.5), 1.0),
+        for (name, shape) in [
+            ("a wall of 0.6", wall(0.3)),
+            ("a wall of 1", wall(0.5)),
+            ("a wall of 1.4", wall(0.7)),
+            ("a wall of 2", wall(1.0)),
+            ("a wall of 3", wall(1.5)),
+            ("a rod of 1.4", rod(0.7)),
+            ("a rod of 2", rod(1.0)),
+            ("a rod of 3", rod(1.5)),
+            ("a rod of 5", rod(2.5)),
         ] {
             let mut volume = Volume::new(1.0);
             volume.edit_box(Vec3::splat(8.0), Vec3::splat(88.0), |position, _| {
@@ -781,7 +823,7 @@ mod tests {
             let most = |errors: &[f32]| errors.iter().copied().fold(0.0, f32::max);
             let [own, drawn] = &errors;
             assert!(own.len() > 200, "{name}: {} vertices", own.len());
-            assert!(mean(drawn) < allowed, "{name}: off by {} on average", mean(drawn));
+            assert!(mean(drawn) < mean(own) + 2.0, "{name}: off by {} on average", mean(drawn));
             // Never far out where the mesher is not.
             assert!(most(drawn) < most(own).max(5.0) + 0.1, "{name}: off by {}", most(drawn));
         }

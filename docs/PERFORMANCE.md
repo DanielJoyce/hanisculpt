@@ -7594,6 +7594,26 @@ turns on 4 cores, load 2.5 to 3:
 In `benches/budget.rs` the remesh of a fast drag went from 0.45 to 0.51 ms to 0.56
 to 0.65, and with a brush of 80 voxels from 1.64 to 1.70 to 2.16 to 2.26.
 
+These were taken with the wider normal everywhere. Since then the mesher's own is
+kept where the two part, at a hard edge and a thin wall (`Reading::facing`): 113
+and 128 microseconds a brick in one run on a quiet machine, 109 and 125 at the
+least.
+
+**The threshold, measured on four rules.** The two readings blend from the wider to
+the mesher's as they part by the degrees said. An edge of a cube at 10 pixels a
+voxel, by how far the light takes to go from 10 to 90 per cent of the way across
+it; a stroke of clay, by how far a normal is off its neighbours'; and a wall of
+1.4 voxels, by how far its normals are off its faces:
+
+| | Edge, voxels | Clay, degrees | Wall, degrees |
+|---|---:|---:|---:|
+| The mesher's normal | 1.43 | 1.73 | 7.0 |
+| The wider one everywhere | 1.79 | 1.04 | 11.1 |
+| 1 to 3 degrees | 1.44 | 1.41 | 6.9 |
+| 2 to 4 | 1.46 | 1.25 | 6.9 |
+| **3 to 6, taken** | 1.53 | 1.11 | 6.9 |
+| 5 to 10 | 1.67 | 1.05 | 8.7 |
+
 So a remesh costs about 30 per cent more with *Creases* off, and less than it did
 with them on. **Not done:** a way that only a brick with a crease pays for. The
 hatch the wider reading takes away is over a whole stroke and not at its creases.

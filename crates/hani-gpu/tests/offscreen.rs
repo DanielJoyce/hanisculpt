@@ -3999,7 +3999,7 @@ fn chrome_shows_the_horizon_and_a_metallic_does_not() {
         Material::Clay,
     );
     // The largest step in lightness from one row to the next down each column
-    // of the ball: of the middle column, and of all. The middle one is the
+    // of the ball: the median of the columns, and the most. The median is the
     // horizon's: the most is one vertex's, which stood out of its neighbours
     // until issue 178.
     let steepest = |frame: &[u8]| {
@@ -4049,7 +4049,7 @@ fn chrome_shows_the_horizon_and_a_metallic_does_not() {
          flakes at 0.2 mm",
         steepest(&sparkling).1
     );
-    assert!(sharp > 35.0, "chrome steps {sharp} levels from row to row in the middle column");
+    assert!(sharp > 35.0, "chrome steps {sharp} levels from row to row in the median column");
     assert!(soft < 20.0, "a metallic steps {soft} levels from row to row");
 }
 

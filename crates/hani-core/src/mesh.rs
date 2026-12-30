@@ -159,8 +159,9 @@ pub struct MeshScratch {
     pub(crate) apron: ApronBuffer,
     pub(crate) surface_nets: NetsBuffer,
     /// Where each vertex is in its cell, each 0..=1, for the mask, the paint
-    /// and the finish blended by it (`volume/corners.rs`). Filled only for a
-    /// body with one of those.
+    /// and the finish blended by it (`volume/corners.rs`), and for what a
+    /// drawn vertex is lit by. [`crate::Volume::mesh_brick`] alone fills it
+    /// only for a body with one of the first three.
     pub(crate) within: Vec<glam::Vec3>,
 }
 

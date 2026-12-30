@@ -19,7 +19,7 @@
 //! as often as the rows change.
 //!
 //! What `body.rs` holds for this: the mesher's lookup hands a result here
-//! (`mesh_one`).
+//! (`Document::mesh_batch`).
 
 use glam::IVec3;
 
