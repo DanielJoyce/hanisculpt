@@ -253,6 +253,7 @@ mod strokes;
 mod working_size;
 
 use std::collections::VecDeque;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use web_time::Instant;
 
@@ -3074,8 +3075,9 @@ impl Hani {
         // window, waits for the saves under way, and comes again when they
         // are down. No number's release carries one, so nothing is owed
         // after it. See `app/saving.rs`.
-        let Some(message) = self.held_for_a_save(message) else {
-            return paid;
+        let message = match self.held_for_a_save(message) {
+            ControlFlow::Continue(message) => message,
+            ControlFlow::Break(word) => return Task::batch([paid, word]),
         };
         // Whatever is about the document as something to keep finds the
         // document in its place and not a piece off the workbench. See

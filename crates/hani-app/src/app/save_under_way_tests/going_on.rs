@@ -19,7 +19,7 @@ impl Running {
     }
 
     /// The card's *Go on without waiting*, once it is up.
-    fn goes_on(&mut self) -> VecDeque<Task<Message>> {
+    pub(super) fn goes_on(&mut self) -> VecDeque<Task<Message>> {
         a_long_wait(self);
         assert!(self.app.saves.under_way(), "nothing is stuck");
         self.send(Message::WaitAnswered(WaitChoice::GoOn));
@@ -134,6 +134,31 @@ fn a_save_to_the_same_file_comes_after_the_one_left() {
     it.tasks = left;
     it.run();
     assert_eq!(in_file(&path), newer, "the older save landed over the newer");
+}
+
+/// A later save that failed does not silence the one before it: that one's file
+/// is then the only one that has the work, and the document's.
+#[test]
+fn a_later_save_that_failed_does_not_silence_the_one_left() {
+    let mut it = Running::new("go-on-later-failed");
+    let (path, later) = (it.path.clone(), it.folder.join("later.hani"));
+    let held = HeldBack::of(&it.app);
+    it.save_to(&path);
+    it.send(Message::OpenRequested);
+    // With it the chooser: not run.
+    drop(it.goes_on());
+    it.send(Message::OpenChosen(None));
+    it.change();
+    block_the_rename(&later);
+    it.save_to(&later);
+    it.run();
+    assert!(it.app.status.starts_with("could not replace "), "{}", it.app.status);
+    drop(held);
+    it.app.saves.wait_for_those_left();
+    it.send(Message::SaveAnswered);
+    assert!(it.app.status.starts_with("saved "), "silenced: {}", it.app.status);
+    assert_eq!(it.app.project_path, Some(path));
+    assert!(it.app.unsaved, "the later work is in no file");
 }
 
 /// The window's closing ends what the thread is at, so it waits for a save

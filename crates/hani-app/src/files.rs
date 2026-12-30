@@ -57,6 +57,8 @@ mod replacing;
 pub use lock::{Lock, NotLocked};
 pub use place::Place;
 #[cfg(test)]
+pub use place::silent::Silent;
+#[cfg(test)]
 pub(crate) use replacing::{
     InTheWay, Part, is_part, mark_read_only, part_of, parts_in, refused_write, this_process,
 };

@@ -25,6 +25,10 @@ mod closing;
 #[cfg(test)]
 mod going_on;
 
+/// A disk that does not even say where a file is.
+#[cfg(test)]
+mod silent_disk;
+
 /// Saves that come down in another order than they were asked for.
 #[cfg(test)]
 mod any_order;

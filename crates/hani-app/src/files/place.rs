@@ -15,25 +15,75 @@
 //! until it is, or where it cannot be, two paths may be the same file if their
 //! names are ([`Place::may_be`]). The answer is for waiting on, which is the
 //! safe side to be wrong on.
+//!
+//! It is not for waiting on without end, though: nearly every sculpt is called
+//! `sculpt.hani` at first. A file whose own folder answers is not on the disk
+//! that does not. So a file that was asked for before another of its name was
+//! answered for, and is not itself for [`GRACE`] after that, is another file
+//! ([`Place::tell_from`]); the time is for a disk that wakes and answers for
+//! both. Which was first matters: a disk that answered and then stopped may
+//! have both. Where neither is answered for, nothing is known but the names: a
+//! link in a folder that answers, to a file on a disk that does not, still
+//! waits.
 
 use std::ffi::OsStr;
+use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::channel;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+
+use web_time::Instant;
+
+/// How long the disk has to answer for one file once it has for another of its
+/// name, before the two are taken for files on two disks.
+const GRACE: Duration = Duration::from_secs(2);
 
 /// A path as it was asked for, and once it is found the file it is.
 #[derive(Debug)]
 pub struct Place {
     asked: PathBuf,
+    disk: Mutex<Disk>,
+    answered: Condvar,
+}
+
+/// What came of asking the disk.
+#[derive(Debug, Default, Clone)]
+struct Disk {
+    /// Since when somebody asks it.
+    since: Option<Instant>,
+    answer: Option<Answer>,
+}
+
+#[derive(Debug, Clone)]
+struct Answer {
     /// The folder's own name and the file's in it, or nothing where the disk
     /// would not say.
-    found: OnceLock<Option<PathBuf>>,
+    file: Option<PathBuf>,
+    /// Whether that is a disk that answers: that there is no such folder is an
+    /// answer, and a fault of the disk's or the network's is not.
+    heard: bool,
+    came: Instant,
+}
+
+impl Disk {
+    /// Whether this one was answered for [`GRACE`] ago, and `other`, asked for
+    /// before that, is not yet.
+    fn outlasted(&self, other: &Self) -> bool {
+        let (Some(answer), Some(since), None) = (&self.answer, other.since, &other.answer) else {
+            return false;
+        };
+        answer.heard && since <= answer.came && answer.came.elapsed() >= GRACE
+    }
+
+    fn file(self) -> Option<PathBuf> {
+        self.answer?.file
+    }
 }
 
 impl Place {
     pub fn of(path: &Path) -> Arc<Self> {
-        Arc::new(Self { asked: path.to_path_buf(), found: OnceLock::new() })
+        let (disk, answered) = Default::default();
+        Arc::new(Self { asked: path.to_path_buf(), disk, answered })
     }
 
     /// The path as it was asked for.
@@ -43,41 +93,86 @@ impl Place {
 
     /// Find the file, for as long as the disk takes.
     pub fn find(&self) {
-        self.found.get_or_init(|| whole(&self.asked));
+        let mut disk = self.disk();
+        if disk.since.is_none() {
+            disk.since = Some(Instant::now());
+            drop(disk);
+            return self.ask();
+        }
+        let waits = self.answered.wait_while(disk, |disk| disk.answer.is_none());
+        drop(waits.unwrap_or_else(PoisonError::into_inner));
     }
 
     /// Have the file found, and wait for that no longer than `most`: for the
     /// thread that draws. It is still found if the disk answers later.
     pub fn find_within(self: &Arc<Self>, most: Duration) {
-        if self.found.get().is_some() {
-            return;
+        let mut disk = self.disk();
+        if disk.since.is_none() {
+            let place = Arc::clone(self);
+            let asks = std::thread::Builder::new().name("place".to_string());
+            if let Err(error) = asks.spawn(move || place.ask()) {
+                log::warn!("could not start a thread to find a file: {error}");
+                return;
+            }
+            disk.since = Some(Instant::now());
         }
-        let place = Arc::clone(self);
-        let (say, said) = channel();
-        let finds = std::thread::Builder::new().name("place".to_string()).spawn(move || {
-            place.find();
-            let _ = say.send(());
-        });
-        match finds {
-            // Out of time is no error: the names decide.
-            Ok(_) => drop(said.recv_timeout(most)),
-            Err(error) => log::warn!("could not start a thread to find a file: {error}"),
+        // Out of time is no error: the names decide.
+        let waits = self.answered.wait_timeout_while(disk, most, |disk| disk.answer.is_none());
+        drop(waits.unwrap_or_else(PoisonError::into_inner));
+    }
+
+    fn disk(&self) -> MutexGuard<'_, Disk> {
+        self.disk.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn ask(&self) {
+        let file = whole(&self.asked);
+        let missing = |error: &Error| error.kind() == ErrorKind::NotFound;
+        let heard = file.as_ref().err().is_none_or(missing);
+        let answer = Answer { file: file.ok(), heard, came: Instant::now() };
+        self.disk().answer = Some(answer);
+        self.answered.notify_all();
+    }
+
+    /// Find the file, for as long as its disk takes, and give the disks of
+    /// `others` no more than [`GRACE`] after that to say whether they are it.
+    /// What [`Self::may_be`] then says of each it goes on saying, until a disk
+    /// that was silent answers.
+    pub fn tell_from(&self, others: &[Arc<Self>]) {
+        others.iter().for_each(|other| other.find_within(Duration::ZERO));
+        self.find();
+        let came = self.disk().answer.as_ref().map(|answer| answer.came);
+        let silent = others.iter().map(|other| other.disk().clone());
+        let silent = silent.filter(|other| other.answer.is_none());
+        if silent.filter_map(|other| other.since).max() > came {
+            // An answer from before one of them was asked for tells nothing.
+            self.ask();
+        }
+        let gone_by = || self.disk().answer.as_ref().map_or(GRACE, |answer| answer.came.elapsed());
+        for other in others {
+            if self.may_be(other) {
+                other.find_within(GRACE.saturating_sub(gone_by()));
+            }
         }
     }
 
     /// Whether the two may be one file. They are where both are found and are
     /// the same. Where either is not found they may be, if they have a name in
-    /// common. Case does not count: on macOS and Windows it makes no other
-    /// file.
+    /// common, but not once the disk of the one has answered and that of the
+    /// other has been silent for [`GRACE`] after it. Case does not count: on
+    /// macOS and Windows it makes no other file.
     pub fn may_be(&self, other: &Self) -> bool {
+        let (here, there) = (self.disk().clone(), other.disk().clone());
+        if here.outlasted(&there) || there.outlasted(&here) {
+            return false;
+        }
         let same = |a: Option<&OsStr>, b: Option<&OsStr>| match (a, b) {
             (Some(a), Some(b)) => {
                 a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
             }
             _ => false,
         };
-        let found = |place: &'_ Self| place.found.get().cloned().flatten();
-        let (here, there) = (found(self), found(other));
+        let (here, there) = (here.file(), there.file());
         if let (Some(here), Some(there)) = (&here, &there) {
             return here.parent() == there.parent() && same(here.file_name(), there.file_name());
         }
@@ -93,23 +188,64 @@ impl Place {
 
 /// `path` with its own links followed, in the canonical name of its folder.
 #[cfg(not(target_arch = "wasm32"))]
-fn whole(path: &Path) -> Option<PathBuf> {
-    let file = super::replacing::followed(path).ok()?;
-    let folder = match file.parent()? {
-        here if here.as_os_str().is_empty() => Path::new("."),
-        folder => folder,
+fn whole(path: &Path) -> Result<PathBuf, Error> {
+    let file = super::replacing::followed(path)?;
+    #[cfg(test)]
+    silent::ask(&[path, &file]);
+    let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+        return Err(ErrorKind::InvalidInput.into());
     };
-    Some(folder.canonicalize().ok()?.join(file.file_name()?))
+    let here = folder.as_os_str().is_empty();
+    Ok(if here { Path::new(".") } else { folder }.canonicalize()?.join(name))
 }
 
 /// A browser has files by name alone.
 #[cfg(target_arch = "wasm32")]
-fn whole(path: &Path) -> Option<PathBuf> {
-    Some(path.to_path_buf())
+fn whole(path: &Path) -> Result<PathBuf, Error> {
+    Ok(path.to_path_buf())
+}
+
+/// Disks that say nothing of where a file is, for as long as a test wants.
+#[cfg(test)]
+pub mod silent {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Condvar, Mutex, PoisonError};
+
+    static FOLDERS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    static ANSWERS: Condvar = Condvar::new();
+
+    /// What is in this folder is on a disk that does not answer, until this is
+    /// dropped.
+    pub struct Silent(PathBuf);
+
+    impl Silent {
+        pub fn at(folder: &Path) -> Self {
+            FOLDERS.lock().unwrap_or_else(PoisonError::into_inner).push(folder.to_path_buf());
+            Self(folder.to_path_buf())
+        }
+    }
+
+    impl Drop for Silent {
+        fn drop(&mut self) {
+            let mut folders = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
+            folders.retain(|folder| *folder != self.0);
+            ANSWERS.notify_all();
+        }
+    }
+
+    /// Ask the disks of `paths`, and be held by one that does not answer.
+    pub(super) fn ask(paths: &[&Path]) {
+        let held = |folders: &mut Vec<PathBuf>| {
+            folders.iter().any(|folder| paths.iter().any(|path| path.starts_with(folder)))
+        };
+        let folders = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(ANSWERS.wait_while(folders, held).unwrap_or_else(PoisonError::into_inner));
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::silent::Silent;
     use super::*;
     use hani_core::testing::Scratch;
 
@@ -151,5 +287,53 @@ mod tests {
             assert!(file.may_be(&unfound) && unfound.may_be(&file), "{unfound:?}");
             assert!(!found(&folder.join("t.hani")).may_be(&unfound), "{unfound:?}");
         }
+    }
+
+    /// A file that the disk answered for is not the one of its name on a disk
+    /// that was silent then and still is, and nobody waits for that disk to
+    /// know it. Where neither is answered for they may be one, and once the
+    /// disk answers, that decides.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_answers_is_not_on_the_disk_that_does_not() {
+        let folder = Scratch::new("place-silent");
+        let share = folder.join("share");
+        std::fs::create_dir_all(&share).unwrap();
+        std::os::unix::fs::symlink(share.join("s.hani"), folder.join("link.hani")).unwrap();
+        let silent = Silent::at(&share);
+        let there = Place::of(&share.join("s.hani"));
+        let here = Place::of(&folder.join("s.hani"));
+        // A folder that is not there is answered for too.
+        let nowhere = Place::of(&folder.join("missing/s.hani"));
+        for answered in [&here, &nowhere] {
+            answered.tell_from(std::slice::from_ref(&there));
+            assert!(!answered.may_be(&there) && !there.may_be(answered), "{answered:?}");
+        }
+        let link = Place::of(&folder.join("link.hani"));
+        link.find_within(Duration::from_millis(100));
+        assert!(link.disk().answer.is_none(), "it was followed past the silent disk");
+        assert!(Place::of(&folder.join("link.hani")).may_be(&link), "neither is answered for");
+        drop(silent);
+        [&there, &link].iter().for_each(|place| place.find());
+        assert!(link.may_be(&there) && !here.may_be(&there));
+    }
+
+    /// A disk that answered for a file and then stopped may have the other of
+    /// its name too: that one was not asked for while the first was answered.
+    #[test]
+    fn a_disk_that_stops_after_it_answered_may_have_both() {
+        let folder = Scratch::new("place-stops");
+        let stops = folder.join("stops");
+        std::fs::create_dir_all(&stops).unwrap();
+        let elsewhere = found(&folder.join("s.hani"));
+        let before = found(&stops.join("s.hani"));
+        let _silent = Silent::at(&stops);
+        let after = Place::of(&stops.join("s.hani"));
+        after.find_within(GRACE + Duration::from_millis(100));
+        assert!(before.may_be(&after) && after.may_be(&before));
+        // On another disk, it says so when it is asked again.
+        assert!(elsewhere.may_be(&after));
+        elsewhere.tell_from(std::slice::from_ref(&after));
+        assert!(!elsewhere.may_be(&after));
     }
 }

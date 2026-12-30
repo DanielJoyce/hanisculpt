@@ -45,9 +45,11 @@
 //! ([`Hani::stored_in_browser`]), since a page has no thread to wait on.
 
 use std::collections::VecDeque;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 #[cfg(test)]
 use hani_core::project::Outline;
@@ -198,10 +200,11 @@ struct Left {
     answer: Receiver<Result<(), Unsaved>>,
 }
 
-/// What an Open waits for no longer than this to know which file on the disk
-/// it is to read, while a save may be on its way there. A disk that takes
-/// longer is taken for one that does not answer ([`Place::may_be`]).
-const TO_FIND_A_FILE: std::time::Duration = std::time::Duration::from_millis(200);
+/// What an Open holds the window for no longer than this to know which file on
+/// the disk it is to read, while a save may be on its way there. Where the disk
+/// takes longer it is held as if it were that file, until a thread has told
+/// the two apart ([`Hani::tell_what_is_read_apart`]).
+const TO_FIND_A_FILE: Duration = Duration::from_millis(200);
 
 /// The saves under way, and what waits for them.
 #[derive(Default)]
@@ -220,6 +223,9 @@ pub(super) struct Saves {
     /// The file that the last of what was asked for is to read, if a save not
     /// answered had still to reach it.
     reads: Option<Arc<Place>>,
+    /// What was asked of the disk of the file that is asked for again now, so
+    /// that it is not asked anew.
+    known: Option<Arc<Place>>,
     /// The file an Open waited for and what is to be said of it beside
     /// "opened": the save that was to reach it failed.
     not_reached: Option<(PathBuf, String)>,
@@ -264,11 +270,14 @@ impl Saves {
     }
 
     /// What waited for the saves, to be done or dropped: whether the prompt
-    /// did, and what was asked for.
+    /// did, and what was asked for. The file that is to be read is known when
+    /// it is asked for again.
     fn take_what_waits(&mut self) -> (bool, Vec<Message>) {
         self.waits = super::save_waits::SaveWaits::Not;
-        self.reads = None;
-        (std::mem::take(&mut self.go_on), std::mem::take(&mut self.held))
+        let held = std::mem::take(&mut self.held);
+        let again = |reads: &Arc<Place>| held.iter().any(|it| read_by(it) == Some(reads.asked()));
+        self.known = self.reads.take().filter(again);
+        (std::mem::take(&mut self.go_on), held)
     }
 
     /// Whether the unsaved-work prompt waits for the document to be down.
@@ -456,7 +465,9 @@ impl Hani {
         self.give_up_autosave();
         let writing = Writing::of(self.copied());
         let place = Place::of(&path);
-        self.queue_a_save(SaveTo::File(path), What::File { place, writing })
+        let begun = self.queue_a_save(SaveTo::File(path), What::File { place, writing });
+        // An Open that waits already may be of this file too.
+        Task::batch([begun, self.tell_what_is_read_apart()])
     }
 
     /// Have the browser keep `bytes`, which are the document as it is now,
@@ -567,8 +578,8 @@ impl Hani {
     ) -> (Receiver<Result<(), Unsaved>>, Task<Message>) {
         let (answer_out, answer) = channel();
         let left = self.saves.left.iter();
-        let before: Vec<_> =
-            left.map(|save| (Arc::clone(&save.place), save.writing.clone())).collect();
+        let (left, writings): (Vec<_>, Vec<_>) =
+            left.map(|save| (Arc::clone(&save.place), save.writing.clone())).unzip();
         let place = Arc::clone(place);
         let write = writing.on_a_thread();
         #[cfg(test)]
@@ -576,9 +587,11 @@ impl Hani {
         let nudge = self.autosave.writer.start("save", move || {
             // An older one to the same file is not to land over this one. Which
             // file it is, and the file begun, are asked of the disk here: one
-            // that does not answer holds whoever asks (issue 747).
-            place.find();
-            for (left, writing) in &before {
+            // that does not answer holds whoever asks (issue 747). A file whose
+            // own folder answers is not on the disk that does not, so an older
+            // one on such a disk holds this no longer than a moment.
+            place.tell_from(&left);
+            for (left, writing) in left.iter().zip(&writings) {
                 if left.may_be(&place) {
                     writing.wait_until_over();
                 }
@@ -587,7 +600,7 @@ impl Hani {
             #[cfg(test)]
             if let Some(held) = held {
                 // Not for ever, so that a test of who waits for this fails.
-                let _ = held.recv_timeout(std::time::Duration::from_secs(20));
+                let _ = held.recv_timeout(Duration::from_secs(20));
             }
             // The work is in a file the person chose, so the net has nothing
             // left to protect, and one left would only offer to bring back
@@ -638,7 +651,7 @@ impl Hani {
         }
         // One that stands behind another's disk may be on one that answers.
         for left in &self.saves.left {
-            left.place.find_within(std::time::Duration::ZERO);
+            left.place.find_within(Duration::ZERO);
         }
         self.autosave.writer = super::writer::Writer::default();
         // Said as they failed, and what they held is in the ones just left.
@@ -839,8 +852,9 @@ impl Hani {
         {
             #[cfg(test)]
             self.autosave.writer.is_waited_for();
-            // Its thread may be waiting for a save left to itself.
-            if self.saves.left.is_empty() || !writing.encode_ahead(room) {
+            // Its thread may be waiting for the disk to say where the file is,
+            // or for a save left to itself, and is not at the copy yet.
+            if !writing.encode_ahead(room) {
                 writing.wait_for_the_copy();
             }
             return true;
@@ -975,6 +989,7 @@ impl Hani {
         let (go_on, held) = self.saves.take_what_waits();
         let failed = std::mem::take(&mut self.saves.failed);
         if !failed.is_empty() {
+            self.saves.known = None;
             // A change that waited for the save may have said its own words
             // since, and nobody has read these.
             if !self.saves.say_a_failure_in(&self.status) {
@@ -1014,9 +1029,15 @@ impl Hani {
     /// file that one of them has still to reach: read before that it would be
     /// what was there before, and a Save of it would then write over the work.
     /// Asking for another document instead puts such an Open aside.
-    pub(super) fn held_for_a_save(&mut self, message: Message) -> Option<Message> {
+    ///
+    /// The task is the word that the file such an Open reads was told from those
+    /// that are still to be reached, which may be all it waits for.
+    pub(super) fn held_for_a_save(
+        &mut self,
+        message: Message,
+    ) -> ControlFlow<Task<Message>, Message> {
         if !waits_for_a_save(&message) {
-            return Some(message);
+            return ControlFlow::Continue(message);
         }
         let closes = self.window_closed_by(&message);
         let asks_for_a_document =
@@ -1024,7 +1045,7 @@ impl Hani {
         let reads = self.still_to_be_written(&message);
         if reads.is_none() && closes.is_none() && self.only_an_open_waits() {
             if !asks_for_a_document {
-                return Some(message);
+                return ControlFlow::Continue(message);
             }
             self.put_the_open_aside();
         }
@@ -1034,8 +1055,9 @@ impl Hani {
             || reads.is_some()
             || closes.is_some() && self.saves.any_left();
         if !waits {
-            return Some(message);
+            return ControlFlow::Continue(message);
         }
+        let mut word = Task::none();
         if asks_for_a_document {
             if reads.is_some() {
                 // The later of two is the one wanted, and one file is not to be
@@ -1043,6 +1065,7 @@ impl Hani {
                 self.saves.held.retain(|held| read_by(held).is_none());
             }
             self.saves.reads = reads;
+            word = self.tell_what_is_read_apart();
         }
         // The save may take long, or never be answered.
         if let Some(file) = self.saves.file_waited_for() {
@@ -1054,17 +1077,33 @@ impl Hani {
         }
         self.saves.held.push(message);
         self.note_what_waits(closes);
-        None
+        ControlFlow::Break(word)
     }
 
     /// The file that `message` reads, if a save not answered may have still to
     /// reach it. The disk is asked which file that is only while a save is out,
     /// and not for long: it may be the one that does not answer.
-    fn still_to_be_written(&self, message: &Message) -> Option<Arc<Place>> {
-        let place = Place::of(read_by(message)?);
+    fn still_to_be_written(&mut self, message: &Message) -> Option<Arc<Place>> {
+        let known = self.saves.known.take();
+        let path = read_by(message)?;
         self.saves.on_their_way().next()?;
+        // Before the other, or nothing is told by its silence.
+        self.saves.on_their_way().for_each(|save| save.find_within(Duration::ZERO));
+        let place = known.filter(|place| place.asked() == path).unwrap_or_else(|| Place::of(path));
         place.find_within(TO_FIND_A_FILE);
         self.saves.on_their_way().any(|save| save.may_be(&place)).then_some(place)
+    }
+
+    /// Have the file that is to be read told from those that the saves not
+    /// answered are still to reach ([`Place::tell_from`]), on a thread of its
+    /// own, for as long as its disk takes. The word is that of a save, and what
+    /// waits is looked at again with it ([`Hani::after_the_saves`]).
+    fn tell_what_is_read_apart(&self) -> Task<Message> {
+        let Some(reads) = self.saves.reads.clone() else {
+            return Task::none();
+        };
+        let others: Vec<_> = self.saves.on_their_way().cloned().collect();
+        super::writer::Writer::default().start("which file", move || reads.tell_from(&others))
     }
 
     /// Whether all that waits is an Open of a file that a save left to itself
@@ -1080,6 +1119,7 @@ impl Hani {
     /// Something else was asked for than the file that is waited for.
     fn put_the_open_aside(&mut self) {
         let (_, held) = self.saves.take_what_waits();
+        self.saves.known = None;
         if held.iter().any(|message| matches!(message, Message::OpenChosen(_))) {
             // The answer that let the document go was for that file.
             self.the_answer_stands(LetGoFor::AFile);
