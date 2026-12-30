@@ -23,13 +23,23 @@ use crate::volume::Volume;
 /// The brush, whose ball is not the pooling's.
 const RADIUS: f32 = 1.2;
 
-/// A long slab with a rod across it every four millimetres and a wash all
-/// over it, on a layer of its own under the one that is painted on.
-fn long() -> Volume {
+/// Half the length of a body long enough that most of it is away from the
+/// stamps, and of one that is only compared.
+const LONG: f32 = 20.0;
+const SHORT: f32 = 12.0;
+
+/// How far from the middle the rod is that the stamps are laid over.
+fn rod_of(half: f32) -> f32 {
+    half - 6.0
+}
+
+/// A slab twice `half` long with a rod across it every four millimetres and a
+/// wash all over it, on a layer of its own under the one that is painted on.
+fn slab(half: f32) -> Volume {
     let mut volume = Volume::new(VOXEL);
-    let (lo, hi) = (Vec3::new(-20.0, -1.5, -2.0), Vec3::new(20.0, 1.5, 2.0));
+    let (lo, hi) = (Vec3::new(-half, -1.5, -2.0), Vec3::new(half, 1.5, 2.0));
     volume.edit_box(lo, hi, |p, _| {
-        let along = (p.x + 20.0).rem_euclid(4.0) - 2.0;
+        let along = (p.x + half).rem_euclid(4.0) - 2.0;
         let rod = Vec3::new(along, p.y, 0.0).length() - 0.8;
         (p.y.min(rod) / VOXEL).clamp(INSIDE, OUTSIDE)
     });
@@ -56,9 +66,9 @@ enum Before {
 
 const EVERY: [Before; 4] = [Before::Nothing, Before::Asked, Before::Copying, Before::Running];
 
-/// A stroke of four stamps over the rod at x = -14, or at that and its
+/// A stroke of four stamps over the rod at x = -`rod`, or at that and its
 /// mirror across the middle.
-fn stamps(symmetry: Symmetry) -> Vec<WaitingStamp> {
+fn stamps(rod: f32, symmetry: Symmetry) -> Vec<WaitingStamp> {
     let brush = Brush { kind: BrushKind::Paint, radius: RADIUS, ..Brush::default() };
     let pigment =
         Pigment { colour: [240, 230, 210], opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
@@ -66,20 +76,25 @@ fn stamps(symmetry: Symmetry) -> Vec<WaitingStamp> {
     let lay = Lay { catch: Catch::Raised(dry), seed: 3, ..Lay::loaded(pigment) };
     (0..4)
         .map(|step| {
-            let at = Vec3::new(-14.6 + step as f32 * 0.4, 0.8, 0.1 * step as f32);
+            let at = Vec3::new(-rod - 0.6 + step as f32 * 0.4, 0.8, 0.1 * step as f32);
             let stamp = Stamp::new(at, Vec3::Y, BrushDirection::Add).with_tangent(Vec3::X);
             WaitingStamp { brush, stamp, lay, symmetry, centre: Vec3::ZERO }
         })
         .collect()
 }
 
-/// The body with `stamps` waiting on it, and their stroke, which has laid
-/// none of them.
-fn waiting(before: Before, stamps: &[WaitingStamp]) -> (Volume, PaintStroke) {
-    let mut volume = long();
+/// `body`, a `slab`, with `stamps` waiting on it, and their stroke, which has
+/// laid none of them. If the ball was used, it was over the rod at `rod`, and
+/// they are at the other end.
+fn waiting(
+    (body, rod): (&Volume, f32),
+    before: Before,
+    stamps: &[WaitingStamp],
+) -> (Volume, PaintStroke) {
+    let mut volume = body.duplicated(IVec3::ZERO);
     volume.take_dirty(&mut Vec::new());
     if before != Before::Nothing {
-        let far = Vec3::new(14.0, 0.8, 0.0);
+        let far = Vec3::new(rod, 0.8, 0.0);
         let _ = volume.relief_ready(ball_for(VOXEL, RADIUS), far, far);
         volume.ask_relief_ahead();
     }
@@ -124,15 +139,26 @@ fn shown(volume: &Volume) -> Vec<(IVec3, Rgba)> {
 /// which is then as it is where nothing is worked out in the background.
 #[test]
 fn finishing_under_the_stamps_shows_what_finishing_everything_does() {
+    let (body, rod) = (slab(SHORT), rod_of(SHORT));
+    let laid_at_once = |symmetry| {
+        let stamps = stamps(rod, symmetry);
+        let (mut volume, mut stroke) = waiting((&body, rod), Before::Nothing, &stamps);
+        stroke.lay_waiting(&mut volume, &stamps);
+        drop(volume.end_stroke());
+        volume.take_dirty(&mut Vec::new());
+        shown(&volume)
+    };
+    let (plain, mirrored) = (laid_at_once(Symmetry::OFF), laid_at_once(Symmetry::X));
     for (before, symmetry) in EVERY
         .into_iter()
         .map(|before| (before, Symmetry::OFF))
         .chain([(Before::Nothing, Symmetry::X)])
     {
-        let stamps = stamps(symmetry);
+        let stamps = stamps(rod, symmetry);
         let case = format!("{before:?}, mirrored {}", symmetry == Symmetry::X);
+        let at_once = if symmetry == Symmetry::X { &mirrored } else { &plain };
         let (everything, here) = in_background(|| {
-            let (mut everything, mut stroke) = waiting(before, &stamps);
+            let (mut everything, mut stroke) = waiting((&body, rod), before, &stamps);
             everything.finish_relief();
             for stamp in &stamps {
                 stroke.lay(&mut everything, stamp);
@@ -140,7 +166,7 @@ fn finishing_under_the_stamps_shows_what_finishing_everything_does() {
             drop(everything.end_stroke());
             everything.take_dirty(&mut Vec::new());
 
-            let (mut here, mut stroke) = waiting(before, &stamps);
+            let (mut here, mut stroke) = waiting((&body, rod), before, &stamps);
             stroke.lay_waiting(&mut here, &stamps);
             drop(here.end_stroke());
             here.take_dirty(&mut Vec::new());
@@ -149,9 +175,8 @@ fn finishing_under_the_stamps_shows_what_finishing_everything_does() {
             let mut under = 0;
             for ((at, a), (_, b)) in shown(&everything).into_iter().zip(shown(&here)) {
                 let along = at.x as f32 * VOXEL;
-                let near = (-15.0..-13.0).contains(&along)
-                    || symmetry == Symmetry::X && (13.0..15.0).contains(&along);
-                if near {
+                let to_the_rod = if symmetry == Symmetry::X { along.abs() } else { -along } - rod;
+                if to_the_rod.abs() < 1.0 {
                     assert_eq!(a, b, "{case}: shown at {at}, before any frame");
                     under += 1;
                 }
@@ -162,13 +187,8 @@ fn finishing_under_the_stamps_shows_what_finishing_everything_does() {
             settle(&mut everything);
             (everything, here)
         });
-        assert!(shown(&everything) == shown(&here), "{case}: settled, it shows other paint");
-
-        let (mut at_once, mut stroke) = waiting(Before::Nothing, &stamps);
-        stroke.lay_waiting(&mut at_once, &stamps);
-        drop(at_once.end_stroke());
-        at_once.take_dirty(&mut Vec::new());
-        assert!(shown(&at_once) == shown(&here), "{case}: not as laid at once");
+        assert!(shown(&here) == *at_once, "{case}: settled, it is not as laid at once");
+        assert!(shown(&everything) == *at_once, "{case}: finished whole, it is not either");
     }
 }
 
@@ -178,15 +198,16 @@ fn finishing_under_the_stamps_shows_what_finishing_everything_does() {
 #[test]
 fn finishing_the_stamps_works_nothing_out_away_from_them() {
     let ball = ball_for(VOXEL, RADIUS);
+    let body = slab(LONG);
     let whole = {
-        let volume = long();
+        let volume = body.duplicated(IVec3::ZERO);
         let read = |ball: f32| counted_here(|| drop(volume.relief(ball))).1.rolled;
         read(ball) + read(volume.pooling_reach())
     };
     for before in EVERY {
-        let stamps = stamps(Symmetry::OFF);
+        let stamps = stamps(rod_of(LONG), Symmetry::OFF);
         in_background(|| {
-            let (mut volume, mut stroke) = waiting(before, &stamps);
+            let (mut volume, mut stroke) = waiting((&body, rod_of(LONG)), before, &stamps);
             let ((), did) = counted_here(|| {
                 stroke.lay_waiting(&mut volume, &stamps);
                 drop(volume.end_stroke());
@@ -207,12 +228,13 @@ fn finishing_the_stamps_works_nothing_out_away_from_them() {
 /// asked for all over the body as with none.
 #[test]
 fn finishing_the_films_works_out_no_brush_s_ball() {
-    let mut volume = long();
+    let body = slab(SHORT);
+    let mut volume = body.duplicated(IVec3::ZERO);
     volume.take_dirty(&mut Vec::new());
     let at_once = shown(&volume);
     in_background(|| {
         let [alone, beside_a_ball] = [Before::Nothing, Before::Asked].map(|before| {
-            let (mut volume, _) = waiting(before, &[]);
+            let (mut volume, _) = waiting((&body, rod_of(SHORT)), before, &[]);
             assert!(volume.films_wait_for_relief(), "the fixture");
             let ((), did) = counted_here(|| volume.finish_films());
             assert!(!volume.films_wait_for_relief(), "{before:?}: a film still waits");

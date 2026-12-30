@@ -47,11 +47,12 @@ and refuses a tool that does not match it, because a mismatch builds and
 then fails in the browser. The page is `web/index.html`; it says so plainly
 when the browser has no WebGPU.
 
-It is built with WebAssembly's vector instructions (`simd128`), which the
-script asks for and a plain `cargo build` for `wasm32` does not. A browser
-without them could not load the page, and there is none it is meant for: Chrome
-has had them since 91, Firefox since 89 and Safari since 16.4, and WebGPU came
-later in all three. What they give is in `docs/PERFORMANCE.md`.
+It is built with WebAssembly's vector instructions (`simd128`), which
+`scripts/web-flags.sh` says for the build and for the lint, and a plain
+`cargo build` for `wasm32` does not. A browser without them could not load the
+page, and there is none it is meant for: Chrome has had them since 91, Firefox
+since 89 and Safari since 16.4, and WebGPU came later in all three. What they
+give is in `docs/PERFORMANCE.md`.
 
 ## What it needed
 
@@ -159,7 +160,11 @@ is critical too."* Both are there.
   not `localStorage`, which holds a few megabytes of text: the starting ball
   is 40 MB. Names and sizes are in one object store and the bytes in
   another, so the list does not read the bytes. The JavaScript is compiled
-  into the module (`web.rs`), so the page needs nothing of its own.
+  into the module (`web.js`, by `web.rs`), so the page needs nothing of its own.
+  `scripts/web_store_test.py` runs that file in a Chrome or Chromium that is
+  on the machine, against its own IndexedDB, two tabs at once among the cases;
+  `web-store.yml` does in CI, where the file, `web.rs` or the test changed.
+  The application itself is not started there.
 - **The unsaved-work prompt's Save** keeps the sculpt in the browser, under
   the date and time if it has no name yet, and goes on to what was asked
   only when the browser says it has the bytes, and only if nothing has
@@ -281,7 +286,7 @@ on in `about:config`, which the message now says too.
 
 The browser build compiles paths the desktop does not, so it is linted on
 its own: `cargo clippy --workspace --target wasm32-unknown-unknown` under
-`-D warnings`, in CI and in the gate, and the Pages and release builds run
+`-D warnings` and the page's own flags (`scripts/web-flags.sh`), in CI and in the gate, and the Pages and release builds run
 with `-D warnings`. In a browser the updater's machinery is unreachable (its
 entry points refuse there), so `update.rs` and `update/apply.rs` allow dead
 code on that target only; natively every item in them is used.
