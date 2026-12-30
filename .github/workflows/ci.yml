@@ -192,16 +192,24 @@ jobs:
           fi
 
       # Issue 321. A test that makes a device passes when it skips, and a skip
-      # here is a check that has stopped checking. Not in the gate: it would
-      # make the devices on the desktop it runs from.
+      # here is a check that has stopped checking. Each is asked for by its
+      # name, so that one deleted, ignored or renamed is missed as well. Not in
+      # the gate: it would make the devices on the desktop it runs from.
       - name: The virtual devices were read
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: |
-          log="$RUNNER_TEMP/tests.log"
-          if grep "skipping a_virtual_" "$log" || ! grep "running a_virtual_" "$log"; then
-            echo "A test made no virtual device here, or could not read it."
-            exit 1
-          fi
+          failed=0
+          for test in \
+            a_virtual_pen_is_read_back_as_it_was_described \
+            a_virtual_puck_is_found_and_drives_the_camera \
+            a_virtual_tablet_is_found_and_its_pressure_reaches_the_brush
+          do
+            if ! grep "running $test: " "$RUNNER_TEMP/tests.log"; then
+              echo "$test did not read a virtual device here."
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       # hani-core must stay free of UI, windowing and GPU dependencies. That
       # is what keeps the shell choice reversible: swapping Iced for something

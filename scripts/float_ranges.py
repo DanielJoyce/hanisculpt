@@ -354,11 +354,12 @@ def constants(text):
 
 def is_a_sum(words):
     """Whether a sign stands outside the brackets of an end, so that one put
-    before it is of its first part alone: `-a + b` is not `-(a + b)`."""
+    before it is of its first part alone: `-a + b` is not `-(a + b)`. The sign
+    of a factor, as in `a * -2.0`, is none of these."""
     depth = 0
-    for word in words:
+    for before, word in zip([None, *words], words):
         depth += (word in PAIR) - (word in ENDS)
-        if depth == 0 and word in ("+", "-"):
+        if depth == 0 and word in ("+", "-") and before not in ("*", "/"):
             return True
     return False
 

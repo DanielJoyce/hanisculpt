@@ -72,6 +72,7 @@ ALLOWED = {
     "as far below zero as above": "proptest! { fn a(x in -0.3f32..0.3) {} }",
     "the same, of a name": "const FAR: f32 = 0.3; proptest! { fn a(x in -FAR..FAR) {} }",
     "the same, of a sum in brackets": "fn s(a: f32, b: f32) -> impl Strategy { -(a + b)..(a + b) }",
+    "the same, of a factor's sign": "fn s(a: f32) -> impl Strategy { -a * -2.0f32..a * -2.0f32 }",
     "in whole steps": "proptest! { fn a(x in 0.5f32..2.0) {} }",
     "of whole numbers": "proptest! { fn a(n in 3..70usize, m in 1..=9, i in -7i32..90) {} }",
     "all the floats of a kind": "proptest! { fn a(x in prop::num::f32::NORMAL, y in any::<f32>()) {} }",

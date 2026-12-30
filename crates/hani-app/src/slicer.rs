@@ -256,6 +256,10 @@ pub(crate) fn find(places: &Places) -> Option<PathBuf> {
     candidates.into_iter().find(|path| path.is_file())
 }
 
+/// What comes before a release, the earliest first, as a name says it after
+/// the version.
+const STAGES: [&str; 3] = ["alpha", "beta", "rc"];
+
 /// What orders AppImages by their names, the newest greatest, a field at a
 /// time from the first.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -266,11 +270,10 @@ struct Age {
     /// A number at a time, so that 2.10 is after 2.9. A name without one, as
     /// `OrcaSlicer_nightly`, has none, which is before any.
     version: Vec<u64>,
-    /// Nothing follows the version, as `-beta` would.
-    release: bool,
-    /// The letters of what follows, and then its numbers, so that `-rc10` is
-    /// after `-rc2`, and either after `_beta`.
-    stage: String,
+    /// The place in [`STAGES`] of a word that follows the version, or past
+    /// them all: a release, whatever else follows, as `(1)` or `_Linux`.
+    stage: usize,
+    /// The numbers that follow, so that `-rc10` is after `-rc2`.
     build: Vec<u64>,
     path: PathBuf,
 }
@@ -286,13 +289,16 @@ fn age_of(image: &Path) -> Age {
         .split(|c: char| !(c.is_ascii_digit() || c == '.'))
         .rfind(|piece| numbers(piece).len() > 1)
         .unwrap_or_default();
-    let after = name.rsplit_once(version).map_or("", |(_, after)| after);
+    let after = name.rsplit_once(version).map_or("", |(_, after)| after).to_lowercase();
+    // A word at a time: there is an `rc` in `aarch64`.
+    let stage = after
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .find_map(|word| STAGES.iter().position(|stage| *stage == word));
     Age {
         plain: name == "OrcaSlicer",
         version: numbers(version),
-        release: after.is_empty(),
-        stage: after.to_lowercase().chars().filter(char::is_ascii_alphabetic).collect(),
-        build: numbers(after),
+        stage: stage.unwrap_or(STAGES.len()),
+        build: numbers(&after),
         path: image.to_path_buf(),
     }
 }
