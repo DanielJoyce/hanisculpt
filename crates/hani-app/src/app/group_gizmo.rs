@@ -53,7 +53,8 @@ impl Hani {
             self.doc.node(row).filter(|node| !node.is_body()).map(|node| node.id);
     }
 
-    /// A body was picked on the model: the folder is put down.
+    /// A body was picked on the model or added to it, or another document
+    /// took this one's place: the folder is put down.
     pub(super) fn body_picked(&mut self) {
         self.group_gizmo.folder_in_hand = None;
     }
@@ -198,7 +199,7 @@ impl Hani {
 
     /// Put the gizmo on a folder away: one entry holding every field it
     /// moved, or, abandoned, every field put back.
-    pub(super) fn disarm_group(&mut self, commit: bool, placement: Similarity) {
+    pub(super) fn disarm_group(&mut self, folder: NodeId, commit: bool, placement: Similarity) {
         if self.group_gizmo.bases.is_empty() {
             return;
         }
@@ -213,9 +214,8 @@ impl Hani {
                 .map(|(body, volume)| hani_core::Change::WholeVolume { body, volume })
                 .collect();
             changes.extend(self.move_frames(&bodies, placement));
-            let before = self.history.stats();
-            self.history.push(hani_core::Entry::new(changes));
-            self.record_history(before);
+            let name = format!("moved {}", self.body_name(folder));
+            self.commit(hani_core::Entry::new(changes), name);
             return;
         }
         if self.restore_group() {
@@ -288,6 +288,7 @@ mod tests {
         assert!(app.gizmo.is_none());
         assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for the folder");
         update(&mut app, Message::Undo);
+        assert_eq!(app.status, "undid: moved Pair");
         for (body, was) in bodies.iter().zip(&before) {
             assert!((middle(&app, *body) - *was).length() < 1e-3, "{body:?} not put back");
         }

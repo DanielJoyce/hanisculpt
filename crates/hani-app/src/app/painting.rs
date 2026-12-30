@@ -263,9 +263,8 @@ impl Hani {
         if self.painting.mode == PaintMode::Erase {
             return PaintMode::Erase;
         }
-        let layers = self.doc.active_volume().layers();
-        match layers.metas().get(layers.active()).map(|meta| meta.blend) {
-            Some(hani_core::paint::layers::Blend::Glaze) => PaintMode::Glaze,
+        match self.doc.active_volume().layers().active_blend() {
+            hani_core::paint::layers::Blend::Glaze => PaintMode::Glaze,
             _ => PaintMode::Paint,
         }
     }
@@ -286,10 +285,9 @@ impl Hani {
         if !film || self.painting.mode == PaintMode::Erase {
             return self.touch.kind;
         }
-        let layers = self.doc.active_volume().layers();
-        match layers.metas().get(layers.active()).map(|meta| meta.blend) {
-            Some(Blend::Wash) => PaintTouch::Wash,
-            Some(Blend::Contrast) => PaintTouch::Contrast,
+        match self.doc.active_volume().layers().active_blend() {
+            Blend::Wash => PaintTouch::Wash,
+            Blend::Contrast => PaintTouch::Contrast,
             _ => PaintTouch::Loaded,
         }
     }
@@ -978,7 +976,7 @@ mod tests {
         // layer and in Erase. An Erase case coats in Paint first, so that
         // there is something to take off.
         // A varnish in hand on a paint layer is had only while erasing:
-        // another layer chosen or added puts it down, and Paint with it in
+        // another layer or another body puts it down, and Paint with it in
         // hand suits the layer to it (`Hani::varnish_follows_the_layer`).
         type Road = Box<dyn Fn(&mut Hani)>;
         let cases: [(&str, bool, bool, Road); 13] = [

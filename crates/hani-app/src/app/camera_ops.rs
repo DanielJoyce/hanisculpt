@@ -341,6 +341,15 @@ impl Hani {
         }
 
         let started = Instant::now();
+        // What is up over the model by where its points were. A resize
+        // carries these along (`app/working_size.rs`); after a turn they are
+        // asked for again.
+        self.drop_the_ring();
+        self.measure.forget_the_points();
+        self.together_at_once();
+        // SIZE AND FACING's choice was spent on the model as it stood (issue
+        // 346). Its own turn says so again, after this.
+        self.facing.spent = false;
         self.doc.rotate(rotation);
         self.unsaved = true;
         // Every entry names a brick of a volume that no longer exists, exactly

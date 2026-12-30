@@ -125,7 +125,7 @@ fn a_shape_placed_in_sculpt_says_so_and_how_it_is_joined() {
     assert_eq!(app.desk.now, Workspace::Sculpt);
     choose(&mut app, Insert::Shape(Form::Ball));
     drag(&mut app, Vector::new(60.0, 0.0));
-    assert!(app.inserts.placed.is_some(), "the shape was not placed");
+    assert!(app.waiting_shape().is_some(), "the shape was not placed");
     assert_eq!(app.status, "Ball placed, adding: joined when done");
     assert_eq!(shown(&app), app.status);
     assert_eq!(app.prompt(), Some(PLACED));
@@ -475,7 +475,7 @@ fn a_drag_held_at_its_largest_is_shown_over_what_its_press_said() {
     let mut app = app();
     choose(&mut app, Insert::Shape(Form::Ball));
     drag(&mut app, Vector::new(60.0, 0.0));
-    assert!(app.inserts.placed.is_some(), "the shape was not placed");
+    assert!(app.waiting_shape().is_some(), "the shape was not placed");
     choose(&mut app, Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud)));
     let from = Vector::new(550.0, 300.0);
     move_to(&mut app, from);

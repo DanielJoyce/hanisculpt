@@ -2757,11 +2757,9 @@ impl Hani {
         }
         let shown = self.saved_nodes();
         let before = self.body_ids();
-        let layer = self.layer_in_hand();
         match self.history.undo(&mut self.doc, &shown) {
             UndoOutcome::Applied(_) => {
                 self.after_history_step(&before);
-                self.varnish_follows_the_layer(layer);
                 self.status = step_said("undid", self.history.redo_name());
             }
             UndoOutcome::Refused(node) => self.refuse_history_step("undo", node),
@@ -2785,11 +2783,9 @@ impl Hani {
         }
         let shown = self.saved_nodes();
         let before = self.body_ids();
-        let layer = self.layer_in_hand();
         match self.history.redo(&mut self.doc, &shown) {
             UndoOutcome::Applied(_) => {
                 self.after_history_step(&before);
-                self.varnish_follows_the_layer(layer);
                 self.status = step_said("redid", self.history.undo_name());
             }
             UndoOutcome::Refused(node) => self.refuse_history_step("redo", node),
@@ -3081,6 +3077,8 @@ impl Hani {
         // A row added opens the panel that holds it. See `app/folds.rs`.
         let rows = folds::may_add_rows(&message).then(|| self.rows());
         let parting = self.tool == Tool::Part;
+        let layer = self.layer_in_hand();
+        let placing = self.placing_in();
         // One message is one change of tool, with the messages it sends and
         // with what the mode makes of the tool: the numbers of a tool passed
         // through on the way are neither put away nor first brought out. Not
@@ -3093,12 +3091,15 @@ impl Hani {
             Some(released) => Task::batch([paid, left, task, self.dispatch(released)]),
             None => Task::batch([paid, left, task]),
         };
+        // Another layer or another body is where a stroke goes. See
+        // `app/layers.rs`.
+        self.varnish_follows_the_layer(layer);
         if let Some(rows) = rows {
             self.open_where_rows_were_added(rows);
         }
         // An insert put away is done with the shape it placed. See
         // `app/placed.rs`.
-        self.finish_placed_when_put_away();
+        self.finish_placed_when_put_away(placing);
         // What the open mode does with a drag is the mode's: see
         // `app/workspace.rs`. Of the outermost message, and of a frame.
         let task = match said_before {
@@ -3919,35 +3920,27 @@ impl Hani {
                 // model, so it can arrive outside the view.
                 //
                 // Only when a body was actually added: `add_primitive` refuses
-                // on the body ceiling and on the mesh pool, and arming a gizmo
-                // over a refusal would light a mode for a body that does not
-                // exist. And only from Sculpt, so adding a primitive mid-mask
-                // or with a cut armed does not silently change what the next
-                // drag does.
+                // on the body ceiling and on the mesh pool. And in Transform
+                // alone, whose tool it is (issue 364): in Sculpt and in Print
+                // the tool in hand stays (issue 345), and a body added there is
+                // moved in Transform. A shape to set down stays in hand, so
+                // that an add does not change what the next drag does, and so
+                // does the revolve's axis. The measure is put down, as by any
+                // other button of the rail: it is what Transform falls back on
+                // where the body in hand cannot take a gizmo.
                 //
-                // And not in Sculpt's workspace, whose rail has no Transform
-                // tool (issue 345): a body added there from STRUCTURE keeps
-                // the brush in hand, and is moved in Transform.
-                //
-                // Found for issue 345: with no folder in hand this arm is
-                // refused in every workspace, "that body is hidden",
-                // because `shown` is published after `dispatch` (see
-                // `update_once`) and is one entry short here. With a
-                // folder in hand `arm_gizmo` arms the folder's gizmo, which
-                // has no such check, and the arm goes through: there the
-                // Sculpt condition is what keeps the brush in hand
-                // (`model_tab`'s test of an add in Sculpt, with a folder).
+                // The tool alone is taken up here. The gizmo is armed after
+                // the message, as for a row chosen (see `update_once`): armed
+                // here it was refused, "that body is hidden", because `shown`
+                // is published after `dispatch` and is one entry short.
                 if self.doc.body_count() > before
                     && self.tool == Tool::Sculpt
-                    && self.desk.now != crate::message::Workspace::Sculpt
+                    && self.desk.now == crate::message::Workspace::Transform
+                    && !self.inserting()
+                    && !self.revolve.armed
                 {
-                    if let Err(why) = self.arm_gizmo() {
-                        // Not a failure of the add, so the add's own status
-                        // line survives and this is only logged.
-                        log::info!("the new primitive kept the sculpt tool: {why}");
-                    } else {
-                        self.retool(|app| app.tool = Tool::Transform);
-                    }
+                    self.measure_changed(crate::message::MeasureMessage::Armed(false));
+                    self.retool(|app| app.tool = Tool::Transform);
                 }
             }
             Message::BodyDeleted => self.delete_active_body(),
@@ -4447,6 +4440,11 @@ mod saving_tests;
 // `app/save_under_way_tests.rs`.
 #[cfg(test)]
 mod save_under_way_tests;
+// What names a row, a layer or a point of the document, held past the thing
+// it names (issues 360, 584, 346, 339, 364). See
+// `app/names_that_outlive_tests.rs`.
+#[cfg(test)]
+mod names_that_outlive_tests;
 // A crash net this build refuses (issue 535). See `app/net_tests.rs`.
 #[cfg(test)]
 mod net_tests;
