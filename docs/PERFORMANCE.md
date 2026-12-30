@@ -5172,6 +5172,81 @@ build machine the test's processor time (`time`, the load about 8 to 15) went
 from about 38 s, the mean of four, to 17 to 18.5 s, three runs. No case is
 dropped, and no cap is changed.
 
+### A yardstick for the caps (2026-12-30, issue 881)
+
+Pull requests 875 and 876 went red on the caps with every test passed, on an
+EPYC 9V74 that was 24 to 28 in a hundred slower than that model usually is. So
+the caps go by how fast the runner is, and not by its processor's name: every
+six seconds or so, before it starts a test, `scripts/test_cost.py run` times
+`scripts/yardstick.rs`, and the caps are held against the middle of the times.
+
+**Measured** with eight Linux jobs of one commit (61ce6caa, run 52802274971),
+which fell on four models. The yardstick is the median of 131 to 214 readings
+a job, in milliseconds of processor time; the tests are in seconds of it.
+
+| Processor of the runner | Yardstick | Engine | Application | Offscreen | `hostile_meshes` |
+|---|---:|---:|---:|---:|---:|
+| AMD EPYC 9V45 | 20.4 | 405 | 806 | 134 | 13.5 |
+| AMD EPYC 9V45 | 20.5 | 417 | 816 | 136 | 13.8 |
+| AMD EPYC 9V45 | 21.2 | 427 | 838 | 135 | 14.2 |
+| AMD EPYC 9V45 | 22.4 | 441 | 892 | 138 | 14.4 |
+| Intel Xeon 6973P-C | 26.1 | 513 | 1,030 | 147 | 19.8 |
+| AMD EPYC 9V74 | 28.4 | 576 | 1,117 | 174 | 20.2 |
+| AMD EPYC 9V74 | 28.6 | 579 | 1,124 | 176 | 20.4 |
+| AMD EPYC 7763 | 34.9 | 726 | 1,397 | 211 | 26.9 |
+
+Over the yardstick, the engine's seconds are within 3.3 in a hundred of their
+mean in every job and the application's within 1.1. The offscreen tests' are 9
+under to 7 over: they go by it less steeply, so 28 s of their cap is fixed. The
+caps of the engine and the application are 11 to 17 in a hundred over these
+figures, the offscreen tests' 14 to 29 and `hostile_meshes`' 30 to 56, and at a
+model's least reading (below) no cap and no limit of one test is over what it
+was there. A test of 40 s is over its limit at every model's (arithmetic).
+
+**What the yardstick is.** Four pieces of work in one process: passes over a
+small cube of floats and over a large one, memory touched for the first time,
+and a table with many small allocations. Tried beside them and dropped: a loop
+of Python and a run of zlib, which were up to 9 in a hundred out for the
+application, and pairs of the four. **It is kept as it was measured:** built
+with two of the four alone, the large cube took a sixth less time and the table
+a quarter more. A new compiler may move it too, so a change of
+`rust-toolchain.toml` that turns the caps red wants this table again.
+
+**It does not fit every model.** On the container the agents build on (an Intel
+Xeon at 2.1 GHz) the engine took 22.8 to 24.2 s for each millisecond of it,
+against 19.7 to 20.8 on GitHub's four: just over the cap. So each model has a
+least reading (`AT_LEAST`), and a model with none has caps half as high again,
+with a warning. GitHub gives out three models that the eight jobs did not fall
+on; theirs are worked out from the caps they had, until a job there at its
+usual speed reads the yardstick.
+
+**A slow runner of a model that is usually faster** was not among the eight, and
+crowding the container (the engine's tests at two and at four a time, and at
+four beside two programs that go through memory) did not slow it. The jobs of
+the pull request fell on one. By then `main` had the brushes' pictures (below),
+which made the application's tests cheaper:
+
+| Processor of the runner | Yardstick | Engine | Application | Offscreen | `hostile_meshes` |
+|---|---:|---:|---:|---:|---:|
+| AMD EPYC 9V74, as usual | 28.6 | 561 | 967 | 176 | 21 |
+| **AMD EPYC 9V45, slow** | 29.3 | 576 | 1,000 | 189 | 20 |
+| Intel Xeon Platinum 8573C, slow | 34.3 | 678 | 1,177 | 188 | 26 |
+
+On the slow 9V45 the engine took 31 to 42 in a hundred more than in the four
+jobs above and the yardstick read 31 to 44 more. Every test passed, and by the
+caps before these it would have been red for two binaries: 576 s of 492 for the
+engine and 189 of 178 for the offscreen tests. The caps here were 675 and 210.
+(The 8573C is called slow by its engine, 678 s where another job of the day
+took 538.)
+
+The application's seconds are 33.8 to 34.3 for each millisecond in these three,
+where they were 39.3 to 40.0, so its cap is 975 for the 1,125 that the eight jobs
+gave: 14 in a hundred over (arithmetic).
+
+**What it costs:** a reading every six seconds over the 412 to 699 s that the
+eight test steps took is 1.4 to 4.1 s of processor time (arithmetic; the eight
+read it every three).
+
 ### The brushes' pictures (2026-12-30)
 
 What "What a test's start reads" could not account for. Each test was run in one shared
