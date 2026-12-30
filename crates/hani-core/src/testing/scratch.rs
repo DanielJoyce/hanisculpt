@@ -51,9 +51,10 @@ impl Scratch {
         }
     }
 
-    /// Whether `path` is of something in a folder this process made in the
-    /// temporary directory, as it is written: a link in one is, whatever it
-    /// leads to, and a path that climbs out by `..` is not.
+    /// Whether `path` is of something in a folder of this process's in the
+    /// temporary directory, by the folder's name and as the path is written:
+    /// a link in one is, whatever it leads to, and a path that climbs out by
+    /// `..` is not. The disk is not asked.
     pub fn holds(path: &Path) -> bool {
         let Ok(rest) = path.strip_prefix(std::env::temp_dir()) else { return false };
         let parts: Option<Vec<&str>> = rest

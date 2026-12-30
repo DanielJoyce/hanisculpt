@@ -48,7 +48,9 @@ mod tests {
         let own = folder.join("bin/program");
         assert!(program(&own).is_ok());
         let climbing = folder.join("../program");
-        let elsewhere = std::env::current_exe().expect("the test binary");
+        // Nothing is there, so that nothing starts where the stop is missing:
+        // this binary, say, would run every test there is.
+        let elsewhere = std::env::current_exe().expect("the test binary").join("nothing");
         for outside in [&climbing, &elsewhere, &folder.to_path_buf(), &"true".into()] {
             assert!(program(outside).is_err(), "{} would be started", outside.display());
         }

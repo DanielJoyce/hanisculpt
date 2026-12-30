@@ -1219,7 +1219,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
     fn only_a_model_file_is_handed_over() {
         // The guard that keeps this from becoming a way to open an arbitrary
         // file with an arbitrary program.
@@ -1232,13 +1231,16 @@ mod tests {
         // `echo` here cut another test's line in two in CI.
         let folder = Scratch::new("slicer-opened");
         let slicer = folder.join("slicer");
-        std::os::unix::fs::symlink("/usr/bin/true", &slicer).expect("a link");
-        assert!(open(&slicer, Path::new("/tmp/x.hani")).is_err());
-        assert!(open(&slicer, Path::new("/tmp/x")).is_err());
-        assert!(open(&slicer, Path::new("/tmp/x.sh")).is_err());
-        // And the ones it will: the program above exists on this machine, so
-        // these exercise the spawn as well as the check.
-        assert!(open(&slicer, Path::new("/tmp/x.stl")).is_ok());
-        assert!(open(&slicer, Path::new("/tmp/x.3MF")).is_ok(), "the check is case insensitive");
+        for other in ["/tmp/x.hani", "/tmp/x", "/tmp/x.sh"] {
+            let refused = open(&slicer, Path::new(other)).expect_err(other);
+            assert!(refused.contains("is not a model"), "{other}: {refused}");
+        }
+        // And the ones it will, which exercise the spawn as well as the check.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/usr/bin/true", &slicer).expect("a link");
+            assert!(open(&slicer, Path::new("/tmp/x.stl")).is_ok());
+            assert!(open(&slicer, Path::new("/tmp/x.3MF")).is_ok(), "the check ignores case");
+        }
     }
 }
