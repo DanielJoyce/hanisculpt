@@ -20,7 +20,7 @@ use crate::app::save_waits::SaveWaits;
 use crate::message::WaitChoice;
 
 /// How many ways there are to name a file: the last is the first one's, by a
-/// link to its folder.
+/// link to its folder (by the same name where a link is not to be had).
 const NAMES: usize = 3;
 
 /// One thing done. A file is by its place in [`Run::names`].
@@ -81,7 +81,7 @@ impl Run {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&real, &link).expect("a link to it");
         #[cfg(not(unix))]
-        let link = real.join("..").join("real");
+        let link = real.clone();
         let names = [real.join("a.hani"), real.join("b.hani"), link.join("a.hani")];
         with_ball(30.0).save_project(&names[0]);
         with_ball(35.0).save_project(&names[1]);
