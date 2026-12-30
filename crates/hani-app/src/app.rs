@@ -4494,6 +4494,8 @@ mod sketch_shade_tests;
 // `app/sketch_stroke_tests.rs`.
 #[cfg(test)]
 mod sketch_stroke_tests;
+#[cfg(test)]
+mod slicer_tests;
 // That stroke laid over the frames after it (issue 414). See
 // `app/sketch_stroke_frames_tests.rs`.
 #[cfg(test)]

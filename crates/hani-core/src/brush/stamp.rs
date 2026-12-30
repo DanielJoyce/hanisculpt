@@ -1056,10 +1056,11 @@ mod tests {
     use crate::mask::PROTECTED;
     use crate::testing::{
         Kept, assert_marked_no_more_than, assert_marked_where_drawn_differently, assert_same_field,
-        meshes, painted_cells, stored_mask,
+        float_in, meshes, painted_cells, stored_mask,
         tally::{Grid, counted},
     };
     use proptest::prelude::*;
+    use proptest::test_runner::TestCaseResult;
     use std::collections::BTreeSet;
 
     const VOXEL: f32 = 0.5;
@@ -2332,6 +2333,115 @@ mod tests {
         assert!(before.changes(&volume).all_voxels() > 0, "nothing was pressed");
     }
 
+    /// What [`passing_over_bricks_changes_nothing_of_a_press`] draws: up to
+    /// three presses of one gesture on a body, and perhaps one more
+    /// somewhere else.
+    #[derive(Debug, Clone)]
+    struct Drawn {
+        /// A ball, a thin plate or a slab.
+        body: usize,
+        out: (f32, f32, f32),
+        leans: Vec<(f32, f32, f32)>,
+        turns: Vec<(f32, f32, f32)>,
+        /// Nought is a top along the facing, one a rounding off it.
+        along: Vec<u8>,
+        sizes: Vec<f32>,
+        shares: Vec<f32>,
+        /// Whether the presses share the first one's facing and share.
+        one_facing: bool,
+        presses: usize,
+        mirrors: u8,
+        elsewhere: (f32, f32, f32),
+    }
+
+    /// The rule of [`passing_over_bricks_changes_nothing_of_a_press`], of
+    /// one case.
+    fn passes_over_nothing_it_changes(drawn: Drawn) -> TestCaseResult {
+        let Drawn {
+            body,
+            out,
+            leans,
+            turns,
+            along,
+            sizes,
+            shares,
+            one_facing,
+            presses,
+            mirrors,
+            elsewhere,
+        } = drawn;
+        const BALL: f32 = 14.0;
+        let out = Vec3::from(out);
+        prop_assume!(out.length() > 0.2);
+        // A ball; a plate 3 mm through, which most stamps' fades go
+        // through; and a slab whose far face is in a brick of its own.
+        let (make, top): (&dyn Fn() -> Volume, f32) = match body {
+            0 => (&|| ball(0.25, BALL), 0.0),
+            1 => (&|| plate_of(0.25, 1.5, 3.0), 1.5),
+            _ => (&|| plate_of(0.25, 4.4, 4.5), 4.4),
+        };
+        // Where a stamp goes on the body, and which way the body faces
+        // there.
+        let on = |toward: Vec3| {
+            if body == 0 {
+                let toward = toward.normalize();
+                (toward * BALL, toward)
+            } else {
+                (Vec3::new(toward.x * 9.0, toward.y * 9.0, top), Vec3::Z)
+            }
+        };
+        let (centre, outward) = on(out);
+        let mut symmetry = Symmetry::OFF;
+        for (bit, axis) in MirrorAxis::ALL.into_iter().enumerate() {
+            symmetry = symmetry.with_axis(axis, mirrors & (1 << bit) != 0);
+        }
+        // Four and eight stamps, each asked for at every voxel of every
+        // box, were nearly all of what the test took, and how many such
+        // cases a run drew was what it took by. So under one mirror none
+        // is above 4 mm here, under two none above 3 and under three none
+        // above 2; up to 6.75 mm there are four drags under one mirror
+        // and four under two, and `a_drag_mirrored_in_all_three_...`.
+        let share = [1.0, 0.8, 0.6, 0.4][mirrors.count_ones() as usize];
+        let sizes: Vec<f32> = sizes.iter().map(|size| size * share).collect();
+        let mut steps: Vec<Do> = (0..presses)
+            .map(|index| {
+                // As the application drags one: the facing and the
+                // share of the press. Or each press its own.
+                let own = if one_facing { 0 } else { index };
+                let facing = (outward + Vec3::from(leans[own])).normalize();
+                // Two turns in five are along the facing, or a rounding
+                // off it.
+                let up = match along[index] {
+                    0 => facing * 2.0,
+                    1 => facing + Vec3::from(turns[index]) * 1.0e-8,
+                    _ => Vec3::from(turns[index]),
+                };
+                Do::Press(Placement {
+                    centre,
+                    normal: facing,
+                    up,
+                    radius: sizes[index],
+                    height: sizes[index] * shares[own],
+                })
+            })
+            .collect();
+        let elsewhere = Vec3::from(elsewhere);
+        if elsewhere.length() > 0.2 {
+            let (centre, normal) = on(elsewhere);
+            steps.push(Do::Next);
+            steps.push(Do::Press(Placement {
+                centre,
+                normal,
+                up: Vec3::Y,
+                radius: sizes[0],
+                height: sizes[0] * shares[0],
+            }));
+        }
+        let rivet = Alpha::built_in(BuiltIn::Rivet);
+        both_ways(make, &rivet, &steps, symmetry, "a press on a body");
+        Ok(())
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(14))]
 
@@ -2358,82 +2468,107 @@ mod tests {
             leans in prop::collection::vec((-0.3_f32..0.3, -0.3_f32..0.3, -0.3_f32..0.3), 3),
             turns in prop::collection::vec((-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0), 3),
             along in prop::collection::vec(0_u8..5, 3),
-            sizes in prop::collection::vec(0.3_f32..5.0, 3),
+            sizes in prop::collection::vec(float_in(0.3..5.0), 3),
             shares in prop::collection::vec(-1.5_f32..1.5, 3),
             one_facing in any::<bool>(),
             presses in 1_usize..=3,
             mirrors in 0_u8..8,
             elsewhere in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
         ) {
-            const BALL: f32 = 14.0;
-            let out = Vec3::from(out);
-            prop_assume!(out.length() > 0.2);
-            // A ball; a plate 3 mm through, which most stamps' fades go
-            // through; and a slab whose far face is in a brick of its own.
-            let (make, top): (&dyn Fn() -> Volume, f32) = match body {
-                0 => (&|| ball(0.25, BALL), 0.0),
-                1 => (&|| plate_of(0.25, 1.5, 3.0), 1.5),
-                _ => (&|| plate_of(0.25, 4.4, 4.5), 4.4),
-            };
-            // Where a stamp goes on the body, and which way the body faces
-            // there.
-            let on = |toward: Vec3| {
-                if body == 0 {
-                    let toward = toward.normalize();
-                    (toward * BALL, toward)
-                } else {
-                    (Vec3::new(toward.x * 9.0, toward.y * 9.0, top), Vec3::Z)
-                }
-            };
-            let (centre, outward) = on(out);
-            let mut symmetry = Symmetry::OFF;
-            for (bit, axis) in MirrorAxis::ALL.into_iter().enumerate() {
-                symmetry = symmetry.with_axis(axis, mirrors & (1 << bit) != 0);
-            }
-            // Four and eight stamps, each asked for at every voxel of every
-            // box, were nearly all of what the test took, and how many such
-            // cases a run drew was what it took by. So under one mirror none
-            // is above 4 mm here, under two none above 3 and under three none
-            // above 2; up to 6.75 mm there are four drags under one mirror
-            // and four under two, and `a_drag_mirrored_in_all_three_...`.
-            let share = [1.0, 0.8, 0.6, 0.4][mirrors.count_ones() as usize];
-            let sizes: Vec<f32> = sizes.iter().map(|size| size * share).collect();
-            let mut steps: Vec<Do> = (0..presses)
-                .map(|index| {
-                    // As the application drags one: the facing and the
-                    // share of the press. Or each press its own.
-                    let own = if one_facing { 0 } else { index };
-                    let facing = (outward + Vec3::from(leans[own])).normalize();
-                    // Two turns in five are along the facing, or a rounding
-                    // off it.
-                    let up = match along[index] {
-                        0 => facing * 2.0,
-                        1 => facing + Vec3::from(turns[index]) * 1.0e-8,
-                        _ => Vec3::from(turns[index]),
-                    };
-                    Do::Press(Placement {
-                        centre,
-                        normal: facing,
-                        up,
-                        radius: sizes[index],
-                        height: sizes[index] * shares[own],
-                    })
-                })
-                .collect();
-            let elsewhere = Vec3::from(elsewhere);
-            if elsewhere.length() > 0.2 {
-                let (centre, normal) = on(elsewhere);
-                steps.push(Do::Next);
-                steps.push(Do::Press(Placement {
-                    centre,
-                    normal,
-                    up: Vec3::Y,
-                    radius: sizes[0],
-                    height: sizes[0] * shares[0],
-                }));
-            }
-            let rivet = Alpha::built_in(BuiltIn::Rivet);
-            both_ways(make, &rivet, &steps, symmetry, "a press on a body");
+            passes_over_nothing_it_changes(Drawn {
+                body,
+                out,
+                leans,
+                turns,
+                along,
+                sizes,
+                shares,
+                one_facing,
+                presses,
+                mirrors,
+                elsewhere,
+            })?;
+        }
+    }
+
+    /// Three presses of one gesture as the recorded cases have them, with
+    /// no turn, no mirror and nothing pressed elsewhere.
+    fn recorded(body: usize, out: (f32, f32, f32), sizes: [f32; 3], shares: [f32; 3]) -> Drawn {
+        let none = (0.0, 0.0, 0.0);
+        Drawn {
+            body,
+            out,
+            leans: vec![none; 3],
+            turns: vec![none; 3],
+            along: vec![0; 3],
+            sizes: sizes.to_vec(),
+            shares: shares.to_vec(),
+            one_facing: false,
+            presses: 3,
+            mirrors: 0,
+            elsewhere: none,
+        }
+    }
+
+    /// The two cases pull request 289 recorded: a press dragged smaller, and
+    /// one dragged larger, on a ball. The bricks the last press changed are
+    /// put back by the next though it comes nowhere near them.
+    #[test]
+    fn a_press_dragged_to_another_size_puts_back_the_last() {
+        // Each press faced as the ball does there and with no top of its
+        // own, which is how a press was drawn then.
+        let dragged = |out, sizes, share| Drawn {
+            along: vec![2; 3],
+            one_facing: true,
+            presses: 2,
+            ..recorded(0, out, sizes, [share; 3])
+        };
+        let smaller =
+            dragged((-0.59087616, 0.538314, 0.3321947), [4.3656793, 0.3, 0.3], -0.4624076);
+        let larger = dragged((0.9101324, 0.0, 0.0), [0.3, 3.2608793, 0.3], 1.311287);
+        for drawn in [smaller, larger] {
+            passes_over_nothing_it_changes(drawn.clone())
+                .unwrap_or_else(|fault| panic!("{drawn:?}: {fault}"));
+        }
+    }
+
+    /// The three cases of issue 356: a press leaned out of the box of the
+    /// last copies again in a box of its own, and marks fewer bricks for the
+    /// remesh than one that visits every voxel, none of them drawn
+    /// differently.
+    #[test]
+    fn a_press_leaned_out_of_the_last_marks_what_is_drawn_differently() {
+        let none = (0.0, 0.0, 0.0);
+        let first = Drawn {
+            leans: vec![none, (0.0, 0.27390817, 0.0), none],
+            ..recorded(
+                1,
+                (0.0, 0.935938, 0.0),
+                [3.9727356, 3.6474411, 1.574059],
+                [0.26419136, 0.0, 0.5243815],
+            )
+        };
+        let second = Drawn {
+            leans: vec![none, none, (0.28597027, 0.0, -0.27629393)],
+            ..recorded(
+                1,
+                (0.0, 0.0, -0.75325286),
+                [4.969305, 0.3, 3.570951],
+                [0.55302787, 0.0, 0.059534047],
+            )
+        };
+        let third = Drawn {
+            leans: vec![none, (0.12682723, 0.0, 0.0), (-0.060308103, 0.0, 0.0)],
+            ..recorded(
+                0,
+                (-0.49685976, -0.97157806, -0.5633463),
+                [0.3, 2.310633, 4.6331763],
+                [0.0, 1.3195056, -0.04057832],
+            )
+        };
+        for drawn in [first, second, third] {
+            passes_over_nothing_it_changes(drawn.clone())
+                .unwrap_or_else(|fault| panic!("{drawn:?}: {fault}"));
         }
     }
 
@@ -2507,6 +2642,42 @@ mod tests {
         }
     }
 
+    /// The rule of [`the_largest_radius_is_lockable_anywhere`], of one stamp.
+    fn the_largest_is_lockable(
+        voxel_size: f32,
+        share: f32,
+        centre: Vec3,
+        mirrored: bool,
+    ) -> TestCaseResult {
+        let volume = Volume::new(voxel_size);
+        let centres =
+            if mirrored { vec![centre, centre * Vec3::new(-1.0, 1.0, 1.0)] } else { vec![centre] };
+        let locks = |radius: f32| {
+            let lift = (radius * share).abs();
+            let reach = reach_of(radius, lift, voxel_size);
+            let needed: Vec<(IVec3, IVec3)> = centres
+                .iter()
+                .map(|centre| {
+                    volume.voxel_bounds(*centre - Vec3::splat(reach), *centre + Vec3::splat(reach))
+                })
+                .collect();
+            Locks::of(&volume, &centres, &needed, reach, lift).map(|locks| {
+                locks
+                    .boxes
+                    .iter()
+                    .all(|(lo, hi)| FieldRegion::holds(*lo - locks.pad, *hi + locks.pad))
+            })
+        };
+        let largest = largest_radius(voxel_size, share);
+        prop_assert_eq!(locks(largest).ok(), Some(true), "the largest is {}", largest);
+        prop_assert!(
+            locks(largest * 1.05 + 2.0 * voxel_size).is_err(),
+            "past the largest, {}, a stamp is still pressed",
+            largest
+        );
+        Ok(())
+    }
+
     proptest! {
         /// Wherever a stamp is, however fine the body, however high the
         /// stamp for its width and whichever way it is pressed, with a
@@ -2515,40 +2686,20 @@ mod tests {
         /// are not.
         #[test]
         fn the_largest_radius_is_lockable_anywhere(
-            voxel_size in 0.05_f32..1.0,
+            voxel_size in float_in(0.05..1.0),
             share in -2.0_f32..2.0,
             centre in (-80.0_f32..80.0, -80.0_f32..80.0, -80.0_f32..80.0),
             mirrored in any::<bool>(),
         ) {
-            let volume = Volume::new(voxel_size);
-            let centre = Vec3::from(centre);
-            let centres = if mirrored {
-                vec![centre, centre * Vec3::new(-1.0, 1.0, 1.0)]
-            } else {
-                vec![centre]
-            };
-            let locks = |radius: f32| {
-                let lift = (radius * share).abs();
-                let reach = reach_of(radius, lift, voxel_size);
-                let needed: Vec<(IVec3, IVec3)> = centres
-                    .iter()
-                    .map(|centre| {
-                        volume.voxel_bounds(*centre - Vec3::splat(reach), *centre + Vec3::splat(reach))
-                    })
-                    .collect();
-                Locks::of(&volume, &centres, &needed, reach, lift).map(|locks| {
-                    locks.boxes.iter().all(|(lo, hi)| {
-                        FieldRegion::holds(*lo - locks.pad, *hi + locks.pad)
-                    })
-                })
-            };
-            let largest = largest_radius(voxel_size, share);
-            prop_assert_eq!(locks(largest).ok(), Some(true), "the largest is {}", largest);
-            prop_assert!(
-                locks(largest * 1.05 + 2.0 * voxel_size).is_err(),
-                "past the largest, {}, a stamp is still pressed", largest
-            );
+            the_largest_is_lockable(voxel_size, share, Vec3::from(centre), mirrored)?;
         }
+    }
+
+    /// The case that pull request 280 recorded: a deep engraving on the
+    /// finest body.
+    #[test]
+    fn the_largest_deep_engraving_on_a_fine_body_is_lockable() {
+        the_largest_is_lockable(0.05, -1.3665589, Vec3::ZERO, false).unwrap();
     }
 
     /// Issue 438: a gesture presses at each of a symmetry's places once,

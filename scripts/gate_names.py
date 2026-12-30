@@ -7,10 +7,9 @@
                                        holds a NAME, the crate, a tab and the
                                        options of `cargo nextest run` that
                                        build only the binaries it is in
-    scripts/gate_names.py --unread CRATE LOG
-                                       the tests that a log of `cargo nextest
-                                       run` says ran in the crate and that
-                                       this did not read
+    scripts/gate_names.py --unread LOG the tests that a log of `cargo nextest
+                                       run` says ran and that this did not
+                                       read in their crate
     scripts/gate_names.py --ran LOG... each test that the logs say ran, once:
                                        how it ended, its binary and its name,
                                        with tabs between
@@ -134,13 +133,13 @@ def tests_of(path: str, module: tuple = (), folder: str | None = None) -> set:
     return found
 
 
-def binaries(only: str = "") -> dict:
-    """The test binaries of each crate of the workspace, or of one: the options
-    that build one, and the names of its tests."""
+def binaries(only: set | None = None) -> dict:
+    """The test binaries of each crate of the workspace, or of those named: the
+    options that build one, and the names of its tests."""
     done = subprocess.run(CARGO_METADATA, cwd=ROOT, capture_output=True, check=True)
     crates = {}
     for package in json.loads(done.stdout)["packages"]:
-        if only not in ("", package["name"]):
+        if only is not None and package["name"] not in only:
             continue
         crates[package["name"]] = found = {}
         for target in package["targets"]:
@@ -175,10 +174,14 @@ def ran(log: str) -> dict:
     return ended
 
 
-def unread(log: str, targets: dict) -> list:
-    """The tests that a log names and that are in no target."""
-    named = {name for _, name in ran(log)}
-    return sorted(named - set().union(*targets.values()))
+def crate_of(binary: str) -> str:
+    return binary.split("::")[0]
+
+
+def unread(log: str, crates: dict) -> list:
+    """The tests that a log names and that are in no target of their crate."""
+    read = {(crate, test) for crate, targets in crates.items() for tests in targets.values() for test in tests}
+    return sorted({name for binary, name in ran(log) if (crate_of(binary), name) not in read})
 
 
 def main() -> int:
@@ -192,9 +195,11 @@ def main() -> int:
         for (binary, name), status in ended.items():
             print(f"{status}\t{binary}\t{name}")
         return 0
-    if arguments[:1] == ["--unread"] and len(arguments) == 3:
-        with open(arguments[2], encoding="utf-8", errors="replace") as file:
-            print(*unread(file.read(), binaries(arguments[1])[arguments[1]]), sep="\n", end="")
+    if arguments[:1] == ["--unread"] and len(arguments) == 2:
+        with open(arguments[1], encoding="utf-8", errors="replace") as file:
+            log = file.read()
+        named = {crate_of(binary) for binary, _ in ran(log)}
+        print(*unread(log, binaries(named)), sep="\n", end="")
         return 0
     if not arguments or arguments[0].startswith("-"):
         print(__doc__, file=sys.stderr)

@@ -85,6 +85,13 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 .claude/hooks/guide-on-read.py --check
 
+      # The gate's `floats` step is the same command: a scan of the property
+      # tests for a float range that proptest's own sampler fails on once in a
+      # while (issue 550). It builds nothing.
+      - name: No property test draws a float that proptest trips on
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: python3 scripts/float_ranges_test.py
+
       # What `scripts/gate.sh --changed` leaves out is what a change cannot
       # reach: a table of cases, and a scan of the crates' sources for files
       # outside them that no row of scripts/gate_reach.py names (issue 611).

@@ -26,6 +26,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::paths::Places;
+
 /// OrcaSlicer's flatpak app ids, current first.
 ///
 /// `io.github.softfever.OrcaSlicer` is the pre-2.3.2 id. It is gone from
@@ -34,79 +36,191 @@ use std::path::{Path, PathBuf};
 /// all. Ported along with the bug.
 const ORCA_FLATPAK_IDS: [&str; 2] = ["com.orcaslicer.OrcaSlicer", "io.github.softfever.OrcaSlicer"];
 
-/// This user's home directory.
+/// Where a slicer and its presets are looked for: the platform, the user's
+/// home, the folders the environment names, and the root the system's own are
+/// under.
 ///
-/// **`HOME` is not set on Windows** -- it is `USERPROFILE` there, and `HOME`
-/// only exists if a shell like Git Bash put it there. Every home-relative path
-/// in this module therefore resolves to nothing on Windows unless both are
-/// consulted, which is the quiet half of the failure SindriCAD's own notes
-/// describe: nobody exercises the non-Linux branch, so a path that silently
-/// resolves to nowhere looks exactly like "the slicer is not installed".
-fn home_directory() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
+/// **A value, handed out by [`Places`], so that a test never searches the
+/// machine it runs on.** The search asked for `HOME` and the rest itself, so
+/// what a test of an export wrote, and whether the tests of the search asked
+/// anything at all, went by what the developer had installed (issue 318). A
+/// test build's `Places` has [`Roots::under`] a folder of the test's own.
+///
+/// The one with nothing in it finds nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Roots {
+    /// As [`std::env::consts::OS`] spells it.
+    os: &'static str,
+    /// What `/usr`, `/var` and `/Applications` are in: `/`.
+    system: Option<PathBuf>,
+    home: Option<PathBuf>,
+    /// `$XDG_DATA_HOME` and `$XDG_CONFIG_HOME`, when they are set.
+    data_home: Option<PathBuf>,
+    config_home: Option<PathBuf>,
+    /// `%APPDATA%` and `%LOCALAPPDATA%`.
+    roaming: Option<PathBuf>,
+    local: Option<PathBuf>,
+    /// `%ProgramFiles%` and `%ProgramFiles(x86)%`.
+    program_files: Option<PathBuf>,
+    program_files_x86: Option<PathBuf>,
 }
 
-/// `$XDG_DATA_HOME`, falling back to `~/.local/share`.
-///
-/// Where flatpak puts a `--user` installation, which is Fedora's GNOME Software
-/// default -- so looking only at the system-wide export finds nothing on a very
-/// ordinary setup. A relative value is refused rather than joined onto, because
-/// joining a relative path onto a home directory silently produces a path that
-/// is not where anything is.
-fn xdg_data_home(home: Option<&PathBuf>, env: &dyn Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    env("XDG_DATA_HOME")
-        .filter(|path| path.is_absolute())
-        .or_else(|| home.map(|home| home.join(".local/share")))
-}
+impl Roots {
+    /// The user's own, as this process's environment names them.
+    pub(crate) fn of_user() -> Self {
+        Self::of_environment(std::env::consts::OS, &|key| std::env::var_os(key).map(PathBuf::from))
+    }
 
-/// Where OrcaSlicer usually installs, most likely first.
-///
-/// Pure, and takes the platform and the environment as parameters, so the whole
-/// table can be tested on a machine that is none of these platforms. That
-/// property is why it was worth porting rather than rewriting.
-fn candidates_for(
-    os: &str,
-    home: Option<&PathBuf>,
-    env: &dyn Fn(&str) -> Option<PathBuf>,
-) -> Vec<PathBuf> {
-    let under_home = |rel: &str| home.map(|home| home.join(rel));
-    let under_env = |key: &str, rel: &str| env(key).map(|base| base.join(rel));
-
-    let candidates = match os {
-        "windows" => vec![
-            under_env("ProgramFiles", "OrcaSlicer/orca-slicer.exe"),
-            under_env("LOCALAPPDATA", "Programs/OrcaSlicer/orca-slicer.exe"),
-            under_env("ProgramFiles(x86)", "OrcaSlicer/orca-slicer.exe"),
-        ],
-        "macos" => vec![
-            Some(PathBuf::from("/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer")),
-            under_home("Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer"),
-        ],
-        _ => {
-            let mut linux = vec![
-                under_home("Applications/OrcaSlicer.AppImage"),
-                Some(PathBuf::from("/usr/bin/orca-slicer")),
-                Some(PathBuf::from("/usr/local/bin/orca-slicer")),
-            ];
-            // Flatpak exports after the native installs. Per-user scope first,
-            // then system wide, current app id before the legacy one in both.
-            // The export is a `#!/bin/sh` wrapper that execs `flatpak run … "$@"`,
-            // so spawning it with the file path is enough -- no `flatpak run`
-            // special casing, and no scope for this to guess wrong.
-            let user_bin = xdg_data_home(home, env).map(|dir| dir.join("flatpak/exports/bin"));
-            for id in ORCA_FLATPAK_IDS {
-                linux.push(user_bin.as_ref().map(|dir| dir.join(id)));
-            }
-            for id in ORCA_FLATPAK_IDS {
-                linux.push(Some(PathBuf::from("/var/lib/flatpak/exports/bin").join(id)));
-            }
-            linux
+    /// What `os` and an environment of these variables name.
+    ///
+    /// **`HOME` is not set on Windows** -- it is `USERPROFILE` there, and
+    /// `HOME` only exists if a shell like Git Bash put it there. Every
+    /// home-relative path in this module therefore resolves to nothing on
+    /// Windows unless both are consulted, which is the quiet half of the
+    /// failure SindriCAD's own notes describe: nobody exercises the non-Linux
+    /// branch, so a path that silently resolves to nowhere looks exactly like
+    /// "the slicer is not installed".
+    ///
+    /// A relative `XDG_*` is refused rather than joined onto, because joining
+    /// a relative path onto a home directory silently produces a path that is
+    /// not where anything is.
+    fn of_environment(os: &'static str, env: &dyn Fn(&str) -> Option<PathBuf>) -> Self {
+        let whole = |key: &str| env(key).filter(|path| path.is_absolute());
+        Self {
+            os,
+            system: Some(PathBuf::from("/")),
+            home: env("HOME").or_else(|| env("USERPROFILE")).filter(|path| path.is_absolute()),
+            data_home: whole("XDG_DATA_HOME"),
+            config_home: whole("XDG_CONFIG_HOME"),
+            roaming: env("APPDATA"),
+            local: env("LOCALAPPDATA"),
+            program_files: env("ProgramFiles"),
+            program_files_x86: env("ProgramFiles(x86)"),
         }
-    };
-    candidates.into_iter().flatten().collect()
+    }
+
+    /// A machine of a test's own inside `root`, with every folder a user's
+    /// has a name for and nothing in any of them.
+    #[cfg(test)]
+    pub(crate) fn under(root: &Path) -> Self {
+        let home = root.join("home");
+        Self {
+            os: std::env::consts::OS,
+            system: Some(root.to_path_buf()),
+            data_home: None,
+            config_home: None,
+            roaming: Some(home.join("AppData/Roaming")),
+            local: Some(home.join("AppData/Local")),
+            program_files: Some(root.join("Program Files")),
+            program_files_x86: Some(root.join("Program Files (x86)")),
+            home: Some(home),
+        }
+    }
+
+    /// Where OrcaSlicer usually installs, most likely first.
+    ///
+    /// The platform is one of the value's fields, so the whole table can be
+    /// tested on a machine that is none of these platforms. That property is
+    /// why it was worth porting rather than rewriting.
+    fn candidates(&self) -> Vec<PathBuf> {
+        let under = |base: &Option<PathBuf>, rel: &str| base.as_ref().map(|base| base.join(rel));
+
+        let candidates = match self.os {
+            "windows" => vec![
+                under(&self.program_files, "OrcaSlicer/orca-slicer.exe"),
+                under(&self.local, "Programs/OrcaSlicer/orca-slicer.exe"),
+                under(&self.program_files_x86, "OrcaSlicer/orca-slicer.exe"),
+            ],
+            "macos" => vec![
+                under(&self.system, "Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer"),
+                under(&self.home, "Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer"),
+            ],
+            _ => {
+                let mut linux = vec![
+                    under(&self.home, "Applications/OrcaSlicer.AppImage"),
+                    under(&self.system, "usr/bin/orca-slicer"),
+                    under(&self.system, "usr/local/bin/orca-slicer"),
+                ];
+                // Flatpak exports after the native installs. Per-user scope
+                // first, then system wide, current app id before the legacy
+                // one in both. The export is a `#!/bin/sh` wrapper that execs
+                // `flatpak run … "$@"`, so spawning it with the file path is
+                // enough -- no `flatpak run` special casing, and no scope for
+                // this to guess wrong.
+                //
+                // The per-user one is in `$XDG_DATA_HOME`, or `~/.local/share`:
+                // where flatpak puts a `--user` installation, which is Fedora's
+                // GNOME Software default -- so looking only at the system-wide
+                // export finds nothing on a very ordinary setup.
+                let share = self.data_home.clone().or_else(|| under(&self.home, ".local/share"));
+                for (base, exports) in
+                    [(&share, "flatpak/exports/bin"), (&self.system, "var/lib/flatpak/exports/bin")]
+                {
+                    for id in ORCA_FLATPAK_IDS {
+                        linux.push(under(base, exports).map(|dir| dir.join(id)));
+                    }
+                }
+                linux
+            }
+        };
+        candidates.into_iter().flatten().collect()
+    }
+
+    /// OrcaSlicer's own data directory, where its presets live.
+    ///
+    /// **A flatpak Orca never reads `~/.config/OrcaSlicer`**: inside the sandbox
+    /// `XDG_CONFIG_HOME` is `~/.var/app/<app-id>/config`, so on the host its
+    /// presets sit at `~/.var/app/<app-id>/config/OrcaSlicer`. The datadir follows
+    /// the binary [`find`] resolved, so it describes the install we would actually
+    /// launch. Ported from SindriCAD, which learned it the hard way.
+    fn datadir_for(&self, slicer: Option<&Path>) -> Option<PathBuf> {
+        let home = self.home.as_ref();
+        if let Some(id) = slicer.and_then(flatpak_id) {
+            return home.map(|home| home.join(".var/app").join(id).join("config/OrcaSlicer"));
+        }
+        match self.os {
+            "windows" => self.roaming.as_ref().map(|base| base.join("OrcaSlicer")),
+            "macos" => home.map(|home| home.join("Library/Application Support/OrcaSlicer")),
+            _ => home.map(|home| home.join(".config/OrcaSlicer")),
+        }
+    }
+
+    /// Every directory a slicer of this lineage could keep its presets under.
+    ///
+    /// The flatpak and snap roots are globs over *any* application id rather
+    /// than the two Orca ones, because that is what catches a fork nobody here
+    /// has heard of.
+    fn config_roots(&self) -> Vec<PathBuf> {
+        let mut roots = Vec::new();
+        match self.os {
+            "windows" => {
+                roots.extend(self.roaming.clone());
+                roots.extend(self.local.clone());
+            }
+            "macos" => {
+                if let Some(home) = &self.home {
+                    roots.push(home.join("Library/Application Support"));
+                }
+            }
+            _ => {
+                roots.extend(self.config_home.clone());
+                if let Some(home) = &self.home {
+                    roots.push(home.join(".config"));
+                    // Every flatpak's sandboxed config, and every snap's.
+                    for (base, tail) in
+                        [(home.join(".var/app"), "config"), (home.join("snap"), "current/.config")]
+                    {
+                        if let Ok(entries) = std::fs::read_dir(&base) {
+                            for entry in entries.flatten() {
+                                roots.push(entry.path().join(tail));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        roots
+    }
 }
 
 /// The first OrcaSlicer that is actually installed.
@@ -115,14 +229,13 @@ fn candidates_for(
 /// name carries the version and hardcoding one -- as SindriCAD does, with
 /// `OrcaSlicer_V2.4.0-alpha.AppImage` -- stops finding it the day the user
 /// updates.
-pub(crate) fn find() -> Option<PathBuf> {
-    let home = home_directory();
-    let env = |key: &str| std::env::var_os(key).map(PathBuf::from);
-    let mut candidates = candidates_for(std::env::consts::OS, home.as_ref(), &env);
+pub(crate) fn find(places: &Places) -> Option<PathBuf> {
+    let roots = places.slicer_roots();
+    let mut candidates = roots.candidates();
 
-    // Any AppImage in ~/Applications whose name starts with OrcaSlicer, newest
-    // name last so the highest version wins a lexical sort.
-    if let Some(home) = &home
+    // Any AppImage in ~/Applications whose name starts with OrcaSlicer, the
+    // newest first.
+    if let Some(home) = &roots.home
         && let Ok(entries) = std::fs::read_dir(home.join("Applications"))
     {
         let mut images: Vec<PathBuf> = entries
@@ -134,15 +247,28 @@ pub(crate) fn find() -> Option<PathBuf> {
                 })
             })
             .collect();
-        images.sort();
+        images.sort_by_cached_key(|path| std::cmp::Reverse(age_of(path)));
         // Ahead of the fixed table: an explicitly installed AppImage is a
         // stronger signal than a package that may be a leftover.
-        for image in images.into_iter().rev() {
-            candidates.insert(0, image);
-        }
+        candidates.splice(0..0, images);
     }
 
     candidates.into_iter().find(|path| path.is_file())
+}
+
+/// What orders AppImages by their names, the newest greatest: one that names
+/// no version, which is how the one a user keeps is called, then by version,
+/// a number at a time, so that 2.10 is after 2.9, then by the rest of the
+/// name, where `-beta` is before the release.
+fn age_of(image: &Path) -> (bool, Vec<u64>, PathBuf) {
+    let name = image.file_stem().and_then(|name| name.to_str()).unwrap_or_default();
+    // Numbers with a dot between them: `Ubuntu2404` in a name is not one.
+    let version = name
+        .split(|letter: char| !(letter.is_ascii_digit() || letter == '.'))
+        .map(|piece| piece.split('.').filter_map(|part| part.parse().ok()).collect())
+        .find(|parts: &Vec<u64>| parts.len() > 1)
+        .unwrap_or_default();
+    (version.is_empty(), version, image.to_path_buf())
 }
 
 // --- Where the plate is ------------------------------------------------------
@@ -158,29 +284,6 @@ pub(crate) fn find() -> Option<PathBuf> {
 fn flatpak_id(slicer: &Path) -> Option<&'static str> {
     let text = slicer.to_str()?;
     ORCA_FLATPAK_IDS.into_iter().find(|id| text.ends_with(id))
-}
-
-/// OrcaSlicer's own data directory, where its presets live.
-///
-/// **A flatpak Orca never reads `~/.config/OrcaSlicer`**: inside the sandbox
-/// `XDG_CONFIG_HOME` is `~/.var/app/<app-id>/config`, so on the host its
-/// presets sit at `~/.var/app/<app-id>/config/OrcaSlicer`. The datadir follows
-/// the binary [`find`] resolved, so it describes the install we would actually
-/// launch. Ported from SindriCAD, which learned it the hard way.
-fn datadir_for(
-    os: &str,
-    home: Option<&PathBuf>,
-    env: &dyn Fn(&str) -> Option<PathBuf>,
-    slicer: Option<&Path>,
-) -> Option<PathBuf> {
-    if let Some(id) = slicer.and_then(flatpak_id) {
-        return home.map(|home| home.join(".var/app").join(id).join("config/OrcaSlicer"));
-    }
-    match os {
-        "windows" => env("APPDATA").map(|base| base.join("OrcaSlicer")),
-        "macos" => home.map(|home| home.join("Library/Application Support/OrcaSlicer")),
-        _ => home.map(|home| home.join(".config/OrcaSlicer")),
-    }
 }
 
 /// Where a slicer of this lineage keeps its presets, wherever it was installed
@@ -216,47 +319,6 @@ fn conf_path(datadir: &Path) -> Option<PathBuf> {
     Some(datadir.join(format!("{name}.conf")))
 }
 
-/// Every directory a slicer of this lineage could keep its presets under.
-///
-/// Pure, so the whole table is exercisable from one platform. The flatpak and
-/// snap roots are globs over *any* application id rather than the two Orca ones,
-/// because that is what catches a fork nobody here has heard of.
-fn config_roots(
-    os: &str,
-    home: Option<&PathBuf>,
-    env: &dyn Fn(&str) -> Option<PathBuf>,
-) -> Vec<PathBuf> {
-    let mut roots = Vec::new();
-    match os {
-        "windows" => {
-            roots.extend(env("APPDATA"));
-            roots.extend(env("LOCALAPPDATA"));
-        }
-        "macos" => {
-            if let Some(home) = home {
-                roots.push(home.join("Library/Application Support"));
-            }
-        }
-        _ => {
-            roots.extend(env("XDG_CONFIG_HOME").filter(|path| path.is_absolute()));
-            if let Some(home) = home {
-                roots.push(home.join(".config"));
-                // Every flatpak's sandboxed config, and every snap's.
-                for (base, tail) in
-                    [(home.join(".var/app"), "config"), (home.join("snap"), "current/.config")]
-                {
-                    if let Ok(entries) = std::fs::read_dir(&base) {
-                        for entry in entries.flatten() {
-                            roots.push(entry.path().join(tail));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    roots
-}
-
 /// Every preset directory found under these roots, most recently used first.
 ///
 /// Ordered by the modification time of the slicer's own config file, which is
@@ -288,8 +350,8 @@ fn discover(roots: &[PathBuf]) -> Vec<PathBuf> {
 /// The escape hatch that makes the rest of this safe to be wrong about: a
 /// packaging format or a fork that no probe here knows is one line in
 /// `slicer.conf`, rather than a bug report and a wait for a release.
-fn configured_datadir() -> Option<PathBuf> {
-    let path = crate::paths::config_file("slicer.conf")?;
+fn configured_datadir(places: &Places) -> Option<PathBuf> {
+    let path = places.config_file("slicer.conf")?;
     let text = std::fs::read_to_string(path).ok()?;
     crate::paths::entries(&text)
         .find(|(key, _)| *key == "datadir")
@@ -301,17 +363,16 @@ fn configured_datadir() -> Option<PathBuf> {
 ///
 /// In order: what the user wrote down, then the conventional location for the
 /// binary we would actually launch, then anything that looks like one anywhere.
-pub(crate) fn datadir() -> Option<PathBuf> {
-    if let Some(configured) = configured_datadir() {
+fn datadir(places: &Places) -> Option<PathBuf> {
+    if let Some(configured) = configured_datadir(places) {
         return Some(configured);
     }
-    let home = home_directory();
-    let env = |key: &str| std::env::var_os(key).map(PathBuf::from);
-    let conventional = datadir_for(std::env::consts::OS, home.as_ref(), &env, find().as_deref());
+    let roots = places.slicer_roots();
+    let conventional = roots.datadir_for(find(places).as_deref());
     if let Some(path) = conventional.filter(|path| is_preset_dir(path)) {
         return Some(path);
     }
-    discover(&config_roots(std::env::consts::OS, home.as_ref(), &env)).into_iter().next()
+    discover(&roots.config_roots()).into_iter().next()
 }
 
 /// The name of the machine preset OrcaSlicer last had selected.
@@ -446,8 +507,8 @@ fn printable_area(
 /// makes Orca invent a project-custom preset named after the file and write
 /// *that* name into its config, so the last-selected machine can be a preset
 /// that exists nowhere on disk.
-pub(crate) fn plate_centre() -> Option<(f32, f32)> {
-    let datadir = datadir()?;
+pub(crate) fn plate_centre(places: &Places) -> Option<(f32, f32)> {
+    let datadir = datadir(places)?;
     let conf = std::fs::read_to_string(conf_path(&datadir)?).ok()?;
     let machine = active_machine(&conf)?;
     let area = printable_area(&machine_presets(&datadir), &machine)?;
@@ -642,8 +703,11 @@ fn sibling_machines(
 ///
 /// Returns `None` whenever the chain cannot be followed, and the caller then
 /// falls back to the minimal settings: worse binding, but never a wrong one.
-pub(crate) fn project_settings(slots: usize) -> Option<serde_json::Map<String, serde_json::Value>> {
-    let datadir = datadir()?;
+fn project_settings(
+    places: &Places,
+    slots: usize,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let datadir = datadir(places)?;
     let conf = std::fs::read_to_string(conf_path(&datadir)?).ok()?;
     let machine = active_machine(&conf)?;
 
@@ -702,8 +766,11 @@ pub(crate) fn project_settings(slots: usize) -> Option<serde_json::Map<String, s
 /// **The palette is applied last and wins.** The flattened filament preset
 /// carries a `filament_colour` of its own, and letting that through would show
 /// the user the preset's colours rather than the ones their sculpt declares.
-pub(crate) fn project_settings_body(palette: &crate::palette::Palette) -> Option<String> {
-    let mut config = project_settings(palette.slots.len())?;
+pub(crate) fn project_settings_body(
+    places: &Places,
+    palette: &crate::palette::Palette,
+) -> Option<String> {
+    let mut config = project_settings(places, palette.slots.len())?;
     let filaments = palette.as_filaments();
     config.insert("filament_colour".into(), filaments.colours.into());
     config.insert("filament_type".into(), filaments.materials.into());
@@ -711,7 +778,8 @@ pub(crate) fn project_settings_body(palette: &crate::palette::Palette) -> Option
     serde_json::to_string_pretty(&serde_json::Value::Object(config)).ok()
 }
 
-/// Open a file in OrcaSlicer.///
+/// Open a file in OrcaSlicer.
+///
 /// Detached and unwaited: the slicer outlives this application quite properly,
 /// and a user who closes it has not failed at anything. The exit code is
 /// deliberately not checked, because there is nothing useful to do with it.
@@ -742,16 +810,20 @@ pub(crate) fn open(slicer: &Path, model: &Path) -> Result<(), String> {
 }
 
 #[cfg(test)]
+mod search_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use hani_core::testing::Scratch;
 
-    fn no_env(_: &str) -> Option<PathBuf> {
-        None
-    }
-
     fn home() -> PathBuf {
         PathBuf::from("/home/someone")
+    }
+
+    /// A machine of `os` with that home and nothing in its environment.
+    fn at_home(os: &'static str) -> Roots {
+        Roots { os, system: Some(PathBuf::from("/")), home: Some(home()), ..Roots::default() }
     }
 
     /// The real U1's printable area, copied off the machine preset on this
@@ -796,7 +868,7 @@ mod tests {
     #[test]
     fn a_flatpak_orca_looks_inside_its_own_sandbox() {
         let exported = PathBuf::from("/var/lib/flatpak/exports/bin/com.orcaslicer.OrcaSlicer");
-        let found = datadir_for("linux", Some(&home()), &no_env, Some(&exported));
+        let found = at_home("linux").datadir_for(Some(&exported));
         assert_eq!(
             found,
             Some(PathBuf::from(
@@ -806,49 +878,47 @@ mod tests {
         // A native install is the plain config directory.
         let native = PathBuf::from("/usr/bin/orca-slicer");
         assert_eq!(
-            datadir_for("linux", Some(&home()), &no_env, Some(&native)),
+            at_home("linux").datadir_for(Some(&native)),
             Some(PathBuf::from("/home/someone/.config/OrcaSlicer"))
         );
     }
 
     /// The datadir on the two platforms nobody here can run.
     ///
-    /// The house rule in this module: `os` and `env` are parameters rather than
-    /// `cfg!`, so every branch is exercisable from the Linux runner. These two
+    /// The house rule in this module: the platform is a field of [`Roots`]
+    /// rather than `cfg!`, so every branch is exercisable from the Linux runner. These two
     /// were added without it, which is precisely how a path that resolves to
     /// nowhere ships looking like "the slicer is not installed".
     #[test]
     fn the_datadir_is_right_on_windows_and_macos_too() {
-        let appdata = |key: &str| {
-            (key == "APPDATA").then(|| PathBuf::from(r"C:\Users\someone\AppData\Roaming"))
-        };
         // The expectation is joined rather than spelled out: this suite runs on
         // Linux, where `join` uses `/`, so a hand-written `\` would be testing
         // the runner's separator instead of the branch.
         let roaming = PathBuf::from(r"C:\Users\someone\AppData\Roaming");
+        let windows = Roots { os: "windows", roaming: Some(roaming.clone()), ..Roots::default() };
         assert_eq!(
-            datadir_for("windows", None, &appdata, None),
+            windows.datadir_for(None),
             Some(roaming.join("OrcaSlicer")),
             "Windows does not use HOME, so this must come from APPDATA alone"
         );
         // No APPDATA is no datadir, not a path relative to nothing.
-        assert_eq!(datadir_for("windows", Some(&home()), &no_env, None), None);
+        assert_eq!(at_home("windows").datadir_for(None), None);
 
         assert_eq!(
-            datadir_for("macos", Some(&home()), &no_env, None),
+            at_home("macos").datadir_for(None),
             Some(PathBuf::from("/home/someone/Library/Application Support/OrcaSlicer"))
         );
         // And no home is no datadir on the platforms that need one.
-        assert_eq!(datadir_for("macos", None, &no_env, None), None);
-        assert_eq!(datadir_for("linux", None, &no_env, None), None);
+        assert_eq!(Roots { home: None, ..at_home("macos") }.datadir_for(None), None);
+        assert_eq!(Roots { home: None, ..at_home("linux") }.datadir_for(None), None);
     }
 
     /// A preset tree like the real one: a user preset inheriting from a system
     /// one, with only the parent stating the bed.
     ///
-    /// This is the link the real-install test above cannot reach on a machine
-    /// whose last-selected machine is a project-custom preset, which is exactly
-    /// the state opening one of our own exports leaves OrcaSlicer in.
+    /// The last-selected machine may be a project-custom preset that is nowhere
+    /// on disk, which is exactly the state opening one of our own exports leaves
+    /// OrcaSlicer in.
     #[test]
     fn a_preset_inherits_its_plate_from_its_parent() {
         let root = Scratch::new("orca");
@@ -956,111 +1026,6 @@ mod tests {
         }
     }
 
-    /// The sculpt's own palette beats the filament preset's colours.
-    #[test]
-    fn the_palette_owns_the_colours_in_the_project_settings() {
-        let mut palette = crate::palette::Palette::default();
-        palette.slots[0].colour = crate::palette::SlotColour::read("#ABCDEF").expect("a colour");
-        let Some(body) = project_settings_body(&palette) else {
-            println!("skipping: no OrcaSlicer presets on this machine");
-            return;
-        };
-        let parsed: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
-        let colours = parsed.get("filament_colour").and_then(|v| v.as_array()).expect("colours");
-        assert_eq!(colours[0].as_str(), Some("#ABCDEF"), "a preset colour beat the palette");
-        assert_eq!(colours.len(), palette.slots.len(), "one colour per slot");
-        assert_eq!(parsed.get("from").and_then(|v| v.as_str()), Some("project"));
-    }
-
-    /// Which presets the real installation actually binds.
-    ///
-    /// Printing them is the point: a machine that binds while the process and
-    /// filament do not is exactly the state that looked fixed and was not.
-    #[test]
-    fn the_real_install_binds_a_process_and_a_filament_too() {
-        let Some(config) = project_settings(4) else {
-            println!("skipping: no OrcaSlicer presets on this machine");
-            return;
-        };
-        let named = |key: &str| match config.get(key) {
-            Some(serde_json::Value::String(name)) => Some(name.clone()),
-            Some(serde_json::Value::Array(names)) => {
-                names.first().and_then(|v| v.as_str()).map(str::to_string)
-            }
-            _ => None,
-        };
-        let printer = named("printer_settings_id");
-        let process = named("print_settings_id");
-        let filament = named("filament_settings_id");
-        println!("  printer:  {printer:?}");
-        println!("  process:  {process:?}");
-        println!("  filament: {filament:?}");
-        assert!(printer.is_some(), "no printer was named at all");
-        // These two are what a widened compatibility chain buys. Without them
-        // Orca invents `(yourfile.3mf)` for each, which is the reported bug.
-        assert!(process.is_some(), "no process preset was compatible with the active machine");
-        assert!(filament.is_some(), "no filament preset was compatible with the active machine");
-    }
-
-    /// Against the real installation, and this one is a privacy check rather
-    /// than a behaviour check: whatever this machine's presets hold, none of it
-    /// may reach a file the user might share.
-    #[test]
-    fn the_real_project_settings_carry_no_address_and_no_credential() {
-        let palette = crate::palette::Palette::default();
-        let Some(body) = project_settings_body(&palette) else {
-            println!("skipping: no OrcaSlicer presets on this machine");
-            return;
-        };
-        let parsed: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
-        let object = parsed.as_object().expect("an object");
-        for key in object.keys() {
-            assert!(!is_secret(key), "the export would have carried {key}");
-        }
-        // And the configured printer's own address is not in there under some
-        // key this test did not think of. Never printed, only checked.
-        if let Some(printer) = crate::printer::configured(crate::printer::config_path().as_deref())
-        {
-            assert!(
-                !body.contains(&printer.host),
-                "the printer's address reached the exported project settings"
-            );
-        }
-        println!("{} keys, no secrets", object.len());
-    }
-
-    /// Every preset directory on this machine, whatever it is called.
-    ///
-    /// This box has a native OrcaSlicer and a flatpak BambuStudio, which is a
-    /// genuinely useful pair: two different names, two different packaging
-    /// formats, one layout. A Snapmaker Orca would come through the same way.
-    #[test]
-    fn discovery_finds_the_slicers_installed_here() {
-        let roots = config_roots(std::env::consts::OS, home_directory().as_ref(), &|key| {
-            std::env::var_os(key).map(PathBuf::from)
-        });
-        let found = discover(&roots);
-        if found.is_empty() {
-            println!("skipping: no slicer presets on this machine");
-            return;
-        }
-        for path in &found {
-            println!("  {}", path.display());
-            // The shape test and the conf name have to agree, or a fork is
-            // found and then read out of the wrong file.
-            assert!(is_preset_dir(path));
-            assert!(conf_path(path).is_some_and(|conf| conf.is_file()));
-        }
-        // Most recently used first, so the slicer somebody actually works in
-        // wins over one they opened once.
-        let times: Vec<_> = found
-            .iter()
-            .filter_map(|path| conf_path(path))
-            .filter_map(|conf| std::fs::metadata(conf).ok()?.modified().ok())
-            .collect();
-        assert!(times.windows(2).all(|pair| pair[0] >= pair[1]), "not ordered by last use");
-    }
-
     /// A fork nobody here has heard of, in a root nobody here probes.
     #[test]
     fn a_directory_is_a_preset_directory_because_of_its_shape() {
@@ -1082,21 +1047,25 @@ mod tests {
 
     #[test]
     fn the_roots_cover_every_way_a_slicer_is_packaged() {
-        let with_appdata = |key: &str| match key {
-            "APPDATA" => Some(PathBuf::from("C:/Users/someone/AppData/Roaming")),
-            "LOCALAPPDATA" => Some(PathBuf::from("C:/Users/someone/AppData/Local")),
-            _ => None,
+        let windows = Roots {
+            os: "windows",
+            roaming: Some(PathBuf::from("C:/Users/someone/AppData/Roaming")),
+            local: Some(PathBuf::from("C:/Users/someone/AppData/Local")),
+            ..Roots::default()
         };
-        let windows = config_roots("windows", None, &with_appdata);
-        assert_eq!(windows.len(), 2, "Windows keeps per-user config in both AppData roots");
+        assert_eq!(
+            windows.config_roots().len(),
+            2,
+            "Windows keeps per-user config in both AppData roots"
+        );
 
-        let macos = config_roots("macos", Some(&home()), &no_env);
+        let macos = at_home("macos").config_roots();
         assert_eq!(macos, vec![PathBuf::from("/home/someone/Library/Application Support")]);
 
         // On Linux the plain config directory is always a root; the flatpak and
         // snap roots only appear when those trees exist, which they do not for
         // a fabricated home.
-        let linux = config_roots("linux", Some(&home()), &no_env);
+        let linux = at_home("linux").config_roots();
         assert!(linux.contains(&PathBuf::from("/home/someone/.config")));
 
         // An XDG override is honoured, and a relative one is refused rather
@@ -1109,48 +1078,26 @@ mod tests {
             return;
         }
         let xdg = |key: &str| (key == "XDG_CONFIG_HOME").then(|| PathBuf::from("/somewhere/else"));
-        assert!(
-            config_roots("linux", Some(&home()), &xdg).contains(&PathBuf::from("/somewhere/else"))
+        assert_eq!(
+            Roots::of_environment("linux", &xdg).config_roots(),
+            [PathBuf::from("/somewhere/else")]
         );
         let relative = |key: &str| (key == "XDG_CONFIG_HOME").then(|| PathBuf::from("relative"));
-        assert!(
-            !config_roots("linux", Some(&home()), &relative).contains(&PathBuf::from("relative"))
-        );
-    }
-
-    /// Against whatever OrcaSlicer is really installed. Skips loudly otherwise,
-    /// the way the printer test does.
-    #[test]
-    fn the_real_orca_install_answers_about_its_plate() {
-        let Some(datadir) = datadir() else {
-            println!("skipping: no slicer presets found anywhere");
-            return;
-        };
-        println!("reading presets from {}", datadir.display());
-        match plate_centre() {
-            Some((x, y)) => {
-                println!("plate centre: {x} x {y}");
-                assert!(x > 0.0 && y > 0.0, "a plate centre behind the origin");
-                assert!(x < 2000.0 && y < 2000.0, "a plate two metres across is not a printer");
-            }
-            // Entirely legitimate: Orca's last-selected machine can be a
-            // project-custom preset that exists nowhere on disk.
-            None => println!("no plate centre; the export will sit on the bed uncentred"),
-        }
+        assert!(Roots::of_environment("linux", &relative).config_roots().is_empty());
     }
 
     #[test]
-    // `candidates_for` takes the platform as an argument, but the `PathBuf` it
-    // builds them with does not: `join` uses the HOST separator and
-    // `is_absolute` the host rule, so on Windows this table comes back
-    // `\`-joined and `/usr/bin/orca-slicer` is not absolute. Asserting the
+    // [`Roots`] has the platform as a field, but the `PathBuf` it builds the
+    // table with does not: `join` uses the HOST separator and `is_absolute`
+    // the host rule, so on Windows this table comes back `\`-joined and
+    // `/usr/bin/orca-slicer` is not absolute. Asserting the
     // Linux table there would be asserting Windows `PathBuf` semantics. It is
     // also dead code there -- a Windows build only ever asks for the Windows
     // table, which `windows_and_macos_look_where_those_platforms_install`
     // covers from any host because it only checks prefixes.
     #[cfg(unix)]
     fn the_linux_table_looks_in_every_place_orca_is_actually_installed() {
-        let found = candidates_for("linux", Some(&home()), &no_env);
+        let found = at_home("linux").candidates();
         let shown: Vec<String> = found.iter().map(|path| path.display().to_string()).collect();
 
         assert!(shown.iter().any(|p| p == "/usr/bin/orca-slicer"));
@@ -1189,8 +1136,12 @@ mod tests {
     fn a_relative_xdg_data_home_is_refused_rather_than_joined_onto() {
         // Joining a relative value onto the home directory produces a path
         // that is not where anything is, and then reports "not installed".
-        let relative = |key: &str| (key == "XDG_DATA_HOME").then(|| PathBuf::from("relative/bits"));
-        let found = candidates_for("linux", Some(&home()), &relative);
+        let relative = |key: &str| match key {
+            "XDG_DATA_HOME" => Some(PathBuf::from("relative/bits")),
+            "HOME" => Some(home()),
+            _ => None,
+        };
+        let found = Roots::of_environment("linux", &relative).candidates();
         assert!(
             found.iter().all(|path| !path.display().to_string().contains("relative/bits")),
             "a relative XDG_DATA_HOME was joined onto instead of being refused"
@@ -1203,17 +1154,18 @@ mod tests {
 
     #[test]
     fn windows_and_macos_look_where_those_platforms_install() {
-        let with_program_files = |key: &str| match key {
-            "ProgramFiles" => Some(PathBuf::from(r"C:\Program Files")),
-            _ => None,
-        };
-        let windows = candidates_for("windows", None, &with_program_files);
+        let windows = Roots {
+            os: "windows",
+            program_files: Some(PathBuf::from(r"C:\Program Files")),
+            ..Roots::default()
+        }
+        .candidates();
         assert!(
             windows.iter().any(|p| p.ends_with("OrcaSlicer/orca-slicer.exe")),
             "the Program Files install is not looked for"
         );
 
-        let macos = candidates_for("macos", Some(&home()), &no_env);
+        let macos = at_home("macos").candidates();
         assert!(
             macos.iter().any(|p| p.starts_with("/Applications")),
             "the system Applications folder is not looked for"
@@ -1230,7 +1182,7 @@ mod tests {
     fn nothing_is_looked_for_under_a_home_that_is_not_known() {
         // Every entry has to be absolute and real; a `None` home must drop the
         // entries that needed it rather than producing relative paths.
-        let found = candidates_for("linux", None, &no_env);
+        let found = Roots { home: None, ..at_home("linux") }.candidates();
         assert!(found.iter().all(|path| path.is_absolute()), "a relative candidate: {found:?}");
         assert!(!found.is_empty(), "the system paths do not need a home directory");
     }
@@ -1257,28 +1209,5 @@ mod tests {
         // these exercise the spawn as well as the check.
         assert!(open(&slicer, Path::new("/tmp/x.stl")).is_ok());
         assert!(open(&slicer, Path::new("/tmp/x.3MF")).is_ok(), "the check is case insensitive");
-    }
-
-    /// Not a unit test of the table but a check against this machine, and it
-    /// skips loudly rather than failing where OrcaSlicer is not installed.
-    ///
-    /// It is here because the table is only worth anything if it finds a real
-    /// install, and the one on this machine is a versioned AppImage --
-    /// `OrcaSlicer_V2.4.0-alpha.AppImage` -- which is exactly the case
-    /// SindriCAD hardcoded by name and would stop finding on the next update.
-    #[test]
-    fn the_installed_slicer_is_found_where_it_actually_is() {
-        let Some(found) = find() else {
-            println!("skipping: no OrcaSlicer installed here");
-            return;
-        };
-        assert!(found.is_file(), "{} is not a file", found.display());
-        let name = found.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        assert!(
-            name.to_lowercase().contains("orca"),
-            "found something that is not OrcaSlicer: {}",
-            found.display()
-        );
-        println!("found {}", found.display());
     }
 }

@@ -8,13 +8,14 @@ use std::f32::consts::TAU;
 
 use glam::{DVec2, DVec3, Quat};
 use proptest::prelude::*;
+use proptest::test_runner::TestCaseResult;
 
 use super::*;
 use crate::body::Document;
 use crate::brush::{MirrorAxis, Symmetry, SymmetryFrame};
 use crate::generate::feathered;
 use crate::outline::EDGES_READ;
-use crate::testing::{Marks, assert_same_field, meshes};
+use crate::testing::{Marks, assert_same_field, float_in, meshes};
 use crate::undo::{History, UndoOutcome};
 
 /// A frame turned by three angles, with its origin where asked.
@@ -603,6 +604,33 @@ fn a_small_dense_outline_is_not_tried_whole_at_every_voxel() {
     assert!(read <= 100, "{read} edges read a voxel, of 2000");
 }
 
+/// The rule of [`a_disc_holds_the_box_and_no_more_than_it_listed`], of one
+/// box, and a place on it and on the disc by the three of `way`.
+fn holds_the_box(
+    middle: Vec3,
+    spread: f32,
+    size: f32,
+    eye: bool,
+    way: (f32, f32, f32),
+) -> TestCaseResult {
+    let projection = if eye { Projection::FromEye } else { Projection::Swept };
+    let outline = [Vec2::ZERO, Vec2::X, Vec2::Y].map(|point| point * 10f32.powf(size));
+    let sweep = Sweep::new(&outline, square(Vec3::ZERO), projection, Side::Inside, None).unwrap();
+    let Some((at, radius)) = sweep.disc(middle, spread) else { return Ok(()) };
+
+    let around = Vec2::from_angle(way.0) * (1.0 - way.1 * way.1).sqrt();
+    let voxel = sweep.picture(middle + around.extend(way.1) * spread).unwrap();
+    prop_assert!(voxel.distance(at) <= radius * (1.0 + 1e-4), "{} is not in it", voxel);
+
+    let edge = at + Vec2::from_angle(way.2) * radius;
+    let away = match projection {
+        Projection::Swept => edge.distance(middle.truncate()),
+        Projection::FromEye => ray_distance(edge.extend(1.0).normalize(), middle),
+    };
+    prop_assert!(away <= 2.0 * spread * (1.0 + 1e-4), "{} away, spread {}", away, spread);
+    Ok(())
+}
+
 proptest! {
     /// What the side of a voxel is told by rests on two promises of
     /// [`Sweep::disc`]: the picture of every place in a box is in the disc,
@@ -611,29 +639,21 @@ proptest! {
     #[test]
     fn a_disc_holds_the_box_and_no_more_than_it_listed(
         middle in prop::array::uniform3(-20.0f32..20.0),
-        spread in 0.1f32..4.0,
+        spread in float_in(0.1..4.0),
         size in 0.0f32..7.0,
         eye in any::<bool>(),
         way in (0.0f32..TAU, -1.0f32..1.0, 0.0f32..TAU),
     ) {
-        let projection = if eye { Projection::FromEye } else { Projection::Swept };
-        let outline = [Vec2::ZERO, Vec2::X, Vec2::Y].map(|point| point * 10f32.powf(size));
-        let sweep =
-            Sweep::new(&outline, square(Vec3::ZERO), projection, Side::Inside, None).unwrap();
-        let middle = Vec3::from(middle);
-        let Some((at, radius)) = sweep.disc(middle, spread) else { return Ok(()) };
-
-        let around = Vec2::from_angle(way.0) * (1.0 - way.1 * way.1).sqrt();
-        let voxel = sweep.picture(middle + around.extend(way.1) * spread).unwrap();
-        prop_assert!(voxel.distance(at) <= radius * (1.0 + 1e-4), "{} is not in it", voxel);
-
-        let edge = at + Vec2::from_angle(way.2) * radius;
-        let away = match projection {
-            Projection::Swept => edge.distance(middle.truncate()),
-            Projection::FromEye => ray_distance(edge.extend(1.0).normalize(), middle),
-        };
-        prop_assert!(away <= 2.0 * spread * (1.0 + 1e-4), "{} away, spread {}", away, spread);
+        holds_the_box(Vec3::from(middle), spread, size, eye, way)?;
     }
+}
+
+/// The case that pull request 659 recorded: a small box well off the line of
+/// sight, seen from the eye.
+#[test]
+fn a_disc_holds_a_small_box_far_to_the_side() {
+    let middle = Vec3::new(0.0, -16.013035, 7.628003);
+    holds_the_box(middle, 0.1, 0.0, true, (0.0, -0.50270885, 0.0)).unwrap();
 }
 
 // ---------------------------------------------------------------- the cut

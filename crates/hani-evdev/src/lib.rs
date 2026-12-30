@@ -452,9 +452,54 @@ pub use uinput::UinputAbsSetup;
 
 pub mod uinput {
     //! A virtual device, made through `/dev/uinput`, for tests and for
-    //! `poke`.
+    //! `poke`, and what the tests that make one ask and say.
+
+    use std::io::Write as _;
 
     use super::*;
+
+    /// The variable that asks for the tests that make a device.
+    pub const VARIABLE: &str = "HANI_TEST_UINPUT";
+
+    /// Whether the test called `test` may make a virtual device: only when
+    /// [`VARIABLE`] is `1` (issue 194). When it may not, says so, and how to
+    /// ask.
+    ///
+    /// On a desktop where `/dev/uinput` is writable, which membership of the
+    /// `input` group or a seat's ACL makes it, the device is a real one: the
+    /// session's compositor sees it, and the running application, if there is
+    /// one, adopts it. CI sets the variable, on a runner that is thrown away
+    /// after.
+    pub fn asked_for(test: &str) -> bool {
+        let asked = std::env::var_os(VARIABLE).is_some_and(|value| value == "1");
+        if !asked {
+            skipping(
+                test,
+                "it makes a virtual input device on this machine. To run it: \
+                 env HANI_TEST_UINPUT=1 scripts/cargo-serial.sh nextest run --workspace a_virtual_",
+            );
+        }
+        asked
+    }
+
+    /// Says that the test called `test` ends here, having tested nothing.
+    pub fn skipping(test: &str, why: &str) {
+        said(&format!("skipping {test}: {why}"));
+    }
+
+    /// Says that the test called `test` has a device, so that a log tells a
+    /// run from a skip.
+    pub fn running(test: &str) {
+        said(&format!("running {test}: a virtual device was made and can be read"));
+    }
+
+    /// Written to the stream itself: the test harness keeps `eprintln!` back
+    /// from a test that passes, and a skip that nobody sees is a green tick
+    /// from a test that never ran (issue 321). nextest keeps the stream back
+    /// too, and is told in `.config/nextest.toml` to show these tests'.
+    fn said(line: &str) {
+        let _ = writeln!(io::stderr(), "{line}");
+    }
 
     /// A device being described, before it is made.
     pub struct VirtualDeviceBuilder {
@@ -646,25 +691,21 @@ mod tests {
         assert_eq!(reported.iter().collect::<Vec<_>>(), vec![KeyCode(10)]);
     }
 
-    /// Whether the test called `test` may make a virtual device: only when
-    /// `HANI_TEST_UINPUT` is `1` (issue 194). A pen made here is a real one,
-    /// on the desktop the tests run from. When it may not, says so on the
-    /// test binary's standard error, written to the stream itself because
-    /// the test harness keeps `eprintln!` back from a test that passes.
-    ///
-    /// The same few lines as `hani-app`'s `uinput_opt_in`, which this crate
-    /// cannot reach: `hani-app` depends on it, not the other way.
-    fn asked_for(test: &str) -> bool {
-        if std::env::var_os("HANI_TEST_UINPUT").is_some_and(|value| value == "1") {
-            return true;
-        }
-        use std::io::Write as _;
-        let _ = writeln!(
-            std::io::stderr(),
-            "skipping {test}: it makes a virtual input device on this machine. \
-             To run it: env HANI_TEST_UINPUT=1 scripts/cargo-serial.sh test --workspace a_virtual_"
-        );
-        false
+    const PEN_TEST: &str = "a_virtual_pen_is_read_back_as_it_was_described";
+
+    /// A test that skips is seen to, though it passes: the pen's test, run
+    /// by a harness of its own that nothing asks for a device, says so where
+    /// that harness does not keep it back (issue 321).
+    #[test]
+    fn a_skip_is_said_past_the_test_harness() {
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("tests::{PEN_TEST}")])
+            .env_remove(uinput::VARIABLE)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{said}");
+        assert!(said.contains(&format!("skipping {PEN_TEST}: ")), "{said:?}");
     }
 
     /// A real device, if this machine lets one be made and the test is
@@ -673,10 +714,10 @@ mod tests {
     /// event read from it.
     #[test]
     fn a_virtual_pen_is_read_back_as_it_was_described() {
-        if !asked_for("a_virtual_pen_is_read_back_as_it_was_described") {
+        use uinput::{UinputAbsSetup, VirtualDevice, asked_for, running, skipping};
+        if !asked_for(PEN_TEST) {
             return;
         }
-        use uinput::{UinputAbsSetup, VirtualDevice};
         let mut keys = AttributeSet::<KeyCode>::new();
         keys.insert(KeyCode::BTN_TOOL_PEN);
         let made = VirtualDevice::builder().and_then(|builder| {
@@ -690,17 +731,18 @@ mod tests {
                 .build()
         });
         let Ok(mut pen) = made else {
-            eprintln!("skipping: cannot make a uinput device here");
+            skipping(PEN_TEST, "cannot make a uinput device here");
             return;
         };
         let Some(Ok(node)) = pen.enumerate_dev_nodes_blocking().unwrap().next() else {
-            eprintln!("skipping: the device has no node here");
+            skipping(PEN_TEST, "the device has no node here");
             return;
         };
         let Ok(mut device) = Device::open(&node) else {
-            eprintln!("skipping: cannot read {node:?}");
+            skipping(PEN_TEST, "the device's node cannot be read here");
             return;
         };
+        running(PEN_TEST);
         assert_eq!(device.name(), Some("hani-evdev test pen"));
         assert!(device.supported_keys().is_some_and(|keys| keys.contains(KeyCode::BTN_TOOL_PEN)));
         let range = device

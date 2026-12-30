@@ -1859,11 +1859,11 @@ mod tests {
 /// End to end tests against a synthetic puck, made with `uinput` and found by
 /// the ordinary scanner. Run only when `HANI_TEST_UINPUT=1` is set, because
 /// on a desktop where `/dev/uinput` is writable the puck is made on that
-/// desktop (issue 194); see `crate::uinput_opt_in`.
+/// desktop (issue 194); see [`hani_evdev::uinput::asked_for`].
 #[cfg(all(test, target_os = "linux"))]
 mod uinput_tests {
     use super::*;
-    use hani_evdev::uinput::VirtualDevice;
+    use hani_evdev::uinput::{VirtualDevice, asked_for, running, skipping};
     use hani_evdev::{AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode};
     use std::time::Duration;
 
@@ -1961,13 +1961,15 @@ mod uinput_tests {
 
     #[test]
     fn a_virtual_puck_is_found_and_drives_the_camera() {
-        if !crate::uinput_opt_in::asked_for("a_virtual_puck_is_found_and_drives_the_camera") {
+        const TEST: &str = "a_virtual_puck_is_found_and_drives_the_camera";
+        if !asked_for(TEST) {
             return;
         }
         let Some(mut device) = build("HaniSculpt test puck", &puck_axes(), 2) else {
-            eprintln!(
-                "skipping: cannot create a uinput device. Needs write access to /dev/uinput, \
-                 usually via the input group."
+            skipping(
+                TEST,
+                "cannot create a uinput device. Needs write access to /dev/uinput, \
+                 usually via the input group.",
             );
             return;
         };
@@ -1981,13 +1983,15 @@ mod uinput_tests {
         // that could never have seen the device (issue 195). Three seconds
         // for udev to give the new node its permissions.
         if !polled(30, || can_read_own_node(&mut device)) {
-            eprintln!(
-                "skipping: the virtual puck was created but its /dev/input node cannot be opened by \
+            skipping(
+                TEST,
+                "the virtual puck was created but its /dev/input node cannot be opened by \
                  this process, so nothing could have seen it. That needs udev and \
-                 membership of the input group, which a CI container has not got."
+                 membership of the input group, which a CI container has not got.",
             );
             return;
         }
+        running(TEST);
 
         let mut puck = SpaceMouse::start();
 

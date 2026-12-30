@@ -78,6 +78,7 @@ ROWS = [
     (("*.md", "changelog.d/", "LICENSE", "docs/", ".claude/"), (), "documents and the agents' tools"),
     (("scripts/changelog.py", "scripts/changelog_test.py"), (), "the changelog's script, with a step of its own"),
     (("scripts/draft_release.py", "scripts/draft_release_test.py"), (), "a release's draft, with a step of its own"),
+    (("scripts/float_ranges.py", "scripts/float_ranges_test.py"), (), "the scan of the property tests' ranges, with a step of its own"),
     (("scripts/test_cost.py", "scripts/test_cost_test.py"), (), "CI's caps on test time, with a step of their own"),
     (("docs/help/",), ("hani-app",), "the Help pages are compiled in"),
     (("assets/",), ("hani-app",), "fonts, marks and the paint index are compiled in"),
@@ -128,8 +129,9 @@ def reached(path: str, crates: dict):
 
 def choose(paths: list, crates: dict, free: list, build: list) -> Choice:
     """The steps for the files that differ. The `free` steps always run. A
-    step called X is the tests of the crate `hani-X`, if there is one; any
-    other of the `build` steps is the whole workspace's."""
+    step called X is the tests of the crate `hani-X`, if there is one, with
+    those of what only it uses (`crates_of` in gate.sh); any other of the
+    `build` steps is the whole workspace's."""
     got = set()
     whole = []
     for path in paths:

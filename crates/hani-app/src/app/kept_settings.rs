@@ -231,7 +231,7 @@ impl Hani {
             KeptMessage::Datadir(datadir) => self.kept.datadir = datadir,
             KeptMessage::DatadirKept => {
                 self.status = match slicer_file(&self.kept.datadir)
-                    .and_then(|body| write(crate::paths::config_file(SLICER_FILE), &body))
+                    .and_then(|body| write(self.places.config_file(SLICER_FILE), &body))
                 {
                     Ok(()) if self.kept.datadir.trim().is_empty() => {
                         "the slicer's presets will be looked for".to_string()

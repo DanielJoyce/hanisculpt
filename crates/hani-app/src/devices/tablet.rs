@@ -1719,7 +1719,7 @@ mod tests {
 ///
 /// They run only when `HANI_TEST_UINPUT=1` is set, because on a desktop
 /// where `/dev/uinput` is writable the device is made on that desktop (issue
-/// 194); see `crate::uinput_opt_in`. Asked for, they still skip when
+/// 194); see [`hani_evdev::uinput::asked_for`]. Asked for, they still skip when
 /// `/dev/uinput` is not writable, which is the case on most build machines.
 /// A skip is printed rather than passing quietly, because a green tick from a
 /// test that never ran is worse than no test.
@@ -1727,7 +1727,7 @@ mod tests {
 mod uinput_tests {
     use super::*;
     use glam::Vec2;
-    use hani_evdev::uinput::VirtualDevice;
+    use hani_evdev::uinput::{VirtualDevice, asked_for, running, skipping};
     use hani_evdev::{
         AbsInfo, AbsoluteAxisCode, AttributeSet, EventType, InputEvent, KeyCode, UinputAbsSetup,
     };
@@ -1841,15 +1841,15 @@ mod uinput_tests {
 
     #[test]
     fn a_virtual_tablet_is_found_and_its_pressure_reaches_the_brush() {
-        if !crate::uinput_opt_in::asked_for(
-            "a_virtual_tablet_is_found_and_its_pressure_reaches_the_brush",
-        ) {
+        const TEST: &str = "a_virtual_tablet_is_found_and_its_pressure_reaches_the_brush";
+        if !asked_for(TEST) {
             return;
         }
         let Some(mut stylus) = build("HaniSculpt test stylus", true) else {
-            eprintln!(
-                "skipping: cannot create a uinput device. Needs write access to /dev/uinput, \
-                 usually via the input group."
+            skipping(
+                TEST,
+                "cannot create a uinput device. Needs write access to /dev/uinput, \
+                 usually via the input group.",
             );
             return;
         };
@@ -1861,13 +1861,15 @@ mod uinput_tests {
         // that could never have seen the device (issue 195). Three seconds
         // for udev to give the new node its permissions.
         if !polled(30, || can_read_own_node(&mut stylus)) {
-            eprintln!(
-                "skipping: the virtual stylus was created but its /dev/input node cannot be opened by \
+            skipping(
+                TEST,
+                "the virtual stylus was created but its /dev/input node cannot be opened by \
                  this process, so nothing could have seen it. That needs udev and \
-                 membership of the input group, which a CI container has not got."
+                 membership of the input group, which a CI container has not got.",
             );
             return;
         }
+        running(TEST);
 
         let tablet = Tablet::start();
 

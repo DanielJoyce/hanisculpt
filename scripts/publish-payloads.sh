@@ -112,7 +112,8 @@ assets=$(gh api "repos/$REPO/releases/tags/$PAGE" --jq '.assets[] | [.name, .sta
 last=$(sed -nE 's/^update-([0-9]+)-.*$/\1/p' <<<"$assets" | sort -rn | head -1)
 [ "${last:-0}" -le "$BUILD" ] \
     || die "build $last is on the page, and $TAG is build $BUILD: no copy that has the one would take the other.
-Nothing was changed. Release it again, with the next number"
+Nothing was changed. If build $last is not ours, delete its files from the page and
+run this again. If it is, release $TAG again, with the next number"
 
 mkdir "$work/there"
 for file in "${payloads[@]}"; do

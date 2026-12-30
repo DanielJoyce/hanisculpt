@@ -52,6 +52,7 @@ CASES = [
     (["README.md", "docs/STUDIO-PLAN.md", "docs/images/hani-paint.jpg"], FREE),
     ([".claude/skills/land/SKILL.md", ".claude/hooks/guard-bash.py", "LICENSE"], FREE),
     (["scripts/test_cost.py", "scripts/test_cost_test.py"], FREE),
+    (["scripts/float_ranges.py", "scripts/float_ranges_test.py"], FREE),
     (["changelog.d/720.md", "scripts/changelog.py", "scripts/changelog_test.py"], FREE),
     (["scripts/draft_release.py", "scripts/draft_release_test.py"], FREE),
     # Read by the application from outside its crate.
@@ -229,6 +230,17 @@ class TheRule(unittest.TestCase):
         self.assertEqual(gate_reach.choose(["assets/x"], crates, FREE, BUILD).steps, WHOLE)
 
 
+    def test_a_step_runs_the_tests_of_every_crate_that_a_change_to_it_reaches(self):
+        with open(os.path.join(ROOT, "scripts", "gate.sh"), encoding="utf-8") as file:
+            table = re.search(r"^declare -A crates_of=\((.*?)^\)", file.read(), re.M | re.S).group(1)
+        steps = {step: names.split() for step, names in re.findall(r'\[(\w+)\]="([^"]*)"', table)}
+        self.assertEqual(sorted(sum(steps.values(), [])), sorted(self.crates))
+        for step, names in steps.items():
+            for name in names:
+                changed = [self.crates[name].folder + "/src/lib.rs"]
+                self.assertIn(step, gate_reach.choose(changed, self.crates, FREE, BUILD).steps, name)
+
+
 class WhatTheSourcesRead(unittest.TestCase):
     crates = gate_reach.workspace(ROOT)
     files = set(
@@ -317,8 +329,8 @@ class WhatTheSourcesRead(unittest.TestCase):
 
 # A cargo that builds nothing: it says what crates there are, says that it
 # finished (the gate fails a step whose cargo did not), and "runs" under
-# nextest the one test each crate has if a name given is in its name, the
-# renderer's in its binary `offscreen`.
+# nextest the one test each crate it is asked for has if a name given is in
+# its name, the renderer's in its binary `offscreen`.
 CARGO = """#!/usr/bin/env python3
 import os, sys
 arguments = sys.argv[1:]
@@ -334,16 +346,17 @@ if arguments[:2] == ["nextest", "run"]:
         open(os.environ["FAKE_EDIT"], "a").write("edited\\n")
         if os.environ.get("FAKE_BACK"):
             open(os.environ["FAKE_EDIT"], "w").write(was)
-    crate = arguments[3]
-    test = crate.replace("-", "_") + "::only"
     names = arguments[arguments.index("--") + 1:] if "--" in arguments else []
-    ran = not names or any(name in test for name in names)
-    binary = "hani-gpu::offscreen" if crate == "hani-gpu" else crate
-    if os.environ.get("FAKE_UNREAD") == crate:
-        print(f"        PASS [   0.001s] (1/2) {crate} hidden::one")
-    if ran:
-        print(f"        PASS [   0.001s] (1/1) {binary} {test}")
-    print(f"     Summary [   0.002s] {int(ran)} tests run: {int(ran)} passed, 0 skipped")
+    count = 0
+    for crate in (after for option, after in zip(arguments, arguments[1:]) if option == "-p"):
+        test = crate.replace("-", "_") + "::only"
+        binary = "hani-gpu::offscreen" if crate == "hani-gpu" else crate
+        if os.environ.get("FAKE_UNREAD") == crate:
+            print(f"        PASS [   0.001s] (1/2) {crate} hidden::one")
+        if os.environ.get("FAKE_NONE") != crate and (not names or any(name in test for name in names)):
+            count += 1
+            print(f"        PASS [   0.001s] (1/1) {binary} {test}")
+    print(f"     Summary [   0.002s] {count} tests run: {count} passed, 0 skipped")
 """
 
 
@@ -415,7 +428,9 @@ class TheNames(unittest.TestCase):
         log += "        FAIL [   0.100s] (4/4) a::t d\n"
         # As CI writes it, with CARGO_TERM_COLOR=always.
         log += "\x1b[32;1m        PASS\x1b[0m [   2.739s] (5/5) \x1b[35;1ma::t\x1b[0m \x1b[34;1me\x1b[0m\n"
-        self.assertEqual(gate_names.unread(log, {"--lib": {"x::a"}, "--test t": {"d"}}), ["b", "c", "e"])
+        self.assertEqual(gate_names.unread(log, {"a": {"--lib": {"x::a"}, "--test t": {"d"}}}), ["b", "c", "e"])
+        # A test of the name in another crate is not this one's.
+        self.assertEqual(gate_names.unread(log, {"a": {"--test t": {"d"}}, "b": {"--lib": {"b"}}}), ["b", "c", "e", "x::a"])
         self.assertEqual(
             gate_names.ran(log),
             {
@@ -446,7 +461,7 @@ class TheNames(unittest.TestCase):
 
 
 class ARepository(unittest.TestCase):
-    """A small repository with the three crates, and a branch of `main`."""
+    """A small repository with the four crates, and a branch of `main`."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="gate-reach-test.")
@@ -467,7 +482,7 @@ class ARepository(unittest.TestCase):
         os.makedirs(self.root)
         self.git("init", "--quiet", "--initial-branch=main")
         self.write("README.md", "one\n")
-        for crate in ("hani-core", "hani-gpu", "hani-app"):
+        for crate in ("hani-core", "hani-gpu", "hani-app", "hani-evdev"):
             self.write(f"crates/{crate}/src/lib.rs", f"// {crate}\n" * 9 + SOURCE.format(name=crate.replace("-", "_")))
         self.base = self.commit("the first")
         self.main_is(self.base)
@@ -580,13 +595,19 @@ class TheGate(ARepository):
             self.write(free, "")
             os.chmod(os.path.join(self.root, free), 0o755)
         self.write("scripts/gate_reach_test.py", "")
+        self.write("scripts/float_ranges_test.py", "")
         self.write("scripts/test_cost_test.py", "")
         self.write("scripts/changelog_test.py", "")
         self.write("scripts/draft_release_test.py", "")
         self.write(".gitignore", "target\n")
         self.main_is(self.commit("the gate"))
 
-        needs = {"hani-core": [], "hani-gpu": ["hani-core"], "hani-app": ["hani-core", "hani-gpu"]}
+        needs = {
+            "hani-core": [],
+            "hani-gpu": ["hani-core"],
+            "hani-app": ["hani-core", "hani-gpu", "hani-evdev"],
+            "hani-evdev": [],
+        }
         folder = {name: os.path.join(self.root, "crates", name) for name in needs}
         packages = [
             {
@@ -649,7 +670,7 @@ class TheGate(ARepository):
     def test_changed_runs_what_is_reached_and_names_what_it_stood_on(self):
         self.change("hani-app")
         status, said, tested = self.gate("--changed")
-        self.assertEqual((status, tested), (0, ["-p hani-app"]), said)
+        self.assertEqual((status, tested), (0, ["-p hani-app -p hani-evdev"]), said)
         at = self.git("rev-parse", "--short", "HEAD")
         self.assertIn(f"gate: {at} and 1 uncommitted file, load", said)
         line = f"gate: --changed, against main at {at}, 1 file differs: left out core, gpu: "
@@ -711,13 +732,34 @@ class TheGate(ARepository):
         self.assertIn(": of the tests only those named; left out release\n", said)
         self.assertNotIn("every step", said)
 
+    def test_the_small_crate_only_the_application_uses_is_run_by_its_step(self):
+        self.change("hani-evdev")
+        status, said, tested = self.gate("--changed")
+        self.assertEqual((status, tested), (0, ["-p hani-app -p hani-evdev"]), said)
+        for names, asked in (
+            (["evdev::only"], "-p hani-evdev --lib -- evdev::only"),
+            (["app::only"], "-p hani-app --lib -- app::only"),
+            (["only"], "-p hani-app --lib -p hani-evdev --lib -- only"),
+        ):
+            status, said, tested = self.gate("--tests", *names)
+            self.assertEqual((status, tested), (0, [asked]), said)
+            self.assertIn(f"  ok      tests  {names[0]}: ", said)
+        # The application's tests passing say nothing of this crate's.
+        status, said, _ = self.gate("--changed", FAKE_NONE="hani-evdev")
+        self.assertEqual(status, 1, said)
+        self.assertIn("(no test of hani-evdev passed)", said)
+        status, said, _ = self.gate("--changed", FAKE_UNREAD="hani-evdev")
+        self.assertEqual(status, 1, said)
+        self.assertIn("(scripts/gate_names.py did not read hidden::one)", said)
+
     def test_without_the_names_what_is_reached_is_built_whole(self):
         self.change("hani-gpu")
         self.write("scripts/gate_names.py", "raise SystemExit(1)\n")
         self.commit("a reader that fails")
         status, said, tested = self.gate("--tests", "app::only")
         self.assertNotEqual(status, 0, said)
-        self.assertEqual(tested, [f"-p {name} -- app::only" for name in ("hani-core", "hani-gpu", "hani-app")])
+        whole = ("-p hani-core", "-p hani-gpu", "-p hani-app -p hani-evdev")
+        self.assertEqual(tested, [f"{packages} -- app::only" for packages in whole])
         # Nor is a step passed whose log it could not be asked of.
         self.assertIn("(scripts/gate_names.py did not read its log)", said)
 
