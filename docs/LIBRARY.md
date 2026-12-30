@@ -357,6 +357,10 @@ session with the library, as the brushes are.
 - In a browser, which has no threads, a model is made ready on the thread
   that draws, the first time it is taken up or shown, and again as it is
   set down.
+- A body moved while a model is on its way to it is given the model where the
+  drag had it. A body's symmetry frame moves with it but is not where it
+  stands (it has no scale, and can be put back by itself), and the field
+  made would be resampled as it lands.
 - A making that is ended ends between two of its steps: the reading of its
   file is one step.
 - *Add body* writes the body's `.hani` on the thread that draws.

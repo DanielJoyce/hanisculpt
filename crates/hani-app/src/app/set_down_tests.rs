@@ -13,7 +13,7 @@ use super::super::test_support::{
 use super::*;
 use crate::message::{AddMessage, Message, ModelsMessage, PointerButton, PointerEvent, Workspace};
 
-/// A new insert brush in hand with a gear in it that no other test keeps.
+/// A new insert brush in hand with a gear in it.
 fn with_a_gear(name: &str) -> Hani {
     let gear = models::tests::gear_obj(9, 9.0, 12.0, 4.0);
     let gear = models::keep(name, gear.as_bytes(), "obj").expect("kept");
@@ -45,6 +45,63 @@ fn let_go(app: &mut Hani) -> Hold {
 fn land(app: &mut Hani, held: Hold) {
     drop(held);
     settle_long_work(app);
+}
+
+/// A thin plate with a post on it, as the corners of two boxes.
+fn plate_and_post() -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let boxes = [([0.0, 0.0, 0.0], [40.0, 40.0, 1.5]), ([1.0, 1.0, 1.0], [2.5, 2.5, 12.0])];
+    for (which, (low, high)) in boxes.into_iter().enumerate() {
+        for corner in 0..8 {
+            let at = |axis: usize| if corner >> axis & 1 == 1 { high[axis] } else { low[axis] };
+            writeln!(out, "v {} {} {}", at(0), at(1), at(2)).expect("written");
+        }
+        for face in
+            [[1, 3, 4, 2], [5, 6, 8, 7], [1, 2, 6, 5], [3, 7, 8, 4], [1, 5, 7, 3], [2, 4, 8, 6]]
+        {
+            let [a, b, c, d] = face.map(|corner| corner + which * 8);
+            writeln!(out, "f {a} {b} {c} {d}").expect("written");
+        }
+    }
+    out
+}
+
+/// A thin model dragged out so small that nothing of it is left is refused at
+/// that size alone: it has its picture still.
+#[test]
+fn a_model_refused_at_one_size_keeps_its_picture() {
+    let kept = models::keep("Plate and post", plate_and_post().as_bytes(), "obj").expect("kept");
+    let mut app = with_a_gear("Gear by a plate");
+    app.inserts.group.as_mut().expect("in hand").models.push(models::Model::Kept(kept));
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Model(kept)))));
+    assert!(models::ready_to_picture(kept, app.asking()).is_ok(), "{}", app.status);
+    let before = app.doc.node_count();
+    dragged_out(&mut app, 5.0);
+    let held = let_go(&mut app);
+    land(&mut app, held);
+    assert_eq!(app.doc.node_count(), before, "it was not too small: {}", app.status);
+    assert!(app.status.contains("too thin"), "{}", app.status);
+    assert!(models::ready_to_picture(kept, app.asking()).is_ok(), "its picture is gone");
+}
+
+/// The soft join is the one there was as the button was let go.
+#[test]
+fn the_soft_join_is_as_it_was_at_the_release() {
+    let mut app = with_a_gear("Gear joined softly");
+    update(&mut app, Message::Add(AddMessage::BlendChanged(2.0)));
+    dragged_out(&mut app, 40.0);
+    let held = let_go(&mut app);
+    update(&mut app, Message::Add(AddMessage::BlendChanged(5.0)));
+    land(&mut app, held);
+    let blends: Vec<_> = app
+        .doc
+        .nodes()
+        .iter()
+        .map(|node| app.doc.bool_state(node.id).blend)
+        .filter(|b| *b > 0)
+        .collect();
+    assert_eq!(blends, [4], "{}", app.status);
 }
 
 /// A model that is let go is drawn as the drag had it and is not in the

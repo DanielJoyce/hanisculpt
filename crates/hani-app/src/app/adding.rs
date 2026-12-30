@@ -604,11 +604,9 @@ impl Hani {
             }
             AddMessage::Chosen(Some(what)) => {
                 let had = state.what.is_some();
-                // One that is not ready yet itself is nothing to go back to.
-                if state.waits_for().is_none() {
-                    self.makings.before = state.what;
-                }
-                state.lent = None;
+                // Nothing of what is in hand is changed until nothing more
+                // can be refused: a refusal leaves it as it was.
+                let mut lent = None;
                 if let Insert::Body(id) = what {
                     // The copy and the box are found once, here, and not on
                     // every move of the pointer.
@@ -620,7 +618,7 @@ impl Hani {
                         self.status = "that body has nothing in it to lend".to_string();
                         return;
                     };
-                    state.lent = Some(Arc::new(ready));
+                    lent = Some(Arc::new(ready));
                 }
                 // A model of an insert brush is made ready the first time
                 // it is taken up, from its exemplar, and one that cannot be
@@ -629,10 +627,10 @@ impl Hani {
                 // away if it cannot be. See `app/making.rs`.
                 if let Insert::Model(name) = what {
                     if self.makings.beside {
-                        state.lent = super::models::held(name, room);
+                        lent = super::models::held(name, room);
                     } else {
                         match super::models::ready(name, Fineness::Preview, room) {
-                            Ok(ready) => state.lent = Some(ready),
+                            Ok(ready) => lent = Some(ready),
                             Err(why) => {
                                 self.status = format!("{}: {why}", name.as_str());
                                 return;
@@ -640,8 +638,6 @@ impl Hani {
                         }
                     }
                 }
-                // The insert brush it is one of. See `app/insert_brushes.rs`.
-                state.hold_group_for(what);
                 // A map is made a shape the first time it is taken up,
                 // and one that cannot be is not taken up.
                 if let Insert::Map(map) = what
@@ -650,6 +646,13 @@ impl Hani {
                     self.status = why;
                     return;
                 }
+                // One that is not ready yet itself is nothing to go back to.
+                if state.waits_for().is_none() {
+                    self.makings.before = state.what;
+                }
+                state.lent = lent;
+                // The insert brush it is one of. See `app/insert_brushes.rs`.
+                state.hold_group_for(what);
                 state.what = Some(what);
                 // The next press is the part's, and not a point of a
                 // measurement.

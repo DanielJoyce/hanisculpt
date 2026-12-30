@@ -558,6 +558,7 @@ fn voxelise_once(
     if !any_inside {
         // Not one negative voxel anywhere. That is an open sheet -- a scan
         // patch, a plane, a surface with no thickness -- rather than a solid.
+        // Or it is a solid so thin that no voxel's middle falls inside it.
         // Note it still produces plenty of dense bricks, because a distance
         // field forms around the sheet; only the sign says it encloses nothing.
         // Refuse by name rather than swapping an empty model over the user's
@@ -565,7 +566,12 @@ fn voxelise_once(
         // result would report "0 triangles, NOT watertight: 0 holes", which is
         // actively misleading as an import failure.
         return Err(ImportError::Malformed(
-            "there is no enclosed volume in it, only an open surface".into(),
+            if is_closed(&corners) {
+                "it is too thin at this size: nothing would be left of it"
+            } else {
+                "there is no enclosed volume in it, only an open surface"
+            }
+            .into(),
         ));
     }
 
@@ -602,6 +608,25 @@ fn voxelise_once(
 
 /// Every triangle as three world space corners, after placement.
 type Corners = Vec<[Vec3; 3]>;
+
+/// Whether every edge is gone along as often one way as the other, corners at
+/// one place being one corner. Asked only of a mesh that is refused.
+fn is_closed(corners: &Corners) -> bool {
+    // Adding zero makes a negative zero the positive one.
+    let place = |at: Vec3| (at + Vec3::ZERO).to_array().map(f32::to_bits);
+    let mut edges = rustc_hash::FxHashMap::<_, i32>::default();
+    for triangle in corners {
+        for (from, to) in [(0, 1), (1, 2), (2, 0)] {
+            let (from, to) = (place(triangle[from]), place(triangle[to]));
+            if from < to {
+                *edges.entry((from, to)).or_default() += 1;
+            } else if to < from {
+                *edges.entry((to, from)).or_default() -= 1;
+            }
+        }
+    }
+    edges.values().all(|along| *along == 0)
+}
 
 fn bounds(corners: &Corners) -> (Vec3, Vec3) {
     let mut minimum = Vec3::splat(f32::INFINITY);
@@ -2129,7 +2154,11 @@ mod tests {
         let mesh = thin_wedge(0.05);
 
         // The control: told not to refine, it loses the plate's surface.
-        let asked = VoxeliseOptions { refine_to_resolve: false, ..VoxeliseOptions::at(VOXEL) };
+        let asked = VoxeliseOptions {
+            centre: false,
+            refine_to_resolve: false,
+            ..VoxeliseOptions::at(VOXEL)
+        };
         let (_, coarse) = voxelise(&mesh, &asked).expect("the plate should voxelise");
         let lost = coarse.lost_triangles as f64 / coarse.triangles.max(1) as f64;
         assert!(
@@ -2670,10 +2699,21 @@ mod tests {
             triangles: vec![[0, 1, 2], [0, 2, 3]],
             slots: Vec::new(),
         };
-        assert!(
-            voxelise(&mesh, &VoxeliseOptions::at(VOXEL)).is_err(),
-            "a flat sheet produced a model rather than an error"
-        );
+        let refused = voxelise(&mesh, &VoxeliseOptions::at(VOXEL)).err().expect("a flat sheet");
+        assert!(refused.to_string().contains("only an open surface"), "{refused}");
+    }
+
+    /// A closed plate between two layers of voxels is not called open.
+    #[test]
+    fn a_plate_too_thin_for_the_voxel_is_refused_as_that() {
+        let plate = cube(Vec3::new(-5.0, 0.1 * VOXEL, -5.0), Vec3::new(5.0, 0.3 * VOXEL, 5.0));
+        let options = VoxeliseOptions {
+            centre: false,
+            refine_to_resolve: false,
+            ..VoxeliseOptions::at(VOXEL)
+        };
+        let refused = voxelise(&plate, &options).err().expect("nothing is left of it");
+        assert!(refused.to_string().contains("too thin at this size"), "{refused}");
     }
 
     #[test]
@@ -2681,8 +2721,6 @@ mod tests {
         assert!(voxelise(&ExportMesh::default(), &VoxeliseOptions::at(VOXEL)).is_err());
     }
 
-    /// Rayon splits the work differently from run to run, so a `min` that
-    /// depended on order would show up here and nowhere else.
     /// Stopped before it or in the middle of it, it gives nothing; left alone,
     /// it tells all of its part.
     #[test]
@@ -2703,6 +2741,8 @@ mod tests {
         }
     }
 
+    /// Rayon splits the work differently from run to run, so a `min` that
+    /// depended on order would show up here and nowhere else.
     #[test]
     fn voxelising_the_same_mesh_twice_gives_the_same_field() {
         let mesh = cube(Vec3::new(-4.3, -6.1, -2.7), Vec3::new(5.9, 3.3, 7.1));

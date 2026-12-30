@@ -589,7 +589,11 @@ pub(super) fn made_ready(
         Ok(Some(ready)) => Arc::new(ready),
         Ok(None) => return Ok(None),
         Err(refused) => {
-            refusals().insert(located.hash, refused.limit);
+            // Of the exemplar, and not of one size: a thin model that a drag
+            // made too small has its picture still.
+            if field || fineness == Fineness::Preview {
+                refusals().insert(located.hash, refused.limit);
+            }
             return Err(refused);
         }
     };

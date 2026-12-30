@@ -645,7 +645,8 @@ or a body bigger than 256 MB, is refused, and the status line says how big
 it was. A large mesh takes a moment to make ready the first time it is
 used, and again each time it is set down at a new size. You can go on
 working meanwhile: the shape stays drawn where you let it go until it is
-there, and *Stop* beside the status line gives it up. Your insert brushes are
+there, and *Stop* beside the status line gives it up. The next one can be
+dragged out once it is there. In a browser the page waits instead. Your insert brushes are
 brush files like the others, and their models are in the library beside
 your pictures, so a brush works in every sculpt. In a browser they last
 until the page is closed.

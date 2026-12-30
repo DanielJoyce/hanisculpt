@@ -121,6 +121,25 @@ fn a_model_that_cannot_be_made_ready_is_put_away() {
     assert!(!models::is_yet_to_be_made(flat, app.read_room()));
 }
 
+/// Where nothing is made beside the window, one that cannot be made is not
+/// taken in hand, and the one that is in hand can still be set down.
+#[test]
+fn a_choice_refused_in_a_browser_leaves_what_is_in_hand() {
+    let gear = kept("Gear kept in hand", 15);
+    let flat = b"v 0 0 0\nv 8 0 0\nv 0 8 0\nf 1 2 3\n";
+    let flat = models::keep("Flat in a browser", flat, "obj").expect("kept");
+    let mut app = beside("In a browser", &[gear]);
+    app.inserts.group.as_mut().expect("in hand").models.push(Model::Kept(flat));
+    app.makings.beside = false;
+    drop(chosen(&mut app, gear));
+    drop(chosen(&mut app, flat));
+    assert!(app.status.starts_with("Flat in a browser: "), "{}", app.status);
+    assert_eq!(app.inserts.what, Some(Insert::Model(gear)));
+    assert_eq!(app.inserts.waits_for(), None);
+    press(&mut app, centre_of_viewport());
+    assert!(app.inserts.press.is_some(), "{}", app.status);
+}
+
 /// Pictures are made one after another as they are asked for; one gives way to
 /// the model taken in hand, and is begun again after it.
 #[test]

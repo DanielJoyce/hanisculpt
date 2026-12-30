@@ -764,7 +764,7 @@ true of it too, and what it adds is this.
   takes one out. A model is kept exactly as it came, the file itself or a
   HaniSculpt file of the body, in your library, and is made what is set
   down from that every time, at the size it is dragged to, so it never
-  wears. A large one is made ready beside your work. Up to 64 MB a mesh and 256 MB a body. The brush is one small file in `brushes`
+  wears. A large one is made ready beside your work (in a browser, at the press). Up to 64 MB a mesh and 256 MB a body. The brush is one small file in `brushes`
   listing its models by name, so it works in every sculpt.
 - **Vector displacement brushes.** A stamp that can lean over itself,
   which a height cannot say: a horn that curls, a stud with a neck, a
