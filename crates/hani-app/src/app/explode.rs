@@ -134,8 +134,8 @@ impl Hani {
             let t = eased(self.explode.apart);
             self.camera.target = before.0.lerp(apart.0, t);
             self.camera.distance = before.1 + (apart.1 - before.1) * t;
-            // Which publishes the camera.
             self.refresh_camera_lattice();
+            self.publish_camera();
         }
         if self.explode.apart == 0.0 {
             self.together();
@@ -148,8 +148,8 @@ impl Hani {
         if let Some((target, distance)) = self.explode.view_before.take() {
             self.camera.target = target;
             self.camera.distance = distance;
-            // Which publishes the camera.
             self.refresh_camera_lattice();
+            self.publish_camera();
         }
         self.explode.view_apart = None;
     }
