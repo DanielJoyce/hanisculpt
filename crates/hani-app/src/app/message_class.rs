@@ -35,11 +35,18 @@
 //! the answers differ there (the pointer's events, a finger's phases, the
 //! shelf's messages, an answer that comes back among a feature's
 //! messages): there every message inside is named, so that a new one is
-//! asked. The others are matched whole. Everything inside those is a press
-//! on a control of one panel, card or bar, and each is an [`Class::Action`],
-//! or [`Class::Framing`] for the lens and [`Class::InAStroke`] for the pen's
-//! buttons; an answer that comes back later, put inside one of them, is what
-//! splits it. A key is asked whether it waits for the next key ([`waits_for_the_next_key`]),
+//! asked. The others are matched whole, for these reasons:
+//!
+//! * `Lens`: every one is [`Class::Framing`], a change of the view.
+//! * `Radial`, `Facing`, `Boolean`, `Kept`, `Lighting`, `Form`, `Hollow`,
+//!   `Deform`, `SmoothBody`, `Keep`, `DockWidth`, `Revolve`, `Add`,
+//!   `Workbench`, `Measure`, `Overhang`, `Painting`, `Layers`, `Rack`,
+//!   `Designer`, `Ceiling`, `Ring`, `Sketch`, `Airbrush`, `Coats`: every one
+//!   is a control of one panel or bar, used by a person now.
+//! * `Help` and `CloseAnswered`: the same, of a card.
+//!
+//! An answer that comes back later, put inside one of them, is what splits
+//! it. A key is asked whether it waits for the next key ([`waits_for_the_next_key`]),
 //! and whether it does nothing itself ([`does_nothing_itself`]).
 
 use crate::message::{

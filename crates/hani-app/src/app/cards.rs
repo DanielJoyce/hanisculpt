@@ -243,10 +243,7 @@ mod tests {
             let mut app = app();
             app.welcome = false;
             update(&mut app, Message::WorkspaceChosen(workspace));
-            let in_hand = |app: &Hani| {
-                let now = app.preset_now(String::new());
-                (Hani::lit(&app.studio.presets.palette(), &now), app.painting.colour)
-            };
+            let in_hand = |app: &Hani| (app.lit(), app.painting.colour);
             let before = in_hand(&app);
             update(&mut app, Message::LibraryKey(2));
             let took = in_hand(&app) != before;

@@ -1100,6 +1100,52 @@ pub(super) mod tests {
         update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
     }
 
+    /// The ring is as wide on the screen as it is dragged, and its handles are
+    /// one size, in perspective and orthographic, on a surface nearer than
+    /// the target.
+    #[test]
+    fn a_ring_and_its_handles_are_their_size_on_the_screen_in_both_views() {
+        for orthographic in [false, true] {
+            let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+            take_up_part(&mut app);
+            crate::app::test_support::ball_seen(&mut app, orthographic);
+            let size = glam::Vec2::new(SIZE.x, SIZE.y);
+            let shown = |app: &Hani, colour: [f32; 4], lines: bool| {
+                let mut batch = hani_gpu::OverlayBatch::default();
+                app.add_ring_preview(&mut batch);
+                let from = if lines { &batch.lines } else { &batch.surfaces };
+                from.iter()
+                    .filter(|vertex| vertex.colour == colour)
+                    .map(|vertex| app.camera.pixel_of(Vec3::from(vertex.position), size).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let pointer = |app: &mut Hani, event| update(app, Message::Pointer(event));
+            let at = Vector { x: 400.0, y: 300.0 };
+            let (button, to) = (PointerButton::Left, Vector { x: 460.0, y: 300.0 });
+            pointer(&mut app, PointerEvent::Pressed { button, position: at, size: SIZE });
+            pointer(&mut app, PointerEvent::Moved { position: to, size: SIZE });
+            update(&mut app, Message::Frame);
+            let rim = shown(&app, RING, true);
+            assert!(!rim.is_empty(), "no ring is drawn");
+            for point in rim {
+                let off = point.distance(glam::Vec2::new(at.x, at.y));
+                assert!((off - 60.0).abs() < 1.0, "{off} px, orthographic {orthographic}");
+            }
+            pointer(&mut app, PointerEvent::Released { button });
+
+            let (body, near) = (app.doc.active(), -app.camera.forward() * 30.0);
+            let disc = Disc::round(near, Vec3::Y, 5.0);
+            set_proposal(&mut app, body, &disc);
+            let handles = shown(&app, HANDLE, false);
+            assert!(!handles.is_empty(), "no handle is drawn");
+            for triangle in handles.chunks(3) {
+                let side = triangle[0].distance(triangle[1]).min(triangle[1].distance(triangle[2]));
+                // Lifted toward the eye, which perspective draws a little larger.
+                assert!((side - 2.0 * HANDLE_PX).abs() < 1.0, "{side} px, {orthographic}");
+            }
+        }
+    }
+
     /// Part reads a drag as a ring unless told Line. A ring over the ball
     /// it opens with, small or wider than the ball, is round no part of it,
     /// proposes nothing, and says so. (The cut in Sculpt, until issue 270,

@@ -147,7 +147,7 @@ impl Hani {
     /// the same working setup.
     pub(super) fn current_view(&self) -> hani_core::View {
         hani_core::View {
-            camera_target: self.camera.target,
+            camera_target: self.contained(self.camera.target),
             // The reference lens's distance for this view, so that a file
             // opens the same size at its target under any field of view
             // (`app/view_lens.rs`).
@@ -258,9 +258,12 @@ impl Hani {
         // The angles are kept in both cases. They are the part of a saved view
         // that is still meaningful when the rest of it is not, and re-framing
         // without them would spin a model the user had deliberately turned.
-        let (ball_centre, ball_radius) = self.document_ball();
-        let lost_target =
-            !camera.target.is_finite() || camera.target.distance(ball_centre) > ball_radius;
+        //
+        // To a thousandth of the ball: a target held at its very edge is
+        // written there, and its rounding is not a view that is lost.
+        let slack = self.document_ball().1 * 1.0e-3;
+        let lost_target = !camera.target.is_finite()
+            || camera.target.distance(self.contained(camera.target)) > slack;
         let lost_distance = !camera.distance.is_finite()
             || camera.distance < camera.min_distance()
             || camera.distance > camera.max_distance();
@@ -285,7 +288,8 @@ impl Hani {
         self.camera = camera;
         self.refresh_camera_lattice();
         self.brush.radius = view.brush_radius.clamp(MIN_RADIUS_MM, self.max_radius());
-        self.brush.strength = view.brush_strength.clamp(MIN_STRENGTH, MAX_STRENGTH);
+        self.brush.strength = view.brush_strength.clamp(MIN_STRENGTH, self.max_strength());
+        self.numbers_set_by_a_file();
         // The planes are each body's own and kept with it. See
         // `app/symmetry_frame.rs`.
         self.refuse_mirrors_the_body_does_not_straddle("turned off");

@@ -22,13 +22,14 @@ fn crates() -> &'static Path {
 }
 
 /// The strings that hold two hyphens for a dash: between two spaces, or at
-/// the end of a line of a string that goes on. An option of a command has a
+/// an end of the string or of a line of it. An option of a command has a
 /// letter after it.
 fn dashes(code: &[(String, String)]) -> Vec<String> {
     let mut found = Vec::new();
     for (path, code) in code {
         for string in strings_in(code) {
-            if string.contains(" -- ") || string.contains(" --\\") {
+            let at_an_end = string.starts_with("-- ") || string.ends_with(" --");
+            if string.contains(" -- ") || string.contains(" --\\") || at_an_end {
                 found.push(format!("{path}: {string}"));
             }
         }
@@ -54,7 +55,7 @@ fn no_string_has_two_hyphens_for_a_dash() {
 fn readers(code: &[(String, String)]) -> Vec<String> {
     let mut found = Vec::new();
     for (path, code) in code {
-        for line in code.lines().filter(|line| line.contains("env::")) {
+        for line in code.lines().filter(|line| line.contains("env::") || line.contains("env as ")) {
             found.push(format!("{path}: {}", line.trim()));
         }
     }
@@ -85,6 +86,9 @@ fn the_scans_see_what_is_planted() {
     };
     assert_eq!(planted("fn f() { say(\"it stopped DASH try again\") }"), (1, 0));
     assert_eq!(planted("fn f() { say(\"it stopped DASH\\\n  try again\") }"), (1, 0));
+    assert_eq!(planted("fn f() { say(format!(\"{why} DASH\")) }"), (1, 0));
+    assert_eq!(planted("fn f() { say(\"DASH try again\") }"), (1, 0));
+    assert_eq!(planted("use std::{env as e, fs};\nfn f() { e::var(\"A\"); }"), (0, 1));
     assert_eq!(planted("fn f() { std::env::var(\"A\"); }"), (0, 1));
     assert_eq!(planted("use std::env::var_os;\nfn f() { var_os(\"A\"); }"), (0, 1));
     let quiet = "// a DASH b, std::env::var\nfn f() { run(\"DASHversion\"); env!(\"A\"); }\n\

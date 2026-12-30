@@ -1038,7 +1038,7 @@ mod tests {
     /// The property that makes a gizmo usable at any distance, and the one that
     /// silently fails when the draw and the hit test keep separate scales.
     ///
-    /// Measured two ways, because they check different halves and the first one
+    /// Measured two ways in each view, because they check different halves and the first one
     /// alone passes for a factor that is merely CONSISTENTLY wrong:
     ///
     /// * A world axis holds the same number of pixels at every zoom. It does
@@ -1049,34 +1049,40 @@ mod tests {
     #[test]
     fn the_gizmo_is_the_same_size_on_screen_at_every_distance() {
         let gizmo = gizmo();
-        let mut sizes = Vec::new();
-        for notches in [-8.0_f32, -3.0, 0.0, 4.0, 9.0] {
-            let mut camera = camera();
-            camera.zoom_by(OrbitCamera::zoom_factor(notches));
-            let scale = world_per_pixel(&camera, gizmo.origin(), VIEWPORT.y);
-            let middle = centre(&camera, &gizmo);
+        for orthographic in [false, true] {
+            let mut sizes = Vec::new();
+            for notches in [-8.0_f32, -3.0, 0.0, 4.0, 9.0] {
+                let mut camera = camera();
+                camera.set_lens(crate::camera::Lens::default().orthographic(orthographic));
+                // Beyond the target, where the two views measure differently.
+                camera.target -= camera.forward() * 25.0;
+                camera.zoom_by(OrbitCamera::zoom_factor(notches));
+                let scale = world_per_pixel(&camera, gizmo.origin(), VIEWPORT.y);
+                let middle = centre(&camera, &gizmo);
 
-            let tip = camera
-                .pixel_of(gizmo.origin() + Vec3::X * (SHAFT_PX * scale), VIEWPORT)
-                .expect("the tip is on screen");
-            sizes.push(middle.distance(tip));
+                let tip = camera
+                    .pixel_of(gizmo.origin() + Vec3::X * (SHAFT_PX * scale), VIEWPORT)
+                    .expect("the tip is on screen");
+                sizes.push(middle.distance(tip));
 
-            let across = camera
-                .pixel_of(gizmo.origin() + camera.right() * (SHAFT_PX * scale), VIEWPORT)
-                .expect("on screen");
-            let measured = middle.distance(across);
-            assert!(
-                (measured - SHAFT_PX).abs() < 0.5,
-                "across the view the shaft is {measured} px at {notches} notches, \
+                let across = camera
+                    .pixel_of(gizmo.origin() + camera.right() * (SHAFT_PX * scale), VIEWPORT)
+                    .expect("on screen");
+                let measured = middle.distance(across);
+                assert!(
+                    (measured - SHAFT_PX).abs() < 0.5,
+                    "across the view the shaft is {measured} px at {notches} notches, \
+                 orthographic {orthographic}, \
                  expected {SHAFT_PX}"
-            );
-        }
-        let first = sizes[0];
-        for size in &sizes {
-            assert!(
-                (size - first).abs() < 1.0,
-                "the shaft measured {sizes:?} pixels across a range of zooms"
-            );
+                );
+            }
+            let first = sizes[0];
+            for size in &sizes {
+                assert!(
+                    (size - first).abs() < 1.0,
+                    "the shaft measured {sizes:?} pixels across a range of zooms"
+                );
+            }
         }
     }
 

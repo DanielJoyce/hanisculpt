@@ -3,7 +3,7 @@
 //! What each guard of `update` answers for every message there is (issue
 //! 426).
 //!
-//! `update_once` asks thirteen questions of a message before it does what
+//! `update_once` asks fourteen questions of a message before it does what
 //! the message says: whether it keeps an armed gizmo, closes the welcome
 //! card or the File menu, keeps a rename open, is somebody's action, is
 //! done by a person now, is a press or a release, lets owed rows or

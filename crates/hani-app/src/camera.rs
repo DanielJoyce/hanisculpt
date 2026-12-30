@@ -126,6 +126,12 @@ pub struct OrbitCamera {
     /// Half the diagonal of the content's brick box. Sets the far plane, the
     /// pick reach and how far out the camera may go.
     pub content_radius: f32,
+    /// How far the target is from the middle of a model that grew smaller
+    /// round it, and nothing while the target is inside it. The view and its
+    /// picks reach that much further, and the zoom goes out no further.
+    /// Written by the application alone (`Hani::refresh_camera_lattice`,
+    /// `Hani::contain_target`).
+    pub target_outside: f32,
 }
 
 impl Default for OrbitCamera {
@@ -140,6 +146,7 @@ impl Default for OrbitCamera {
             orthographic: false,
             voxel_size: 0.25,
             content_radius: 1.0,
+            target_outside: 0.0,
         }
     }
 }
@@ -318,9 +325,10 @@ impl OrbitCamera {
 
     /// How far either side of the target the content is allowed for. The
     /// target is kept inside the content's own ball
-    /// (`Hani::contain_target`), so all of it is well within.
+    /// (`Hani::contain_target`), so all of it is well within; or it is
+    /// [`Self::target_outside`] until the next gesture.
     fn content_reach(&self) -> f32 {
-        self.content_radius * 4.0
+        self.content_radius * 4.0 + self.target_outside
     }
 
     /// How far either side of the target an orthographic view draws: to the
@@ -331,7 +339,11 @@ impl OrbitCamera {
     /// a box 6 m deep is told apart to under a thousandth of a millimetre
     /// (arithmetic).
     fn drawn_reach(&self) -> f32 {
-        self.content_radius * 6.0 + self.target.length() * 3.0 + self.half_height() + SCENERY_MM
+        self.content_radius * 6.0
+            + self.target_outside
+            + self.target.length() * 3.0
+            + self.half_height()
+            + SCENERY_MM
     }
 
     /// The depth along the view at which sight lines start: the eye in
