@@ -326,7 +326,10 @@ impl Hani {
     /// **Separate from [`Hani::rescale_radius`] on purpose.** This one is
     /// safe to call after a selection change; that one is not.
     pub(super) fn refresh_model_radius(&mut self) {
-        self.model_radius = self.doc.active_volume().content_radius().unwrap_or(MODEL_RADIUS_MM);
+        self.doc.measure();
+        let measured = self.doc.node(self.doc.active()).and_then(|node| node.measured());
+        self.model_radius =
+            measured.map_or(MODEL_RADIUS_MM, |(low, high)| (high - low).length() * 0.5);
         self.model_radius_body = self.doc.active();
         // The camera measures its floor in voxels and its far plane in content
         // radii, so it goes stale for exactly the reasons this does.

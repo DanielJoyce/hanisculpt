@@ -29,7 +29,11 @@ fn dashes(code: &[(String, String)]) -> Vec<String> {
     for (path, code) in code {
         for string in strings_in(code) {
             let at_an_end = string.starts_with("-- ") || string.ends_with(" --");
-            if string.contains(" -- ") || string.contains(" --\\") || at_an_end {
+            if string.contains(" -- ")
+                || string.contains(" --\\")
+                || string.contains("}--")
+                || at_an_end
+            {
                 found.push(format!("{path}: {string}"));
             }
         }
@@ -88,6 +92,7 @@ fn the_scans_see_what_is_planted() {
     assert_eq!(planted("fn f() { say(\"it stopped DASH\\\n  try again\") }"), (1, 0));
     assert_eq!(planted("fn f() { say(format!(\"{why} DASH\")) }"), (1, 0));
     assert_eq!(planted("fn f() { say(\"DASH try again\") }"), (1, 0));
+    assert_eq!(planted("fn f() { say(format!(\"a{n}DASHb\")) }"), (1, 0));
     assert_eq!(planted("use std::{env as e, fs};\nfn f() { e::var(\"A\"); }"), (0, 1));
     assert_eq!(planted("fn f() { std::env::var(\"A\"); }"), (0, 1));
     assert_eq!(planted("use std::env::var_os;\nfn f() { var_os(\"A\"); }"), (0, 1));
