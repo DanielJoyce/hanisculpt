@@ -15,12 +15,24 @@
 //! 607), each by a sum of its own over the bodies it is about, and answer with
 //! a lever (a coarser voxel, a smaller scale, the finest size that fits) that
 //! the asker cannot give: the gizmo's bake and its largest scale
-//! (`gizmo_ops.rs`), a folder's gizmo (`group_gizmo.rs`), a body set down
-//! (`placed.rs`), a resample (`working_size.rs`), a cut into pieces
+//! (`gizmo_ops.rs`), a folder's gizmo (`group_gizmo.rs`), how far an insert is
+//! dragged (`placed.rs`; what it comes to in every mirror is asked as it is set
+//! down, `adding.rs`), a resample (`working_size.rs`), a cut into pieces
 //! (`apart.rs`), a hollowing (`hollow.rs`), a mask's filter and generator
 //! (`mask_ops.rs`), and an import, which is made as fine as it has room for
 //! (`document_io.rs`). What a resample or an import comes to is measured again
 //! once it is made, and before anything is replaced or the history cleared.
+//!
+//! # The reference pictures
+//!
+//! They are the document's, up to 240 MB of three of them (arithmetic: a file
+//! of 64 MB and 2048 texels a side, each), so each door counts them beside
+//! the bodies: their files as they were taken in, and their texels
+//! (`Hani::pictures_held`, `app/references.rs`). One that has no room is refused
+//! as it is taken in. Save, the autosave and Open hold the bodies alone to
+//! the ceiling, so that a document once let past by its pictures (the
+//! ceiling set lower, a file of a person who allows more) is still saved
+//! and still opens.
 //!
 //! # What is asked, and when
 //!
@@ -137,15 +149,31 @@ pub(crate) fn past_words(what: &str, past: PastCeiling) -> String {
 }
 
 impl Hani {
-    /// What the document is charged: what Save would refuse it by, and what
-    /// every door holds to the ceiling.
+    /// What the document is charged, its bodies ([`Hani::bodies_charged`])
+    /// and its reference pictures: what every door holds to the ceiling.
     pub(super) fn charged(&self) -> u64 {
+        self.bodies_charged().saturating_add(self.pictures_held())
+    }
+
+    /// What the document's bodies are charged: what Save would refuse it by.
+    pub(super) fn bodies_charged(&self) -> u64 {
         hani_core::project::charged(&self.doc)
     }
 
     /// What the document is charged, against the ceiling.
     pub(super) fn room(&self) -> GrowthGuard {
-        self.doc.growth_guard(0, self.ceiling)
+        self.room_with(0)
+    }
+
+    /// [`Hani::room`], with room for `pool_headroom` vertices in the mesh pool:
+    /// what a body added or copied is asked of.
+    pub(super) fn room_with(&self, pool_headroom: u64) -> GrowthGuard {
+        self.room_under(pool_headroom, self.ceiling)
+    }
+
+    /// The one place the pictures are put beside the bodies in a guard.
+    fn room_under(&self, pool_headroom: u64, ceiling: u64) -> GrowthGuard {
+        self.doc.growth_guard(pool_headroom, ceiling).beside(self.pictures_held())
     }
 
     /// The document is about to change, and to grow by about `growth` bytes
@@ -176,7 +204,7 @@ impl Hani {
     /// goes what it adds: a pour refused by this lays nothing, and is poured
     /// again once there is room made for it ([`Hani::make_room_to_change`]).
     pub(super) fn room_beside_the_copies(&self) -> GrowthGuard {
-        self.doc.growth_guard(0, self.ceiling.saturating_sub(self.copies_held()))
+        self.room_under(0, self.ceiling.saturating_sub(self.copies_held()))
     }
 
     /// Whether the document, `growth` bytes larger, and the copies being
@@ -255,9 +283,16 @@ impl Hani {
                     return;
                 }
                 if let Some(past) = self.room().already_past() {
+                    // Save writes the bodies, and the pictures as the files
+                    // they were: they are not what it is refused by.
+                    let refused = if self.bodies_charged() > self.ceiling {
+                        "what adds to it, a stroke and Save"
+                    } else {
+                        "what adds to it and a stroke"
+                    };
                     self.status = format!(
-                        "the document comes to about {}, past the {:.0} memory ceiling: what adds \
-                         to it, a stroke and Save are refused until it is smaller{OR_RAISED}",
+                        "the document comes to about {}, past the {:.0} memory ceiling: {refused} \
+                         are refused until it is smaller{OR_RAISED}",
                         Gigabytes::rounded_up(past.bytes as f64),
                         Gigabytes(past.ceiling as f64)
                     );

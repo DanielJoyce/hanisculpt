@@ -293,9 +293,9 @@ fn a_layer_suited_to_a_touch_is_refused_at_the_ceiling() {
 /// opacity, its being hidden, its blend and its metal taken off, and the
 /// coat laid over itself; and so do the layer renamed, chosen and merged
 /// down, which are not asked. A layer added, which grows the document, is
-/// refused there, and so is a metal put on, which adds a brick of finish
-/// for each brick of the layer. (The review of pull request 600 found
-/// every asked one refused.)
+/// refused there, and so are a metal put on, which adds a brick of finish
+/// for each brick of the layer, and a glaze, which adds one of relief. (The
+/// review of pull request 600 found every asked one refused.)
 #[test]
 fn what_takes_nothing_is_not_refused_past_the_ceiling() {
     let mut app = coated_and_a_layer();
@@ -309,7 +309,7 @@ fn what_takes_nothing_is_not_refused_past_the_ceiling() {
         Message::Layers(LayersMessage::Opacity(1, 0.5)),
         Message::Painting(PaintingMessage::Coated),
         Message::Layers(LayersMessage::Shown(1)),
-        Message::Layers(LayersMessage::Blended(1, Blend::Glaze)),
+        Message::Layers(LayersMessage::Blended(1, Blend::Multiply)),
         Message::Layers(LayersMessage::Metal(1, false)),
         Message::Layers(LayersMessage::Shown(1)),
         Message::Layers(LayersMessage::Renamed(1, "Blue".to_string())),
@@ -331,8 +331,11 @@ fn what_takes_nothing_is_not_refused_past_the_ceiling() {
 
     under_the_charge(&mut app, 1);
     let before = kept(&app);
-    update(&mut app, Message::Layers(LayersMessage::Metal(0, true)));
-    assert!(app.status.starts_with("no room for the layer's setting: "), "{}", app.status);
+    for grows in [LayersMessage::Metal(0, true), LayersMessage::Blended(0, Blend::Glaze)] {
+        update(&mut app, Message::Layers(grows));
+        assert!(app.status.starts_with("no room for the layer's setting: "), "{}", app.status);
+        app.status.clear();
+    }
     update(&mut app, Message::Layers(LayersMessage::Added));
     assert!(app.status.starts_with("no room for a new layer: "), "{}", app.status);
     assert_eq!(kept(&app), before, "a layer was added or made metal past the ceiling");

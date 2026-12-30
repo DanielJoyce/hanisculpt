@@ -284,13 +284,33 @@ fn an_import_is_made_to_fit_the_ceiling_that_is_set() {
     hani_core::export::stl::write(&source.export_mesh().0, &mut bytes).unwrap();
     std::fs::write(&path, &bytes).unwrap();
 
-    let charge = |ceiling| {
-        let made = document_io::mesh_to_import(path.clone(), 0.5, ceiling).expect("it is made");
+    let charge = |ceiling, pictures| {
+        let room = read_room::ReadRoom::under(ceiling);
+        let made =
+            document_io::mesh_to_import(path.clone(), 0.5, room, pictures).expect("it is made");
         hani_core::project::charged_body(&made.volume).total()
     };
-    let free = charge(u64::MAX);
-    let held = charge(free / 2);
+    let free = charge(u64::MAX, 0);
+    let held = charge(free / 2, 0);
     assert!(held <= free / 2, "{held} bytes under a ceiling of {}", free / 2);
+    let beside = charge(free, free / 2);
+    assert!(beside <= free / 2, "{beside} bytes beside pictures of {}", free / 2);
+}
+
+/// What a mesh may come to is under the ceiling with the pictures that stay,
+/// and within what the machine can spare, as a project opened is.
+#[test]
+fn a_mesh_is_made_for_the_ceiling_and_for_what_the_machine_can_spare() {
+    const GIB: u64 = 1 << 30;
+    let mut app = app();
+    app.ceiling = 6 * GIB;
+    assert_eq!(app.read_room().for_a_body_beside(0), 6 * GIB);
+    assert_eq!(app.read_room().for_a_body_beside(GIB), 5 * GIB);
+    with_spare(&mut app, || Some(3 << 30));
+    assert_eq!(app.read_room().for_a_body_beside(0), 3 * GIB);
+    // The pictures are held, and out of what the machine says.
+    assert_eq!(app.read_room().for_a_body_beside(GIB), 3 * GIB);
+    assert_eq!(app.read_room().for_a_body_beside(4 * GIB), 2 * GIB);
 }
 
 /// A model past the ceiling all the same is refused before anything of the

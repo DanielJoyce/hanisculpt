@@ -1233,8 +1233,20 @@ impl Hani {
             Insert::Map(map) => map.label().to_string(),
         };
         let name = hani_core::name_that_fits(&name).to_string();
+        // How far a drag may go is held to the room there is by one copy of
+        // what it sets down, and is never less than a brush
+        // (`Hani::largest_insert_mm`): what the mirrors and the copies round
+        // an axis come to together is known here (issue 277). A cut takes
+        // away, and is not asked.
+        let cut = self.inserts.cut;
+        let growth = hani_core::project::charged_body(&made).total();
+        if !(placed && cut)
+            && let Some(past) = self.room().past_the_ceiling(growth)
+        {
+            self.status = super::ceiling::past_words(&name, past);
+            return;
+        }
         if placed {
-            let cut = self.inserts.cut;
             self.place(made, name, cut);
             return;
         }
@@ -1244,7 +1256,7 @@ impl Hani {
             (Some(at), Some(node)) => (at + 1, node.depth()),
             _ => (self.doc.node_count(), 0),
         };
-        self.make_room_to_change(hani_core::project::charged_body(&made).total());
+        self.make_room_to_change(growth);
         let id = self.doc.insert_body(at, depth, name.clone(), made);
         // Its planes through its own middle. See `app/symmetry_frame.rs`.
         self.frame_at_middle(id);

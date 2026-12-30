@@ -442,14 +442,15 @@ impl Document {
     /// the source's slots in the same frame it marks the outputs dirty, so the
     /// pool's demand afterwards is what it already holds. The memory ceiling is
     /// the one that binds, and it is the one that was measured.
-    pub fn split_guard(&self, source: NodeId, ceiling: u64) -> Option<String> {
+    ///
+    /// `room` is what the application holds the document to, as every other
+    /// door is asked against.
+    pub fn split_guard(&self, source: NodeId, room: &GrowthGuard) -> Option<String> {
         let bytes = charged_body(self.volume(source)?).total() as f64;
         if self.rank_cap() == 0 {
             return Some(no_room_for_a_split(self.body_count(), self.node_count()));
         }
-        // Zero vertices asks `GrowthGuard` for the memory ceiling alone, so the
-        // pool headroom it is handed is never read.
-        split_refusal(&self.growth_guard(0, ceiling), bytes, self.voxel_size())
+        split_refusal(room, bytes, self.voxel_size())
     }
 
     /// Find the loose parts of one body without changing anything, in one go:
@@ -508,23 +509,13 @@ impl Document {
     /// mask. That is stricter than 2.5 R at the boundary-heavy end and it is
     /// the side to err on, because the thing being predicted is an
     /// out-of-memory kill and not a slow frame.
-    pub fn split_masked_guard(&self, source: NodeId, ceiling: u64) -> Option<String> {
-        self.split_masked_guard_against(source, &self.growth_guard(0, ceiling))
-    }
-
-    /// [`Document::split_masked_guard`] against a stated budget.
     ///
-    /// **The budget is a parameter for the same reason `resolve_visibility`
-    /// takes solo as one: it is the only way anything can check the
-    /// arithmetic.** [`Document::growth_guard`] reads what is really held and
-    /// the ceiling is six gigabytes, so a test that goes through the public
-    /// entry point can only ever observe the fits-easily answer -- and a
-    /// refusal proved by calling [`split_refusal`] with hand-written numbers
-    /// proves nothing about THIS function, which is where the `2.0 *` and the
-    /// leaving out of the mask live. Both of those are one edit away from
-    /// reaching a user as an out-of-memory kill on a document with unsaved
-    /// work, so both are pinned at the boundary by the tests below.
-    fn split_masked_guard_against(&self, source: NodeId, guard: &GrowthGuard) -> Option<String> {
+    /// `room` is a parameter, and not worked out here, for a test as much as
+    /// for the application: the ceiling is six gigabytes, so the `2.0 *` and
+    /// the leaving out of the mask, each one edit away from an out-of-memory
+    /// kill on a document with unsaved work, are pinned at the boundary by
+    /// a budget stated outright.
+    pub fn split_masked_guard(&self, source: NodeId, room: &GrowthGuard) -> Option<String> {
         let volume = self.volume(source)?;
         if volume.mask().is_free() {
             return Some(format!("{} carries no mask to split along", self.name_of(source)));
@@ -539,7 +530,7 @@ impl Document {
             return Some(no_room_for_a_split(self.body_count(), self.node_count()));
         }
         let field = charged_body(volume).without_its_mask() as f64;
-        split_refusal(guard, 2.0 * field, self.voxel_size())
+        split_refusal(room, 2.0 * field, self.voxel_size())
     }
 
     /// One body's name, for a refusal that has to say which body it is about.
@@ -1088,6 +1079,8 @@ fn no_room_for_a_split(bodies: usize, nodes: usize) -> String {
 /// resident bricks is six gigabytes of real allocation -- so the only way to
 /// test the refusal is to state the numbers.
 fn split_refusal(guard: &GrowthGuard, bytes: f64, voxel_size: f32) -> Option<String> {
+    // Zero vertices asks for the memory ceiling alone, so the mesh pool's
+    // headroom is never read.
     let why = guard.no_room_for_a_copy(bytes, 0.0)?;
     let (_, workable) = guard.no_room_for(bytes, 0.0)?;
     // `workable` is a LINEAR fraction and a body's cost is a shell over a
@@ -1748,14 +1741,14 @@ mod tests {
             let plan = doc.split_plan(id).expect("the body is there");
             if cap == 0 {
                 let why = doc
-                    .split_guard(id, MAX_DOCUMENT_BYTES)
+                    .split_guard(id, &doc.growth_guard(0, MAX_DOCUMENT_BYTES))
                     .expect("a document at the ceiling has to refuse");
                 assert!(why.contains("two free rows"), "the refusal does not say why: {why}");
                 assert!(doc.split(plan).is_none(), "a document at the ceiling split anyway");
                 assert_eq!(doc.body_count(), held, "a refused split changed the document");
             } else {
                 assert!(
-                    doc.split_guard(id, MAX_DOCUMENT_BYTES).is_none(),
+                    doc.split_guard(id, &doc.growth_guard(0, MAX_DOCUMENT_BYTES)).is_none(),
                     "{held} bodies has room and was refused"
                 );
                 assert_eq!(plan.kept, cap, "the cap did not bite at {held} bodies");
@@ -1798,7 +1791,7 @@ mod tests {
     fn an_ordinary_body_is_not_refused_and_the_walk_runs() {
         let (doc, id) = document_of(four_loose_parts());
         assert!(
-            doc.split_guard(id, MAX_DOCUMENT_BYTES).is_none(),
+            doc.split_guard(id, &doc.growth_guard(0, MAX_DOCUMENT_BYTES)).is_none(),
             "a four ball fixture was refused"
         );
         assert_eq!(doc.split_plan(id).expect("the body is there").found(), 4);
@@ -1826,7 +1819,7 @@ mod tests {
     fn splitting_along_a_mask_makes_two_bodies_and_consumes_the_source() {
         let (mut doc, id) = document_of(half_masked_sphere());
         assert!(
-            doc.split_masked_guard(id, MAX_DOCUMENT_BYTES).is_none(),
+            doc.split_masked_guard(id, &doc.growth_guard(0, MAX_DOCUMENT_BYTES)).is_none(),
             "a half masked sphere was refused"
         );
         let outcome = doc.split_masked(id).expect("a half masked sphere divides");
@@ -2058,7 +2051,7 @@ mod tests {
         volume.seed_sphere(Vec3::ZERO, 8.0);
         let (doc, id) = document_of(volume);
         let why = doc
-            .split_masked_guard(id, MAX_DOCUMENT_BYTES)
+            .split_masked_guard(id, &doc.growth_guard(0, MAX_DOCUMENT_BYTES))
             .expect("an unmasked body cannot be split by mask");
         assert!(why.contains("no mask"), "the refusal does not say what is wrong: {why}");
 
@@ -2068,7 +2061,7 @@ mod tests {
         volume.replace_mask(all);
         let (doc, id) = document_of(volume);
         let why = doc
-            .split_masked_guard(id, MAX_DOCUMENT_BYTES)
+            .split_masked_guard(id, &doc.growth_guard(0, MAX_DOCUMENT_BYTES))
             .expect("a fully masked body cannot be split by mask");
         assert!(why.contains("covers all"), "the refusal does not say what is wrong: {why}");
     }
@@ -2112,14 +2105,14 @@ mod tests {
 
         let tight = GrowthGuard::of(MAX_VOLUME_BYTES - 2.0 * field + margin, 0.0);
         let why = doc
-            .split_masked_guard_against(id, &tight)
+            .split_masked_guard(id, &tight)
             .expect("twice the field does not fit in 1.75 times it");
         assert!(why.contains("GB of memory"), "the memory ceiling is not named: {why}");
         assert!(why.contains("mm first"), "the refusal does not name a voxel size: {why}");
 
         let roomy = GrowthGuard::of(MAX_VOLUME_BYTES - 2.0 * field - margin, 0.0);
         assert_eq!(
-            doc.split_masked_guard_against(id, &roomy),
+            doc.split_masked_guard(id, &roomy),
             None,
             "twice the field was refused with 2.25 times it free, so the guard is asking for \
              more than the field -- the mask is being counted twice"

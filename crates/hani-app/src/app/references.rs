@@ -118,7 +118,28 @@ const FLOOR_ALPHA: f32 = 0.22;
 /// The two lines through the middle, a little stronger.
 const FLOOR_AXIS_ALPHA: f32 = 0.45;
 
+/// What a picture taken in holds: its file's bytes, which are the document's,
+/// and its texels.
+fn held(file: &[u8], picture: &ReferencePicture) -> u64 {
+    file.len() as u64 + picture.rgba.len() as u64
+}
+
 impl Hani {
+    /// What the picture on `plane` holds.
+    fn picture_held(&self, plane: Plane) -> u64 {
+        let texels = &self.reference_view.decoded[plane.index()];
+        self.references
+            .on(plane)
+            .zip(texels.as_deref())
+            .map_or(0, |(reference, picture)| held(&reference.picture, picture))
+    }
+
+    /// What the document's pictures hold: what every door counts beside the
+    /// bodies (`app/ceiling.rs`). A hidden one is held as much as a shown one.
+    pub(super) fn pictures_held(&self) -> u64 {
+        Plane::ALL.into_iter().map(|plane| self.picture_held(plane)).sum()
+    }
+
     /// The references section of the panel.
     pub(super) fn references_panel(&self) -> Element<'_, Message> {
         let references = &self.references;
@@ -307,6 +328,8 @@ impl Hani {
 
     /// A picture newly taken in, set on its plane: as tall as the model,
     /// centred on it, and standing just behind it as the plane's view sees.
+    /// Refused where the memory ceiling has no room for it, in place of the
+    /// one it would replace.
     fn place_reference(
         &mut self,
         plane: Plane,
@@ -314,6 +337,13 @@ impl Hani {
         bytes: Arc<[u8]>,
         picture: Arc<ReferencePicture>,
     ) {
+        let growth = held(&bytes, &picture).saturating_sub(self.picture_held(plane));
+        if let Some(past) = self.room().past_the_ceiling(growth) {
+            let what = format!("the picture {}", crate::files::shown(&name));
+            self.status = super::ceiling::past_words(&what, past);
+            return;
+        }
+        self.make_room_to_change(growth);
         let aspect = picture.width as f32 / picture.height as f32;
         let (low, high) = self
             .doc

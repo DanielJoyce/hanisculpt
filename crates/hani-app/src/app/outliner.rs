@@ -137,9 +137,7 @@ impl Hani {
             pool.vertex_capacity.saturating_sub(pool.vertices_watermark)
         };
         let (bytes, vertices) = hani_core::primitive::cost(kind, self.doc.voxel_size(), half);
-        if let Some((why, workable)) =
-            self.doc.growth_guard(headroom, self.ceiling).no_room_for(bytes, vertices)
-        {
+        if let Some((why, workable)) = self.room_with(headroom).no_room_for(bytes, vertices) {
             self.status = format!(
                 "could not add a {} {:.1} mm across: {why} ({:.1} mm)",
                 kind.label().to_lowercase(),
@@ -240,7 +238,7 @@ impl Hani {
         // for brick, so what it will be charged is what this one is charged, to
         // the byte.
         let charge = hani_core::project::charged_body(source).total();
-        if let Some(why) = self.no_room_to_duplicate(charge, source.stats().resident_bytes) {
+        if let Some(why) = self.no_room_to_duplicate(charge, source.stats().dense_bricks) {
             self.status = format!("could not duplicate {name}: {why}");
             return;
         }
@@ -269,7 +267,8 @@ impl Hani {
     }
 
     /// Why a second copy of a body charged `charge` will not fit, or `None` to
-    /// go ahead. `resident` is what the body holds, for its share of the pool.
+    /// go ahead. `dense` is how many bricks of it a surface passes through, for
+    /// its share of the pool.
     ///
     /// # The vertex figure is apportioned from the pool, not estimated
     ///
@@ -283,12 +282,12 @@ impl Hani {
     /// reason its header gives: starting from a measured reservation bakes in
     /// the allocator's own padding rather than guessing at it.
     ///
-    /// The share is by resident bytes and the two figures are of the same
+    /// The share is by dense bricks and the two figures are of the same
     /// vintage -- `doc_stats` and the pool snapshot are both written by a
-    /// remesh. Bytes are the right apportionment because both costs are a shell
-    /// over a surface: a body holding a third of the document's voxel data has
-    /// about a third of its surface and therefore about a third of its
-    /// vertices.
+    /// remesh. Those are the bricks the surface passes through: a body with a
+    /// third of them has about a third of the surface and therefore about a
+    /// third of the vertices. It was by resident bytes, and a coat of paint or
+    /// a mask, which has no vertices, gave a body a share it does not have.
     ///
     /// # A pool that has never reported does not veto
     ///
@@ -297,7 +296,7 @@ impl Hani {
     /// been, so the vertex ceiling is simply not applied there and the memory
     /// one still is -- the same short-circuit `add_primitive` and the resample
     /// guard each make, one line into themselves.
-    fn no_room_to_duplicate(&self, charge: u64, resident: usize) -> Option<String> {
+    fn no_room_to_duplicate(&self, charge: u64, dense: usize) -> Option<String> {
         let pool = self.shared.stats();
         let (headroom, vertices) = if pool.vertex_capacity == 0 {
             (u64::MAX, 0.0)
@@ -307,10 +306,10 @@ impl Hani {
             // the live count. `GrowthGuard`'s own header is the argument in
             // full, and this project has shipped the other reading twice.
             let headroom = pool.vertex_capacity.saturating_sub(pool.vertices_watermark);
-            let share = resident as f64 / self.doc_stats.resident_bytes.max(1) as f64;
+            let share = dense as f64 / self.doc_stats.dense_bricks.max(1) as f64;
             (headroom, pool.vertices_reserved as f64 * share)
         };
-        self.doc.growth_guard(headroom, self.ceiling).no_room_for_a_copy(charge as f64, vertices)
+        self.room_with(headroom).no_room_for_a_copy(charge as f64, vertices)
     }
 
     /// Merge the active body down into the body directly below it, asking first
@@ -499,7 +498,7 @@ impl Hani {
             return;
         }
 
-        if let Some(why) = self.doc.split_guard(source, self.ceiling) {
+        if let Some(why) = self.doc.split_guard(source, &self.room()) {
             self.status = format!("could not split {name}: {why}");
             return;
         }

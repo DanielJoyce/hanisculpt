@@ -4335,10 +4335,10 @@ impl Hani {
                 // written for, but still twelve dropped frames if it ran on the
                 // thread that draws, and a scan or a fine voxel size scales it
                 // straight past that.
-                let ceiling = self.ceiling;
+                let (room, pictures) = (self.read_room(), self.pictures_held());
                 return Task::perform(
                     async move {
-                        let read = document_io::mesh_to_import(path, voxel_size, ceiling);
+                        let read = document_io::mesh_to_import(path, voxel_size, room, pictures);
                         crate::message::ImportPayload::new(read)
                     },
                     Message::ImportLoaded,
@@ -4487,6 +4487,10 @@ mod ceiling_preference_tests;
 // held to (issue 607). See `app/ceiling_doors_tests.rs`.
 #[cfg(test)]
 mod ceiling_doors_tests;
+// A model of the library dragged far as an insert (issue 277). See
+// `app/model_drag_tests.rs`.
+#[cfg(test)]
+mod model_drag_tests;
 #[cfg(test)]
 mod row_tests;
 #[cfg(test)]

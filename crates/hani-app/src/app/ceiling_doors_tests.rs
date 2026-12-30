@@ -3,12 +3,20 @@
 //! The doors that work out a body before they make it, held to what Save is
 //! held to (issue 607): a document at the ceiling to the byte is let through
 //! at each, one a byte past it is refused, and a refusal leaves everything
-//! as it was. The roads of paint are in `ceiling_preference_tests.rs`.
+//! as it was. The document holds a reference picture throughout, which each
+//! has to count. The roads of paint are in `ceiling_preference_tests.rs`.
+
+use std::sync::Arc;
 
 use super::*;
+use crate::app::references::Taken;
 use crate::app::test_support::*;
-use crate::message::{HollowMessage, LayersMessage, MaskGenerator, PaintingMessage};
+use crate::message::{
+    HollowMessage, LayersMessage, MaskGenerator, PaintingMessage, ReferenceMessage,
+};
+use hani_core::paint::layers::Blend;
 use hani_core::project::{charged_body, charged_mask};
+use hani_core::reference::Plane;
 
 /// All a refusal must leave as it was.
 #[derive(Debug, PartialEq)]
@@ -30,14 +38,27 @@ fn kept(app: &Hani) -> Kept {
         revision: app.history.revision(),
         undo: app.history.can_undo(),
         unsaved: app.unsaved,
-        charged: charged(app),
+        charged: app.charged(),
     }
 }
 
 /// A ceiling that leaves `app`'s document room for `bytes` more.
 fn with_room_for(app: &mut Hani, bytes: u64) {
-    let ceiling = charged(app) + bytes;
+    let ceiling = app.charged() + bytes;
     with_ceiling(app, ceiling);
+}
+
+/// A picture of `side` texels a side whose file is of `file` bytes, as it is
+/// taken in, and what it holds: worked out here, and not asked of the door.
+fn a_picture(side: u32, file: usize) -> (Taken, u64) {
+    let texels = side as usize * side as usize * 4;
+    let picture = hani_gpu::ReferencePicture { width: side, height: side, rgba: vec![7; texels] };
+    let taken = ("front.png".to_string(), Arc::from(vec![1u8; file]), Arc::new(picture));
+    (taken, (file + texels) as u64)
+}
+
+fn put_up(app: &mut Hani, plane: Plane, taken: Taken) {
+    update(app, Message::Reference(ReferenceMessage::Loaded(plane, Some(Ok(taken)))));
 }
 
 /// A 10 mm ball with a coat on it, a layer over that and a mask over half of
@@ -59,6 +80,9 @@ fn a_body_of_everything() -> Hani {
     let held = app.doc.active_volume().stats().resident_bytes as u64;
     assert!(held < charged(&app) * 9 / 10, "{held} held is what is charged");
     assert!(app.history.can_undo());
+    let (picture, held) = a_picture(64, 1000);
+    put_up(&mut app, Plane::Top, picture);
+    assert_eq!(app.charged(), charged(&app) + held, "the picture is not counted");
     app.unsaved = false;
     app
 }
@@ -241,7 +265,10 @@ fn a_resample_that_comes_to_more_than_was_guessed_lands_within_the_ceiling() {
     let guessed = (charged(&app) as f64 * f64::from(was / wanted).powi(2)) as u64;
     assert!(guessed < fine, "the guess, {guessed}, is not short of {fine}, so nothing is asked");
 
-    with_ceiling(&mut app, fine - 1);
+    let beside = app.pictures_held();
+    assert!(beside > 0, "there is no picture to count");
+
+    with_ceiling(&mut app, fine + beside - 1);
     update(&mut app, Message::Resample(wanted));
     settle_long_work_begun_again(&mut app);
     let landed = app.doc.voxel_size();
@@ -252,7 +279,7 @@ fn a_resample_that_comes_to_more_than_was_guessed_lands_within_the_ceiling() {
     assert!(app.status.contains(&format!("{wanted:.3} mm did not fit")), "{}", app.status);
 
     let mut app = a_body_of_everything();
-    with_ceiling(&mut app, fine);
+    with_ceiling(&mut app, fine + beside);
     update(&mut app, Message::Resample(wanted));
     settle_long_work(&mut app);
     assert_eq!(app.doc.voxel_size(), wanted, "refused at the ceiling to the byte: {}", app.status);
@@ -343,5 +370,123 @@ fn a_turn_is_charged_what_it_was() {
     for from in hani_core::Facing::ALL {
         app.orient(hani_core::AxisRotation::taking(from, hani_core::Facing::Up));
         assert_eq!(charged_body(app.doc.active_volume()), before, "{from:?} turned up");
+    }
+}
+
+/// A picture is refused as it is taken in where the ceiling has no room for
+/// its file and its texels, and nothing is put up; one taken in where another
+/// stands is asked only for what it holds more.
+#[test]
+fn a_picture_holds_to_the_ceiling_as_it_is_taken_in() {
+    let (_, held) = a_picture(128, 5000);
+    holds_to_the_byte(
+        "a picture",
+        a_body_of_everything(),
+        held,
+        |app| put_up(app, Plane::Front, a_picture(128, 5000).0),
+        |app| app.references.on(Plane::Front).is_some(),
+    );
+
+    let mut app = a_body_of_everything();
+    let (stands, held) = a_picture(128, 5000);
+    put_up(&mut app, Plane::Front, stands);
+    with_room_for(&mut app, 0);
+    let before = app.charged();
+    put_up(&mut app, Plane::Side, a_picture(8, 10).0);
+    assert!(app.references.on(Plane::Side).is_none(), "put up past the ceiling");
+    let ours = |app: &Hani| app.references.on(Plane::Front).map(|it| it.picture.len());
+    put_up(&mut app, Plane::Front, a_picture(128, 5001).0);
+    assert_eq!(ours(&app), Some(5000), "a byte more in its place was taken: {}", app.status);
+    let (same, as_much) = a_picture(128, 5000);
+    assert_eq!(as_much, held);
+    put_up(&mut app, Plane::Front, same);
+    assert!(app.status.contains("front plane"), "as much in its place: {}", app.status);
+    assert_eq!(app.charged(), before);
+}
+
+/// Save and Open hold the bodies to the ceiling and not the pictures: a
+/// sculpt whose pictures take it past is saved, opens with them, and only
+/// then refuses what adds to it.
+#[test]
+fn a_document_its_pictures_take_past_the_ceiling_is_saved_and_opens() {
+    let directory = hani_core::testing::Scratch::new("pictures-past-the-ceiling");
+    let path = directory.join("with-pictures.hani");
+    let mut app = with_ball(10.0);
+    app.welcome = false;
+    let mut file = Vec::new();
+    image::DynamicImage::ImageRgba8(image::RgbaImage::new(64, 64))
+        .write_to(&mut std::io::Cursor::new(&mut file), image::ImageFormat::Png)
+        .expect("a png writes");
+    let picture = crate::app::references::decode("front.png", &file).expect("it decodes");
+    put_up(&mut app, Plane::Front, ("front.png".into(), Arc::from(file), Arc::new(picture)));
+    let bodies = charged(&app);
+    with_ceiling(&mut app, bodies);
+    app.save_project(&path);
+    assert!(!app.unsaved, "not saved: {}", app.status);
+
+    let mut opened = app_of_its_own();
+    opened.welcome = false;
+    with_ceiling(&mut opened, bodies);
+    opened.open_project(&path);
+    assert!(opened.references.on(Plane::Front).is_some(), "the picture did not come back");
+    assert_eq!(charged(&opened), bodies);
+    press(&mut opened, centre_of_viewport());
+    assert!(opened.status.contains("no stroke is taken"), "{}", opened.status);
+    update(&mut opened, Message::Reference(ReferenceMessage::Remove));
+    press(&mut opened, centre_of_viewport());
+    assert!(!opened.status.contains("no stroke is taken"), "{}", opened.status);
+}
+
+/// What is asked of the ceiling now and was not before, the relief of a wash
+/// and the pictures, takes nothing from an ordinary sculpt: a ball coated whole
+/// on four layers, with metal and a wash among them, and masked, goes through
+/// every door that adds, with no picture and with three as large as are taken,
+/// under the least ceiling that can be set. The ball a document starts at, 30 mm,
+/// was charged 42 MB plain, 346 so painted and 598 with the pictures (measured by
+/// this test on it, 2026-12-30), of the 6442 a build ships with.
+#[test]
+fn an_ordinary_painted_sculpt_goes_through_every_door() {
+    for pictures in [false, true] {
+        let mut app = with_ball(12.0);
+        app.welcome = false;
+        with_ceiling(&mut app, crate::app::ceiling::bytes(crate::app::ceiling::FLOOR));
+        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
+        for layer in 0..4 {
+            if layer > 0 {
+                update(&mut app, Message::Layers(LayersMessage::Added));
+            }
+            update(&mut app, Message::Painting(PaintingMessage::Colour([40 * layer, 0, 90])));
+            update(&mut app, Message::Painting(PaintingMessage::Coated));
+        }
+        update(&mut app, Message::Layers(LayersMessage::Metal(1, true)));
+        update(&mut app, Message::Layers(LayersMessage::Blended(3, Blend::Wash)));
+        assert_eq!(app.doc.active_volume().layers().metas()[3].blend, Blend::Wash);
+        update(&mut app, Message::MaskGenerated(MaskGenerator::Smoothness));
+        if pictures {
+            for plane in [Plane::Top, Plane::Front, Plane::Side] {
+                put_up(&mut app, plane, a_picture(hani_gpu::MOST_PIXELS_ACROSS, 64 << 20).0);
+                assert!(app.references.on(plane).is_some(), "{plane:?}: {}", app.status);
+            }
+        }
+
+        update(&mut app, Message::Layers(LayersMessage::Added));
+        assert_eq!(app.doc.active_volume().layers().len(), 5, "{}", app.status);
+        let grown = [
+            Message::Coats(crate::message::CoatsMessage::Spongechop),
+            Message::MaskAmountChanged(1.0),
+            Message::MaskAmountReleased,
+            Message::BodyDuplicated,
+        ];
+        for message in grown {
+            let before = app.charged();
+            update(&mut app, message.clone());
+            assert!(!app.status.contains("ceiling"), "{message:?}: {}", app.status);
+            if !matches!(message, Message::MaskAmountChanged(_) | Message::MaskAmountReleased) {
+                assert!(app.charged() > before, "{message:?} added nothing: {}", app.status);
+            }
+        }
+        app.arm_gizmo().expect("the gizmo is taken up");
+        let largest = app.gizmo.take().expect("armed").max_scale;
+        assert!(largest > 1.5, "the most it can be scaled is {largest}");
     }
 }
