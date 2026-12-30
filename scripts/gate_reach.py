@@ -41,9 +41,9 @@ Prints lines of a key, a tab and a value, which `gate.sh` reads:
     why      what is left out for what reason
     at       the commit, and how many files of the tree are not in it
     tree     the name git gives the working tree's content
-    touched  when a file of that tree was last written or moved (its change
-             time, in nanoseconds), and which: a file edited and put back
-             leaves `tree` as it was, and not this
+    touched  when a file of that tree was last written or moved, or a folder
+             of it moved, in nanoseconds, and which: a file edited and put
+             back leaves `tree` as it was, and not this
 """
 
 import fnmatch
@@ -190,9 +190,24 @@ def differing(root: str, before: str, after: str) -> list:
 
 def touched(root: str, tree: str) -> str:
     """The latest change time of the files of a working tree, and whose. No
-    tool can put that time back, as it can the time a file was written."""
-    names = git(root, "ls-tree", "-r", "-z", "--name-only", tree).split("\0")
-    times = [(os.lstat(os.path.join(root, name)).st_ctime_ns, name) for name in names if name]
+    tool can put that time back, as it can the time a file was written.
+
+    And of its folders that were moved, for a folder moved away and back leaves
+    the times of what is in it as they were. What is made in a folder, or taken
+    out of it, sets both of the folder's times to one moment, and moving the
+    folder sets its change time alone. So a folder counts only while its change
+    time is the later: a build folder made beside the sources, or an editor's
+    file that came and went, is not taken for a move."""
+    names = [name for name in git(root, "ls-tree", "-r", "-z", "--name-only", tree).split("\0") if name]
+    times = [(os.lstat(os.path.join(root, name)).st_ctime_ns, name) for name in names]
+    folders = set()
+    for name in names:
+        while name and (name := os.path.dirname(name)) not in folders:
+            folders.add(name)
+    for name in folders:
+        folder = os.lstat(os.path.join(root, name))
+        if folder.st_ctime_ns > folder.st_mtime_ns:
+            times.append((folder.st_ctime_ns, name + "/"))
     at, name = max(times, default=(0, "no file"))
     return f"{at} {shown(name)}"
 

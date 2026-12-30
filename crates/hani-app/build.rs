@@ -12,23 +12,45 @@
 //! `build_commit()` falls back exactly as it did before. A build must not fail
 //! because it happened outside a checkout.
 
+use std::path::Path;
 use std::process::Command;
 
+/// What the application is compiled from, from this crate's folder. An edit to
+/// one of these is what the stamp calls `-dirty`, and is what it is asked again
+/// after: one list for both, or a stamp is kept that is no longer so (issue
+/// 626). `scripts/gate_reach_test.py` fails for a file that a source compiles
+/// in and that is under none of them.
+pub const COMPILED_IN: [&str; 15] = [
+    "build.rs",
+    "Cargo.toml",
+    "src",
+    "../hani-core/Cargo.toml",
+    "../hani-core/src",
+    "../hani-gpu/Cargo.toml",
+    "../hani-gpu/src",
+    "../../Cargo.toml",
+    "../../Cargo.lock",
+    "../../rust-toolchain.toml",
+    "../../assets/brand",
+    "../../assets/fonts",
+    "../../assets/paints",
+    "../../docs/help",
+    "../../scripts/paint_overrides.tsv",
+];
+
+/// And on Linux, the one system that `hani-evdev` is built for.
+pub const COMPILED_IN_ON_LINUX: [&str; 2] = ["../hani-evdev/Cargo.toml", "../hani-evdev/src"];
+
 fn main() {
-    // Only rerun when the checked-out commit actually moves. Git says where the
-    // files are: in a worktree `.git` is a file, and a path under it that is not
-    // there makes cargo build the crate again at every run (issue 622). `HEAD`
-    // changes with the branch and its log with every commit made on it. With
-    // neither, outside a checkout, the variables below are what is watched.
-    for name in ["HEAD", "logs/HEAD"] {
-        if let Some(path) = git_path(name) {
-            println!("cargo:rerun-if-changed={path}");
-        }
+    let here = Path::new(".");
+    let linux = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux");
+    for path in checked_out(here) {
+        println!("cargo:rerun-if-changed={path}");
     }
-    // An edit makes the stamp say `-dirty`, so it is asked again after one.
-    // Each of these compiles the application again anyway.
-    for sources in ["src", "../hani-core/src", "../hani-gpu/src", "../hani-evdev/src"] {
-        println!("cargo:rerun-if-changed={sources}");
+    // A path that is not there makes cargo build the crate again at every run
+    // (issue 622).
+    for path in sources(linux).into_iter().filter(|path| here.join(path).exists()) {
+        println!("cargo:rerun-if-changed={path}");
     }
     println!("cargo:rerun-if-env-changed=HANI_COMMIT");
 
@@ -61,33 +83,47 @@ fn main() {
         return;
     }
 
-    let Ok(output) = Command::new("git").args(["rev-parse", "--short", "HEAD"]).output() else {
-        return;
-    };
-    if !output.status.success() {
-        return;
+    if let Some(commit) = commit(here, linux) {
+        println!("cargo:rustc-env=HANI_COMMIT={commit}");
     }
-    let Ok(commit) = String::from_utf8(output.stdout) else {
-        return;
-    };
-    let commit = commit.trim();
-    if commit.is_empty() {
-        return;
-    }
-
-    // A tree with uncommitted changes is not the commit it names, and a report
-    // that says it is sends someone reading it to code that never ran.
-    let dirty = Command::new("git")
-        .args(["status", "--porcelain", "--untracked-files=no"])
-        .output()
-        .is_ok_and(|out| out.status.success() && !out.stdout.is_empty());
-
-    println!("cargo:rustc-env=HANI_COMMIT={commit}{}", if dirty { "-dirty" } else { "" });
 }
 
-/// Where git keeps `name` for this checkout, if the file is there.
-fn git_path(name: &str) -> Option<String> {
-    let output = Command::new("git").args(["rev-parse", "--git-path", name]).output().ok()?;
-    let path = String::from_utf8(output.stdout).ok()?.trim().to_owned();
-    (output.status.success() && std::path::Path::new(&path).is_file()).then_some(path)
+/// The lists above, for one system.
+pub fn sources(linux: bool) -> Vec<&'static str> {
+    let on_linux: &[_] = if linux { &COMPILED_IN_ON_LINUX } else { &[] };
+    [&COMPILED_IN, on_linux].concat()
+}
+
+/// The files that change when another commit is checked out. Git says where
+/// they are: in a worktree `.git` is a file. `HEAD` changes with the branch, and
+/// its log with every commit made on it. The branch's own file does too, and is
+/// there where the logs are turned off (`core.logAllRefUpdates`); only a branch
+/// packed away (`git pack-refs`) in a checkout without logs has neither. With
+/// none, outside a checkout, the sources and the variables are what is watched.
+pub fn checked_out(here: &Path) -> Vec<String> {
+    let branch = git(here, &["symbolic-ref", "-q", "HEAD"]);
+    let names = ["HEAD", "logs/HEAD"].into_iter().chain(branch.as_deref());
+    names
+        .filter_map(|name| git(here, &["rev-parse", "--git-path", name]))
+        .filter(|path| here.join(path).is_file())
+        .collect()
+}
+
+/// The commit that is checked out, with `-dirty` if one of the [`sources`] is
+/// not as it is there: such a tree is not the commit it names, and a report
+/// that says it is sends someone reading it to code that never ran. `here` is
+/// this crate's folder.
+pub fn commit(here: &Path, linux: bool) -> Option<String> {
+    let commit = git(here, &["rev-parse", "--short", "HEAD"])?;
+    let mut asked = vec!["status", "--porcelain", "--untracked-files=no", "--"];
+    asked.extend(sources(linux));
+    let dirty = git(here, &asked).is_some();
+    Some(if dirty { commit + "-dirty" } else { commit })
+}
+
+/// What git answers in a folder, if it does and it is not nothing.
+fn git(here: &Path, asked: &[&str]) -> Option<String> {
+    let output = Command::new("git").current_dir(here).args(asked).output().ok()?;
+    let answer = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (output.status.success() && !answer.is_empty()).then_some(answer)
 }

@@ -46,3 +46,7 @@ pub fn build_label() -> String {
 pub fn build_number() -> Option<u64> {
     option_env!("HANI_BUILD")?.trim().parse().ok()
 }
+
+#[cfg(test)]
+#[path = "build_stamp_tests.rs"]
+mod tests;
