@@ -74,7 +74,8 @@
 //! # In the browser
 //!
 //! There are no threads to start, so the work is done at once, in the press,
-//! and the frame after it lands it as any other. That is
+//! and the frame after it lands it as any other, or the next message if one
+//! comes first ([`Hani::land_what_was_done_at_once`]). That is
 //! [`LongWork::threads`] and nothing else, so a test can ask for it here.
 //!
 //! # What is not for this
@@ -513,6 +514,16 @@ impl Hani {
         self.say(words);
         // What it made may have come a moment ago.
         cores::drop_beside(running);
+    }
+
+    /// Before any message is acted on: a work done with no thread, in the
+    /// browser, is put in place first. A click made while its press held the
+    /// page is delivered before the frame that would land it, and a stroke of
+    /// it, a change to what the work was made from, threw it away (issue 679).
+    pub(super) fn land_what_was_done_at_once(&mut self) {
+        if !self.long_work.threads && self.long_work.is_running() {
+            self.long_work_frame();
+        }
     }
 
     /// Once a frame: say how far the work is, or put what it made in place.

@@ -2941,6 +2941,7 @@ impl Hani {
     /// Handle one message, and keep what it said if it is an action. See
     /// `app/said.rs`, and [`Hani::update_once`] for the rest.
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        self.land_what_was_done_at_once();
         let message = self.a_release_unheard(message);
         let before = self.before_a_message(&message);
         let task = self.update_once(message);
