@@ -108,6 +108,37 @@ fn stroke(volume: &mut Volume, catch: Catch) {
     volume.take_dirty(&mut Vec::new());
 }
 
+/// A mirrored stroke waits for the relief under each side's own sweep, and
+/// for none of what lies between the two: with it worked out at both ends of
+/// a bar alone, a stamp at one end is ready.
+#[test]
+fn a_mirrored_stroke_waits_for_no_relief_between_its_sides() {
+    let brush = Brush { kind: BrushKind::Paint, radius: 0.4, ..Brush::default() };
+    let pigment = Pigment { opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
+    let lay = Lay { catch: Catch::Raised(Drybrush::default()), ..Lay::loaded(pigment) };
+    let stamp = Stamp::new(Vec3::new(15.0, 0.0, 0.0), Vec3::Y, BrushDirection::Add);
+    let ball = crate::paint::catch::ball_for(VOXEL, brush.radius);
+    let mut volume = Volume::new(VOXEL);
+    volume.edit_box(Vec3::new(-16.0, -1.0, -1.0), Vec3::new(16.0, 0.5, 1.0), |p, _| {
+        (p.y / VOXEL).clamp(INSIDE, OUTSIDE)
+    });
+    in_background(|| {
+        let ready_at = |volume: &Volume, x: f32| {
+            let at = Vec3::new(x, 0.0, 0.0);
+            volume.relief_ready(ball, at - 0.5, at + 0.5)
+        };
+        let patience = Patience::with("the relief under a stamp and its mirror");
+        while !(ready_at(&volume, 15.0) & ready_at(&volume, -15.0)) {
+            volume.pump_relief();
+            patience.wait();
+        }
+        let stroke = PaintStroke::new();
+        let ready = stroke.ready_to_lay(&volume, &brush, &stamp, &lay, Symmetry::X, Vec3::ZERO);
+        assert!(ready, "it waits for more than its two sides");
+        assert!(!ready_at(&volume, 0.0), "the fixture's middle was worked out too");
+    });
+}
+
 /// The same drybrush and sponge strokes leave the same paint, voxel for
 /// voxel, with the relief worked out beforehand over the whole body, worked
 /// out on this thread as each stamp asks, and worked out in the background
