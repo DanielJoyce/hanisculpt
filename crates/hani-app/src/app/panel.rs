@@ -2023,7 +2023,8 @@ impl Hani {
                 Message::MaskFeatureChanged,
             )
             .step(0.05)
-            .shown(format!("{:.2} mm", self.mask_feature_mm))
+            .shown(format!("{:.2}", self.mask_feature_mm))
+            .unit(" mm")
             .into(),
             // In VOXELS with the millimetres beside it, and the other way round
             // would be wrong: the ceiling is twice the narrow band, which is a
@@ -2041,7 +2042,8 @@ impl Hani {
                 Message::MaskThicknessChanged,
             )
             .step(1.0)
-            .shown(format!("{} vx", self.mask_thickness_voxels))
+            .shown(format!("{}", self.mask_thickness_voxels))
+            .unit(" vx")
             .into(),
             // Here rather than in the bodies panel's verb row, which is icons:
             // this is a mask operation, it reads with the verbs it belongs to,
@@ -2248,7 +2250,8 @@ impl Hani {
                     Message::SpaceMouse(make(m * default))
                 })
                 .step(0.05)
-                .shown(format!("x {multiple:.2}"))
+                .shown(format!("{multiple:.2}"))
+                .times()
                 .on_release(Message::SpaceMouse(SpaceMouseSetting::Save))
             };
         let defaults = SpaceMouseConfig::default();
@@ -2275,7 +2278,8 @@ impl Hani {
                 |value| Message::SpaceMouse(SpaceMouseSetting::StaleMs(value)),
             )
             .step(10.0)
-            .shown(format!("{} ms", config.stale_ms))
+            .shown(format!("{}", config.stale_ms))
+            .unit(" ms")
             .tip("How long the puck reports nothing before it is taken to be let go")
             .on_release(Message::SpaceMouse(SpaceMouseSetting::Save)),
             sensitivity("Pan", config.pan_sens, defaults.pan_sens, SpaceMouseSetting::PanSens),
@@ -3270,7 +3274,8 @@ impl Hani {
             0.0..=f32::MAX,
             Message::WorkingSize,
         )
-        .shown(format!("{longest:.1} mm"))
+        .shown(format!("{longest:.1}"))
+        .unit(" mm")
         .tip("How long the model's longest side is")
         .typed_only()
         .greyed_because(self.nothing_to_size())

@@ -277,7 +277,8 @@ impl Hani {
                 |v| { Message::Coats(CoatsMessage::Azimuth(v)) }
             )
             .step(1.0)
-            .shown(format!("{:.0}°", coats.azimuth)),
+            .shown(format!("{:.0}", coats.azimuth))
+            .unit("°"),
             crate::ui::number(
                 &self.drafts,
                 "coats.height",
@@ -287,7 +288,8 @@ impl Hani {
                 |v| { Message::Coats(CoatsMessage::Height(v)) }
             )
             .step(1.0)
-            .shown(format!("{:.0}°", coats.height)),
+            .shown(format!("{:.0}", coats.height))
+            .unit("°"),
         ]
         .spacing(theme::S2);
 
@@ -326,7 +328,8 @@ impl Hani {
                 |v| { Message::Coats(CoatsMessage::Cone(v)) }
             )
             .step(1.0)
-            .shown(format!("{:.0}°", zenithal.cone)),
+            .shown(format!("{:.0}", zenithal.cone))
+            .unit("°"),
         ]
         .spacing(theme::S2);
 

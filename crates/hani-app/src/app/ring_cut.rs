@@ -872,7 +872,7 @@ impl Hani {
             0.0..=1.0,
             |amount| Message::Ring(RingMessage::SeeThrough(amount)),
         )
-        .shown(format!("{:.0}%", self.ring_cut.see_through * 100.0));
+        .percent();
         controls.push(if inline { see_through.inline().into() } else { see_through.into() });
         controls.push(crate::ui::tip(
             button(text("Split in two").size(theme::LABEL_SIZE))

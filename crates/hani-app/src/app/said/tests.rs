@@ -4,7 +4,9 @@
 //! 283, by the application's messages and pointer events.
 
 use super::*;
-use crate::app::adding::{AT_ITS_LARGEST, DRAG_FURTHER, ONLY_LOWERS, PLACED, TURNED_ONLY_RAISES};
+use crate::app::adding::{
+    AT_ITS_LARGEST, DRAG_FURTHER, OFF_THE_MODEL, ONLY_LOWERS, PLACED, TURNED_ONLY_RAISES,
+};
 use crate::app::maps::{self, MapOf};
 use crate::app::test_support::{charged, with_ceiling};
 use crate::message::{
@@ -106,14 +108,15 @@ fn a_body_set_down_says_so_until_the_next_press() {
     update(&mut app, Message::Frame);
     assert_eq!(shown(&app), "Ball added as a body of its own", "moving brought the prompt back");
 
-    // A press that turns the view, off the model: the prompt. (One on the
-    // ball just set down selects it, and says so.)
+    // A press beside the model: the prompt, until it is let go of with
+    // nothing set down. (One on the ball just set down selects it, and says
+    // so.)
     let off = Vector::new(30.0, 30.0);
     move_to(&mut app, off);
     press(&mut app, off);
     assert_eq!(shown(&app), prompt, "a press left the status line over the prompt");
     release(&mut app);
-    assert_eq!(shown(&app), prompt);
+    assert_eq!(shown(&app), OFF_THE_MODEL);
 }
 
 /// A shape placed in Sculpt says so over the prompt of a placed shape,
@@ -489,11 +492,9 @@ fn a_drag_held_at_its_largest_is_shown_over_what_its_press_said() {
 }
 
 /// A stamp in hand: what an action said wins over its prompt (here the
-/// button that smooths the body), and what a drag says of a stamp too big to press is shown over
-/// it while it is so and let go when it is pressed.
+/// button that smooths the body).
 #[test]
 fn a_stamp_prompt_gives_way_as_the_others_do() {
-    use crate::app::studio::TOO_BIG_TO_PRESS;
     let mut app = app();
     update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
     let prompt = app.prompt().expect("a stamp in hand has a prompt");
@@ -507,15 +508,6 @@ fn a_stamp_prompt_gives_way_as_the_others_do() {
     press(&mut app, MIDDLE);
     assert_eq!(shown(&app), prompt);
     release(&mut app);
-
-    // What `stamp_to` says as the frame takes a move. The hold of issue
-    // 277 keeps a drag from asking for a stamp too big, so it is said here
-    // as `stamp_to` says it.
-    app.say(TOO_BIG_TO_PRESS.to_string());
-    update(&mut app, Message::Frame);
-    assert_eq!(shown(&app), TOO_BIG_TO_PRESS);
-    app.unsay(TOO_BIG_TO_PRESS);
-    assert_eq!(shown(&app), prompt, "pressed, and still too big");
 }
 
 /// A button of the puck is taken on the frame and not as a message of its
@@ -967,4 +959,56 @@ fn a_row_of_stamps_prompt_follows_the_stroke_strip() {
     assert_eq!(shown(&app), "Draw the line for the row to follow");
     update(&mut app, Message::Sketch(SketchMessage::StrokeShape(None)));
     assert_eq!(shown(&app), dragged);
+}
+
+/// Issue 336: a press beside the model with something to add in hand, and a
+/// cable let go of there, set nothing down and said nothing. A cable not
+/// drawn along at all is the same. In Sculpt as in Transform.
+#[test]
+fn what_sets_nothing_down_says_so_wherever_it_was_let_go() {
+    let beside = Vector::new(30.0, 300.0);
+    let map = Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud));
+    for space in [Workspace::Sculpt, Workspace::Transform] {
+        for what in [map, Insert::Shape(Form::Ball), Insert::Laid, Insert::Hung] {
+            let mut app = app();
+            update(&mut app, Message::WorkspaceChosen(space));
+            choose(&mut app, what);
+            let nodes = app.doc.node_count();
+            move_to(&mut app, beside);
+            press(&mut app, beside);
+            assert_eq!(Some(shown(&app).as_str()), app.prompt(), "{what:?} in {space:?}, held");
+            move_to(&mut app, MIDDLE);
+            release(&mut app);
+            assert_eq!(shown(&app), OFF_THE_MODEL, "{what:?} in {space:?}");
+            assert_eq!(app.doc.node_count(), nodes);
+        }
+        for what in [Insert::Laid, Insert::Hung] {
+            let mut app = app();
+            update(&mut app, Message::WorkspaceChosen(space));
+            choose(&mut app, what);
+            move_to(&mut app, MIDDLE);
+            press(&mut app, MIDDLE);
+            move_to(&mut app, beside);
+            release(&mut app);
+            assert_eq!(shown(&app), OFF_THE_MODEL, "{what:?} in {space:?}, let go of beside it");
+        }
+        let mut app = app();
+        update(&mut app, Message::WorkspaceChosen(space));
+        choose(&mut app, Insert::Laid);
+        click(&mut app, MIDDLE);
+        assert_eq!(shown(&app), DRAG_FURTHER, "a cable clicked in {space:?}");
+    }
+}
+
+/// A press beside the model joins the shape that waits, and says that.
+#[test]
+fn a_press_beside_the_model_that_joins_says_it_joined() {
+    let mut app = app();
+    choose(&mut app, Insert::Shape(Form::Ball));
+    drag(&mut app, Vector::new(40.0, 0.0));
+    let beside = Vector::new(30.0, 300.0);
+    move_to(&mut app, beside);
+    press(&mut app, beside);
+    release(&mut app);
+    assert!(shown(&app).starts_with("baked "), "{}", shown(&app));
 }

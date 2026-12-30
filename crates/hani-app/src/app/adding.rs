@@ -100,6 +100,10 @@ pub(super) const PLACED: &str = "Placed: the next one, or another brush, joins i
 /// What a release in Transform says that set nothing down (issue 283).
 pub(super) const DRAG_FURTHER: &str = "nothing was set down: drag further";
 
+/// ...and of a drag begun beside the model, or a cable's let go of there
+/// (issue 336), in Sculpt as in Transform.
+pub(super) const OFF_THE_MODEL: &str = "nothing was set down: that is not on the model";
+
 /// ...and of a map none of whose heights is above zero, which only lowers
 /// the surface and so adds nothing, however far it is dragged. The invert key does not help: it turns the map inside
 /// out, and then it only raises, and takes nothing away.
@@ -373,6 +377,9 @@ pub(super) struct AddState {
     /// Whether the map being dragged is held at the largest it can be
     /// stamped at, the drag having gone on past it. See [`Hani::held`].
     held: bool,
+    /// Whether the drag in progress was begun beside the model, and joined
+    /// nothing there: its release says that nothing was set down.
+    beside: bool,
     /// A coarse mesh of what a drag holds, drawn until it is set down. See
     /// `app/insert_preview.rs`.
     pub(super) preview: Vec<[Vec3; 3]>,
@@ -414,6 +421,7 @@ impl Default for AddState {
             pieces: Vec::new(),
             cut: false,
             held: false,
+            beside: false,
             preview: Vec::new(),
             sketched: None,
             placed: Vec::new(),
@@ -716,13 +724,18 @@ impl Hani {
         if start {
             // The shape placed by the last drag is done: joined now. See
             // `app/placed.rs`.
+            let waited = self.rows_placed();
             self.finish_placed();
             self.inserts.press = None;
             self.inserts.last = None;
             self.inserts.pieces.clear();
             self.inserts.held = false;
+            self.inserts.beside = false;
             self.inserts.cut = direction == BrushDirection::Subtract;
             let Some(point) = self.surface_under(pixel) else {
+                // A press beside the model is how a shape placed is joined
+                // with nothing after it, and that is what is said then.
+                self.inserts.beside = self.rows_placed() == waited;
                 return;
             };
             let normal = self.doc.active_volume().gradient_world(point);
@@ -1144,6 +1157,7 @@ impl Hani {
     /// and the press and its preview go. Does nothing where no press of an
     /// insert is held, as under a stamp or a smoothing.
     pub(super) fn give_up_the_insert(&mut self) {
+        self.inserts.beside = false;
         if self.inserts.press.take().is_none() {
             return;
         }
@@ -1167,6 +1181,9 @@ impl Hani {
         let Some(what) = self.inserts.what else {
             return;
         };
+        if std::mem::take(&mut self.inserts.beside) {
+            self.status = OFF_THE_MODEL.to_string();
+        }
         if self.inserts.press.take().is_none() {
             return;
         }
@@ -1205,6 +1222,12 @@ impl Hani {
         // then joined when done. See `app/placed.rs`.
         let placed = !self.inserts.separate
             && matches!(what, Insert::Shape(_) | Insert::Body(_) | Insert::Model(_) | Insert::Hung);
+        // Nothing to set down, wherever it was to go: said, as a map too
+        // small to leave a body is below.
+        if self.inserts.pieces.is_empty() {
+            let off = self.cursor.is_some_and(|at| self.surface_under(at).is_none());
+            self.status = if off { OFF_THE_MODEL } else { DRAG_FURTHER }.to_string();
+        }
         if !self.inserts.separate && !placed {
             return;
         }

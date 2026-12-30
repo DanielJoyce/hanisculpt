@@ -46,8 +46,8 @@
 //!   its asking's would, and one that writes nothing and leaves what is in
 //!   hand changes nothing, so a job that ends while the person does
 //!   something else leaves their last line where it is (issue 488).
-//! - What a drag said as it went, where the moves are taken on the frame
-//!   and not as an action: a stamp too big to press ([`Hani::say`]).
+//! - What long work said as it ended, on the frame and not as an action
+//!   ([`Hani::say`]).
 //!
 //! Never the frame, a wake of the clock, the pointer moving, a pen's
 //! sample, the wheel, or an answer that came back by itself (an update
@@ -167,18 +167,10 @@ impl Hani {
     }
 
     /// Write the status line as what an action said, from where the action
-    /// is not a message of its own: a drag's moves, taken on the frame.
+    /// is not a message of its own: long work that ends on the frame.
     pub(super) fn say(&mut self, words: String) {
         self.said.words = Some((words.clone(), self.in_hand()));
         self.status = words;
-    }
-
-    /// What was said with [`Hani::say`] is no longer so: the prompt comes
-    /// back over it.
-    pub(super) fn unsay(&mut self, words: &str) {
-        if self.said.words.as_ref().is_some_and(|(said, _)| said == words) {
-            self.said.words = None;
-        }
     }
 
     /// A press on the model or the view that begins something: the prompt

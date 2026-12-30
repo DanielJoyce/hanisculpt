@@ -225,7 +225,8 @@ impl Hani {
             move |mm| changed(HollowMessage::WallChanged(mm)),
         )
         .step(0.1)
-        .shown(format!("{:.2} mm", self.hollow.wall_mm))
+        .shown(format!("{:.2}", self.hollow.wall_mm))
+        .unit(" mm")
         .trailing(crate::ui::tip(
             crate::ui::button_secondary("Apply", Some(changed(HollowMessage::ShellApplied))),
             "Hollow the body to this wall",
@@ -247,7 +248,8 @@ impl Hani {
                 move |mm| changed(HollowMessage::ThicknessChanged(mm)),
             )
             .step(0.1)
-            .shown(format!("{:.2} mm", how.thickness_mm)),
+            .shown(format!("{:.2}", how.thickness_mm))
+            .unit(" mm"),
             crate::ui::number(
                 &self.drafts,
                 "extract.inward",
@@ -257,7 +259,7 @@ impl Hani {
                 move |share| changed(HollowMessage::InwardChanged(share)),
             )
             .step(0.05)
-            .shown(format!("{:.0}%", how.inward * 100.0)),
+            .percent(),
             crate::ui::number(
                 &self.drafts,
                 "extract.offset",
@@ -267,7 +269,8 @@ impl Hani {
                 move |mm| changed(HollowMessage::OffsetChanged(mm)),
             )
             .step(0.1)
-            .shown(format!("{:+.2} mm", how.offset_mm)),
+            .shown(format!("{:+.2}", how.offset_mm))
+            .unit(" mm"),
             crate::ui::tip(
                 iced::widget::checkbox(how.feathered)
                     .label("Feather by mask")

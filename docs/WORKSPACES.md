@@ -863,9 +863,9 @@ follows the interface's size with nothing to do. Text and `canvas` drawings,
 which is every icon, are laid out and drawn at the scaled size and are sharp
 at any of them. An `image` made from pixels of our own is sized in logical
 pixels and so follows, but its texture is made once at a fixed pixel count
-and iced stretches it: the brush swatches (`app/swatch.rs`, 72 by 28 texels,
-kept by preset name for the session) are not made again when the factor
-changes. The viewport's bounds and pointer are in logical pixels. The head
+and iced stretches it, so each is made at the pixels the screen has and again
+when the factor changes ("The pixels a picture is made at", below). The
+viewport's bounds and pointer are in logical pixels. The head
 of `ui.rs` says it at length.
 
 **So the component does not apply the factor.** An icon in the wrong size
@@ -891,7 +891,11 @@ and heard again when the window is rescaled, `window::Event::Rescaled`; 1
 until then), and the pictures kept (`app/paint_preview.rs`) are let go when
 it changes, so choosing a size over and over does not keep a set of every
 paint for each: the 104 KB a paint a size, up to 23 sizes, was arithmetic of
-a slider dragged and applied step by step. A window moved to a screen of
+a slider dragged and applied step by step. The palette's tiles, the insert
+brushes' models and the paint designer's picture were left at one size until
+issue 258: a tile keeps the slab its brush was run on and only looks at it
+again (`app/swatch.rs` has the measures), a model keeps the one picture at the
+size last asked for, and the designer keeps its last picture alone. A window moved to a screen of
 another density is heard by `Rescaled`; nothing else was done for it.
 
 **What a test holds, and what it does not.**
@@ -934,11 +938,11 @@ what road it asks for its size, and whether it follows the interface's):
 | booleans | the soft joins chip | 11 | `icon_button`, inline, quiet | yes |
 | studio | leave the keys | 11 | `icon_button`, inline, quiet | yes |
 | rack: a swatch of a paint | 22 square picture | 22 | `picture_button`, made at `Hani::picture_pixels` (22 times the interface's factor times the system's) | yes, and sharp |
-| studio: palette tiles | a picture of a stroke and a name | width of a third of the dock by 24 | `image` inside a tile, not an icon button | size yes, texture no (72 by 28) |
-| insert brushes: models | a picture of a model | 52 by 40, made at 52 by 40 | `image` inside a tile | size yes, texture no |
+| studio: palette tiles | a picture of a stroke and a name | width of a third of the dock by 24 | `image` inside a tile, not an icon button, made at `picture_pixels(24)` high | yes, and sharp |
+| insert brushes: models | a picture of a model | 52 by 40 | `image` inside a tile, made at `picture_pixels` of each | yes, and sharp |
 | painting: the colour in hand, "New paint from this colour" | a patch of colour, or on a Varnish layer a picture of the finish | 28 by 18 | `swatch_button` / `picture_button`, the picture made at `picture_pixels(18)` | yes, and sharp |
 | rack: the chosen paint's picture in its editor row (not in a button) | a picture | 22 square | `image`, made at `picture_pixels(22)` | yes, and sharp |
-| designer: the paint's picture (not in a button) | a picture | 160 square | `image`, made at 160 | size yes, texture no |
+| designer: the paint's picture (not in a button) | a picture | 160 square | `image`, made at `picture_pixels(160)` | yes, and sharp |
 | headings, disclosure (`ui.rs`) | a caret beside a title | 11 | `icon::icon` in `ui.rs` | yes |
 | curve, revolve, measure, snip | canvases, none in a button | logical | `canvas` | yes |
 

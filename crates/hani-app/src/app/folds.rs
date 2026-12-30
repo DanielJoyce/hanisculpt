@@ -110,8 +110,10 @@ pub(super) struct Rows {
     /// came with the application, which stay in that one's group.
     own: usize,
     maps: usize,
-    /// The rack in hand's paints, with which rack that is.
-    paints: (usize, usize),
+    /// The rack in hand's paints, with which rack that is: its place, and
+    /// of how many, since with one deleted the next has its place (issue
+    /// 341).
+    paints: ((usize, usize), usize),
 }
 
 impl Hani {
@@ -138,7 +140,7 @@ impl Hani {
             layers: (self.doc.active(), self.doc.active_volume().layers().len()),
             own,
             maps: self.inserts.maps.len(),
-            paints: (rack.in_hand, rack.rack().paints.len()),
+            paints: ((rack.in_hand, rack.racks.len()), rack.rack().paints.len()),
         }
     }
 

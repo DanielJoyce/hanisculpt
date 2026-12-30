@@ -89,11 +89,8 @@ pub(super) const ALONG_RANGE: std::ops::RangeInclusive<f32> = 0.5..=4.0;
 /// things.
 const DEFAULT_ALONG: f32 = 1.5;
 
-/// What a drag says of a stamp dragged out too big to press.
-pub(super) const TOO_BIG_TO_PRESS: &str = "that stamp is too big to press: drag back in";
-
 /// How tall a brush's picture is drawn on its button, in pixels.
-const SWATCH_HEIGHT: f32 = 24.0;
+pub(super) const SWATCH_HEIGHT: usize = 24;
 
 /// How wide the palette at the pointer is.
 const POPUP_WIDTH: f32 = 450.0;
@@ -904,14 +901,7 @@ impl Hani {
             symmetry,
             super::MIRROR_CENTRE,
         );
-        // Said for the drag, whose moves are taken on the frame, and only
-        // while it is so: dragged back in and pressed, it is not. See
-        // `app/said.rs`.
-        if pressed == Err(StampError::TooBig) {
-            self.say(TOO_BIG_TO_PRESS.to_string());
-        } else if pressed.is_ok() {
-            self.unsay(TOO_BIG_TO_PRESS);
-        }
+        debug_assert_ne!(pressed, Err(StampError::TooBig), "a held stamp was refused");
         self.remesh_dirty();
     }
 
@@ -1379,8 +1369,9 @@ impl Hani {
         }
         // Each group of brushes a block whose heading folds (issue 270).
         let mut blocks = vec![Block::Control(panel.into())];
-        for (group, rows) in self.brush_groups(3, 2) {
-            blocks.push(self.section(group.panel, move || rows).into());
+        for group in self.offered() {
+            let rows = || self.brush_rows(&group.places, if group.own { 2 } else { 3 });
+            blocks.push(self.section(group.panel, rows).into());
         }
         // Under the palette, what is done to the brush that is lit.
         // Pressable only with a brush of the user's lit: that is the one it
@@ -1412,24 +1403,26 @@ impl Hani {
         let heading =
             |words: &'static str| text(words).size(theme::LABEL_SIZE).color(theme::TEXT_DIM);
         let mut grid = column![].spacing(theme::S1);
-        for (group, rows) in self.brush_groups(across, own_across) {
+        for group in self.offered() {
+            let rows = self.brush_rows(&group.places, if group.own { own_across } else { across });
             grid = grid.push(heading(group.heading)).push(rows);
         }
         grid.into()
     }
 
-    /// The brushes there are, a button each, the one in hand lit, in the
-    /// open workspace's groups (see `app/offered.rs`): the ones that come
-    /// with the application `across` to a row, and the user's own
-    /// `own_across` to a row.
+    /// A brush's picture, at the pixels its tile has on the screen.
+    pub(super) fn tile_picture(&self, preset: &Preset) -> iced::widget::image::Handle {
+        super::swatch::handle(preset, self.read_room(), self.picture_pixels(SWATCH_HEIGHT))
+    }
+
+    /// The brushes at these places of the palette, a button each, the one in
+    /// hand lit, `across` to a row: one group of the open workspace's
+    /// (`app/offered.rs`). Asked for inside the fold that holds it, so that a
+    /// shut one builds none (issue 341).
     ///
     /// A button to forget beside each was tried first, and seen on a
     /// screen it left the names 74 pixels to wrap in.
-    fn brush_groups(
-        &self,
-        across: usize,
-        own_across: usize,
-    ) -> Vec<(super::offered::Group, Element<'_, Message>)> {
+    fn brush_rows(&self, places: &[usize], across: usize) -> Element<'_, Message> {
         let palette = self.studio.presets.palette();
         let lit = self.lit();
         let brush = |index: usize| {
@@ -1442,9 +1435,9 @@ impl Hani {
             };
             // A picture of a stroke of it, made by the brush itself, over
             // its name. See `app/swatch.rs`.
-            let picture = iced::widget::image(super::swatch::handle(preset, self.read_room()))
+            let picture = iced::widget::image(self.tile_picture(preset))
                 .width(Length::Fill)
-                .height(Length::Fixed(SWATCH_HEIGHT))
+                .height(Length::Fixed(SWATCH_HEIGHT as f32))
                 .content_fit(iced::ContentFit::Contain);
             let face =
                 column![picture, text(name).size(theme::LABEL_SIZE).width(Length::Fill).center(),]
@@ -1486,27 +1479,18 @@ impl Hani {
         let brush = |index: usize| {
             iced::widget::mouse_area(brush(index)).on_right_press(Message::KeyMenuOpened(index))
         };
-        let rows = |indices: &[usize], across: usize| {
-            indices.chunks(across).fold(column![].spacing(theme::S1), |rows, held| {
-                let mut assembled = row![].spacing(theme::S1);
-                for index in held {
-                    assembled = assembled.push(brush(*index));
-                }
-                // A short last row keeps its buttons the width of the rest.
-                for _ in held.len()..across {
-                    assembled = assembled.push(iced::widget::Space::new().width(Length::Fill));
-                }
-                rows.push(assembled)
-            })
-        };
-        super::offered::offered(&palette, self.desk.now)
-            .into_iter()
-            .map(|group| {
-                let across = if group.own { own_across } else { across };
-                let grid = rows(&group.places, across).into();
-                (group, grid)
-            })
-            .collect()
+        let rows = places.chunks(across).fold(column![].spacing(theme::S1), |rows, held| {
+            let mut assembled = row![].spacing(theme::S1);
+            for index in held {
+                assembled = assembled.push(brush(*index));
+            }
+            // A short last row keeps its buttons the width of the rest.
+            for _ in held.len()..across {
+                assembled = assembled.push(iced::widget::Space::new().width(Length::Fill));
+            }
+            rows.push(assembled)
+        });
+        rows.into()
     }
 
     /// The palette at the pointer: every brush, a short move from where
@@ -1684,10 +1668,11 @@ impl Hani {
             )
             .step(0.5)
             .shown(if self.studio.dabs > 0.0 {
-                format!("{:.1} wide", self.studio.dabs)
+                format!("{:.1}", self.studio.dabs)
             } else {
                 "a line".to_string()
             })
+            .unit(" wide")
             .greyed_because(greyed),
         ]
         .spacing(theme::S2)
@@ -1781,7 +1766,8 @@ impl Hani {
                         move |widths| changed(StudioMessage::StampAlongChanged(widths)),
                     )
                     .step(0.1)
-                    .shown(format!("{:.1} wide", self.studio.stamp_along))
+                    .shown(format!("{:.1}", self.studio.stamp_along))
+                    .unit(" wide")
                     .greyed_because(greyed),
                 );
             }
@@ -1819,10 +1805,11 @@ impl Hani {
                 )
                 .step(1.0)
                 .shown(if self.studio.lazy_px > 0.0 {
-                    format!("{:.0} px", self.studio.lazy_px)
+                    format!("{:.0}", self.studio.lazy_px)
                 } else {
                     "off".to_string()
                 })
+                .unit(" px")
                 .greyed_because(self.greyed_why(greyed, Greyable::Lazy)),
             );
         }
