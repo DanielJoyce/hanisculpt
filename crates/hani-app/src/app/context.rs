@@ -47,7 +47,7 @@ impl Hani {
     /// every touch lays by but Smooth, which lays nothing and blends by a
     /// strength of its own.
     pub(super) fn weighs_opacity(&self) -> bool {
-        self.painting_now() && self.touch.kind != PaintTouch::Smooth
+        self.painting_now() && self.catch.kind != PaintTouch::Smooth
     }
 
     /// Whether the paint brush lays, or takes off, at full strength whatever
@@ -56,7 +56,7 @@ impl Hani {
     pub(super) fn varnishes_at_full_strength(&self) -> bool {
         self.weighs_opacity()
             && self.on_a_varnish_layer()
-            && (self.touch.kind != PaintTouch::Decal || self.stamps_a_finish())
+            && (self.catch.kind != PaintTouch::Decal || self.stamps_a_finish())
     }
 
     /// The tool's size, as a number, drawn as `on` says (`Hani::takes`).

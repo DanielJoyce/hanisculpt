@@ -777,7 +777,7 @@ fn turns(app: &mut Hani) -> bool {
     let mut volume = Volume::new(app.doc.voxel_size());
     volume.seed_sphere(Vec3::new(0.0, 10.0, 0.0), 4.0);
     volume.mark_everything_dirty();
-    app.doc.replace_active_volume(volume);
+    crate::app::test_support::with_field(app, volume);
     let before = digest(app);
     update(app, Message::Facing(FacingMessage::Turned));
     digest(app) != before
@@ -1070,7 +1070,7 @@ fn a_body_taken_in_hand_puts_the_folder_down() {
 
     let (mut app, _) = in_hand();
     let bodies = app.doc.body_count();
-    hani_core::extract::mask_where(app.doc.active_volume_mut(), |_| true);
+    hani_core::testing::mask_where(app.doc.active_volume_mut(), |_| true);
     update(&mut app, Message::Hollow(HollowMessage::ExtractApplied));
     assert_eq!(app.doc.body_count(), bodies + 1, "{}", app.status);
     assert_eq!(app.gizmo_folder(), None, "a plate extracted left the folder in hand");

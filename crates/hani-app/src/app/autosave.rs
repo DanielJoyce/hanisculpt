@@ -780,7 +780,7 @@ mod tests {
         };
         let capped: Does = |app| {
             let volume = app.doc.active_volume_mut();
-            hani_core::extract::mask_where(volume, |world| world.y > 3.0);
+            hani_core::testing::mask_where(volume, |world| world.y > 3.0);
         };
         let extracted: Does =
             |app| update(app, Message::Hollow(crate::message::HollowMessage::ExtractApplied));

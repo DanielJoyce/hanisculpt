@@ -374,7 +374,8 @@ impl FormPyramid {
     }
 
     /// [`FormPyramid::relief`] in world units.
-    pub fn relief_mm(&self, level: usize, point: Vec3) -> f32 {
+    #[cfg(test)]
+    fn relief_mm(&self, level: usize, point: Vec3) -> f32 {
         self.relief(level, point) * self.voxel_size(level)
     }
 

@@ -61,6 +61,7 @@ use crate::shell::settled;
 use crate::similarity::Similarity;
 use crate::volume::Volume;
 
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// How many trilinear passes [`Volume::warped`] has run on this thread.
     ///
@@ -77,6 +78,7 @@ thread_local! {
 }
 
 /// The value of that counter. Take it before and after and compare.
+#[cfg(any(test, feature = "test-support"))]
 pub fn warps_made_on_this_thread() -> usize {
     WARPS_MADE.with(std::cell::Cell::get)
 }
@@ -269,6 +271,7 @@ impl Volume {
     /// exact route must, and [`Similarity::route`] is what tells them whether
     /// they can.
     pub fn warped(&self, by: Similarity) -> Volume {
+        #[cfg(any(test, feature = "test-support"))]
         WARPS_MADE.with(|made| made.set(made.get() + 1));
         let voxel_size = self.voxel_size();
         let mut warped = self.made_into(voxel_size);

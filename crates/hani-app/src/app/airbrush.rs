@@ -217,7 +217,7 @@ impl Hani {
     /// saying `greyed`'s reason on hover.
     pub(super) fn paint_sizes(&self, greyed: Option<&'static str>) -> Element<'_, Message> {
         let sizes: &[(&str, f32)] =
-            if self.touch.kind == PaintTouch::Drybrush { &DRY_SIZES } else { &SIZES };
+            if self.catch.kind == PaintTouch::Drybrush { &DRY_SIZES } else { &SIZES };
         let radius = self.brush.radius;
         let lit = sizes.iter().position(|(_, size)| (size - radius).abs() < 1e-3);
         crate::ui::segmented_unless(

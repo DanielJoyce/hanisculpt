@@ -321,11 +321,6 @@ impl Symmetry {
         self.enabled.iter().all(|on| !on) && self.radial <= 1
     }
 
-    /// Whether any plane is on, whatever the radial copies.
-    pub fn mirrors_any(self) -> bool {
-        self.enabled.iter().any(|on| *on)
-    }
-
     pub fn axis(self, axis: MirrorAxis) -> bool {
         self.enabled[axis.index()]
     }
@@ -738,7 +733,7 @@ mod tests {
         assert!(read.frame().rotation.angle_between(turned().rotation) < 1.0e-5);
         let read = back.symmetry(ids[1]);
         assert_eq!((read.radial(), read.radial_axis()), (6, MirrorAxis::Z));
-        assert!(!read.mirrors_any());
+        assert!(MirrorAxis::ALL.iter().all(|axis| !read.axis(*axis)));
 
         let plain = Document::new(0.5);
         let mut bytes = Vec::new();

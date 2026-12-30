@@ -45,7 +45,7 @@ fn combined(app: &mut Hani) -> NodeId {
 }
 
 fn masked(app: &mut Hani) {
-    hani_core::extract::mask_where(app.doc.active_volume_mut(), |world| world.y > 0.0);
+    hani_core::testing::mask_where(app.doc.active_volume_mut(), |world| world.y > 0.0);
 }
 
 type Step = fn(&mut Hani);

@@ -5,7 +5,8 @@
 //! carry colour.
 
 use glam::Vec3;
-use hani_core::paint::catch::{Coat, Drybrush, Sponge};
+use hani_core::paint::catch::{Drybrush, Sponge};
+use hani_core::paint::stroke::{Catch, Lay, Pigment};
 use iced::widget::{button, checkbox, column, row, text};
 use iced::{Element, Length};
 
@@ -49,7 +50,7 @@ pub(super) const FILL_LIMIT: usize = 150_000;
 /// together. The settings are the brush's: they are not
 /// saved with a document and no document changes when they do.
 #[derive(Debug)]
-pub(super) struct TouchState {
+pub(super) struct CatchState {
     pub kind: PaintTouch,
     pub dry: Drybrush,
     pub sponge: Sponge,
@@ -82,7 +83,7 @@ pub(super) struct TouchState {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct LoadMm(pub f32);
 
-impl Default for TouchState {
+impl Default for CatchState {
     fn default() -> Self {
         Self {
             kind: PaintTouch::default(),
@@ -104,7 +105,7 @@ impl Default for TouchState {
     }
 }
 
-impl TouchState {
+impl CatchState {
     /// Change one setting, clamped to its slider's range.
     pub(super) fn set(&mut self, setting: TouchSetting) {
         match setting {
@@ -142,10 +143,13 @@ impl TouchState {
         }
     }
 
-    /// The coat for the stamp at `centre`. `first` is whether it is the
-    /// first stamp of a stroke, which is when the seed and the origin are
-    /// fixed and the load is full.
-    fn coat(&mut self, centre: Vec3, first: bool) -> Coat {
+    /// What the stamp at `centre` lays of `pigment`: how it catches, and the
+    /// stroke's own count of itself. `first` is whether it is the first stamp
+    /// of a stroke, which is when the seed and the origin are fixed and the
+    /// load is full. What of the shape a drybrush or a sponge catches is the
+    /// brush's own ball's to say (`hani_core::paint::catch`), and not the
+    /// view's crease gain.
+    pub(super) fn lay(&mut self, pigment: Pigment, centre: Vec3, first: bool) -> Lay {
         if first {
             self.strokes = self.strokes.wrapping_add(1);
             // Spread, so that stroke 1 and stroke 2 do not differ in one bit
@@ -163,7 +167,23 @@ impl TouchState {
         } else {
             1.0
         };
-        Coat { seed: self.seed, origin: self.origin, load }
+        let catch = match self.kind {
+            // The airbrush lays no stamps: see `app/airbrush.rs`. Nor does
+            // Smooth: see `Hani::paint_to`.
+            PaintTouch::Loaded
+            | PaintTouch::Fill
+            | PaintTouch::Airbrush
+            | PaintTouch::Decal
+            | PaintTouch::Smooth => Catch::All,
+            // A wash and a contrast go on where the brush goes: their layer's
+            // blend pools them, by the surface's occlusion, when the stack is
+            // put together. Pooled here too, by the local crease, they pooled
+            // twice and in the wrong place. See `hani_core::paint::occlusion`.
+            PaintTouch::Wash | PaintTouch::Contrast => Catch::All,
+            PaintTouch::Drybrush => Catch::Raised(self.dry),
+            PaintTouch::Sponge => Catch::Specks(self.sponge),
+        };
+        Lay { pigment, catch, seed: self.seed, origin: self.origin, load }
     }
 }
 
@@ -201,20 +221,13 @@ impl Hani {
             .into()
     }
 
-    /// The coat the paint stroke lays with the stamp at `centre`. What of
-    /// the shape a drybrush or a sponge catches is the brush's own ball's
-    /// to say (`hani_core::paint::catch`), and not the view's crease gain.
-    pub(super) fn coat_for(&mut self, centre: Vec3, first: bool) -> Coat {
-        self.touch.coat(centre, first)
-    }
-
     /// The lines a fill stops at and how far it may run, as the panel has
     /// them set.
     pub(super) fn fill_lines(&self) -> hani_core::paint::fill::Fill {
-        let sharpness = Some(self.touch.fill_sharpness);
+        let sharpness = Some(self.catch.fill_sharpness);
         hani_core::paint::fill::Fill {
-            stop_at_creases: sharpness.filter(|_| self.touch.fill_stops_at_creases),
-            stop_at_edges: sharpness.filter(|_| self.touch.fill_stops_at_edges),
+            stop_at_creases: sharpness.filter(|_| self.catch.fill_stops_at_creases),
+            stop_at_edges: sharpness.filter(|_| self.catch.fill_stops_at_edges),
             crease_gain: super::CAVITY_FEATURE_MM / self.doc.voxel_size() / 4.0,
             limit: FILL_LIMIT,
             into_the_line: hani_core::paint::fill::INTO_THE_LINE,
@@ -319,8 +332,8 @@ impl Hani {
             PaintTouch::Airbrush => picker = picker.push(self.airbrush_settings()),
             PaintTouch::Decal => picker = picker.push(self.decal_settings()),
             PaintTouch::Drybrush => {
-                let dry = self.touch.dry;
-                let load = self.touch.load_mm.0;
+                let dry = self.catch.dry;
+                let load = self.catch.load_mm.0;
                 picker = picker
                     .push(
                         crate::ui::number(
@@ -388,7 +401,7 @@ impl Hani {
                 );
             }
             PaintTouch::Sponge => {
-                let sponge = self.touch.sponge;
+                let sponge = self.catch.sponge;
                 picker = picker
                     .push(
                         crate::ui::number(
@@ -463,7 +476,7 @@ impl Hani {
                     ));
             }
             PaintTouch::Fill => {
-                let touch = &self.touch;
+                let touch = &self.catch;
                 picker = picker
                     .push(
                         checkbox(touch.fill_stops_at_creases)
@@ -587,9 +600,9 @@ mod tests {
         assert_ne!(0.8, Drybrush::default().streak, "the default would pass for the streak");
 
         set(&mut app, TouchSetting::DryMarks(false));
-        assert_eq!(app.touch.dry.streak, 0.0, "the box off left bristle marks");
+        assert_eq!(app.catch.dry.streak, 0.0, "the box off left bristle marks");
         set(&mut app, TouchSetting::DryMarks(true));
-        assert_eq!(app.touch.dry.streak, 0.8, "the box on again lost the streak");
+        assert_eq!(app.catch.dry.streak, 0.8, "the box on again lost the streak");
 
         // Off, then another paint taken up and another touch, then on.
         set(&mut app, TouchSetting::DryMarks(false));
@@ -597,7 +610,7 @@ mod tests {
         update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
         update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
         set(&mut app, TouchSetting::DryMarks(true));
-        assert_eq!(app.touch.dry.streak, 0.8, "a paint or a touch in between lost the streak");
+        assert_eq!(app.catch.dry.streak, 0.8, "a paint or a touch in between lost the streak");
 
         // The touch is the application's and not a bench's: it is not put
         // away with the paint brush when Sculpt is opened, and is as it was
@@ -606,9 +619,9 @@ mod tests {
             set(&mut app, TouchSetting::DryMarks(on));
             update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
             update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
-            assert_eq!(app.touch.dry.streak, if on { 0.8 } else { 0.0 }, "box {on}");
+            assert_eq!(app.catch.dry.streak, if on { 0.8 } else { 0.0 }, "box {on}");
             set(&mut app, TouchSetting::DryMarks(true));
-            assert_eq!(app.touch.dry.streak, 0.8, "Sculpt and back lost the streak");
+            assert_eq!(app.catch.dry.streak, 0.8, "Sculpt and back lost the streak");
         }
 
         // A drag of the slider sends every value it passes, and none is
@@ -620,7 +633,7 @@ mod tests {
             set(&mut app, TouchSetting::DryStreak(value));
         }
         set(&mut app, TouchSetting::DryMarks(true));
-        assert_eq!(app.touch.dry.streak, 0.8, "a drag to nothing set what the box brings back");
+        assert_eq!(app.catch.dry.streak, 0.8, "a drag to nothing set what the box brings back");
 
         // Never unticked, the box brings back the drybrush's default.
         let mut fresh = self::app();
@@ -630,17 +643,17 @@ mod tests {
             set(&mut fresh, TouchSetting::DryStreak(value));
         }
         set(&mut fresh, TouchSetting::DryMarks(true));
-        assert_eq!(fresh.touch.dry.streak, Drybrush::default().streak, "never unticked");
+        assert_eq!(fresh.catch.dry.streak, Drybrush::default().streak, "never unticked");
 
         // Ticked while it is on, it leaves the streak alone; unticked, it
         // keeps the streak as clamped.
         set(&mut app, TouchSetting::DryStreak(0.3));
         set(&mut app, TouchSetting::DryMarks(true));
-        assert_eq!(app.touch.dry.streak, 0.3, "the box on, ticked, moved the streak");
+        assert_eq!(app.catch.dry.streak, 0.3, "the box on, ticked, moved the streak");
         set(&mut app, TouchSetting::DryStreak(7.0));
         set(&mut app, TouchSetting::DryMarks(false));
         set(&mut app, TouchSetting::DryMarks(true));
-        assert_eq!(app.touch.dry.streak, *STREAK_RANGE.end());
+        assert_eq!(app.catch.dry.streak, *STREAK_RANGE.end());
         drop(app.touch_picker(true));
     }
 
@@ -656,7 +669,7 @@ mod tests {
         set(&mut app, TouchSetting::SpongeDensity(0.35));
         set(&mut app, TouchSetting::SpongeGrain(0.36));
         set(&mut app, TouchSetting::SpongeEdges(0.37));
-        let touch = &app.touch;
+        let touch = &app.catch;
         assert_eq!((touch.dry.catch, touch.dry.streak, touch.dry.bristle_mm), (0.31, 0.32, 0.33));
         assert_eq!(touch.load_mm.0, 34.0);
         assert_eq!(
@@ -669,7 +682,7 @@ mod tests {
         set(&mut app, TouchSetting::DryLoad(-5.0));
         set(&mut app, TouchSetting::SpongeDensity(f32::NAN));
         set(&mut app, TouchSetting::SpongeGrain(0.0));
-        let touch = &app.touch;
+        let touch = &app.catch;
         assert_eq!(touch.dry.catch, *CATCH_RANGE.end());
         assert_eq!(touch.dry.bristle_mm, *BRISTLE_RANGE.start(), "a bristle of no width");
         assert_eq!(touch.load_mm.0, 0.0);
@@ -679,7 +692,7 @@ mod tests {
         // The panel builds for each kind, with and without its sliders.
         for kind in PaintTouch::ALL {
             update(&mut app, Message::PaintTouchChosen(kind));
-            assert_eq!(app.touch.kind, kind);
+            assert_eq!(app.catch.kind, kind);
             drop(app.touch_picker(true));
             drop(app.touch_picker(false));
         }

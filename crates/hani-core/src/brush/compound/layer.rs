@@ -323,8 +323,9 @@ impl Layer {
 
     /// How many blurred copies of a layer a brush that smooths has had
     /// made, over every stroke: one for each stamp that changed what was
-    /// laid. What a test and a measurement count.
-    pub fn copies_made(&self) -> usize {
+    /// laid. What a test counts.
+    #[cfg(test)]
+    fn copies_made(&self) -> usize {
         self.smoothing.made()
     }
 }
