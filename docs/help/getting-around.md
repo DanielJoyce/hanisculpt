@@ -83,7 +83,8 @@ Rest the pointer on a button to see what it does.
     HOLLOW AND EXTRACT, RESOLUTION and SIZE AND FACING in Print. STRUCTURE
     adds, deletes, duplicates, merges, splits and groups bodies and shows
     them all. A body added in Sculpt leaves the tool in hand as it was:
-    switch to Transform to move it. RESHAPE holds bulk, gain and Deform.
+    switch to Transform to move it. RESHAPE holds bulk, gain, Deform
+    and Smooth.
     In Paint the tab is
     **Layers**, with LAYERS (with each layer's *Metal* and *Chrome*),
     FILM (*Pooling*, *Pooling reach* and *Sparkle*), COATS and VARNISH;
@@ -636,7 +637,8 @@ under the plane will be inside the model.
 In Sculpt, a shape you drag out is **placed**: it sits beside the body in a
 folder that combines them (see Boolean groups above). It is joined into the
 body when you set down the next one or choose another brush, or with Bake. Undo
-after that puts it back to placed. With Ctrl or Alt held the shape is cut
+after that puts it back to placed. A folder you have added a row to, or taken
+one out of, is yours: only Bake joins it. With Ctrl or Alt held the shape is cut
 out of the body instead, and that is done at once. *Soft join* rounds
 where the shape meets the body, one voxel unless you set it, and draws
 together shapes nearer each other than its width, touching or not: at one

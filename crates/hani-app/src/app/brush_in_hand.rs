@@ -74,7 +74,7 @@
 //! So the brush in hand when a part is taken up is held under it
 //! (`StudioState::under_part`), and the part is over the brush and does
 //! not change it: put away, the brush comes back as it was
-//! ([`Hani::give_back_the_brush_under`]), and the workspace left, it is
+//! ([`Hani::put_the_part_away`]), and the workspace left, it is
 //! the brush under that is kept ([`Hani::brush_under`]). A shape shares the
 //! brush's size; a cable has a thickness of its own (issue 446). Each is in
 //! hand as a kept brush of its own, which differ once a part is kept over a
@@ -284,9 +284,16 @@ impl Hani {
         }
     }
 
-    /// The part in hand put away: the brush under it comes back as it was
-    /// taken up over, with its own size and as the kept brush it was.
-    pub(super) fn give_back_the_brush_under(&mut self) {
+    /// The part in hand, if there is one, put away: the brush under it comes
+    /// back as it was taken up over, with its own size and as the kept brush
+    /// it was. By a person's hand, by a swap of the document
+    /// (`app/flush.rs`), by the workbench and for another of Transform's
+    /// tools (`Hani::put_the_part_down_for_a_tool`) alike.
+    pub(super) fn put_the_part_away(&mut self) {
+        if !self.inserting() {
+            return;
+        }
+        self.inserts.put_away();
         if let Some(under) = self.studio.under_part.take() {
             self.take_back(&under);
         }

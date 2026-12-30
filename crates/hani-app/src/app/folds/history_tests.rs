@@ -147,7 +147,7 @@ fn drag(app: &mut Hani, from: Vec2, to: Vec2) {
 /// 2): two shapes set down in Sculpt with BODIES shut, the second baking
 /// the first, then two undos. The first takes the second shape away with
 /// its folder; the second takes the bake back and brings the first
-/// shape's folder back, which `inserts.placed` no longer names, so the
+/// shape's folder back, which `inserts.placed` did not name then, so the
 /// count round it grew and it opened BODIES. Redone, and undone again, by
 /// every road, BODIES stays shut.
 #[test]
@@ -160,7 +160,7 @@ fn undoing_a_bake_in_sculpt_opens_nothing() {
         assert!(app.inserting(), "no shape in hand");
         shut(&mut app, PanelSection::Bodies);
         drag(&mut app, Vec2::new(380.0, 290.0), Vec2::new(420.0, 310.0));
-        assert!(app.inserts.placed.is_some(), "the first shape was not placed: {}", app.status);
+        assert!(app.waiting_shape().is_some(), "the first shape was not placed: {}", app.status);
         drag(&mut app, Vec2::new(330.0, 280.0), Vec2::new(360.0, 300.0));
         assert!(!is_open(&app, PanelSection::Bodies), "a shape set down opened BODIES");
         let second = app.doc.node_count();

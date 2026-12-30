@@ -887,11 +887,11 @@ fn a_shape_set_down_opens_bodies_in_transform_and_not_in_sculpt() {
         assert!(app.inserting(), "no shape in hand in {now:?}");
         for (from, to) in [((380.0, 290.0), (420.0, 310.0)), ((330.0, 280.0), (360.0, 300.0))] {
             shut(&mut app, PanelSection::Bodies);
-            let (rows, placed) = (app.doc.node_count(), app.inserts.placed);
+            let (rows, placed) = (app.doc.node_count(), app.inserts.placed.len());
             drag(&mut app, from, to);
             match now {
                 Workspace::Sculpt => assert!(
-                    app.inserts.placed.is_some() && app.inserts.placed != placed,
+                    app.inserts.placed.len() == placed + 1,
                     "nothing was placed in Sculpt: {}",
                     app.status
                 ),

@@ -240,6 +240,8 @@ impl Hani {
         next: impl FnOnce(&Self) -> Lendable,
     ) -> (Lendable, Task<Message>) {
         let paid = self.end_gestures();
+        // The view the parts apart were framed by is not the next one's.
+        self.together_at_once();
         let doc = next(self);
         let gone = std::mem::replace(&mut self.doc, doc);
         self.documents = self.documents.wrapping_add(1);
@@ -258,7 +260,57 @@ impl Hani {
         self.pending_delete = None;
         self.pending_merge = None;
         self.pending_split = None;
+        self.let_go_of_what_it_named();
         (gone, paid)
+    }
+
+    /// What is kept from one message to the next and names a row, a layer or
+    /// a point of a document, let go: the rows of every document are numbered
+    /// from one, so a name kept is a row of the next one (issue 360). A new
+    /// field that keeps one gets a line here, and a line in
+    /// `app/names_that_outlive_tests.rs`.
+    fn let_go_of_what_it_named(&mut self) {
+        // The shapes placed in Sculpt, and a body lent as a shape: in hand,
+        // whose brush under it comes back, or kept for a workspace's way back
+        // in or for the rail's. A form, a model or a map is no part of a
+        // document, and stays.
+        self.inserts.placed.clear();
+        let lent = |what: &super::Insert| matches!(what, super::Insert::Body(_));
+        if self.inserts.what.as_ref().is_some_and(lent) {
+            self.put_the_part_away();
+        }
+        for memory in &mut self.desk.memory {
+            memory.insert = memory.insert.filter(|what| !lent(what));
+        }
+        let part = &mut self.rail_last_brush.1;
+        *part = part.filter(|what| !lent(what));
+        // The folder in hand, the row held to be dragged, and the folder
+        // whose soft joins are up.
+        self.body_picked();
+        self.row_drag = None;
+        self.soft_drag.put_the_joins_away();
+        // The setting of a layer that further messages would join.
+        self.painting.layers = super::layers::LayersHeld::default();
+        // The mask card is keyed on `(body, mask revision)`, and a mask read
+        // from a file has the revision the READER left on it -- which counts
+        // the bricks it inserted. Two projects whose active body shares an id
+        // and a mask brick count would then hit each other's cache and the
+        // card would stand there naming the wrong percentage.
+        self.mask_card = None;
+        // The ring's point on the surface, and the body it was on: the next
+        // move of the pointer finds them again.
+        self.hover = None;
+        self.hover_body = None;
+        // The points measured; whether the model that lay down is to be
+        // stood up; and the turn that was made of it (issue 346).
+        self.measure.forget_the_points();
+        self.orient_prompt = None;
+        self.facing.spent = false;
+        // Another document's layer is another layer, whatever its number: a
+        // varnish is in hand on a Varnish layer and on no other (issue 339).
+        self.painting.varnish = self.on_a_varnish_layer();
+        // A row's picture is kept by the row's number as well, and is marked
+        // by the remesh of the whole document that follows every swap.
     }
 
     /// [`Self::replace_document`] where the document that went is thrown
