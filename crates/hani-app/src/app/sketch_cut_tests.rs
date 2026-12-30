@@ -106,14 +106,14 @@ pub(super) fn inside_the_ball(app: &Hani) -> Vec<(Vec3, Vec2)> {
 /// (`lost`, of `plain`).
 #[derive(Debug, Default)]
 pub(super) struct Agreement {
-    left: usize,
-    shaded: usize,
-    lost: usize,
+    pub(super) left: usize,
+    pub(super) shaded: usize,
+    pub(super) lost: usize,
     plain: usize,
     /// Those the line surely shades ([`surely_shaded`]), judged or not, and
     /// how many of them the layer shaded.
     surely: usize,
-    of_surely: usize,
+    pub(super) of_surely: usize,
 }
 
 /// `path` drawn with the cut and released, in `app` as it is: what was
@@ -135,15 +135,16 @@ pub(super) fn shaded_and_cut_of(
         app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
     }
     let shown = app.sketch_drawing().expect("nothing was drawn during the drag");
-    let wall = shown
-        .closed
-        .then(|| {
-            let carve = super::part_tool::CutDrag::Carve;
-            let (flip, through) = (app.sketch_flip(carve), app.sketch_through(carve));
-            app.closed_cutter(&shown.line, flip, through).ok()
-        })
-        .flatten()
-        .map(|(sweep, _)| sweep);
+    let mut walls = Vec::new();
+    if shown.closed {
+        let carve = super::part_tool::CutDrag::Carve;
+        let (flip, through) = (app.sketch_flip(carve), app.sketch_through(carve));
+        if let Ok((sweep, _)) = app.closed_cutter(&shown.line, flip, through) {
+            let twins = app.framed_symmetry().twins(MIRROR_CENTRE);
+            walls.extend(twins.copies().iter().map(|flip| sweep.mirrored(*flip)));
+            walls.push(sweep);
+        }
+    }
     let near = NEAR_THE_WALL_VOXELS * app.doc.voxel_size();
     let flip = app.sketch_flip(super::part_tool::CutDrag::Carve);
     let surely = surely_shaded(&app, &shown, path, flip, points);
@@ -159,9 +160,7 @@ pub(super) fn shaded_and_cut_of(
         // surface between what goes and what stays runs along the edges,
         // and a sliver narrower than the margin is not judged at all. And
         // only clear of a closed cut's wall.
-        if !judged(&shown, *pixel)
-            || wall.as_ref().is_some_and(|wall| wall.value(*at).abs() <= near)
-        {
+        if !judged(&shown, *pixel) || walls.iter().any(|wall| wall.value(*at).abs() <= near) {
             continue;
         }
         let gone = volume.sample_world(*at) > 0.0;
@@ -717,7 +716,7 @@ pub(super) fn under_the_surface_seen(app: &Hani) -> Vec<(Vec3, Vec2)> {
     if let Some(seen) = known.iter().find(|seen| same(seen)) {
         return seen.points.clone();
     }
-    let points = look_under_the_surface(app, &volumes);
+    let points = look_under_the_surface(app);
     if known.len() == KEPT {
         known.remove(0);
     }
@@ -727,7 +726,8 @@ pub(super) fn under_the_surface_seen(app: &Hani) -> Vec<(Vec3, Vec2)> {
 }
 
 /// [`under_the_surface_seen`], worked out.
-fn look_under_the_surface(app: &Hani, volumes: &[&hani_core::Volume]) -> Vec<(Vec3, Vec2)> {
+fn look_under_the_surface(app: &Hani) -> Vec<(Vec3, Vec2)> {
+    let bodies = app.drawn_ray_bodies();
     let size = Vec2::new(SIZE.x, SIZE.y);
     let below = BENEATH_VOXELS * app.doc.voxel_size();
     let mut points = Vec::new();
@@ -737,12 +737,12 @@ fn look_under_the_surface(app: &Hani, volumes: &[&hani_core::Volume]) -> Vec<(Ve
             let pixel = (Vec2::new(column as f32, row as f32) + 0.5) * SEEN_STEP_PX;
             let (origin, ray) = app.camera.ray_through_pixel(pixel, size);
             let Some(enter) =
-                super::cutting::first_surface_of(volumes, origin, ray, app.camera.reach())
+                super::cutting::first_surface_of(&bodies, origin, ray, app.camera.reach())
             else {
                 continue;
             };
             let at = origin + ray * (enter + below);
-            if volumes.iter().any(|volume| volume.sample_world(at) < 0.0) {
+            if bodies.iter().any(|body| body.volume().sample_world(at) < 0.0) {
                 points.push((at, pixel));
             }
         }
@@ -772,9 +772,7 @@ fn one_voxel_changed_gives_other_points_under_the_surface() {
     });
     let after = under_the_surface_seen(&app);
     assert_ne!(after, before, "a voxel taken away under the view changed no point");
-    let bodies = app.drawn_bodies();
-    let volumes: Vec<_> = bodies.iter().filter_map(|body| app.doc.volume(*body)).collect();
-    assert_eq!(after, look_under_the_surface(&app, &volumes), "points of another field");
+    assert_eq!(after, look_under_the_surface(&app), "points of another field");
 }
 
 /// The points a closed loop drawn as `how` is judged at, each with its
