@@ -654,6 +654,7 @@ mod tests {
     ///
     /// The same few lines as `hani-app`'s `uinput_opt_in`, which this crate
     /// cannot reach: `hani-app` depends on it, not the other way.
+    #[expect(clippy::disallowed_methods, reason = "past the harness, as said above")]
     fn asked_for(test: &str) -> bool {
         if std::env::var_os("HANI_TEST_UINPUT").is_some_and(|value| value == "1") {
             return true;

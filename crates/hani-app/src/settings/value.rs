@@ -77,6 +77,56 @@ impl Value for bool {
     }
 }
 
+/// A letter no shortcut of the application's own has, for a key the user
+/// chooses. No other can be made, so a key chosen never takes another's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FreeLetter(char);
+
+impl FreeLetter {
+    pub(super) const O: Self = Self('o');
+
+    /// Every one, in the order of the alphabet.
+    pub fn all() -> Vec<Self> {
+        let taken = |letter: &char| {
+            crate::viewport::shortcut(&letter.to_string(), false, false, false).is_some()
+        };
+        ('a'..='z').filter(|letter| !taken(letter)).map(Self).collect()
+    }
+
+    /// Whether a key that spells `character` is this one's.
+    pub fn is(self, character: &str) -> bool {
+        character.eq_ignore_ascii_case(&self.written())
+    }
+}
+
+/// As a key is named: a capital.
+impl std::fmt::Display for FreeLetter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0.to_ascii_uppercase())
+    }
+}
+
+impl Value for FreeLetter {
+    type Range = ();
+
+    fn parsed(text: &str) -> Option<Self> {
+        Self::all().into_iter().find(|letter| letter.is(text))
+    }
+
+    fn written(&self) -> String {
+        self.0.to_string()
+    }
+
+    fn held(self, (): &Self::Range) -> Self {
+        self
+    }
+
+    #[cfg(test)]
+    fn ends((): &Self::Range) -> Option<(f32, f32)> {
+        None
+    }
+}
+
 /// From a least to what a function gives: the range of a count whose most
 /// is known only on the machine, as the worker threads' is (from one) and
 /// the memory ceiling's (from what a new ball needs, issue 557).

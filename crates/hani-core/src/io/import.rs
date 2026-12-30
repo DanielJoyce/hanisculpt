@@ -104,7 +104,7 @@ fn extension_of(name: &Path) -> String {
 fn refuse_by_name(name: &Path) -> Result<(), ImportError> {
     if extension_of(name) == "sindri" {
         return Err(ImportError::Unsupported(
-            "a .sindri file holds a CAD feature tree, not a mesh -- export STL from SindriCAD \
+            "a .sindri file holds a CAD feature tree, not a mesh: export STL from SindriCAD \
              and import that"
                 .to_string(),
         ));

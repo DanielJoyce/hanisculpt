@@ -1382,7 +1382,7 @@ impl Hani {
             let remedy = if fragmented {
                 "the pool is fragmented by editing, not full"
             } else {
-                "delete a body or resample coarser -- hiding one frees nothing"
+                "delete a body or resample coarser (hiding one frees nothing)"
             };
             let warning = format!(
                 "MESH POOL FULL: {} bricks missing from the view\n{remedy}",
@@ -1759,13 +1759,10 @@ impl Hani {
                 ))
                 .size(theme::CAPTION_SIZE)
                 .color(theme::TEXT_MUTE),
-                text("Turning it is exact -- nothing is resampled -- and you can turn it back from the cube at any time.")
-                    .size(theme::CAPTION_SIZE)
-                    .color(theme::TEXT_DIM),
                 row![
                     answer(
                         "Stand it up",
-                        "Turn the import so that this face is up",
+                        "Turn the import so that this face is up. Nothing is resampled, and the cube turns it back",
                         true,
                         theme::tool_button_active
                     ),

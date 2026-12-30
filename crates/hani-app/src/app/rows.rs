@@ -278,7 +278,7 @@ enum Step {
 /// pointer or a finger moving or coming up, the keys held changing, and a
 /// key that does nothing of its own. Anything else has it laid first.
 pub(super) fn lets_rows_wait(message: &Message) -> bool {
-    message.class().lets_rows_wait
+    message.class().lets_rows_wait()
 }
 
 impl Hani {

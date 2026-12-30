@@ -547,7 +547,7 @@ fn a_body_moved(let_go: bool) -> Hani {
     let scale = crate::gizmo::world_per_pixel(&app.camera, origin, size.y);
     let along = |pixels: f32| {
         let at = origin + glam::Vec3::X * (pixels * scale);
-        crate::app::measure::to_pixels(&app.camera, at, size).expect("in the view").to_array()
+        app.camera.pixel_of(at, size).expect("in the view").to_array()
     };
     let path = [along(34.0), along(80.0)];
     held(&mut app, &path, 1);

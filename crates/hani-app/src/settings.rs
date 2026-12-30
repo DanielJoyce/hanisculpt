@@ -103,8 +103,9 @@ use std::rc::Rc;
 pub use backend::{Backend, File, Found};
 pub use registry::{
     DOCK_WIDTH, Described, FIELD_OF_VIEW, INTERFACE_SCALE, MASK_FEATHER, MASK_THROUGH,
-    MEMORY_CEILING, PERSPECTIVE, Setting, WORKER_THREADS,
+    MEMORY_CEILING, PERSPECTIVE, PERSPECTIVE_KEY, Setting, WORKER_THREADS,
 };
+pub use value::FreeLetter;
 #[cfg(test)]
 pub use value::Most;
 pub use value::Value;

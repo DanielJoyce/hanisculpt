@@ -62,7 +62,6 @@ use iced::widget::{canvas, column, container, row};
 use iced::{Element, Length, Point};
 
 use super::long_work::{Of, Words, made_then_meshed};
-use super::measure::to_pixels;
 use super::part_tool::CutDrag;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
 use super::{Drag, DragKind, Hani, Tool};
@@ -288,7 +287,7 @@ impl Hani {
 
     /// Where the axis is drawn across the viewport, in pixels.
     pub(super) fn revolve_axis_x(&self) -> Option<f32> {
-        to_pixels(&self.camera, self.camera.target, self.viewport_size).map(|at| at.x)
+        self.camera.pixel_of(self.camera.target, self.viewport_size).map(|at| at.x)
     }
 
     /// A pixel taken onto the plane through the target facing the camera, as
