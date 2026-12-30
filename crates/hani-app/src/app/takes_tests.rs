@@ -377,7 +377,6 @@ fn weighs(weighs: Weighs) -> char {
 fn edge(edge: Edge) -> char {
     match edge {
         Edge::Curves => 'c',
-        Edge::Shapes => 's',
         Edge::Profile => 'p',
     }
 }
@@ -410,7 +409,7 @@ fn line(takes: &Takes) -> String {
         mask,
     } = takes;
     format!(
-        "{}{}{} {}{}{} {}{}{} {} {} {}{} {}{} {}{} {}{} {} {} {}{} {}",
+        "{}{}{} {}{}{} {}{} {} {} {}{} {}{} {}{} {}{} {} {} {}{} {}",
         surfaces(radius.number.on),
         heeds(radius.drag),
         heeds(radius.keys),
@@ -419,7 +418,6 @@ fn line(takes: &Takes) -> String {
         heeds(weight.drag),
         surfaces(falloff.on),
         edge(falloff.offers),
-        edge(falloff.dock_offers),
         surfaces(pattern.choice.on),
         dock(effect.on),
         dock(dabs.on),
@@ -443,7 +441,7 @@ fn line(takes: &Takes) -> String {
 /// - radius: bar, card, dock; the S drag; `[` and `]`
 /// - weight: which is shown; bar, card, dock; the U drag, which moves the
 ///   weight shown
-/// - falloff: bar, card, dock; what the bar and card offer; the dock's
+/// - falloff: bar, card, dock; what is offered, the same on all three
 /// - pattern: bar, card, dock
 /// - effect: the dock
 /// - dabs and builds up: the dock
@@ -456,48 +454,48 @@ fn line(takes: &Takes) -> String {
 /// - mask controls: bar, card, dock
 ///
 /// `L` live, `G` greyed, `-` not shown; `+` heeded, `x` refused; `S` the
-/// strength, `M` the mask's, `O` the opacity; `c` curves, `s` the
-/// profile's shapes, `p` the profile row.
+/// strength, `M` the mask's, `O` the opacity; `c` the four curves, `p` the
+/// profile, which is the curves, Round and the plateau.
 fn today(row: Row) -> &'static str {
     match row {
-        Row::Draw => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
-        Row::Clay => "LLL++ SLLL+ LLLsp -LL L LL LL L+ +x L L L-L+ ---",
-        Row::Smooth => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
-        Row::Inflate => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
-        Row::Pinch => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
-        Row::Flatten => "LLL++ SLLL+ LLLsp -LL L LL LL L+ +x L L L-L+ ---",
-        Row::Move => "LLL++ SLLL+ LLLcc -GG - -- GL Gx +x G G L-L+ ---",
-        Row::Loaded => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
-        Row::Wash => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
-        Row::Contrast => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
-        Row::Drybrush => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
-        Row::Sponge => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
-        Row::Fill => "GGGxx OLLL+ GGGcc -GG - -- GG L+ xx - G G-Gx ---",
-        Row::Airbrush => "LLL++ OLLL+ GGGcc -GG - -- GL L+ +x - G G-Gx ---",
-        Row::Decal => "LLL++ OGGGx GGGcc -GG - -- GL L+ xx - G L-L+ ---",
-        Row::Blend => "LLL++ SLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
-        Row::Mask => "LLL++ MLLL+ LLLcc --L - -- GL Gx +x G - L-L+ -LL",
-        Row::MaskBlur => "LLL++ MLLL+ LLLcc --L - -- GL Gx +x G - L-L+ -LL",
-        Row::MaskSharpen => "LLL++ MLLL+ LLLcc --L - -- GL Gx +x G - L-L+ -LL",
-        Row::MaskGrow => "LLL++ MLLL+ LLLcc --L - -- GL Gx +x G - L-L+ -LL",
-        Row::MaskShrink => "LLL++ MLLL+ LLLcc --L - -- GL Gx +x G - L-L+ -LL",
-        Row::Stamp => "GGGxx SGGGx GGGsp -GG - -- GG Gx xx L G L-L+ ---",
-        Row::Stamps => "LLL++ SGGGx GGGsp -GG - -- GL L+ xx L L L-L+ ---",
-        Row::Cut => "GGGxx SGGGx GGGss -GG - -- GG Gx xx G - L-L+ ---",
-        Row::Part => "---xx S---x ---ss --- - -- -- -x xx - - L-L+ ---",
-        Row::Measure => "GGGxx SGGGx GGGsp -GG G GG GG Gx xx G - G-Gx ---",
-        Row::Look => "---xx S---x ---ss --- - -- -- -x xx - - ---x ---",
-        Row::Gizmo => "---xx S---x ---ss --- - -- -- -x xx - - L-L+ ---",
-        Row::SketchedStroke => "LLL++ SLLL+ LLLsp -LL L LL GL Gx xx L L L-L+ ---",
-        Row::SketchedMask => "GGGxx MGGGx GGGcc --G - -- GG Gx xx G - L-L+ -LL",
-        Row::DecalAsStamp => "LLL++ OLLL+ GGGcc -GG - -- GL L+ xx - G L-L+ ---",
-        Row::SketchedPaint => "LLL++ OLLL+ LLLcc -LL - -- GL Gx xx - L L-L+ ---",
-        Row::SketchedStamps => "LLL++ SGGGx GGGsp -GG - -- GL Gx xx L L L-L+ ---",
-        Row::Picking => "GGGxx OGGGx GGGcc -GG - -- GG Gx xx - G G-Gx ---",
-        Row::Insert => "LL-++ SGG-x GG-sp -G- - -- -- -x xx - G L--+ ---",
-        Row::Place => "---xx S---x ---sp --- - -- -- -x xx - - L-L+ ---",
-        Row::PlaceCable => "LL-++ S---x ---sp --- - -- -- -x xx - - L-L+ ---",
-        Row::Compound => "LLL++ SLLL+ LLLsp -LL L LL LL L+ +x L L L-L+ ---",
+        Row::Draw => "LLL++ SLLL+ LLLp -LL L LL LL L+ ++ L L L-L+ ---",
+        Row::Clay => "LLL++ SLLL+ LLLp -LL L LL LL L+ +x L L L-L+ ---",
+        Row::Smooth => "LLL++ SLLL+ LLLp -LL L LL LL L+ ++ L L L-L+ ---",
+        Row::Inflate => "LLL++ SLLL+ LLLp -LL L LL LL L+ ++ L L L-L+ ---",
+        Row::Pinch => "LLL++ SLLL+ LLLp -LL L LL LL L+ ++ L L L-L+ ---",
+        Row::Flatten => "LLL++ SLLL+ LLLp -LL L LL LL L+ +x L L L-L+ ---",
+        Row::Move => "LLL++ SLLL+ LLLp -GG - -- GL Gx +x G G L-L+ ---",
+        Row::Loaded => "LLL++ OLLL+ LLLc -LL - -- LL L+ ++ - L L-L+ ---",
+        Row::Wash => "LLL++ OLLL+ LLLc -LL - -- LL L+ ++ - L L-L+ ---",
+        Row::Contrast => "LLL++ OLLL+ LLLc -LL - -- LL L+ ++ - L L-L+ ---",
+        Row::Drybrush => "LLL++ OLLL+ LLLc -LL - -- LL L+ ++ - L L-L+ ---",
+        Row::Sponge => "LLL++ OLLL+ LLLc -LL - -- LL L+ ++ - L L-L+ ---",
+        Row::Fill => "GGGxx OLLL+ GGGc -GG - -- GG L+ xx - G G-Gx ---",
+        Row::Airbrush => "LLL++ OLLL+ GGGc -GG - -- GL L+ +x - G G-Gx ---",
+        Row::Decal => "LLL++ OGGGx GGGc -GG - -- GL L+ xx - G L-L+ ---",
+        Row::Blend => "LLL++ SLLL+ LLLc -LL - -- LL L+ ++ - L L-L+ ---",
+        Row::Mask => "LLL++ MLLL+ LLLp --L - -- GL Gx +x G - L-L+ -LL",
+        Row::MaskBlur => "LLL++ MLLL+ LLLp --L - -- GL Gx +x G - L-L+ -LL",
+        Row::MaskSharpen => "LLL++ MLLL+ LLLp --L - -- GL Gx +x G - L-L+ -LL",
+        Row::MaskGrow => "LLL++ MLLL+ LLLp --L - -- GL Gx +x G - L-L+ -LL",
+        Row::MaskShrink => "LLL++ MLLL+ LLLp --L - -- GL Gx +x G - L-L+ -LL",
+        Row::Stamp => "GGGxx SGGGx GGGp -GG - -- GG Gx xx L G L-L+ ---",
+        Row::Stamps => "LLL++ SGGGx GGGp -GG - -- GL L+ xx L L L-L+ ---",
+        Row::Cut => "GGGxx SGGGx GGGp -GG - -- GG Gx xx G - L-L+ ---",
+        Row::Part => "---xx S---x ---p --- - -- -- -x xx - - L-L+ ---",
+        Row::Measure => "GGGxx SGGGx GGGp -GG G GG GG Gx xx G - G-Gx ---",
+        Row::Look => "---xx S---x ---p --- - -- -- -x xx - - ---x ---",
+        Row::Gizmo => "---xx S---x ---p --- - -- -- -x xx - - L-L+ ---",
+        Row::SketchedStroke => "LLL++ SLLL+ LLLp -LL L LL GL Gx xx L L L-L+ ---",
+        Row::SketchedMask => "GGGxx MGGGx GGGp --G - -- GG Gx xx G - L-L+ -LL",
+        Row::DecalAsStamp => "LLL++ OLLL+ GGGc -GG - -- GL L+ xx - G L-L+ ---",
+        Row::SketchedPaint => "LLL++ OLLL+ LLLc -LL - -- GL Gx xx - L L-L+ ---",
+        Row::SketchedStamps => "LLL++ SGGGx GGGp -GG - -- GL Gx xx L L L-L+ ---",
+        Row::Picking => "GGGxx OGGGx GGGc -GG - -- GG Gx xx - G G-Gx ---",
+        Row::Insert => "LL-++ SGG-x GG-p -G- - -- -- -x xx - G L--+ ---",
+        Row::Place => "---xx S---x ---p --- - -- -- -x xx - - L-L+ ---",
+        Row::PlaceCable => "LL-++ S---x ---p --- - -- -- -x xx - - L-L+ ---",
+        Row::Compound => "LLL++ SLLL+ LLLp -LL L LL LL L+ +x L L L-L+ ---",
     }
 }
 
@@ -562,7 +560,7 @@ fn everything_kept(app: &Hani) -> Vec<(&'static str, String)> {
         .every_own()
         .into_iter()
         .filter(|(owner, _)| *owner != live.radius && *owner != live.falloff)
-        .map(|(owner, numbers)| (owner, numbers.radius, numbers.falloff, numbers.round))
+        .map(|(owner, own)| (owner, own.radius, own.falloff, own.round, own.plateau))
         .collect();
     kept.push(("other sizes and falloffs", format!("{sizes:?}")));
     kept.push(("undo entries", app.history.stats().undo_entries.to_string()));
@@ -874,17 +872,15 @@ fn sought(takes: &Takes) -> Vec<Sought> {
     let shapes = Finder::Tip(tips::profile(hani_core::brush::compound::Shape::Round));
     let profile = Finder::Key("studio.plateau");
     let falloff = &takes.falloff;
-    let edge = |state: State, edge: Edge| match (state, edge) {
+    // The flat middle is the dock's alone.
+    let edge = |state: State, dock: bool| match (state, falloff.offers) {
         (State::Absent, _) => (vec![curves, shapes, profile], vec![]),
         (_, Edge::Curves) => (vec![curves], vec![shapes, profile]),
-        (_, Edge::Shapes) => (vec![shapes], vec![profile]),
-        (_, Edge::Profile) => (vec![profile, shapes], vec![]),
+        (_, Edge::Profile) if dock => (vec![profile, shapes], vec![]),
+        (_, Edge::Profile) => (vec![shapes], vec![profile]),
     };
-    let [bar, card, dock] = [
-        edge(falloff.on.bar, falloff.offers),
-        edge(falloff.on.card, falloff.offers),
-        edge(falloff.on.dock, falloff.dock_offers),
-    ];
+    let [bar, card, dock] =
+        [edge(falloff.on.bar, false), edge(falloff.on.card, false), edge(falloff.on.dock, true)];
     let same = |finder: Finder| [vec![finder], vec![finder], vec![finder]];
     let none = || [vec![], vec![], vec![]];
     let pattern_tip = Finder::Tip(tips::pattern(Scales));

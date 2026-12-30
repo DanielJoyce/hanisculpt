@@ -150,16 +150,21 @@ impl Hani {
         self.taken_up_of_any_sort().filter(TakenUp::keeps_its_sort)
     }
 
-    /// The palette brush the brush in hand was taken up as, whatever sort
-    /// either is: the one last taken up, if it is still there, and
-    /// otherwise the classic brush of the family in hand, which is what a
-    /// brush chosen by its family's own button is.
-    fn taken_up_of_any_sort(&self) -> Option<TakenUp> {
+    /// The place on the palette of the brush that a brush of `kind` is in
+    /// hand as: the one it was taken up as, `from`, if that is still there,
+    /// and otherwise the classic brush of its family, which is what a brush
+    /// chosen by its family's own button is.
+    pub(super) fn in_hand_as_at(&self, from: Option<&str>, kind: BrushKind) -> Option<usize> {
         let palette = self.studio.presets.palette();
         let named = |name: &str| palette.iter().position(|(preset, _)| preset.name == name);
-        let from = self.kept_as.from.as_deref().and_then(named);
-        let at = from.or_else(|| named(self.brush.kind.label()))?;
-        let (preset, place) = palette[at];
+        from.and_then(named).or_else(|| named(kind.label()))
+    }
+
+    /// The palette brush the brush in hand is in hand as, whatever sort
+    /// either is ([`Self::in_hand_as_at`]).
+    fn taken_up_of_any_sort(&self) -> Option<TakenUp> {
+        let at = self.in_hand_as_at(self.kept_as.from.as_deref(), self.brush.kind)?;
+        let (preset, place) = self.studio.presets.palette()[at];
         let saved = self.saved_over(preset);
         let changed = saved.size_mm != preset.size_mm
             || saved.strength != preset.strength

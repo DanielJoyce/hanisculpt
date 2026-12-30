@@ -317,22 +317,43 @@ fn a_size_set_to_the_most_a_lattice_allows_stands_for_a_bigger_one_kept() {
     assert_eq!((app.brush.radius, says(&app, "Clay").0), (most, Some(20.0)));
 }
 
-/// Move and the mask go to a strength of 1, and a sculpt saved with one of
-/// them in hand at that opens at it.
+/// A sculpt opened gives the tool in hand the size it was saved at, and not
+/// the strength, whichever tool either is: Draw had the mask's, and the mask
+/// Draw's (issue 517). And the tools not in hand have their own back, or
+/// start afresh, with nothing of the tool it was saved with.
 #[test]
-fn a_file_opens_at_the_whole_strength_it_was_saved_at() {
-    for rail in [Rail::Move, Rail::Mask] {
-        let mut app = app_of_its_own();
-        app.welcome = false;
-        update(&mut app, Message::RailChosen(rail));
-        update(&mut app, Message::BrushStrengthChanged(1.0));
-        let path = app.places.data_file("whole.hani").expect("a data directory");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        app.save_project(&path);
-        update(&mut app, Message::BrushStrengthChanged(0.5));
-        update(&mut app, Message::OpenRecent(path));
-        assert!(app.status.starts_with("opened"), "{}", app.status);
-        assert_eq!(app.brush.strength, 1.0, "{rail:?}");
+fn a_file_opened_leaves_the_strength_of_every_tool_alone() {
+    const TOOLS: [Rail; 4] = [Rail::Brush, Rail::Move, Rail::Mask, Rail::Paint];
+    let mut app = app_of_its_own();
+    app.welcome = false;
+    let path = |app: &Hani, at: usize| {
+        app.places.data_file(&format!("strength-{at}.hani")).expect("a data directory")
+    };
+    std::fs::create_dir_all(path(&app, 0).parent().unwrap()).unwrap();
+    for (at, saved_with) in TOOLS.into_iter().enumerate() {
+        update(&mut app, Message::RailChosen(saved_with));
+        update(&mut app, Message::BrushRadiusChanged(2.25));
+        update(&mut app, Message::BrushStrengthChanged(0.77));
+        app.save_project(&path(&app, at));
+        assert!(app.status.starts_with("saved"), "{}", app.status);
+    }
+    for (at, saved_with) in TOOLS.into_iter().enumerate() {
+        for in_hand in TOOLS {
+            let case = format!("saved with {saved_with:?}, opened with {in_hand:?}");
+            let mut app = app_over(app.places.clone());
+            app.welcome = false;
+            update(&mut app, Message::RailChosen(in_hand));
+            update(&mut app, Message::BrushStrengthChanged(0.31));
+            let saved = path(&app, at);
+            update(&mut app, Message::OpenRecent(saved));
+            assert!(app.status.starts_with("opened"), "{case}: {}", app.status);
+            assert_eq!((app.brush.radius, app.brush.strength), (2.25, 0.31), "{case}");
+            for other in TOOLS.into_iter().filter(|other| *other != in_hand) {
+                update(&mut app, Message::RailChosen(other));
+                assert_ne!(app.brush.strength, 0.77, "{case}: then {other:?}");
+                assert_ne!(app.brush.strength, 0.31, "{case}: then {other:?}");
+            }
+        }
     }
 }
 
@@ -424,7 +445,7 @@ fn a_size_said_since_is_not_the_one_in_hand() {
             assert_eq!(says(&app, name).0, Some(now));
             let told = (app.brush.radius, save_over(&app));
             assert_eq!(told, (3.0, Some(name.to_string())), "{away:?}");
-            app.numbers_set_by_a_file();
+            app.size_set_by_a_file();
             assert_eq!(save_over(&app).as_deref(), Some(name), "a file opened");
             update(&mut app, Message::Keep(KeepMessage::Revert));
             assert_eq!((app.brush.radius, save_over(&app)), (now, None), "{away:?}");
@@ -447,6 +468,12 @@ fn a_strength_said_since_is_not_the_one_in_hand() {
     Presets::write(&app.places, &file(0.75)).expect("the file is written");
     studio(&mut app, StudioMessage::BrushesReloaded);
     assert_eq!((app.brush.strength, save_over(&app).as_deref()), (0.5, Some("Gouge")));
+    // Put by, it starts over another document with what it says now, and is
+    // not changed from that.
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    app.reset_sculpt_to(8.0);
+    update(&mut app, Message::RailChosen(Rail::Brush));
+    assert_eq!((app.brush.strength, save_over(&app)), (0.75, None));
     update(&mut app, Message::Keep(KeepMessage::Revert));
     assert_eq!((app.brush.strength, save_over(&app)), (0.75, None));
 }
@@ -640,17 +667,16 @@ fn save_keeps_the_numbers_a_change_of_effect_brings_out() {
     assert_eq!((says(&app, "Rivet row").0, save_over(&app)), (now, None));
 }
 
-/// Something else saved in a brush whose size and strength the application
-/// has moved since: they stay as they were kept, and it is not changed
-/// from what was just saved.
+/// Something else saved in a brush whose size a file opened has moved
+/// since: it stays as it was kept, and the brush is not changed from what was
+/// just saved.
 #[test]
 fn a_brush_saved_after_the_application_moved_it_is_unchanged() {
     let mut app = app_of_its_own();
     choose(&mut app, "Fine crease");
     let kept = says(&app, "Fine crease");
     app.brush.radius = 2.5;
-    app.brush.strength = 0.75;
-    app.numbers_set_by_a_file();
+    app.size_set_by_a_file();
     assert_eq!(save_over(&app), None);
     studio(&mut app, StudioMessage::LazyChanged(8.0));
     save(&mut app);

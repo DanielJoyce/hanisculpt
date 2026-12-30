@@ -23,6 +23,10 @@
 // something broken -- which is the safe direction for a change that cannot be
 // tested from this machine.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// A moment less a length of time stops the program where the clock began
+// later than that, as it does on Windows and macOS soon after they start
+// (issue 309): `checked_sub`, and in a test `hani_core::testing::ago`.
+#![deny(clippy::unchecked_time_subtraction)]
 // What the application has to say goes to the log, or on the screen. What is
 // printed all the same has an `expect` with its reason (issue 542).
 #![deny(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]

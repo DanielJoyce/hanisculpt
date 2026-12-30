@@ -64,13 +64,13 @@ struct Whole {
 }
 
 /// The numbers the brush `kind` has now, in hand or kept.
-fn own_of(app: &Hani, kind: BrushKind) -> (f32, f32, FalloffCurve, bool) {
+fn own_of(app: &Hani, kind: BrushKind) -> (f32, f32, FalloffCurve, bool, f32) {
     let own = app.own(app.owner_of(kind));
-    (own.radius, own.strength, own.falloff, own.round)
+    (own.radius, own.strength, own.falloff, own.round, own.plateau)
 }
 
 fn whole(app: &Hani) -> Whole {
-    let (radius, strength, falloff, round) = own_of(app, app.brush.kind);
+    let (radius, strength, falloff, round, plateau) = own_of(app, app.brush.kind);
     let studio = &app.studio;
     Whole {
         kind: app.brush.kind,
@@ -79,7 +79,7 @@ fn whole(app: &Hani) -> Whole {
         falloff,
         custom: studio.custom,
         round,
-        plateau: studio.plateau,
+        plateau,
         build_up: studio.build_up,
         dabs: studio.dabs,
         lazy_px: studio.lazy_px,
@@ -591,25 +591,30 @@ fn a_kept_brush_written_over_while_away() {
     assert_eq!(app.kept_as.from.as_deref(), Some("My clay"));
 }
 
-/// A new sculpt begun, or a file opened, while away does not change the
-/// brush, but for its size, which is held to what the document allows.
+/// A new sculpt begun, or a file opened, while away does not change what the
+/// brush is and does, its cross-section among it. Its size and strength start
+/// afresh, from what is in hand, as every tool's do with another document
+/// (issue 579).
 #[test]
 fn a_new_sculpt_or_a_file_opened_while_away() {
     let directory = Scratch::new("brush-comes-back");
     let path = directory.join("saved.hani");
     let mut app = app();
     app.save_project(&path);
-    clay_changed(&mut app);
-    let left = whole(&app);
-    enter(&mut app, Workspace::Paint);
-    update(&mut app, Message::NewSculpt);
-    enter(&mut app, Workspace::Sculpt);
-    assert_eq!(whole(&app), left, "a new sculpt");
-    enter(&mut app, Workspace::Paint);
-    update(&mut app, Message::OpenRecent(path.clone()));
-    assert!(app.status.starts_with("opened"), "{}", app.status);
-    enter(&mut app, Workspace::Sculpt);
-    assert_eq!(whole(&app), left, "a file opened");
+    for message in [Message::NewSculpt, Message::OpenRecent(path.clone())] {
+        clay_changed(&mut app);
+        let left = whole(&app);
+        enter(&mut app, Workspace::Paint);
+        update(&mut app, Message::BrushRadiusChanged(2.25));
+        update(&mut app, Message::FalloffChanged(FalloffCurve::Wide));
+        update(&mut app, message);
+        let radius = app.brush.radius;
+        assert_ne!(radius, left.radius, "{}", app.status);
+        enter(&mut app, Workspace::Sculpt);
+        assert_ne!(left.falloff, FalloffCurve::Wide, "the two brushes have one falloff");
+        let afresh = Whole { radius, strength: BrushKind::Clay.default_strength(), ..left };
+        assert_eq!(whole(&app), afresh, "{}", app.status);
+    }
 }
 
 /// Sculpt's brush is back in hand before the rail takes Brush up over it.
@@ -667,7 +672,7 @@ fn the_model_resized_while_away_resizes_the_brush_kept() {
 }
 
 /// A file opened while away whose lattice is finer than the brush kept is
-/// large: the brush comes back held to what that lattice allows.
+/// large: the brush comes back at the size in hand, held to that lattice.
 #[test]
 fn a_file_with_a_finer_lattice_opened_while_away_holds_the_brush_kept_to_it() {
     let directory = Scratch::new("brush-kept-fine");
@@ -685,8 +690,10 @@ fn a_file_with_a_finer_lattice_opened_while_away_holds_the_brush_kept_to_it() {
     update(&mut app, Message::OpenRecent(path.clone()));
     assert!(app.status.starts_with("opened"), "{}", app.status);
     assert_eq!(app.max_radius(), most);
+    let in_hand = app.brush.radius;
+    assert!(in_hand <= most, "{in_hand}");
     enter(&mut app, Workspace::Sculpt);
-    assert_eq!(app.brush.radius, most);
+    assert_eq!(app.brush.radius, in_hand);
 }
 
 /// A mesh taken in sets the brush in hand to a twentieth of it, and the
@@ -866,9 +873,8 @@ fn a_tool_taken_up_over_a_part_keeps_the_brush_under_it() {
 /// The part put away by the stamp taken up: the brush under it comes back
 /// and the stamp is taken up on it, and not on a brush with what a part
 /// puts away put away. Crease is Draw with amounts of its own, which the
-/// stamp puts away as it would with no part between; the round and the
-/// plateau, which only a part puts away, come back, and its falloff, lead
-/// and the rest.
+/// stamp puts away as it would with no part between; the round, the
+/// plateau, its falloff, lead and the rest are the brush's still.
 #[test]
 fn the_stamp_taken_up_over_a_part_is_the_brush_unders() {
     let crease = |app: &mut Hani| {
@@ -1062,8 +1068,16 @@ fn a_step() -> impl Strategy<Value = Step> {
 fn seen(app: &Hani, under: &Option<Whole>) -> Option<Whole> {
     if app.inserting() {
         under.clone().map(|under| {
-            let (radius, strength, falloff, round) = own_of(app, under.kind);
-            Whole { radius, strength, falloff, round, from: app.kept_as.from.clone(), ..under }
+            let (radius, strength, falloff, round, plateau) = own_of(app, under.kind);
+            Whole {
+                radius,
+                strength,
+                falloff,
+                round,
+                plateau,
+                from: app.kept_as.from.clone(),
+                ..under
+            }
         })
     } else {
         Some(whole(app))
@@ -1259,7 +1273,8 @@ fn finds_its_brush_as_it_was_left(steps: Vec<Step>) -> TestCaseResult {
                 // Its size, falloff and strength are its kind's own, which
                 // a shape taken up since shares and may have changed.
                 if let Some(Some(was)) = &mut kept {
-                    (was.radius, was.strength, was.falloff, was.round) = own_of(&app, was.kind);
+                    (was.radius, was.strength, was.falloff, was.round, was.plateau) =
+                        own_of(&app, was.kind);
                 }
                 // A tool the workspace has not (by a message alone)
                 // falls back to its first; Paint's is its painting,
