@@ -43,11 +43,11 @@ fn meshed_whole(app: &Hani) -> DrawnForTests {
 }
 
 /// The renderer's side: what it has drawn so far.
-struct Screen(DrawnForTests);
+pub(super) struct Screen(DrawnForTests);
 
 impl Screen {
     /// Showing `app` as it stands, with nothing owed.
-    fn of(app: &mut Hani) -> Self {
+    pub(super) fn of(app: &mut Hani) -> Self {
         let mut unread = DrawnForTests::new();
         app.shared.apply_for_tests(&mut unread);
         Screen(meshed_whole(app))
@@ -55,7 +55,7 @@ impl Screen {
 
     /// Draw a frame, and hold it to everything meshed again. The bodies that
     /// were meshed for it.
-    fn draws(&mut self, app: &mut Hani, after: &str) -> BTreeSet<NodeId> {
+    pub(super) fn draws(&mut self, app: &mut Hani, after: &str) -> BTreeSet<NodeId> {
         let meshed = app.shared.apply_for_tests(&mut self.0);
         for (id, volume) in app.doc.bodies() {
             assert_eq!(volume.voxel_size(), app.doc.voxel_size(), "after {after}, {id:?}");

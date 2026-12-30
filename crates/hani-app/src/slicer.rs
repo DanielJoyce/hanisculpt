@@ -960,7 +960,7 @@ mod tests {
     #[test]
     fn the_palette_owns_the_colours_in_the_project_settings() {
         let mut palette = crate::palette::Palette::default();
-        palette.slots[0].colour = "#ABCDEF".to_string();
+        palette.slots[0].colour = crate::palette::SlotColour::read("#ABCDEF").expect("a colour");
         let Some(body) = project_settings_body(&palette) else {
             println!("skipping: no OrcaSlicer presets on this machine");
             return;

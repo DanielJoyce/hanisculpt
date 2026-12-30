@@ -12,19 +12,19 @@ impl Hani {
     /// What the sculpt is called, for the window title and the header.
     ///
     /// One function so the two cannot drift: the header used to derive this
-    /// itself.
+    /// itself. Clean, as a status line shows a file's name: a line break in
+    /// one is no part of a title.
     pub(crate) fn document_name(&self) -> String {
         // What a browser keeps goes by its name. The workbench's piece has none.
         if let Some(kept) = &self.shelf.kept
             && !self.on_the_bench()
         {
-            return format!("{}.{PROJECT_EXTENSION}", kept.name);
+            return crate::files::shown(format!("{}.{PROJECT_EXTENSION}", kept.name));
         }
         match &self.project_path {
-            Some(path) => path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string()),
+            Some(path) => {
+                crate::files::shown(path.file_name().unwrap_or(path.as_os_str()).to_string_lossy())
+            }
             None => "untitled".to_string(),
         }
     }

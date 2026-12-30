@@ -18,6 +18,36 @@
 //! brush, bakes the folder into the body (one undo puts the folder back),
 //! as does Bake under the list.
 //!
+//! # What an undo leaves waiting
+//!
+//! Every folder the insert in hand placed is remembered, past its join too
+//! (`AddState::placed`), and one waits while it is there and combines
+//! ([`Hani::waiting_shape`]). The history needs no part in it, since no row
+//! of a document is ever given another's number: an undo that takes back a
+//! join, made by the next press or by Bake, has the shape waiting as it was
+//! before (issue 584); one that takes back the shape itself leaves nothing
+//! waiting, and the redo that brings it back has it wait again. Forgetting
+//! the folder at that undo was tried, and left what the redo brought back in
+//! its folder for good, against what Help says of it.
+//!
+//! An insert put away is done with what it placed, but for a shape that could
+//! not be joined, a row of its folder being hidden: that one waits for the
+//! next insert taken up **in Sculpt**. In Transform it is neither offered nor
+//! joined ([`Hani::joins_here`]): a part set down there is a body of its own,
+//! and Place taken up and put down again for the gizmo joined the rows the
+//! user was moving into one.
+//!
+//! **A folder that is no longer as this code left it is the user's own**: a
+//! row of it duplicated, one moved in, one taken out or deleted. It does not
+//! wait ([`Hani::is_as_placed`]), and is forgotten when the insert is put
+//! away. That is read from the rows and not kept as a flag, so that a
+//! duplicate undone with the insert still in hand has the shape wait again.
+//!
+//! The document replaced lets them all go, for their numbers are rows of the
+//! next one's (issue 360). Before the workbench comes up, what the insert in
+//! hand placed is joined, and what could not be goes aside with the document
+//! and comes back with it (`app/workbench.rs`).
+//!
 //! **A cut, where Ctrl or Alt was held, is not placed: it is made at
 //! once**, through the same folder and the same bake, as one undo step. It
 //! was placed too at first, its shape drawn see-through over the hole until
@@ -42,9 +72,25 @@
 //! machine's kernel killed one for memory.
 
 use hani_core::combine::{BoolOp, BoolState, MOST_BLEND_HALVES};
-use hani_core::{Change, Entry, Volume};
+use hani_core::{Change, Entry, NodeId, Volume};
 
 use super::Hani;
+use crate::message::Workspace;
+
+/// A shape placed: the three rows it was left as, the body and the shape in
+/// the folder that combines them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Placed {
+    folder: NodeId,
+    body: NodeId,
+    shape: NodeId,
+}
+
+impl Placed {
+    fn rows(self) -> [NodeId; 3] {
+        [self.folder, self.body, self.shape]
+    }
+}
 
 /// The bytes of one dense brick of distances.
 const DENSE_BRICK_BYTES: f64 = hani_core::BRICK_DIM.pow(3) as f64 * 4.0;
@@ -108,10 +154,8 @@ impl Hani {
         // placed, to be moved before it is joined.
         if cut {
             changes.extend(self.bake_folder(folder));
-            let before = self.history.stats();
-            self.history.push(Entry::new(changes));
-            self.record_history(before);
-            self.unsaved = true;
+            let from = self.body_name(target);
+            self.commit(Entry::new(changes), format!("cut {name} from {from}"));
             self.status = format!("{name} cut from the body");
             self.remesh_dirty();
             // The rows changed: see `finish_placed`.
@@ -119,11 +163,8 @@ impl Hani {
             self.refresh_overlay();
             return;
         }
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
-        self.inserts.placed = Some(folder);
+        self.commit(Entry::new(changes), format!("placed {name}"));
+        self.inserts.placed.push(Placed { folder, body: target, shape: id });
         // Sculpt's rail has no Transform tool to move it with (issue 269).
         self.status = format!("{name} placed, adding: joined when done");
         self.remesh_dirty();
@@ -132,23 +173,80 @@ impl Hani {
         self.refresh_overlay();
     }
 
-    /// Join the shape last placed, if it is still placed: the next shape set
-    /// down, or the insert put away, is what "done" is.
-    pub(super) fn finish_placed(&mut self) {
-        let Some(folder) = self.inserts.placed.take() else {
-            return;
+    /// Whether a shape that waits is joined in the workspace that is open:
+    /// in all but Transform, where a part set down is a body of its own.
+    fn joins_here(&self) -> bool {
+        self.desk.now != Workspace::Transform
+    }
+
+    /// The document the insert in hand places its shapes in and joins them
+    /// to, by its place in [`Hani::documents`]; `None` with nothing in hand
+    /// to add, or in Transform.
+    pub(super) fn placing_in(&self) -> Option<u64> {
+        (self.inserting() && self.joins_here()).then_some(self.documents)
+    }
+
+    /// Whether a shape's folder is there as [`Hani::place`] left it: it
+    /// combines, and its rows are the three of the shape and those of the
+    /// shapes placed over it, each as it was left too, and no others.
+    fn is_as_placed(&self, placed: Placed) -> bool {
+        let Some(range) = self.doc.subtree_of(placed.folder) else {
+            return false;
         };
-        if !self.doc.combines(folder) {
+        let rows = &self.doc.nodes()[range];
+        let holds = |id: NodeId| rows.iter().any(|row| row.id == id);
+        let mut left = placed.rows().to_vec();
+        for over in &self.inserts.placed {
+            if over.folder != placed.folder && holds(over.folder) {
+                if !self.is_as_placed(*over) {
+                    return false;
+                }
+                left.extend(over.rows());
+            }
+        }
+        left.sort_unstable();
+        left.dedup();
+        self.doc.combines(placed.folder) && left.len() == rows.len() && left.into_iter().all(holds)
+    }
+
+    /// The folder of the shape last placed of those that wait to be joined.
+    pub(super) fn waiting_shape(&self) -> Option<NodeId> {
+        let waits = |placed: &&Placed| self.joins_here() && self.is_as_placed(**placed);
+        self.inserts.placed.iter().rev().find(waits).map(|placed| placed.folder)
+    }
+
+    /// How many rows of the document are shapes on their way into a body: of
+    /// each shape placed, its folder and itself. One set down while another
+    /// could not be joined is placed over it, and each counts.
+    pub(super) fn rows_placed(&self) -> usize {
+        let on_the_way =
+            self.inserts.placed.iter().flat_map(|placed| [placed.folder, placed.shape]);
+        on_the_way.filter(|id| self.doc.node(*id).is_some()).count()
+    }
+
+    /// Join the shape that waits: the next shape set down, the insert put
+    /// away, or the workbench, is what "done" is. More than one waits where
+    /// one could not be joined before, and they are joined together, as one
+    /// undo entry, the last first: it is in the folder of the one before it,
+    /// which is as it was placed once this one is joined.
+    pub(super) fn finish_placed(&mut self) {
+        if !self.joins_here() {
             return;
         }
-        let changes = self.bake_folder(folder);
+        let mut changes = Vec::new();
+        let mut name = String::new();
+        for placed in self.inserts.placed.clone().into_iter().rev() {
+            if self.is_as_placed(placed) {
+                // As Bake calls it: the outermost, joined last, is the
+                // one that is left.
+                name = format!("baked {}", self.body_name(placed.folder));
+                changes.extend(self.bake_folder(placed.folder));
+            }
+        }
         if changes.is_empty() {
             return;
         }
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
+        self.commit(Entry::new(changes), name);
         self.remesh_dirty();
         // **The bake changes the rows**: the folder and the shape go, the
         // body stays. What is drawn, and the mask a pick reads, are indexed
@@ -163,9 +261,26 @@ impl Hani {
     }
 
     /// After every message: an insert put away for another brush is done.
-    pub(super) fn finish_placed_when_put_away(&mut self) {
-        if self.inserts.placed.is_some() && self.inserts.what.is_none() {
-            self.finish_placed();
+    /// `before` is [`Hani::placing_in`] as it was before the message. A
+    /// document put in the place of the one it placed in has nothing of it.
+    pub(super) fn finish_placed_when_put_away(&mut self, before: Option<u64>) {
+        if before == Some(self.documents) && self.placing_in().is_none() {
+            self.done_placing();
         }
+    }
+
+    /// The insert in hand is done with what it placed: what waits is joined,
+    /// and the rest forgotten. A shape that could not be joined still waits,
+    /// and is asked about once and not after every message.
+    pub(super) fn done_placing(&mut self) {
+        self.finish_placed();
+        self.forget_what_does_not_wait();
+    }
+
+    /// Forget each shape whose folder is gone, or is the user's own by now.
+    pub(super) fn forget_what_does_not_wait(&mut self) {
+        let mut kept = self.inserts.placed.clone();
+        kept.retain(|placed| self.is_as_placed(*placed));
+        self.inserts.placed = kept;
     }
 }

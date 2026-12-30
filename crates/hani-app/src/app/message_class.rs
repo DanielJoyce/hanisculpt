@@ -485,6 +485,7 @@ impl Message {
             | Message::UpdateDownloaded(..)
             | Message::UpdateInstalled(_, Err(_))
             | Message::FitTestChosen(..)
+            | Message::LinkUnopened(..)
             | Message::Cores(CoresMessage::Measured(_))
             | Message::Reference(ReferenceMessage::Loaded(..))
             | Message::Snip(SnipMessage::Captured(_) | SnipMessage::SaveChosen(_))

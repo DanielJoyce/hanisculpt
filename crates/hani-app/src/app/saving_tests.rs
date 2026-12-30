@@ -342,6 +342,15 @@ fn a_long_name_in_a_deep_folder_is_said_whole_on_save_and_open() {
     assert!(said.chars().count() <= crate::files::MOST_SHOWN, "open said: {}", reopened.status);
 }
 
+/// The window's title and the header show a file's name as a status line
+/// does: a line break in it is no part of either (issue 498).
+#[test]
+fn the_title_is_one_line_whatever_the_file_is_called() {
+    let mut app = app();
+    app.project_path = Some(std::path::PathBuf::from("models/dragon\nhead.hani"));
+    assert_eq!(app.title(), "dragonhead.hani - HaniSculpt");
+}
+
 /// A file that has been moved or deleted should stop being offered, rather
 /// than sitting in the menu failing every time it is clicked.
 #[test]

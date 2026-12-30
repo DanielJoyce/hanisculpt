@@ -276,9 +276,7 @@ impl Brush {
         if self.radius <= 0.0 || gain <= 0.0 || volume.paint().is_empty() {
             return;
         }
-        let layers = volume.layers();
-        let varnish =
-            layers.metas().get(layers.active()).is_some_and(|meta| meta.blend == Blend::Varnish);
+        let varnish = volume.layers().active_blend() == Blend::Varnish;
         // Pressure is in the gain, once, and not in the reach as well.
         let stamp = on_its_side(volume, &Stamp { pressure: 1.0, ..*stamp }, self.radius);
         let voxel_size = volume.voxel_size();

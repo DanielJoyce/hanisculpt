@@ -3108,6 +3108,20 @@ anchor (arithmetic from the constants). On the i7-10850H, load 2.26 to
 | A wiggly loop, closed | 0.54 ms | 2.39 ms | 818 |
 | The same, left open at 3600 points | 0.51 ms | 1.39 ms | 731 |
 
+Since issue 401 (2026-12-29) the twin follows the carried-on parts of an open
+line too, 24 points each, halves a step that goes off along the view, and
+asks at most 128 rays whether the model hides a point, all spread over the
+cores. The same measurement before and after, release build, a virtual
+machine of 4 cores, load about 3:
+
+| Drawn | no mirror, before / after | Mirror X, before / after | Points in the line |
+|---|---|---|---|
+| A wiggly loop, closed | 9.53 / 9.49 ms | 10.12 / 10.15 ms | 1583 |
+| The same, left open | 0.64 / 0.32 ms | 0.54 / 0.88 ms | 1432 |
+
+So the twin is about 0.6 ms of a move. The loop's 9.5 ms are there with no
+mirror and were not looked into.
+
 ### The mask drawn with the sketch (2026-12-14, issue 388)
 
 Not a change made for speed: stage K3 of [`SKETCH.md`](SKETCH.md), the
@@ -3129,15 +3143,19 @@ it (`uptime`).
 
 The mask builds the same cutters as the cut and then lays a region where
 the cut removes material, remeshes and counts loose pieces; how the cut's
-extra time divides among those was not measured. Shift's softening reads
-one pass of the mask card's Blur over the whole of the mask's band before
-it lays anything (`MaskField::filtered`), which is what the 143 ms adds;
+extra time divides among those was not measured. Shift's softening read
+then one pass of the mask card's Blur over the whole of the mask's band before
+it laid anything (`MaskField::filtered`), which is what the 143 ms adds;
 that it is the blur was not measured either, only that the same loop
 added, which does not read it, costs 42.6 ms. Erase was not timed.
 
-Each is one hitch at the release, not a cost a stamp or a frame. Not done,
-for a ticket: a softened sketch at 143 ms, where the blur could be read
-only inside the region's bricks.
+Each is one hitch at the release, not a cost a stamp or a frame.
+
+Since issue 405 (2026-12-29) the blur is made in the region's own bricks and
+no others (`MaskField::filtered_at`), so a soften costs what is drawn over
+and not what is masked. The last row before and after, release build, a
+virtual machine of 4 cores, load about 3: 121.8 ms and 83.6 ms, where the
+same loop added costs 51.6 and 49.1 ms.
 
 ### The revolve's ring (2026-12-14, issue 389)
 

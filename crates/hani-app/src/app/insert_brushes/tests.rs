@@ -613,7 +613,7 @@ fn a_model_added_is_placed_and_one_cut_is_made_at_once() {
     send(&mut app, ModelsMessage::FileTaken(Some(Ok(kept_gear("Gear placed and cut", 10)))));
     press(&mut app, MIDDLE);
     release(&mut app, MIDDLE);
-    assert!(app.inserts.placed.is_some(), "an added model was not placed: {}", app.status);
+    assert!(app.waiting_shape().is_some(), "an added model was not placed: {}", app.status);
     app.finish_placed();
     // Joined outside any message, with no frame after: the pick reads the
     // rows as they are now (`app/placed.rs`).
@@ -624,7 +624,7 @@ fn a_model_added_is_placed_and_one_cut_is_made_at_once() {
     press(&mut app, MIDDLE + Vec2::new(0.0, 60.0));
     release(&mut app, MIDDLE + Vec2::new(0.0, 60.0));
     app.control = false;
-    assert!(app.inserts.placed.is_none(), "a cut model was placed: {}", app.status);
+    assert!(app.waiting_shape().is_none(), "a cut model was placed: {}", app.status);
     assert_eq!(app.doc.node_count(), nodes, "the cut left a folder");
     assert!(solid_voxels(&app) < before, "nothing was cut");
     update(&mut app, Message::Undo);
@@ -664,12 +664,12 @@ fn a_join_and_a_pick_with_no_frame_between_read_the_rows_as_they_are() {
     }
     app.handle_moves();
     message(&mut app, released());
-    assert!(app.inserts.placed.is_some(), "{}", app.status);
+    assert!(app.waiting_shape().is_some(), "{}", app.status);
     assert_eq!(app.pick_mask().len(), app.doc.node_count(), "placing left the rows out of step");
     // Put away, which joins it, and at once a press with Ctrl held, which
     // picks: two messages, no frame.
     message(&mut app, Message::Add(AddMessage::Chosen(None)));
-    assert!(app.inserts.placed.is_none());
+    assert!(app.waiting_shape().is_none());
     app.control = true;
     message(&mut app, pressed(MIDDLE));
     message(&mut app, released());
@@ -683,7 +683,7 @@ fn a_join_and_a_pick_with_no_frame_between_read_the_rows_as_they_are() {
     }
     app.handle_moves();
     message(&mut app, released());
-    assert!(app.inserts.placed.is_some(), "{}", app.status);
+    assert!(app.waiting_shape().is_some(), "{}", app.status);
     app.finish_placed();
     assert_eq!(app.pick_mask().len(), app.doc.node_count(), "joining left the rows out of step");
     assert!(app.pick(MIDDLE).is_some(), "the joined body is not picked");

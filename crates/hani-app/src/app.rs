@@ -1666,7 +1666,7 @@ pub const PROJECT_EXTENSION: &str = "hani";
 /// Ask for a sculpt to open. In a browser its bytes are held under its
 /// name, which is the path (`files::pick_to_open`).
 async fn pick_project_to_open() -> Option<std::path::PathBuf> {
-    crate::files::pick_to_open("Open sculpt", "HaniSculpt", &[PROJECT_EXTENSION]).await
+    crate::files::pick_to_open("Open sculpt", crate::files::SCULPT).await
 }
 
 // Not in a browser, which keeps a save itself. See `app/shelf.rs`.
@@ -1686,7 +1686,7 @@ async fn pick_export_target(format: ExportFormat) -> Option<std::path::PathBuf> 
 
 /// Ask for a mesh to import, as [`pick_project_to_open`] asks for a sculpt.
 async fn pick_mesh_to_import() -> Option<std::path::PathBuf> {
-    crate::files::pick_to_open("Import mesh", "Mesh", &hani_core::MESH_EXTENSIONS).await
+    crate::files::pick_to_open("Import mesh", crate::files::MESH).await
 }
 
 /// What the standing mask overlay says, cached.
@@ -2642,8 +2642,7 @@ impl Hani {
         // hidden set it was never given.
         app.publish_visibility();
         // The racks and the decals' own pictures, from this session's
-        // places. A rack file that did not read is said; an autosave or a
-        // crash below outranks it, and the log keeps it.
+        // places. A rack file that did not read is said below.
         let (racks, unread) = rack::RackState::kept(&app.places);
         app.painting.rack = racks;
         app.painting.decal = decal::DecalState::kept(&app.places);
@@ -2654,9 +2653,8 @@ impl Hani {
         app.publish_lighting();
         app.read_pooling();
         app.spacemouse.config = crate::devices::spacemouse::Config::load(&app.places);
-        if let Some(said) = unread {
+        if let Some(said) = &unread {
             log::warn!("{said}");
-            app.status = said;
         }
         // A crash net left by a previous session is worth nothing if nobody
         // knows it is there, and the File menu is not somewhere you look
@@ -2666,19 +2664,13 @@ impl Hani {
         // this build cannot open -- and, far more importantly, before the
         // 120-second autosave timer gets a chance to overwrite it.
         let net = app.settle_net_at_start();
-        if let Some(said) = &net {
-            app.status = said.clone();
-        }
-        // **And a crash comes first**, because it is the rarer message and
-        // the one with something to do about it, and the net's line after
-        // it (issue 535). Taken rather than read, so it is said once; see
-        // `crash::take_pending`.
+        // **And a crash comes before it**, because it is the rarer message
+        // and the one with something to do about it (issue 535). Taken rather
+        // than read, so it is said once; see `crash::take_pending`.
+        let mut crash = None;
         if let Some(report) = crate::crash::take_pending(&app.places) {
             let crashed = crate::crash::notice(&report);
-            app.status = match net {
-                Some(said) => format!("{crashed}; {said}"),
-                None => crashed.to_string(),
-            };
+            crash = Some(crashed.to_string());
             // The path goes to the log rather than the status line: it is long
             // enough to wrap the title bar onto two lines, and it is the one
             // part of the message a user does not need in order to act.
@@ -2706,6 +2698,9 @@ impl Hani {
             app.crashed_last_session = crate::crash::blames_the_build(&report);
             app.lost_card.ended_the_last_session = !app.crashed_last_session;
         }
+        // All of it, since none of it is said again: the racks first (issue
+        // 478), whose file goes on being left out until it is mended.
+        app.status = [unread, crash, net].into_iter().flatten().collect::<Vec<_>>().join("; ");
         app
     }
 
@@ -2766,11 +2761,9 @@ impl Hani {
         }
         let shown = self.saved_nodes();
         let before = self.body_ids();
-        let layer = self.layer_in_hand();
         match self.history.undo(&mut self.doc, &shown) {
             UndoOutcome::Applied(_) => {
                 self.after_history_step(&before);
-                self.varnish_follows_the_layer(layer);
                 self.status = step_said("undid", self.history.redo_name());
             }
             UndoOutcome::Refused(node) => self.refuse_history_step("undo", node),
@@ -2794,11 +2787,9 @@ impl Hani {
         }
         let shown = self.saved_nodes();
         let before = self.body_ids();
-        let layer = self.layer_in_hand();
         match self.history.redo(&mut self.doc, &shown) {
             UndoOutcome::Applied(_) => {
                 self.after_history_step(&before);
-                self.varnish_follows_the_layer(layer);
                 self.status = step_said("redid", self.history.undo_name());
             }
             UndoOutcome::Refused(node) => self.refuse_history_step("redo", node),
@@ -3090,6 +3081,8 @@ impl Hani {
         // A row added opens the panel that holds it. See `app/folds.rs`.
         let rows = folds::may_add_rows(&message).then(|| self.rows());
         let parting = self.tool == Tool::Part;
+        let layer = self.layer_in_hand();
+        let placing = self.placing_in();
         // One message is one change of tool, with the messages it sends and
         // with what the mode makes of the tool: the numbers of a tool passed
         // through on the way are neither put away nor first brought out. Not
@@ -3102,12 +3095,15 @@ impl Hani {
             Some(released) => Task::batch([paid, left, task, self.dispatch(released)]),
             None => Task::batch([paid, left, task]),
         };
+        // Another layer or another body is where a stroke goes. See
+        // `app/layers.rs`.
+        self.varnish_follows_the_layer(layer);
         if let Some(rows) = rows {
             self.open_where_rows_were_added(rows);
         }
         // An insert put away is done with the shape it placed. See
         // `app/placed.rs`.
-        self.finish_placed_when_put_away();
+        self.finish_placed_when_put_away(placing);
         // What the open mode does with a drag is the mode's: see
         // `app/workspace.rs`. Of the outermost message, and of a frame.
         let task = match said_before {
@@ -3314,7 +3310,7 @@ impl Hani {
             Message::ShortcutsClosed => self.shortcuts = false,
             Message::LongWorkStopped => self.stop_long_work(),
             // See `app/help.rs`.
-            Message::Help(message) => self.help_changed(message),
+            Message::Help(message) => return self.help_changed(message),
             Message::About(open) => return self.about_changed(open),
             // See `app/booleans.rs`.
             Message::Boolean(message) => {
@@ -3369,10 +3365,9 @@ impl Hani {
                 // The screen stays up: reading the release page is not
                 // choosing what to do with the application, and coming back to
                 // a dismissed welcome screen would be a surprise.
-                if let Err(why) = crate::links::open_in_browser(&link) {
-                    self.status = why;
-                }
+                return self.open_link(&link);
             }
+            Message::LinkUnopened(said) => self.status = said,
             // Nothing to do: `dismisses_the_welcome` already cleared the flag
             // before dispatch, which is what closes it for every other button
             // on the card too.
@@ -3490,17 +3485,12 @@ impl Hani {
                 return iced::clipboard::write(report);
             }
             // Opened in the browser, and its address on the status line
-            // either way: the opener cannot tell whether a browser came up
-            // (a desktop opener with no handler, a blocked pop-up).
+            // either way: a pop-up that is blocked says nothing.
             Message::IssueOpened => {
                 self.top_menu = None;
                 let issues = crate::links::ISSUES;
-                self.status = match crate::links::open_in_browser(issues) {
-                    Ok(()) => format!("opened the issue tracker at {issues}"),
-                    Err(why) => {
-                        format!("could not open the issue tracker: {why}; it is at {issues}")
-                    }
-                };
+                self.status = format!("opened the issue tracker at {issues}");
+                return self.open_link(issues);
             }
             Message::OpenInSlicer => {
                 self.top_menu = None;
@@ -3557,16 +3547,15 @@ impl Hani {
             Message::PaletteSynced(answer) => {
                 self.status = match answer {
                     Ok(Some(reported)) => {
-                        let skipped = self.palette.sync_from_printer(&reported);
+                        let crate::palette::Synced { given, skipped, beyond } =
+                            self.palette.sync_from_printer(&reported);
                         // The FILAMENTS fields show what the machine gave,
-                        // not what was typed in them and not kept.
-                        self.kept.slots.clear();
-                        let loaded = reported.len() - skipped.len();
-                        // The pictures in the body list are drawn through the
-                        // palette and refresh on brick changes only, so a
-                        // painted body's thumbnail would keep the old colours
-                        // while the viewport showed the new ones.
-                        self.thumbs.stale_everything();
+                        // not what was typed in them and not kept; what it
+                        // gave nothing for keeps what was typed (issue 500).
+                        for given in &given {
+                            self.kept.let_go_of(given);
+                        }
+                        let loaded = given.len();
                         let plural = |count: usize| if count == 1 { "" } else { "s" };
                         // Saved here rather than on quit: this is the only
                         // moment the palette is known to match the machine, and
@@ -3585,6 +3574,9 @@ impl Hani {
                                 plural(skipped.len()),
                                 list.join(", ")
                             ));
+                        }
+                        if beyond > 0 {
+                            said.push_str(&format!(". {beyond} more than there are slots"));
                         }
                         said
                     }
@@ -3626,21 +3618,16 @@ impl Hani {
                 };
                 self.bug_report = None;
                 let (link, cut) = report.link();
-                self.status = match crate::links::open_in_browser(&link) {
-                    Ok(()) if cut => {
-                        "opened a new issue on GitHub; it was cut to fit, and the whole report \
-                         is on the clipboard"
-                            .to_string()
-                    }
-                    Ok(()) => "opened a new issue on GitHub; the report is on the clipboard too"
-                        .to_string(),
-                    Err(why) => {
-                        format!(
-                            "could not open the issue page ({why}); the report is on the clipboard"
-                        )
-                    }
-                };
-                return iced::clipboard::write(report.body());
+                self.status = if cut {
+                    "opened a new issue on GitHub; it was cut to fit, and the whole report is on \
+                     the clipboard"
+                } else {
+                    "opened a new issue on GitHub; the report is on the clipboard too"
+                }
+                .to_string();
+                let unopened = |why| format!("{why}; the report is on the clipboard");
+                let opened = self.open_link_saying(&link, unopened);
+                return Task::batch([iced::clipboard::write(report.body()), opened]);
             }
             Message::KeyPressed { key, modifiers } => return self.on_key(key, modifiers),
             // **Deliberately empty, and it must stay empty.** The work this
@@ -3937,35 +3924,27 @@ impl Hani {
                 // model, so it can arrive outside the view.
                 //
                 // Only when a body was actually added: `add_primitive` refuses
-                // on the body ceiling and on the mesh pool, and arming a gizmo
-                // over a refusal would light a mode for a body that does not
-                // exist. And only from Sculpt, so adding a primitive mid-mask
-                // or with a cut armed does not silently change what the next
-                // drag does.
+                // on the body ceiling and on the mesh pool. And in Transform
+                // alone, whose tool it is (issue 364): in Sculpt and in Print
+                // the tool in hand stays (issue 345), and a body added there is
+                // moved in Transform. A shape to set down stays in hand, so
+                // that an add does not change what the next drag does, and so
+                // does the revolve's axis. The measure is put down, as by any
+                // other button of the rail: it is what Transform falls back on
+                // where the body in hand cannot take a gizmo.
                 //
-                // And not in Sculpt's workspace, whose rail has no Transform
-                // tool (issue 345): a body added there from STRUCTURE keeps
-                // the brush in hand, and is moved in Transform.
-                //
-                // Found for issue 345: with no folder in hand this arm is
-                // refused in every workspace, "that body is hidden",
-                // because `shown` is published after `dispatch` (see
-                // `update_once`) and is one entry short here. With a
-                // folder in hand `arm_gizmo` arms the folder's gizmo, which
-                // has no such check, and the arm goes through: there the
-                // Sculpt condition is what keeps the brush in hand
-                // (`model_tab`'s test of an add in Sculpt, with a folder).
+                // The tool alone is taken up here. The gizmo is armed after
+                // the message, as for a row chosen (see `update_once`): armed
+                // here it was refused, "that body is hidden", because `shown`
+                // is published after `dispatch` and is one entry short.
                 if self.doc.body_count() > before
                     && self.tool == Tool::Sculpt
-                    && self.desk.now != crate::message::Workspace::Sculpt
+                    && self.desk.now == crate::message::Workspace::Transform
+                    && !self.inserting()
+                    && !self.revolve.armed
                 {
-                    if let Err(why) = self.arm_gizmo() {
-                        // Not a failure of the add, so the add's own status
-                        // line survives and this is only logged.
-                        log::info!("the new primitive kept the sculpt tool: {why}");
-                    } else {
-                        self.retool(|app| app.tool = Tool::Transform);
-                    }
+                    self.measure_changed(crate::message::MeasureMessage::Armed(false));
+                    self.retool(|app| app.tool = Tool::Transform);
                 }
             }
             Message::BodyDeleted => self.delete_active_body(),
@@ -4436,6 +4415,11 @@ mod saving_tests;
 // `app/save_under_way_tests.rs`.
 #[cfg(test)]
 mod save_under_way_tests;
+// What names a row, a layer or a point of the document, held past the thing
+// it names (issues 360, 584, 346, 339, 364). See
+// `app/names_that_outlive_tests.rs`.
+#[cfg(test)]
+mod names_that_outlive_tests;
 // A crash net this build refuses (issue 535). See `app/net_tests.rs`.
 #[cfg(test)]
 mod net_tests;

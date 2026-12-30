@@ -62,6 +62,9 @@ pub(super) struct Bench {
     /// (`app/saving.rs`).
     pub(super) unsaved: bool,
     pub(super) project_path: Option<std::path::PathBuf>,
+    /// The shapes placed in it that could not be joined, which wait there
+    /// (`app/placed.rs`).
+    placed: Vec<super::placed::Placed>,
     piece: Piece,
 }
 
@@ -128,8 +131,18 @@ impl Hani {
         // (or the piece about to go), and ends there before the piece is
         // made of it (`app/flush.rs`).
         let document = self.document;
+        let ended = self.end_gestures();
+        // And a shape placed in the document is joined in it, the insert in
+        // hand being put away for the piece (issue 360). One that could not
+        // be is set aside with the document. One placed on a piece goes with
+        // the piece.
+        if !self.on_the_bench() && self.placing_in().is_some() {
+            self.done_placing();
+        }
+        let placed = std::mem::take(&mut self.inserts.placed);
         let (doc, paid) =
             self.replace_document(|app| Document::from_volume(app.test_piece(piece)).into());
+        let paid = Task::batch([ended, paid]);
         match &mut self.bench {
             Some(bench) => bench.piece = piece,
             None => {
@@ -140,6 +153,7 @@ impl Hani {
                     camera: self.camera,
                     unsaved: self.unsaved,
                     project_path: self.project_path.take(),
+                    placed,
                     piece,
                 }));
             }
@@ -180,6 +194,9 @@ impl Hani {
         self.publish_camera();
         self.unsaved = bench.unsaved;
         self.project_path = bench.project_path;
+        // What waits in it waits again, but for one whose folder is gone.
+        self.inserts.placed = bench.placed;
+        self.forget_what_does_not_wait();
         self.swapped();
         self.status = "back at the model, with the brush in hand".to_string();
         paid
@@ -187,19 +204,12 @@ impl Hani {
 
     /// What every swap of the document owes the rest of the application.
     fn swapped(&mut self) {
-        // What was in hand that names a body or a point of the other
-        // document. The part goes by the road every part goes by, which
-        // gives back the brush under it (issue 334).
-        self.add_changed(crate::message::AddMessage::Chosen(None));
-        self.measure = super::measure::MeasureState::default();
+        // The bench is for the brush: a shape in hand is put away with the
+        // swap, for the brush under it, and so is the measure. What names a
+        // body or a point of the other document went in `replace_document`.
+        self.put_the_part_away();
+        self.measure.armed = false;
         self.rebuild_everything();
-        // A row's picture is kept by the row's number, and the two
-        // documents number their rows alike.
-        let bodies: Vec<_> =
-            self.doc.nodes().iter().filter(|node| node.is_body()).map(|node| node.id).collect();
-        for body in bodies {
-            self.thumbs.geometry_changed(body);
-        }
         self.refresh_overlay();
     }
 

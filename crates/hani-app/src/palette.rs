@@ -30,7 +30,7 @@
 
 use hani_core::export::threemf::{Filaments, MAX_SLOTS};
 
-pub(crate) use field::SlotText;
+pub(crate) use field::{SlotColour, SlotText};
 
 /// The file the palette lives in.
 const FILE: &str = "filaments.conf";
@@ -42,8 +42,8 @@ pub(crate) struct Slot {
     /// the user calls it, or whatever the printer reports -- but only text its
     /// line in the file gives back unchanged: see [`SlotText`].
     pub name: SlotText,
-    /// `#RRGGBB`, upper case.
-    pub colour: String,
+    /// `#RRGGBB`, upper case, as a [`SlotColour`].
+    pub colour: SlotColour,
     /// `PLA`, `PETG`, `ABS`, or whatever the printer says, as a [`SlotText`].
     pub material: SlotText,
 }
@@ -55,7 +55,7 @@ impl Slot {
     fn numbered(position: usize) -> Self {
         Self {
             name: SlotText::numbered(position),
-            colour: "#FFFFFF".to_string(),
+            colour: SlotColour::white(),
             material: SlotText::pla(),
         }
     }
@@ -82,7 +82,7 @@ impl Default for Palette {
             .enumerate()
             .map(|(index, colour)| Slot {
                 name: SlotText::numbered(index + 1),
-                colour: normalise_colour(colour).unwrap_or_else(|| colour.to_ascii_uppercase()),
+                colour: SlotColour::read(colour).unwrap_or_else(SlotColour::white),
                 material: filaments
                     .materials
                     .get(index)
@@ -94,8 +94,9 @@ impl Default for Palette {
     }
 }
 
-/// A slot's name or material, in a module of its own so that nothing in
-/// this file either can make one but by [`SlotText::clean`] (issue 429).
+/// A slot's name, colour or material, in a module of its own so that
+/// nothing in this file either can make one but by [`SlotText::clean`]
+/// (issue 429) and [`SlotColour::read`] (issue 500).
 mod field {
     use contracts::debug_ensures;
 
@@ -118,8 +119,7 @@ mod field {
     /// the line and off each field) and no text at all (an empty field
     /// leaves the slot at its default). An `=` and a `#` mean something
     /// only before a line's first `=` or at its start, where a field never
-    /// is, but they are what a key and a comment are made of and a field
-    /// does not carry them either.
+    /// is, so a field can hold them.
     ///
     /// A type and not a rule each caller remembers: every door into a slot
     /// (a field typed in the panel, the file read at startup, a printer's
@@ -163,32 +163,55 @@ mod field {
         let spaced: String = text
             .chars()
             .map(|character| match character {
-                ',' | '=' | '#' => ' ',
+                ',' => ' ',
                 control if control.is_control() => ' ',
                 other => other,
             })
             .collect();
         spaced.split_whitespace().collect::<Vec<_>>().join(" ")
     }
-}
 
-/// `#RRGGBB` in upper case, or `None` if it is not a colour.
-///
-/// **Upper case is not cosmetic.** The rest of this pipeline is upper case by
-/// literal -- `PAINT_CODE`, `Filaments::default` -- and lower-case hex has been
-/// reported as silently ignored by slicers in this lineage. Normalising on the
-/// way in means a hand-edited `#e8e8e8` and a printer that answers in lower
-/// case both land as the same bytes in the exported package.
-///
-/// A three-digit `#RGB` is refused rather than expanded: it is not a form
-/// anything in this pipeline produces, and quietly doubling nibbles would make
-/// a typo look like a deliberate colour.
-pub(crate) fn normalise_colour(text: &str) -> Option<String> {
-    let body = text.strip_prefix('#')?;
-    if body.len() != 6 || !body.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
+    /// A slot's colour: `#RRGGBB` in upper case, and nothing else.
+    ///
+    /// **Upper case is not cosmetic.** The rest of this pipeline is upper
+    /// case by literal -- `PAINT_CODE`, `Filaments::default` -- and
+    /// lower-case hex has been reported as silently ignored by slicers in
+    /// this lineage. Normalising on the way in means a hand-edited `#e8e8e8`
+    /// and a printer that answers in lower case both land as the same bytes
+    /// in the exported package.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(crate) struct SlotColour(String);
+
+    impl SlotColour {
+        /// `text` as a colour, or `None` if it is not one. A space at
+        /// either end is no part of it, as of a name or a material.
+        ///
+        /// A three-digit `#RGB` is refused rather than expanded: it is not a
+        /// form anything in this pipeline produces, and quietly doubling
+        /// nibbles would make a typo look like a deliberate colour.
+        pub(crate) fn read(text: &str) -> Option<Self> {
+            let body = text.trim().strip_prefix('#')?;
+            if body.len() != 6 || !body.chars().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
+            Some(Self(format!("#{}", body.to_ascii_uppercase())))
+        }
+
+        /// White, a slot's colour until it is given one.
+        pub(crate) fn white() -> Self {
+            Self("#FFFFFF".to_string())
+        }
+
+        pub(crate) fn as_str(&self) -> &str {
+            &self.0
+        }
+
+        /// The colour as iced wants it, for a swatch.
+        pub(crate) fn swatch(&self) -> iced::Color {
+            let channel = |at: usize| u8::from_str_radix(&self.0[at..at + 2], 16).unwrap_or(0);
+            iced::Color::from_rgb8(channel(1), channel(3), channel(5))
+        }
     }
-    Some(format!("#{}", body.to_ascii_uppercase()))
 }
 
 impl Palette {
@@ -245,7 +268,7 @@ impl Palette {
                 "slot{} = {}, {}, {}\n",
                 index + 1,
                 slot.name.as_str(),
-                slot.colour,
+                slot.colour.as_str(),
                 slot.material.as_str()
             ));
         }
@@ -273,7 +296,7 @@ impl Palette {
     /// and until there is a paint tool that is every triangle.
     pub fn as_filaments(&self) -> Filaments {
         Filaments {
-            colours: self.slots.iter().map(|slot| slot.colour.clone()).collect(),
+            colours: self.slots.iter().map(|slot| slot.colour.as_str().to_string()).collect(),
             materials: self.slots.iter().map(|slot| slot.material.as_str().to_string()).collect(),
             base: 1,
         }
@@ -284,8 +307,8 @@ impl Palette {
     /// **An empty tool head leaves its slot alone.** The machine reports a slot
     /// with nothing loaded as present-but-blank, and overwriting a filament the
     /// user named and coloured with a blank row would lose work in exchange for
-    /// no information. Returns which 1-based slots were left untouched, so the
-    /// caller can say so rather than reporting a silent partial sync.
+    /// no information. Returns what was given and what was left untouched, so
+    /// the caller can say so rather than reporting a silent partial sync.
     ///
     /// **A head that says nothing counts as empty even when it claims to be
     /// present.** `filament_exist` is optional and an absent entry is read as
@@ -293,12 +316,12 @@ impl Palette {
     /// array would otherwise replace a named slot with `Slot N` and an empty
     /// material -- and an empty material silently becomes PLA on the next
     /// launch, then goes out in every subsequent export.
-    pub fn sync_from_printer(&mut self, reported: &[crate::printer::Filament]) -> Vec<usize> {
-        let mut skipped = Vec::new();
+    pub fn sync_from_printer(&mut self, reported: &[crate::printer::Filament]) -> Synced {
+        let (mut given, mut skipped) = (Vec::new(), Vec::new());
         for (index, filament) in reported.iter().take(MAX_SLOTS).enumerate() {
             let says_nothing = filament.vendor.trim().is_empty()
                 && filament.material.trim().is_empty()
-                && filament.colour.is_empty();
+                && filament.colour.trim().is_empty();
             if !filament.present || says_nothing {
                 skipped.push(index + 1);
                 continue;
@@ -309,18 +332,40 @@ impl Palette {
             let slot = &mut self.slots[index];
             // Each field only when the machine actually named it, which is the
             // same rule `apply_line` applies to a hand-edited file.
-            if let Some(name) = SlotText::clean(&filament.label(index + 1)) {
-                slot.name = name;
-            }
-            if let Some(material) = SlotText::clean(&filament.material) {
-                slot.material = material;
-            }
-            if let Some(colour) = normalise_colour(&filament.colour) {
-                slot.colour = colour;
-            }
+            let name = filament.name().as_deref().and_then(SlotText::clean);
+            let material = SlotText::clean(&filament.material);
+            let colour = SlotColour::read(&filament.colour);
+            given.push(Given {
+                slot: index,
+                name: name.is_some(),
+                material: material.is_some(),
+                colour: colour.is_some(),
+            });
+            slot.name = name.unwrap_or_else(|| slot.name.clone());
+            slot.material = material.unwrap_or_else(|| slot.material.clone());
+            slot.colour = colour.unwrap_or_else(|| slot.colour.clone());
         }
-        skipped
+        Synced { given, skipped, beyond: reported.len().saturating_sub(MAX_SLOTS) }
     }
+}
+
+/// What a sync from the printer did ([`Palette::sync_from_printer`]).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Synced {
+    pub given: Vec<Given>,
+    /// The slots left alone, counted from 1.
+    pub skipped: Vec<usize>,
+    /// How many filaments it has past the last slot there can be.
+    pub beyond: usize,
+}
+
+/// A slot the printer gave something of, counted from 0, and what.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Given {
+    pub slot: usize,
+    pub name: bool,
+    pub material: bool,
+    pub colour: bool,
 }
 
 impl Slot {
@@ -335,39 +380,13 @@ impl Slot {
         if let Some(name) = fields.next().and_then(SlotText::clean) {
             self.name = name;
         }
-        if let Some(colour) = fields.next().and_then(normalise_colour) {
+        if let Some(colour) = fields.next().and_then(SlotColour::read) {
             self.colour = colour;
         }
         if let Some(material) = fields.next().and_then(SlotText::clean) {
             self.material = material;
         }
     }
-
-    /// The swatch colour as iced wants it.
-    ///
-    /// Falls back to mid grey rather than to black or to a panic: this runs in
-    /// `view()`, and the colour has already been validated on the way in, so a
-    /// failure here means a bug elsewhere and should be visible without taking
-    /// the window down.
-    pub fn swatch(&self) -> iced::Color {
-        swatch_of(&self.colour)
-    }
-}
-
-/// `#RRGGBB` as a swatch's colour, mid grey when it is not one: the rule
-/// [`Slot::swatch`] gives, for a colour that is typed and not yet kept.
-pub fn swatch_of(colour: &str) -> iced::Color {
-    parse_rgb(colour).unwrap_or(iced::Color::from_rgb(0.5, 0.5, 0.5))
-}
-
-/// `#RRGGBB` to a colour, for the panel.
-fn parse_rgb(text: &str) -> Option<iced::Color> {
-    let body = text.strip_prefix('#')?;
-    if body.len() != 6 {
-        return None;
-    }
-    let channel = |at: usize| u8::from_str_radix(&body[at..at + 2], 16).ok();
-    Some(iced::Color::from_rgb8(channel(0)?, channel(2)?, channel(4)?))
 }
 
 #[cfg(test)]
@@ -401,7 +420,7 @@ slot2 = Black, #202020, PETG
 ",
         );
         assert_eq!(palette.slots[0].name.as_str(), "Bone White");
-        assert_eq!(palette.slots[0].colour, "#E8E8E8");
+        assert_eq!(palette.slots[0].colour.as_str(), "#E8E8E8");
         assert_eq!(palette.slots[1].material.as_str(), "PETG");
         // Untouched slots keep their defaults rather than vanishing.
         assert_eq!(palette.slots.len(), 4);
@@ -413,7 +432,7 @@ slot2 = Black, #202020, PETG
         // Slicers in this lineage have been reported to ignore lower-case hex,
         // and everything else in the pipeline is upper case by literal.
         let palette = Palette::parse("slot1 = Grey, #a0b1c2, PLA\n");
-        assert_eq!(palette.slots[0].colour, "#A0B1C2");
+        assert_eq!(palette.slots[0].colour.as_str(), "#A0B1C2");
         assert_eq!(palette.as_filaments().colours[0], "#A0B1C2");
     }
 
@@ -430,7 +449,7 @@ slot2 = , #112233,
         assert_eq!(palette.slots[0].colour, before.slots[0].colour);
         // An empty name is ignored; the colour after it still lands.
         assert_eq!(palette.slots[1].name, before.slots[1].name);
-        assert_eq!(palette.slots[1].colour, "#112233");
+        assert_eq!(palette.slots[1].colour.as_str(), "#112233");
         // An empty material is ignored rather than stored.
         assert_eq!(palette.slots[1].material, before.slots[1].material);
     }
@@ -484,7 +503,7 @@ slot3 = Green, #00B050, PLA
         use crate::printer::Filament;
         let mut palette = Palette::default();
         palette.slots[1].name = text("My Own Black");
-        let skipped = palette.sync_from_printer(&[
+        let Synced { skipped, .. } = palette.sync_from_printer(&[
             Filament {
                 vendor: "Snapmaker".into(),
                 material: "PLA".into(),
@@ -500,7 +519,7 @@ slot3 = Green, #00B050, PLA
                 present: false,
             },
         ]);
-        assert_eq!(palette.slots[0].colour, "#00FF00");
+        assert_eq!(palette.slots[0].colour.as_str(), "#00FF00");
         assert_eq!(palette.slots[0].name.as_str(), "Snapmaker PLA");
         assert_eq!(
             palette.slots[1].name.as_str(),
@@ -522,14 +541,14 @@ slot3 = Green, #00B050, PLA
             colour: "#E8E8E8".into(),
             present: true,
         }]);
-        assert_eq!(palette.slots[0].colour, "#E8E8E8");
+        assert_eq!(palette.slots[0].colour.as_str(), "#E8E8E8");
 
         let reloaded = Palette::parse(&palette.to_config());
         assert_eq!(
             reloaded.slots[0], palette.slots[0],
             "a comma in the vendor name shifted every field along by one"
         );
-        assert_eq!(reloaded.slots[0].colour, "#E8E8E8", "the synced colour was lost");
+        assert_eq!(reloaded.slots[0].colour.as_str(), "#E8E8E8", "the synced colour was lost");
         assert_eq!(
             reloaded.slots[0].material.as_str(),
             "PLA",
@@ -582,7 +601,7 @@ slot3 = Green, #00B050, PLA
 
         // `filament_exist` is optional, and an absent entry reads as loaded --
         // so this is a machine that pads its columns and omits that array.
-        let skipped = palette.sync_from_printer(&[
+        let Synced { skipped, .. } = palette.sync_from_printer(&[
             Filament {
                 vendor: "Snapmaker".into(),
                 material: "PLA".into(),
@@ -607,14 +626,13 @@ slot3 = Green, #00B050, PLA
     }
 
     #[test]
-    fn the_swatch_is_the_colour_and_a_broken_one_is_visible() {
-        let slot = Slot { name: text("x"), colour: "#FF8000".into(), material: SlotText::pla() };
-        let colour = slot.swatch();
+    fn the_swatch_is_the_colour_and_what_is_no_colour_is_none() {
+        let colour = SlotColour::read(" #ff8000 ").expect("a colour").swatch();
         assert!((colour.r - 1.0).abs() < 1.0e-6);
         assert!((colour.b - 0.0).abs() < 1.0e-6);
-        // Never panics, never takes the window down mid-frame.
-        let broken = Slot { name: text("x"), colour: "nonsense".into(), material: SlotText::pla() };
-        assert_eq!(broken.swatch(), iced::Color::from_rgb(0.5, 0.5, 0.5));
+        for broken in ["nonsense", "FF8000", "#F80", "#FF80000", "#ÿÿÿ", ""] {
+            assert_eq!(SlotColour::read(broken), None, "{broken:?}");
+        }
     }
 
     /// A palette that cannot be written leaves the one kept whole, says it

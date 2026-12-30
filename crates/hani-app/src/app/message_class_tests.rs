@@ -277,6 +277,7 @@ walk! {
     Message::ExportChosen(..) => Message::ExportChosen(ExportFormat::Stl, None),
     Message::FitTestRequested => Message::FitTestRequested,
     Message::FitTestChosen(_) => Message::FitTestChosen(None),
+    Message::LinkUnopened(_) => Message::LinkUnopened(String::new()),
     Message::Resample(_) => Message::Resample(0.5),
     Message::WorkingSizeTyped(_) => Message::WorkingSizeTyped(String::new()),
     Message::WorkingSizeCommitted => Message::WorkingSizeCommitted,
@@ -556,6 +557,7 @@ fn what_is_done_by_a_person() {
                     | Message::UpdateDownloaded(_)
                     | Message::UpdateInstalled(..)
                     | Message::FitTestChosen(_)
+                    | Message::LinkUnopened(_)
                     | Message::SaveChosen(_)
                     | Message::SaveAnswered
                     | Message::SavedThenContinue(_)
@@ -841,6 +843,7 @@ fn what_a_stroke_goes_on_past() {
                 | Message::UpdateInstalled(..)
                 | Message::UpdateDownloaded(_)
                 | Message::FitTestChosen(_)
+                | Message::LinkUnopened(_)
                 | Message::Reference(ReferenceMessage::Loaded(..))
                 | Message::Cores(CoresMessage::Measured(_))
                 | Message::Snip(SnipMessage::Captured(_) | SnipMessage::SaveChosen(_))

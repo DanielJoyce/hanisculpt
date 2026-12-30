@@ -206,6 +206,7 @@ impl Hani {
         changes.push(Change::NodeAdded { at, id });
         self.commit(Entry::new(changes), format!("added {}", self.body_name(id)));
         if chosen {
+            self.body_picked();
             self.select_body_saying(id, note);
         } else {
             self.status = note;

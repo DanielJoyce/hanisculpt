@@ -36,8 +36,8 @@
 //! distance is the same exact one as an open
 //! profile's, to the ring's own edges in the half plane `r >= 0`, and the
 //! inside is the even-odd rule, so a loop that crosses itself still gives a
-//! solid. A ring whose deepest point inside is less than half a voxel deep
-//! is refused as [`RevolveError::TooThin`].
+//! solid. A line of either kind whose section is nowhere half a voxel deep is
+//! refused as [`RevolveError::TooThin`], wherever on the grid it is drawn.
 //!
 //! # What it costs
 //!
@@ -102,9 +102,8 @@ pub struct Revolve {
 pub enum RevolveError {
     /// Fewer than two points, or three for a closed profile.
     TooShort,
-    /// Every point is within a voxel of the axis, or the line is shorter
-    /// than one along it and across it both; or a ring less than half a voxel
-    /// deep anywhere inside.
+    /// Every point is within a voxel of the axis, or the section is nowhere
+    /// half a voxel deep.
     TooThin,
     /// A closed profile with points more than half a voxel either side of
     /// the axis.
@@ -191,8 +190,10 @@ pub fn spinning(voxel_size: f32, how: &Revolve) -> Result<Spinning, RevolveError
     section_of(voxel_size, how, EdgeTree::new(outline(&how.profile)))
 }
 
-/// The meridian section `section` bounds, to be spun about `how`'s axis. A ring is refused when no grid point of the table is half a voxel
-/// deep in it: of no width anywhere, it would spin into a hairline.
+/// The meridian section `section` bounds, to be spun about `how`'s axis.
+/// Refused when it is nowhere half a voxel deep: of less than a voxel's width
+/// everywhere, it would spin into a hairline or a sheet. That is asked of the
+/// outline, so it does not go by where the line lies on the grid (issue 409).
 fn section_of(voxel_size: f32, how: &Revolve, section: EdgeTree) -> Result<Spinning, RevolveError> {
     let polygon = section.points();
     let axis = how.axis.try_normalize().unwrap_or(Vec3::Y);
@@ -210,7 +211,7 @@ fn section_of(voxel_size: f32, how: &Revolve, section: EdgeTree) -> Result<Spinn
         voxel_size * 0.5,
         TABLE_REACH * voxel_size,
     );
-    if how.closed && table.least() > -0.5 * voxel_size {
+    if !table.has_room_for(&section, 0.5 * voxel_size) {
         return Err(RevolveError::TooThin);
     }
     let along = (low_h, high_h);
@@ -682,6 +683,49 @@ mod tests {
             }
             same_field(&cylinder, &volume, 1e-4);
         }
+    }
+
+    /// **Whether a thin line is made does not go by where it is drawn**
+    /// (issue 409): a strip slid along by a sixteenth of a voxel at a time,
+    /// upright and slanted, is made at every place or refused at every place.
+    /// Asked of the table's grid points, one of 0.3 mm was made at 4 of 8.
+    #[test]
+    fn a_thin_ring_is_made_or_refused_wherever_it_is_drawn() {
+        let voxel = 0.25;
+        for lean in [0.0f32, 0.35] {
+            for (width, wanted) in [
+                (0.1, false),
+                (0.2, false),
+                (0.23, false),
+                (0.25, true),
+                (0.3, true),
+                (0.375, true),
+            ] {
+                for offset in 0..16 {
+                    let slid = Vec2::splat(offset as f32 / 16.0 * voxel);
+                    let (along, across) = (Vec2::from_angle(lean).perp(), Vec2::from_angle(lean));
+                    let from = Vec2::new(5.0, -2.0) + slid;
+                    // A hair wide of the width, for the rounding of `f32`.
+                    let side = across * (width * 1.0001);
+                    let strip =
+                        vec![from, from + side, from + side + along * 4.0, from + along * 4.0];
+                    let made = spinning(voxel, &ring_of(strip)).map(|_| true);
+                    let want = if wanted { Ok(true) } else { Err(RevolveError::TooThin) };
+                    assert_eq!(made, want, "{width} mm, leaning {lean}, slid {slid}");
+                }
+            }
+        }
+    }
+
+    /// An open line that spins into a sheet of no thickness is refused as one:
+    /// a line straight out from the axis, and one there and back.
+    #[test]
+    fn an_open_line_that_makes_no_more_than_a_sheet_is_refused() {
+        let line = |profile: Vec<Vec2>| Revolve { closed: false, ..ring_of(profile) };
+        let out = line(vec![Vec2::new(0.0, 1.0), Vec2::new(6.0, 1.0)]);
+        assert_eq!(revolve(0.25, &out).err(), Some(RevolveError::TooThin));
+        let disc = line(vec![Vec2::new(6.0, 1.0), Vec2::new(6.0, 1.3)]);
+        assert!(revolve(0.25, &disc).is_ok(), "a disc over a voxel thick");
     }
 
     #[test]
