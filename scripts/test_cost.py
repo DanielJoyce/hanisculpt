@@ -31,6 +31,7 @@ runners than on another, and runners of one model differ by a third. So now and
 then, before it starts a test, `run` times the yardstick, a small fixed piece of
 work, and the caps are for a runner on which the middle of those times is
 `USUAL`: one that takes twice as long over it has twice the cap (issue 881).
+A model of processor has a least reading of its own, in `AT_LEAST`.
 Nothing holds the caps on a desktop, which is shared with other work.
 
 **A cap is a ratchet.** Tests got faster: lower it, in the same pull request.
@@ -63,6 +64,22 @@ USUAL = 25.0
 # 20 is within 2 in a hundred of the middle of them all.
 EVERY = 6.0
 READINGS = 20
+# The least reading the caps go by on each model of processor, whatever the
+# yardstick says there: it does not fit every model alike. Of the first four it
+# is what eight jobs read. The others were not among those jobs: theirs is what
+# comes to no more than the caps they had, until a job there says what the
+# yardstick reads. On a model that is not here the caps are half as much again,
+# and CI shows a warning that asks for its row.
+AT_LEAST = {
+    "AMD EPYC 9V45 96-Core Processor": 20.4,
+    "Intel(R) Xeon(R) 6973P-C": 26.1,
+    "AMD EPYC 9V74 80-Core Processor": 28.4,
+    "AMD EPYC 7763 64-Core Processor": 34.9,
+    "Intel(R) Xeon(R) 6975P-C": 22.9,
+    "INTEL(R) XEON(R) PLATINUM 8573C": 29.5,
+    "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz": 33.4,
+}
+NOT_KNOWN = 1.5
 
 
 class Cap(NamedTuple):
@@ -205,6 +222,14 @@ def hold(suites, yardstick, model):
         yardstick = USUAL
     else:
         said.append(f"yardstick: {yardstick:.1f} ms, where the caps are written for {USUAL:.0f}")
+    if model in AT_LEAST:
+        yardstick = max(yardstick, AT_LEAST[model])
+    else:
+        said.append(
+            f"::warning title=The caps on test time::no row of AT_LEAST in scripts/test_cost.py for"
+            f" '{model}', so the caps were raised by half; its row is the yardstick's reading above"
+        )
+        yardstick *= NOT_KNOWN
     for name in CAPS:
         if not any(suite.name == name and suite.passed for suite in suites):
             wrong.append(f"{name}: its tests did not run")

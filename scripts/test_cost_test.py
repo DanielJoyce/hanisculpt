@@ -52,6 +52,7 @@ class TheCaps(unittest.TestCase):
             "OTHERS": Cap(5),
             "A_TEST": Cap(10),
             "LET_OVER": {},
+            "AT_LEAST": {"a model": 1.0, "a slow model": 30.0},
         }.items():
             patch = mock.patch.object(test_cost, name, value)
             patch.start()
@@ -67,8 +68,8 @@ class TheCaps(unittest.TestCase):
         records += [ran(name, test, 1.0, 101) for test in failed]
         return records
 
-    def hold(self, *records, yardstick=20.0):
-        return test_cost.hold(test_cost.suites_of([line for lines in records for line in lines]), yardstick, "a model")
+    def hold(self, *records, yardstick=20.0, model="a model"):
+        return test_cost.hold(test_cost.suites_of([line for lines in records for line in lines]), yardstick, model)
 
     def test_a_binary_is_held_to_its_cap_and_the_dearest_are_named_first(self):
         with mock.patch.object(test_cost, "A_TEST", Cap(100)):
@@ -82,6 +83,20 @@ class TheCaps(unittest.TestCase):
             for yardstick, cap in ((20.0, 100), (30.0, 150), (10.0, 50)):
                 self.assertEqual(self.hold(self.suite(tests={"one": cap - 1.0}), yardstick=yardstick)[1], [])
                 self.assertTrue(self.hold(self.suite(tests={"one": cap + 1.0}), yardstick=yardstick)[1])
+
+    def test_a_model_is_never_held_to_less_than_its_row(self):
+        with mock.patch.object(test_cost, "A_TEST", Cap(100)):
+            for yardstick, cap in ((20.0, 150), (40.0, 200)):
+                held = {"yardstick": yardstick, "model": "a slow model"}
+                self.assertEqual(self.hold(self.suite(tests={"one": cap - 1.0}), **held)[1], [])
+                self.assertTrue(self.hold(self.suite(tests={"one": cap + 1.0}), **held)[1])
+
+    def test_a_model_not_known_is_said_and_has_half_as_much_again(self):
+        with mock.patch.object(test_cost, "A_TEST", Cap(100)):
+            said, wrong = self.hold(self.suite(tests={"one": 149.0}), model="new")
+            self.assertEqual(wrong, [])
+            self.assertTrue(any(line.startswith("::warning ") and "'new'" in line for line in said))
+            self.assertTrue(self.hold(self.suite(tests={"one": 151.0}), model="new")[1])
 
     def test_what_is_fixed_of_a_cap_does_not_go_by_the_runner(self):
         self.assertEqual([Cap(100, fixed=40).on(yardstick) for yardstick in (10.0, 20.0, 30.0)], [70, 100, 130])
@@ -126,6 +141,16 @@ class TheCaps(unittest.TestCase):
             self.assertIn("let: ", self.hold(self.suite(tests={"one": 1.0}))[1][0])
 
 
+class TheNumbers(unittest.TestCase):
+    """The caps as they are written."""
+
+    def test_a_test_of_forty_seconds_is_over_on_a_runner_at_its_usual_speed(self):
+        records = [listing("hani_core", ["one"]), ran("hani_core", "one", 40.0)]
+        for model in ("AMD EPYC 9V45 96-Core Processor", "AMD EPYC 9V74 80-Core Processor"):
+            wrong = test_cost.hold(test_cost.suites_of(records), test_cost.AT_LEAST[model], model)[1]
+            self.assertTrue(any(line.startswith("one: 40.0 s of processor time, over") for line in wrong), wrong)
+
+
 class TheStep(unittest.TestCase):
     """`hold` as CI starts it, on a file of what every test cost."""
 
@@ -152,11 +177,6 @@ class TheStep(unittest.TestCase):
     def test_it_passes_what_is_within_the_caps(self):
         done = self.step()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-
-    def test_it_fails_for_a_test_of_forty_seconds(self):
-        done = self.step(took=40.0)
-        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("one: 40.0 s of processor time, over the 30 s", done.stdout)
 
     def test_it_fails_for_a_binary_over_its_cap(self):
         done = self.step(took=1e6)
