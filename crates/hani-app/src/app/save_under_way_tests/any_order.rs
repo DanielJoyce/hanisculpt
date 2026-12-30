@@ -134,7 +134,7 @@ impl Run {
     /// The rule for a file opened: it was not read before a save landed there.
     fn what_was_opened_is_the_newest(&self) {
         let app = &self.it.app;
-        if app.status.starts_with("opened ") && !app.unsaved {
+        if app.status.starts_with("opened ") && !app.document_unsaved() {
             let path = app.project_path.as_deref().expect("it was opened from a file");
             assert_eq!(digest(app), self.newest[self.which(path)], "older: {}", app.status);
         }
@@ -216,13 +216,14 @@ impl Run {
                 self.send(Message::OpenRequested);
             }
             Does::GoOn => {
+                let were = self.it.app.saves.under_way();
                 if self.it.app.saves.waits != SaveWaits::Not {
                     self.it.app.saves.waits = SaveWaits::Answerable;
                     self.send(Message::WaitAnswered(WaitChoice::GoOn));
                     // Where it is not offered, the card is put away.
                     self.send(Message::WaitAnswered(WaitChoice::Wait));
                 }
-                if !self.it.app.saves.under_way() {
+                if were && !self.it.app.saves.under_way() {
                     self.behind.append(&mut self.since);
                     let asked = self.it.app.saves.asked();
                     for held in self.disk.iter_mut().filter(|held| held.left_at.is_none()) {
@@ -324,9 +325,14 @@ proptest! {
     fn the_newest_work_is_what_is_in_a_file(
         run in proptest::collection::vec(one_thing(), 4..14),
         saves_at_the_prompt in any::<bool>(),
+        // Half begin with a save left to itself: chance seldom comes to one.
+        left in proptest::option::of(0..NAMES),
     ) {
         let mut it = Run::new(saves_at_the_prompt);
-        run.into_iter().for_each(|does| it.does(does));
+        let first = left.map(|file| {
+            [Does::Hold, Does::SaveAs(file), Does::Choose(None), Does::GoOn]
+        });
+        first.into_iter().flatten().chain(run).for_each(|does| it.does(does));
         it.ends();
     }
 }
