@@ -33,6 +33,7 @@ use rayon::prelude::*;
 use super::ExportMesh;
 use super::unwrap::Unwrap;
 use crate::paint::bake::Bake;
+use crate::progress::{Progress, Steps, Stretch};
 use crate::volume::Volume;
 
 /// A square picture, eight bits a channel.
@@ -77,7 +78,21 @@ impl Unwrap {
         bake: &Bake<'_>,
         margin: u32,
     ) -> Texture {
-        self.baked_by(mesh, volume, margin, |point, _, _| bake.surface_colour(volume, point))
+        self.baked_telling(mesh, volume, bake, margin, Progress::default().whole())
+            .expect("nobody stops it")
+    }
+
+    /// [`Unwrap::baked`]. `None` if it was stopped.
+    pub fn baked_telling(
+        &self,
+        mesh: &ExportMesh,
+        volume: &Volume,
+        bake: &Bake<'_>,
+        margin: u32,
+        stretch: Stretch<'_>,
+    ) -> Option<Texture> {
+        let colour = |point, _, _: [f32; 3]| bake.surface_colour(volume, point);
+        self.baked_by(mesh, volume, margin, stretch, colour)
     }
 
     /// The surface's occlusion, roughness and metal, baked onto this unwrap
@@ -91,10 +106,18 @@ impl Unwrap {
     /// rays over the hemisphere a point faces, so a viewer's ambient light
     /// darkens the recesses. (A wash pooled by the same rays until
     /// 2026-11-28; it pools by the rolling ball now, `paint/ball.rs`.)
-    pub fn finish_baked(&self, mesh: &ExportMesh, volume: &Volume, margin: u32) -> Texture {
+    ///
+    /// `None` if it was stopped.
+    pub fn finish_baked(
+        &self,
+        mesh: &ExportMesh,
+        volume: &Volume,
+        margin: u32,
+        stretch: Stretch<'_>,
+    ) -> Option<Texture> {
         let voxel_size = volume.voxel_size();
         let matte = crate::paint::Finish::Matte.roughness_and_metal().0;
-        self.baked_by(mesh, volume, margin, |point, _, _| {
+        self.baked_by(mesh, volume, margin, stretch, |point, _, _| {
             let voxel = (point / voxel_size).round().as_ivec3();
             let (rough, metal) =
                 volume.finish_sampled(point / voxel_size).roughness_and_metal(matte);
@@ -117,8 +140,10 @@ impl Unwrap {
         mesh: &ExportMesh,
         volume: &Volume,
         margin: u32,
+        stretch: Stretch<'_>,
         colour: impl Fn(Vec3, usize, [f32; 3]) -> [u8; 3] + Sync,
-    ) -> Texture {
+    ) -> Option<Texture> {
+        let steps = Steps::new(stretch, mesh.triangles.len());
         let size = self.size as usize;
         let voxel_size = volume.voxel_size();
 
@@ -132,12 +157,15 @@ impl Unwrap {
             .zip(mesh.triangles.par_iter())
             .enumerate()
             .map(|(index, (corners, triangle))| {
+                if !steps.goes_on_to(index) {
+                    return None;
+                }
                 let flat = corners.map(|point| self.points[point as usize]);
                 let solid = triangle.map(|vertex| mesh.positions[vertex as usize]);
                 let mut texels = Vec::new();
                 let area = (flat[1] - flat[0]).perp_dot(flat[2] - flat[0]);
                 if area.abs() <= f32::MIN_POSITIVE {
-                    return texels;
+                    return Some(texels);
                 }
                 let low = (flat[0].min(flat[1]).min(flat[2]) - EDGE_SLACK).floor().max(Vec2::ZERO);
                 let high = (flat[0].max(flat[1]).max(flat[2]) + EDGE_SLACK).ceil();
@@ -175,9 +203,9 @@ impl Unwrap {
                         texels.push(((y * size + x) as u32, colour));
                     }
                 }
-                texels
+                Some(texels)
             })
-            .collect();
+            .collect::<Option<_>>()?;
 
         let mut rgba = vec![0_u8; size * size * 4];
         for texels in &owned {
@@ -194,7 +222,7 @@ impl Unwrap {
                 texel[3] = 255;
             }
         }
-        Texture { size: self.size, rgba }
+        Some(Texture { size: self.size, rgba })
     }
 }
 
@@ -491,7 +519,9 @@ mod tests {
         let (mesh, _, _) = volume.export_mesh_decimated(DecimateSpec::within(0.25));
         let spec = UnwrapSpec { size: 1024, ..UnwrapSpec::default() };
         let unwrap = mesh.unwrapped(spec);
-        let packed = unwrap.finish_baked(&mesh, &volume, spec.margin);
+        let packed = unwrap
+            .finish_baked(&mesh, &volume, spec.margin, Progress::default().whole())
+            .expect("nobody stops it");
         let (mut floor, mut top) = (Vec::new(), Vec::new());
         for (triangle, corners) in unwrap.corners.iter().enumerate() {
             let flat = corners.map(|point| unwrap.points[point as usize]);

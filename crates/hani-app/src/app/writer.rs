@@ -19,7 +19,7 @@
 //! need not wait for the disk to be rid of its copy.
 
 use std::fmt::Display;
-use std::io::{BufReader, BufWriter, Read, Seek, Write};
+use std::io::{BufReader, BufWriter, IntoInnerError, Read, Seek, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, TryLockError};
@@ -68,7 +68,7 @@ pub(super) struct Writer {
     /// Let go when somebody begins to wait for the thread
     /// (`test_support::busy_until_waited_for`).
     #[cfg(test)]
-    pub(super) until_waited_for: Mutex<Vec<std::sync::mpsc::Sender<()>>>,
+    pub(super) until_waited_for: Mutex<Vec<super::test_support::LetGo>>,
 }
 
 #[derive(Debug)]
@@ -406,13 +406,13 @@ impl Writing {
     /// give it one that goes wrong.
     pub(super) fn write_checked(
         &self,
-        mut part: Replacement,
+        part: Replacement,
         encode: impl FnOnce(&mut dyn Write) -> Result<Outline, Unsaved>,
     ) -> Result<(), Unsaved> {
-        let mut out = BufWriter::new(SyncedAsItGoes { part: &mut part, unsynced: 0 });
+        let mut out = BufWriter::new(SyncedAsItGoes::over(part));
         let meant = encode(&mut out)?;
-        out.flush().map_err(Unsaved::written)?;
-        drop(out);
+        let written = out.into_inner().map_err(IntoInnerError::into_error);
+        let mut part = written.map_err(Unsaved::written)?.into_part();
         part.rewind().map_err(Unsaved::written)?;
         reads_back_as(&mut BufReader::new(&mut part), &meant).map_err(Unsaved::Written)?;
         if self.given_up() {
@@ -458,12 +458,22 @@ impl Writing {
 const UNSYNCED: usize = 16 << 20;
 
 /// A part whose bytes are put on the disk every [`UNSYNCED`] of them.
-struct SyncedAsItGoes<'a> {
-    part: &'a mut Replacement,
+pub(super) struct SyncedAsItGoes {
+    part: Replacement,
     unsynced: usize,
 }
 
-impl Write for SyncedAsItGoes<'_> {
+impl SyncedAsItGoes {
+    pub(super) fn over(part: Replacement) -> Self {
+        Self { part, unsynced: 0 }
+    }
+
+    pub(super) fn into_part(self) -> Replacement {
+        self.part
+    }
+}
+
+impl Write for SyncedAsItGoes {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         let written = self.part.write(bytes)?;
         self.unsynced += written;

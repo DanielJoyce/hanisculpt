@@ -135,6 +135,8 @@ mod part_tool;
 // Work on the document longer than a frame, beside the window:
 // `app/long_work.rs`.
 mod long_work;
+// An export, which is such work: `app/exporting.rs`.
+mod exporting;
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
 mod smooth_body;
 // What a project may come to as it is opened: `app/read_room.rs`.
@@ -1195,6 +1197,8 @@ pub struct Hani {
     facing: facing::FacingChoice,
     /// The work being done beside the window. See `app/long_work.rs`.
     long_work: long_work::LongWork,
+    /// The export among it. See `app/exporting.rs`.
+    exports: exporting::Exports,
     /// The whole-body Smooth. See `app/smooth_body.rs`.
     smooth_body: smooth_body::SmoothBodyState,
     /// The reference pictures and the floor, the document's: saved in the
@@ -2610,6 +2614,7 @@ impl Hani {
             deform: deform::DeformState::default(),
             facing: facing::FacingChoice::default(),
             long_work: long_work::LongWork::default(),
+            exports: exporting::Exports::default(),
             smooth_body: smooth_body::SmoothBodyState::default(),
             references: hani_core::reference::References::default(),
             reference_view: references::ReferencesState::default(),
@@ -3241,6 +3246,7 @@ impl Hani {
                 // Work on the document done on its own thread, put in
                 // place. See `app/long_work.rs`.
                 self.long_work_frame();
+                let exported = self.after_the_export();
                 // The lights, kept once still. See `app/lighting.rs`.
                 self.keep_lighting_when_still();
                 // **The update took.** Cleared on the first drawn frame, which
@@ -3290,6 +3296,7 @@ impl Hani {
                 // See `app/pen.rs`.
                 let tasks = Task::batch([
                     autosaved,
+                    exported,
                     self.ask_the_monitor(),
                     self.ask_for_the_pen(),
                     self.replay_frame(),
@@ -3362,7 +3369,7 @@ impl Hani {
                 self.shortcuts = true;
             }
             Message::ShortcutsClosed => self.shortcuts = false,
-            Message::LongWorkStopped => self.stop_long_work(),
+            Message::LongWorkStopped => return self.long_work_stopped(),
             // See `app/help.rs`.
             Message::Help(message) => return self.help_changed(message),
             Message::About(open) => return self.about_changed(open),
@@ -4212,6 +4219,10 @@ impl Hani {
             Message::Undo => self.undo(),
             Message::Redo => self.redo(),
             Message::Export(format) => {
+                // Before a file is asked for that would not be written.
+                if self.still_at_long_work() {
+                    return Task::none();
+                }
                 return Task::perform(pick_export_target(format), move |path| {
                     Message::ExportChosen(format, path)
                 });
@@ -4381,6 +4392,10 @@ impl Hani {
                 return self.save_may_be_done();
             }
             Message::ExportRequested(format) => {
+                // Before a file is asked for that would not be written.
+                if self.still_at_long_work() {
+                    return Task::none();
+                }
                 return Task::perform(pick_export_target(format), move |path| {
                     Message::ExportChosen(format, path)
                 });

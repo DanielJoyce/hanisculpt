@@ -45,6 +45,10 @@
 //!   asked for later, by whatever path either was asked for: a save whose
 //!   disk held it, and the save that did not wait for it (issue 747).
 //!
+//! - **Several at once.** What is one thing in several files, a model and its
+//!   pictures, is written whole and synced part by part ([`Replacement::ready`])
+//!   and only then put in place, each by a rename ([`Ready::put`]).
+//!
 //! A writer dropped without [`Replacement::finish`] takes its part away and
 //! leaves the old file as it was. In a browser there are no files: a
 //! replacement collects its bytes and hands them to the browser as a
@@ -89,16 +93,40 @@ pub struct Replacement {
 struct OnDisk {
     /// The file replaced: the path asked for, with its links followed.
     target: PathBuf,
-    part: PathBuf,
+    /// Before the part, so that it is closed before that is taken away.
     file: std::fs::File,
+    part: PartFile,
     /// The old file's mode, given to the new when it is finished: under
     /// [`Links::Follow`], when there was an old file.
     #[cfg(unix)]
     keep: Option<u32>,
     turn: Option<Turn>,
-    /// The part's place among those open, given back on drop.
+}
+
+/// A part on the disk: taken away when this is dropped, unless it was renamed
+/// into place.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+struct PartFile {
+    path: PathBuf,
+    /// Its place among those open, given back on drop.
     _slot: Slot,
-    finished: bool,
+    in_place: bool,
+}
+
+/// A file written whole and synced, that needs only to be put in place of the
+/// one at its path. Dropped, it leaves the old file as it was and nothing
+/// beside it. It holds no file open, so there may be as many as are wanted.
+#[derive(Debug)]
+pub struct Ready {
+    #[cfg(not(target_arch = "wasm32"))]
+    target: PathBuf,
+    #[cfg(not(target_arch = "wasm32"))]
+    part: PartFile,
+    #[cfg(not(target_arch = "wasm32"))]
+    turn: Option<Turn>,
+    #[cfg(target_arch = "wasm32")]
+    inner: Download,
 }
 
 impl Replacement {
@@ -154,13 +182,11 @@ impl Replacement {
             Ok(Self {
                 inner: OnDisk {
                     target,
-                    part,
                     file,
+                    part: PartFile { path: part, _slot: slot, in_place: false },
                     #[cfg(unix)]
                     keep,
                     turn: None,
-                    _slot: slot,
-                    finished: false,
                 },
             })
         }
@@ -205,41 +231,74 @@ impl Replacement {
     /// already: that one is left as it is, and the part taken away. Looked at
     /// last, with only the rename to come. What a later one puts there between
     /// the look and the rename is still replaced.
-    pub fn finish_in_turn(mut self) -> std::io::Result<Finished> {
+    pub fn finish_in_turn(self) -> std::io::Result<Finished> {
+        self.ready()?.put_in_turn()
+    }
+
+    /// All of [`Self::finish`] that takes long or is likely to fail, with the
+    /// old file as it was: the mode, the sync and the closing of the part.
+    pub fn ready(self) -> std::io::Result<Ready> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let on_disk = &mut self.inner;
             #[cfg(unix)]
-            if let Some(mode) = on_disk.keep {
+            if let Some(mode) = self.inner.keep {
                 use std::os::unix::fs::PermissionsExt;
-                on_disk.file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+                self.inner.file.set_permissions(std::fs::Permissions::from_mode(mode))?;
             }
-            on_disk.file.sync_all()?;
-            let turn = on_disk.turn.take();
-            if let Some(turn) = &turn {
-                let there = std::fs::symlink_metadata(&on_disk.target);
+            self.inner.file.sync_all()?;
+            let OnDisk { target, part, turn, .. } = self.inner;
+            Ok(Ready { target, part, turn })
+        }
+        #[cfg(target_arch = "wasm32")]
+        Ok(Ready { inner: self.inner })
+    }
+}
+
+impl Ready {
+    /// Whether nothing is seen to be in the way of [`Ready::put`]: asked of
+    /// every one of several files before the first is put, so that one that is
+    /// refused leaves the others as they were.
+    pub fn has_room(&self) -> std::io::Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.target.is_dir() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::IsADirectory,
+                "a folder is where the file goes",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Put it in place of the old file, and sync the folder. In a browser, hand
+    /// its bytes over as a download.
+    pub fn put(self) -> std::io::Result<()> {
+        self.put_in_turn().map(|_| ())
+    }
+
+    fn put_in_turn(mut self) -> std::io::Result<Finished> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(turn) = &self.turn {
+                let there = std::fs::symlink_metadata(&self.target);
                 if there.is_ok_and(|there| turn.is_over(&there)) {
                     return Ok(Finished::Overtaken);
                 }
                 // Known before it is there, so that an older one finds it at
                 // whatever moment it looks.
-                turn.put_down(&on_disk.file.metadata()?);
+                turn.put_down(&std::fs::symlink_metadata(&self.part.path)?);
             }
-            if let Err(error) = std::fs::rename(&on_disk.part, &on_disk.target) {
-                turn.iter().for_each(Turn::nothing_put_down);
+            if let Err(error) = std::fs::rename(&self.part.path, &self.target) {
+                self.turn.iter().for_each(Turn::nothing_put_down);
                 return Err(error);
             }
-            on_disk.finished = true;
-            sync_folder_of(&on_disk.target);
-            if let Some(turn) = turn {
+            self.part.in_place = true;
+            sync_folder_of(&self.target);
+            if let Some(turn) = &self.turn
+                && let Ok(there) = std::fs::symlink_metadata(&self.target)
+            {
                 // As it is read by any path. For a server that sets the time
-                // once the file is closed: a local disk does not, so no test
-                // here sees this one.
-                let target = on_disk.target.clone();
-                drop(self);
-                if let Ok(there) = std::fs::symlink_metadata(target) {
-                    turn.put_down(&there);
-                }
+                // late: a local disk does not, so no test here sees this one.
+                turn.put_down(&there);
             }
             Ok(Finished::InPlace)
         }
@@ -331,10 +390,10 @@ impl OnDisk {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl Drop for OnDisk {
+impl Drop for PartFile {
     fn drop(&mut self) {
-        if !self.finished {
-            let _ = std::fs::remove_file(&self.part);
+        if !self.in_place {
+            let _ = std::fs::remove_file(&self.path);
         }
     }
 }

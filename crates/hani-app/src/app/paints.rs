@@ -174,209 +174,6 @@ impl TouchState {
 }
 
 impl Hani {
-    /// The machine's filaments as colours, slot 1 first.
-    pub(super) fn filament_colours(&self) -> Vec<[u8; 3]> {
-        self.palette
-            .slots
-            .iter()
-            .map(|slot| {
-                let colour = slot.colour.swatch().into_rgba8();
-                [colour[0], colour[1], colour[2]]
-            })
-            .collect()
-    }
-
-    /// What the paints have to become for a file of this format.
-    ///
-    /// For a PLY, one colour a vertex of each body, in the bodies' order.
-    /// For a 3MF, nothing is returned and each body's triangles are given
-    /// the filament nearest the colour painted on them; a body nobody
-    /// painted names none. STL and OBJ carry neither.
-    pub(super) fn bake_for(
-        &self,
-        format: crate::message::ExportFormat,
-        bodies: &mut [hani_core::ExportedBody],
-    ) -> Vec<Vec<[u8; 3]>> {
-        use crate::message::ExportFormat;
-        let filaments = self.filament_colours();
-        let bake = hani_core::paint::bake::Bake { filaments: &filaments, unpainted: UNPAINTED };
-        match format {
-            ExportFormat::Ply => bodies
-                .iter()
-                .map(|(meta, mesh, _)| match self.doc.volume(meta.id) {
-                    Some(volume) => bake.vertex_colours(volume, mesh),
-                    // A body the document no longer holds cannot have been
-                    // exported in the first place. Clay, and not a panic.
-                    None => vec![UNPAINTED; mesh.positions.len()],
-                })
-                .collect(),
-            ExportFormat::ThreeMf => {
-                // What is painted prints in the filament nearest it.
-                for (meta, mesh, _) in bodies.iter_mut() {
-                    if let Some(volume) = self.doc.volume(meta.id) {
-                        mesh.slots = bake.printed_slots(volume, mesh);
-                    }
-                }
-                Vec::new()
-            }
-            // A texture is baked from the model, by `textures_for`.
-            ExportFormat::Stl | ExportFormat::Obj | ExportFormat::Textured | ExportFormat::Glb => {
-                Vec::new()
-            }
-        }
-    }
-
-    /// Each body laid out flat, and its paint as a picture on that.
-    ///
-    /// Each body is unwrapped and baked here, from the mesh that is being
-    /// written, whatever detail it was exported at: the texture is read off
-    /// the model and not off the mesh, so a decimated export keeps its
-    /// fine paint. See `hani_core::export::texture`.
-    fn textures_for(
-        &self,
-        bodies: &[hani_core::ExportedBody],
-    ) -> Vec<(hani_core::export::unwrap::Unwrap, hani_core::export::texture::Texture)> {
-        use hani_core::export::texture::Texture;
-        use hani_core::export::unwrap::UnwrapSpec;
-
-        let filaments = self.filament_colours();
-        let bake = hani_core::paint::bake::Bake { filaments: &filaments, unpainted: UNPAINTED };
-        let spec = UnwrapSpec { size: self.texture_size, ..UnwrapSpec::default() };
-        bodies
-            .iter()
-            .map(|(meta, mesh, _)| {
-                let unwrap = mesh.unwrapped(spec);
-                let texture = match self.doc.volume(meta.id) {
-                    Some(volume) => unwrap.baked(mesh, volume, &bake, spec.margin),
-                    // As for a PLY in `bake_for`: clay, and not a panic.
-                    None => {
-                        let [red, green, blue] = UNPAINTED;
-                        let texels = spec.size as usize * spec.size as usize;
-                        Texture { size: spec.size, rgba: [red, green, blue, 255].repeat(texels) }
-                    }
-                };
-                (unwrap, texture)
-            })
-            .collect()
-    }
-
-    /// Write the bodies as an OBJ with a material file and a picture each.
-    ///
-    /// The OBJ goes to `obj`, which the caller has open at `path`. The
-    /// material file and the pictures go beside it under the same name:
-    /// `figure.obj`, `figure.mtl`, `figure_1.png`, `figure_2.png`.
-    pub(super) fn write_textured(
-        &self,
-        bodies: &[hani_core::ExportedBody],
-        path: &std::path::Path,
-        obj: &mut impl std::io::Write,
-    ) -> std::io::Result<()> {
-        use hani_core::export::textured::{Textured, write_mtl, write_obj};
-        use std::io::Write;
-
-        let stem =
-            path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
-        let textures = self.textures_for(bodies);
-        let mut pictures = Vec::with_capacity(bodies.len());
-        for (index, (_, texture)) in textures.iter().enumerate() {
-            let picture = format!("{stem}_{}.png", index + 1);
-            // Made in memory and written through `files.rs`, so that in a
-            // browser each picture is a download of its own.
-            let mut png = Vec::new();
-            image::write_buffer_with_format(
-                &mut std::io::Cursor::new(&mut png),
-                &texture.rgba,
-                texture.size,
-                texture.size,
-                image::ExtendedColorType::Rgba8,
-                image::ImageFormat::Png,
-            )
-            .map_err(std::io::Error::other)?;
-            crate::files::replace(&path.with_file_name(&picture), |file| file.write_all(&png))?;
-            pictures.push(picture);
-        }
-        let textured: Vec<Textured<'_>> = bodies
-            .iter()
-            .zip(&textures)
-            .zip(&pictures)
-            .map(|(((meta, mesh, _), (unwrap, _)), picture)| Textured {
-                name: meta.name.as_str(),
-                mesh,
-                unwrap,
-                picture,
-            })
-            .collect();
-        let materials = format!("{stem}.mtl");
-        write_obj(&textured, &materials, obj)?;
-        crate::files::replace(&path.with_file_name(&materials), |file| write_mtl(&textured, file))
-    }
-
-    /// Write the bodies as one GLB, each with its picture inside the file.
-    ///
-    /// The same unwrap and the same bake as [`Self::write_textured`]. The
-    /// pictures are PNGs here too, made in memory.
-    pub(super) fn write_glb(
-        &self,
-        bodies: &[hani_core::ExportedBody],
-        out: &mut impl std::io::Write,
-    ) -> std::io::Result<()> {
-        let textures = self.textures_for(bodies);
-        let encoded = |texture: &hani_core::export::texture::Texture| {
-            let mut png = Vec::new();
-            image::write_buffer_with_format(
-                &mut std::io::Cursor::new(&mut png),
-                &texture.rgba,
-                texture.size,
-                texture.size,
-                image::ExtendedColorType::Rgba8,
-                image::ImageFormat::Png,
-            )
-            .map_err(std::io::Error::other)
-            .map(|()| png)
-        };
-        let mut pictures = Vec::with_capacity(bodies.len());
-        for (_, texture) in &textures {
-            pictures.push(encoded(texture)?);
-        }
-        // Every body's occlusion, roughness and metal, as a second picture.
-        // See `hani_core::export::glb`.
-        let margin = hani_core::export::unwrap::UnwrapSpec::default().margin;
-        let mut finishes = Vec::with_capacity(bodies.len());
-        // And the sculpt's own surface direction, so that a thinned mesh is
-        // lit as the model is. See `hani_core::export::normal_map`.
-        let mut normal_maps = Vec::with_capacity(bodies.len());
-        for ((meta, mesh, _), (unwrap, _)) in bodies.iter().zip(&textures) {
-            match self.doc.volume(meta.id) {
-                Some(volume) => {
-                    finishes.push(Some(encoded(&unwrap.finish_baked(mesh, volume, margin))?));
-                    normal_maps.push(Some(encoded(&unwrap.normals_baked(mesh, volume, margin))?));
-                }
-                None => {
-                    finishes.push(None);
-                    normal_maps.push(None);
-                }
-            }
-        }
-        let parts: Vec<hani_core::export::glb::Body<'_>> = bodies
-            .iter()
-            .zip(&textures)
-            .zip(&pictures)
-            .zip(&finishes)
-            .zip(&normal_maps)
-            .map(|(((((meta, mesh, _), (unwrap, _)), png), finish), normal)| {
-                hani_core::export::glb::Body {
-                    name: meta.name.as_str(),
-                    mesh,
-                    unwrap,
-                    png,
-                    finish_png: finish.as_deref(),
-                    normal_png: normal.as_deref(),
-                }
-            })
-            .collect();
-        hani_core::export::glb::write(&parts, out)
-    }
-
     /// The exports that carry the paint as a picture: how big the picture
     /// is, the three sizes with the one in use lit, and under it a button
     /// for each format that has one.
@@ -939,7 +736,7 @@ mod tests {
         update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Wide));
         stroke(&mut app);
 
-        app.export(crate::message::ExportFormat::Ply, &path);
+        crate::app::test_support::export_to(&mut app, crate::message::ExportFormat::Ply, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let colours = ply_colours(&std::fs::read(&path).expect("the file should be there"));
         // Near the paint's colour, not exactly it: a stroke has a soft edge.
@@ -970,7 +767,11 @@ mod tests {
         assert_eq!(app.texture_size, 1024, "a size not on offer was taken");
         drop(app.textured_exports());
 
-        app.export(crate::message::ExportFormat::Textured, &path);
+        crate::app::test_support::export_to(
+            &mut app,
+            crate::message::ExportFormat::Textured,
+            &path,
+        );
         assert!(app.status.starts_with("exported"), "{}", app.status);
 
         let obj = std::fs::read_to_string(&path).expect("the OBJ should be there");
@@ -1013,7 +814,7 @@ mod tests {
             Message::Coats(crate::message::CoatsMessage::Varnish(hani_core::paint::Finish::Gloss)),
         );
         update(&mut app, Message::Coats(crate::message::CoatsMessage::VarnishCoat));
-        app.export(crate::message::ExportFormat::Glb, &path);
+        crate::app::test_support::export_to(&mut app, crate::message::ExportFormat::Glb, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
 
         let bytes = std::fs::read(&path).expect("the GLB should be there");
@@ -1055,7 +856,7 @@ mod tests {
         update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Wide));
         stroke(&mut app);
         assert!(covered_voxels(&app) > 0);
-        app.export(crate::message::ExportFormat::ThreeMf, &path);
+        crate::app::test_support::export_to(&mut app, crate::message::ExportFormat::ThreeMf, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let written =
             String::from_utf8_lossy(&std::fs::read(&path).expect("the file should be there"))
@@ -1082,7 +883,7 @@ mod tests {
         stroke(&mut app);
         update(&mut app, Message::TextureSizeChanged(1024));
 
-        app.export(crate::message::ExportFormat::Glb, &path);
+        crate::app::test_support::export_to(&mut app, crate::message::ExportFormat::Glb, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let files: Vec<_> = std::fs::read_dir(&directory)
             .expect("the directory")

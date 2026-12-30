@@ -1023,7 +1023,7 @@ impl Hani {
     /// what was asked for is asked for again by whoever wants it with that
     /// known.
     pub(super) fn after_the_saves(&mut self) -> Task<Message> {
-        // A close waits for the saves left to themselves too.
+        // A close waits for the saves left to themselves too, and for an export.
         if self.saves.under_way()
             || self.shelf.asks()
             || self.window_waiting_to_close().is_some() && self.saves.failed.is_empty()
@@ -1079,6 +1079,17 @@ impl Hani {
         Task::batch(tasks)
     }
 
+    /// An export is over, or was stopped. What closes the window and waited for
+    /// it goes on once the saves are answered too; not if it `failed`, to the
+    /// file and with the words given, as after a save that fails.
+    pub(super) fn after_an_export_waited_for(
+        &mut self,
+        failed: Option<(PathBuf, String)>,
+    ) -> Task<Message> {
+        self.saves.failed.extend(failed.map(|(path, why)| (SaveTo::File(path), why)));
+        if self.saves.owe_an_end() { self.after_the_saves() } else { Task::none() }
+    }
+
     /// What waited for the saves ([`Saves::take_what_waits`]), of which the
     /// status line says no longer that it waits.
     fn take_what_waits(&mut self) -> (bool, Vec<Message>) {
@@ -1114,6 +1125,14 @@ impl Hani {
             return ControlFlow::Continue(message);
         }
         let closes = self.window_closed_by(&message);
+        // Work in no file is asked about before an export is waited for.
+        let asks_first = self.document_unsaved()
+            && matches!(message, Message::CloseRequested(_) | Message::UpdateInstallRequested(_));
+        let exporting = self
+            .exports
+            .on_its_way()
+            .filter(|_| closes.is_some() && !asks_first)
+            .map(|to| format!("waiting for {} to be exported", crate::files::shown_path(to)));
         let asks_for_a_document =
             !matches!(message, Message::DiscardAutosave | Message::OpenChosen(None));
         let reads = self.still_to_be_written(&message);
@@ -1127,7 +1146,8 @@ impl Hani {
             || self.saves.owe_an_end()
             || self.shelf.asks()
             || reads.is_some()
-            || closes.is_some() && self.saves.any_left();
+            || closes.is_some() && self.saves.any_left()
+            || exporting.is_some();
         if !waits {
             return ControlFlow::Continue(message);
         }
@@ -1146,7 +1166,7 @@ impl Hani {
         let last = || self.saves.last_to().map(SaveTo::waiting_words);
         let last_left =
             || self.saves.left.last().map(|save| WaitedFor::ASave(save.place.asked()).words());
-        if let Some(words) = its_file.or_else(last).or_else(last_left) {
+        if let Some(words) = its_file.or_else(last).or_else(last_left).or(exporting) {
             self.status.clone_from(&words);
             self.saves.waits_said = Some(words);
         }

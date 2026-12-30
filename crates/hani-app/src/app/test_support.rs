@@ -30,6 +30,12 @@ pub(super) fn settle_long_work(app: &mut Hani) {
     assert!(!app.long_work.is_running(), "a frame left the answer waiting: {}", app.status);
 }
 
+/// Export to `path`, and wait until the file is there or was refused.
+pub(super) fn export_to(app: &mut Hani, format: ExportFormat, path: &std::path::Path) {
+    app.export(format, path);
+    settle_long_work(app);
+}
+
 /// [`settle_long_work`] for a press that may have begun none, and with nothing
 /// else a frame does but what follows every message.
 pub(super) fn land_what_was_begun(app: &mut Hani) {
@@ -174,18 +180,32 @@ impl std::io::Write for StuckDisk {
     }
 }
 
+/// What keeps the writing thread busy until it is dropped, which notes that it
+/// was: by whoever begins to wait, before they go on, and not by the thread,
+/// which may come to it later.
+#[derive(Debug)]
+pub(super) struct LetGo {
+    waited_for: std::sync::Arc<AtomicBool>,
+    _until: std::sync::mpsc::Sender<()>,
+}
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        self.waited_for.store(true, Ordering::Release);
+    }
+}
+
 /// Keep the writing thread busy until somebody begins to wait for it, so that
 /// what has to wait for it can be seen to have waited: whether anybody has. A
 /// caller that does not wait finds it busy for as long as it looks.
 pub(super) fn busy_until_waited_for(app: &Hani) -> std::sync::Arc<AtomicBool> {
     let waited_for = std::sync::Arc::new(AtomicBool::new(false));
-    let at_the_end = waited_for.clone();
     let (until, let_go) = std::sync::mpsc::channel::<()>();
+    let until = LetGo { waited_for: waited_for.clone(), _until: until };
     app.autosave.writer.until_waited_for.lock().expect("the writer").push(until);
     let _ = app.autosave.writer.start("until waited for", move || {
         // A wait the writer is not told of ends too, and is seen as none.
-        let told = let_go.recv_timeout(NOTHING_WILL_COME) != Err(RecvTimeoutError::Timeout);
-        at_the_end.store(told, Ordering::Release);
+        let _ = let_go.recv_timeout(NOTHING_WILL_COME);
     });
     waited_for
 }

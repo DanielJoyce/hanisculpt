@@ -55,6 +55,7 @@ use std::collections::HashMap;
 use glam::{Vec2, Vec3};
 
 use super::ExportMesh;
+use crate::progress::{Progress, Steps, Stretch};
 
 /// How an unwrap is asked for.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -114,6 +115,11 @@ impl ExportMesh {
     /// is given a chart with the rest, at a single point, and bakes to
     /// nothing.
     pub fn unwrapped(&self, spec: UnwrapSpec) -> Unwrap {
+        self.unwrapped_telling(spec, Progress::default().whole()).expect("nobody stops it")
+    }
+
+    /// [`ExportMesh::unwrapped`]. `None` if it was stopped.
+    pub fn unwrapped_telling(&self, spec: UnwrapSpec, stretch: Stretch<'_>) -> Option<Unwrap> {
         let size = spec.size.max(16);
         let margin = spec.margin.min(size / 8) as f32;
         let count = self.triangles.len();
@@ -126,7 +132,7 @@ impl ExportMesh {
             texels_per_unit: 0.0,
         };
         if count == 0 {
-            return unwrap;
+            return Some(unwrap);
         }
 
         let normals: Vec<Vec3> = self
@@ -141,7 +147,7 @@ impl ExportMesh {
                 (b - a).cross(c - a).normalize_or_zero()
             })
             .collect();
-        let neighbours = neighbours(&self.triangles);
+        let neighbours = neighbours(&self.triangles, stretch.share(0..3, 10))?;
         let reach = spec.widest_turn.clamp(0.1, 1.4).cos();
 
         // Each chart as it is grown: its axis, its triangles, and where each
@@ -171,7 +177,11 @@ impl ExportMesh {
         };
         let mut seeds: Vec<(f32, usize)> = (0..count).map(|t| (flatness(t), t)).collect();
         seeds.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let laying = Steps::new(stretch.share(3..9, 10), count);
         for (_, seed) in seeds {
+            if !laying.goes_on() {
+                return None;
+            }
             if unwrap.chart_of[seed] != u32::MAX {
                 continue;
             }
@@ -188,6 +198,10 @@ impl ExportMesh {
             frontier.push(seed as u32);
             unwrap.chart_of[seed] = chart;
             while let Some(triangle) = frontier.pop() {
+                // One chart may be most of the mesh.
+                if !laying.goes_on_to(triangles.len()) {
+                    return None;
+                }
                 let flat =
                     self.triangles[triangle as usize].map(|v| flatten(self.positions[v as usize]));
                 // The seed is always taken: a chart of one triangle cannot
@@ -209,6 +223,8 @@ impl ExportMesh {
                 }
             }
 
+            // Those told as they were laid were told in whole batches.
+            laying.step(triangles.len() % 1024);
             let mut place = HashMap::new();
             let mut flat = Vec::new();
             let (mut low, mut high) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
@@ -237,6 +253,9 @@ impl ExportMesh {
         let mut fits = 0.0_f32;
         let mut placed = pack(&extents, 0.0, margin, size as f32).expect("charts of no size fit");
         for _ in 0..32 {
+            if !laying.goes_on() {
+                return None;
+            }
             let scale = (fits + too_large) * 0.5;
             match pack(&extents, scale, margin, size as f32) {
                 Some(origins) => {
@@ -268,15 +287,19 @@ impl ExportMesh {
                 triangles: chart.triangles.len(),
             });
         }
-        unwrap
+        Some(unwrap)
     }
 }
 
 /// For each triangle, the triangle across each of its three edges, or
 /// `u32::MAX` where there is none or more than one.
-fn neighbours(triangles: &[[u32; 3]]) -> Vec<[u32; 3]> {
+fn neighbours(triangles: &[[u32; 3]], stretch: Stretch<'_>) -> Option<Vec<[u32; 3]>> {
+    let steps = Steps::new(stretch, triangles.len());
     let mut across: HashMap<(u32, u32), (u32, u32)> = HashMap::with_capacity(triangles.len() * 2);
     for (index, triangle) in triangles.iter().enumerate() {
+        if !steps.goes_on_to(index) {
+            return None;
+        }
         for edge in 0..3 {
             let (a, b) = (triangle[edge], triangle[(edge + 1) % 3]);
             let key = (a.min(b), a.max(b));
@@ -292,22 +315,22 @@ fn neighbours(triangles: &[[u32; 3]]) -> Vec<[u32; 3]> {
             }
         }
     }
-    triangles
-        .iter()
-        .enumerate()
-        .map(|(index, triangle)| {
-            let mut out = [u32::MAX; 3];
-            for edge in 0..3 {
-                let (a, b) = (triangle[edge], triangle[(edge + 1) % 3]);
-                let (one, other) = across[&(a.min(b), a.max(b))];
-                let next = if one == index as u32 { other } else { one };
-                if next < u32::MAX - 1 {
-                    out[edge] = next;
-                }
+    let across = |(index, triangle): (usize, &[u32; 3])| {
+        if !steps.goes_on_to(index) {
+            return None;
+        }
+        let mut out = [u32::MAX; 3];
+        for edge in 0..3 {
+            let (a, b) = (triangle[edge], triangle[(edge + 1) % 3]);
+            let (one, other) = across[&(a.min(b), a.max(b))];
+            let next = if one == index as u32 { other } else { one };
+            if next < u32::MAX - 1 {
+                out[edge] = next;
             }
-            out
-        })
-        .collect()
+        }
+        Some(out)
+    };
+    triangles.iter().enumerate().map(across).collect()
 }
 
 /// The triangles a chart has laid down so far, in its own plane, for asking

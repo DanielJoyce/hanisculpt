@@ -7,6 +7,7 @@ paths:
   - crates/hani-core/tests/
   - crates/hani-app/src/files.rs
   - crates/hani-app/src/app/document_io.rs
+  - crates/hani-app/src/app/exporting.rs
   - crates/hani-app/src/app/autosave.rs
   - crates/hani-app/src/app/saving.rs
   - crates/hani-app/src/app/writer.rs
@@ -45,9 +46,9 @@ paths:
 - **A brick at rest has one form,** in the file and in undo: `Stored` (`brick/stored.rs`), one value, packed or whole, the smallest of them, to the bit. A new channel implements `Block` and `Packs`.
 - **What is saved is everything a stroke can change:** the field, the mask, the paint layers with their flags, and the state the application asks to be kept. A new per-voxel channel or per-body value is saved, loaded, carried through transforms, merge, split and undo, and exported or said not to be, in one pull request.
 - **An imported file is hostile.** `tests/hostile_meshes.rs` feeds broken and enormous input to every reader (`readers()`): a new one joins that list and that of `a_test_a_format!`; a check fails while the two differ. A reader returns a typed refusal, never panics, and checks what a header claims before allocating it.
-- **Exports are held by golden files:** `tests/export_files.rs` against `tests/fixtures/export-cube.*`.
+- **An export is of the press** (`app/exporting.rs`), from a copy beside the window, its files in place together or not at all. Held by golden files, `tests/export_files.rs`.
 - **Print's filament slots are live** (`printed_slots` for 3MF, the application's `palette.rs`), though a sculpt stores none: each is the nearest filament to its colour.
-- **One limit, the bytes** (`io/project/charge.rs`), none on the count of bricks. Every project read whole is held to `Hani::read_room` (`app/read_room.rs`): the ceiling, and what the machine can spare, never under 1 GiB. So refused, a crash net is offered again, last. A count the file has not the bytes for is damage (`Source::could_hold`), so a reader gives the length.
+- **One limit, the bytes** (`io/project/charge.rs`). Every project read whole is held to `Hani::read_room` (`app/read_room.rs`): the ceiling, and what the machine can spare, never under 1 GiB. A count the file has not the bytes for is damage (`Source::could_hold`), so a reader gives the length.
 - **A document is written whole and renamed into place** by `files::Replacement`, off the drawing thread, from a copy, read back first (`Writing`, `app/writer.rs`): a save (`app/saving.rs`) and the autosave. A writer that may come late has a `Turn` (`in_turn`) and ends with `finish_in_turn`: it gives way (`Finished::Overtaken`) to one asked for later.
 - **The engine reads and writes bytes**; pickers, paths and the browser's storage are the application's (`web.rs`, `app/document_io.rs`), every file dialog in `files.rs`. A file is picked with `files::pick` (or `pick_several`) and a `files::Readable` of its kind, which gives a name and bytes, never a path, under the kind's cap, or a `files::Refused`. A picture is decoded by `files::decoded`. A name on a status line goes through `files::shown`, a path `shown_path`, in a narrower place `shown_within`, `shown_path_within`.
 - **Speed:** `benches/import.rs` for a reader, before and after for a large document's save or open.

@@ -15,7 +15,7 @@ use crate::brick::{
 use crate::mask::{self, MaskBrick, MaskField, MaskSlab, PROTECTED, UNMASKED};
 use crate::mesh::{BrickMesh, MeshScratch, mesh_apron, within_cells};
 use crate::paint::field::{PaintBrick, PaintField};
-use crate::progress::Told;
+use crate::progress::{Steps, Told};
 use crate::region::FieldRegion;
 use crate::tally::{self, Grid, Part};
 use crate::undo::{StrokeEdit, loose, unpacked};
@@ -1511,6 +1511,16 @@ impl Volume {
         copy
     }
 
+    /// [`Volume::duplicated`] in the same place, with the layers put together
+    /// as they are here ([`Volume::display_paint`], [`Volume::finish_at`]). Any
+    /// other copy has them put together anew when it is meshed, and until then
+    /// shows none.
+    pub(crate) fn duplicated_as_seen(&self) -> Volume {
+        let mut copy = self.duplicated(IVec3::ZERO);
+        copy.layers.put_together_as(&self.layers);
+        copy
+    }
+
     /// A copy of this field's SHAPE alone: its bricks, at its voxel size,
     /// and nothing of the mask, the paint or its layers. The voxels are
     /// shared until written, as in [`Volume::duplicated`].
@@ -1939,8 +1949,22 @@ impl Volume {
     /// size a full mesh takes over two seconds on one core, and a stroke's
     /// remesh reaches 70 percent of its budget.
     pub fn mesh_bricks(&self, coords: &[BrickCoord], out: &mut [BrickMesh]) {
+        self.mesh_bricks_telling(coords, out, None);
+    }
+
+    /// [`Volume::mesh_bricks`], a step a brick. Stopped, what is not meshed yet
+    /// is left as it was.
+    pub(crate) fn mesh_bricks_telling(
+        &self,
+        coords: &[BrickCoord],
+        out: &mut [BrickMesh],
+        steps: Option<&Steps<'_>>,
+    ) {
         crate::mesh::each_of(coords, out, |coord, scratch, mesh| {
-            self.mesh_brick(*coord, scratch, mesh);
+            if steps.is_none_or(Steps::goes_on) {
+                self.mesh_brick(*coord, scratch, mesh);
+                steps.inspect(|steps| steps.step(1));
+            }
         });
     }
 
