@@ -80,7 +80,7 @@
 //! Under `cargo test` it is alive beside every device handed out here from
 //! the first screen on, and the thread that makes it does not wait for a
 //! turn. Under nextest it cannot meet another test's: of the application's
-//! 2,726 tests, 57 made 58 instances in all (counted by a probe,
+//! 2,812 tests, 59 made 60 instances in all (counted by a probe,
 //! 2026-12-30), and the one test that made two is the one that asks whether
 //! a device can be had beside iced's, one after the other on one thread.
 //!

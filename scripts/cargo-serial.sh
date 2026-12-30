@@ -142,8 +142,9 @@ run_folders_ended() {
 # on standard error.
 #
 # A folder in it that a killed test had shut is opened first. What cannot be
-# removed all the same is said once and left: its `owner` goes, so no later
-# call tries it again, and the caller goes on. (`rm` used to end the call that
+# removed all the same is said and left, and the caller goes on. Its `owner`
+# goes, so no later call tries it again, unless the folder itself cannot be
+# written in: that one is said by every call. (`rm` used to end the call that
 # met one before it came to cargo, issue 599.)
 #
 #   run_folder_remove PREFIX FOLDER PARENT
@@ -156,7 +157,7 @@ run_folder_remove() {
         [ -d "$folder" ] && [ ! -L "$folder" ] && [ -O "$folder" ]; then
         find "$folder" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null || true
         if ! rm -rf -- "$folder"; then
-            rm -f -- "$folder/owner" || true
+            rm -f -- "$folder/owner" 2>/dev/null || true
             printf 'cargo-serial: %q cannot be removed, and is left for you\n' "$folder" >&2
         fi
     else

@@ -360,7 +360,7 @@ fn a_file_marked_not_to_be_written_is_refused() {
 /// is put in place.
 #[test]
 fn a_file_marked_meanwhile_has_no_room() {
-    let folder = Scratch::new("marked-meanwhile");
+    let folder = Scratch::new("replacing-marked-meanwhile");
     let path = folder.join("model.png");
     std::fs::write(&path, "the old one").unwrap();
     let ready = Replacement::begin(&path, Links::Follow).unwrap().ready().unwrap();

@@ -881,6 +881,7 @@ EOF
 chmod +x "$toy/no-rm/rm"
 dead_run shut
 TMPDIR="$toy/dead/shut" serial "$toy/a" run
+[ "$(id -u)" != 0 ] || echo "note    the next rule holds for root whether the folder is opened or not"
 rule "a killed run's folder goes, though a test had shut one in it" not test -e "$toy/dead/shut/hani-test-home.abcdef"
 dead_run stays
 TMPDIR="$toy/dead/stays" PATH="$toy/no-rm:$PATH" serial "$toy/a" run

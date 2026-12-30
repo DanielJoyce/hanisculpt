@@ -51,6 +51,24 @@ impl Scratch {
         }
     }
 
+    /// Whether `path` is of something in a folder this process made in the
+    /// temporary directory, as it is written: a link in one is, whatever it
+    /// leads to, and a path that climbs out by `..` is not.
+    pub fn holds(path: &Path) -> bool {
+        let Ok(rest) = path.strip_prefix(std::env::temp_dir()) else { return false };
+        let parts: Option<Vec<&str>> = rest
+            .components()
+            .map(|part| match part {
+                std::path::Component::Normal(part) => part.to_str(),
+                _ => None,
+            })
+            .collect();
+        let own = format!("-{}-", std::process::id());
+        parts.is_some_and(|parts| {
+            parts.len() > 1 && parts[0].starts_with("hani-") && parts[0].contains(&own)
+        })
+    }
+
     /// Takes the folder away now, as a drop does: a folder in it that a test
     /// shut is opened up first, so that it is not left behind. For a folder
     /// that is never dropped (one kept in a `static` for a whole process).

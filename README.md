@@ -1157,7 +1157,7 @@ env HANI_DUMP_FRAMES=/tmp cargo nextest run -p hani-gpu --test offscreen
 To open what the export tests write in a slicer, name a folder to leave it in:
 
 ```fish
-env HANI_EXPORT_TO=/tmp/exported cargo nextest run -p hani-core --test export_files
+env HANI_EXPORT_TO=/tmp/exported cargo nextest run -p hani-core --test export_files --success-output immediate
 ```
 
 [`docs/`](docs/) is the long version: a guide to each part of the code

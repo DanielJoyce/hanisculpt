@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 /// This test links the crate without the `test-support` feature under
 /// `cargo test -p hani-core`, so it takes the file itself.
 #[path = "../src/testing/scratch.rs"]
+#[allow(dead_code)] // what only the application's tests ask of it
 mod scratch;
 
 use glam::Vec3;

@@ -834,9 +834,8 @@ pub(crate) fn open(slicer: &Path, model: &Path) -> Result<(), String> {
         return Err(format!("{extension} is not a model this can hand over"));
     }
 
-    std::process::Command::new(slicer)
-        .arg(model)
-        .spawn()
+    crate::outside::program(slicer)
+        .and_then(|mut slicer| slicer.arg(model).spawn())
         .map(|_| ())
         .map_err(|why| format!("{} would not start ({why})", slicer.display()))
 }
@@ -1220,20 +1219,20 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn only_a_model_file_is_handed_over() {
         // The guard that keeps this from becoming a way to open an arbitrary
         // file with an arbitrary program.
         //
-        // `/usr/bin/true` and not `/bin/true`, which macOS does not have.
-        // Windows gets `cmd.exe`. All that the passing cases need is that it
-        // is there and starts. It must also say nothing: what a slicer writes
-        // goes where this program's own output goes, past the test runner,
-        // and an `echo` here cut another test's line in two in CI.
-        let slicer = if cfg!(target_os = "windows") {
-            PathBuf::from(r"C:\Windows\System32\cmd.exe")
-        } else {
-            PathBuf::from("/usr/bin/true")
-        };
+        // `/usr/bin/true` and not `/bin/true`, which macOS does not have,
+        // by a link in the test's own folder, as nothing else is started
+        // (`outside.rs`). All that the passing cases need is that it is there
+        // and starts. It must also say nothing: what a slicer writes goes
+        // where this program's own output goes, past the test runner, and an
+        // `echo` here cut another test's line in two in CI.
+        let folder = Scratch::new("slicer-opened");
+        let slicer = folder.join("slicer");
+        std::os::unix::fs::symlink("/usr/bin/true", &slicer).expect("a link");
         assert!(open(&slicer, Path::new("/tmp/x.hani")).is_err());
         assert!(open(&slicer, Path::new("/tmp/x")).is_err());
         assert!(open(&slicer, Path::new("/tmp/x.sh")).is_err());

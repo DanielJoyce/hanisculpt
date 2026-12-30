@@ -206,9 +206,9 @@ pub(super) fn app() -> Hani {
 }
 
 /// An application whose files are kept in folders no other application of
-/// the run is given, empty, and gone with it (`Places::of_its_own`): for a test that writes a settings file, so
-/// that what it writes is not read by the next test to build an
-/// application on its thread, as [`app`]'s folders are
+/// the run is given, empty, and gone with it (`Places::of_its_own`): for a
+/// test that writes a settings file, so that what it writes is not read by the
+/// next test to build an application on its thread, as [`app`]'s folders are
 /// (`Places::of_this_test`).
 pub(super) fn app_of_its_own() -> Hani {
     app_of_its_own_over(MODEL_RADIUS_MM)
