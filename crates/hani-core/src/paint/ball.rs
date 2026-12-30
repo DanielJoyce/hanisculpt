@@ -230,10 +230,10 @@ pub(crate) fn field_read_within(voxel: f32, radius_mm: f32) -> f32 {
 
 /// How far from a change to the field a film is put together again, over a
 /// field of `voxel` mm and with a pooling that reaches `radius_mm`,
-/// millimetres. Short of [`field_read_within`], on purpose: past it a film
-/// was seen to be off by one unit of 255 in 7 to 15 voxels, in 3 of 1500
-/// random sequences, and reaching as far as the field is read took the wash
-/// of `shape_costs` 1.7 s to follow a stroke in place of 0.7 s, measured.
+/// millimetres. Short of [`field_read_within`], on purpose: reaching as far
+/// as the field is read took the wash of `shape_costs` 1.7 s to follow a
+/// stroke in place of 0.7 s, measured. It is rounded up to whole bricks
+/// ([`Volume::films_near_touched`]).
 fn restack_reach(voxel: f32, radius_mm: f32) -> f32 {
     reach_for(radius_mm, voxel) * 2.0
 }

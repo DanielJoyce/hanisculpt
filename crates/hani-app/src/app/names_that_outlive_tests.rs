@@ -1123,7 +1123,8 @@ fn bodies_drawn_apart_go_with_their_document() {
 
 /// The rest that names a row or a point of the document that went: points
 /// measured, the folder whose soft joins are up, a row held to be dragged,
-/// and the question whether a model that lay down is to be stood up.
+/// the question whether a model that lay down is to be stood up, and the
+/// plate the overhangs were told from.
 #[test]
 fn what_is_measured_shown_or_asked_goes_with_its_document() {
     let kept = kept("360-rest");
@@ -1143,9 +1144,11 @@ fn what_is_measured_shown_or_asked_goes_with_its_document() {
         update(&mut app, Message::BodySelected(body));
         app.hover = Some(Vec3::ZERO);
         app.hover_body = Some(body);
+        app.overhang.plate = Some(((app.history.revision(), app.doc.world_bounds()), 0.0));
         assert!(app.row_drag.is_some(), "{road:?}: no row was taken up");
         road.take(&mut app, &kept);
         assert!(app.hover.is_none() && app.hover_body.is_none(), "{road:?}: the ring stayed");
+        assert!(app.overhang.plate.is_none(), "{road:?}: the old model's plate stayed");
         assert!(app.measure.from.is_none(), "{road:?}: a point of the old model stayed");
         assert!(app.measure.armed, "{road:?}: the measure was put down");
         assert!(app.orient_prompt.is_none(), "{road:?}: the question outlived its model");

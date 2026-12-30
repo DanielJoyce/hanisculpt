@@ -297,6 +297,10 @@ impl Hani {
         // and a mask brick count would then hit each other's cache and the
         // card would stand there naming the wrong percentage.
         self.mask_card = None;
+        // So is the overhang view's plate, on the history's count and the
+        // bounds: the workbench's history counts from nothing as this one
+        // did, and the bounds are to a whole brick.
+        self.overhang.plate = None;
         // The ring's point on the surface, and the body it was on: the next
         // move of the pointer finds them again.
         self.hover = None;

@@ -11,6 +11,7 @@ use proptest::prelude::*;
 use super::background_tests::{HIGH, LOW, VOXEL, in_background, rods, shown};
 use crate::paint::layers::Blend;
 use crate::testing::Patience;
+use crate::undo::StrokeEdit;
 use crate::volume::Volume;
 
 /// What is done to a body between two frames.
@@ -26,6 +27,9 @@ enum Step {
         radius: f32,
         adds: bool,
     },
+    /// The last stroke not yet undone put back as it was, with no frame
+    /// between it and what comes next.
+    Undo,
     /// Paint laid on the active layer over a box round here.
     Paint {
         at: Vec3,
@@ -57,7 +61,8 @@ enum Step {
 }
 
 impl Step {
-    fn take(self, volume: &mut Volume) {
+    /// Taken on `volume`; `strokes` holds the strokes an undo can take back.
+    fn take(self, volume: &mut Volume, strokes: &mut Vec<StrokeEdit>) {
         let layers = volume.layers().metas().len();
         match self {
             Step::Frames(turns) => {
@@ -66,7 +71,14 @@ impl Step {
                 }
             }
             Step::SendOff => send_off(volume),
-            Step::Sculpt { at, radius, adds } => sculpt(volume, at, radius, adds),
+            Step::Sculpt { at, radius, adds } => {
+                strokes.extend(sculpt(volume, at, radius, adds));
+            }
+            Step::Undo => {
+                if let Some(stroke) = strokes.pop() {
+                    volume.apply_edit(stroke);
+                }
+            }
             Step::Paint { at, tone } => {
                 let (lo, hi) = volume.voxel_bounds(at - 1.2, at + 1.2);
                 volume.edit_paint(lo, hi, |_, _, _, _| [tone, 255 - tone, 90, 255]);
@@ -111,15 +123,16 @@ fn send_off(volume: &mut Volume) {
     }
 }
 
-fn sculpt(volume: &mut Volume, at: Vec3, radius: f32, adds: bool) {
+fn sculpt(volume: &mut Volume, at: Vec3, radius: f32, adds: bool) -> Option<StrokeEdit> {
     volume.begin_stroke();
     let grown = Vec3::splat(radius + 0.4);
     volume.edit_box(at - grown, at + grown, move |p, old| {
         let ball = ((p - at).length() - radius) / VOXEL;
         if adds { old.min(ball) } else { old.max(-ball) }
     });
-    drop(volume.end_stroke());
+    let stroke = volume.end_stroke();
     volume.take_dirty(&mut Vec::new());
+    stroke
 }
 
 fn show(volume: &mut Volume, layer: usize, shown: bool) {
@@ -165,14 +178,16 @@ fn washed() -> Volume {
 fn differ(steps: &[Step]) -> Option<(usize, u8)> {
     let mut at_once = washed();
     at_once.take_dirty(&mut Vec::new());
+    let mut strokes = Vec::new();
     for step in steps {
-        step.take(&mut at_once);
+        step.take(&mut at_once, &mut strokes);
         at_once.take_dirty(&mut Vec::new());
     }
     let mut later = washed();
     let settled = in_background(|| {
+        let mut strokes = Vec::new();
         for step in steps {
-            step.take(&mut later);
+            step.take(&mut later, &mut strokes);
         }
         settles(&mut later)
     });
@@ -218,6 +233,21 @@ fn a_ball_let_go_while_it_is_read_is_read_again() {
         clay(-2.9),
         Step::Reach(crate::paint::occlusion::POOLING_REACH),
     ];
+    assert_eq!(differ(&steps), Some((0, 0)));
+}
+
+/// A stroke undone, a brush that asks for the shape before any frame, and
+/// another stroke: the brush found the relief out of date and began an empty
+/// one, so that no chunk near the second stroke was held to be marked, and
+/// the films there waited for what nobody worked out.
+#[test]
+fn a_stroke_undone_and_a_brush_that_asks_leave_no_film_waiting() {
+    let carve = |x: f32| Step::Sculpt { at: Vec3::new(x, 0.1, 0.0), radius: 0.6, adds: false };
+    let ask = Step::Ask { at: Vec3::ZERO, ball: 0.7 };
+    let (read, drawn) = (Step::Finish, Step::Frames(2));
+    // Nothing waits before the undo, which is what a first stroke that is
+    // still being read would hide.
+    let steps = [read, drawn, carve(1.0), read, drawn, Step::Undo, ask, carve(3.0)];
     assert_eq!(differ(&steps), Some((0, 0)));
 }
 
@@ -320,6 +350,7 @@ fn step() -> impl Strategy<Value = Step> {
         3 => Just(Step::SendOff),
         4 => (at(), 0.3f32..0.9, any::<bool>())
             .prop_map(|(at, radius, adds)| Step::Sculpt { at, radius, adds }),
+        2 => Just(Step::Undo),
         2 => (at(), any::<u8>()).prop_map(|(at, tone)| Step::Paint { at, tone }),
         2 => prop::sample::select(vec![Blend::Normal, Blend::Wash, Blend::Glaze, Blend::Contrast])
             .prop_map(Step::Add),
@@ -341,9 +372,11 @@ proptest! {
 
     /// Whatever is done while the relief is worked out, the frames after it
     /// come to an end, with the paint shown that is shown when every relief
-    /// is worked out as it is asked for: to one unit of 255, which is what
-    /// a film just past `restack_reach` of a change can be off by, whichever
-    /// way the relief is worked out.
+    /// is worked out as it is asked for: to one unit of 255, which a few
+    /// voxels in a few of a thousand sequences are off by. There it is the
+    /// kept relief that differs and not how far the films are put together
+    /// again: from a relief worked out anew they are the same. Why it
+    /// differs is not known.
     #[test]
     fn whatever_comes_while_the_shape_is_read_the_films_end_right(
         steps in prop::collection::vec(step(), 1..10),
