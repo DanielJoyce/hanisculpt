@@ -3,8 +3,8 @@
 //! A lock on a file that says which copy of the application has something:
 //! the updater's, over the whole of an install (`update/apply.rs`), and a
 //! crash net's, over its name for as long as a copy writes there
-//! (`app/net.rs`). And, for the tests, which of their processes makes the
-//! starting ball's meshes that the rest read (`app/starting_ball.rs`).
+//! (`app/net.rs`). And, for the tests, which of their processes makes what
+//! the rest read (`app/kept_by_tests.rs`).
 //!
 //! `std::fs::File::try_lock`: `flock(LOCK_EX | LOCK_NB)` on Unix and
 //! `LockFileEx` with `LOCKFILE_FAIL_IMMEDIATELY` on Windows; `lock` and
