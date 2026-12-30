@@ -588,7 +588,9 @@ mod tests {
                 let heights = Heights::under(&volume, &relief, centre, frame, half);
                 let stamp = Draped::on(&relief, &heights, centre, frame, half, 1.0, turned)
                     .expect("a stamp");
-                join.stamp(&mut volume, &stamp).expect("a stamp this size fits");
+                // The displacement alone: what does not reach the body is
+                // taken off after it (`solid/loose.rs`).
+                join.displace(&mut volume, &stamp).expect("a stamp this size fits");
                 every_voxel(&mut plain, &stamp);
             }
             assert_same_bits(&volume, &plain, "stamped by its blocks, and with every voxel asked");

@@ -42,7 +42,9 @@
 //! the ground is taken to go on level from what there is beside it. What the
 //! map raises there stands out past the end as it would on a model that went
 //! on, with an underside about two voxels under that ground ([`Draped`]'s
-//! `displaced`), and where the map does nothing nothing is set down.
+//! `displaced`), and where the map does nothing nothing is set down. A part
+//! that lies wholly past the end, joined to nothing, is taken off again
+//! (`solid/loose.rs`).
 //!
 //! # Up and down, and a difference
 //!
@@ -78,7 +80,7 @@
 //! What a voxel held before the stroke is read where the stroke's undo
 //! record has it ([`VoxelEdit::since`]), and only near what the stamp
 //! changes (`relief/coarse.rs`, issue 281). The bound is kept as one on what
-//! a move of a drag may cost, and whether it is still wanted is issue 282's.
+//! a move of a drag may cost.
 
 mod coarse;
 #[cfg(test)]
@@ -597,6 +599,15 @@ impl Heights {
         }
     }
 
+    /// The deepest and the highest ground there can be under a stamp of
+    /// `half` voxels from its middle to its edge: what fits on this fits on
+    /// any ([`Draped::samples`]), and nothing is measured to know it. As far
+    /// as is looked, and the last step of a ray.
+    pub fn worst(half: f32) -> Self {
+        let far = 1.0 + OUTSIDE / half;
+        Self { span: (-far, far), ..Self::flat() }
+    }
+
     /// The surface of `volume` **as it was before the open stroke**,
     /// measured from the plane through `centre` that `frame` spans (its
     /// `x` across the square, its `y` up it, its `z` out of it), over a
@@ -609,6 +620,47 @@ impl Heights {
     /// It was taken to be that far down, and a shape over the end of a model
     /// was draped down a cliff that is not there (issue 707).
     pub fn under(volume: &Volume, relief: &Relief, centre: Vec3, frame: Mat3, half: f32) -> Self {
+        let (reach, rows) = Self::measured(volume, relief, centre, frame, half, true);
+        let (mut values, mut bare): (Vec<f32>, Vec<bool>) =
+            rows.into_flattened().into_iter().unzip();
+        let span = (values.iter())
+            .fold((0.0_f32, 0.0_f32), |(least, most), at| (least.min(*at), most.max(*at)));
+        if bare.contains(&true) {
+            go_on(&mut values, &bare);
+        } else {
+            bare.clear();
+        }
+        Self { reach, values, bare, span }
+    }
+
+    /// The deepest ground there can be ([`Heights::worst`]), and the highest
+    /// there is: what fits on this fits on what [`Heights::under`] finds, for
+    /// far less. The ground is above the square only where a point of the
+    /// square is in the body, so each point outside it is one read.
+    pub fn under_at_worst(
+        volume: &Volume,
+        relief: &Relief,
+        centre: Vec3,
+        frame: Mat3,
+        half: f32,
+    ) -> Self {
+        let (_, rows) = Self::measured(volume, relief, centre, frame, half, false);
+        let most = rows.as_flattened().iter().fold(0.0_f32, |most, (at, _)| most.max(*at));
+        let (deepest, _) = Self::worst(half / volume.voxel_size()).span;
+        Self { span: (deepest, most), ..Self::flat() }
+    }
+
+    /// How far the points measured reach, and for each, a row at a time, the
+    /// height of the ground and whether there is none under it. With `below`
+    /// false a point outside the body is not looked under.
+    fn measured(
+        volume: &Volume,
+        relief: &Relief,
+        centre: Vec3,
+        frame: Mat3,
+        half: f32,
+        below: bool,
+    ) -> (f32, Vec<[(f32, bool); HEIGHT_CELLS + 1]>) {
         let reach = 1.0 + relief.lean.clamp(0.0, 1.0);
         let voxel = volume.voxel_size();
         let side = HEIGHT_CELLS + 1;
@@ -626,6 +678,9 @@ impl Heights {
                 // Outside the body the surface is below, and inside it
                 // above.
                 let way = if start > 0.0 { -1.0 } else { 1.0 };
+                if way < 0.0 && !below {
+                    continue;
+                }
                 let (mut along, mut last) = (0.0_f32, start);
                 let mut found = None;
                 while along.abs() < half {
@@ -648,17 +703,7 @@ impl Heights {
             }
             heights
         };
-        let rows: Vec<_> = (0..side).into_par_iter().map(measured).collect();
-        let (mut values, mut bare): (Vec<f32>, Vec<bool>) =
-            rows.into_flattened().into_iter().unzip();
-        let span = (values.iter())
-            .fold((0.0_f32, 0.0_f32), |(least, most), at| (least.min(*at), most.max(*at)));
-        if bare.contains(&true) {
-            go_on(&mut values, &bare);
-        } else {
-            bare.clear();
-        }
-        Self { reach, values, bare, span }
+        (reach, (0..side).into_par_iter().map(measured).collect())
     }
 
     /// Whether the model ends in the cell of the grid that holds a point of
@@ -1069,9 +1114,32 @@ impl Join {
     /// A stamp whose box is more than one may be is not set down, and the
     /// body is as it was before the call: [`TooBig`], which
     /// [`Draped::fits`] says beforehand.
+    ///
+    /// What does not reach the body is not set down, where the model ends
+    /// under the stamp (`solid/loose.rs`). For stamps that are set down
+    /// together, one in each mirror, [`Join::stamp_all`]: what joins a part of
+    /// one may be another.
+    pub fn stamp(&mut self, volume: &mut Volume, stamp: &Draped<'_>) -> Result<(), TooBig> {
+        self.stamp_all(volume, std::slice::from_ref(stamp))
+    }
+
+    /// [`Join::stamp`] for each of `stamps`, or for none if one is too big.
+    pub fn stamp_all(&mut self, volume: &mut Volume, stamps: &[Draped<'_>]) -> Result<(), TooBig> {
+        if !stamps.iter().all(|stamp| stamp.fits(volume)) {
+            return Err(TooBig);
+        }
+        for stamp in stamps {
+            self.displace(volume, stamp)?;
+        }
+        if stamps.iter().any(|stamp| !stamp.heights.bare.is_empty()) {
+            super::loose::take_off(volume);
+        }
+        Ok(())
+    }
+
     #[contracts::debug_requires(volume.is_recording(), "a stamp displaces the body as it was before the stroke, which is the open stroke's undo record")]
     #[contracts::debug_ensures(ret.is_ok() || !old(stamp.fits(volume)), "a stamp is refused only for its size")]
-    pub fn stamp(&mut self, volume: &mut Volume, stamp: &Draped<'_>) -> Result<(), TooBig> {
+    fn displace(&mut self, volume: &mut Volume, stamp: &Draped<'_>) -> Result<(), TooBig> {
         let Some((lo, hi)) = stamp.reach(volume) else {
             return Ok(());
         };
@@ -1344,6 +1412,36 @@ mod tests {
         assert!(top_at(&again, 0.0, 0.0) > 5.0, "the horn does not stand on the ball");
         again.begin_stroke();
         drop(again.end_stroke());
+    }
+
+    /// Whatever the ground, a stamp's box is no bigger than on the worst there
+    /// can be: on none, on a ball, inside a wall, turned every which way.
+    #[test]
+    fn no_ground_is_worse_than_the_worst() {
+        let mut wall = Volume::new(1.0);
+        wall.edit_voxels(IVec3::splat(-60), IVec3::new(70, 120, 120), |_, at, _| {
+            (at.x - 65.0).clamp(INSIDE, OUTSIDE)
+        });
+        let relief = Relief::for_small_stamps(&BuiltInMap::Horn.map()).expect("a shape");
+        for (which, body) in [Volume::new(1.0), ball(), wall].iter().enumerate() {
+            for half in [5.0, 31.0, 70.0] {
+                for turn in 0..12 {
+                    let turn = turn as f32 * 0.7;
+                    let frame = Mat3::from_euler(glam::EulerRot::XYZ, turn, turn * 1.7, turn);
+                    let samples = |heights: Heights| {
+                        Draped::on(&relief, &heights, CENTRE, frame, half, 1.0, false)
+                            .expect("a stamp")
+                            .samples(body)
+                    };
+                    let found = samples(Heights::under(body, &relief, CENTRE, frame, half));
+                    let near = Heights::under_at_worst(body, &relief, CENTRE, frame, half);
+                    let near = samples(near);
+                    assert!(found <= near, "body {which}, {half} at {turn}: {found} of {near}");
+                    let worst = samples(Heights::worst(half));
+                    assert!(found <= worst, "body {which}, {half} at {turn}: {found} of {worst}");
+                }
+            }
+        }
     }
 
     /// A stamp whose box is more than one may be is not set down: it says
