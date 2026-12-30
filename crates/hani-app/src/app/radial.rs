@@ -223,7 +223,7 @@ mod tests {
         update(
             &mut app,
             Message::FieldSet(
-                "symmetry.radial",
+                "symmetry.radial".into(),
                 Box::new(Message::Radial(RadialMessage::Copies(6.0))),
                 crate::ui::Release::Owed(Box::new(Message::Radial(RadialMessage::CopiesDone))),
             ),
@@ -241,7 +241,7 @@ mod tests {
     /// What the copies' slider sends for a step held (`ui.rs`).
     fn copies_step(copies: f32) -> Message {
         Message::FieldSet(
-            "symmetry.radial",
+            "symmetry.radial".into(),
             Box::new(Message::Radial(RadialMessage::Copies(copies))),
             crate::ui::Release::Owed(Box::new(Message::Radial(RadialMessage::CopiesDone))),
         )
@@ -260,7 +260,7 @@ mod tests {
         update(&mut app, Message::Turn(TurnMessage::Moved(iced::Point::new(20.0, 20.0))));
         update(&mut app, Message::Turn(TurnMessage::Left));
         update(&mut app, copies_step(6.0));
-        update(&mut app, Message::FieldReleased("symmetry.radial"));
+        update(&mut app, Message::FieldReleased("symmetry.radial".into()));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "the hover split the drag");
         assert_eq!(app.symmetry_settings().radial(), 6);
         update(&mut app, Message::Undo);

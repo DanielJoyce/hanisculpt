@@ -652,7 +652,7 @@ impl Hani {
             // After the cut's own message on purpose: an eviction that took
             // a deleted body with it outranks a count of bricks.
             if let Some(entry) = outcome.entry {
-                self.commit(entry, format!("cut {region}{body_count}"));
+                self.commit(entry, BodyInHand::Stays, format!("cut {region}{body_count}"));
             }
             self.show_what_was_taken(taken);
             self.remesh_dirty();

@@ -47,10 +47,10 @@ use iced::{Element, Length};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::Hani;
 use super::insert_brushes::Group;
 use super::maps::{self, MapName, MapOf};
 use super::models::{Fineness, Model, Ready};
+use super::{BodyInHand, Hani};
 use crate::message::{AddMessage, MapsMessage, Message, PanelSection};
 use crate::theme;
 
@@ -1217,10 +1217,11 @@ impl Hani {
         // Its planes through its own middle. See `app/symmetry_frame.rs`.
         self.frame_at_middle(id);
         let done = format!("added {name}");
-        self.commit(Entry::new(vec![Change::NodeAdded { at, id }]), done);
         // A folder in hand is put down, as by any body added (issue 364). The
         // body it was set down on stays in hand, for the next drag on it.
         self.body_picked();
+        let in_hand = BodyInHand::Was(active);
+        self.commit(Entry::new(vec![Change::NodeAdded { at, id }]), in_hand, done);
         self.status = format!("{name} added as a body of its own");
         self.remesh_dirty();
         self.refresh_overlay();

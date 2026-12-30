@@ -216,7 +216,7 @@ impl Hani {
         let body = self.doc.active();
         let edit = self.doc.active_volume_mut().flip_mask_polarity();
         let done = format!("inverted the mask on {}", self.active_body_name());
-        self.commit(Entry::stroke(body, edit), done.clone());
+        self.commit(Entry::stroke(body, edit), BodyInHand::Stays, done.clone());
         // The picture follows from `publish_mask_view`, which `update` runs
         // after every message: the polarity is a uniform and not a vertex
         // attribute, so there is deliberately nothing to remesh. The thumbnail
@@ -248,7 +248,11 @@ impl Hani {
     /// put the picture back in step with it.
     fn commit_whole_mask(&mut self, body: NodeId, previous: MaskField, done: String) {
         self.status = done.clone();
-        self.commit(Entry::new(vec![Change::WholeMask { body, mask: Box::new(previous) }]), done);
+        self.commit(
+            Entry::new(vec![Change::WholeMask { body, mask: Box::new(previous) }]),
+            BodyInHand::Stays,
+            done,
+        );
         self.thumbs.geometry_changed(body);
         self.remesh_dirty();
     }
@@ -559,7 +563,7 @@ impl Hani {
             None => done.clone(),
             Some(_) => format!("{done}: {}", split_advice(touched_active, touched)),
         };
-        self.commit(Entry::new(changes), done);
+        self.commit(Entry::new(changes), BodyInHand::Stays, done);
     }
 
     /// Split the active body in two along its mask.
@@ -1494,7 +1498,8 @@ mod mask_verb_tests {
         let mut app = masked();
         let before = stored_mask(&app);
         let entries = app.history.stats().undo_entries;
-        update(&mut app, Message::FieldEdited("mask.amount", "0.6".to_string()));
+        let typing = app.mask_amount_number().typing("0.6");
+        update(&mut app, typing);
         let entered = app.mask_amount_number().submitted();
         update(&mut app, entered);
         assert!(app.mask_grab.is_none(), "the amount entered left the filter open");
@@ -1515,7 +1520,7 @@ mod mask_verb_tests {
         update(
             &mut app,
             Message::FieldSet(
-                "mask.amount",
+                "mask.amount".into(),
                 Box::new(Message::MaskAmountChanged(0.6)),
                 crate::ui::Release::Owed(Box::new(Message::MaskAmountReleased)),
             ),
@@ -1624,7 +1629,7 @@ mod mask_verb_tests {
         let mut twin = masked();
         update(&mut twin, amount_step(0.3));
         update(&mut twin, amount_step(0.6));
-        update(&mut twin, Message::FieldReleased("mask.amount"));
+        update(&mut twin, Message::FieldReleased("mask.amount".into()));
 
         let mut app = masked();
         let entries = app.history.stats().undo_entries;
@@ -1633,7 +1638,7 @@ mod mask_verb_tests {
         update(&mut app, amount_step(0.6));
         update(&mut app, Message::Frame);
         update(&mut app, Message::Frame);
-        update(&mut app, Message::FieldReleased("mask.amount"));
+        update(&mut app, Message::FieldReleased("mask.amount".into()));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for one drag");
         assert_eq!(stored_mask(&app), stored_mask(&twin), "the frames made the filter compound");
     }
@@ -1673,7 +1678,7 @@ mod mask_verb_tests {
         let mut twin = masked();
         update(&mut twin, amount_step(0.3));
         update(&mut twin, amount_step(0.6));
-        update(&mut twin, Message::FieldReleased("mask.amount"));
+        update(&mut twin, Message::FieldReleased("mask.amount".into()));
         stored_mask(&twin)
     }
 
@@ -1690,7 +1695,7 @@ mod mask_verb_tests {
             update(&mut app, message.clone());
         }
         update(&mut app, amount_step(0.6));
-        update(&mut app, Message::FieldReleased("mask.amount"));
+        update(&mut app, Message::FieldReleased("mask.amount".into()));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "{what} split the drag");
         assert!(stored_mask(&app) == unbroken, "{what} made the filter compound");
     }
@@ -1763,7 +1768,7 @@ mod mask_verb_tests {
         let mut app = masked();
         let original = stored_mask(&app);
         update(&mut app, amount_step(0.3));
-        update(&mut app, Message::FieldReleased("mask.amount"));
+        update(&mut app, Message::FieldReleased("mask.amount".into()));
         let first = stored_mask(&app);
         assert_ne!(first, original, "the first change moved nothing");
         update(&mut app, amount_step(0.6));

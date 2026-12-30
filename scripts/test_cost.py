@@ -73,9 +73,11 @@ from typing import NamedTuple
 # 132, 1.21 times; the engine 438 s for 403, 1.09 times; hostile_meshes 21 s
 # for 18, 1.17 times. Each cap is its old one times its factor, so that each
 # keeps the room it had (arithmetic): 800 to 1,340, 122 to 148, 450 to 490
-# and 24 to 28.
+# and 24 to 28. Then the starting ball's meshes were kept on disk (issue 840):
+# the application's tests took 735 s of processor time for 800 on a four-core
+# container, one run each way, so its cap is 1,340 times that (arithmetic).
 CAPS = {
-    "hanisculpt": 1340,
+    "hanisculpt": 1230,
     "hani_core": 490,
     "offscreen": 148,
     "hostile_meshes": 28,
