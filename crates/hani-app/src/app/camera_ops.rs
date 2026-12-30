@@ -154,18 +154,18 @@ impl Hani {
         // old ones, the near and far planes among them (issue 672).
         // `publish_camera` is safe to call from here because it does not
         // itself call back into this function.
-        //
-        // Where the distance stands, the figures alone are published, and the
-        // target is left where it is: this runs after every remesh, and a
-        // model carved smaller than the target is far out, or a copy of one
-        // body put on the workbench, moved the view with nobody touching it.
-        // The next gesture contains the target, as it always has.
-        let clamped =
+        self.camera.distance =
             self.camera.distance.clamp(self.camera.min_distance(), self.camera.max_distance());
-        if clamped != self.camera.distance {
-            self.camera.distance = clamped;
+        let mut published = self.shared.camera_snapshot();
+        published.set_lattice(self.doc.voxel_size(), radius);
+        if published != self.camera {
+            // The view itself was moved, here or by the caller.
             self.publish_camera();
         } else {
+            // The two figures alone: nobody moved the view, so nothing here
+            // may. `publish_camera` contains the target, and the model may
+            // have grown smaller round it: a body deleted, or a copy of the
+            // body in hand on the workbench, jerked the view.
             self.shared.set_camera(self.camera);
         }
     }
@@ -661,6 +661,32 @@ mod free_camera_tests {
         );
     }
 
+    /// The model grown smaller round the view does not move the view: the
+    /// renderer is told the new size, and the target stays where the user put
+    /// it until they move it themselves.
+    #[test]
+    fn a_body_deleted_does_not_move_the_view() {
+        let mut app = app();
+        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        let (centre, radius) = app.document_ball();
+        app.camera.target = centre + Vec3::X * radius * 0.9;
+        app.publish_camera();
+        let before = app.camera;
+        assert_eq!(app.shared.camera_snapshot(), before);
+
+        update(&mut app, Message::BodyDeleted);
+        if app.pending_delete.is_some() {
+            update(&mut app, Message::BodyDeleteConfirmed);
+        }
+        assert_eq!(app.doc.body_count(), 1, "{}", app.status);
+        let (centre, radius) = app.document_ball();
+        assert!(before.target.distance(centre) > radius, "the target is still in the model's ball");
+
+        assert_eq!(app.camera.target, before.target, "the view moved");
+        assert_ne!(app.camera, before, "the camera was not told the new size");
+        assert_eq!(app.shared.camera_snapshot(), app.camera, "the renderer was not told");
+    }
+
     /// The arithmetic of [`OrbitCamera::zoom_by_about`] is exactly invertible,
     /// which is what lets the wheel arm anchor the way in without the way out
     /// having to undo anything by hand.
@@ -806,28 +832,6 @@ mod free_camera_tests {
             "a background drag walked the target from {target:?} to {:?}",
             app.camera.target
         );
-    }
-
-    /// The model measured anew, as after every remesh, does not move the
-    /// view: a target that a smaller model leaves outside stays where it is
-    /// until a gesture, and what is drawn through is what the application
-    /// has.
-    #[test]
-    fn a_model_measured_anew_does_not_move_the_view() {
-        let mut app = crate::app::test_support::with_ball(MODEL_RADIUS_MM);
-        app.camera.target = Vec3::X * 28.0;
-        app.publish_camera();
-        app.doc = hani_core::Document::from_volume({
-            let mut small = Volume::new(app.doc.voxel_size());
-            small.seed_sphere(Vec3::ZERO, 1.0);
-            small
-        })
-        .into();
-        app.refresh_camera_lattice();
-        assert_eq!(app.camera.target, Vec3::X * 28.0, "the view moved by itself");
-        assert_eq!(app.shared.camera_snapshot(), app.camera);
-        app.publish_camera();
-        assert!(app.camera.target.x < 27.0, "a gesture left it at {}", app.camera.target);
     }
 
     /// The camera's floor and far plane are in the document's units, so a

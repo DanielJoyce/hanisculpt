@@ -339,7 +339,6 @@ impl SharedFrame {
     }
 
     /// The camera the renderer has been told to draw through.
-    #[cfg(test)]
     pub fn camera_snapshot(&self) -> OrbitCamera {
         *self.camera.lock().expect("shared frame poisoned")
     }

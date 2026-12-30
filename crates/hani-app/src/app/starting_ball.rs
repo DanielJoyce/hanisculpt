@@ -5,15 +5,23 @@
 //!
 //! The application makes it anew each time. **The tests keep one** and hand
 //! out copies, which share its dense bricks until they are written
-//! (`hani_core::Voxels`): thousands of them each start the application, and a
-//! copy costs its map and not its 40 MB of voxels (issue 649). A user would
-//! have 16 ms for it at New sculpt, and up to 40 MB held for as long as the
-//! application runs that no figure counts, so there it is not kept.
+//! (`hani_core::Voxels`): a copy costs its map and not its 40 MB of voxels
+//! (issue 649). A user would have 16 ms for it at New sculpt, and up to 40 MB
+//! held for as long as the application runs that no figure counts, so there
+//! it is not kept.
 //!
 //! **They keep its meshes too,** and each start hands copies of them on. A
 //! start that meshed the whole ball took 41 ms of processor time and takes 5
-//! with the kept ones, and a run of the suite has some 4,600 of them (measured
-//! in the dev profile, on four threads; issue 631).
+//! with the kept ones (measured in the dev profile, on four threads; issue
+//! 631).
+//!
+//! **What is kept lasts as long as its process.** Under `cargo test` that was
+//! the whole suite's run, some 4,600 starts. Under cargo-nextest, which the
+//! tests run under since 2026-12-29, each test is a process: the first start
+//! of a test makes the ball and its meshes, and only the later starts of that
+//! same test (a document closed and opened, an application started twice)
+//! take copies. docs/PERFORMANCE.md, "A process a test", has what that
+//! costs.
 
 use glam::Vec3;
 use hani_core::Volume;

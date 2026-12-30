@@ -80,6 +80,7 @@ CASES = [
     (["scripts/gate_reach.py"], WHOLE),
     (["scripts/gate_names.py"], WHOLE),
     (["scripts/cargo-serial.sh"], WHOLE),
+    ([".config/nextest.toml"], WHOLE),
     # What no row names, beside something that one does.
     (["README.md", "scripts/trees.sh"], WHOLE),
     (["new-folder/x.md"], WHOLE),
@@ -315,8 +316,9 @@ class WhatTheSourcesRead(unittest.TestCase):
 
 
 # A cargo that builds nothing: it says what crates there are, says that it
-# finished (the gate fails a step whose cargo did not), and "runs" the one test
-# each crate has if a name given is in its name.
+# finished (the gate fails a step whose cargo did not), and "runs" under
+# nextest the one test each crate has if a name given is in its name, the
+# renderer's in its binary `offscreen`.
 CARGO = """#!/usr/bin/env python3
 import os, sys
 arguments = sys.argv[1:]
@@ -326,23 +328,22 @@ if arguments[0] == "metadata":
     print(open(os.environ["FAKE_METADATA"]).read())
 else:
     print("    Finished `dev` profile in 0s", file=sys.stderr)
-if arguments[0] == "test":
+if arguments[:2] == ["nextest", "run"]:
     if os.environ.get("FAKE_EDIT"):
         was = open(os.environ["FAKE_EDIT"]).read()
         open(os.environ["FAKE_EDIT"], "a").write("edited\\n")
         if os.environ.get("FAKE_BACK"):
             open(os.environ["FAKE_EDIT"], "w").write(was)
-    test = arguments[2].replace("-", "_") + "::only"
+    crate = arguments[3]
+    test = crate.replace("-", "_") + "::only"
     names = arguments[arguments.index("--") + 1:] if "--" in arguments else []
     ran = not names or any(name in test for name in names)
-    if arguments[2] == "hani-gpu":
-        print("     Running tests/offscreen.rs (x)")
-    if os.environ.get("FAKE_UNREAD") == arguments[2]:
-        print("test hidden::one ... ok")
+    binary = "hani-gpu::offscreen" if crate == "hani-gpu" else crate
+    if os.environ.get("FAKE_UNREAD") == crate:
+        print(f"        PASS [   0.001s] (1/2) {crate} hidden::one")
     if ran:
-        how = " - should panic" if arguments[2] == "hani-core" else ""
-        print(f"test {test}{how} ... ok")
-    print(f"test result: ok. {int(ran)} passed; 0 failed; 0 ignored; 0 measured")
+        print(f"        PASS [   0.001s] (1/1) {binary} {test}")
+    print(f"     Summary [   0.002s] {int(ran)} tests run: {int(ran)} passed, 0 skipped")
 """
 
 
@@ -408,9 +409,23 @@ class TheNames(unittest.TestCase):
             self.assertEqual(gate_names.where(names, crates), answer, names)
 
     def test_a_log_names_what_was_not_read(self):
-        log = "running 4 tests\ntest a ... ok\ntest b - should panic ... ok\ntest c ... ignored, slow\n"
-        log += "test d ... FAILED\ntest result: FAILED. 2 passed\n"
-        self.assertEqual(gate_names.unread(log, {"--lib": {"a"}, "--test t": {"d"}}), ["b", "c"])
+        log = "        PASS [   0.010s] (1/4) a x::a\n        PASS [   0.020s] (2/4) a b\n"
+        log += "        SLOW [> 60.000s] a::bin/a slow\n     SIGSEGV [   1.000s] (3/4) a::t c\n"
+        log += "        FAIL [   0.100s] (4/4) a::t d\n     Summary [   1.000s] 4 tests run: 2 passed\n"
+        log += "        FAIL [   0.100s] (4/4) a::t d\n"
+        # As CI writes it, with CARGO_TERM_COLOR=always.
+        log += "\x1b[32;1m        PASS\x1b[0m [   2.739s] (5/5) \x1b[35;1ma::t\x1b[0m \x1b[34;1me\x1b[0m\n"
+        self.assertEqual(gate_names.unread(log, {"--lib": {"x::a"}, "--test t": {"d"}}), ["b", "c", "e"])
+        self.assertEqual(
+            gate_names.ran(log),
+            {
+                ("a", "x::a"): "PASS",
+                ("a", "b"): "PASS",
+                ("a::t", "c"): "SIGSEGV",
+                ("a::t", "d"): "FAIL",
+                ("a::t", "e"): "PASS",
+            },
+        )
 
     def test_every_file_of_the_crates_with_a_test_is_read(self):
         seen = set()
@@ -621,7 +636,7 @@ class TheGate(ARepository):
         with open(log, encoding="utf-8") as file:
             asked = file.read().splitlines()
         return done.returncode, done.stdout + done.stderr, [
-            line.split(" ", 1)[1] for line in asked if line.startswith("test ")
+            line.removeprefix("nextest run ") for line in asked if line.startswith("nextest run ")
         ]
 
     def test_with_no_argument_it_is_the_whole_gate(self):
