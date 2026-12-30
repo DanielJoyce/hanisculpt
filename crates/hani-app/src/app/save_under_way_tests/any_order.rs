@@ -11,6 +11,7 @@
 use iced_runtime::futures::BoxStream;
 use iced_runtime::futures::futures::StreamExt;
 use proptest::prelude::*;
+use std::sync::OnceLock;
 use std::task::{Context, Poll, Waker};
 
 use super::closing::{a_long_wait, until_the_card};
@@ -53,6 +54,20 @@ struct Held {
     left_at: Option<u64>,
 }
 
+/// The two files there are at first, and their digests: made once, since they
+/// are the same for every run.
+fn at_first() -> &'static [(Vec<u8>, u64); 2] {
+    static FILES: OnceLock<[(Vec<u8>, u64); 2]> = OnceLock::new();
+    FILES.get_or_init(|| {
+        let folder = Scratch::new("any-order-files");
+        [30.0, 35.0].map(|radius| {
+            let path = folder.join("ball.hani");
+            with_ball(radius).save_project(&path);
+            (std::fs::read(&path).expect("the file saved"), in_file(&path))
+        })
+    })
+}
+
 struct Run {
     it: Running,
     names: [PathBuf; NAMES],
@@ -84,9 +99,10 @@ impl Run {
         #[cfg(not(unix))]
         let link = real.clone();
         let names = [real.join("a.hani"), real.join("b.hani"), link.join("a.hani")];
-        with_ball(30.0).save_project(&names[0]);
-        with_ball(35.0).save_project(&names[1]);
-        let newest = [in_file(&names[0]), in_file(&names[1])];
+        for (name, (file, _)) in names.iter().zip(at_first()) {
+            std::fs::write(name, file).expect("a file there is at first");
+        }
+        let newest = at_first().each_ref().map(|(_, digest)| *digest);
         Self {
             it,
             names,
