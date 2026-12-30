@@ -180,7 +180,7 @@ impl Hani {
             .slots
             .iter()
             .map(|slot| {
-                let colour = slot.swatch().into_rgba8();
+                let colour = slot.colour.swatch().into_rgba8();
                 [colour[0], colour[1], colour[2]]
             })
             .collect()
@@ -439,28 +439,44 @@ impl Hani {
         }
     }
 
-    /// What a fill did, on the status line.
+    /// What the drag of a Fill has done, on the status line: all its fills
+    /// together, and after it what stops the last, `filled`, where the
+    /// pointer is now. That one of them stopped at the limit stays said, for
+    /// it is why some of the area is bare.
     pub(super) fn say_what_was_filled(&mut self, filled: hani_core::paint::fill::Filled) {
         use hani_core::paint::fill::Ended;
-        match filled.ended {
-            Ended::AtTheLimit => {
-                self.status = format!(
+        let poured = &mut self.painting.poured;
+        poured.voxels += filled.voxels;
+        poured.at_the_limit |= filled.ended == Ended::AtTheLimit;
+        // Any refusal that comes this far is of the ceiling itself, a copy's
+        // share having been given back (`Hani::pour_colour`).
+        if let (Ended::PastTheCeiling(past), Some(area)) = (filled.ended, filled.refused) {
+            poured.refused = Some((past, area));
+        }
+        let at_the_limit = poured.at_the_limit;
+        let stands = !poured.said.is_empty() && poured.said == self.status;
+        let did = (poured.voxels > 0).then(|| format!("filled {} voxels", poured.voxels));
+        let refused = match filled.ended {
+            Ended::PastTheCeiling(past) => Some(super::ceiling::past_words("the fill", past)),
+            Ended::OnTheMask => Some(format!(
+                "a fill stops where the mask is half or more, as on {} here",
+                self.active_body_name()
+            )),
+            Ended::RanOut | Ended::AtTheLimit => at_the_limit.then(|| {
+                format!(
                     "the fill stopped at {FILL_LIMIT} voxels of surface: nothing on the model \
                      stopped it sooner. Coat the body paints all of it"
-                );
-            }
-            Ended::OnTheMask => {
-                self.status =
-                    format!("the mask on {} holds the fill off here", self.active_body_name());
-            }
-            Ended::RanOut if filled.voxels > 0 => {
-                self.status = format!("filled {} voxels", filled.voxels);
-            }
-            Ended::RanOut => {}
-            Ended::PastTheCeiling(past) => {
-                self.status = super::ceiling::past_words("the fill", past);
-            }
-        }
+                )
+            }),
+        };
+        self.status = match (did, refused) {
+            (Some(did), Some(refused)) => format!("{did}; {refused}"),
+            (Some(said), None) | (None, Some(said)) => said,
+            // Off what stopped it, with nothing filled.
+            (None, None) if stands => String::new(),
+            (None, None) => return,
+        };
+        self.painting.poured.said.clone_from(&self.status);
     }
 
     /// TOUCH, on Paint's Tool tab under PAINT IN HAND while the paint brush
@@ -1032,7 +1048,7 @@ mod tests {
         let directory = Scratch::new("paint-3mf");
         let path = directory.join("painted.3mf");
         let mut app = app();
-        let second = app.palette.slots[1].swatch().into_rgba8();
+        let second = app.palette.slots[1].colour.swatch().into_rgba8();
         let colour = [second[0], second[1], second[2]];
         update(&mut app, Message::Painting(crate::message::PaintingMessage::Colour(colour)));
         // A broad full middle, so that much of the stroke is the colour

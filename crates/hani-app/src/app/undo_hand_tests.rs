@@ -79,7 +79,9 @@ const MOVES: [(&str, Step, Step); 9] = [
         "join what was placed",
         |app| {
             let folder = combined(app);
-            app.inserts.placed = Some(folder);
+            let at = app.doc.index_of(folder).expect("its row");
+            let [body, shape] = [1, 2].map(|on| app.doc.nodes()[at + on].id);
+            app.inserts.placed = vec![super::placed::Placed::of(folder, body, shape)];
         },
         Hani::finish_placed,
     ),
@@ -156,6 +158,44 @@ fn an_undo_of_a_split_answered_with_another_body_in_hand_gives_that_one_back() {
     assert_eq!(in_hand(&app), other, "{}", app.status);
     update(&mut app, Message::Redo);
     assert_eq!(in_hand(&app), part, "{}", app.status);
+}
+
+/// The line under the model says when the hand goes to another body, which it
+/// does though you have picked one since, and that the one it goes to is not
+/// drawn; and says nothing of it where the hand stays.
+#[test]
+fn an_undo_that_moves_the_hand_says_to_which_body() {
+    let mut app = three();
+    let [first, middle] = [0, 1].map(|at| app.doc.nodes()[at].id);
+    let middle_name = app.body_name(middle);
+    let deleted = format!("deleted {middle_name}");
+    update(&mut app, Message::BodyDeleted);
+    let after_name = app.body_name(app.doc.active());
+
+    update(&mut app, Message::BodySelected(first));
+    update(&mut app, Message::SoloEntered(first));
+    update(&mut app, Message::Undo);
+    let hidden = format!("undid: {deleted}; {middle_name} in hand, hidden by solo");
+    assert_eq!(app.status, hidden);
+    assert_eq!(app.solo, Some(first), "the undo left solo");
+    update(&mut app, Message::SoloExited);
+    update(&mut app, Message::Redo);
+    assert_eq!(app.status, format!("redid: {deleted}; {after_name} in hand"));
+    update(&mut app, Message::Undo);
+    assert_eq!(app.status, format!("undid: {deleted}; {middle_name} in hand"));
+
+    // Solo of the body that goes is no solo by the time it is said.
+    update(&mut app, Message::SoloEntered(middle));
+    update(&mut app, Message::Redo);
+    assert_eq!(app.status, format!("redid: {deleted}; {after_name} in hand"));
+    update(&mut app, Message::Undo);
+
+    // The hand stays, and nothing is said of it.
+    let in_hand = app.active_body_name();
+    update(&mut app, Message::BodyVisibilityToggled(first));
+    update(&mut app, Message::Undo);
+    assert_eq!(app.active_body_name(), in_hand);
+    assert!(app.status.starts_with("undid: ") && !app.status.contains("in hand"), "{}", app.status);
 }
 
 /// A body with nothing in it has no brick to mesh, so that no finished mesh

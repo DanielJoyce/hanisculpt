@@ -105,7 +105,12 @@ impl Hani {
         // Stretched and squeezed, the gradient is off one; every brush after
         // reads it.
         deformed.redistance();
-        if self.swap_in(body, deformed) {
+        let done = match how.kind {
+            DeformKind::Twist => "twisted",
+            DeformKind::Bend => "bent",
+            DeformKind::Taper => "tapered",
+        };
+        if self.swap_in(body, deformed, format!("{done} {name}")) {
             let what = match how.kind {
                 DeformKind::Twist => format!("twisted {name} {:.0}°", how.amount),
                 DeformKind::Bend => format!("bent {name} {:.0}°", how.amount),
@@ -201,6 +206,41 @@ mod tests {
         assert!(app.doc.active_volume().sample_world(near_top) > 0.0, "{}", app.status);
         update(&mut app, Message::Undo);
         assert!(app.doc.active_volume().sample_world(near_top) < 0.0, "undo puts it back");
+    }
+
+    /// A body bent has the shape of a distance again, as every brush after
+    /// reads it, and nothing is left drawn where it was: a bend moves a bar
+    /// out of bricks it had (issue 672).
+    #[test]
+    fn a_bent_body_is_a_distance_again_and_is_drawn_where_it_is_alone() {
+        let mut app = crate::app::test_support::with_ball(4.0);
+        let voxel = app.doc.voxel_size();
+        let mut bar = hani_core::Volume::new(voxel);
+        let half = Vec3::new(3.0, 30.0, 3.0);
+        let (lo, hi) = bar.voxel_bounds(-half - 2.0, half + 2.0);
+        bar.edit_voxels(lo, hi, |_, at, _| {
+            let past = at.abs() - half;
+            let outside = past.max(Vec3::ZERO).length();
+            (outside + past.max_element().min(0.0)) / voxel
+        });
+        let body = app.doc.active();
+        app.doc.replace_volume(body, bar).expect("the ball");
+        app.rebuild_everything();
+        let mut screen = crate::app::let_go_tests::Screen::of(&mut app);
+
+        update(&mut app, Message::Deform(DeformMessage::Kind(DeformKind::Bend)));
+        update(&mut app, Message::Deform(DeformMessage::Amount(90.0)));
+        let how = app.deform.deformation();
+        let mut bent = app.doc.active_volume().deformed(how).expect("a bend");
+        update(&mut app, Message::Deform(DeformMessage::Applied));
+        assert!(app.status.starts_with("bent"), "{}", app.status);
+        screen.draws(&mut app, "a bend");
+        let differs = |volume: &hani_core::Volume| {
+            hani_core::testing::voxels_that_differ(volume, app.doc.active_volume()).0
+        };
+        assert!(differs(&bent) > 0, "a bend leaves a distance as it is");
+        bent.redistance().expect("a bend changes how steep the field is");
+        assert_eq!(differs(&bent), 0, "the bent field is no distance");
     }
 
     /// Issue 682: a body with no length along the axis is refused, in words,

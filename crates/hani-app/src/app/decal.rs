@@ -106,7 +106,10 @@ pub(super) struct DecalState {
     pub own: Vec<Held>,
     /// The folder they are kept in. `None` where there is none, as in a
     /// browser, or before [`DecalState::kept`] has read it.
-    directory: Option<PathBuf>,
+    pub(super) directory: Option<PathBuf>,
+    /// The settings file of the built-in pictures' slots; `None` where
+    /// `directory` is.
+    pub(super) built_in_file: Option<PathBuf>,
     gesture: Option<Gesture>,
     /// The stack before a dab made its decal layer, for the one entry.
     made_layer: Option<Before>,
@@ -116,9 +119,33 @@ pub(super) struct DecalState {
 }
 
 impl Default for DecalState {
-    /// The six that come with the application, and none of the user's own.
+    /// The six that come with the application, in their own colours, and
+    /// none of the user's own.
     fn default() -> Self {
-        let kept = super::decal_slots::built_in_kept();
+        Self {
+            chosen: DecalPick::BuiltIn(BuiltInPicture::Star),
+            as_stamp: false,
+            soft: 0.0,
+            built_in: BUILT_IN.clone(),
+            own: Vec::new(),
+            directory: None,
+            built_in_file: None,
+            gesture: None,
+            made_layer: None,
+            #[cfg(test)]
+            last_size: 0.0,
+        }
+    }
+}
+
+impl DecalState {
+    /// The user's own pictures, from their folder in `places`, and the
+    /// built-in ones with their slots as its settings have them.
+    pub(super) fn kept(places: &crate::paths::Places) -> Self {
+        let directory = places.data_file(DIRECTORY);
+        let own = directory.clone().map(load_all).unwrap_or_default();
+        let built_in_file = places.config_file(super::decal_slots::BUILT_IN_FILE);
+        let kept = super::decal_slots::built_in_kept(built_in_file.as_deref());
         let built_in = BUILT_IN
             .iter()
             .map(|held| {
@@ -129,27 +156,7 @@ impl Default for DecalState {
                 held.clone().set_as(lines)
             })
             .collect();
-        Self {
-            chosen: DecalPick::BuiltIn(BuiltInPicture::Star),
-            as_stamp: false,
-            soft: 0.0,
-            built_in,
-            own: Vec::new(),
-            directory: None,
-            gesture: None,
-            made_layer: None,
-            #[cfg(test)]
-            last_size: 0.0,
-        }
-    }
-}
-
-impl DecalState {
-    /// The user's own pictures, from their folder in `places`.
-    pub(super) fn kept(places: &crate::paths::Places) -> Self {
-        let directory = places.data_file(DIRECTORY);
-        let own = directory.clone().map(load_all).unwrap_or_default();
-        Self { own, directory, ..Self::default() }
+        Self { own, directory, built_in_file, built_in, ..Self::default() }
     }
 
     /// The picture chosen: the star when what was chosen is not there.
@@ -189,10 +196,6 @@ impl DecalState {
             .map(|gesture| gesture.preview.iter().map(|(_, colour)| *colour).collect())
             .unwrap_or_default()
     }
-}
-
-pub(super) fn directory() -> Option<PathBuf> {
-    crate::paths::data_file(DIRECTORY)
 }
 
 /// A picture file as a picture, and its name.

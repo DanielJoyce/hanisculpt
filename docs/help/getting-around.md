@@ -83,7 +83,8 @@ Rest the pointer on a button to see what it does.
     HOLLOW AND EXTRACT, RESOLUTION and SIZE AND FACING in Print. STRUCTURE
     adds, deletes, duplicates, merges, splits and groups bodies and shows
     them all. A body added in Sculpt leaves the tool in hand as it was:
-    switch to Transform to move it. RESHAPE holds bulk, gain and Deform.
+    switch to Transform to move it. RESHAPE holds bulk, gain, Deform
+    and Smooth.
     In Paint the tab is
     **Layers**, with LAYERS (with each layer's *Metal* and *Chrome*),
     FILM (*Pooling*, *Pooling reach* and *Sparkle*), COATS and VARNISH;
@@ -180,8 +181,9 @@ Rest the pointer on a button to see what it does.
   paint brush, and so does a line drawn on the Stroke strip or the mask's
   strip that is used as its button comes up: the ring and the bar show
   what the stroke is doing until the button comes up. **Ctrl** or **Alt**
-  held carves instead of adding, and with the mask in hand unmasks. A
-  stroke's direction too is as it was when the button went down.
+  held carves instead of adding, and with the mask in hand unmasks. Which
+  way a stroke goes is as it was when the button went down too, for all of
+  these.
 - **In Paint, Shift blends the paint** and never changes the shape,
   whichever touch is picked: see *Blending paint*, in *Paints*.
 - **Each tool keeps its own size, strength and falloff**: each sculpt
@@ -253,7 +255,9 @@ Rest the pointer on a button to see what it does.
 - Radial copies round an axis that misses the body are refused, as a
   mirror plane that misses it is.
 - **M** picks the mask: masked parts are protected from brushes, and a softly
-  painted mask protects softly.
+  painted mask protects softly. The line across a soft edge, where the
+  tint steps, is where the mask is half: a *Fill* stops there, and
+  *Extract* and *Split off* cut there.
 - **Masking both sides of a thin part, or one.** With the mask's **Brush**,
   **Through** on the bar is on to begin with: a stroke masks an ear, a wing
   or a cloak on both sides at once. Off, it masks the side the brush is on,
@@ -270,17 +274,19 @@ Rest the pointer on a button to see what it does.
   take: an open line the whole of its left, and a closed shape what it
   circles, all the way through, or as deep as the model it circles with
   **Through** turned off. **Flip** masks the other side, and
-  **Edit** keeps the line up until **Apply**. The edge is softened over
-  two voxels. The shading shows what will be masked, as it does for the
-  cut.
+  **Edit** keeps the line up until **Apply**. **Feather** is how far the
+  mask fades either side of the line, in voxels: wider than the shape
+  itself, and no part of it is wholly masked. The shading shows what will be
+  masked, as it does for the cut.
   - Held when the line is used: **Ctrl** or **Alt** unmasks; **Shift**
     softens the mask's edges inside the region, one pass of the mask's
-    *Blur*. The pen's eraser and its Smooth button do the same. A line
-    used as its button comes up softens if Shift or the Smooth button was
-    held when that drag began; one used by **Apply**, **Enter** or the
-    click that finishes it, if it is held at that press.
+    *Blur*. The pen's eraser and its Invert and Smooth buttons
+    do the same. A line used as its button comes up goes by what was held
+    when that drag began; one used by **Apply**, **Enter** or the click
+    that finishes it, by what is held at that press.
   - The brush's radius, strength, falloff and pattern are greyed while a
-    shape is chosen, and the pen's pressure and tilt go by. With a mirror on, the mirror's side is masked too.
+    shape is chosen, and the pen's pressure and tilt go by. With a mirror
+    on, the mirror's side is masked too.
   - Each use is one step to undo, and the mask stays in hand.
 - **A stroke along a line.** With a brush in hand, in Sculpt or Paint,
   **Stroke** on the bar over the view offers **Drawn**, **Line**,
@@ -337,9 +343,16 @@ Rest the pointer on a button to see what it does.
   - What is drawn is the cable's centre and radius; the *Soft join*
     where it meets the model is not drawn.
 - **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere puts them away. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
-- A brush changed from the one on the palette says so beside its name.
+- A brush changed from the one on the palette says so beside its name,
+  which goes on being the name of the brush *Save* writes over: Draw with
+  *Stamp* turned on is *Draw, changed*.
   *Save* keeps the change in it, *Save as new…* keeps it under a new name,
-  and *Revert* puts the brush back as it was kept. A new brush needs a
+  and *Revert* puts the brush back as it was kept. Most brushes that come
+  with the application say nothing of their size or strength, and take up
+  the ones in hand. Change either after taking such a brush up and it is a
+  change like any other: *Save* gives the brush that size or strength as its
+  own, and *Revert* puts back the one it was taken up at. The application
+  starts with Draw as it was last saved. A new brush needs a
   name no brush has, in capitals or not: with one that is taken nothing
   is kept, and the name stays to be changed. *Save* never turns a
   brush into another kind (one that shapes the surface, sets down a part,
@@ -348,11 +361,17 @@ Rest the pointer on a button to see what it does.
   it under the part's own name. *Revert* takes Draw back up.
   A brush that came with the application and was saved over comes back
   as it came with *Restore the one that came with it*, under the palette.
+- *Import*, under *+ Add a brush*, takes in brush files and writes over no
+  brush of yours. A brush you already have, the same in every setting, is
+  passed over. One that has the name of another brush and differs from it
+  comes in under the name with a number, *Clay 2*, and the status line says
+  how many were renamed.
 - Brushes you keep under names of their own are under *Yours* on the
   palette. One saved over a brush that came with the application stays
   in that brush's place, its name marked `*`. In Transform *Yours* shows
   your brushes that add, a part kept there among them; your sculpting
-  brushes are under it in Sculpt.
+  brushes are under it in Sculpt, and *+ Add a brush* is greyed in
+  Transform until a part is in hand.
 - A brush can lay a picture across its tip, or press one as a stamp. *Add a
   picture…* takes in a PNG or JPEG of your own, up to 64 MB, 8192
   pixels a side and 256 MB once decoded: bright is high. It is kept and listed with the others from then on, and a brush
@@ -478,9 +497,9 @@ brush's stroke are drawn the same way.
   spins.
 - **Escape** puts away the line being drawn, and a second Escape puts the
   tool down. Undo leaves a line that is up where it is.
-- The cut's shape, its Edit and its Through, the mask's, Part's Edit, the
-  revolve's shape and Edit, and a brush's Edit, are kept for the next
-  time. Flip is not, nor a brush's Stroke.
+- The cut's shape, its Edit and its Through, the mask's and its Feather,
+  Part's Edit, the revolve's shape and Edit, and a brush's Edit, are kept
+  for the next time. Flip is not, nor a brush's Stroke.
 
 ### Revolving a line
 
@@ -499,22 +518,27 @@ brush's stroke are drawn the same way.
 - A **closed** line is spun as it is, with no caps to the axis, into a
   ring: a loop beside the axis makes a doughnut. A closed line that
   crosses the axis is refused, and so is one too thin to make a solid.
-- The axis is **sticky**: whatever of the line is drawn within a few
-  pixels of it, on either side, is taken as on it. A loop drawn down the
+- The axis is **sticky**: whatever of the line is drawn within four
+  pixels of it on the screen, on either side, is taken as on it. That is
+  more of the model zoomed out, and less zoomed in: zoom in to leave a
+  narrow hole down the middle. A loop drawn down the
   axis and out round one side spins into a solid with no hole down its
   middle, though the hand wandered a little either side of the axis.
   Further across than that, a closed line crosses the axis.
 - A Freehand line begun or ended at the axis stays **open**, however near
   its two ends come: the axis closes it. Draw a ball's outline from the
   top of the axis round to its foot, and it spins into a ball. Away from
-  the axis, ends let go near each other close the line, as elsewhere.
+  the axis, a loop closes when it comes back near where it began. A small
+  ball's outline drawn a little off the axis stays open, and the axis
+  closes it.
 - With Edit on, a line refused stays up, with the reason on the status
   line: drag its points to mend it and press **Revolve** again. With Edit
   off it goes.
 - The new body is one undo. Escape puts away the line, and a second
   Escape the axis. Taking up another tool, or leaving Transform, puts the
   axis away, and so does taking up measuring; putting the axis up puts
-  away another tool's line, which the status line says. Starting or
+  away another tool's line, which the status line says, and a part in hand,
+  which Place takes up again. Starting or
   opening a document drops the line and leaves the axis up.
 
 ## Bodies
@@ -563,7 +587,8 @@ up to 64 MB, 8192 pixels a side and 256 MB once decoded).
 It arrives as tall as the model, centred on it and standing behind it as
 that view sees it. Opacity, width, across, up and depth move it; *Flip*
 mirrors it; *Shown* hides it without losing it. The model is always drawn
-over the pictures, wherever they stand. *Floor* draws a grid under the
+over the pictures, wherever they stand. Give the model another working size
+and the pictures grow or shrink with it. *Floor* draws a grid under the
 lowest point of the model, a line every round number of millimetres.
 
 ## Insert brushes
@@ -612,7 +637,8 @@ under the plane will be inside the model.
 In Sculpt, a shape you drag out is **placed**: it sits beside the body in a
 folder that combines them (see Boolean groups above). It is joined into the
 body when you set down the next one or choose another brush, or with Bake. Undo
-after that puts it back to placed. With Ctrl or Alt held the shape is cut
+after that puts it back to placed. A folder you have added a row to, or taken
+one out of, is yours: only Bake joins it. With Ctrl or Alt held the shape is cut
 out of the body instead, and that is done at once. *Soft join* rounds
 where the shape meets the body, one voxel unless you set it, and draws
 together shapes nearer each other than its width, touching or not: at one
@@ -680,8 +706,9 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
 ## Undo, saving and files
 
 - **Ctrl+Z** undoes a whole stroke or action at a time, and **Ctrl+Shift+Z**
-  redoes it. If the action put another body in hand, as a *Delete* or a
-  *Merge down* does, the undo puts the one from before it back in hand.
+  redoes it. The status line says what was undone or redone. If the action put
+  another body in hand, as a *Delete* or a *Merge down* does, the undo puts
+  the one from before it back in hand, and the status line names it.
 - A sculpt is saved as one `.hani` file holding everything: the bodies, the
   mask, the paint and its layers, and the reference pictures. A file made
   by an older build does not open, and nor does a file damaged in any part:

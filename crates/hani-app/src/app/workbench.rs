@@ -60,6 +60,9 @@ pub(super) struct Bench {
     /// (`app/saving.rs`).
     pub(super) unsaved: bool,
     pub(super) project_path: Option<std::path::PathBuf>,
+    /// The shapes placed in it that could not be joined, which wait there
+    /// (`app/placed.rs`).
+    placed: Vec<super::placed::Placed>,
     piece: Piece,
 }
 
@@ -127,8 +130,18 @@ impl Hani {
         // Whatever gesture is in flight is on the document being set aside
         // (or the piece about to go), and ends there before the piece is
         // made of it (`app/flush.rs`).
+        let ended = self.end_gestures();
+        // And a shape placed in the document is joined in it, the insert in
+        // hand being put away for the piece (issue 360). One that could not
+        // be is set aside with the document. One placed on a piece goes with
+        // the piece.
+        if !self.on_the_bench() && self.placing_in().is_some() {
+            self.done_placing();
+        }
+        let placed = std::mem::take(&mut self.inserts.placed);
         let (doc, paid) =
             self.replace_document(|app| Document::from_volume(app.test_piece(piece)).into());
+        let paid = Task::batch([ended, paid]);
         match &mut self.bench {
             Some(bench) => bench.piece = piece,
             None => {
@@ -138,6 +151,7 @@ impl Hani {
                     camera: self.camera,
                     unsaved: self.unsaved,
                     project_path: self.project_path.take(),
+                    placed,
                     piece,
                 }));
             }
@@ -168,6 +182,8 @@ impl Hani {
         // history goes with it (`app/flush.rs`).
         let (_piece, paid) = self.replace_document(|_| bench.doc);
         self.history = bench.history;
+        // What the piece's history let go went with the piece.
+        self.let_a_body_go = false;
         // Through the lens as it is now, which may have changed on the
         // bench: the same size at the target (`app/view_lens.rs`).
         self.camera = bench.camera.with_lens(self.camera.lens());
@@ -175,6 +191,9 @@ impl Hani {
         self.publish_camera();
         self.unsaved = bench.unsaved;
         self.project_path = bench.project_path;
+        // What waits in it waits again, but for one whose folder is gone.
+        self.inserts.placed = bench.placed;
+        self.forget_what_does_not_wait();
         self.swapped();
         self.status = "back at the model, with the brush in hand".to_string();
         paid
@@ -182,18 +201,12 @@ impl Hani {
 
     /// What every swap of the document owes the rest of the application.
     fn swapped(&mut self) {
-        // What was in hand that names a body or a point of the other
-        // document.
-        self.inserts.put_away();
-        self.measure = super::measure::MeasureState::default();
+        // The bench is for the brush: a shape in hand is put away with the
+        // swap, for the brush under it, and so is the measure. What names a
+        // body or a point of the other document went in `replace_document`.
+        self.put_the_part_away();
+        self.measure.armed = false;
         self.rebuild_everything();
-        // A row's picture is kept by the row's number, and the two
-        // documents number their rows alike.
-        let bodies: Vec<_> =
-            self.doc.nodes().iter().filter(|node| node.is_body()).map(|node| node.id).collect();
-        for body in bodies {
-            self.thumbs.geometry_changed(body);
-        }
         self.refresh_overlay();
     }
 
@@ -348,6 +361,36 @@ mod tests {
         app
     }
 
+    /// A deleted body let go is said of the push that let it go, and not each
+    /// time the document's own history is put back; and one the piece's
+    /// history let go is nobody's to be told of back at the model.
+    #[test]
+    fn coming_back_from_the_bench_says_no_body_went() {
+        use crate::app::test_support::with_a_deleted_body_next_to_go;
+        let back = "back at the model, with the brush in hand";
+        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        with_a_deleted_body_next_to_go(&mut app);
+        stroke(&mut app);
+        assert!(app.status.contains("deleted body"), "the fixture let none go: {}", app.status);
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        assert!(app.status.starts_with("on the workbench"), "{}", app.status);
+        update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+        assert_eq!(app.status, back);
+
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        with_a_deleted_body_next_to_go(&mut app);
+        // A stroke in hand still, which ends as the bench is left.
+        let at = |x: f32| iced::Vector::new(x, 300.0);
+        let pressed =
+            PointerEvent::Pressed { button: PointerButton::Left, position: at(400.0), size: SIZE };
+        update(&mut app, Message::Pointer(pressed));
+        update(&mut app, Message::Pointer(PointerEvent::Moved { position: at(430.0), size: SIZE }));
+        let gone = app.history.stats().dropped_bodies;
+        assert_eq!(gone, 0, "the stroke ended before the bench was left");
+        update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+        assert_eq!(app.status, back);
+    }
+
     /// The workbench sets the document aside whole and puts it back
     /// whole: its bodies, bit for bit, its undo history, its unsaved work
     /// and the view of it. What is done on the bench is done to the piece
@@ -405,8 +448,8 @@ mod tests {
         assert_eq!(app.unsaved, unsaved);
         assert_eq!(seen_from(&app.camera), seen_from(&camera), "the view of the document moved");
         assert_eq!(app.status, "back at the model, with the brush in hand");
-        // The brush made on the bench is in hand.
-        assert_eq!(app.live_brush_name(), "CREASE");
+        // The brush made on the bench is in hand, its strength changed.
+        assert_eq!(app.live_brush_name(), "CREASE, CHANGED");
         assert_eq!(app.brush.strength, 0.6);
         // And the document's own undo still undoes the document.
         update(&mut app, Message::Undo);

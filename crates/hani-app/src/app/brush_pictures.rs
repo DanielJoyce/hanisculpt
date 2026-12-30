@@ -64,9 +64,11 @@ pub(super) fn decode(name: &str, bytes: &[u8]) -> Result<Alpha, crate::files::Re
 fn heights(picture: image::DynamicImage) -> Result<Alpha, String> {
     let picture = picture.into_luma16();
     let (width, height) = (picture.width() as usize, picture.height() as usize);
-    let heights: Vec<f32> =
-        picture.as_raw().iter().map(|level| f32::from(*level) / f32::from(u16::MAX)).collect();
-    Alpha::from_heights(width, height, &heights).map_err(|error| error.to_string())
+    // Averaged down as it is read: at the most a picture may be, its
+    // heights written out would be 256 MiB for a stamp of 512 a side
+    // (arithmetic).
+    let level = |at: usize| f32::from(picture.as_raw()[at]) / f32::from(u16::MAX);
+    Alpha::from_heights_by(width, height, level).map_err(|error| error.to_string())
 }
 
 /// The name a picture file is kept under: its file's name without the

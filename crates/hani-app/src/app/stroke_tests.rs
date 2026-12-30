@@ -125,6 +125,57 @@ fn an_eviction_that_takes_a_deleted_body_with_it_reaches_the_status_line() {
     );
 }
 
+/// And is not written over by what the action that made room says of itself
+/// after it, which adding a body, duplicating one and deforming one did.
+#[test]
+fn an_eviction_is_said_last_whatever_the_action_says_of_itself() {
+    use crate::message::DeformMessage;
+    let actions = [
+        ("a body duplicated", Message::BodyDuplicated),
+        ("a body masked", Message::MaskAllApplied),
+        ("a body deformed", Message::Deform(DeformMessage::Applied)),
+    ];
+    for (what, message) in actions {
+        let mut app = app();
+        update(&mut app, Message::Deform(DeformMessage::Amount(30.0)));
+        with_a_deleted_body_next_to_go(&mut app);
+        update(&mut app, message);
+        assert_eq!(app.history.stats().dropped_bodies, 1, "{what} let no body go");
+        assert!(app.status.contains("deleted body"), "{what}: {}", app.status);
+    }
+}
+
+/// It is said once, of the document it was in: not over a new sculpt that ends
+/// the gesture that let it go, and not again by the message after a page of
+/// the browser is hidden.
+#[test]
+fn an_eviction_is_said_once_and_of_its_own_document() {
+    let mut masked = app();
+    update(&mut masked, Message::RailChosen(crate::message::Rail::Mask));
+    press(&mut masked, centre_of_viewport());
+    release(&mut masked);
+    with_a_deleted_body_next_to_go(&mut masked);
+    masked.unsaved = false;
+    update(&mut masked, Message::MaskAmountChanged(0.6));
+    assert!(masked.mask_grab.is_some(), "the fixture holds no amount");
+    let documents = masked.documents;
+    update(&mut masked, Message::NewSculpt);
+    if masked.confirm.is_some() {
+        update(&mut masked, Message::ConfirmAnswered(crate::message::ConfirmChoice::Discard));
+    }
+    assert_ne!(masked.documents, documents, "no new sculpt: {}", masked.status);
+    assert!(!masked.status.contains("deleted body"), "{}", masked.status);
+
+    let mut hidden = app();
+    with_a_deleted_body_next_to_go(&mut hidden);
+    press(&mut hidden, centre_of_viewport());
+    update(&mut hidden, Message::PageHidden);
+    assert_eq!(hidden.history.stats().dropped_bodies, 1, "the stroke was not ended");
+    assert!(hidden.status.contains("deleted body"), "{}", hidden.status);
+    update(&mut hidden, Message::RailChosen(crate::message::Rail::Mask));
+    assert!(hidden.status.starts_with("mask"), "said twice: {}", hidden.status);
+}
+
 /// A body that comes back from the undo stack has to reach the GPU, and
 /// the count the remesh reports is the only thing in the application that
 /// says it did.

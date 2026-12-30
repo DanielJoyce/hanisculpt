@@ -499,7 +499,8 @@ impl Hani {
     ///
     /// `what` is what the press began, Part's Line, the cut or the mask,
     /// carried in the drag (`part_tool::CutDrag`) and not read from the tool
-    /// now. `begun` is whether the mask's shape softens (`mask_sketch_op`).
+    /// now. `begun` is whether the mask's shape softens, and which way it goes
+    /// (`mask_sketch_op`).
     pub(super) fn apply_sketch(
         &mut self,
         sketch: Sketch,
@@ -589,7 +590,7 @@ impl Hani {
         // **The mask's own shape lays its region on the mask**, added or
         // taken away, and the mask stays in hand. See `app/sketch_mask.rs`.
         if what == CutDrag::Mask {
-            let op = self.mask_sketch_op(begun);
+            let op = Self::mask_sketch_op(begun);
             self.mask_sketch_applied(op, &cutters, region.as_deref(), depth, &mirrored, name);
             self.refresh_overlay();
             return;
@@ -638,11 +639,6 @@ impl Hani {
     fn put_cut_in_place(&mut self, away: hani_core::CutAway, how: &CutSaid, loose: &str) {
         let (outcome, taken) = self.doc.take_cut(away);
         if outcome.bricks > 0 {
-            let before = self.history.stats();
-            if let Some(entry) = outcome.entry {
-                self.history.push(entry);
-            }
-            self.unsaved = true;
             let body_count = if outcome.bodies_cut.len() > 1 {
                 format!(" across {} bodies", outcome.bodies_cut.len())
             } else {
@@ -655,7 +651,9 @@ impl Hani {
             );
             // After the cut's own message on purpose: an eviction that took
             // a deleted body with it outranks a count of bricks.
-            self.record_history(before);
+            if let Some(entry) = outcome.entry {
+                self.commit(entry, BodyInHand::Stays, format!("cut {region}{body_count}"));
+            }
             self.show_what_was_taken(taken);
             self.remesh_dirty();
             self.refresh_overlay();

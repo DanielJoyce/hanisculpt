@@ -92,6 +92,15 @@ impl Default for TurnView {
     }
 }
 
+impl TurnView {
+    /// The picture goes with the part it is of: a body's is told apart by
+    /// the body's number, which a body of the next document has too.
+    pub(super) fn let_the_picture_go(&mut self) {
+        self.picture = None;
+        self.drawn_for = None;
+    }
+}
+
 /// A shape or a body to picture: what is turned.
 pub(super) enum Pictured<'a> {
     Shape(hani_core::solid::Form),
@@ -302,8 +311,7 @@ impl Hani {
                 None => return,
             },
             _ => {
-                self.inserts.view.picture = None;
-                self.inserts.view.drawn_for = None;
+                self.inserts.view.let_the_picture_go();
                 return;
             }
         };

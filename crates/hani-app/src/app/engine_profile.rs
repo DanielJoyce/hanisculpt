@@ -37,9 +37,8 @@ use super::ring_cut::tests::set_proposal;
 use super::test_support::*;
 use super::*;
 use crate::message::{
-    AddMessage, DeformMessage, FormMessage, HollowMessage, MeasureMessage, PaintTouch,
-    PaintingMessage, PointerButton, PointerEvent, RevolveMessage, RingMessage, SketchMessage,
-    SmoothBodyMessage,
+    AddMessage, DeformMessage, FormMessage, HollowMessage, PaintTouch, PaintingMessage,
+    PointerButton, PointerEvent, RevolveMessage, RingMessage, SketchMessage, SmoothBodyMessage,
 };
 use crate::sketch::Shape;
 
@@ -830,11 +829,9 @@ fn splits_by_the_mask(app: &mut Hani, meter: &mut Meter) {
     assert_eq!(app.doc.body_count(), 2, "{}", app.status);
 }
 
-/// Part, set to Line. A body of this size is refused the gizmo, and Measure,
-/// which Transform takes up in its place, is left armed over Part (issue 721).
+/// Part, set to Line.
 fn part_taken_up(app: &mut Hani) {
     take_up_part_with_a_line(app);
-    update(app, Message::Measure(MeasureMessage::Armed(false)));
     assert!(app.tool == Tool::Part && !app.measure.armed, "{}", app.status);
 }
 

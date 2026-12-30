@@ -3,8 +3,9 @@
 //! Which card is on top, where several are open (issue 823).
 //!
 //! One order, asked for by what draws the card (`app/panel.rs`), by Escape,
-//! which answers the one that is drawn (`app/input.rs`), and by whether any
-//! is up ([`Hani::modal_open`]).
+//! which answers the one that is drawn (`app/input.rs`), by a device's
+//! buttons (`Hani::device_buttons`), and by whether any is up
+//! ([`Hani::modal_open`]).
 //!
 //! **A question about the work is under nothing but a question it waits
 //! for.** It may come by itself, with any other card open: an update ends its
@@ -155,16 +156,19 @@ impl Hani {
                 self.shelf_escaped();
             }
             Some(TopCard::Preferences) => self.preferences = false,
+            // These hold what was typed or drawn, and stay; and what is under
+            // them is not what Escape was pressed at.
+            Some(TopCard::Designer | TopCard::BugReport) => {}
             Some(
                 TopCard::Confirm
-                | TopCard::Designer
                 | TopCard::Delete
                 | TopCard::Merge
                 | TopCard::Split
-                | TopCard::BugReport
                 | TopCard::Orient,
             )
-            | None => return self.update(Message::MenuClosed),
+            | None => {
+                return self.update(Message::MenuClosed);
+            }
         }
         Task::none()
     }

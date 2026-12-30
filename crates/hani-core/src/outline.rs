@@ -192,10 +192,49 @@ impl Table {
         Table { low, step, width, height, values }
     }
 
-    /// The least value on the grid: how deep the deepest grid point inside is,
-    /// negated.
-    pub(crate) fn least(&self) -> f32 {
-        self.values.iter().fold(f32::INFINITY, |least, value| least.min(*value))
+    /// Whether a circle of `radius` fits inside `outline`, which this is the
+    /// table of: asked of the outline and not of the grid points, so that the
+    /// answer is the same wherever the grid lies (issue 409). One that fits
+    /// always does; one too large by a sixteenth never does; between them it
+    /// is either's.
+    ///
+    /// Each grid point stands for the square round it, and no point of a
+    /// square is deeper than its middle by more than the way between them. A
+    /// square that could still hold the circle's middle is cut in four, down
+    /// to a sixteenth of the radius.
+    #[contracts::debug_requires(radius > 0.0)]
+    pub(crate) fn has_room_for(&self, outline: &EdgeTree, radius: f32) -> bool {
+        const SLACK: f32 = 1.0 / 16.0;
+        if self.values.iter().any(|value| -value >= radius) {
+            return true;
+        }
+        let corner = |half: f32| half * std::f32::consts::SQRT_2;
+        let mut squares: Vec<(Vec2, f32)> = Vec::new();
+        let half = 0.5 * self.step;
+        for (index, value) in self.values.iter().enumerate() {
+            if corner(half) - value < radius {
+                continue;
+            }
+            let at = Vec2::new((index % self.width) as f32, (index / self.width) as f32);
+            squares.push((self.low + at * self.step, half));
+            while let Some((middle, half)) = squares.pop() {
+                let deep = -outline.signed_distance(middle);
+                if deep >= radius {
+                    return true;
+                }
+                if deep + corner(half) < radius {
+                    continue;
+                }
+                if corner(half) <= SLACK * radius {
+                    return true;
+                }
+                let half = 0.5 * half;
+                for (x, y) in [(-half, -half), (half, -half), (-half, half), (half, half)] {
+                    squares.push((middle + Vec2::new(x, y), half));
+                }
+            }
+        }
+        false
     }
 
     /// The distance at `p`, from the four grid points round it.

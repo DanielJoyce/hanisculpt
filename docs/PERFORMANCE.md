@@ -3108,6 +3108,20 @@ anchor (arithmetic from the constants). On the i7-10850H, load 2.26 to
 | A wiggly loop, closed | 0.54 ms | 2.39 ms | 818 |
 | The same, left open at 3600 points | 0.51 ms | 1.39 ms | 731 |
 
+Since issue 401 (2026-12-29) the twin follows the carried-on parts of an open
+line too, 24 points each, halves a step that goes off along the view, and
+asks at most 128 rays whether the model hides a point, all spread over the
+cores. The same measurement before and after, release build, a virtual
+machine of 4 cores, load about 3:
+
+| Drawn | no mirror, before / after | Mirror X, before / after | Points in the line |
+|---|---|---|---|
+| A wiggly loop, closed | 9.53 / 9.49 ms | 10.12 / 10.15 ms | 1583 |
+| The same, left open | 0.64 / 0.32 ms | 0.54 / 0.88 ms | 1432 |
+
+So the twin is about 0.6 ms of a move. The loop's 9.5 ms are there with no
+mirror and were not looked into.
+
 ### The mask drawn with the sketch (2026-12-14, issue 388)
 
 Not a change made for speed: stage K3 of [`SKETCH.md`](SKETCH.md), the
@@ -3129,15 +3143,19 @@ it (`uptime`).
 
 The mask builds the same cutters as the cut and then lays a region where
 the cut removes material, remeshes and counts loose pieces; how the cut's
-extra time divides among those was not measured. Shift's softening reads
-one pass of the mask card's Blur over the whole of the mask's band before
-it lays anything (`MaskField::filtered`), which is what the 143 ms adds;
+extra time divides among those was not measured. Shift's softening read
+then one pass of the mask card's Blur over the whole of the mask's band before
+it laid anything (`MaskField::filtered`), which is what the 143 ms adds;
 that it is the blur was not measured either, only that the same loop
 added, which does not read it, costs 42.6 ms. Erase was not timed.
 
-Each is one hitch at the release, not a cost a stamp or a frame. Not done,
-for a ticket: a softened sketch at 143 ms, where the blur could be read
-only inside the region's bricks.
+Each is one hitch at the release, not a cost a stamp or a frame.
+
+Since issue 405 (2026-12-29) the blur is made in the region's own bricks and
+no others (`MaskField::filtered_at`), so a soften costs what is drawn over
+and not what is masked. The last row before and after, release build, a
+virtual machine of 4 cores, load about 3: 121.8 ms and 83.6 ms, where the
+same loop added costs 51.6 and 49.1 ms.
 
 ### The revolve's ring (2026-12-14, issue 389)
 
@@ -4802,6 +4820,100 @@ What is dearest now, in thousands of millions: `brush/stamp.rs`, some 575
 (`a_drag_mirrored_twice_...` 171, `a_drag_mirrored_in_all_three_...` 122, and
 the test above), `rebuild/sides/tests.rs` 101 and `brush/move_grids_tests.rs`
 98. None of these but that test was changed.
+
+### A process a test (2026-12-29)
+
+Asked for by the maintainer: "lets move to nextest, and then we can adjust
+threads for the GPU tests. I think we can run more than 1 at a time." The
+tests run under cargo-nextest, each in a process of its own
+(`.config/nextest.toml`), in CI and in `scripts/gate.sh`.
+
+**What was measured, and with what.** A four-core container (Intel Xeon
+Processor at 2.10 GHz, 15 GiB), lavapipe (Mesa 25.2.8), the dev profile,
+four tests at a time and four rayon threads (as CI's four-core runner has
+them), one run each. Processor time is each test binary's under `cargo
+test`, and the sum over its tests' processes under nextest, both by
+`wait4`.
+
+| binary | tests | `cargo test` | nextest | |
+|---|---|---|---|---|
+| `hanisculpt` (the application) | 2,391 | 572 s processor, 167 s clock | 801 s processor, 236 s clock | 1.40 and 1.41 times |
+| `hani_core` | 1,754 | 312 s processor, 90 s clock | 321 s processor | 1.03 times |
+| `offscreen` | 50 | 128 s processor, 106 s clock | 118 s processor, 31 s clock | 0.92 times, a third of the clock |
+| `hostile_meshes` | 7 | 16.0 s processor | 15.0 s processor | |
+
+**Where the application's goes.** A test process that builds nothing costs
+about 3 ms (723 of the application's tests cost under 20 ms). One that
+starts an application costs about 0.1 s more than it did: under `cargo
+test` the starting ball and its meshes were made once for the run
+(`app/starting_ball.rs`, issue 631) and every later start took copies,
+where each process now makes them for itself. Callgrind of one such test,
+`m_enters_and_leaves_mask_mode_and_leaves_the_brush_alone`, has 65 in a
+hundred of its instructions in `MeshedAhead::of` meshing the ball. Some
+1,700 tests start an application, which at 0.1 s each is about the 229 s
+that the application's tests gained (arithmetic).
+
+**Where the clock is won.** The tests that draw had waited for one another
+within their binary, by the turn of `hani_gpu::testing` (issues 493 and
+247): the Vulkan loader's list of instances is the process's, and two tests
+at once could tear it. Each process has its own, so they draw side by side,
+and the 50 offscreen tests took 31 s for 106. Over the whole workspace the
+clock came out about even on this machine: 374 s under nextest (138 for the
+engine and the renderer, 236 for the application) against 365 s under
+`cargo test` (90, 106 and 167, and the renderer's library), where the
+offscreen tests' third of it now runs beside the rest.
+
+**On GitHub's runner** it came out otherwise for the tests that draw. One job
+each way on an EPYC 9V74 (main's at 6bb739c under `cargo test`, pull request
+838's under nextest), by `scripts/test_cost.py`:
+
+| binary | `cargo test` | nextest | |
+|---|---|---|---|
+| `hanisculpt` | 587 s | 982 s | 1.67 times |
+| `hani_core` | 403 s | 438 s | 1.09 times |
+| `offscreen` | 132 s | 160 s | 1.21 times |
+| `hostile_meshes` | 18 s | 21 s | 1.17 times |
+
+The container's offscreen figure, 0.92 times, had lowered that cap, and the
+first job of the pull request went over it: a cap is for the runners and is
+set from them. The tests' whole run took 479 s by the clock on the runner.
+
+**How many tests that draw at once.** Asked for with the move: "then we can
+adjust threads for the GPU tests. I think we can run more than 1 at a time."
+The 50 offscreen tests alone on the container (`nextest run -p hani-gpu
+--test offscreen`, four rayon threads, one run each):
+
+| at once | clock | processor time | the dearest test |
+|---|---|---|---|
+| 1 | 97 s | 112 s | 13.7 s |
+| 2 | 51 s | 113 s | 14.1 s |
+| 4 | 32 s | 114 s | 14.2 s |
+| 8 | 32 s | 118 s | 14.6 s |
+
+The clock halves at each doubling up to the processors, and the processor
+time hardly moves: lavapipe's threads in one process do not fight another's.
+So the tests that draw are given no group of their own in
+`.config/nextest.toml`, and run as many at once as nextest runs any test,
+one a processor.
+
+**Not rayon's threads.** Four tests at a time with a pool of four rayon
+threads each is sixteen threads on four processors, and the gate here runs
+one a test (`scripts/cargo-serial.sh`). On the container, one rayon thread a
+test took the application's tests to 754 s from 801, and the offscreen tests'
+to 114 from 118: a twentieth, against the four tenths the starting ball
+costs. CI keeps rayon's own count.
+
+**The caps.** CI holds each binary's processor time to a cap
+(`scripts/test_cost.py`, "A cap on what the tests cost" above), measured
+under `cargo test`. Each is its old one times the runner's factor above, so
+that it keeps the room it had (arithmetic): the application's 800 s to
+1,340, the engine's 450 to 490, the offscreen tests' 122 to 148 and
+hostile_meshes' 24 to 28.
+
+Not done: the ball is meshed again by every test that starts an
+application. Meshing it lazily, or reading it from where a first process
+left it, would take most of the 229 s back; neither was tried here. Issue
+840 holds it.
 
 ### Where the common operations' time goes (2026-12-23, issue 667)
 

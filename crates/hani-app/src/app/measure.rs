@@ -88,6 +88,12 @@ pub(super) struct MeasureState {
 }
 
 impl MeasureState {
+    /// The points let go, and the measure in hand as it was: the model is
+    /// not where they were put.
+    pub(super) fn forget_the_points(&mut self) {
+        *self = Self { armed: self.armed, ..Self::default() };
+    }
+
     /// The two ends of the line to draw, and whether the second is fixed.
     fn line(&self) -> Option<(Vec3, Vec3, bool)> {
         let from = self.from?;
@@ -300,6 +306,16 @@ impl Hani {
                 }
             }
             MeasureMessage::Cleared => self.measure = MeasureState::default(),
+        }
+    }
+
+    /// Another tool taken up, by whatever road, puts measuring down: it would
+    /// have the press over it (issue 721). What was measured stays. A brush or
+    /// a paint chosen is no change of tool: it is kept, greyed, for when
+    /// measuring is put down, as it is under the mask.
+    pub(super) fn put_measuring_down(&mut self) {
+        if self.measure.armed {
+            self.measure_changed(MeasureMessage::Armed(false));
         }
     }
 

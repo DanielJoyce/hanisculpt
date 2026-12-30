@@ -125,7 +125,7 @@ fn a_shape_placed_in_sculpt_says_so_and_how_it_is_joined() {
     assert_eq!(app.desk.now, Workspace::Sculpt);
     choose(&mut app, Insert::Shape(Form::Ball));
     drag(&mut app, Vector::new(60.0, 0.0));
-    assert!(app.inserts.placed.is_some(), "the shape was not placed");
+    assert!(app.waiting_shape().is_some(), "the shape was not placed");
     assert_eq!(app.status, "Ball placed, adding: joined when done");
     assert_eq!(shown(&app), app.status);
     assert_eq!(app.prompt(), Some(PLACED));
@@ -475,7 +475,7 @@ fn a_drag_held_at_its_largest_is_shown_over_what_its_press_said() {
     let mut app = app();
     choose(&mut app, Insert::Shape(Form::Ball));
     drag(&mut app, Vector::new(60.0, 0.0));
-    assert!(app.inserts.placed.is_some(), "the shape was not placed");
+    assert!(app.waiting_shape().is_some(), "the shape was not placed");
     choose(&mut app, Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud)));
     let from = Vector::new(550.0, 300.0);
     move_to(&mut app, from);
@@ -618,7 +618,8 @@ fn a_press_takes_the_status_line_off_the_bar_and_does_not_erase_it() {
 }
 
 /// Undo and redo let go of what was said: after an undo there is no body
-/// to say was added (the reviewer's probe `p3`).
+/// to say was added (the reviewer's probe `p3`). What they did themselves is
+/// said in its place, over the prompt (issue 353).
 #[test]
 fn undo_and_redo_let_go_of_what_was_said() {
     let mut app = app();
@@ -631,12 +632,12 @@ fn undo_and_redo_let_go_of_what_was_said() {
     update(&mut app, Message::Undo);
     assert_eq!(app.doc.body_count(), bodies, "the fixture's undo");
     assert_eq!(app.prompt(), Some(prompt));
-    assert_eq!(shown(&app), prompt);
+    assert_eq!(shown(&app), "undid: added Ball");
     drag(&mut app, Vector::new(60.0, 0.0));
     update(&mut app, Message::Undo);
     update(&mut app, Message::Redo);
     assert_eq!(app.doc.body_count(), bodies + 1, "the fixture's redo");
-    assert_eq!(shown(&app), prompt);
+    assert_eq!(shown(&app), "redid: added Ball");
 }
 
 /// Another brush taken up from the palette, of the same kind, brings its
@@ -718,7 +719,7 @@ fn a_row_held_at_its_largest_is_shown_over_what_its_press_said() {
     let from = Vector::new(300.0, 300.0);
     move_to(&mut app, from);
     press(&mut app, from);
-    assert!(app.status.contains("protects"), "the fixture's press said {}", app.status);
+    assert!(app.status.contains("wholly masked"), "the fixture's press said {}", app.status);
     assert_eq!(shown(&app), app.status, "the fixture's press said nothing over the prompt");
     for step in 1..=20 {
         move_to(&mut app, from + Vector::new(10.0 * step as f32, 0.0));

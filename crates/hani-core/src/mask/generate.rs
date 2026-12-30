@@ -63,11 +63,12 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use crate::apron::ApronBuffer;
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, NARROW_BAND, brick_index};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND, brick_index};
 use crate::cavity::thin_voxels;
 use crate::clip::{ClipPlane, Cut};
 use crate::mask::{MaskBrick, MaskField, MaskFilter, PROTECTED, UNMASKED};
-use crate::sweep::{Cutter, Workspace};
+use crate::shell::voxel_of;
+use crate::sweep::{Cap, Cutter, Sweep, Workspace};
 use crate::volume::Volume;
 
 /// How close to the surface the curvature stencil is trusted, in voxels.
@@ -324,6 +325,35 @@ impl Volume {
             })
             .collect();
 
+        // **The air beside a thin part is held with it**, as the mask's brush
+        // holds it: the surface is drawn with, and moved by, what the voxels
+        // either side of it hold. With the solid alone marked, the blur and
+        // the free air made a part three voxels thick half protected (issue
+        // 749). Two voxels of air, so that the first is whole after the blur.
+        // Only air: the solid beside a thin part is thick, and is not marked.
+        // The blur reaches it with fewer than three voxels of air between them,
+        // with a third of the hold at most across from a flat one.
+        let marked = self.mask().generated(built);
+        let round = marked.filtered(MaskFilter::Grow, 1.0).filtered(MaskFilter::Grow, 1.0);
+        let coords: Vec<BrickCoord> = round.brick_coords().collect();
+        let built: Vec<(BrickCoord, MaskBrick)> = coords
+            .par_iter()
+            .map(|&coord| {
+                let (thin, near) = (marked.slab(coord), round.slab(coord));
+                let mut brick = MaskBrick::dense_filled(UNMASKED);
+                let field = self.brick(coord);
+                for (voxel, value) in brick.make_dense().iter_mut().enumerate() {
+                    let air = match field {
+                        None => true,
+                        Some(Brick::Uniform(value)) => *value > 0.0,
+                        Some(Brick::Dense(values)) => values[voxel] > 0.0,
+                    };
+                    *value = if air { near.byte_at(voxel) } else { thin.byte_at(voxel) };
+                }
+                (coord, brick)
+            })
+            .collect();
+
         // **The feather is one pass of the existing Blur and not a second
         // kernel.** A reach test answers yes or no, and a step in the mask is a
         // fold in the geometry under Move; `filtered` is already the 3x3x3 box
@@ -386,6 +416,12 @@ impl Volume {
     /// An empty cutter is skipped rather than read as all of space, for the
     /// reason the single-cutter version gives; no cutters at all protects
     /// nothing.
+    ///
+    /// The cap of a sweep fades over no more than the narrow band, however
+    /// wide the feather: it is set a band behind what is circled and a band
+    /// before the next surface, so past that a wide feather would leave the
+    /// back of the one partly free and mask the front of the other. The
+    /// feather is of the line drawn.
     pub fn cutters_mask(&self, cutters: &[Cutter], feather_mm: f32) -> MaskField {
         let cutters: Vec<&Cutter> = cutters.iter().filter(|cutter| !cutter.is_empty()).collect();
         if cutters.is_empty() {
@@ -398,11 +434,21 @@ impl Volume {
         // A feather narrower than a voxel is a step by another name, so the
         // floor is one voxel however small the caller asked for.
         let feather = feather_mm.max(voxel_size);
+        let cap_feather = feather.min(NARROW_BAND * voxel_size);
         let brick_mm = BRICK_DIM as f32 * voxel_size;
         // A brick spans `BRICK_DIM` voxel positions, so the distance from its
         // first to its last sample is one voxel short of its nominal size --
         // the same half-extent `Volume::clip` uses.
         let half = Vec3::splat(0.5 * (brick_mm - voxel_size));
+
+        let mut plane_sets: Vec<&Vec<ClipPlane>> = Vec::new();
+        let mut sweeps: Vec<(Sweep, Option<Cap>)> = Vec::new();
+        for cutter in cutters {
+            match cutter {
+                Cutter::Planes(planes) => plane_sets.push(planes),
+                Cutter::Sweep(sweep) => sweeps.push(sweep.apart()),
+            }
+        }
 
         let coords: Vec<BrickCoord> = self.brick_coords().collect();
         let built: Vec<(BrickCoord, MaskBrick)> = coords
@@ -420,46 +466,56 @@ impl Volume {
                 // active protects the brick outright.
                 //
                 // A sweep is classed from its value at the middle and the half
-                // diagonal, as the cut classes it, and a crossed one is filled
-                // a brick at a time; the union with the planes is one more
-                // `max` per voxel.
-                let mut crossing: Vec<Vec<ClipPlane>> = Vec::with_capacity(cutters.len());
+                // diagonal, as the cut classes it, its cap apart; a crossed
+                // one is filled a brick at a time, and the union with the
+                // planes is one more `max` per voxel.
                 let mut swept: Option<Box<[f32; BRICK_VOXELS]>> = None;
-                for cutter in &cutters {
-                    let planes = match cutter {
-                        Cutter::Planes(planes) => planes,
-                        Cutter::Sweep(sweep) => {
-                            match sweep.classify_box(centre, half, feather) {
-                                Cut::Keeps => {}
-                                Cut::Removes => {
-                                    return Some((*coord, MaskBrick::Uniform(PROTECTED)));
-                                }
-                                Cut::Crosses => {
-                                    // Past the feather a voxel's byte is
-                                    // saturated, so the distance is held a
-                                    // voxel beyond it.
-                                    let mut values = Box::new([0.0; BRICK_VOXELS]);
-                                    sweep.fill_brick(
-                                        origin,
-                                        voxel_size,
-                                        feather + voxel_size,
-                                        &mut values,
-                                        &mut Workspace::default(),
-                                    );
-                                    match &mut swept {
-                                        Some(most) => {
-                                            for (most, value) in most.iter_mut().zip(values.iter())
-                                            {
-                                                *most = most.max(*value);
-                                            }
-                                        }
-                                        None => swept = Some(values),
-                                    }
+                for (sweep, cap) in &sweeps {
+                    let shape = sweep.classify_box(centre, half, feather);
+                    let (short, most) = cap.map_or((f32::INFINITY, f32::INFINITY), |cap| {
+                        cap.range_over_box(centre, half)
+                    });
+                    if shape == Cut::Keeps || most <= -cap_feather {
+                        continue;
+                    }
+                    if shape == Cut::Removes && short >= cap_feather {
+                        return Some((*coord, MaskBrick::Uniform(PROTECTED)));
+                    }
+                    // Past the feather a voxel's byte is saturated, so the
+                    // distance is held a voxel beyond it.
+                    let mut values = Box::new([0.0; BRICK_VOXELS]);
+                    sweep.fill_brick(
+                        origin,
+                        voxel_size,
+                        feather + voxel_size,
+                        &mut values,
+                        &mut Workspace::default(),
+                    );
+                    if let Some(cap) = cap.filter(|_| short < cap_feather) {
+                        for z in 0..BRICK_DIM {
+                            for y in 0..BRICK_DIM {
+                                for x in 0..BRICK_DIM {
+                                    let at = voxel_of(origin, x, y, z).as_vec3() * voxel_size;
+                                    let value = &mut values[brick_index(x, y, z)];
+                                    // Scaled, so that the feather it is
+                                    // divided by below is the cap's own.
+                                    let short = cap.short_of(at) * (feather / cap_feather);
+                                    *value = value.min(short);
                                 }
                             }
-                            continue;
                         }
-                    };
+                    }
+                    match &mut swept {
+                        Some(most) => {
+                            for (most, value) in most.iter_mut().zip(values.iter()) {
+                                *most = most.max(*value);
+                            }
+                        }
+                        None => swept = Some(values),
+                    }
+                }
+                let mut crossing: Vec<Vec<ClipPlane>> = Vec::with_capacity(plane_sets.len());
+                for planes in plane_sets.iter().copied() {
                     let mut active: Vec<ClipPlane> = Vec::with_capacity(planes.len());
                     let mut outside = false;
                     for plane in planes {
@@ -602,7 +658,7 @@ fn smoothstep(t: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::brick::{Brick, INSIDE, OUTSIDE};
+    use crate::brick::{INSIDE, OUTSIDE};
     use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp, Symmetry};
     use crate::mask::MaskField;
 
@@ -1015,6 +1071,71 @@ mod tests {
         assert!(middling > 100, "a thickness mask that never blurred: {middling} soft voxels");
     }
 
+    /// **A thin part is held whole** (issue 749): a slanted fin three voxels
+    /// thick, a slanted rod four, each with every corner of every cell its
+    /// surface passes through whole, away from where it ends. With the solid
+    /// alone marked, the surface was drawn, and moved, at about half.
+    #[test]
+    fn a_thin_part_is_held_whole_and_a_thick_one_beside_it_is_free() {
+        let across = Vec3::new(0.4, 1.0, 0.3).normalize();
+        let fin = |at: Vec3| at.dot(across).abs() - 1.5 * VOXEL;
+        let rod = |at: Vec3| (at - at.dot(across) * across).length() - 2.0 * VOXEL;
+        for (name, thin) in [("fin", &fin as &(dyn Fn(Vec3) -> f32 + Sync)), ("rod", &rod)] {
+            let mut volume = Volume::new(VOXEL);
+            volume.edit_box(-Vec3::splat(12.0), Vec3::splat(12.0), |at, _| {
+                (thin(at) / VOXEL).clamp(INSIDE, OUTSIDE)
+            });
+            let mask = volume.generated_mask(MaskRecipe::Thickness { voxels: 6 });
+            let mut cells = 0;
+            for cell in cells_near_the_surface(&volume, NARROW_BAND) {
+                if cell.abs().max_element() as f32 * VOXEL > 8.0 {
+                    continue;
+                }
+                let corners = [0, 1, 2, 3, 4, 5, 6, 7]
+                    .map(|bits| cell + IVec3::new(bits & 1, bits >> 1 & 1, bits >> 2));
+                let inside = corners.iter().filter(|at| volume.sample_voxel(**at) < 0.0).count();
+                if inside == 0 || inside == 8 {
+                    continue;
+                }
+                cells += 1;
+                let least = corners.iter().map(|at| mask.at(*at)).min();
+                assert_eq!(least, Some(PROTECTED), "{name}: the cell at {cell}");
+            }
+            assert!(cells > 300, "{name}: {cells} cells of surface");
+        }
+
+        // A fin out of a block: the block's far faces have nothing.
+        let mut volume = Volume::new(VOXEL);
+        volume.edit_box(-Vec3::splat(14.0), Vec3::splat(14.0), |at, _| {
+            let block = (at + Vec3::Y * 5.0).abs().max_element() - 5.0;
+            let fin = (at.z.abs() - VOXEL).max(at.x.abs() - 5.0).max((at.y - 5.0).abs() - 6.0);
+            (block.min(fin) / VOXEL).clamp(INSIDE, OUTSIDE)
+        });
+        let mask = volume.generated_mask(MaskRecipe::Thickness { voxels: 6 });
+        let at = |place: Vec3| mask.at((place / VOXEL).round().as_ivec3());
+        assert_eq!(at(Vec3::new(0.0, 6.0, 0.0)), PROTECTED, "the fin");
+        for far in [Vec3::new(5.0, -5.0, 0.0), Vec3::new(0.0, -10.0, 0.0), Vec3::new(0.0, 0.0, 3.0)]
+        {
+            assert_eq!(at(far), UNMASKED, "the block at {far}");
+        }
+
+        // A sheet over a block: the block is reached over two voxels of
+        // air, a third held, and over three not at all.
+        for (gap, held) in [(2, PROTECTED / 3), (3, UNMASKED)] {
+            let mut volume = Volume::new(VOXEL);
+            volume.edit_box(-Vec3::splat(14.0), Vec3::splat(14.0), |at, _| {
+                let up = at.y / VOXEL;
+                let across = at.x.abs().max(at.z.abs()) / VOXEL - 20.0;
+                let block = up.max(-20.0 - up) - 0.5;
+                let sheet = (up - (gap as f32 + 2.0)).abs() - 1.5;
+                block.min(sheet).max(across).clamp(INSIDE, OUTSIDE)
+            });
+            let mask = volume.generated_mask(MaskRecipe::Thickness { voxels: 6 });
+            assert_eq!(mask.at(IVec3::new(0, gap + 2, 0)), PROTECTED, "the sheet over {gap}");
+            assert_eq!(mask.at(IVec3::ZERO), held, "the block's top under a gap of {gap}");
+        }
+    }
+
     // ------------------------------------------------------------ half-space
 
     /// The whole reason this recipe reuses the cut's classification: a mask over
@@ -1179,6 +1300,49 @@ mod tests {
         // about a boundary rather than about a constant that happens to match.
         assert!(feathered(-0.01) < middle, "just outside the region is not less protected");
         assert!(feathered(0.01) > middle, "just inside the region is not more protected");
+    }
+
+    /// The half line is where the cutter's face is, however wide the feather:
+    /// a wider one fades further on both sides of it. So a Fill, a split and
+    /// Extract stop at the same place at every feather (issue 527, where the
+    /// same fill count at three of them was not explained).
+    #[test]
+    fn the_half_line_stays_at_the_cutters_face_at_every_feather() {
+        let mut volume = Volume::new(0.5);
+        volume.seed_sphere(Vec3::ZERO, 10.0);
+        let plane = ClipPlane::new(Vec3::new(2.1, 0.0, 0.0), Vec3::new(3.0, 1.0, 0.0)).unwrap();
+        let of = |feather: f32| volume.cutter_mask(&[plane], feather);
+        let (mut part_way, mut inside) = (0, 0);
+        for feather in [0.0, 1.0, 4.0] {
+            let mask = of(feather);
+            let mut partly = 0;
+            for coord in volume.brick_coords() {
+                let (lo, hi) = (coord.origin(), coord.max_voxel());
+                for z in lo.z..=hi.z {
+                    for y in lo.y..=hi.y {
+                        for x in lo.x..=hi.x {
+                            let cell = IVec3::new(x, y, z);
+                            let held = mask.at(cell);
+                            partly += usize::from(held != UNMASKED && held != PROTECTED);
+                            let depth = plane.distance(cell.as_vec3() * 0.5);
+                            // A voxel on the face to within a rounding is
+                            // either's.
+                            if depth.abs() > 0.01 {
+                                assert_eq!(
+                                    crate::mask::masked(held),
+                                    depth > 0.0,
+                                    "{feather}, {cell}"
+                                );
+                                inside += usize::from(depth > 0.0);
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(partly > part_way, "a feather of {feather} fades over {partly} voxels");
+            part_way = partly;
+        }
+        assert!(inside > 1000);
     }
 
     /// The voxel a world point falls in, at this module's test voxel size.

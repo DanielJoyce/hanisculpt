@@ -214,15 +214,22 @@ fn a_brush_that_adds_is_not_saved_over_with_a_part_of_another_sort() {
     }
 }
 
-/// A map the user took in, which no palette brush is.
+/// A map the user took in, which no palette brush is. Made once a test and
+/// not once a case: made for each it was nine tenths of what
+/// [`no_save_changes_what_a_kept_brush_does`] took (7.4 s of 8.2, by a
+/// clock round it).
 fn users_map() -> Insert {
-    let dome = maps::tests::exr_of(17, 17, |x, y| {
-        let (u, v) = (x as f32 / 8.0 - 1.0, y as f32 / 8.0 - 1.0);
-        (0.0, 0.0, 0.3 * (1.0 - (u * u + v * v) / 0.5).max(0.0))
-    });
-    // Taken in once and found again after, by its bytes.
-    let name = maps::take_in("issue 326 dome.exr", &dome).expect("a map taken in");
-    Insert::Map(MapOf::Named(name))
+    thread_local! {
+        static DOME: Insert = {
+            let dome = maps::tests::exr_of(17, 17, |x, y| {
+                let (u, v) = (x as f32 / 8.0 - 1.0, y as f32 / 8.0 - 1.0);
+                (0.0, 0.0, 0.3 * (1.0 - (u * u + v * v) / 0.5).max(0.0))
+            });
+            let name = maps::take_in("issue 326 dome.exr", &dome).expect("a map taken in");
+            Insert::Map(MapOf::Named(name))
+        };
+    }
+    DOME.with(|dome| *dome)
 }
 
 /// A map the user took in, chosen in MAPS over a brush of another sort: it
@@ -454,10 +461,12 @@ proptest! {
                     let name = &before[at % before.len()].0.name;
                     let typed = if capitals { name.to_uppercase() } else { name.clone() };
                     keep_as(&mut app, bar, typed);
-                    prop_assert_eq!(
-                        &app.status,
-                        &format!("there is a brush called {name} already")
-                    );
+                    let refused = if app.keeps_here() {
+                        format!("there is a brush called {name} already")
+                    } else {
+                        "a brush kept in Transform is one that adds".to_string()
+                    };
+                    prop_assert_eq!(&app.status, &refused);
                     Message::Keep(KeepMessage::SaveAsClosed)
                 }
             };

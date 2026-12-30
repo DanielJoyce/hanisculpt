@@ -55,8 +55,10 @@ Before opening a PR:
 - `cargo fmt --all -- --check`: clean.
 - `cargo clippy --workspace --all-targets`: **zero** warnings. CI adds
   `-D warnings`, so a warning is a failed build there.
-- `cargo test --workspace`: all green.
-- `env HANI_TEST_UINPUT=1 cargo test --workspace a_virtual_` if you touched the
+- `cargo nextest run --workspace`: all green. The tests run under
+  cargo-nextest, each in a process of its own (`cargo install cargo-nextest
+  --locked`).
+- `env HANI_TEST_UINPUT=1 cargo nextest run --workspace a_virtual_` if you touched the
   pen or the puck. No test makes a device unless asked: the three that make
   a virtual pen or puck on your desktop through `/dev/uinput` skip without
   `HANI_TEST_UINPUT=1`, and say so, and still count as passed.

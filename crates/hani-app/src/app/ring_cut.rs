@@ -50,6 +50,7 @@ use hani_core::{NodeId, Undivided};
 use iced::widget::{button, text};
 use iced::{Alignment, Element};
 
+use super::apart::Said;
 use super::long_work::Words;
 use super::part_tool::CutDrag;
 use super::{DragKind, Hani};
@@ -689,7 +690,7 @@ impl Hani {
                             format!("split {pieces} pieces off {name} at the ring")
                         }
                     };
-                    Ok((apart, says))
+                    Ok((apart, Said::just(says)))
                 }
                 Err(Undivided::NotRound) => Err(format!(
                     "not split: the ring does not go all the way round that part of {name}"
@@ -1957,6 +1958,16 @@ pub(super) mod tests {
         assert!(app.ring_cut.proposal.is_some(), "no ring proposed to drop");
         app.set_working_size(20.0);
         assert!(app.status.starts_with("working size"), "{}", app.status);
+        assert!(app.ring_cut.proposal.is_none(), "the ring stayed where the body was");
+    }
+
+    /// The model turned leaves the body elsewhere than under the ring too.
+    #[test]
+    fn a_turn_of_the_model_drops_the_ring_proposed() {
+        let mut app = armed_with_a_cut();
+        let up = hani_core::AxisRotation::taking(hani_core::Facing::Front, hani_core::Facing::Up);
+        app.orient(up);
+        assert!(app.status.starts_with("turned the model"), "{}", app.status);
         assert!(app.ring_cut.proposal.is_none(), "the ring stayed where the body was");
     }
 

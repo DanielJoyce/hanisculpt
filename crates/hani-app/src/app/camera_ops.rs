@@ -147,18 +147,26 @@ impl Hani {
         // then jumps it out to 2.000 and drags the target four times away from
         // whatever it was anchored on -- a zoom in that flies backwards.
         //
-        // The clamp alone would be incomplete in the way this project has been
-        // bitten before: neither `resample` nor `remove_body` publishes a
-        // camera, and `Message::Frame` only publishes when a flight is running,
-        // so the corrected distance would sit in `self.camera` while
-        // `SharedFrame` still held the old one. `publish_camera` is what closes
-        // that, and it is safe to call from here because it does not itself
-        // call back into this function.
-        let clamped =
+        // That and the two figures are published here, whichever of them
+        // changed: neither `resample` nor `remove_body` publishes a camera,
+        // and `Message::Frame` only publishes when a flight is running, so
+        // they would sit in `self.camera` while `SharedFrame` still held the
+        // old ones, the near and far planes among them (issue 672).
+        // `publish_camera` is safe to call from here because it does not
+        // itself call back into this function.
+        self.camera.distance =
             self.camera.distance.clamp(self.camera.min_distance(), self.camera.max_distance());
-        if clamped != self.camera.distance {
-            self.camera.distance = clamped;
+        let mut published = self.shared.camera_snapshot();
+        published.set_lattice(self.doc.voxel_size(), radius);
+        if published != self.camera {
+            // The view itself was moved, here or by the caller.
             self.publish_camera();
+        } else {
+            // The two figures alone: nobody moved the view, so nothing here
+            // may. `publish_camera` contains the target, and the model may
+            // have grown smaller round it: a body deleted, or a copy of the
+            // body in hand on the workbench, jerked the view.
+            self.shared.set_camera(self.camera);
         }
     }
 
@@ -342,6 +350,15 @@ impl Hani {
         }
 
         let started = Instant::now();
+        // What is up over the model by where its points were. A resize
+        // carries these along (`app/working_size.rs`); after a turn they are
+        // asked for again.
+        self.drop_the_ring();
+        self.measure.forget_the_points();
+        self.together_at_once();
+        // SIZE AND FACING's choice was spent on the model as it stood (issue
+        // 346). Its own turn says so again, after this.
+        self.facing.spent = false;
         self.doc.rotate(rotation);
         self.unsaved = true;
         // Every entry names a brick of a volume that no longer exists, exactly
@@ -642,6 +659,32 @@ mod free_camera_tests {
             "the target is still {} mm from a document of radius {radius}",
             app.camera.target.distance(centre)
         );
+    }
+
+    /// The model grown smaller round the view does not move the view: the
+    /// renderer is told the new size, and the target stays where the user put
+    /// it until they move it themselves.
+    #[test]
+    fn a_body_deleted_does_not_move_the_view() {
+        let mut app = app();
+        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        let (centre, radius) = app.document_ball();
+        app.camera.target = centre + Vec3::X * radius * 0.9;
+        app.publish_camera();
+        let before = app.camera;
+        assert_eq!(app.shared.camera_snapshot(), before);
+
+        update(&mut app, Message::BodyDeleted);
+        if app.pending_delete.is_some() {
+            update(&mut app, Message::BodyDeleteConfirmed);
+        }
+        assert_eq!(app.doc.body_count(), 1, "{}", app.status);
+        let (centre, radius) = app.document_ball();
+        assert!(before.target.distance(centre) > radius, "the target is still in the model's ball");
+
+        assert_eq!(app.camera.target, before.target, "the view moved");
+        assert_ne!(app.camera, before, "the camera was not told the new size");
+        assert_eq!(app.shared.camera_snapshot(), app.camera, "the renderer was not told");
     }
 
     /// The arithmetic of [`OrbitCamera::zoom_by_about`] is exactly invertible,

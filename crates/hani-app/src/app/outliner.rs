@@ -5,6 +5,7 @@
 //! the mirror planes a body allows, and the rows' pictures. Moved out of
 //! `app.rs` (issue 189).
 
+use super::apart::Said;
 use super::long_work::{Of, Witness, Words, made_then_meshed};
 use super::*;
 
@@ -39,12 +40,17 @@ impl Hani {
     /// the mirror and the solo scope would all then have to disambiguate
     /// against. A folder's own row keeps its own affordances: the chevron, the
     /// eye and the trash all name the folder they sit on.
+    ///
+    /// A folder in hand is put down for it: the body is what is in hand
+    /// now. A folder's own row takes the folder up again after this
+    /// (`Hani::row_pressed`).
     pub(super) fn select_body(&mut self, row: NodeId) {
         let Some(body) = self.first_body_in(row) else {
             return;
         };
         let name = self.doc.node(body).map_or("another body", |node| node.name.as_str());
         let note = format!("selected {name}");
+        self.body_picked();
         self.select_body_saying(body, note);
     }
 
@@ -148,10 +154,13 @@ impl Hani {
         // Its planes through its own middle. See `app/symmetry_frame.rs`.
         self.frame_at_middle(id);
 
-        let note = format!("added a {} {:.1} mm across", kind.label().to_lowercase(), half * 2.0);
+        let what = kind.label().to_lowercase();
+        let note = format!("added a {what} {:.1} mm across", half * 2.0);
         let in_hand = self.doc.active();
+        self.body_picked();
         self.select_body_saying(id, note);
-        self.record_from_hand(vec![Change::NodeAdded { at, id }], in_hand);
+        let added = vec![Change::NodeAdded { at, id }];
+        self.commit(Entry::new(added), BodyInHand::Was(in_hand), format!("added a {what}"));
         self.remesh_dirty();
         self.refresh_overlay();
     }
@@ -249,8 +258,11 @@ impl Hani {
         // The copy keeps the source's planes. See `app/symmetry_frame.rs`.
         self.frame_from(new_id, id);
 
-        self.select_body_saying(new_id, format!("duplicated {name} as {copy_name}"));
-        self.record_from_hand(vec![Change::NodeAdded { at: at + 1, id: new_id }], id);
+        let note = format!("duplicated {name} as {copy_name}");
+        self.body_picked();
+        self.select_body_saying(new_id, note.clone());
+        let added = vec![Change::NodeAdded { at: at + 1, id: new_id }];
+        self.commit(Entry::new(added), BodyInHand::Was(id), note);
         self.remesh_dirty();
         self.refresh_overlay();
     }
@@ -411,22 +423,21 @@ impl Hani {
         from: &str,
         into: &str,
     ) {
+        let in_hand = self.doc.active();
         let Some((outcome, taken)) = self.doc.take_merged(merged) else {
             self.status = format!("{from} not merged: {into} is not below it any more");
             return;
         };
         self.let_go_of([source]);
 
-        let before = self.history.stats();
-        self.history.push(outcome.entry);
-        self.unsaved = true;
         self.status = if outcome.bricks == 0 {
             format!("merged {from} into {into}; it was already inside it")
         } else {
             format!("merged {from} into {into}; {} bricks changed", outcome.bricks)
         };
         // After the merge's own line, so an eviction wins the status.
-        self.record_history(before);
+        let name = format!("merged {from} into {into}");
+        self.commit(outcome.entry, BodyInHand::Was(in_hand), name);
         // Before the document is measured, which would make a Dynamic brush
         // the larger for the body being so.
         self.refresh_model_radius();
@@ -536,7 +547,11 @@ impl Hani {
         }
         self.begin_taking_apart(source, words, move |taking, telling| {
             let divided = taking.by_plan(&plan, telling)?;
-            Some(divided.map(|apart| (apart, says)).map_err(|_| format!("{name} not split")))
+            Some(
+                divided
+                    .map(|apart| (apart, Said::just(says)))
+                    .map_err(|_| format!("{name} not split")),
+            )
         });
     }
 
@@ -612,13 +627,10 @@ impl Hani {
 
         let after = NodeMeta { name: name.to_string(), ..before.clone() };
         let change = self.outline_change(|doc| doc.set_meta(&after));
-        let stats = self.history.stats();
-        self.history.push(Entry::new(vec![change]));
-        self.record_history(stats);
         // The name is written to the file, so changing it is a change to the
         // document.
-        self.unsaved = true;
         self.status = format!("renamed {} to {name}", before.name);
+        self.commit(Entry::new(vec![change]), BodyInHand::Stays, self.status.clone());
     }
 
     /// Snapshot the outline, make one edit to it, and hand back the change that
@@ -720,15 +732,11 @@ impl Hani {
             }
         }
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(vec![Change::Outline {
-            before: outline_before,
-            after: self.doc.outline(),
-        }]));
-        self.record_history(before);
         // The eye is written to the file, so flipping it is a change to the
         // document.
-        self.unsaved = true;
+        let done = format!("{} {}", if after.visible { "showed" } else { "hid" }, after.name);
+        let change = Change::Outline { before: outline_before, after: self.doc.outline() };
+        self.commit(Entry::new(vec![change]), BodyInHand::Stays, done);
         match moved_to {
             Some(next) => self.select_body_saying(next, note),
             None => self.status = note,
@@ -773,11 +781,12 @@ impl Hani {
                 doc.set_meta(meta);
             }
         });
-        let before = self.history.stats();
-        self.history.push(Entry::new(vec![change]));
-        self.record_history(before);
-        self.unsaved = true;
         let rows = if shown == 1 { "row" } else { "rows" };
+        self.commit(
+            Entry::new(vec![change]),
+            BodyInHand::Stays,
+            format!("showed {shown} hidden {rows}"),
+        );
         self.status = if left_solo {
             format!("left solo, showing {shown} hidden {rows}")
         } else {
@@ -861,12 +870,9 @@ impl Hani {
                 doc.set_meta(meta);
             }
         });
-        let before = self.history.stats();
-        self.history.push(Entry::new(vec![change]));
-        self.record_history(before);
         // Turning an eye on is written to the file, so this half of the gesture
         // is a change to the document even though the mode itself is not.
-        self.unsaved = true;
+        self.commit(Entry::new(vec![change]), BodyInHand::Stays, format!("showed {name}"));
         self.status = format!("solo: {name}; its eye was off and is now on");
     }
 
@@ -995,7 +1001,7 @@ impl Hani {
         };
         // After the delete's own line, so an eviction that took an older
         // deleted body with it wins the status.
-        self.record_from_hand(changes, in_hand);
+        self.commit(Entry::new(changes), BodyInHand::Was(in_hand), self.status.clone());
         self.refresh_model_radius();
         self.remesh_dirty();
         self.refresh_overlay();
@@ -1033,13 +1039,11 @@ impl Hani {
         };
         let _ = folder;
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
         // The tree is written to the file, so grouping is a change to the
         // document.
-        self.unsaved = true;
         self.status = format!("grouped into {name}");
+        let in_hand = BodyInHand::Was(self.doc.active());
+        self.commit(Entry::new(changes), in_hand, self.status.clone());
     }
 
     /// Dissolve the folder the active row sits in; its children rise out of it.
@@ -1058,11 +1062,9 @@ impl Hani {
             return;
         };
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
         self.status = format!("dissolved {name}");
+        let in_hand = BodyInHand::Was(self.doc.active());
+        self.commit(Entry::new(changes), in_hand, self.status.clone());
     }
 
     /// Pick a row up. The row's own press, and nothing more than arming.
@@ -1205,13 +1207,6 @@ impl Hani {
             return;
         };
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        // The tree is written to the file, so a reorder is a change to the
-        // document even though not one voxel moved.
-        self.unsaved = true;
-
         let name = self.doc.node(drag.id).map_or_else(String::new, |node| node.name.clone());
         let now = self.doc.parent_of(drag.id);
         self.status = if was == now {
@@ -1224,6 +1219,10 @@ impl Hani {
                 None => format!("moved {name} out to the top level"),
             }
         };
+        // The tree is written to the file, so a reorder is a change to the
+        // document even though not one voxel moved.
+        let in_hand = BodyInHand::Was(self.doc.active());
+        self.commit(Entry::new(changes), in_hand, self.status.clone());
     }
 
     /// Fold a folder's children away, or show them again.
@@ -1244,10 +1243,12 @@ impl Hani {
             return;
         };
 
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
+        let done = if collapsed { "folded" } else { "unfolded" };
+        self.commit(
+            Entry::new(changes),
+            BodyInHand::Stays,
+            format!("{done} {}", self.body_name(folder)),
+        );
     }
 
     /// The first `Group n` no folder in the document is called.
@@ -1562,6 +1563,22 @@ impl Hani {
         self.status = format!("left solo: {name} is hidden, so it was showing nothing");
     }
 
+    /// What an undo or a redo did with the hand, to be said after what it
+    /// undid: nothing where `was` is in hand still. Said because the hand
+    /// goes back though another body was picked since, and may go to one
+    /// that is not drawn.
+    pub(super) fn hand_said(&self, was: NodeId) -> String {
+        let now = self.doc.active();
+        let Some(at) = self.doc.index_of(now).filter(|_| now != was) else {
+            return String::new();
+        };
+        let (mut kept, mut drawn) = (Vec::new(), Vec::new());
+        self.doc.saved_visibility(&mut kept);
+        self.doc.display_visibility(self.solo, &mut drawn);
+        let hidden = if kept[at] && !drawn[at] { ", hidden by solo" } else { "" };
+        format!("; {} in hand{hidden}", self.body_name(now))
+    }
+
     /// Drop solo the moment the row it names stops existing.
     ///
     /// A dangling `Some(id)` is worse than either state it sits between:
@@ -1582,7 +1599,7 @@ impl Hani {
     /// the incoming document numbers its rows from 1 again, so a stale id names
     /// a real and perfectly innocent body rather than nothing. See
     /// [`Hani::rebuild_everything`], which clears solo outright.
-    fn forget_a_vanished_solo(&mut self) {
+    pub(super) fn forget_a_vanished_solo(&mut self) {
         if let Some(id) = self.solo
             && self.doc.index_of(id).is_none()
         {

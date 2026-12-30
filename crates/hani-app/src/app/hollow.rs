@@ -23,7 +23,7 @@ use hani_core::{Change, NodeId, Volume};
 use iced::Element;
 use iced::widget::{column, row};
 
-use super::Hani;
+use super::{BodyInHand, Hani};
 use crate::message::{HollowMessage, Message};
 use crate::theme;
 
@@ -90,7 +90,7 @@ impl Hani {
                 return;
             }
         };
-        if self.swap_in(body, shelled) {
+        if self.swap_in(body, shelled, format!("hollowed {name}")) {
             self.status = format!(
                 "hollowed {name} to a {wall:.2} mm wall ({:.0} ms)",
                 started.elapsed().as_secs_f64() * 1000.0
@@ -203,11 +203,13 @@ impl Hani {
         changes.push(Change::NodeAdded { at, id });
         let in_hand = self.doc.active();
         if chosen {
+            self.body_picked();
             self.select_body_saying(id, note);
         } else {
             self.status = note;
         }
-        self.record_from_hand(changes, in_hand);
+        let name = format!("added {}", self.body_name(id));
+        self.commit(hani_core::Entry::new(changes), BodyInHand::Was(in_hand), name);
         self.remesh_dirty();
         self.refresh_overlay();
         Some(id)

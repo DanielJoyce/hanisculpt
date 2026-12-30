@@ -37,6 +37,9 @@ pub(super) struct Memory {
     pub rail: Option<Rail>,
     /// The thing to add that was in hand in Transform.
     pub insert: Option<super::Insert>,
+    /// How that part goes on, of Transform's and of Sculpt's: each its own
+    /// (issue 332).
+    pub setup: super::adding::PartSetup,
     pub tab: DockTab,
     pub expanded: [bool; PanelSection::ALL.len()],
 }
@@ -49,6 +52,7 @@ impl Memory {
         Self {
             rail: None,
             insert: None,
+            setup: super::adding::PartSetup::default(),
             tab: DockTab::Pick,
             expanded: PanelSection::ALL.map(|which| which.open_by_default(workspace)),
         }
@@ -227,6 +231,11 @@ impl Hani {
         // goes with no undo entry and nothing left on screen (issue 270,
         // piece 3c). See `app/part_tool.rs`.
         self.drop_the_ring();
+        // A shape placed in Sculpt is joined in Sculpt, before the workspace
+        // is another: in Transform it is not. See `app/placed.rs`.
+        if self.placing_in().is_some() {
+            self.done_placing();
+        }
         let rail = self.rail_lit();
         let expanded = self.expanded;
         let insert = self.inserts.what;
@@ -242,24 +251,31 @@ impl Hani {
         // is its own workspace's to take up again.
         if matches!(from, Workspace::Transform | Workspace::Sculpt) {
             leaving.insert = insert;
+            leaving.setup = self.inserts.part_setup();
+        }
+        let mut tasks = Vec::new();
+        // What was being added is put away in the workspace it was in hand
+        // in: put away under the next one's name, Place's part would be
+        // Sculpt's, and join a shape that waits (`app/placed.rs`).
+        if self.inserts.what.is_some() {
+            tasks.push(self.update(Message::Add(AddMessage::Chosen(None))));
         }
         self.desk.last = from;
         self.desk.now = to;
         self.expanded = self.desk.memory[to as usize].expanded;
-        let mut tasks = Vec::new();
-        // What a left drag does belongs to the workspace: what was being
-        // added is put away on the way out of Transform, and measuring and
-        // the revolve's axis on the way out of any workspace, so none is
+        // What a left drag does belongs to the workspace: measuring and the
+        // revolve's axis are put down on the way out of any, so neither is
         // left armed under another workspace's tools. The revolve is only
         // to be had in Transform (issue 266).
-        if self.inserts.what.is_some() {
-            tasks.push(self.update(Message::Add(AddMessage::Chosen(None))));
-        }
         if self.measure.armed {
             tasks.push(self.update(Message::Measure(MeasureMessage::Armed(false))));
         }
         if self.revolve.armed {
             tasks.push(self.update(Message::Revolve(RevolveMessage::Armed(false))));
+        }
+        if matches!(to, Workspace::Transform | Workspace::Sculpt) {
+            self.inserts.set_part_setup(self.desk.memory[to as usize].setup);
+            self.refresh_turn_picture();
         }
         // The bench entered has its own brush back, before the rail takes
         // its tool up, so that the tool is taken up over it; and again
@@ -291,6 +307,11 @@ impl Hani {
             tasks.push(self.update(Message::Add(AddMessage::Chosen(None))));
         }
         tasks.push(self.take_up_again(&entering, part));
+        // A part taken up puts measuring down, and here it is Measure that
+        // the workspace was left with, over the part.
+        if tool == Rail::Measure && !self.measure.armed {
+            self.measure_changed(MeasureMessage::Armed(true));
+        }
         self.status = format!("{} workspace", to.label());
         // The shape read ahead of the first stamp. See
         // `app/shape_reading.rs`.
@@ -324,11 +345,21 @@ impl Hani {
     ///   taken up.
     /// - None of this while the revolve's axis is up: a drag draws its
     ///   profile, whatever is in hand (issue 389).
-    pub(super) fn keep_to_the_mode(&mut self) -> iced::Task<Message> {
+    ///
+    /// Asked once a message, of the tool it ends with, and not of one it
+    /// passes through: Measure put down for Part was armed again before Part
+    /// was in hand, on a body the gizmo is refused for, and had Part's drag
+    /// (issue 721).
+    ///
+    /// The tool taken up here is nobody's press, so its hint is not written
+    /// over what the message said, `before` being the status line as it was
+    /// before it (issue 327).
+    pub(super) fn keep_to_the_mode(&mut self, before: &str) -> iced::Task<Message> {
         if self.keeping {
             return iced::Task::none();
         }
         self.keeping = true;
+        let said = (!self.status.is_empty() && self.status != before).then(|| self.status.clone());
         let now = self.desk.now;
         let mut task = iced::Task::none();
         // A part taken up in Transform, from its palette or by a key, is
@@ -348,6 +379,9 @@ impl Hani {
             }
         }
         self.keeping = false;
+        if let Some(said) = said {
+            self.status = said;
+        }
         task
     }
 
@@ -648,9 +682,7 @@ mod tests {
         update(&mut app, Message::WorkspaceBack);
         assert_eq!(app.desk.now, Workspace::Sculpt);
         assert_eq!(app.rail_lit(), Rail::Brush);
-        let now = app.preset_now(String::new());
-        let palette = app.studio.presets.palette();
-        assert_eq!(Hani::lit(&palette, &now), Some(4), "the brush in hand did not come back");
+        assert_eq!(app.lit(), Some(4), "the brush in hand did not come back");
         assert_eq!(app.desk.memory[Workspace::Sculpt as usize].tab, DockTab::Model);
         assert_eq!(app.expanded[PanelSection::Reshape as usize], !form);
     }
@@ -805,9 +837,7 @@ mod tests {
     fn the_number_keys_follow_the_workspace() {
         let mut app = app();
         update(&mut app, Message::LibraryKey(2));
-        let now = app.preset_now(String::new());
-        let palette = app.studio.presets.palette();
-        assert_eq!(Hani::lit(&palette, &now), Some(2));
+        assert_eq!(app.lit(), Some(2));
         update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
         update(&mut app, Message::LibraryKey(2));
         assert_eq!(app.painting.colour, app.painting.rack.rack().paints[2].rgb);
@@ -815,9 +845,7 @@ mod tests {
         update(&mut app, Message::LibraryKey(2));
         let places =
             Workspace::Transform.palette_places().expect("Transform's library is the palette's");
-        let now = app.preset_now(String::new());
-        let palette = app.studio.presets.palette();
-        assert_eq!(Hani::lit(&palette, &now), Some(places.start + 2));
+        assert_eq!(app.lit(), Some(places.start + 2));
         // Print has no library of brushes: a key there does nothing.
         update(&mut app, Message::WorkspaceChosen(Workspace::Print));
         let before = kept(&app);
@@ -859,9 +887,7 @@ mod tests {
         assert!(app.key_menu.is_none(), "the key row stayed up");
         assert_eq!(app.key_of_place(strips), Some(0));
         update(&mut app, Message::LibraryKey(0));
-        let now = app.preset_now(String::new());
-        let palette = app.studio.presets.palette();
-        assert_eq!(Hani::lit(&palette, &now), Some(strips), "the key 1 did not pick it");
+        assert_eq!(app.lit(), Some(strips), "the key 1 did not pick it");
         // Clay is on 2; put it on 1 and Clay strips goes to 2.
         let clay = place_of(&app, "Clay").expect("Clay");
         update(&mut app, Message::KeyMenuOpened(clay));

@@ -11,9 +11,10 @@
 //! included, and is then laid onto the mask of every drawn body by
 //! `Volume::lay_mask_region`: added; taken away with Ctrl, Alt or the
 //! pen's eraser; or softened with Shift or the pen's Smooth, as the brush
-//! reads them. Its edge is feathered by the two voxels a cut's mask under
-//! Ctrl is. One apply is one undo entry, of the bricks of mask it changed,
-//! and the mask stays in hand.
+//! reads them. Its edge fades by *Feather* on the bar, kept as
+//! `settings::MASK_FEATHER`, which starts at the two voxels a cut's mask
+//! under Ctrl has (issue 407). One apply is one undo entry, of the bricks of
+//! mask it changed, and the mask stays in hand.
 //!
 //! Brush has a Through of its own (issue 695): on, as it always was, a stamp
 //! masks both sides of a thin part, and off only the side it is pressed on
@@ -27,7 +28,7 @@
 
 use hani_core::mask_stroke::MaskReach;
 use hani_core::volume::RegionOp;
-use hani_core::{Change, Entry, NodeId};
+use hani_core::{Change, Entry, MaskOp, NodeId};
 use iced::Element;
 use iced::Length;
 use iced::widget::container;
@@ -35,9 +36,9 @@ use iced::widget::container;
 use super::cutting::Depth;
 use super::shift_smooths::Begun;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
-use super::{HALFSPACE_FEATHER_VOXELS, Hani, Tool};
+use super::{BodyInHand, Hani, Tool};
 use crate::message::{Message, SketchMessage};
-use crate::settings::MASK_THROUGH;
+use crate::settings::{Described, MASK_FEATHER, MASK_THROUGH};
 use crate::sketch::Shape;
 
 /// How wide the mask's strip is on the bar: Brush besides the cut's four.
@@ -61,16 +62,12 @@ impl Hani {
     }
 
     /// What the mask's shape does, read as the brush reads its modifiers
-    /// (`mask_op`): an Apply begun smoothing (Shift, or the pen's Smooth:
-    /// `begun`, `Hani::sketch_event`) softens; otherwise Ctrl or Alt, or
-    /// the pen's eraser, takes away, and both together add.
-    pub(super) fn mask_sketch_op(&self, begun: Begun) -> RegionOp {
-        if begun != Begun::AsItIs {
-            RegionOp::Soften
-        } else if self.inverting() != self.eraser_in_use() {
-            RegionOp::Erase
-        } else {
-            RegionOp::Add
+    /// ([`Begun::mask_op`]), as the Apply was `begun` (`Hani::sketch_event`).
+    pub(super) fn mask_sketch_op(begun: Begun) -> RegionOp {
+        match begun.mask_op() {
+            MaskOp::Raise => RegionOp::Add,
+            MaskOp::Lower => RegionOp::Erase,
+            MaskOp::Blur => RegionOp::Soften,
         }
     }
 
@@ -88,7 +85,7 @@ impl Hani {
         mirrored: &str,
         name: &str,
     ) {
-        let feather_mm = HALFSPACE_FEATHER_VOXELS * self.doc.voxel_size();
+        let feather_mm = self.settings.get(&MASK_FEATHER) * self.doc.voxel_size();
         let drawn = self.drawn_nodes();
         let bodies: Vec<NodeId> = self
             .doc
@@ -129,10 +126,6 @@ impl Hani {
             return;
         }
         let touched = changes.len();
-        let before = self.history.stats();
-        self.history.push(Entry::new(changes));
-        self.record_history(before);
-        self.unsaved = true;
         self.remesh_dirty();
         let verb = match op {
             RegionOp::Add => "masked",
@@ -146,11 +139,12 @@ impl Hani {
         // An open line always goes through and has no depth to give, so
         // only a closed shape says how deep.
         let how_deep = if region.is_some() { depth.words() } else { String::new() };
+        self.commit(Entry::new(changes), BodyInHand::Stays, format!("{verb} {where_} on {on}"));
         self.status = format!("{verb} {where_} on {on}{mirrored}{how_deep}");
     }
 
     /// The mask's controls on the bar: the strip, with Brush chosen its
-    /// Through, and with a shape its Edit, Flip and Through.
+    /// Through, and with a shape its Edit, Flip, Through and Feather.
     pub(super) fn mask_sketch_bar(&self) -> Vec<Element<'_, Message>> {
         let settings = self.sketch.settings;
         let mut controls: Vec<Element<'_, Message>> = vec![
@@ -201,6 +195,23 @@ impl Hani {
             "A closed shape masks all the way through, not only to behind what it circles",
             None,
         ));
+        let feather = self.settings.get(&MASK_FEATHER);
+        controls.push(
+            crate::ui::number(
+                &self.drafts,
+                MASK_FEATHER.key(),
+                "Feather",
+                feather,
+                MASK_FEATHER.range().clone(),
+                |voxels| Message::Sketch(SketchMessage::MaskFeather(voxels)),
+            )
+            .on_release(Message::Sketch(SketchMessage::MaskFeatherKept))
+            .step(0.5)
+            .shown(format!("{feather:.1} voxels"))
+            .tip("How far the mask fades, either side of the line")
+            .inline()
+            .into(),
+        );
         controls
     }
 }

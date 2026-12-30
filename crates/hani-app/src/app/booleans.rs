@@ -30,7 +30,7 @@ use hani_core::combine::{BakeRefusal, BoolOp, BoolState, MOST_BLEND_HALVES};
 use iced::Element;
 use iced::widget::{button, row, text};
 
-use super::Hani;
+use super::{BodyInHand, Hani};
 use crate::message::{DockTab, Message, PanelSection};
 use crate::{icon, theme};
 
@@ -65,6 +65,13 @@ pub(super) struct SoftDrag {
     shown: Option<NodeId>,
 }
 
+impl SoftDrag {
+    /// The joins shown, put away.
+    pub(super) fn put_the_joins_away(&mut self) {
+        self.shown = None;
+    }
+}
+
 /// What a row's soft join is typed under while it is typed: a key a row, by
 /// its place in the folder, since a number's key is a name in the source.
 /// Rows past the last share its key, and a number being typed into one of
@@ -96,6 +103,22 @@ impl Hani {
     pub(super) fn boolean_changed(&mut self, message: BooleanMessage) {
         // A bake may take the body in hand into another.
         let in_hand = self.doc.active();
+        let name = match message {
+            BooleanMessage::Combine(folder) => {
+                let verb = if self.doc.bool_state(folder).combines { "parted" } else { "combined" };
+                format!("{verb} the rows of {}", self.name_of(folder))
+            }
+            BooleanMessage::Op(id) => format!("changed how {} joins", self.name_of(id)),
+            BooleanMessage::WithBelow(_) => {
+                format!("combined {} with the body below", self.active_body_name())
+            }
+            BooleanMessage::Bake => self
+                .folder_in_hand()
+                .map_or_else(String::new, |folder| format!("baked {}", self.name_of(folder))),
+            BooleanMessage::Soft(..) | BooleanMessage::SoftDone | BooleanMessage::Joins(_) => {
+                "changed a soft join".to_string()
+            }
+        };
         let changes = match message {
             BooleanMessage::Combine(folder) => {
                 let state = self.doc.bool_state(folder);
@@ -161,7 +184,7 @@ impl Hani {
         if changes.is_empty() {
             return;
         }
-        self.record_from_hand(changes, in_hand);
+        self.commit(hani_core::Entry::new(changes), BodyInHand::Was(in_hand), name);
         self.remesh_dirty();
     }
 

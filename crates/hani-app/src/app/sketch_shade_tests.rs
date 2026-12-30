@@ -643,11 +643,11 @@ fn the_mask_s_sketch_shades_the_same_surface_for_every_thing_it_does() {
     let plain = app.sketch_drawing().expect("the line went down").region;
     assert!(!plain.is_empty(), "the mask's ring shaded nothing");
     app.shift = true;
-    assert_eq!(app.mask_sketch_op(app.begun_now()), hani_core::volume::RegionOp::Soften);
+    assert_eq!(Hani::mask_sketch_op(app.begun_now()), hani_core::volume::RegionOp::Soften);
     let softening = app.sketch_drawing().expect("the line went down").region;
     app.shift = false;
     app.control = true;
-    assert_eq!(app.mask_sketch_op(app.begun_now()), hani_core::volume::RegionOp::Erase);
+    assert_eq!(Hani::mask_sketch_op(app.begun_now()), hani_core::volume::RegionOp::Erase);
     let clearing = app.sketch_drawing().expect("the line went down").region;
     app.control = false;
     assert_eq!(softening, plain, "Shift changed what the mask's sketch shades");

@@ -481,8 +481,11 @@ cut), rewritten. Where it went otherwise than written here:
   there, and brought back to the glass. A point with nothing under it is
   not drawn. Its image lies on the mirrored cutter, which is where the
   twin's cut meets the surface wherever the model is symmetric across the
-  plane, as a model sculpted under a mirror is. It is drawn over the model
-  even where that surface faces away from the eye.
+  plane, as a model sculpted under a mirror is. Since issue 401 it goes on
+  with the parts an open cut is carried on by, as far as a body reaches; it
+  breaks where the surface jumps in depth, a steep step being halved until
+  it is seen to be a slope or a jump; and what the model hides from the eye
+  is drawn dotted, one more ray a point, at most 128 over all the twins.
 - Changed in review (round three): a Freehand line closes when it is
   released with its ends within 28 px, whether or not the pointer left that
   reach; the first round also asked that it had, and a circle of 12 px
@@ -572,9 +575,13 @@ As built (`app/sketch_mask.rs`, `volume/mask_region.rs`):
   `Offer::MASK` (all four shapes, closing), through the same state machine,
   layer, keys, Edit, twin and region as the cut. `apply_sketch` builds the
   cutters as it does for the cut and hands them to the mask.
-- The region is `cutters_mask` with the 2 voxel feather Ctrl with the cut
-  has always used, laid onto each drawn body's mask by
-  `Volume::lay_mask_region` as one undo entry of the bricks it changed:
+- The region is `cutters_mask` with the *Feather* of the bar
+  (`settings::MASK_FEATHER`, kept, 1 to 20 voxels either side; issue 407),
+  which starts at the 2 voxels Ctrl with the cut has always used. It is the
+  line's: the depth of a closed shape fades over no more than the narrow
+  band, or a wide one would mask the wall behind. It is laid onto each drawn
+  body's mask by `Volume::lay_mask_region` as one undo entry of the bricks
+  it changed:
   **Add** takes the greater, **Erase** takes the region away
   (`min(p, 255 - r)`), **Soften** blends one pass of the mask card's Blur
   in by the region. The body's distances are not touched.
@@ -583,7 +590,8 @@ As built (`app/sketch_mask.rs`, `volume/mask_region.rs`):
   reads them; Shift
   (or the pen's Smooth) softens. So the mask's Line has no 15 degree steps:
   Shift cannot be both, and the mask's own meaning was kept. Ctrl with the
-  cut still masks, unchanged.
+  cut still masks, unchanged. Which way it goes is what its drag began
+  with, as Shift is, where the release is the Apply (issue 601).
 - Through and depth are the cut's: a closed shape through, or with
   Through off to the depth the cut would stop at. Flip, Through and Edit are greyed as the
   cut's. The shape, Edit and Through are kept in `sketch.conf`
@@ -600,10 +608,10 @@ As built (`app/sketch_mask.rs`, `volume/mask_region.rs`):
   ends at the pointer, as the release does. Entering another
   workspace drops a sketch up (the mask is in both Sculpt and Paint).
 
-Not done: the feather has no control (it is the cut's 2 voxels, issue
-407). The S and U drags and the brackets, which changed the greyed size
-and strength with a shape chosen, do nothing there since issue 442;
-the twin carries ticket 401's faults; it was not seen on a screen.
+The S and U drags and the brackets, which changed the greyed size
+and strength with a shape chosen, do nothing there since issue 442.
+
+Not done: it was not seen on a screen.
 
 ### K4. The revolve's profile (issue 389)
 
@@ -625,7 +633,12 @@ As built (`app/revolve.rs`, `revolve.rs` in the core):
   is, within 6 px of the path drawn (`FIT_BOUND_PX`), so the profile spun
   is the fitted line and not every point of the drag; a Freehand line let
   go with its ends within the closing reach (28 px) closes, and is spun as
-  a ring, unless either end is within the axis' snap (`AXIS_SNAP_PX`,
+  a ring, unless it is a small ball's outline drawn a little off the axis
+  (never further than the reach from where it began, an end nearer the axis
+  than its ends are to each other, and they three quarters or more of its
+  furthest from its start: closed, it was spun round a hole, issue 412), or
+  either
+  end is within the axis' snap (`AXIS_SNAP_PX`,
   4 px), when it stays open whatever the distance between its ends: the
   axis closes it, and a ball's outline drawn from the axis and back is a
   ball (`Sketcher::set_open_beside`). The cut's and the mask's Freehand
@@ -650,8 +663,10 @@ As built (`app/revolve.rs`, `revolve.rs` in the core):
   axis is filled to it, with no wall there), and the distance is tabled as
   the open profile's is, both only as far from the outline as a voxel can
   tell (issue 410). One with points more than half a voxel either
-  side is refused (`CrossesAxis`), and one nowhere half a voxel deep is
-  `TooThin`.
+  side is refused (`CrossesAxis`). A line of either kind nowhere half a
+  voxel deep is `TooThin`, which is asked of the outline and not of the
+  table's points, so it does not go by where the line is drawn (issue 409),
+  but for widths within a few hundredths of a voxel of the least.
 - The axis is sticky by pixels. Half a voxel is 1 px at the opening view
   (0.125 mm at 0.1245 mm a pixel, arithmetic), which no hand holds: a half
   disc drawn 1 to 5 px off the axis spun round a hole, and 2 px across it

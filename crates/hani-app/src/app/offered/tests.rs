@@ -32,7 +32,7 @@ fn at(app: &Hani, name: &str) -> usize {
 /// The palette's brush in hand, by name, as the grid lights it.
 fn lit(app: &Hani) -> Option<String> {
     let palette = app.studio.presets.palette();
-    Hani::lit(&palette, &app.preset_now(String::new())).map(|at| palette[at].0.name.clone())
+    app.lit().map(|at| palette[at].0.name.clone())
 }
 
 /// The places under "Yours" in the open workspace, if it is drawn.
@@ -311,4 +311,43 @@ proptest! {
         }
         prop_assert_eq!(got, want);
     }
+}
+
+/// Issue 329: a sculpting brush is not kept in Transform, which would not
+/// show it, by any road, and the name typed stays; with a part in hand it
+/// is.
+#[test]
+fn a_sculpting_brush_is_not_kept_in_transform() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    assert!(!app.keeps_here() && !app.inserting());
+    update(&mut app, Message::Studio(StudioMessage::PresetNamed("Mine".into())));
+    update(&mut app, Message::Studio(StudioMessage::PresetSaved));
+    assert_eq!(app.status, "a brush kept in Transform is one that adds");
+    assert_eq!(app.studio.preset_name, "Mine");
+    update(&mut app, Message::Keep(KeepMessage::SaveAsOpened));
+    update(&mut app, Message::Keep(KeepMessage::SaveAsKept));
+    assert_eq!(app.status, "a brush kept in Transform is one that adds");
+    update(&mut app, Message::Keep(KeepMessage::SaveAsClosed));
+    assert!(app.studio.presets.list.is_empty());
+    drop(app.palette_blocks());
+
+    update(&mut app, Message::RailChosen(Rail::Place));
+    assert!(app.keeps_here());
+    update(&mut app, Message::Studio(StudioMessage::PresetSaved));
+    assert_eq!(app.status, "brush kept: Mine");
+    assert_eq!(app.forgettable(), Some(at(&app, "Mine")));
+}
+
+/// The other half of issue 329: a sculpting brush of the user's own in hand
+/// in Transform is on no tile there, and is not offered to be forgotten.
+#[test]
+fn a_brush_the_grid_does_not_show_is_not_offered_to_be_forgotten() {
+    let mut app = app();
+    update(&mut app, Message::Studio(StudioMessage::PresetNamed("Gouge".into())));
+    update(&mut app, Message::Studio(StudioMessage::PresetSaved));
+    assert_eq!(app.forgettable(), Some(at(&app, "Gouge")));
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    assert_eq!(app.lit(), Some(at(&app, "Gouge")), "Gouge is not in hand in Transform");
+    assert_eq!(app.forgettable(), None);
 }

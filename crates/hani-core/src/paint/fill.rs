@@ -167,12 +167,32 @@ pub struct Fill {
 }
 
 /// What a fill did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Filled {
     /// How many voxels changed paint.
     pub voxels: usize,
     /// Why it ended.
     pub ended: Ended,
+    /// What it would have taken, when the memory ceiling refused it, so that
+    /// a drag inside need not flood it again to be refused again.
+    pub refused: Option<Area>,
+}
+
+/// The surface a fill reached: its voxels of the shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Area(FxHashSet<IVec3>);
+
+impl Area {
+    /// Whether the voxel of `volume`'s grid nearest `point`, a world
+    /// position, is in it.
+    pub fn holds(&self, volume: &Volume, point: Vec3) -> bool {
+        self.0.contains(&seed_at(volume, point))
+    }
+}
+
+/// The voxel a fill from `point`, a world position, begins at.
+fn seed_at(volume: &Volume, point: Vec3) -> IVec3 {
+    (point / volume.voxel_size()).round().as_ivec3()
 }
 
 /// Why a fill ended.
@@ -194,9 +214,9 @@ pub enum Ended {
 
 impl Filled {
     /// A fill that had nowhere to go.
-    pub const NOTHING: Filled = Filled { voxels: 0, ended: Ended::RanOut };
+    pub const NOTHING: Filled = Filled { voxels: 0, ended: Ended::RanOut, refused: None };
     /// A fill begun inside the masked region.
-    pub const ON_THE_MASK: Filled = Filled { voxels: 0, ended: Ended::OnTheMask };
+    pub const ON_THE_MASK: Filled = Filled { voxels: 0, ended: Ended::OnTheMask, refused: None };
 }
 
 impl Volume {
@@ -215,8 +235,13 @@ impl Volume {
     ///
     /// Nothing happens when the seed is not on the model, is inside the
     /// masked region ([`Ended::OnTheMask`]), or would not be changed by the
-    /// pigment. One call is one edit: with an undo recorder armed it is one
-    /// entry, like a stroke.
+    /// pigment.
+    ///
+    /// With a stroke being recorded, what it has painted already is neither
+    /// begun on nor run into: a fill dragged from one area to another fills
+    /// each once, though the paint it laid in the first is now like the
+    /// second's (issue 527). One call is one edit: with an undo recorder
+    /// armed it is one entry, like a stroke.
     ///
     /// [`Fill::limit`] counts the voxels of the shell, which is what the
     /// flood costs. [`Filled::voxels`] counts every voxel painted, through
@@ -230,13 +255,14 @@ impl Volume {
         tolerance: u8,
         lines: Fill,
     ) -> Filled {
-        let seed = (seed / self.voxel_size()).round().as_ivec3();
+        let seed = seed_at(self, seed);
         let like = self.paint().at(seed);
-        if laid(like, pigment, 1.0) == like {
+        if laid(like, pigment, 1.0) == like || self.painted_this_stroke(seed) {
             return Filled::NOTHING;
         }
         let same = |volume: &Volume, voxel: IVec3| {
             alike(volume.paint().at(voxel), like, tolerance, pigment.lays)
+                && !volume.painted_this_stroke(voxel)
         };
         let flood = match self.flooded(seed, lines, &same) {
             Ok(flood) => flood,
@@ -250,7 +276,9 @@ impl Volume {
         if let Some(past) =
             lines.room.past_the_ceiling(self.paint_growth(&PaintChange::Laid(bricks)))
         {
-            return Filled { voxels: 0, ended: Ended::PastTheCeiling(past) };
+            let shell = reached.iter().copied().filter(|at| self.sample_voxel(*at).abs() <= SHELL);
+            let refused = Some(Area(shell.collect()));
+            return Filled { voxels: 0, ended: Ended::PastTheCeiling(past), refused };
         }
         self.edit_paint(flood.lo, flood.hi, |voxel, _, held, protection| {
             if !reached.contains(&voxel) {
@@ -260,7 +288,7 @@ impl Volume {
             laid(held, pigment, free)
         });
         let ended = if flood.reached_the_limit { Ended::AtTheLimit } else { Ended::RanOut };
-        Filled { voxels: flood.reached.len(), ended }
+        Filled { voxels: flood.reached.len(), ended, refused: None }
     }
 
     /// The voxels a fill from `seed` reaches: over the shell until a line
@@ -1057,7 +1085,7 @@ mod tests {
         let mut volume = slotted_cube();
         let all = voxels(&volume).len();
         let filled = pour(&mut volume, ON_THE_TOP, plain());
-        assert_eq!(filled, Filled { voxels: all, ended: Ended::RanOut });
+        assert_eq!(filled, Filled { voxels: all, ended: Ended::RanOut, refused: None });
         assert!(voxels(&volume).iter().all(|(_, rgba)| *rgba == POURED));
 
         // The limit is on the shell, which is what the flood costs, and the

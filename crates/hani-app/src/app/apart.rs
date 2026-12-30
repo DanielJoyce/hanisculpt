@@ -9,16 +9,29 @@
 use hani_core::progress::Stretch;
 use hani_core::{NodeId, TakenApart, TakingApart};
 
-use super::Hani;
 use super::long_work::{Of, Words, made_then_meshed};
+use super::{BodyInHand, Hani};
 
 /// How much of it, in thousandths, is the dividing: the rest is the meshes. By
 /// `what_the_operations_take` (`app/engine_profile.rs`).
 const DIVIDING: u32 = 800;
 
+/// What the status line says of a body divided: what was done, by which undo
+/// names it too, and what more there is to say of how it went.
+pub(super) struct Said {
+    pub(super) done: String,
+    pub(super) more: Option<String>,
+}
+
+impl Said {
+    pub(super) fn just(done: String) -> Self {
+        Self { done, more: None }
+    }
+}
+
 /// A body divided, and what the status line says of it once it is in place; or
 /// what it says of a body left whole.
-pub(super) type Divided = Result<(TakenApart, String), String>;
+pub(super) type Divided = Result<(TakenApart, Said), String>;
 
 impl Hani {
     /// Have `source` divided by `divide`, on a copy of it, and what comes of it
@@ -69,7 +82,7 @@ impl Hani {
         &mut self,
         source: NodeId,
         apart: TakenApart,
-        says: String,
+        says: Said,
         not_done: &str,
         in_hand: NodeId,
     ) {
@@ -83,12 +96,12 @@ impl Hani {
         }
         self.let_go_of([source]);
 
-        let before = self.history.stats();
-        self.history.push(apart.entry.with_hand_from(before_it, &self.doc));
-        self.unsaved = true;
-        self.status = says;
+        self.status = match says.more {
+            Some(more) => format!("{}: {more}", says.done),
+            None => says.done.clone(),
+        };
         // After the split's own line, so an eviction wins the status.
-        self.record_history(before);
+        self.commit(apart.entry, BodyInHand::Was(before_it), says.done);
 
         // Part with a ring proposed on the body, and the ring goes with it
         // (`Hani::drop_the_ring`).

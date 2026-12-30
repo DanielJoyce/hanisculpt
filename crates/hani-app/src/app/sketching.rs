@@ -347,9 +347,11 @@ impl<Message> canvas::Program<Message> for SketchLayer {
         };
         shade(&drawing.region, theme::ACCENT_TINT);
         for piece in drawing.twins.iter().flat_map(|twin| &twin.pieces) {
-            if piece.len() >= 2 {
-                frame.stroke(&path(piece, false), stroke(theme::TEXT_DIM, 1.0));
-            }
+            // Dotted where the model hides it.
+            let segments: &[f32] = if piece.hidden { &[1.0, 5.0] } else { &[] };
+            let line_dash = canvas::LineDash { segments, offset: 0 };
+            let stroke = canvas::Stroke { line_dash, ..stroke(theme::TEXT_DIM, 1.0) };
+            frame.stroke(&path(&piece.points, false), stroke);
         }
         if drawing.line.len() >= 2 {
             frame.stroke(&path(&drawing.line, drawing.closed), stroke(theme::TEXT, 2.0));
@@ -459,7 +461,7 @@ impl Hani {
     /// The left button up after a press of the cut or Part's Line. `origin`
     /// is where it went down, for a release no move came before. `begun` is
     /// what the drag recorded at its press, what an Apply of this release
-    /// smooths with (`app/shift_smooths.rs`).
+    /// smooths with and the way it goes (`app/shift_smooths.rs`).
     pub(super) fn sketch_released(&mut self, origin: Vec2, what: CutDrag, begun: Begun) {
         let at = self.cursor.unwrap_or(origin);
         let edit = self.sketch_edit(what);
@@ -552,9 +554,9 @@ impl Hani {
     }
 
     /// What came of an event of the sketch. `begun` is whether an Apply
-    /// smooths: what the drag recorded at its press when the Apply is that
-    /// drag's release, and the keys now when it is a press of its own
-    /// (`app/shift_smooths.rs`).
+    /// smooths and which way it goes: what the drag recorded at its press
+    /// when the Apply is that drag's release, and the keys now when it is a
+    /// press of its own (`app/shift_smooths.rs`).
     fn sketch_event(&mut self, event: Event, what: CutDrag, begun: Begun) {
         match event {
             Event::Nothing | Event::Changed | Event::PutDown => {}
@@ -586,7 +588,7 @@ impl Hani {
                     }
                 } else if what == CutDrag::Stroke && self.tube_wanted(begun) {
                     // A cable laid along the line. See `app/sketch_tube.rs`.
-                    self.lay_tube_along(&sketch);
+                    self.lay_tube_along(&sketch, begun);
                 } else if what == CutDrag::Stroke {
                     // The brush laid along the line. See
                     // `app/sketch_stroke.rs`.
@@ -664,6 +666,12 @@ impl Hani {
                 self.settings.set(&crate::settings::MASK_THROUGH, on);
                 self.keep_settings();
             }
+            SketchMessage::MaskFeather(voxels) => {
+                self.settings.set(&crate::settings::MASK_FEATHER, voxels);
+            }
+            SketchMessage::MaskFeatherKept => {
+                self.keep_settings();
+            }
             SketchMessage::RevolveShape(shape) => {
                 self.sketch.settings.revolve_shape = shape;
                 if shape != before.revolve_shape {
@@ -726,13 +734,7 @@ impl Hani {
         pixel: Vec2,
         depth: f32,
     ) -> Option<Vec3> {
-        let (origin, ray) = self.ray_through(pixel);
-        let along = ray.dot(axes.forward);
-        if along.abs() < 1.0e-6 {
-            return None;
-        }
-        let plane = axes.eye + axes.forward * depth;
-        Some(origin + ray * ((plane - origin).dot(axes.forward) / along))
+        axes.on_facing_plane(self.ray_through(pixel), depth)
     }
 
     /// What the layer draws now, or nothing.

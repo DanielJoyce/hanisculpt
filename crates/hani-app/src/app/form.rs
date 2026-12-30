@@ -24,7 +24,7 @@ use hani_core::{Change, Entry, FormPyramid, Volume};
 use iced::Element;
 use iced::widget::column;
 
-use super::Hani;
+use super::{BodyInHand, Hani};
 use crate::message::{FormMessage, Message};
 use crate::theme;
 
@@ -113,9 +113,6 @@ impl Hani {
         // body when there is nothing to fix.
         reshaped.redistance();
 
-        if !self.swap_in(body, reshaped) {
-            return;
-        }
         let did = match what {
             Reshape::Bulk if self.form.amount_mm < 0.0 => {
                 format!("slimmed by {:.2} mm", -self.form.amount_mm)
@@ -123,6 +120,10 @@ impl Hani {
             Reshape::Bulk => format!("bulked by {:.2} mm", self.form.amount_mm),
             Reshape::DetailGain => format!("detail at {:.2} of what it was", self.form.gain),
         };
+        let done = format!("{} {did}", self.body_name(body));
+        if !self.swap_in(body, reshaped, done) {
+            return;
+        }
         self.status = format!(
             "{did}, keeping detail finer than {used_mm:.2} mm ({:.0} ms)",
             started.elapsed().as_secs_f64() * 1000.0
@@ -130,9 +131,14 @@ impl Hani {
     }
 
     /// Put `reshaped` in place of `body`'s field as one undo entry holding
-    /// the body as it was, and remesh. False when there is no such body.
+    /// the body as it was, called `done`, and remesh. False when there is no such body.
     /// Shared with the shell (`hollow.rs`) and the deformers (`deform.rs`).
-    pub(super) fn swap_in(&mut self, body: hani_core::NodeId, reshaped: Volume) -> bool {
+    pub(super) fn swap_in(
+        &mut self,
+        body: hani_core::NodeId,
+        reshaped: Volume,
+        done: String,
+    ) -> bool {
         let Some(previous) = self.doc.replace_volume(body, reshaped) else {
             return false;
         };
@@ -143,19 +149,11 @@ impl Hani {
             landed.mark_everything_dirty();
             landed.mark_where_it_was(stale);
         }
-        self.keep_for_undo(body, previous);
-        self.unsaved = true;
+        let change = Change::WholeVolume { body, volume: Box::new(previous) };
+        self.commit(Entry::new(vec![change]), BodyInHand::Stays, done);
         self.thumbs.geometry_changed(body);
         self.remesh_dirty();
         true
-    }
-
-    /// One undo entry holding the body as it was.
-    fn keep_for_undo(&mut self, body: hani_core::NodeId, previous: Volume) {
-        let before = self.history.stats();
-        self.history
-            .push(Entry::new(vec![Change::WholeVolume { body, volume: Box::new(previous) }]));
-        self.record_history(before);
     }
 
     /// The form controls, the head of RESHAPE: bulk and detail gain.

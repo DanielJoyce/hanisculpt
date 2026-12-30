@@ -246,8 +246,13 @@ impl Hani {
         // hand it a lattice its siblings do not have.
         // The history too: what an undo puts back is on the lattice then.
         self.doc.rescale(factor, &mut self.history);
-        // What is up over the model, in its millimetres. A picture to work
-        // from is not: it has a size of its own, set beside it.
+        // What is up over the model, in its millimetres, and the pictures
+        // it is lined up with (issue 774): not by the size of a piece on the
+        // workbench, which goes and leaves them with the model.
+        if !self.on_the_bench() {
+            self.references.rescale(factor);
+            self.publish_reference_quads();
+        }
         self.drop_the_ring();
         self.measure.rescale(factor);
         self.explode.rescale(factor);
@@ -265,9 +270,9 @@ impl Hani {
         let _ = previous_radius;
         self.camera = self.framed(Vec3::ZERO, self.model_radius.max(1.0e-3));
         // `framing` leaves the default lattice behind, and the floor is a
-        // number of voxels, so it has to be told the real one.
+        // number of voxels, so it has to be told the real one,
+        // which publishes the camera too.
         self.refresh_camera_lattice();
-        self.publish_camera();
         self.refresh_overlay();
         self.refresh_detail_advice();
         self.status = format!("working size {longest_mm:.1} mm, {}", self.detail_advice);

@@ -43,8 +43,8 @@ use hani_core::brush::reach::SmoothedAllOver;
 use hani_core::written::Written;
 use iced::Element;
 
-use super::Hani;
 use super::long_work::{Of, Ticket, Words, made_then_meshed};
+use super::{BodyInHand, Hani};
 use crate::message::{Message, SmoothBodyMessage};
 
 /// The range of the strength, which a setting is clamped to.
@@ -143,10 +143,12 @@ impl Hani {
         };
         let taken = self.doc.take_written(written);
         self.show_what_was_taken(taken);
-        let before = self.history.stats();
-        self.history.push(hani_core::Entry::new(vec![hani_core::Change::Bricks { body, edit }]));
-        self.record_history(before);
-        self.unsaved = true;
+        let change = hani_core::Change::Bricks { body, edit };
+        self.commit(
+            hani_core::Entry::new(vec![change]),
+            BodyInHand::Stays,
+            format!("smoothed {name}"),
+        );
         self.thumbs.geometry_changed(body);
         self.remesh_dirty();
         self.status =
