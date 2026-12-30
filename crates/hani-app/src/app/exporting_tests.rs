@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 
+use super::super::lighting::{LightingMessage, Unpainted};
 use super::super::save_waits::{PATIENCE, READING};
 use super::super::test_support::*;
 use super::super::*;
@@ -125,6 +126,9 @@ fn an_export_is_of_the_press_whatever_is_done_after_it() {
             update(&mut app, Message::ExportDetailChanged(ExportDetail::Fine));
             update(&mut app, Message::TextureSizeChanged(1024));
             app.palette.slots.truncate(1);
+            update(&mut app, Message::Lighting(LightingMessage::Material(Unpainted::Resin)));
+            app.keep_lighting();
+            update(&mut app, Message::Wake);
             update(&mut app, Message::BodyDeleted);
             assert_eq!(app.doc.body_count(), 1, "nothing was deleted: {}", app.status);
             update(&mut app, Message::NewSculpt);
@@ -146,7 +150,7 @@ fn an_export_has_the_colours_of_the_document() {
     let mut app = painted_bodies();
     export_to(&mut app, ExportFormat::Ply, &target(&folder, ExportFormat::Ply));
     let filaments = app.palette.swatches();
-    let bake = Bake { filaments: &filaments, unpainted: UNPAINTED };
+    let bake = Bake { filaments: &filaments, unpainted: app.bare_colour() };
     let bodies = app.doc.export_bodies(&[true, true]);
     let colours: Vec<_> = bodies
         .iter()

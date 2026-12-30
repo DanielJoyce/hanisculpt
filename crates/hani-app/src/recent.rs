@@ -82,13 +82,17 @@ impl Recent {
     /// open they just asked for, and a bookkeeping failure has no business
     /// taking it over.
     pub fn save(&self) {
-        let Some(path) = self.file.as_ref() else {
-            return;
-        };
-        let body: String = self.paths.iter().map(|path| format!("{}\n", path.display())).collect();
-        if let Err(error) = crate::files::write_replacing(path, body.as_bytes()) {
+        if let Err(error) = self.written() {
             log::warn!("could not write {error}");
         }
+    }
+
+    fn written(&self) -> Result<(), String> {
+        let Some(path) = self.file.as_ref() else {
+            return Ok(());
+        };
+        let body: String = self.paths.iter().map(|path| format!("{}\n", path.display())).collect();
+        crate::files::write_replacing(path, body.as_bytes())
     }
 
     /// Put `path` at the front, and persist.
@@ -109,9 +113,17 @@ impl Recent {
 
     /// Drop one entry, for a file that has since gone away.
     pub fn forget(&mut self, path: &Path) {
+        if let Err(error) = self.take_off(path) {
+            log::warn!("could not write {error}");
+        }
+    }
+
+    /// [`Recent::forget`], asked for by the user, who is told if it is not
+    /// kept.
+    pub fn take_off(&mut self, path: &Path) -> Result<(), String> {
         self.paths.retain(|existing| existing != path);
         self.refused.retain(|(refused, _)| refused != path);
-        self.save();
+        self.written()
     }
 
     /// This build cannot read the file at `path`, for the reason `why`. Its
@@ -126,11 +138,11 @@ impl Recent {
         self.refused.iter().find(|(refused, _)| refused == path).map(|(_, why)| why.as_str())
     }
 
-    /// Forget every entry, and persist.
-    pub fn clear(&mut self) {
+    /// Forget every entry, and persist; why not, if it is not kept.
+    pub fn clear(&mut self) -> Result<(), String> {
         self.paths.clear();
         self.refused.clear();
-        self.save();
+        self.written()
     }
 
     pub fn paths(&self) -> &[PathBuf] {
@@ -270,7 +282,7 @@ mod tests {
             go(&mut recent, gone);
             assert_eq!(recent.refusal(gone), None, "{how}");
             assert_eq!(recent.refusal(other), Some("damaged"), "{how} took another's");
-            recent.clear();
+            let _ = recent.clear();
             assert_eq!(recent.refusal(other), None, "clear after {how}");
         }
     }

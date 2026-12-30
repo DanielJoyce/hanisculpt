@@ -142,8 +142,9 @@ layer's blend turns its colour and that into a target, and then
 `p = (1 - k) p + k target`, `a = a + k (1 - a)`. How much a voxel is a
 crease is the rolling ball's reading there (`crease_of` in
 `paint/occlusion.rs`), from -1 a full edge to 1 a full crease, and is read
-only where a shown layer's blend reads the shape. The clay is the
-exports' (150, 140, 130).
+only where a shown layer's blend reads the shape. `CLAY` is the
+colour of the bare surface: the unpainted material's, which the exports
+give it too (`Volume::set_bare`, `Material::colour`).
 
 **What carries every layer.** Move (each layer locked and dragged with
 the material, one undo for all of them), Bulk, a shift, a warp, a turn, a

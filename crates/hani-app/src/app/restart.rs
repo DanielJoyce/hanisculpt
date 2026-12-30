@@ -500,7 +500,7 @@ impl Hani {
         // Stop revert -> notify -> update -> crash -> revert becoming a loop
         // with a network fetch per cycle.
         self.update_settings.skip_build = Some(build);
-        crate::update::store(&self.update_settings);
+        self.keep_update_settings();
         journal::ok(Step::Revert, Some(build));
         // Left, it would take the next start of the old build for one of this.
         if let Some(marker) = apply::marker_path(&target) {

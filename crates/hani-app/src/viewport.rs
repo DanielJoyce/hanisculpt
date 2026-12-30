@@ -1081,8 +1081,7 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
         {
             return Some(Message::WorkspaceChosen(*which));
         }
-        // Snip and report: Ctrl and ?, which a shifted slash may arrive as
-        // either. See `app/snip.rs`.
+        // Snip and report: Ctrl and ?, or Ctrl and the slash under it. See `app/snip.rs`.
         if command && !alt && (character == "?" || character == "/") {
             return Some(Message::Snip(crate::message::SnipMessage::Started));
         }
@@ -1106,8 +1105,8 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
         // muscle memory carries over: S is Draw Size, U is Z Intensity.
         "s" => Some(Message::SizingStarted(SizingTarget::Radius)),
         "u" => Some(Message::SizingStarted(SizingTarget::Weight)),
-        // Mask, and `m` rather than `8`. The digits index `BrushKind::ALL`, and
-        // making the mask a `BrushKind` would force an arm in five exhaustive
+        // Mask, and `m` rather than `8`. The digits pick from the open
+        // workspace's palette or rack (`Hani::library_key`), and making the mask a `BrushKind` would force an arm in five exhaustive
         // matches inside `hani-core` for a variant that must never write the
         // field. Pressed while masking it goes back to sculpting, which
         // `Message::ToolChanged` does for every tool.
@@ -1152,10 +1151,10 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
         "z" => Some(Message::SymmetryAxisToggled(MirrorAxis::Z)),
         "[" => Some(Message::BrushRadiusScaled(1.0 / RADIUS_STEP)),
         "]" => Some(Message::BrushRadiusScaled(RADIUS_STEP)),
-        // Every key on one card: Help, Keyboard shortcuts. The question mark
-        // is what most applications put it on; a shifted slash arrives here
-        // as "?" already.
-        "?" => Some(Message::ShortcutsOpened),
+        // What the `?` in the title bar does (issue 269). `key_event` sends
+        // the key that types it as "?", on any layout. The card of every key is in the Help
+        // menu.
+        "?" => Some(Message::Help(crate::message::HelpMessage::Opened)),
         _ => None,
     }
 }

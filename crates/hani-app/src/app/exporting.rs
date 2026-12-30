@@ -59,7 +59,6 @@ use web_time::Instant;
 
 use super::Hani;
 use super::long_work::{Of, Ticket, Words};
-use super::paints::UNPAINTED;
 use super::writer::SyncedAsItGoes;
 use crate::files::{Links, Ready, Replacement, shown, shown_path};
 use crate::message::{ExportFormat, Message};
@@ -166,6 +165,9 @@ impl Hani {
         if self.still_at_long_work() {
             return;
         }
+        // The films over the material's colour as it is now, if it was changed
+        // this moment.
+        self.settle_the_bare_colour();
         let export = self.export_as_it_is(format, path);
         self.begin_writing(words, path, move |progress| export.write(progress), then);
     }
@@ -182,6 +184,7 @@ impl Hani {
             tolerance_mm: self.export_detail.tolerance_mm(),
             texture_size: self.texture_size,
             palette: self.palette.clone(),
+            bare: self.bare_colour(),
             steepest: self.overhang.shown.then_some(self.overhang.steepest),
             path: path.to_path_buf(),
         }
@@ -295,6 +298,8 @@ struct Export {
     tolerance_mm: Option<f32>,
     texture_size: u32,
     palette: Palette,
+    /// The colour of the surface nobody painted.
+    bare: [u8; 3],
     /// The steepest the printer manages, if the overhang view is on.
     steepest: Option<f32>,
     path: PathBuf,
@@ -429,7 +434,7 @@ impl Export {
     /// stopped.
     fn painted(&self, bodies: &mut [ExportedBody], stretch: Stretch<'_>) -> Option<Painted> {
         let filaments = self.palette.swatches();
-        let bake = Bake { filaments: &filaments, unpainted: UNPAINTED };
+        let bake = Bake { filaments: &filaments, unpainted: self.bare };
         let volume = |id| self.doc.volume(id).expect("the body was exported from it");
         let steps = Steps::new(stretch, bodies.len());
         match self.format {

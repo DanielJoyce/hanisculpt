@@ -208,7 +208,7 @@ fn the_welcome_screen_and_the_menus_draw_nothing_inert_in_the_browser() {
         let welcome = tips_of(|| app.welcome_card_in(browser));
         assert_eq!(count(&welcome, WELCOME_TIP), wanted, "welcome's own tick, browser {browser}");
         assert_eq!(
-            count(&welcome, updates_tip(When::Always)),
+            count(&welcome, UPDATES_TIP),
             wanted,
             "welcome's update tick, browser {browser}"
         );
@@ -217,11 +217,7 @@ fn the_welcome_screen_and_the_menus_draw_nothing_inert_in_the_browser() {
             "Close is on the welcome screen, browser {browser}"
         );
         let help = tips_of(|| app.top_menu_panel_in(TopMenu::Help, browser));
-        assert_eq!(
-            count(&help, updates_tip(When::Always)),
-            wanted,
-            "Help's update tick, browser {browser}"
-        );
+        assert_eq!(count(&help, UPDATES_TIP), wanted, "Help's update tick, browser {browser}");
         assert_eq!(count(&help, SNIP_TIP), wanted, "Help's snip, browser {browser}");
         let offer = "Put the downloaded build in place and start it";
         assert_eq!(count(&help, offer), wanted, "Help's offer, browser {browser}");
@@ -259,23 +255,20 @@ fn the_help_menu_s_line_goes_with_the_update_tick() {
     }
 }
 
-/// The update tick's tip says when the check is made: as the application
-/// starts, or only when that is with the welcome screen, which `update.conf`
-/// can ask for.
+/// The update tick's tip says when the check is made, in the same words
+/// wherever the tick is drawn, on or off.
 #[test]
 fn the_update_tick_says_when_it_checks() {
     let mut app = app();
-    for when in [When::Always, When::Welcome, When::Never] {
+    for when in [When::Always, When::Never] {
         app.update_settings.when = when;
-        let said = updates_tip(when);
-        assert_eq!(said.contains("with its welcome screen"), when == When::Welcome, "{said}");
         update(&mut app, Message::PreferencesOpened);
         for (place, tips) in [
             ("Preferences", tips_of(|| app.preferences_card_in(false))),
             ("the welcome screen", tips_of(|| app.welcome_card_in(false))),
             ("Help", tips_of(|| app.top_menu_panel_in(TopMenu::Help, false))),
         ] {
-            assert_eq!(count(&tips, said), 1, "{when:?} in {place}");
+            assert_eq!(count(&tips, UPDATES_TIP), 1, "{when:?} in {place}");
         }
     }
 }
