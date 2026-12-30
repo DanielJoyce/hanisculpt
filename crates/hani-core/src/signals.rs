@@ -21,44 +21,54 @@
 //!
 //! What is different is WHERE it is taken. A mask wants the value at a voxel.
 //! A mesh vertex is not at a voxel: surface nets puts it somewhere inside a
-//! lattice cell. So this is the curvature at the centre of the vertex's cell,
-//! which is the mean of the stencil over the cell's eight corners and comes
-//! out as a compact form over the 4x4x4 block of voxels round the cell.
+//! lattice cell. So this is the curvature at the vertex: the measure at the
+//! cell's eight corners, blended by where the vertex is among them, which is
+//! a compact form over the 4x4x4 block of voxels round the cell.
+//!
+//! It was the measure at the middle of the cell until 2026-12-30 (issue 251).
+//! Beside a hard crease the measure goes from all to nothing in a voxel or
+//! two, and the middle of a cell is up to 0.87 of a voxel from its vertex, so
+//! neighbours along one crease were given different values, and every crease
+//! was drawn with a fringe of dark spikes.
+//!
+//! # The normal, from the same block
+//!
+//! What the window lights a vertex by is read there too, creases shown or
+//! not: the field's differences a voxel either side of the vertex. The
+//! mesher's own normal is the gradient over the one cell, and where a brush
+//! has left the field a little uneven it changes from cell to cell by more
+//! than the surface does, which was seen as a hatch of triangles over a
+//! stroke (issue 178). Only what is drawn has this normal ([`Volume::mesh_drawn`]).
+//! [`Volume::mesh_brick`], which an export is made from, keeps the mesher's,
+//! and neither the places nor the triangles are touched.
 //!
 //! # Why it is bit for bit the same on both sides of a brick seam
 //!
 //! A vertex on a seam is emitted twice, once by each brick, and both have to
 //! shade it identically or the seam is drawn. The cell is the identity that
 //! makes that possible: both bricks derive it from the same world coordinate
-//! ([`BrickMesh::cells`]), so both evaluate the same expression over the same
-//! 32 stored values in the same order. Where the block overhangs a brick's own
-//! apron, by one voxel on the cells along its faces, the missing samples are
-//! read from the volume, which is where the apron got the rest.
+//! ([`BrickMesh::cells`]), and where the vertex is in it is the same to the
+//! bit in both (`mesh::within_cells`), so both evaluate the same expression
+//! over the same 32 stored values in the same order. Where the block
+//! overhangs a brick's own apron, by one voxel on the cells along its faces,
+//! the missing samples are read from the volume, which is where the apron got
+//! the rest.
 //!
-//! The obvious cheaper version does not have the property. A seven point
-//! stencil at one corner of the cell needs a neighbour on each side of that
-//! corner, and for a cell on the low face of a brick's apron the one corner
-//! with all its neighbours in the apron is not the corner the brick across the
-//! seam would pick. Each brick would measure a voxel apart from the other.
+//! # What it costs
 //!
-//! # Not free, so not on unless asked for
-//!
-//! 32 reads and a square root per vertex. That is small beside surface nets on
-//! one brick and not small across eleven million vertices, so nothing computes
-//! it unless a caller asks: [`Document::mesh_dirty_with_cavity`] sits beside
-//! [`Document::mesh_dirty`] and the application chooses between them by
-//! whether anything on screen is using the result. A mesh made without it
-//! carries an empty [`BrickMesh::cavity`], which every reader takes as flat.
+//! 32 samples a vertex, which the normal wants whether creases are shown or
+//! not. The byte is made only where a caller asks for it:
+//! [`Document::mesh_dirty_with_cavity`] sits beside [`Document::mesh_dirty`]
+//! and the application chooses between them by whether anything on screen is
+//! using the result. A mesh made without it carries an empty
+//! [`BrickMesh::cavity`], which every reader takes as flat.
 
-use glam::{IVec3, Vec3};
-use rayon::prelude::*;
+use glam::{IVec3, Vec3, Vec4};
 
-use crate::apron::ApronBuffer;
 use crate::body::{Document, NodeId};
-use crate::brick::{APRON_DIM, BrickCoord, NARROW_BAND};
-use crate::mesh::{BrickMesh, KeptScratch, MeshScratch};
-use crate::tally::{self, Part};
-use crate::volume::{PARALLEL_MESH_THRESHOLD, Volume};
+use crate::brick::{APRON_DIM, APRON_VOXELS, BrickCoord, NARROW_BAND, apron_index};
+use crate::mesh::{self, BrickMesh, MeshScratch, within_cells};
+use crate::volume::{Held, Near, Volume};
 
 /// The largest curvature the byte can carry, in 1/voxel.
 ///
@@ -111,10 +121,11 @@ pub fn decode_cavity(byte: u8) -> f32 {
     CAVITY_RANGE * t * t.abs()
 }
 
-/// Voxels the crease stencil ([`cell_cavity`]) reads past the corners of the
-/// cell it measures, on each axis: from `-CAVITY_STENCIL_REACH` to
-/// `1 + CAVITY_STENCIL_REACH` of the cell's base corner. The marks for the
-/// remesh reach this far past a brick's apron ([`crate::mesh::MESH_REACH`]).
+/// Voxels the stencil of a drawn vertex ([`Reading::of`]) reads past the
+/// corners of the cell the vertex is in, on each axis: from
+/// `-CAVITY_STENCIL_REACH` to `1 + CAVITY_STENCIL_REACH` of the cell's base
+/// corner. The marks for the remesh reach this far past a brick's apron
+/// ([`crate::mesh::MESH_REACH`]).
 pub const CAVITY_STENCIL_REACH: usize = 1;
 
 /// The offsets of the stencil's outer reads from a cell's base corner, below
@@ -122,169 +133,214 @@ pub const CAVITY_STENCIL_REACH: usize = 1;
 const STENCIL_LOW: i32 = -(CAVITY_STENCIL_REACH as i32);
 const STENCIL_HIGH: i32 = 1 + CAVITY_STENCIL_REACH as i32;
 
-/// Curvature at the centre of a lattice cell, in 1/voxel, positive where the
-/// surface is concave.
-///
-/// `sample` takes an offset from the cell's base corner, each component in
-/// `STENCIL_LOW..=STENCIL_HIGH` (`-1..=2`), and returns the stored distance
-/// there. `None` when any of the 32
-/// samples it reads is saturated or not finite: a stencil with a foot on the
-/// edge of the band measures the band.
-///
-/// The order of every sum below is fixed and is part of the contract. Two
-/// bricks evaluating this for one cell must get the same bits.
-#[inline]
-pub(crate) fn cell_cavity(sample: impl Fn(i32, i32, i32) -> f32) -> Option<f32> {
-    let mut laplacian = 0.0;
-    let mut gradient = Vec3::ZERO;
-    let mut measured = true;
-    let mut read = |x: i32, y: i32, z: i32| {
-        let value = sample(x, y, z);
-        measured &= value.is_finite() && value.abs() < NARROW_BAND;
-        value
-    };
+/// Samples of an apron from the first a cell's stencil reads to the last.
+const BLOCK: usize = {
+    let across = (STENCIL_HIGH - STENCIL_LOW) as usize;
+    apron_index(across, across, across) + 1
+};
 
-    // Along each axis in turn, over the four lattice lines of the cell that
-    // run that way. On one line the mean of the second differences at its two
-    // corners is `(s[-1] - s[0] - s[1] + s[2]) / 2`, and the first difference
-    // between them is the derivative at the cell's centre exactly.
-    for a in 0..2 {
-        for b in 0..2 {
-            let (x0, x1) = (read(0, a, b), read(1, a, b));
-            laplacian += read(STENCIL_LOW, a, b) - x0 - x1 + read(STENCIL_HIGH, a, b);
-            gradient.x += x1 - x0;
+/// How short a gradient, of a field of distances, is still a way for a
+/// surface to face. Between two faces nearer each other than a voxel the
+/// differences either side of one of them come out of the other and all but
+/// cancel: a flat wall `t` voxels thick reads `t / 2`, up to one. Two faces
+/// square to each other read 0.71 at their crease (both arithmetic).
+const FACING_FLOOR: f32 = 0.6;
 
-            let (y0, y1) = (read(a, 0, b), read(a, 1, b));
-            laplacian += read(a, STENCIL_LOW, b) - y0 - y1 + read(a, STENCIL_HIGH, b);
-            gradient.y += y1 - y0;
-
-            let (z0, z1) = (read(a, b, 0), read(a, b, 1));
-            laplacian += read(a, b, STENCIL_LOW) - z0 - z1 + read(a, b, STENCIL_HIGH);
-            gradient.z += z1 - z0;
-        }
-    }
-    if !measured {
-        return None;
-    }
-
-    // Four lines an axis, and the half from the mean of two second
-    // differences.
-    let laplacian = laplacian / 8.0;
-    let slope = (gradient / 4.0).length().clamp(GRADIENT_FLOOR, GRADIENT_CEILING);
-    // The field is negative inside, so the Laplacian is positive on a convex
-    // surface. A cavity is the other sign.
-    Some(-laplacian / slope)
+/// What the field says at a point in a lattice cell, from the voxels round it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Reading {
+    /// Half the difference across the two voxels round the point, on each
+    /// axis. Not unit length.
+    gradient: Vec3,
+    /// The sum of the second differences.
+    laplacian: f32,
 }
 
-impl Volume {
-    /// Curvature at the centre of the cell whose base corner is the world
-    /// voxel `cell`, read straight from the volume.
+impl Reading {
+    /// The field at `within` a cell, 0..=1 on each axis from its base corner:
+    /// the differences at the cell's eight corners, each weighed by how near
+    /// the point is to it.
     ///
-    /// The reference [`Volume::cavity_at_vertices`] is held to. It is a hash
-    /// lookup per sample and is not for a mesh's worth of vertices.
-    pub fn cavity_at_cell(&self, cell: IVec3) -> Option<f32> {
-        cell_cavity(|x, y, z| self.sample_voxel(cell + IVec3::new(x, y, z)))
-    }
+    /// `row` takes the offset of a row along X from the base corner, on Y and
+    /// on Z, each in `STENCIL_LOW..=STENCIL_HIGH` (`-1..=2`), and returns the
+    /// four stored distances from `STENCIL_LOW` to `STENCIL_HIGH` along it.
+    /// `None` when any of the 32 samples that count is saturated or not
+    /// finite: a stencil with a foot on the edge of the band measures the
+    /// band.
+    ///
+    /// The order of every sum below is fixed and is part of the contract. Two
+    /// bricks evaluating this for one vertex must get the same bits. It is
+    /// written a row at a time and not a line of the cell at a time, and the
+    /// second differences are left at nought unless `BENT`: every vertex of
+    /// every remesh is read by this.
+    #[inline(always)]
+    fn of<const BENT: bool>(row: impl Fn(i32, i32) -> Vec4, within: Vec3) -> Option<Self> {
+        const LOW: i32 = STENCIL_LOW;
+        const HIGH: i32 = STENCIL_HIGH;
+        let ([x0, y0, z0], [x1, y1, z1]) = ((1.0 - within).to_array(), within.to_array());
+        // The rows through the cell, then those beside it on Y and on Z.
+        let [a, b, c, d] = [row(0, 0), row(1, 0), row(0, 1), row(1, 1)];
+        let beside_y = [row(LOW, 0), row(HIGH, 0), row(LOW, 1), row(HIGH, 1)];
+        let beside_z = [row(0, LOW), row(0, HIGH), row(1, LOW), row(1, HIGH)];
 
-    /// Fill `out.cavity` with one byte per vertex of a brick just meshed.
-    ///
-    /// `apron` must be the apron [`Volume::mesh_brick`] gathered for `coord`,
-    /// which is what [`MeshScratch::apron`] holds straight after it returns a
-    /// mesh that is not empty. An empty mesh gets an empty `cavity` and the
-    /// apron is not looked at.
-    ///
-    /// Each vertex reads its own cell.
-    pub fn cavity_at_vertices(&self, coord: BrickCoord, apron: &ApronBuffer, out: &mut BrickMesh) {
-        out.cavity.clear();
-        if out.vertices.is_empty() {
-            return;
-        }
-        debug_assert_eq!(apron.coord(), Some(coord), "the apron is some other brick's");
-
-        // Apron local `l` is world voxel `l + origin - 1`.
-        let apron_origin = coord.apron_origin();
-        let last = APRON_DIM as i32 - 1;
-        let byte_at = |cell: IVec3| {
-            let local = cell - apron_origin;
-            // The block spans `local + STENCIL_LOW` through
-            // `local + STENCIL_HIGH` on each axis.
-            let inside = local.cmpge(IVec3::splat(-STENCIL_LOW)).all()
-                && local.cmple(IVec3::splat(last - STENCIL_HIGH)).all();
-            let cavity = if inside {
-                cell_cavity(|x, y, z| {
-                    apron.get(
-                        (local.x + x) as usize,
-                        (local.y + y) as usize,
-                        (local.z + z) as usize,
-                    )
-                })
-            } else {
-                // A cell along a face of the apron. The same expression over
-                // the same stored values, so the brick across the seam, for
-                // which this cell may be interior, gets the same bits.
-                self.cavity_at_cell(cell)
-            };
-            cavity.map_or(CAVITY_FLAT, encode_cavity)
+        // Not a number is not less than the band either. Of a row beside the
+        // cell the two samples over the cell count alone.
+        let believed = |rows: [Vec4; 4]| {
+            let [a, b, c, d] = rows.map(|row| row.abs().cmplt(Vec4::splat(NARROW_BAND)));
+            (a & b & c & d).bitmask()
         };
-
-        out.cavity.reserve(out.vertices.len());
-        for cell in &out.cells {
-            out.cavity.push(byte_at(*cell));
+        let over_the_cell = believed(beside_y) & believed(beside_z);
+        if believed([a, b, c, d]) != 0b1111 || over_the_cell & 0b0110 != 0b0110 {
+            return None;
         }
+
+        // Half a difference across the point on an axis is of the four rows
+        // or samples along it, blended by the place on the other two.
+        let place = (a * y0 + b * y1) * z0 + (c * y0 + d * y1) * z1;
+        let over_x = Vec4::new(0.0, x0, x1, 0.0);
+        let steps = |[before, after]: [Vec4; 2], [low, high]: [Vec4; 2], at: [f32; 2]| {
+            (high - before) * at[0] + (after - low) * at[1]
+        };
+        let bends = |[before, after]: [Vec4; 2], [low, high]: [Vec4; 2], at: [f32; 2]| {
+            (before - low - low + high) * at[0] + (low - high - high + after) * at[1]
+        };
+        let [y_low, y_high] = [[beside_y[0], beside_y[1]], [beside_y[2], beside_y[3]]];
+        let [z_low, z_high] = [[beside_z[0], beside_z[1]], [beside_z[2], beside_z[3]]];
+        let across_y = steps(y_low, [a, b], [y0, y1]) * z0 + steps(y_high, [c, d], [y0, y1]) * z1;
+        let across_z = steps(z_low, [a, c], [z0, z1]) * y0 + steps(z_high, [b, d], [z0, z1]) * y1;
+        let gradient = Vec3::new(
+            place.dot(Vec4::new(-x0, -x1, x0, x1)),
+            across_y.dot(over_x),
+            across_z.dot(over_x),
+        );
+        let mut laplacian = 0.0;
+        if BENT {
+            let bent_y = bends(y_low, [a, b], [y0, y1]) * z0 + bends(y_high, [c, d], [y0, y1]) * z1;
+            let bent_z = bends(z_low, [a, c], [z0, z1]) * y0 + bends(z_high, [b, d], [z0, z1]) * y1;
+            laplacian = place.dot(Vec4::new(x0, x1 - 2.0 * x0, x0 - 2.0 * x1, x1))
+                + (bent_y + bent_z).dot(over_x);
+        }
+        Some(Self { gradient: gradient * 0.5, laplacian })
+    }
+
+    /// Curvature in 1/voxel, positive where the surface is concave.
+    fn cavity(&self) -> f32 {
+        // The field is negative inside, so the Laplacian is positive on a
+        // convex surface. A cavity is the other sign.
+        -self.laplacian / self.gradient.length().clamp(GRADIENT_FLOOR, GRADIENT_CEILING)
+    }
+
+    /// The way the surface faces, unless the voxels either side do not say:
+    /// see [`FACING_FLOOR`]. `cell` is the way the vertex's own cell has it,
+    /// and a reading that is turned from it by more than a right angle is of
+    /// another face than the vertex's.
+    fn facing(&self, cell: Vec3) -> Option<Vec3> {
+        let length = self.gradient.length();
+        (length > FACING_FLOOR && self.gradient.dot(cell) > 0.0).then(|| self.gradient / length)
     }
 }
 
 impl Volume {
-    /// One brick as the window draws it: with its cavity bytes, if creases are
-    /// shown.
-    pub(crate) fn mesh_drawn(
+    /// The field at `within` the cell whose base corner is the world voxel
+    /// `cell`, read straight from the volume: what [`Volume::mesh_drawn`] is
+    /// held to.
+    #[cfg(test)]
+    fn reading_at(&self, cell: IVec3, within: Vec3) -> Option<Reading> {
+        let row = |y, z| {
+            Vec4::from_array(std::array::from_fn(|x| {
+                self.sample_voxel(cell + IVec3::new(x as i32 + STENCIL_LOW, y, z))
+            }))
+        };
+        Reading::of::<true>(row, within)
+    }
+
+    /// One brick as the window draws it: [`Volume::mesh_brick`], each vertex
+    /// lit by the way the field round it faces, and with its cavity bytes if
+    /// creases are shown.
+    pub fn mesh_drawn(
         &self,
         coord: BrickCoord,
         cavity: bool,
         scratch: &mut MeshScratch,
-        mesh: &mut BrickMesh,
+        out: &mut BrickMesh,
     ) {
-        self.mesh_brick(coord, scratch, mesh);
         if cavity {
-            self.cavity_at_vertices(coord, scratch.apron(), mesh);
+            self.mesh_read::<true>(coord, scratch, out);
+        } else {
+            self.mesh_read::<false>(coord, scratch, out);
         }
+    }
+
+    /// [`Volume::mesh_drawn`], built once for each answer to `CAVITY`.
+    fn mesh_read<const CAVITY: bool>(
+        &self,
+        coord: BrickCoord,
+        scratch: &mut MeshScratch,
+        out: &mut BrickMesh,
+    ) {
+        self.mesh_brick(coord, scratch, out);
+        if out.vertices.is_empty() {
+            return;
+        }
+        let MeshScratch { apron, surface_nets, within } = scratch;
+        debug_assert_eq!(apron.coord(), Some(coord), "the apron is some other brick's");
+        if within.len() != out.vertices.len() {
+            within_cells(apron.samples(), surface_nets, within);
+        }
+        let samples: &[f32; APRON_VOXELS] = apron.samples();
+        // For the cells along the apron's faces, near one vertex in five:
+        // the bricks round this one, each looked up once, where a lookup a
+        // sample was most of what a drawn mesh cost.
+        let near = Near::round(coord, |coord| Held::of(self.brick(coord)));
+        // Apron local `l` is world voxel `l + origin - 1`.
+        let apron_origin = coord.apron_origin();
+        let last = APRON_DIM as i32 - 1;
+        if CAVITY {
+            out.cavity.reserve(out.vertices.len());
+        }
+        for ((vertex, cell), within) in out.vertices.iter_mut().zip(&out.cells).zip(&*within) {
+            let local = *cell - apron_origin;
+            // The block spans `local + STENCIL_LOW` through
+            // `local + STENCIL_HIGH` on each axis.
+            let inside =
+                local.min_element() >= -STENCIL_LOW && local.max_element() <= last - STENCIL_HIGH;
+            let reading = if inside {
+                let low = local + IVec3::splat(STENCIL_LOW);
+                let from = apron_index(low.x as usize, low.y as usize, low.z as usize);
+                let block = samples[from..].first_chunk::<BLOCK>().expect("inside the apron");
+                let step = |at: i32| (at - STENCIL_LOW) as usize;
+                let row = |y, z| Vec4::from_slice(&block[apron_index(0, step(y), step(z))..]);
+                Reading::of::<CAVITY>(row, *within)
+            } else {
+                // A cell along a face of the apron. The same expression over
+                // the same stored values, so the brick across the seam, for
+                // which this cell may be interior, gets the same bits.
+                let row = |y, z| near.four(*cell + IVec3::new(STENCIL_LOW, y, z));
+                Reading::of::<CAVITY>(row, *within)
+            };
+            let normal = Vec3::from_array(vertex.normal);
+            if let Some(facing) = reading.and_then(|reading| reading.facing(normal)) {
+                vertex.normal = facing.to_array();
+            }
+            if CAVITY {
+                out.cavity.push(reading.map_or(CAVITY_FLAT, |read| encode_cavity(read.cavity())));
+            }
+        }
+    }
+
+    /// [`Volume::mesh_bricks`], each as the window draws it.
+    pub fn mesh_bricks_drawn(&self, coords: &[BrickCoord], cavity: bool, out: &mut [BrickMesh]) {
+        mesh::each_of(coords, out, |coord, scratch, mesh| {
+            self.mesh_drawn(*coord, cavity, scratch, mesh);
+        });
     }
 }
 
 impl Document {
     /// [`Document::mesh_dirty`], with each mesh also carrying its cavity
     /// bytes.
-    ///
-    /// Beside that function and not a flag on it, so that a caller who does
-    /// not want the signal runs exactly the code it ran before the signal
-    /// existed. The batching rule is that function's and is repeated here for
-    /// its reason: the choice between one core and all of them is made once,
-    /// over the whole batch.
     pub fn mesh_dirty_with_cavity(&self, work: &[(NodeId, BrickCoord)], out: &mut [BrickMesh]) {
-        assert_eq!(work.len(), out.len(), "one output mesh per dirty brick");
-        let _meshing = tally::during(Part::Meshing);
-
-        let one =
-            |body: NodeId, coord: BrickCoord, scratch: &mut MeshScratch, mesh: &mut BrickMesh| {
-                match self.volume(body) {
-                    Some(volume) => volume.mesh_drawn(coord, true, scratch, mesh),
-                    None => self.mesh_result(body, coord, true, scratch, mesh),
-                }
-            };
-
-        if work.len() < PARALLEL_MESH_THRESHOLD {
-            let mut scratch = KeptScratch::take();
-            for ((body, coord), mesh) in work.iter().zip(out.iter_mut()) {
-                one(*body, *coord, &mut scratch, mesh);
-            }
-            return;
-        }
-
-        out.par_iter_mut()
-            .zip(work.par_iter())
-            .for_each_init(KeptScratch::take, |scratch, (mesh, (body, coord))| {
-                one(*body, *coord, scratch, mesh)
-            });
+        self.mesh_batch(work, true, out);
     }
 }
 
@@ -334,8 +390,7 @@ mod tests {
             .into_iter()
             .filter_map(|coord| {
                 let mut mesh = BrickMesh::default();
-                volume.mesh_brick(coord, &mut scratch, &mut mesh);
-                volume.cavity_at_vertices(coord, scratch.apron(), &mut mesh);
+                volume.mesh_drawn(coord, true, &mut scratch, &mut mesh);
                 (!mesh.is_empty()).then_some((coord, mesh))
             })
             .collect()
@@ -433,10 +488,10 @@ mod tests {
     }
 
     #[test]
-    fn both_sides_of_a_brick_seam_read_the_same_byte() {
+    fn both_sides_of_a_brick_seam_are_lit_the_same() {
         // A sculpted ball, so the values along the seams are not the tidy
         // ones a seeded sphere has. Every vertex that two bricks both emit
-        // must carry one byte, or the seam is drawn.
+        // must carry one byte and one normal, or the seam is drawn.
         let mut volume = ball(30.0);
         let brush =
             Brush { kind: BrushKind::Draw, radius: 12.0, strength: 0.8, ..Brush::default() };
@@ -450,19 +505,20 @@ mod tests {
             }
         }
 
-        let mut seen: FxHashMap<IVec3, (u8, BrickCoord)> = FxHashMap::default();
+        let mut seen: FxHashMap<IVec3, ((u8, [u32; 3]), BrickCoord)> = FxHashMap::default();
         let mut shared = 0;
         let mut distinct: FxHashMap<u8, ()> = FxHashMap::default();
         for (coord, mesh) in meshed(&volume) {
             for index in 0..mesh.vertices.len() {
                 let byte = mesh.cavity[index];
                 distinct.insert(byte, ());
-                if let Some((other, from)) = seen.insert(mesh.cells[index], (byte, coord)) {
+                let lit = (byte, mesh.vertices[index].normal.map(f32::to_bits));
+                if let Some((other, from)) = seen.insert(mesh.cells[index], (lit, coord)) {
                     shared += 1;
                     assert_eq!(
-                        other, byte,
-                        "a vertex shared by {from:?} and {coord:?} reads {other} in one and \
-                         {byte} in the other"
+                        other, lit,
+                        "a vertex shared by {from:?} and {coord:?} reads {other:?} in one and \
+                         {lit:?} in the other"
                     );
                 }
             }
@@ -475,32 +531,260 @@ mod tests {
 
     #[test]
     fn the_apron_path_and_the_volume_path_agree() {
-        // `cavity_at_vertices` takes the fast path through the apron for
-        // every cell it can. That must be the same number the slow path
-        // gives, at every vertex, because the slow path is what the brick
-        // across a seam may be taking for the same cell.
+        // `mesh_drawn` takes the fast path through the apron for every cell
+        // it can. That must be the same numbers the slow path gives, at every
+        // vertex, because the slow path is what the brick across a seam may
+        // be taking for the same cell.
         let volume = ball(22.0);
-        let mut checked = 0;
-        for (_, mesh) in meshed(&volume) {
-            for (cell, byte) in mesh.cells.iter().zip(&mesh.cavity) {
-                let reference = volume.cavity_at_cell(*cell).map_or(CAVITY_FLAT, encode_cavity);
-                assert_eq!(*byte, reference, "cell {cell:?}");
+        let (mut scratch, mut mesh) = (MeshScratch::new(), BrickMesh::default());
+        let (mut checked, mut turned) = (0, 0);
+        for coord in volume.brick_coords() {
+            volume.mesh_brick(coord, &mut scratch, &mut mesh);
+            let own: Vec<Vec3> = mesh.vertices.iter().map(|v| Vec3::from(v.normal)).collect();
+            volume.mesh_drawn(coord, true, &mut scratch, &mut mesh);
+            for (at, vertex) in mesh.vertices.iter().enumerate() {
+                let reading =
+                    volume.reading_at(mesh.cells[at], scratch.within[at]).expect("a clean ball");
+                assert_eq!(mesh.cavity[at], encode_cavity(reading.cavity()), "{coord:?} {at}");
+                let facing = reading.facing(own[at]).expect("a clean ball");
+                assert_eq!(vertex.normal, facing.to_array(), "{coord:?} {at}");
+                turned += usize::from(facing != own[at]);
                 checked += 1;
             }
         }
         assert!(checked > 1000);
+        assert!(turned > 1000, "only {turned} normals are not the mesher's own");
+    }
+
+    /// [`Reading::of`] a field of the offset from the cell's base corner.
+    fn read(field: impl Fn(Vec3) -> f32, within: Vec3) -> Option<Reading> {
+        let row = |y, z| {
+            let at = |x| field(IVec3::new(x, y, z).as_vec3());
+            Vec4::new(at(-1), at(0), at(1), at(2))
+        };
+        Reading::of::<true>(row, within)
     }
 
     #[test]
     fn a_stencil_with_a_foot_on_the_band_edge_is_not_believed() {
-        // A wall two voxels thick. Its two faces are inside each other's
-        // stencils and the field saturates between samples the block reads,
-        // so the honest answer is "not measured", which draws as flat.
-        assert_eq!(cell_cavity(|x, _, _| if x < 2 { 0.5 } else { OUTSIDE }), None);
-        assert_eq!(cell_cavity(|_, _, _| f32::NAN), None);
-        // And the control: a clean linear field is measured, and is flat.
-        let flat = cell_cavity(|x, y, z| 0.3 + 0.5 * x as f32 - 0.2 * y as f32 + 0.1 * z as f32);
-        assert!(flat.is_some_and(|value| value.abs() < 1.0e-5), "{flat:?}");
+        // A field that saturates between samples the block reads: the honest
+        // answer is "not measured", which draws as flat.
+        let middle = Vec3::splat(0.5);
+        assert_eq!(read(|at| if at.x < 2.0 { 0.5 } else { OUTSIDE }, middle), None);
+        assert_eq!(read(|_| f32::NAN, middle), None);
+        // And the control: a clean linear field is measured, is flat, and
+        // faces the way it rises, wherever in the cell it is asked.
+        let slope = Vec3::new(0.7, -0.3, 0.2);
+        for within in [middle, Vec3::ZERO, Vec3::new(0.9, 0.2, 0.4)] {
+            let flat = read(|at| 0.3 + slope.dot(at), within).expect("a clean field");
+            assert!(flat.cavity().abs() < 1.0e-5, "{flat:?}");
+            assert!(flat.gradient.distance(slope) < 1.0e-5, "{flat:?}");
+            assert!(flat.facing(slope).is_some() && flat.facing(-slope).is_none(), "{flat:?}");
+        }
+    }
+
+    /// What is drawn is what is exported but for the way it is lit: not a
+    /// vertex is moved, and not a triangle is another.
+    #[test]
+    fn a_drawn_brick_is_the_mesh_with_other_normals() {
+        let volume = ball(26.0);
+        let (mut scratch, mut plain) = (MeshScratch::new(), BrickMesh::default());
+        let mut seen = 0;
+        for (coord, drawn) in meshed(&volume) {
+            volume.mesh_brick(coord, &mut scratch, &mut plain);
+            let places = |mesh: &BrickMesh| -> Vec<[u32; 3]> {
+                mesh.vertices.iter().map(|vertex| vertex.position.map(f32::to_bits)).collect()
+            };
+            assert_eq!(places(&plain), places(&drawn));
+            assert_eq!((&plain.indices, &plain.cells), (&drawn.indices, &drawn.cells));
+            assert_eq!((&plain.mask, &plain.paint), (&drawn.mask, &drawn.paint));
+            seen += drawn.vertices.len();
+        }
+        assert!(seen > 1000, "the fixture meshed to {seen} vertices");
+    }
+
+    /// Two flat faces that meet in a hard crease, askew through the lattice,
+    /// and the ways the two face and the crease runs.
+    fn wedge() -> (Volume, [Vec3; 3]) {
+        let turn = glam::Quat::from_euler(glam::EulerRot::YXZ, 0.5, 0.35, 0.2);
+        let [one, other, along] = [Vec3::Y, Vec3::X, Vec3::Z].map(|axis| turn * axis);
+        let mut volume = Volume::new(1.0);
+        volume.edit_box(Vec3::splat(8.0), Vec3::splat(88.0), |position, _| {
+            let from = position - Vec3::splat(48.4);
+            from.dot(one).min(from.dot(other)).clamp(INSIDE, OUTSIDE)
+        });
+        (volume, [one, other, along])
+    }
+
+    /// A hard crease is drawn even along its length (issue 251): each face
+    /// lit as its own from a little beyond the crease, and the crease shaded
+    /// by how far from it a vertex is and not by where the lattice cut it.
+    #[test]
+    fn a_hard_crease_is_even_along_its_length() {
+        let (volume, [one, other, along]) = wedge();
+        // By how far a vertex is from the crease, a quarter of a voxel each:
+        // how far its normal is off its own face's, and its shading.
+        let mut off = vec![Vec::new(); 20];
+        let mut shade = vec![Vec::new(); 20];
+        for (_, mesh) in meshed(&volume) {
+            for (vertex, byte) in mesh.vertices.iter().zip(&mesh.cavity) {
+                let from = Vec3::from(vertex.position) - Vec3::splat(48.4);
+                let row = ((from - along * from.dot(along)).length() * 4.0) as usize;
+                if from.length() > 24.0 || row >= off.len() {
+                    continue;
+                }
+                let face = if from.dot(one) < from.dot(other) { one } else { other };
+                let turned = Vec3::from(vertex.normal).dot(face).clamp(-1.0, 1.0).acos();
+                off[row].push(turned.to_degrees());
+                // As the window has it at 0.25 mm: all of a crease from 1.
+                shade[row].push(decode_cavity(*byte).min(1.0));
+            }
+        }
+        let mean = |row: &[f32]| row.iter().sum::<f32>() / row.len() as f32;
+        let spread = |row: &[f32]| {
+            let mean = mean(row);
+            (row.iter().map(|at| (at - mean).powi(2)).sum::<f32>() / row.len() as f32).sqrt()
+        };
+        for (row, (off, shade)) in off.iter().zip(&shade).enumerate() {
+            let out = row as f32 / 4.0;
+            // Measured where the vertex is it is 0.19 at the most, and at the
+            // middle of its cell 0.32, which is the fringe of the issue.
+            let spread = spread(shade);
+            assert!(spread < 0.22, "{out} voxels out the shading varies by {spread}");
+            let most = off.iter().copied().fold(0.0, f32::max);
+            let allowed = match out {
+                2.0.. => 0.6,
+                1.5.. => 3.0,
+                1.0.. => 9.0,
+                _ => continue,
+            };
+            assert!(most < allowed, "{out} voxels out a normal is {most} degrees off its face");
+        }
+    }
+
+    /// How far each vertex's normal is off the mean of those it shares a
+    /// triangle with, in degrees, over the vertices `near` says: the mean.
+    fn hatch(meshes: &[BrickMesh], near: impl Fn(Vec3) -> bool) -> f32 {
+        let (mut sum, mut count) = (0.0, 0);
+        for mesh in meshes {
+            let normal = |at: u32| Vec3::from(mesh.vertices[at as usize].normal);
+            let mut round = vec![Vec3::ZERO; mesh.vertices.len()];
+            for triangle in mesh.indices.as_chunks::<3>().0 {
+                let whole: Vec3 = triangle.iter().map(|at| normal(*at)).sum();
+                for at in triangle {
+                    round[*at as usize] += whole - normal(*at);
+                }
+            }
+            for (vertex, round) in mesh.vertices.iter().zip(round) {
+                if near(Vec3::from(vertex.position)) && round != Vec3::ZERO {
+                    let turned = Vec3::from(vertex.normal).dot(round.normalize());
+                    sum += turned.clamp(-1.0, 1.0).acos().to_degrees();
+                    count += 1;
+                }
+            }
+        }
+        assert!(count > 500, "only {count} vertices were looked at");
+        sum / count as f32
+    }
+
+    /// A strip of clay is lit smoothly along its flanks, where the mesher's
+    /// own normals change from cell to cell (issue 178).
+    #[test]
+    fn a_strip_of_clay_is_not_hatched() {
+        use crate::brush::compound::{Actions, Compound, Layer};
+        let mut volume = ball(30.0);
+        let clay = Compound {
+            actions: Actions::CLAY,
+            radius: 12.0,
+            strength: 0.3,
+            profile: Default::default(),
+            pattern: Default::default(),
+        };
+        let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
+        volume.begin_stroke();
+        layer.begin(true);
+        let middle = Vec3::new(0.45, 0.35, 1.0).normalize();
+        let along = middle.cross(Vec3::Y).normalize() + Vec3::Y * 0.4;
+        for step in -8..=8 {
+            let way = (middle + along * (step as f32 * 0.08)).normalize();
+            let stamp = Stamp::new(Vec3::splat(48.0) + way * 30.0, way, BrushDirection::Add);
+            clay.lay(&mut volume, &stamp.with_tangent(along), None, &mut layer, &mut scratch);
+        }
+        volume.end_stroke();
+        let near = |at: Vec3| (at - Vec3::splat(48.0)).normalize().dot(middle) > 0.8;
+        let coords: Vec<BrickCoord> = volume.brick_coords().collect();
+        let mut meshes = vec![BrickMesh::default(); coords.len()];
+        volume.mesh_bricks(&coords, &mut meshes);
+        let own = hatch(&meshes, near);
+        volume.mesh_bricks_drawn(&coords, false, &mut meshes);
+        let drawn = hatch(&meshes, near);
+        // 1.9 degrees and 1.0.
+        assert!(drawn < own * 0.6, "neighbours are {drawn} degrees apart, by the mesher {own}");
+    }
+
+    /// A thin thing is lit as its own faces, the voxels past the far one
+    /// notwithstanding: how far each normal is off its face, in degrees, by
+    /// the mesher's normals and by the drawn ones.
+    #[test]
+    fn a_thin_wall_is_lit_as_its_own_faces() {
+        let way = Vec3::new(0.3, 1.0, -0.45).normalize();
+        let centre = Vec3::splat(48.4);
+        type Shape = Box<dyn Fn(Vec3) -> (f32, Vec3) + Sync>;
+        let wall = |half: f32| -> Shape {
+            Box::new(move |at| {
+                let up = at.dot(way);
+                (up.abs() - half, way * up.signum())
+            })
+        };
+        let rod = |radius: f32| -> Shape {
+            Box::new(move |at| {
+                let out = at - way * at.dot(way);
+                (out.length() - radius, out.normalize_or(Vec3::Y))
+            })
+        };
+        // The most the drawn normals may be off on average. Of a wall under
+        // two voxels thick the mesher's are off by 5 to 31 themselves.
+        for (name, shape, allowed) in [
+            ("a wall of 0.6", wall(0.3), 32.0),
+            ("a wall of 1", wall(0.5), 10.0),
+            ("a wall of 1.4", wall(0.7), 12.0),
+            ("a wall of 2", wall(1.0), 2.5),
+            ("a wall of 3", wall(1.5), 0.5),
+            ("a rod of 1.4", rod(0.7), 11.0),
+            ("a rod of 2", rod(1.0), 4.0),
+            ("a rod of 3", rod(1.5), 2.0),
+            ("a rod of 5", rod(2.5), 1.0),
+        ] {
+            let mut volume = Volume::new(1.0);
+            volume.edit_box(Vec3::splat(8.0), Vec3::splat(88.0), |position, _| {
+                shape(position - centre).0.clamp(INSIDE, OUTSIDE)
+            });
+            let (mut scratch, mut mesh) = (MeshScratch::new(), BrickMesh::default());
+            let mut errors = [Vec::new(), Vec::new()];
+            for coord in volume.brick_coords() {
+                for (which, errors) in errors.iter_mut().enumerate() {
+                    if which == 0 {
+                        volume.mesh_brick(coord, &mut scratch, &mut mesh);
+                    } else {
+                        volume.mesh_drawn(coord, false, &mut scratch, &mut mesh);
+                    }
+                    for vertex in &mesh.vertices {
+                        let at = Vec3::from(vertex.position) - centre;
+                        if at.length() < 20.0 {
+                            let turned = Vec3::from(vertex.normal).dot(shape(at).1);
+                            errors.push(turned.clamp(-1.0, 1.0).acos().to_degrees());
+                        }
+                    }
+                }
+            }
+            let mean = |errors: &[f32]| errors.iter().sum::<f32>() / errors.len() as f32;
+            let most = |errors: &[f32]| errors.iter().copied().fold(0.0, f32::max);
+            let [own, drawn] = &errors;
+            assert!(own.len() > 200, "{name}: {} vertices", own.len());
+            assert!(mean(drawn) < allowed, "{name}: off by {} on average", mean(drawn));
+            // Never far out where the mesher is not.
+            assert!(most(drawn) < most(own).max(5.0) + 0.1, "{name}: off by {}", most(drawn));
+        }
     }
 
     #[test]

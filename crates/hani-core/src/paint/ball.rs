@@ -16,7 +16,7 @@
 //! folds.
 //!
 //! There were two signals, both poor. The strokes read the field's curvature
-//! over one cell (`signals::cell_cavity`), which sees an edge a voxel or two
+//! over one cell (`signals.rs`), which sees an edge a voxel or two
 //! wide and nothing broader: on a figure at a fine voxel every form is many
 //! voxels across, and a drybrush found almost nothing raised. The layers
 //! pooled by six rays stepped out from the surface reading only the field's

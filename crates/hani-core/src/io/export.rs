@@ -649,6 +649,8 @@ pub(crate) mod golden {
 
 #[cfg(test)]
 mod tests {
+    use glam::IVec3;
+
     use super::*;
     use crate::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
 
@@ -782,6 +784,63 @@ mod tests {
 
         let (_, report) = volume.export_mesh();
         assert!(report.is_printable(), "a carved model must still print: {}", report.summary());
+    }
+
+    /// Where a flat cap meets a round wall askew through the lattice, some
+    /// edges are in four triangles (issue 411). Of the very distance to a
+    /// cylinder, so it is no fault of a field: each is between two cells whose
+    /// shared face has two corners in the solid and two out, crosswise. The
+    /// surface goes through that face twice, and a cell has one vertex for
+    /// both. The mesh is closed all the same, and holds what the shape does.
+    #[test]
+    fn an_edge_of_four_triangles_is_a_face_the_surface_goes_through_twice() {
+        let axis = Vec3::new(0.35, 0.8, 0.5).normalize();
+        let centre = Vec3::new(0.3, 0.1, 0.2);
+        let (radius, half) = (20.3, 15.2);
+        let mut volume = Volume::new(1.0);
+        volume.edit_box(Vec3::splat(-32.0), Vec3::splat(32.0), |position, _| {
+            let from = position - centre;
+            let up = from.dot(axis);
+            let past = glam::Vec2::new((from - axis * up).length() - radius, up.abs() - half);
+            let distance = past.max(glam::Vec2::ZERO).length() + past.max_element().min(0.0);
+            distance.clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
+        });
+        let (mesh, report) = volume.export_mesh();
+        assert!(report.is_printable(), "{}", report.summary());
+        assert!(report.non_manifold_edges > 0, "the fixture has none: {}", report.summary());
+        let holds = std::f32::consts::PI * radius * radius * half * 2.0;
+        let encloses: f32 = mesh
+            .triangles
+            .iter()
+            .map(|triangle| triangle.map(|at| mesh.positions[at as usize]))
+            .map(|[a, b, c]| a.dot(b.cross(c)) / 6.0)
+            .sum();
+        assert!((encloses / holds - 1.0).abs() < 0.01, "{encloses} of {holds}");
+
+        let mut uses: FxHashMap<(u32, u32), usize> = FxHashMap::default();
+        for [a, b, c] in &mesh.triangles {
+            for (one, other) in [(a, b), (b, c), (c, a)] {
+                *uses.entry((*one.min(other), *one.max(other))).or_default() += 1;
+            }
+        }
+        let crowded: Vec<_> = uses.iter().filter(|(_, count)| **count > 2).collect();
+        assert_eq!(crowded.len(), report.non_manifold_edges);
+        for ((one, other), count) in crowded {
+            assert_eq!(*count, 4);
+            let [low, high] = {
+                let mut cells =
+                    [one, other].map(|at| mesh.positions[*at as usize].floor().as_ivec3());
+                cells.sort_by_key(|cell| cell.element_sum());
+                cells
+            };
+            let step = high - low;
+            assert_eq!(step.abs().element_sum(), 1, "{low} and {high} share no face");
+            // Round the face, the corners take turns.
+            let (u, v) = (IVec3::new(step.z, step.x, step.y), IVec3::new(step.y, step.z, step.x));
+            let round = [high, high + u, high + u + v, high + v];
+            let solid = round.map(|corner| volume.sample_voxel(corner) < 0.0);
+            assert!(solid[0] != solid[1] && solid[0] == solid[2] && solid[1] == solid[3]);
+        }
     }
 
     #[test]

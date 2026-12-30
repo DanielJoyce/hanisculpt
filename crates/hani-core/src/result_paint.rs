@@ -26,7 +26,7 @@ use glam::IVec3;
 use crate::body::{Document, Node, NodeId};
 use crate::brick::BrickCoord;
 use crate::combine::BoolOp;
-use crate::mesh::{BrickMesh, MeshScratch, within_cells};
+use crate::mesh::{BrickMesh, MeshScratch};
 use crate::paint::field::{self, BARE, Rgba};
 use crate::paint::finish;
 use crate::volume::corners::{CORNERS, corners_at_cells};
@@ -68,7 +68,6 @@ impl Document {
         {
             return;
         }
-        within_cells(scratch.apron.samples(), &scratch.surface_nets, &mut scratch.within);
         let looks = self.row_looks(folder, coord, &out.cells);
         let at = || looks.iter().zip(scratch.within.iter().copied());
         out.paint = at().map(|(look, within)| field::blended(look.rgba, within)).collect();

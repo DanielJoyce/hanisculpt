@@ -4,6 +4,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::{IVec3, Vec3};
+use rayon::prelude::*;
 
 use crate::apron::ApronBuffer;
 use crate::brick::{APRON_HALO, BRICK_DIM, BrickCoord};
@@ -26,10 +27,10 @@ pub(crate) use nets::{NetsBuffer, surface_nets, surface_nets_within, within_cell
 ///
 /// What [`crate::Volume::mesh_brick`] makes (the geometry, the mask, the
 /// paint and the finish) is read from the brick and its apron's halo,
-/// [`APRON_HALO`] past each face. The crease shading
-/// ([`crate::Volume::cavity_at_vertices`]) measures each of the apron's
-/// cells with a stencil that reads [`CAVITY_STENCIL_REACH`] past the cell's
-/// corners, so past the halo by that much again. A wider halo or a wider
+/// [`APRON_HALO`] past each face. The normals and the crease shading of a
+/// drawn mesh ([`crate::Volume::mesh_drawn`]) are read of each of the
+/// apron's cells with a stencil that goes [`CAVITY_STENCIL_REACH`] past the
+/// cell's corners, so past the halo by that much again. A wider halo or a wider
 /// stencil widens the marks with it.
 pub const MESH_REACH: usize = APRON_HALO + CAVITY_STENCIL_REACH;
 
@@ -121,9 +122,8 @@ pub struct BrickMesh {
     ///
     /// **Empty unless something asked for it**, and that is the one way this
     /// differs from `mask` and `paint`: [`crate::Volume::mesh_brick`] never
-    /// fills it, [`crate::Volume::cavity_at_vertices`] does, and a reader
-    /// takes an empty run as flat. Measuring it costs 32 reads a vertex, which
-    /// a user who is not looking at it should not pay.
+    /// fills it, [`crate::Volume::mesh_drawn`] does where creases are shown,
+    /// and a reader takes an empty run as flat.
     pub cavity: Vec<u8>,
 }
 
@@ -179,6 +179,36 @@ impl Default for MeshScratch {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Below this many bricks in ONE call, the thread hand off costs more than the
+/// meshing saves.
+///
+/// "In one call" is the load-bearing half of that sentence:
+/// [`crate::Document::mesh_dirty`] batches dirty bricks from every body so
+/// that the comparison is made once, against the real total, instead of once
+/// per body against a fraction of it.
+pub(crate) const PARALLEL_MESH_THRESHOLD: usize = 4;
+
+/// Mesh each of `work` into its own of `out`: on this core for a few, and on
+/// every core for more. The one home of that choice, which is made over a
+/// whole batch: see [`crate::Document::mesh_dirty`].
+pub(crate) fn each_of<W: Sync>(
+    work: &[W],
+    out: &mut [BrickMesh],
+    mesh_one: impl Fn(&W, &mut MeshScratch, &mut BrickMesh) + Sync,
+) {
+    assert_eq!(work.len(), out.len(), "one output mesh per brick");
+    if work.len() < PARALLEL_MESH_THRESHOLD {
+        let mut scratch = KeptScratch::take();
+        for (one, mesh) in work.iter().zip(out) {
+            mesh_one(one, &mut scratch, mesh);
+        }
+        return;
+    }
+    out.par_iter_mut()
+        .zip(work)
+        .for_each_init(KeptScratch::take, |scratch, (mesh, one)| mesh_one(one, scratch, mesh));
 }
 
 /// Run surface nets over an already gathered apron and write world space
