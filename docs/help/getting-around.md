@@ -300,8 +300,9 @@ as it was. A number typed and not entered is not in use yet.
   **Through** turned off. **Flip** masks the other side, and
   **Edit** keeps the line up until **Apply**. **Feather** is how far the
   mask fades either side of the line, in voxels: wider than the shape
-  itself, and no part of it is wholly masked. The shading shows what will be
-  masked, as it does for the cut.
+  itself, and no part of it is wholly masked. The shading shows the part of
+  the surface the shape works on, whatever it does there: masks it, or, with
+  the keys below, unmasks it or softens its edges.
   - Held when the line is used: **Ctrl** or **Alt** unmasks; **Shift**
     softens the mask's edges inside the region, one pass of the mask's
     *Blur*. The pen's eraser and its Invert and Smooth buttons
@@ -453,7 +454,7 @@ as it was. A number typed and not entered is not in use yet.
     line as well, and a bow drawn into that side leaves what lies
     between them.
     A line that crosses itself takes alternate regions, and the shading
-    shows which.
+    shows which. What the mask protects is not shaded.
   - A **closed** shape takes what it circles, all the way through, as a
     cylinder straight along the view. With **Through** turned off it goes
     as deep as the model it circles and no deeper, so a wall behind a
@@ -465,14 +466,16 @@ as it was. A number typed and not entered is not in use yet.
     cut goes straight along the view and not out from your eye. The far
     side, what is hidden behind the model, and what the mask protects
     are not shaded. While you turn, pan or zoom the view the shape is
-    drawn without its shading, which comes back a moment after the view
-    rests.
+    drawn without its shading, which comes back once the view rests: in
+    well under a second on most screens, and in a few seconds on a 4K
+    screen with a finely detailed model, or in the browser.
   - **Flip** takes the other side: the right of an open line, or the
     outside of a closed shape, which always goes through. Flip is off
     each time the cut is taken up.
   - With a mirror on, a faint line shows the mirror of your line where
-    it lies on the surface. It is not shaded, and it does not show
-    where an open line is carried on past its ends.
+    it lies on the surface, dotted where the model hides it. What the
+    mirror of a closed shape takes is shaded too; that of an open line is
+    the faint line alone.
   - With **Ctrl** held when the line is finished, it masks instead of
     cutting. It never parts a body in two.
   - The status line says the shape, how many bricks were cut and how

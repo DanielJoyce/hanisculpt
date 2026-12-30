@@ -52,8 +52,7 @@ fn along_the_sight_line(
     pixel: Vec2,
     along: f32,
 ) -> (Vec3, Vec2, Vec3, Vec3) {
-    let (origin, direction) =
-        camera.ray(OrbitCamera::ndc_from_pixels(pixel, size), size.x / size.y);
+    let (origin, direction) = camera.ray_through_pixel(pixel, size);
     let point = origin + direction * along * camera.reach();
     (point, camera.pixel_of(point, size).expect("in front of the eye"), direction, origin)
 }
