@@ -917,21 +917,30 @@ impl Hani {
     /// that are set down, and, added to the body in hand, its soft join.
     /// See `app/insert_preview.rs`.
     pub(super) fn preview_cable(&mut self, points: &[Vec3], closed: bool) {
-        use super::insert_preview::{Onto, cable_cell, straightened, surface_of};
+        use super::insert_preview::{
+            Onto, cable_cell, copied, straightened, surface_of, too_many_copies,
+        };
         let radius = self.brush.radius;
         // To a fiftieth of the radius, which is not to be seen.
         let pieces = self.cable_pieces(&straightened(points, radius * 0.02), closed);
         let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
         let long: f32 = points.windows(2).map(|run| run[0].distance(run[1])).sum();
-        let cell = cable_cell(radius, long * (twins.copies().len() + 1) as f32);
+        let all = long * (twins.copies().len() + 1) as f32;
+        // Many copies of a long thin cable are too much to mesh each where it
+        // is at every move. One is meshed and the others are drawn from it,
+        // without the join, which is not the same at each.
+        let repeated = !twins.copies().is_empty() && too_many_copies(radius, all);
+        let cell = cable_cell(radius, if repeated { long } else { all });
         // A body of its own joins nothing, and what a cut takes is the
         // cable's own shape inside the body.
-        let joins = !self.inserts.separate && !self.preview_cuts();
+        let joins = !self.inserts.separate && !self.preview_cuts() && !repeated;
         let onto =
             joins.then(|| Onto { body: self.doc.active_volume(), blend: self.inserts.blend });
-        let mesh =
-            with_solids(&pieces, None, twins.copies(), |solids| surface_of(solids, cell, onto));
-        self.inserts.preview = mesh;
+        let drawn = |flips: &[hani_core::brush::Flip]| {
+            with_solids(&pieces, None, flips, |solids| surface_of(solids, cell, onto))
+        };
+        self.inserts.preview =
+            if repeated { copied(drawn(&[]), twins.copies()) } else { drawn(twins.copies()) };
         self.refresh_overlay();
     }
 

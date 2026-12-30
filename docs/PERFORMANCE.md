@@ -3248,7 +3248,9 @@ frame after it: `what_a_move_of_a_knot_costs` as above, and
 `what_a_long_freehand_cable_costs`, a Freehand scribble of 5,083 pixels over
 the ball in 300 moves, no mirror (both in `app/sketch_tube_tests.rs`,
 ignored). One run each in release on a container of 4 processors, not the
-machine of the tables above; load (`uptime`) 2 to 3, the tests' own.
+machine of the tables above; load (`uptime`) 2 to 3, the tests' own. The
+mesher is parallel, and had the three threads `scripts/cargo-serial.sh`
+gives a `cargo test` there; the sweep had one.
 
 | A move, at the worst | swept | the surface |
 |---|---|---|
@@ -3272,6 +3274,25 @@ run near a block asked of each corner it reads; 58 with nearly straight runs
 drawn as one and what is hidden in the body left alone; 23 with a row of
 corners asked at once (`Solid::lower`) and the cells with no surface passed
 over; 8 with cells no finer than such a line can show.
+
+**On one thread**, as in a browser (a native build with
+`RAYON_NUM_THREADS=1`, not a browser): the scribble laid at 0.25 mm 56.1 ms at
+the worst, mean 28.4; at 1 mm 28.6 and 16.2; hung 22.4 and 14.1, 14.6 and 8.0.
+
+**With radial copies.** Each copy meshed where it is was found in review to
+cost more than the sweep. Past 30,000 cells in all one is meshed and the
+others are that mesh carried, without the join. One picture of a laid line of
+477 mm, 0.25 mm voxels, join at its softest but where said; the first two
+columns are the reviewer's, on the same container:
+
+| Radius, copies besides the first | swept | each meshed, 4 threads / 1 | now, 4 threads / 1 |
+|---|---|---|---|
+| 0.25 mm, 1 | 5 ms | 42 / 122 ms | 12 / 26 ms |
+| 0.25 mm, 15 | 61 ms | 354 / 1,306 ms | 36 / 60 ms |
+| 0.25 mm, 31 | 116 ms | 586 / 2,268 ms | 62 / 94 ms |
+| 0.25 mm, 119 | 379 ms | 1,941 / 7,776 ms | 250 / 301 ms |
+| 1 mm, 15, join 1 | 12 ms | 33 / 119 ms | 23 / 31 ms |
+| 1 mm, 119, join 1 | 111 ms | 187 / 771 ms | 136 / 181 ms |
 
 ### A closed sketch shades what goes (2026-12-21, issue 399)
 

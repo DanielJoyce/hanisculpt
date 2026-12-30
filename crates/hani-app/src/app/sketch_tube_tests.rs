@@ -408,7 +408,7 @@ fn a_cable_along_a_line_has_the_ends_of_the_card() {
 /// turn, and one over the edge of the ball and back, with the mirror that
 /// each crosses on. The line is up in Edit with its tube drawn, and after
 /// Enter every corner of the tube is on the body, joined with the cable, to
-/// a voxel: none outside it, none inside it where the line meets itself,
+/// half a voxel: none outside it, none inside it where the line meets itself,
 /// and none off the join, which is as soft as it goes.
 #[test]
 fn the_tube_drawn_is_the_surface_of_what_apply_adds() {
@@ -423,9 +423,6 @@ fn the_tube_drawn_is_the_surface_of_what_apply_adds() {
     ];
     for cable in [Insert::Laid, Insert::Hung] {
         for (case, shape, closed, points) in cases {
-            if cable == Insert::Hung && case == "edge" {
-                continue;
-            }
             let mut app = sketching(cable, shape);
             update(&mut app, Message::Add(AddMessage::BlendChanged(super::adding::MOST_BLEND)));
             update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
@@ -437,17 +434,98 @@ fn the_tube_drawn_is_the_surface_of_what_apply_adds() {
             key(&mut app, Named::Enter);
             assert!(app.inserts.preview.is_empty(), "{cable:?} {case}: the tube stayed");
             assert!(app.inserts.sketched.is_none(), "{cable:?} {case}: its key stayed");
-            // A hung cable is placed, and joined to the ball when it is done.
-            app.finish_placed();
-            let after = app.doc.active_volume();
-            let mut tried = 0;
-            // What dips into the ball is behind its surface, and not seen.
-            for corner in tube.iter().flatten().filter(|at| before.sample_world(**at) > 0.0) {
-                let off = after.sample_world(*corner);
-                assert!(off.abs() < 1.0, "{cable:?} {case}: {corner} is {off} voxels off");
-                tried += 1;
-            }
-            assert!(tried > 2000, "{cable:?} {case}: only {tried} corners tried");
+            assert_is_what_was_added(&mut app, &tube, &before, &format!("{cable:?} {case}"));
+        }
+    }
+}
+
+/// Every corner of `tube` outside the body as it was `before` is on the body
+/// as it is, to half a voxel: the join at its softest moves the surface by
+/// three quarters of one. A hung cable is placed, and joined when it is done.
+fn assert_is_what_was_added(
+    app: &mut Hani,
+    tube: &[[Vec3; 3]],
+    before: &hani_core::Volume,
+    case: &str,
+) {
+    app.finish_placed();
+    let after = app.doc.active_volume();
+    let mut tried = 0;
+    // What dips into the body is behind its surface, and not seen.
+    for corner in tube.iter().flatten().filter(|at| before.sample_world(**at) > 0.0) {
+        let off = after.sample_world(*corner);
+        assert!(off.abs() < 0.5, "{case}: {corner} is {off} voxels off");
+        tried += 1;
+    }
+    assert!(tried > 2000, "{case}: only {tried} corners tried");
+}
+
+/// A line drawn while a hung cable still waits is drawn joined to that cable
+/// too: it is done when the line is begun, as it is at the press of a drag,
+/// and not at Apply, which would add another shape than was drawn.
+#[test]
+fn a_line_over_a_hung_cable_is_drawn_joined_to_it() {
+    for cable in [Insert::Laid, Insert::Hung] {
+        let mut app = sketching(Insert::Hung, Shape::Line);
+        update(&mut app, Message::Add(AddMessage::BlendChanged(super::adding::MOST_BLEND)));
+        let line = |app: &Hani, from: (f32, f32), to: (f32, f32)| {
+            [on_ball(app, from.0, from.1), on_ball(app, to.0, to.1)]
+        };
+        let first = line(&app, (-0.5, 0.0), (0.5, 0.0));
+        draw_up(&mut app, Shape::Line, &first, false);
+        key(&mut app, Named::Enter);
+        assert_eq!(app.inserts.placed.len(), 1, "the hung cable does not wait");
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(cable))));
+        assert_eq!(app.inserts.placed.len(), 1, "it was done before the line");
+        let second = line(&app, (0.0, 0.5), (0.0, -0.5));
+        draw_up(&mut app, Shape::Line, &second, false);
+        let tube = app.inserts.preview.clone();
+        let before = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
+        key(&mut app, Named::Enter);
+        assert_is_what_was_added(&mut app, &tube, &before, &format!("{cable:?} over a hung one"));
+    }
+}
+
+/// With radial copies a short cable's are each drawn where it is, joined. A
+/// long thin one's are drawn from the first, without the join: as many
+/// triangles for each, and none further from what Apply adds than the join
+/// moves it.
+#[test]
+fn every_radial_copy_is_drawn() {
+    let ways = [(None, 5.0, 0.5, 5), (Some(0.25), 16.0, 1.0, 16)];
+    for (radius, copies, off_by, drawn) in ways {
+        let mut app = sketching(Insert::Laid, Shape::Polyline);
+        if let Some(radius) = radius {
+            update(&mut app, Message::BrushRadiusChanged(radius));
+        }
+        update(&mut app, Message::Radial(super::RadialMessage::Copies(copies)));
+        update(&mut app, Message::Radial(super::RadialMessage::CopiesDone));
+        // The thin one goes to and fro, to be long as well.
+        let line = [(-0.5, 0.3), (0.5, 0.2), (0.1, -0.4), (-0.5, 0.0), (0.5, 0.4), (-0.5, -0.4)];
+        let knots = if radius.is_some() { 6 } else { 3 };
+        let points: Vec<Vec2> = line[..knots].iter().map(|(x, y)| on_ball(&app, *x, *y)).collect();
+        draw_up(&mut app, Shape::Polyline, &points, false);
+        let tube = app.inserts.preview.clone();
+        let twins = app.framed_symmetry().twins(super::MIRROR_CENTRE);
+        assert_eq!(twins.copies().len() + 1, drawn);
+        // The thin one is drawn from the first of them: its last corner is
+        // the first one's, carried.
+        let one = tube.len() / drawn;
+        let last = twins.copies().last().expect("a copy").point(tube[one - 1][2]);
+        assert_eq!(tube[tube.len() - 1][2] == last, radius.is_some(), "drawn the other way");
+        let before = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
+        key(&mut app, Named::Enter);
+        let after = app.doc.active_volume();
+        let shown: Vec<Vec3> =
+            tube.iter().flatten().copied().filter(|at| before.sample_world(*at) > 0.0).collect();
+        // Copies cross, and what of one is in another is inside what is added.
+        let beyond = shown.iter().filter(|at| after.sample_world(**at) > off_by).count();
+        assert!(shown.len() > 2000 && beyond == 0, "{beyond} of {} are beyond", shown.len());
+        // Every copy is there: as much is drawn in the place of each.
+        for flip in twins.copies() {
+            let at = flip.point(tube[0][0]);
+            let near = tube.iter().flatten().any(|corner| corner.distance(at) < app.brush.radius);
+            assert!(near, "no copy at {at}");
         }
     }
 }
@@ -919,13 +997,24 @@ fn what_a_long_freehand_cable_costs() {
             let started = web_time::Instant::now();
             app.preview_cable(&path.points, path.closed);
             let tube_ms = started.elapsed().as_secs_f32() * 1000.0;
+            let mut copied = String::new();
+            for copies in [2.0, 16.0] {
+                update(&mut app, Message::Radial(super::RadialMessage::Copies(copies)));
+                update(&mut app, Message::Radial(super::RadialMessage::CopiesDone));
+                let started = web_time::Instant::now();
+                app.preview_cable(&path.points, path.closed);
+                let took = started.elapsed().as_secs_f32() * 1000.0;
+                copied += &format!(", {took:.1} ms with {copies:.0} radial copies");
+            }
+            update(&mut app, Message::Radial(super::RadialMessage::Copies(1.0)));
+            update(&mut app, Message::Radial(super::RadialMessage::CopiesDone));
             let started = web_time::Instant::now();
             key(&mut app, Named::Enter);
             let apply = started.elapsed().as_secs_f32() * 1000.0;
             eprintln!(
                 "{cable:?} {radius} mm: {line:.0} px, {} points, {triangles} triangles; a move \
                  {:.1} ms mean, {worst:.1} worst; at the end the path {path_ms:.1} ms, the tube \
-                 {tube_ms:.1} ms; Apply {apply:.0} ms",
+                 {tube_ms:.1} ms{copied}; Apply {apply:.0} ms",
                 path.points.len(),
                 all / 300.0,
             );

@@ -28,8 +28,8 @@
 //! what lies inside the body is left out.
 
 use glam::{IVec3, Vec3};
-use hani_core::Volume;
 use hani_core::solid::{self, STEEPEST, Solid, Step};
+use hani_core::{Flip, Volume};
 use rayon::prelude::*;
 
 /// How many cells the preview's grid is across the longest side of a shape.
@@ -61,6 +61,33 @@ pub(super) struct Onto<'a> {
     pub body: &'a Volume,
     /// How wide the join is, in the body's voxels.
     pub blend: f32,
+}
+
+/// How many cells the surface of a cable and all its copies may take before
+/// one is meshed and the others are drawn from it.
+const MOST_CELLS: f32 = 2.0 * CABLE_CELLS;
+
+/// Whether a cable of `radius`, `length` of it in all with its copies, is too
+/// much to mesh each copy where it is: a thin one with radial copies took
+/// tenths of a second a move, and seconds on one thread (issue 592).
+pub(super) fn too_many_copies(radius: f32, length: f32) -> bool {
+    let cell = cable_cell(radius, length);
+    std::f32::consts::TAU * radius * length / (cell * cell) > MOST_CELLS
+}
+
+/// `mesh`, and after it each of its copies by `flips`, as the solids'
+/// mirrors are (`solid::with_solids`).
+pub(super) fn copied(mesh: Vec<[Vec3; 3]>, flips: &[Flip]) -> Vec<[Vec3; 3]> {
+    let each = |flip: &Flip| {
+        let flip = *flip;
+        mesh.par_iter().map(move |triangle| triangle.map(|corner| flip.point(corner)))
+    };
+    let mut all = mesh.clone();
+    all.reserve(mesh.len() * flips.len());
+    for flip in flips {
+        all.par_extend(each(flip));
+    }
+    all
 }
 
 /// How big a cell a cable of `radius` is drawn with, `length` of it in all
@@ -527,7 +554,10 @@ mod tests {
         let counted = Counted(&steps[0], &asked);
         let counting: [&dyn Solid; 1] = [&counted];
         let found = Drawn { solids: &counting, ..drawn }.blocks();
-        assert!(found.len() > 200, "only {} blocks", found.len());
+        // And no more of them than it is near: without the halves passed over,
+        // eight million blocks were found and nothing was asked.
+        let blocks = found.len();
+        assert!((200..20_000).contains(&blocks), "{blocks} blocks");
         let asked = asked.into_inner();
         assert!(asked < 100_000, "{asked} askings for {} blocks", found.len());
     }

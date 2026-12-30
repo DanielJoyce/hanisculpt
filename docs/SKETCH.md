@@ -830,7 +830,13 @@ As built (`app/sketch_tube.rs`, the tube's mesh in
   where the surface is (`insert_preview::surface_of`). Where the cable is
   added to the body in hand its distance is eased into the body's by the
   join's own formula (`solid::nearer`), so the soft join is drawn, and what
-  lies inside the body is left out. A body of its own, and a cable taken
+  lies inside the body is left out. A hung cable that still waits is joined
+  when the next line is begun (`Hani::sketch_pressed`), as at the press of
+  a drag, so the tube is drawn on the body Apply finds. Under a mask the
+  whole cable is drawn. A cable whose copies are too many to mesh each where
+  it is (`insert_preview::too_many_copies`: a long thin one, mirrored) is
+  meshed once without the join, and the others are that mesh carried
+  (`copied`). A body of its own, and a cable taken
   away with the invert key (drawn red), are drawn whole and with no join.
   Runs that are straight on to a fiftieth of the radius are drawn as one,
   and a cell is a quarter of the radius, up to three quarters for a very

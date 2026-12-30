@@ -1398,8 +1398,8 @@ mod tests {
         assert!(along(End::Flange) > 0.0 && along(End::Collar) < 0.0);
     }
 
-    /// A solid in a mirror is the same solid on the other side, and its
-    /// box is on that side with it.
+    /// What a solid says of many points at once is what it says of each: a
+    /// run, one with no length, one with no way of its own, and a mirrored one.
     #[test]
     fn many_points_asked_at_once_are_told_what_each_is() {
         let step = Step { from: CENTRE, to: CENTRE + Vec3::new(4.0, 9.0, -3.0), radius: 2.5 };
@@ -1421,6 +1421,8 @@ mod tests {
         }
     }
 
+    /// A solid in a mirror is the same solid on the other side, and its
+    /// box is on that side with it.
     #[test]
     fn a_solid_in_a_mirror_is_on_the_other_side() {
         let knob = Placed::on(Form::Cone, Vec3::new(10.0, 2.0, 3.0), Vec3::X, Vec3::Y, 4.0, 1.0)
