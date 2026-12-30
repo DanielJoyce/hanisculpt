@@ -139,7 +139,7 @@ fn why(unsaved: &Unsaved) -> String {
     match unsaved {
         Unsaved::Written(why) => why.clone(),
         Unsaved::Replaced(error) => error.to_string(),
-        Unsaved::GivenUp => "it was given up".to_string(),
+        Unsaved::GivenUp | Unsaved::Overtaken => "it was given up".to_string(),
     }
 }
 

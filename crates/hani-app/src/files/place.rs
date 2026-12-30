@@ -24,7 +24,13 @@
 //! both. Which was first matters: a disk that answered and then stopped may
 //! have both. Where neither is answered for, nothing is known but the names: a
 //! link in a folder that answers, to a file on a disk that does not, still
-//! waits.
+//! waits. And one spelling is one file, whatever the disk says: a share mounted
+//! anew answers whoever asks after that, and goes on holding whoever asked it
+//! before.
+//!
+//! By another spelling such a share is taken for two disks. So this is for who
+//! waits for whom, and does not by itself keep an older save from landing over
+//! a later one: that is `files/replacing.rs` (`Turn`).
 
 use std::ffi::OsStr;
 use std::io::{Error, ErrorKind};
@@ -159,11 +165,15 @@ impl Place {
     /// Whether the two may be one file. They are where both are found and are
     /// the same. Where either is not found they may be, if they have a name in
     /// common, but not once the disk of the one has answered and that of the
-    /// other has been silent for [`GRACE`] after it. Case does not count: on
-    /// macOS and Windows it makes no other file.
+    /// other has been silent for [`GRACE`] after it, unless they were asked for
+    /// by one spelling. Case does not count: on macOS and Windows it makes no
+    /// other file.
     pub fn may_be(&self, other: &Self) -> bool {
-        let (here, there) = (self.disk().clone(), other.disk().clone());
-        if here.outlasted(&there) || there.outlasted(&here) {
+        // One after the other, and never both held: the window's thread asks
+        // this of the two while another asks it the other way about.
+        let here = self.disk().clone();
+        let there = other.disk().clone();
+        if self.asked != other.asked && (here.outlasted(&there) || there.outlasted(&here)) {
             return false;
         }
         let same = |a: Option<&OsStr>, b: Option<&OsStr>| match (a, b) {
@@ -183,6 +193,14 @@ impl Place {
         names(self, here)
             .iter()
             .any(|name| there.iter().any(|other| same(name.as_deref(), other.as_deref())))
+    }
+
+    /// Whether this file, which is to be read, is to wait for one that is still
+    /// to be written at `other`: it may be that one, or its own disk has not
+    /// said which file it is, by which it cannot be read yet either.
+    pub fn waits_for(&self, other: &Self) -> bool {
+        let answered = self.disk().answer.is_some();
+        !answered || self.may_be(other)
     }
 }
 
@@ -210,9 +228,19 @@ fn whole(path: &Path) -> Result<PathBuf, Error> {
 pub mod silent {
     use std::path::{Path, PathBuf};
     use std::sync::{Condvar, Mutex, PoisonError};
+    use std::thread::ThreadId;
 
-    static FOLDERS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-    static ANSWERS: Condvar = Condvar::new();
+    struct Disk {
+        folder: PathBuf,
+        /// Whom it holds.
+        asked_by: Vec<ThreadId>,
+        /// Whether it answers whoever asks from now on.
+        anew: bool,
+    }
+
+    static DISKS: Mutex<Vec<Disk>> = Mutex::new(Vec::new());
+    /// For who is held, and for who waits until somebody is.
+    static CHANGED: Condvar = Condvar::new();
 
     /// What is in this folder is on a disk that does not answer, until this is
     /// dropped.
@@ -220,26 +248,46 @@ pub mod silent {
 
     impl Silent {
         pub fn at(folder: &Path) -> Self {
-            FOLDERS.lock().unwrap_or_else(PoisonError::into_inner).push(folder.to_path_buf());
+            let disk = Disk { folder: folder.to_path_buf(), asked_by: Vec::new(), anew: false };
+            DISKS.lock().unwrap_or_else(PoisonError::into_inner).push(disk);
             Self(folder.to_path_buf())
+        }
+
+        /// It is mounted anew, once it holds somebody: whoever asks from now on
+        /// is answered, and whom it holds it goes on holding.
+        pub fn is_mounted_anew(&self) {
+            let holds = |disks: &mut Vec<Disk>| {
+                !disks.iter().any(|disk| disk.folder == self.0 && !disk.asked_by.is_empty())
+            };
+            let disks = DISKS.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut disks =
+                CHANGED.wait_while(disks, holds).unwrap_or_else(PoisonError::into_inner);
+            for disk in disks.iter_mut().filter(|disk| disk.folder == self.0) {
+                disk.anew = true;
+            }
         }
     }
 
     impl Drop for Silent {
         fn drop(&mut self) {
-            let mut folders = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
-            folders.retain(|folder| *folder != self.0);
-            ANSWERS.notify_all();
+            let mut disks = DISKS.lock().unwrap_or_else(PoisonError::into_inner);
+            disks.retain(|disk| disk.folder != self.0);
+            CHANGED.notify_all();
         }
     }
 
     /// Ask the disks of `paths`, and be held by one that does not answer.
     pub(super) fn ask(paths: &[&Path]) {
-        let held = |folders: &mut Vec<PathBuf>| {
-            folders.iter().any(|folder| paths.iter().any(|path| path.starts_with(folder)))
-        };
-        let folders = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
-        drop(ANSWERS.wait_while(folders, held).unwrap_or_else(PoisonError::into_inner));
+        let me = std::thread::current().id();
+        let mut disks = DISKS.lock().unwrap_or_else(PoisonError::into_inner);
+        for disk in disks.iter_mut().filter(|disk| !disk.anew) {
+            if paths.iter().any(|path| path.starts_with(&disk.folder)) {
+                disk.asked_by.push(me);
+                CHANGED.notify_all();
+            }
+        }
+        let held = |disks: &mut Vec<Disk>| disks.iter().any(|disk| disk.asked_by.contains(&me));
+        drop(CHANGED.wait_while(disks, held).unwrap_or_else(PoisonError::into_inner));
     }
 }
 
@@ -287,6 +335,59 @@ mod tests {
             assert!(file.may_be(&unfound) && unfound.may_be(&file), "{unfound:?}");
             assert!(!found(&folder.join("t.hani")).may_be(&unfound), "{unfound:?}");
         }
+        // To be read it waits for any until its own disk has answered.
+        let (other, link) = (found(&folder.join("t.hani")), Place::of(&folder.join("link.hani")));
+        assert!(link.waits_for(&other) && !link.may_be(&other));
+        link.find();
+        assert!(!link.waits_for(&other) && !other.waits_for(&link));
+    }
+
+    /// The window asks of two what a save's thread asks of them the other way
+    /// about, at one moment, and neither is held by the other.
+    #[test]
+    fn two_that_are_told_apart_from_both_sides_hold_nobody() {
+        let (one, other) = (Place::of(Path::new("one.hani")), Place::of(Path::new("other.hani")));
+        let (done, both) = std::sync::mpsc::channel();
+        for (here, there) in [(one.clone(), other.clone()), (other, one)] {
+            let done = done.clone();
+            std::thread::spawn(move || {
+                let same = (0..200_000).any(|_| here.may_be(&there));
+                done.send(same).unwrap();
+            });
+        }
+        for _ in 0..2 {
+            assert_eq!(
+                both.recv_timeout(Duration::from_secs(60)),
+                Ok(false),
+                "they hold each other"
+            );
+        }
+    }
+
+    /// A disk mounted anew answers a later asker and leaves the earlier one
+    /// held. One spelling is one file all the same, and is waited for. By
+    /// another it is taken for another disk's, which the older save finds out
+    /// (`files/replacing.rs`).
+    #[cfg(unix)]
+    #[test]
+    fn one_spelling_is_one_file_on_a_disk_mounted_anew() {
+        let folder = Scratch::new("place-anew");
+        let share = folder.join("share");
+        std::fs::create_dir_all(&share).unwrap();
+        std::os::unix::fs::symlink(&share, folder.join("road")).unwrap();
+        let silent = Silent::at(&share);
+        let before = Place::of(&share.join("s.hani"));
+        before.find_within(Duration::ZERO);
+        silent.is_mounted_anew();
+        for (path, one) in [("share/s.hani", true), ("road/s.hani", false)] {
+            let after = Place::of(&folder.join(path));
+            after.tell_from(std::slice::from_ref(&before));
+            assert!(before.disk().answer.is_none(), "{path}");
+            assert_eq!((after.may_be(&before), before.may_be(&after)), (one, one), "{path}");
+        }
+        drop(silent);
+        before.find();
+        assert!(found(&folder.join("road/s.hani")).may_be(&before));
     }
 
     /// A file that the disk answered for is not the one of its name on a disk
@@ -324,11 +425,12 @@ mod tests {
     fn a_disk_that_stops_after_it_answered_may_have_both() {
         let folder = Scratch::new("place-stops");
         let stops = folder.join("stops");
-        std::fs::create_dir_all(&stops).unwrap();
+        std::fs::create_dir_all(stops.join("deeper")).unwrap();
         let elsewhere = found(&folder.join("s.hani"));
         let before = found(&stops.join("s.hani"));
         let _silent = Silent::at(&stops);
-        let after = Place::of(&stops.join("s.hani"));
+        // By another spelling, or that alone would make them one.
+        let after = Place::of(&folder.join("stops/deeper/../s.hani"));
         after.find_within(GRACE + Duration::from_millis(100));
         assert!(before.may_be(&after) && after.may_be(&before));
         // On another disk, it says so when it is asked again.

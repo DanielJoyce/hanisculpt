@@ -30,7 +30,7 @@ use hani_core::project::{Outline, ProjectError};
 use hani_core::{Document, ProjectState};
 use iced::Task;
 
-use crate::files::Replacement;
+use crate::files::{Finished, Replacement};
 use crate::message::Message;
 
 /// Why a project is not in its file. In each case the file that was there is
@@ -44,6 +44,9 @@ pub(super) enum Unsaved {
     Replaced(std::io::Error),
     /// It was given up part way, which is no failure.
     GivenUp,
+    /// A save asked for later is in the file it was to go to, which is no
+    /// failure either ([`Replacement::finish_in_turn`]).
+    Overtaken,
 }
 
 impl Unsaved {
@@ -415,7 +418,10 @@ impl Writing {
         if self.given_up() {
             return Err(Unsaved::GivenUp);
         }
-        part.finish().map_err(Unsaved::Replaced)
+        match part.finish_in_turn().map_err(Unsaved::Replaced)? {
+            Finished::InPlace => Ok(()),
+            Finished::Overtaken => Err(Unsaved::Overtaken),
+        }
     }
 
     pub(super) fn encode(&self, mut out: &mut dyn Write) -> Result<Outline, Unsaved> {

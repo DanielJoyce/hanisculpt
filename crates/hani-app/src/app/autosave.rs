@@ -229,7 +229,7 @@ impl Hani {
         match written {
             Ok(()) => self.autosave.next_failure_is_news(),
             // Whoever gives one up hears no more of it.
-            Err(Unsaved::GivenUp) => {}
+            Err(Unsaved::GivenUp | Unsaved::Overtaken) => {}
             Err(Unsaved::Written(why)) => self.autosave_failed(&why),
             Err(Unsaved::Replaced(why)) => self.autosave_failed(&why),
         }
@@ -272,7 +272,7 @@ impl Hani {
             return Ok(());
         };
         match under_way.answer.try_recv().unwrap_or_else(|_| Err(nobody_answered())) {
-            Ok(()) | Err(Unsaved::GivenUp) => Ok(()),
+            Ok(()) | Err(Unsaved::GivenUp | Unsaved::Overtaken) => Ok(()),
             Err(Unsaved::Written(why)) => Err(why),
             Err(Unsaved::Replaced(why)) => Err(why.to_string()),
         }

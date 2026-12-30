@@ -783,7 +783,8 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   waiting*, for *New*, *Open*, *Recover* and *Import*, puts the other sculpt
   in place and leaves the save to itself: if the disk comes back the file is
   written, the status line says how it went either way, and what you save
-  next does not wait for it unless it goes to the same file. One of the same
+  next does not wait for it unless it goes to the same file. It never replaces
+  what you saved to that file after it. One of the same
   name on another disk takes about two seconds longer, to save or to open,
   while the disk that does not answer cannot say which file it has. *Open* of
   the file that is not written waits until it is, and is not offered to go
@@ -791,9 +792,8 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   download, not for a sculpt being kept in the browser.
 - While a sculpt of more than half the memory ceiling (below) is being
   written, your first change to it waits until the writing has read all of
-  the sculpt. It does not wait for the disk to finish, unless a second save
-  waits behind the first and what is to be written does not fit under the
-  ceiling beside the sculpt.
+  the sculpt. It does not wait for the disk to finish, unless what is to be
+  written does not fit under the ceiling beside the sculpt.
 - *Open* and *Import* ask about work not saved before you choose a file,
   and again when it comes in if you have changed something since.
 - A save is written beside the file and put in its place only when it is

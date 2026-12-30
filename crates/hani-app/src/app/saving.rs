@@ -59,7 +59,7 @@ use super::shelf::IfTaken;
 use super::writer::reads_back_as;
 use super::writer::{Copied, Unsaved, Writing, nobody_answered};
 use super::*;
-use crate::files::{Links, Place, Replacement};
+use crate::files::{Links, Place, PutDown, Replacement, Turn};
 use crate::message::ShelfMessage;
 use crate::web::{NotStored, Stamp};
 
@@ -117,8 +117,9 @@ impl SaveTo {
             }
             (_, Unsaved::Replaced(why)) => format!("could not replace {shown}: {why}"),
             (_, Unsaved::Written(why)) => format!("could not write {shown}: {why}"),
-            // Nothing gives a save up.
-            (_, Unsaved::GivenUp) => format!("could not write {shown}"),
+            // Nothing gives a save up, and only one left to itself is late:
+            // nothing is said of that ([`Hani::hear_those_left`]).
+            (_, Unsaved::GivenUp | Unsaved::Overtaken) => format!("could not write {shown}"),
         }
     }
 }
@@ -239,6 +240,12 @@ pub(super) struct Saves {
     pub(super) waits: super::save_waits::SaveWaits,
     /// The saves left to themselves.
     left: Vec<Left>,
+    /// The files that the saves of this run have put down, for one left to
+    /// itself that comes after a later one to find there.
+    down: PutDown,
+    /// The words of the status line that something waits for a save, for them
+    /// to be taken back when it does no longer ([`Hani::take_what_waits`]).
+    waits_said: Option<String>,
     /// Up while what waited goes on without them, and so asks nothing about
     /// the work in them.
     told_to_go_on: bool,
@@ -310,7 +317,10 @@ impl Saves {
     /// before the save, so this is waited for, whatever else is gone on with.
     pub(super) fn file_waited_for(&self) -> Option<&Path> {
         let reads = self.reads.as_ref()?;
-        self.on_their_way().find(|place| place.may_be(reads)).map(|place| place.asked())
+        let known = self.on_their_way().find(|place| place.may_be(reads));
+        // Its own disk has not said which file it is: it may be any of them.
+        let any = || self.on_their_way().find(|place| reads.waits_for(place));
+        known.or_else(any).map(|place| place.asked())
     }
 
     /// Whether a save not answered is a later one than `asked`, of the same
@@ -437,8 +447,9 @@ fn read_by(message: &Message) -> Option<&Path> {
 }
 
 /// The part a save of the file at `path` is written to.
-fn save_part(path: &Path) -> Result<Replacement, Unsaved> {
-    Replacement::begin(path, Links::Follow).map_err(Unsaved::written)
+fn save_part(path: &Path, turn: Turn) -> Result<Replacement, Unsaved> {
+    let part = Replacement::begin(path, Links::Follow).map_err(Unsaved::written)?;
+    Ok(part.in_turn(turn))
 }
 
 impl Hani {
@@ -560,7 +571,7 @@ impl Hani {
         // The net this session writes, and never one that stands, offered and
         // not dealt with (issue 558).
         let net = Arc::new(Mutex::new(self.net.written().map(Path::to_path_buf)));
-        let (answer, nudge) = self.write_on_a_thread(&place, &writing, Arc::clone(&net));
+        let (answer, nudge) = self.write_on_a_thread(asked, &place, &writing, Arc::clone(&net));
         let answer = Answer::Thread { place, writing, answer, net };
         self.saves.running = Some(Running { asked, to, was_unsaved, answer });
         nudge
@@ -572,6 +583,7 @@ impl Hani {
     /// the same road.
     fn write_on_a_thread(
         &mut self,
+        asked: Asked,
         place: &Arc<Place>,
         writing: &Writing,
         net: NetToRemove,
@@ -580,6 +592,11 @@ impl Hani {
         let left = self.saves.left.iter();
         let (left, writings): (Vec<_>, Vec<_>) =
             left.map(|save| (Arc::clone(&save.place), save.writing.clone())).unzip();
+        if left.is_empty() {
+            // Nothing asked for before this one is still to land.
+            self.saves.down.forget();
+        }
+        let turn = self.saves.down.turn(asked.number);
         let place = Arc::clone(place);
         let write = writing.on_a_thread();
         #[cfg(test)]
@@ -589,14 +606,15 @@ impl Hani {
             // file it is, and the file begun, are asked of the disk here: one
             // that does not answer holds whoever asks (issue 747). A file whose
             // own folder answers is not on the disk that does not, so an older
-            // one on such a disk holds this no longer than a moment.
+            // one on such a disk holds this no longer than a moment. Where the
+            // two are one file after all, the older one gives way to this.
             place.tell_from(&left);
             for (left, writing) in left.iter().zip(&writings) {
                 if left.may_be(&place) {
                     writing.wait_until_over();
                 }
             }
-            let saved = write.write(save_part(place.asked()));
+            let saved = write.write(save_part(place.asked(), turn));
             #[cfg(test)]
             if let Some(held) = held {
                 // Not for ever, so that a test of who waits for this fails.
@@ -644,7 +662,7 @@ impl Hani {
         for save in std::mem::take(&mut self.saves.waiting) {
             if let What::File { place, writing } = save.what {
                 let net = NetToRemove::default();
-                let (answer, nudge) = self.write_on_a_thread(&place, &writing, net);
+                let (answer, nudge) = self.write_on_a_thread(save.asked, &place, &writing, net);
                 tasks.push(nudge);
                 self.saves.left.push(Left { asked: save.asked, place, writing, answer });
             }
@@ -656,7 +674,7 @@ impl Hani {
         self.autosave.writer = super::writer::Writer::default();
         // Said as they failed, and what they held is in the ones just left.
         self.saves.failed.clear();
-        let (go_on, mut held) = self.saves.take_what_waits();
+        let (go_on, mut held) = self.take_what_waits();
         self.saves.told_to_go_on = true;
         match self.confirm.take_if(|_| go_on) {
             // Asked for as at first: one of the saves just left may have still
@@ -673,7 +691,9 @@ impl Hani {
     }
 
     /// Take the answers there are of the saves left to themselves, and say what
-    /// each came to. One that failed stops a close that waited for it, once.
+    /// each came to. One that failed stops a close that waited for it, once. One
+    /// that found a later save in its file is over, and nothing is said of it:
+    /// the file, the document and the words are the later one's.
     fn hear_those_left(&mut self) {
         // Asked first: with the last of them taken, no close waits for one.
         let closing = self.window_waiting_to_close().is_some();
@@ -687,7 +707,9 @@ impl Hani {
         }
         for (save, saved) in heard {
             let to = SaveTo::File(save.place.asked().to_path_buf());
-            if let Err(why) = saved {
+            if let Err(Unsaved::Overtaken) = saved {
+                log::info!("{} has a later save, and keeps it", to.shown());
+            } else if let Err(why) = saved {
                 let why = to.failed_words(why);
                 log::error!("{why}");
                 self.status.clone_from(&why);
@@ -695,7 +717,7 @@ impl Hani {
                 if closing {
                     self.saves.failed.push((to, why));
                 } else if let Some(reads) = &self.saves.reads
-                    && reads.may_be(&save.place)
+                    && reads.waits_for(&save.place)
                 {
                     // What waited for it goes on, and says this too.
                     self.saves.not_reached = Some((reads.asked().to_path_buf(), why));
@@ -943,7 +965,9 @@ impl Hani {
         }
         if let Some(next) = self.saves.waiting.front() {
             let waits = !self.saves.held.is_empty();
-            said.push(if waits { next.to.waiting_words() } else { next.to.saving_words() });
+            let words = if waits { next.to.waiting_words() } else { next.to.saving_words() };
+            self.saves.waits_said = waits.then(|| words.clone());
+            said.push(words);
         }
         said.extend(self.saves.failed.iter().map(|(_, why)| why.clone()));
         self.status = said.join("; ");
@@ -984,9 +1008,10 @@ impl Hani {
             if !self.status.ends_with(&waits) {
                 self.status = format!("{}; {waits}", self.status);
             }
+            self.saves.waits_said = Some(waits);
             return Task::none();
         }
-        let (go_on, held) = self.saves.take_what_waits();
+        let (go_on, held) = self.take_what_waits();
         let failed = std::mem::take(&mut self.saves.failed);
         if !failed.is_empty() {
             self.saves.known = None;
@@ -1020,6 +1045,17 @@ impl Hani {
             .fold(Task::none(), |before: Task<Message>, message| before.chain(Task::done(message)));
         tasks.push(held);
         Task::batch(tasks)
+    }
+
+    /// What waited for the saves ([`Saves::take_what_waits`]), of which the
+    /// status line says no longer that it waits.
+    fn take_what_waits(&mut self) -> (bool, Vec<Message>) {
+        if let Some(waits) = self.saves.waits_said.take()
+            && let Some(before) = self.status.strip_suffix(&waits)
+        {
+            self.status = before.trim_end_matches("; ").to_string();
+        }
+        self.saves.take_what_waits()
     }
 
     /// Keep `message` until the saves under way are answered, if it is one
@@ -1068,12 +1104,13 @@ impl Hani {
             word = self.tell_what_is_read_apart();
         }
         // The save may take long, or never be answered.
-        if let Some(file) = self.saves.file_waited_for() {
-            self.status = SaveTo::File(file.to_path_buf()).waiting_words();
-        } else if let Some(to) = self.saves.last_to() {
+        let to_the_file = |path: &Path| SaveTo::File(path.to_path_buf());
+        let last_left = || self.saves.left.last().map(|save| to_the_file(save.place.asked()));
+        let for_what = self.saves.file_waited_for().map(to_the_file);
+        let for_what = for_what.or_else(|| self.saves.last_to().cloned()).or_else(last_left);
+        if let Some(to) = for_what {
             self.status = to.waiting_words();
-        } else if let Some(left) = self.saves.left.last() {
-            self.status = SaveTo::File(left.place.asked().to_path_buf()).waiting_words();
+            self.saves.waits_said = Some(self.status.clone());
         }
         self.saves.held.push(message);
         self.note_what_waits(closes);
@@ -1082,7 +1119,8 @@ impl Hani {
 
     /// The file that `message` reads, if a save not answered may have still to
     /// reach it. The disk is asked which file that is only while a save is out,
-    /// and not for long: it may be the one that does not answer.
+    /// and not for long: it may be the one that does not answer. Until it does
+    /// the file may be any of them, whatever its name, by a link.
     fn still_to_be_written(&mut self, message: &Message) -> Option<Arc<Place>> {
         let known = self.saves.known.take();
         let path = read_by(message)?;
@@ -1091,7 +1129,7 @@ impl Hani {
         self.saves.on_their_way().for_each(|save| save.find_within(Duration::ZERO));
         let place = known.filter(|place| place.asked() == path).unwrap_or_else(|| Place::of(path));
         place.find_within(TO_FIND_A_FILE);
-        self.saves.on_their_way().any(|save| save.may_be(&place)).then_some(place)
+        self.saves.on_their_way().any(|save| place.waits_for(save)).then_some(place)
     }
 
     /// Have the file that is to be read told from those that the saves not
@@ -1118,7 +1156,7 @@ impl Hani {
 
     /// Something else was asked for than the file that is waited for.
     fn put_the_open_aside(&mut self) {
-        let (_, held) = self.saves.take_what_waits();
+        let (_, held) = self.take_what_waits();
         self.saves.known = None;
         if held.iter().any(|message| matches!(message, Message::OpenChosen(_))) {
             // The answer that let the document go was for that file.

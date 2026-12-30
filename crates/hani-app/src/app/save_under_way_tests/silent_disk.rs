@@ -20,6 +20,23 @@ impl Running {
         (silent, there)
     }
 
+    /// A third stroke, beside the second.
+    fn change_again(&mut self) {
+        let before = digest(&self.app);
+        press(&mut self.app, centre_of_viewport() - iced::Vector::new(24.0, 0.0));
+        release(&mut self.app);
+        assert_ne!(digest(&self.app), before, "the third stroke changed nothing");
+    }
+
+    /// An Open waits still, after as long as one of another file would have had
+    /// to.
+    fn is_held_longer_than_another_file(&mut self) {
+        std::thread::sleep(Duration::from_millis(2500));
+        self.send(Message::SaveAnswered);
+        assert_eq!(self.app.saves.held().len(), 1, "it was opened: {}", self.app.status);
+        assert!(self.app.saves.file_waited_for().is_some() && self.app.project_path.is_none());
+    }
+
     /// The disk is back, and all there is to come of it has come.
     fn hears_of(&mut self, silent: Silent) {
         drop(silent);
@@ -100,26 +117,144 @@ fn a_file_of_the_name_it_has_on_a_silent_disk_opens() {
 
 /// A link on a disk that answers, to the very file that a save has still to
 /// reach on one that does not: nothing says which file it is, and it is waited
-/// for, longer than a file of that name would be.
+/// for, whatever its name, longer than a file of that name would be.
 #[cfg(unix)]
 #[test]
 fn a_link_to_a_file_on_a_silent_disk_is_waited_for() {
-    let mut it = Running::new("silent-link");
-    let here = it.folder.join("sculpt.hani");
-    let work = digest(&it.app);
-    let (silent, there) = it.saves_to_a_silent_disk();
-    std::os::unix::fs::symlink(&there, &here).expect("a link to it");
+    for name in ["sculpt.hani", "other.hani"] {
+        let mut it = Running::new("silent-link");
+        let here = it.folder.join(name);
+        let work = digest(&it.app);
+        let (silent, there) = it.saves_to_a_silent_disk();
+        std::os::unix::fs::symlink(&there, &here).expect("a link to it");
+        it.send(Message::NewSculpt);
+        drop(it.goes_on());
+        it.send(Message::OpenRecent(here.clone()));
+        it.is_held_longer_than_another_file();
+        it.hears_of(silent);
+        assert_eq!(it.app.project_path, Some(here), "{}", it.app.status);
+        assert_eq!(digest(&it.app), work, "{name}: what was there before was opened");
+    }
+}
+
+/// A file on a slow disk of its own is waited for as long as that disk takes
+/// to say which file it is, and no longer for the save.
+#[test]
+fn an_open_waits_for_no_disk_but_its_own() {
+    let mut it = Running::new("silent-slow");
+    let slow = it.folder.join("slow");
+    std::fs::create_dir_all(&slow).expect("a folder");
+    let here = slow.join("other.hani");
+    with_ball(6.0).save_project(&here);
+    let (silent, _) = it.saves_to_a_silent_disk();
     it.send(Message::NewSculpt);
     drop(it.goes_on());
+    let wakes = Silent::at(&slow);
     it.send(Message::OpenRecent(here.clone()));
-    // As long as another file would have had to wait.
-    std::thread::sleep(Duration::from_millis(2500));
-    it.send(Message::SaveAnswered);
-    assert_eq!(it.app.saves.held().len(), 1, "it was opened: {}", it.app.status);
-    assert!(it.app.saves.file_waited_for().is_some() && it.app.project_path.is_none());
-    it.hears_of(silent);
+    assert_eq!(it.app.saves.held().len(), 1, "{}", it.app.status);
+    drop(wakes);
+    it.run();
     assert_eq!(it.app.project_path, Some(here), "{}", it.app.status);
+    assert!(it.app.saves.any_left(), "it waited for the save");
+    it.hears_of(silent);
+}
+
+/// A share is mounted anew and answers whoever asks after that, and holds the
+/// save that it held. The work saved to the same file since is what the file
+/// has in the end, by whatever road it was saved: by the same path it comes
+/// after the older one, and by a linked folder or a link of another name the
+/// older one finds it there and gives way, with nothing said, nothing left
+/// beside it and nothing of the document touched.
+#[cfg(unix)]
+#[test]
+fn a_save_that_wakes_late_does_not_land_over_a_later_one() {
+    for (road, waits) in
+        [("share/sculpt.hani", true), ("road/sculpt.hani", false), ("other.hani", false)]
+    {
+        let mut it = Running::new("silent-anew");
+        let (silent, there) = it.saves_to_a_silent_disk();
+        std::os::unix::fs::symlink(it.folder.join("share"), it.folder.join("road"))
+            .expect("a link");
+        std::os::unix::fs::symlink(&there, it.folder.join("other.hani")).expect("a link");
+        it.send(Message::OpenRequested);
+        // With it the chooser: not run.
+        drop(it.goes_on());
+        it.send(Message::OpenChosen(None));
+        silent.is_mounted_anew();
+        it.change();
+        let (newer, mut second) = (digest(&it.app), it.folder.join(road));
+        it.save_to(&second);
+        if waits {
+            let long = Duration::from_millis(2500);
+            assert!(!it.app.autosave.writer.settle_within(long), "{road}: it did not wait");
+        } else {
+            it.run();
+            assert!(in_file(&there) == newer && !it.app.unsaved, "{road}: {}", it.app.status);
+            // One more, of other work and to another file: what the second put
+            // down is not forgotten for it.
+            it.change_again();
+            second = it.folder.join("a copy.hani");
+            it.save_to(&second);
+            it.run();
+        }
+        // What comes of the older one stops no close, being no failure.
+        it.send(Message::CloseRequested(iced::window::Id::unique()));
+        assert!(!it.closed, "{road}: nothing is late");
+        it.hears_of(silent);
+        assert_eq!(in_file(&there), newer, "{road}: the older landed over the newer");
+        assert_eq!(it.app.project_path.as_ref(), Some(&second), "{road}");
+        assert!(
+            it.closed && !it.starred() && it.app.confirm.is_none(),
+            "{road}: {}",
+            it.app.status
+        );
+        assert!(!it.app.status.contains("could not"), "{road}: {}", it.app.status);
+        if !waits {
+            // Of the close's own "waiting for" nothing is left, and in its
+            // place nothing is said.
+            assert_eq!(it.app.status, "", "{road}");
+        }
+        assert!(crate::files::parts_in(&it.folder.join("share")).is_empty(), "{road}");
+    }
+}
+
+/// The very file is opened on such a share: it waits for the save as it does
+/// for a disk that says nothing to anybody.
+#[test]
+fn a_file_is_not_opened_before_the_save_held_by_a_disk_mounted_anew() {
+    let mut it = Running::new("silent-anew-open");
+    let share = it.folder.join("share");
+    std::fs::create_dir_all(&share).expect("a folder");
+    with_ball(6.0).save_project(&share.join("sculpt.hani"));
+    let work = digest(&it.app);
+    let (silent, there) = it.saves_to_a_silent_disk();
+    it.send(Message::NewSculpt);
+    drop(it.goes_on());
+    silent.is_mounted_anew();
+    it.send(Message::OpenRecent(there.clone()));
+    it.is_held_longer_than_another_file();
+    it.hears_of(silent);
+    assert_eq!(it.app.project_path, Some(there), "{}", it.app.status);
     assert_eq!(digest(&it.app), work, "what was there before was opened");
+}
+
+/// A stroke is made while such an Open waits, and it asks about that in its
+/// turn. The status line no longer says that it waits.
+#[test]
+fn nothing_is_said_to_wait_once_the_prompt_is_up() {
+    let mut it = Running::new("silent-prompt");
+    let here = it.folder.join("sculpt.hani");
+    with_ball(6.0).save_project(&here);
+    let (silent, _) = it.saves_to_a_silent_disk();
+    it.send(Message::NewSculpt);
+    drop(it.goes_on());
+    it.send(Message::OpenRecent(here));
+    assert!(it.app.status.starts_with("waiting for "), "{}", it.app.status);
+    it.change();
+    it.run();
+    assert!(it.app.confirm.is_some() && it.app.saves.held().is_empty(), "{}", it.app.status);
+    assert!(!it.app.status.contains("waiting for "), "{}", it.app.status);
+    it.hears_of(silent);
 }
 
 /// A change that has room for the bytes of a file and not for a copy does not
