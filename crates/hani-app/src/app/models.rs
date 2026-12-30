@@ -29,6 +29,8 @@
 //!   session, at most [`MOST_MADE_BYTES`] of it, the oldest let go first,
 //!   and gone when the application closes. Nothing of it is on the disk,
 //!   and throwing it away costs only the making again.
+//! * **It is done beside the window** where there are threads: `app/making.rs`
+//!   for what is in hand and for the pictures, a long work as it is set down.
 //! * **Not super large**: an exemplar over [`MOST_BYTES`] is refused when it
 //!   is added, with its size and the limit on the status line.
 
@@ -39,6 +41,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use contracts::{debug_ensures, debug_requires};
 use glam::Vec3;
 use hani_core::Volume;
+use hani_core::progress::{Progress, Stretch};
 use hani_core::solid::Form;
 
 use super::adding::Kind;
@@ -270,8 +273,9 @@ pub(super) fn keep_file(file_name: &str, bytes: &[u8], room: ReadRoom) -> Result
     // Read through once now, so that a file that is not what it says is
     // refused here and not the first time it is set down. Nothing of what
     // is read is kept.
-    let preview = make(bytes, &extension, Fineness::Preview, room)
-        .map_err(|refused| format!("{}: {}", crate::files::shown(file_name), refused.why))?;
+    let preview = make(bytes, &extension, Fineness::Preview, room, Progress::default().whole())
+        .map_err(|refused| format!("{}: {}", crate::files::shown(file_name), refused.why))?
+        .expect("nobody stops it");
     let kept = keep(&stem, bytes, &extension)?;
     // What was read is what its first use makes, and is held as that.
     let field = extension == HANI;
@@ -376,6 +380,11 @@ impl Made {
         Some(ready)
     }
 
+    /// Whether [`Made::get`] would find it.
+    fn holds(&self, key: Key, ceiling: u64) -> bool {
+        self.entries.iter().any(|(held, ready, _)| *held == key && ready.charged <= ceiling)
+    }
+
     fn put(&mut self, key: Key, ready: Arc<Ready>) {
         self.entries.retain(|(held, _, _)| *held != key);
         let bytes = ready.volume.stats().resident_bytes;
@@ -392,6 +401,7 @@ impl Made {
 /// again is made again from its exemplar.
 pub(super) fn forget_made() {
     made().entries.clear();
+    refusals().clear();
 }
 
 /// How many times each exemplar has been made something, for the tests:
@@ -434,35 +444,113 @@ pub(super) fn ready(
     fineness: Fineness,
     room: ReadRoom,
 ) -> Result<Arc<Ready>, String> {
-    made_ready(name, fineness, room).map_err(|refused| refused.why)
+    let made = made_ready(name, fineness, room, Progress::default().whole());
+    made.map(|made| made.expect("nobody stops it")).map_err(|refused| refused.why)
+}
+
+/// What a picture of a model is asked for with: the room for one kept as a
+/// project, and whether a model that is not ready is made so beside the window
+/// (`app/making.rs`) and not here.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Asking {
+    pub room: ReadRoom,
+    pub beside: bool,
+}
+
+/// Made here, where it is asked for.
+impl From<ReadRoom> for Asking {
+    fn from(room: ReadRoom) -> Self {
+        Self { room, beside: false }
+    }
+}
+
+/// Why a picture is without its model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Without {
+    /// It is not made ready yet.
+    NotYet(MapName),
+    /// It was refused for want of memory, held to this many bytes.
+    Room(u64),
+    /// It was refused for anything else, or is gone.
+    ForGood,
+}
+
+impl Without {
+    /// Whether the picture would be another now.
+    pub(super) fn is_over(self, room: ReadRoom) -> bool {
+        match self {
+            Without::NotYet(name) => !is_yet_to_be_made(name, room),
+            Without::Room(limit) => room.is_more_than(limit),
+            Without::ForGood => false,
+        }
+    }
+}
+
+/// The exemplars that could not be made ready, each with the bytes it was held
+/// to where it was refused for want of memory.
+fn refusals() -> MutexGuard<'static, HashMap<Hash, Option<u64>>> {
+    static REFUSED: LazyLock<Mutex<HashMap<Hash, Option<u64>>>> = LazyLock::new(Mutex::default);
+    REFUSED.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Why a picture of the exemplar `hash` is not to be asked for again, if it was
+/// refused: until there is more room ([`ReadRoom::is_more_than`]) where that
+/// was why (issue 824).
+fn was_refused(hash: Hash, room: ReadRoom) -> Option<Without> {
+    let why = match *refusals().get(&hash)? {
+        Some(limit) => Without::Room(limit),
+        None => Without::ForGood,
+    };
+    (!why.is_over(room)).then_some(why)
+}
+
+/// The key a model is made ready under for the drag and for its picture.
+fn preview_key(name: MapName) -> Option<Key> {
+    let library = library::library();
+    let item = library.find(library::Kind::Shape, name)?;
+    let fineness = (item.extension != HANI).then(|| fineness_bits(Fineness::Preview));
+    Some(Key { hash: item.hash, fineness })
+}
+
+/// The model kept as `name`, if it is ready for the drag.
+pub(super) fn held(name: MapName, room: ReadRoom) -> Option<Arc<Ready>> {
+    let key = preview_key(name)?;
+    made().get(key, room.ceiling())
+}
+
+/// Whether the model kept as `name` is neither ready for its picture nor known
+/// not to be possible.
+pub(super) fn is_yet_to_be_made(name: MapName, room: ReadRoom) -> bool {
+    let Some(key) = preview_key(name) else {
+        return false;
+    };
+    was_refused(key.hash, room).is_none() && !made().holds(key, room.ceiling())
 }
 
 /// The model kept as `name`, for a picture of it, which is drawn again and
-/// again. One refused for want of memory is not read again until there is
-/// more room ([`ReadRoom::is_more_than`]), and the refusal has the bytes it was
-/// held to, for whoever keeps a picture without it; `None` for one refused
-/// for anything else (issue 824).
-pub(super) fn ready_to_picture(name: MapName, room: ReadRoom) -> Result<Arc<Ready>, Option<u64>> {
-    static NO_ROOM: LazyLock<Mutex<HashMap<Hash, u64>>> = LazyLock::new(Mutex::default);
-    let no_room = || NO_ROOM.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let hash = library::library().find(library::Kind::Shape, name).map(|item| item.hash);
-    if let Some(limit) = hash.and_then(|hash| no_room().get(&hash).copied())
-        && !room.is_more_than(limit)
-    {
-        return Err(Some(limit));
+/// again: one that was refused is not read again for each.
+pub(super) fn ready_to_picture(name: MapName, asking: Asking) -> Result<Arc<Ready>, Without> {
+    let Asking { room, beside } = asking;
+    let Some(key) = preview_key(name) else {
+        return Err(Without::ForGood);
+    };
+    if let Some(why) = was_refused(key.hash, room) {
+        return Err(why);
     }
-    made_ready(name, Fineness::Preview, room).map_err(|refused| {
-        if let (Some(hash), Some(limit)) = (hash, refused.limit) {
-            no_room().insert(hash, limit);
-        }
-        refused.limit
-    })
+    if let Some(ready) = made().get(key, room.ceiling()) {
+        return Ok(ready);
+    }
+    if beside {
+        return Err(Without::NotYet(name));
+    }
+    ready(name, Fineness::Preview, room)
+        .map_err(|_| was_refused(key.hash, room).unwrap_or(Without::ForGood))
 }
 
 /// Why a model was not made ready.
 #[derive(Debug)]
-struct NotReady {
-    why: String,
+pub(super) struct NotReady {
+    pub(super) why: String,
     /// The bytes it was held to, where it was refused for want of memory.
     limit: Option<u64>,
 }
@@ -473,7 +561,13 @@ impl From<String> for NotReady {
     }
 }
 
-fn made_ready(name: MapName, fineness: Fineness, room: ReadRoom) -> Result<Arc<Ready>, NotReady> {
+/// [`ready`], telling how far it is. `None` if it was stopped.
+pub(super) fn made_ready(
+    name: MapName,
+    fineness: Fineness,
+    room: ReadRoom,
+    stretch: Stretch<'_>,
+) -> Result<Option<Arc<Ready>>, NotReady> {
     let (located, extension) = {
         let library = library::library();
         let item = library
@@ -488,25 +582,38 @@ fn made_ready(name: MapName, fineness: Fineness, room: ReadRoom) -> Result<Arc<R
     let field = extension == HANI;
     let key = Key { hash: located.hash, fineness: (!field).then(|| fineness_bits(fineness)) };
     if let Some(ready) = made().get(key, room.ceiling()) {
-        return Ok(ready);
+        return Ok(Some(ready));
     }
     let bytes = located.at.bytes()?;
-    let ready = Arc::new(make(&bytes, &extension, fineness, room)?);
+    let ready = match make(&bytes, &extension, fineness, room, stretch) {
+        Ok(Some(ready)) => Arc::new(ready),
+        Ok(None) => return Ok(None),
+        Err(refused) => {
+            // Of the exemplar, and not of one size: a thin model that a drag
+            // made too small has its picture still.
+            if field || fineness == Fineness::Preview {
+                refusals().insert(located.hash, refused.limit);
+            }
+            return Err(refused);
+        }
+    };
+    refusals().remove(&located.hash);
     #[cfg(test)]
     {
         *makes().entry(located.hash).or_default() += 1;
     }
     made().put(key, ready.clone());
-    Ok(ready)
+    Ok(Some(ready))
 }
 
-/// Make an exemplar the field that is set down.
+/// Make an exemplar the field that is set down. `None` if it was stopped.
 fn make(
     bytes: &[u8],
     extension: &str,
     fineness: Fineness,
     room: ReadRoom,
-) -> Result<Ready, NotReady> {
+    stretch: Stretch<'_>,
+) -> Result<Option<Ready>, NotReady> {
     if extension == HANI {
         let (mut doc, _) = room
             .read(&mut &bytes[..], Some(bytes.len() as u64))
@@ -519,11 +626,14 @@ fn make(
         let voxel = doc.voxel_size();
         let volume = std::mem::replace(doc.active_volume_mut(), Volume::new(voxel));
         return Ready::of(volume.shape_only(), false)
-            .map(|ready| Ready { charged, ..ready })
+            .map(|ready| Some(Ready { charged, ..ready }))
             .ok_or_else(|| "it has nothing in it to set down".to_string().into());
     }
     let mesh = hani_core::import::read_named(Path::new(&format!("model.{extension}")), bytes)
         .map_err(|why| why.to_string())?;
+    if stretch.is_stopped() {
+        return Ok(None);
+    }
     let (low, high) =
         mesh.positions.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), at| {
             (low.min(*at), high.max(*at))
@@ -546,9 +656,13 @@ fn make(
         refine_to_resolve: false,
         ..hani_core::voxelise::VoxeliseOptions::at(voxel)
     };
-    let (volume, _) =
-        hani_core::voxelise::voxelise(&mesh, &options).map_err(|why| why.to_string())?;
-    Ready::of(volume, true).ok_or_else(|| "it has nothing in it to set down".to_string().into())
+    let made = hani_core::voxelise::voxelise_telling(&mesh, &options, stretch)
+        .map_err(|why| why.to_string())?;
+    let Some((volume, _)) = made else {
+        return Ok(None);
+    };
+    let ready = Ready::of(volume, true);
+    ready.map(Some).ok_or_else(|| "it has nothing in it to set down".to_string().into())
 }
 
 #[cfg(test)]
