@@ -8,8 +8,7 @@
 // behind `uniforms.lights.matcap` for the test that holds the default to it.
 
 // The rig and the model's material: `hani_gpu::LightBlock`, field for field.
-// `lights::tests::the_block_is_laid_out_as_the_shader_reads_it` reads these
-// lines.
+// `uniform_tests.rs` holds it, and `Uniforms` below, to the Rust.
 struct Lights {
     direction: array<vec4<f32>, 4>,
     colour: array<vec4<f32>, 4>,

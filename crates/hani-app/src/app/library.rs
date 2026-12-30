@@ -271,6 +271,9 @@ impl Library {
         if let Some(why) = refused(kind, name.as_str()) {
             return Err(why);
         }
+        let most = crate::sha256::MOST_IN_A_BROWSER;
+        crate::files::within(name.as_str(), bytes.len() as u64, most, "a file of the library")
+            .map_err(|refused| refused.to_string())?;
         self.reload();
         self.writable()?;
         let (taken, gone) =

@@ -2401,9 +2401,10 @@ impl Hani {
 
         let settings = crate::update::settings();
         app.update_settings = settings.clone();
-        let floor = crate::update::floor();
         let running = build_number();
-        if settings.when == crate::update::When::Always {
+        if settings.when == crate::update::When::Always
+            && let Some(floor) = app.floor_or_said(crate::update::floor())
+        {
             boot.push(Task::perform(
                 async move { crate::update::check(running, &settings, floor).ok().flatten() },
                 Message::UpdateChecked,

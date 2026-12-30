@@ -77,13 +77,6 @@ fn top_and_bottom(app: &Hani) -> (bool, bool) {
     )
 }
 
-/// What the tips `draw` makes say, in the order made.
-fn tips_of<T>(draw: impl FnOnce() -> T) -> Vec<String> {
-    crate::ui::DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
-    drop(draw());
-    crate::ui::DRAWN_TIPS.with(|tips| tips.take())
-}
-
 // --- kept -----------------------------------------------------------------
 
 #[test]

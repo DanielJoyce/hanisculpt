@@ -17,7 +17,7 @@ that went wrong.
 | `scripts/test-cargo-serial.sh` | script | the rules of those three, tried on a toy repository |
 | `scripts/gate.sh` | script | the whole gate of `CLAUDE.md`, in order, with the counts; with `--changed`, the steps a change can reach; with `--tests NAME...`, the lints and the tests named |
 | `scripts/gate_reach.py` | script | which steps a change can reach, by one table and `cargo metadata`; run by itself it says so and runs nothing |
-| `scripts/test_cost.py` | script | in CI, what each test binary cost in processor time, held to the caps written in it |
+| `scripts/test_cost.py` | script | in CI, what each test binary cost in processor time, held to the caps written in it, by how fast the runner is (`scripts/yardstick.rs`) |
 | `scripts/gate_names.py` | script | which test binaries have a test of a name, read from the sources; `gate.sh --tests` builds those |
 | `scripts/changelog.py` | script | puts the entries of `changelog.d/` together: for the notes of the `beta`, and into `CHANGELOG.md` at a release; in CI, says whether the version is one the branch may have |
 | `scripts/draft_release.py` | script | in `release.yml` on a release branch: whether the commit may be released, and the draft of it |

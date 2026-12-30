@@ -584,8 +584,7 @@ impl Material {
 
 /// The rig and the model's material as the shader is handed them, in
 /// [`crate::Uniforms::lights`]. The layout matches `Lights` in
-/// `sculpt.wgsl`; `tests::the_block_is_laid_out_as_the_shader_reads_it`
-/// holds the two together.
+/// `sculpt.wgsl`; `uniform_tests.rs` holds the two together.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct LightBlock {
@@ -937,65 +936,6 @@ mod tests {
         assert_eq!(Material::Pewter.surface().metal, 1.0);
         assert_eq!(Material::Polystyrene(POLYSTYRENE_GREY).surface().metal, 0.0);
         assert_eq!(Material::default(), Material::Clay);
-    }
-
-    /// The block is laid out as `Lights` in `sculpt.wgsl` reads it: its
-    /// fields, in order, with their types, read out of the source, and
-    /// every field where the shader's alignment puts it.
-    #[test]
-    fn the_block_is_laid_out_as_the_shader_reads_it() {
-        let shader = include_str!("shaders/sculpt.wgsl");
-        let start = shader.find("struct Lights {").expect("sculpt.wgsl declares `struct Lights`");
-        let body = &shader[start..];
-        let body = &body[..body.find('}').expect("the struct closes")];
-        let fields: Vec<String> = body
-            .lines()
-            .skip(1)
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with("//"))
-            .map(str::to_string)
-            .collect();
-        let wanted = [
-            "direction: array<vec4<f32>, 4>,",
-            "colour: array<vec4<f32>, 4>,",
-            "wrap: vec4<f32>,",
-            "falloff: vec4<f32>,",
-            "sky: vec4<f32>,",
-            "ground: vec4<f32>,",
-            "key: vec4<f32>,",
-            "shade: vec4<f32>,",
-            "f0: vec4<f32>,",
-            "rim: vec4<f32>,",
-            "through: vec4<f32>,",
-            "paint: vec4<f32>,",
-            "matcap: vec4<u32>,",
-        ];
-        assert_eq!(fields, wanted, "sculpt.wgsl's Lights and LightBlock disagree");
-        use std::mem::offset_of;
-        let offsets = [
-            offset_of!(LightBlock, direction),
-            offset_of!(LightBlock, colour),
-            offset_of!(LightBlock, wrap),
-            offset_of!(LightBlock, falloff),
-            offset_of!(LightBlock, sky),
-            offset_of!(LightBlock, ground),
-            offset_of!(LightBlock, key),
-            offset_of!(LightBlock, shade),
-            offset_of!(LightBlock, f0),
-            offset_of!(LightBlock, rim),
-            offset_of!(LightBlock, through),
-            offset_of!(LightBlock, paint),
-            offset_of!(LightBlock, matcap),
-        ];
-        // Each a whole number of 16 byte rows after the last, as WGSL's
-        // uniform layout puts arrays of vec4 and vec4s: 64 for the arrays.
-        let sizes = [64, 64, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16];
-        let mut at = 0;
-        for (offset, size) in offsets.iter().zip(sizes) {
-            assert_eq!(*offset, at);
-            at += size;
-        }
-        assert_eq!(size_of::<LightBlock>(), at);
     }
 
     /// The shader's constants are these: read out of its source.

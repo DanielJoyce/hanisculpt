@@ -263,6 +263,11 @@ pub enum Refusal {
     BelowFloor { seq: u64, floor: u64 },
     /// Signed by a key this install has already superseded.
     EpochBelowFloor { epoch: u32, floor: u32 },
+    /// What this install has accepted was written down and is damaged, so
+    /// nothing says which update would be a step back.
+    FloorUnreadable,
+    /// The file it is written in could not be read this time, with the reason.
+    FloorNotRead(String),
     /// Implausible ordinal; see [`MAX_SEQ`].
     SeqImplausible(u64),
     /// The payload was not the length the signed manifest declared. Named
@@ -318,6 +323,16 @@ impl fmt::Display for Refusal {
             Self::EpochBelowFloor { epoch, floor } => {
                 write!(f, "ignoring an update signed by key {epoch}: this install requires {floor}")
             }
+            Self::FloorUnreadable => write!(
+                f,
+                "no update can be looked for or installed: update.state, which says what this \
+                 install has accepted, is damaged; delete it to look again"
+            ),
+            Self::FloorNotRead(why) => write!(
+                f,
+                "no update can be looked for or installed: update.state, which says what this \
+                 install has accepted, could not be opened ({why})"
+            ),
             Self::SeqImplausible(seq) => {
                 write!(f, "the update claims an implausible number ({seq})")
             }
@@ -578,16 +593,25 @@ fn valid_payload_name(name: &str) -> bool {
 /// Verification asks *who signed this*; this asks *may they still*. A leaked key
 /// stays compiled in until a new binary ships, so its signatures go on verifying
 /// for ever -- this is what refuses them.
+///
+/// Asked as an update is offered, and again as it is put in place
+/// ([`Offer::still_admitted`]): another copy may have installed a newer one
+/// between the two.
 pub fn admissible(manifest: &Manifest, floor: Floor) -> Result<(), Refusal> {
-    if manifest.key_epoch < floor.epoch {
-        return Err(Refusal::EpochBelowFloor { epoch: manifest.key_epoch, floor: floor.epoch });
+    above(Floor { epoch: manifest.key_epoch, seq: manifest.seq }, floor)
+}
+
+/// Whether an update numbered `it` is above the floor.
+fn above(it: Floor, floor: Floor) -> Result<(), Refusal> {
+    if it.epoch < floor.epoch {
+        return Err(Refusal::EpochBelowFloor { epoch: it.epoch, floor: floor.epoch });
     }
     // Only compared within the same epoch. A higher epoch that verifies is a
     // rotation, and a rotation resets the seq floor to zero -- the epoch bump is
     // itself the anti-rollback guarantee from that point, since `floor_epoch`
     // has advanced and nothing below it will ever verify again.
-    if manifest.key_epoch == floor.epoch && manifest.seq <= floor.seq {
-        return Err(Refusal::BelowFloor { seq: manifest.seq, floor: floor.seq });
+    if it.epoch == floor.epoch && it.seq <= floor.seq {
+        return Err(Refusal::BelowFloor { seq: it.seq, floor: floor.seq });
     }
     Ok(())
 }
@@ -751,6 +775,14 @@ pub struct Offer {
 }
 
 impl Offer {
+    /// Whether this may still be put in place: [`admissible`], asked of the
+    /// floor as it is now. Under the update's lock, so that it stays so.
+    pub fn still_admitted(&self) -> Result<(), Refusal> {
+        above(Floor { epoch: self.key_epoch, seq: self.seq }, floor()?)
+    }
+}
+
+impl Offer {
     /// What the build on offer is called: `0.2.0 (build 1018)`, or
     /// `build 1018` where its version is not known.
     pub fn name(&self) -> String {
@@ -871,22 +903,79 @@ pub fn store(settings: &Settings) -> Result<(), String> {
     )
 }
 
-/// Parse `update.state`.
+/// The floor `update.state` holds.
 ///
-/// Absent, unreadable or malformed all give the same answer: a zero floor. That
-/// is the documented reset -- "delete `update.state`" -- and it must therefore
-/// be a *recoverable* state rather than a refusal, because the user performing
-/// it has no terminal to read an error in.
-pub fn floor_from(text: &str) -> Floor {
-    let mut floor = Floor::default();
-    for (key, value) in crate::paths::entries(text) {
-        match key {
-            "floor_epoch" => floor.epoch = value.parse().unwrap_or(0),
-            "floor_seq" => floor.seq = value.parse().unwrap_or(0),
-            _ => {}
-        }
+/// Every such file has both lines of it from the first ([`NO_FLOOR_YET`]), so
+/// one without them is damaged, whatever became of them, and is refused. It is
+/// not begun again from zero, for the floor is what stops an older signed
+/// build being installed. No file at all is a zero floor ([`floor`]): that is
+/// the documented reset, "delete `update.state`".
+pub fn floor_from(text: &str) -> Result<Floor, Refusal> {
+    let value = |name: &str| {
+        crate::paths::entries(text)
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value)
+            .ok_or(Refusal::FloorUnreadable)
+    };
+    let unreadable = |_| Refusal::FloorUnreadable;
+    Ok(Floor {
+        epoch: value("floor_epoch")?.parse().map_err(unreadable)?,
+        seq: value("floor_seq")?.parse().map_err(unreadable)?,
+    })
+}
+
+/// What a state file begins with, whoever writes the first line of it: the
+/// floor of an install that has accepted nothing.
+const NO_FLOOR_YET: &str = "floor_epoch = 0\nfloor_seq = 0\n";
+
+/// What the updater remembers between runs: `update.state`, a line a field.
+///
+/// Written by [`change_state`] and nothing else, and only under the
+/// `update.lock` ([`apply::lock`]): an install holds it over the whole of
+/// itself, and a check that finds it held writes nothing.
+fn state_file() -> Option<std::path::PathBuf> {
+    crate::paths::state_file("update.state")
+}
+
+/// The state file's text: [`NO_FLOOR_YET`] where there is none. A byte that is
+/// not UTF-8 spoils the value it is in and no other.
+fn state_text(path: &std::path::Path) -> std::io::Result<String> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(NO_FLOOR_YET.to_string()),
+        Err(why) => Err(why),
     }
-    floor
+}
+
+/// The value of `name` in the state file, if it is there.
+fn state_value(name: &str) -> Option<String> {
+    let text = state_text(&state_file()?).ok()?;
+    crate::paths::entries(&text).find(|(key, _)| *key == name).map(|(_, value)| value.to_string())
+}
+
+/// `text` with each field of `changes` set, every other line as it was: a
+/// field of a later build, a remark, and a value that cannot be read, which is
+/// not this writer's to put right.
+fn changed(text: &str, changes: &[(&str, String)]) -> String {
+    let is_changed = |line: &&str| {
+        crate::paths::entry(line)
+            .is_some_and(|(key, _)| changes.iter().any(|(name, _)| *name == key))
+    };
+    let kept = crate::paths::marked(text).1.lines().filter(|line| !is_changed(line));
+    let set = changes.iter().map(|(name, value)| format!("{name} = {value}"));
+    kept.map(str::to_string).chain(set).map(|line| line + "\n").collect()
+}
+
+/// Set fields of the state file at `path`, whole and renamed into place. A
+/// file that is there and cannot be read is left alone. A failure is written
+/// to the log and stops nothing: what is lost is said by each caller.
+fn change_state(path: &std::path::Path, changes: &[(&str, String)]) {
+    let written = state_text(path)
+        .map_err(|why| why.to_string())
+        .and_then(|text| crate::files::write_replacing(path, changed(&text, changes).as_bytes()));
+    if let Err(why) = written {
+        log::warn!("what the updater remembers was not written: {why}");
+    }
 }
 
 /// Remember the digest of the build being replaced, so the revert can refuse to
@@ -896,7 +985,7 @@ pub fn floor_from(text: &str) -> Floor {
 /// aborting the update: the consequence is that a revert will refuse for want of
 /// a digest, which is the safe direction.
 pub fn record_previous(sha256: &Hash) {
-    if let Some(path) = crate::paths::state_file("update.state") {
+    if let Some(path) = state_file() {
         record_previous_at(&path, sha256);
     }
 }
@@ -904,51 +993,7 @@ pub fn record_previous(sha256: &Hash) {
 /// [`record_previous`], into the state file at `path`: what a test can point
 /// at a folder of its own.
 fn record_previous_at(path: &std::path::Path, sha256: &Hash) {
-    record_state_at(path, Some(&sha256.hex()), None, None);
-}
-
-/// Rewrite `update.state`, preserving what is not being changed.
-///
-/// One writer for the whole file, because a read-modify-write per field would
-/// let two of them race and drop each other's line. Everything here is under the
-/// `update.lock` in practice; this is the shape that makes that lock sufficient.
-fn record_state(previous: Option<&str>, installed: Option<u64>, checked: Option<u64>) {
-    if let Some(path) = crate::paths::state_file("update.state") {
-        record_state_at(&path, previous, installed, checked);
-    }
-}
-
-/// [`record_state`], into the state file at `path`.
-fn record_state_at(
-    path: &std::path::Path,
-    previous: Option<&str>,
-    installed: Option<u64>,
-    checked: Option<u64>,
-) {
-    let existing = std::fs::read_to_string(path).unwrap_or_default();
-    let keep = |name: &str| {
-        crate::paths::entries(&existing)
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| value.to_string())
-    };
-    let floor = floor_from(&existing);
-    let previous = previous.map(str::to_string).or_else(|| keep("previous_sha256"));
-    let installed = installed.map(|n| n.to_string()).or_else(|| keep("installed_build"));
-    let checked = checked.map(|n| n.to_string()).or_else(|| keep("last_check"));
-
-    let mut text = format!("floor_epoch = {}\nfloor_seq = {}\n", floor.epoch, floor.seq);
-    if let Some(previous) = previous {
-        text.push_str(&format!("previous_sha256 = {previous}\n"));
-    }
-    if let Some(installed) = installed {
-        // Machine readable, and deliberately NOT `last_outcome`: that one is
-        // prose for the About panel and must not quietly become a flag.
-        text.push_str(&format!("installed_build = {installed}\n"));
-    }
-    if let Some(checked) = checked {
-        text.push_str(&format!("last_check = {checked}\n"));
-    }
-    let _ = crate::files::write_replacing(path, text.as_bytes());
+    change_state(path, &[("previous_sha256", sha256.hex())]);
 }
 
 /// Record a successful apply: raise the floor, and remember what was installed.
@@ -961,28 +1006,33 @@ fn record_state_at(
 /// afterwards. Nothing in the suite caught it, because every test drove the
 /// pure functions rather than the apply path.
 ///
+/// Nor does it ever go down: a copy whose offer is older than what another has
+/// installed since leaves the floor the other raised.
+///
 /// `installed_build` is written in the same breath because the crash-driven
 /// revert offer compares the running ordinal against it, and an absent value
 /// silently means "never offer".
 pub fn record_applied(seq: u64, key_epoch: u32, build: u64) {
-    let Some(path) = crate::paths::state_file("update.state") else {
-        return;
-    };
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let keep = |name: &str| {
-        crate::paths::entries(&existing)
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| value.to_string())
-    };
-    let mut text =
-        format!("floor_epoch = {key_epoch}\nfloor_seq = {seq}\ninstalled_build = {build}\n");
-    if let Some(previous) = keep("previous_sha256") {
-        text.push_str(&format!("previous_sha256 = {previous}\n"));
+    if let Some(path) = state_file() {
+        record_applied_at(&path, Floor { epoch: key_epoch, seq }, build);
     }
-    if let Some(checked) = keep("last_check") {
-        text.push_str(&format!("last_check = {checked}\n"));
-    }
-    let _ = crate::files::write_replacing(&path, text.as_bytes());
+}
+
+/// [`record_applied`], into the state file at `path`.
+fn record_applied_at(path: &std::path::Path, accepted: Floor, build: u64) {
+    let floor = state_text(path)
+        .ok()
+        .and_then(|text| floor_from(&text).ok())
+        .filter(|floor| (floor.epoch, floor.seq) > (accepted.epoch, accepted.seq))
+        .unwrap_or(accepted);
+    change_state(
+        path,
+        &[
+            ("floor_epoch", floor.epoch.to_string()),
+            ("floor_seq", floor.seq.to_string()),
+            ("installed_build", build.to_string()),
+        ],
+    );
 }
 
 /// Note that a check succeeded, for freshness only.
@@ -997,7 +1047,22 @@ pub fn record_check_succeeded() {
         .duration_since(web_time::UNIX_EPOCH)
         .map(|since| since.as_secs())
         .unwrap_or_default();
-    record_state(None, None, Some(now));
+    if let (Some(state), Some(lock)) = (state_file(), crate::paths::state_file(apply::LOCK_FILE)) {
+        record_check_at(&state, &lock, now);
+    }
+}
+
+/// [`record_check_succeeded`], into the state file at `state`, under the lock
+/// at `lock`. Where another copy holds it, an install is under way there, and
+/// nothing is written: a file read before that install raised the floor and
+/// written after it would put the old floor back. The day of one check is what
+/// is lost. A folder that takes no locks takes no install either.
+fn record_check_at(state: &std::path::Path, lock: &std::path::Path, now: u64) {
+    use crate::files::{Lock, NotLocked};
+    let held = Lock::take(lock);
+    if !matches!(held, Err(NotLocked::ByAnother)) {
+        change_state(state, &[("last_check", now.to_string())]);
+    }
 }
 
 /// One line for the diagnostics and the About panel: what the updater is set
@@ -1021,11 +1086,7 @@ pub fn outcome_line() -> String {
 /// flag, because the day someone reworded it the comparison would start
 /// failing silently.
 pub fn installed_build() -> Option<u64> {
-    let text = crate::paths::state_file("update.state")
-        .and_then(|path| std::fs::read_to_string(path).ok())?;
-    crate::paths::entries(&text)
-        .find(|(key, _)| *key == "installed_build")
-        .and_then(|(_, value)| value.parse().ok())
+    state_value("installed_build")?.parse().ok()
 }
 
 /// The Help panel's one line about update freshness.
@@ -1040,9 +1101,10 @@ pub fn freshness_line() -> String {
         .duration_since(web_time::UNIX_EPOCH)
         .map(|since| since.as_secs())
         .unwrap_or_default();
-    let text = crate::paths::state_file("update.state")
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .unwrap_or_default();
+    if let Err(why) = floor() {
+        return why.to_string();
+    }
+    let text = state_file().and_then(|path| state_text(&path).ok()).unwrap_or_default();
     match days_since_check(&text, now) {
         None => "no update check has succeeded yet".to_string(),
         Some(0) => "checked for updates today".to_string(),
@@ -1073,16 +1135,17 @@ pub fn previous_sha256_from(text: &str) -> Option<Hash> {
 
 /// The hash of the build before the last one installed, from `update.state`.
 pub fn previous_sha256() -> Option<Hash> {
-    crate::paths::state_file("update.state")
-        .and_then(|path| std::fs::read_to_string(path).ok())
+    state_file()
+        .and_then(|path| state_text(&path).ok())
         .and_then(|text| previous_sha256_from(&text))
 }
 
-/// Read the persisted floor.
-pub fn floor() -> Floor {
-    crate::paths::state_file("update.state")
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .map_or_else(Floor::default, |text| floor_from(&text))
+/// Read the persisted floor, or say that it cannot be read.
+pub fn floor() -> Result<Floor, Refusal> {
+    let Some(path) = state_file() else {
+        return Ok(Floor::default());
+    };
+    floor_from(&state_text(&path).map_err(|why| Refusal::FloorNotRead(why.to_string()))?)
 }
 
 /// How many redirects to follow. GitHub currently uses exactly one.
@@ -1698,10 +1761,10 @@ mod tests {
         }
         for bad in ["cafe", &"z".repeat(64), &"a".repeat(63)] {
             let text = BODY.replace(&"0".repeat(64), bad);
-            let refusal = parse_manifest(&text, 0).expect_err("{bad} is not a digest");
+            let read = parse_manifest(&text, 0);
             assert!(
-                matches!(&refusal, Refusal::BadField(why) if why.contains("sha256")),
-                "got {refusal:?} for {bad}"
+                matches!(&read, Err(Refusal::BadField(why)) if why.contains("sha256")),
+                "{bad} is not a digest, and gave {read:?}"
             );
         }
     }
@@ -2132,18 +2195,40 @@ mod tests {
         assert_eq!(days_since_check("last_check = 9999", 1000), None);
     }
 
-    /// `update.state` is rewritten whole, so a field written by one call must
-    /// survive the next. Otherwise the revert loses the digest it needs.
+    /// `update.state` is rewritten whole, so what one call does not set must
+    /// be there after it: the other fields, a line of a later build, and a
+    /// value that cannot be read, which was once begun again from zero.
     #[test]
-    fn rewriting_one_state_field_preserves_the_others() {
-        let kept = Hash::of(b"the build being replaced");
-        let text = format!(
-            "floor_epoch = 1\nfloor_seq = 7\nprevious_sha256 = {kept}\ninstalled_build = 1018\nlast_check = 500\n"
+    fn a_state_field_set_leaves_every_other_line_as_it_was() {
+        let path = crate::paths::Places::of_this_test()
+            .state_file("update.state")
+            .expect("a test's places have a state folder");
+        let others: &[u8] = b"# mine\nfloor_epoch = 1\nfloor_seq = 7\xff\nof_a_later_build = 3\n";
+        crate::files::write_replacing(&path, &[others, b"last_check = 500\n"].concat()).unwrap();
+        change_state(&path, &[("last_check", "900".to_string())]);
+        let text = state_text(&path).unwrap();
+        assert_eq!(text, String::from_utf8_lossy(others) + "last_check = 900\n");
+        assert_eq!(floor_from(&text), Err(Refusal::FloorUnreadable));
+    }
+
+    /// A check that ends while another copy installs writes nothing: what it
+    /// read has the floor from before.
+    #[test]
+    fn a_check_writes_nothing_while_an_install_is_under_way() {
+        let places = crate::paths::Places::of_this_test();
+        let file = |name| places.state_file(name).expect("a test's places have a state folder");
+        let (state, lock) = (file("update.state"), file(apply::LOCK_FILE));
+        let installing = crate::files::Lock::take(&lock).expect("nobody else has it");
+        record_check_at(&state, &lock, 500);
+        assert!(!state.exists(), "the check wrote beside an install");
+        record_applied_at(&state, Floor { epoch: 1, seq: 7 }, 1019);
+        drop(installing);
+        record_check_at(&state, &lock, 500);
+        let text = state_text(&state).unwrap();
+        assert_eq!(
+            text,
+            "floor_epoch = 1\nfloor_seq = 7\ninstalled_build = 1019\nlast_check = 500\n"
         );
-        let text = text.as_str();
-        assert_eq!(previous_sha256_from(text), Some(kept));
-        assert_eq!(floor_from(text), Floor { epoch: 1, seq: 7 });
-        assert_eq!(days_since_check(text, 500 + 86_400), Some(1));
     }
 
     /// The digest a revert checks goes into `update.state` and comes back
@@ -2163,7 +2248,7 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(previous_sha256_from(&text), Some(kept), "{text}");
         // And what was there before is kept beside it.
-        assert_eq!(floor_from(&text), Floor { epoch: 1, seq: 7 }, "{text}");
+        assert_eq!(floor_from(&text), Ok(Floor { epoch: 1, seq: 7 }), "{text}");
         assert!(text.contains("installed_build = 1018"), "{text}");
         let _ = std::fs::remove_file(&path);
     }
@@ -2281,14 +2366,19 @@ mod tests {
     /// is exactly why the hop was worth doing by hand.
     #[test]
     fn a_successful_apply_raises_the_floor_and_names_what_it_installed() {
-        // The state file is per-install and this test must not write the real
-        // one, so the shape is asserted through the parsers that read it.
+        let path = crate::paths::Places::of_this_test()
+            .state_file("update.state")
+            .expect("a test's places have a state folder");
         let kept = Hash::of(b"the build being replaced");
-        let after = format!(
-            "floor_epoch = 0\nfloor_seq = 7\ninstalled_build = 1019\nprevious_sha256 = {kept}\n"
-        );
+        record_previous_at(&path, &kept);
+        record_applied_at(&path, Floor { epoch: 0, seq: 7 }, 1019);
+        // One that is older is refused as it is put in place
+        // (`Offer::still_admitted`); were it not, the floor stays.
+        record_applied_at(&path, Floor { epoch: 0, seq: 6 }, 1018);
+        let after = state_text(&path).unwrap();
         let after = after.as_str();
-        assert_eq!(floor_from(after), Floor { epoch: 0, seq: 7 }, "the floor must be the seq");
+        assert_eq!(floor_from(after), Ok(Floor { epoch: 0, seq: 7 }), "the floor must be the seq");
+        assert!(after.contains("installed_build = 1018"), "{after}");
         assert_eq!(previous_sha256_from(after), Some(kept), "the revert digest survives");
 
         // And a manifest at or below that floor is then refused, which is the
@@ -2296,7 +2386,7 @@ mod tests {
         let manifest = verify_against(&[(0, TEST_PUB)], BODY.as_bytes(), SIG.as_bytes()).unwrap();
         assert_eq!(manifest.seq, 7);
         assert_eq!(
-            admissible(&manifest, floor_from(after)),
+            admissible(&manifest, floor_from(after).unwrap()),
             Err(Refusal::BelowFloor { seq: 7, floor: 7 })
         );
     }
@@ -2360,15 +2450,32 @@ mod tests {
         assert_eq!(settings_from("").skip_build, None);
     }
 
-    /// The documented reset is "delete `update.state`", so every unreadable
-    /// state must land on a zero floor rather than on a refusal -- the user
-    /// performing that reset has no terminal to read an error in.
+    /// The documented reset is "delete `update.state`", so no file is a zero
+    /// floor. A file has a floor in it whatever was written first, so one
+    /// without, or with one that cannot be read, is damaged and refused.
     #[test]
-    fn a_missing_or_broken_state_file_means_no_floor_rather_than_a_refusal() {
-        assert_eq!(floor_from(""), Floor { epoch: 0, seq: 0 });
-        assert_eq!(floor_from("floor_epoch = 1\nfloor_seq = 42"), Floor { epoch: 1, seq: 42 });
-        assert_eq!(floor_from("floor_seq = banana"), Floor::default());
-        assert_eq!(floor_from("garbage\n\n#comment"), Floor::default());
+    fn no_state_file_is_no_floor_and_a_damaged_one_is_refused() {
+        let places = crate::paths::Places::of_this_test();
+        let path = places.state_file("update.state").expect("a state folder");
+        assert_eq!(floor_from(&state_text(&path).unwrap()), Ok(Floor::default()));
+        record_previous_at(&path, &Hash::of(b"a first install, which then fails"));
+        assert_eq!(floor_from(&state_text(&path).unwrap()), Ok(Floor::default()));
+
+        assert_eq!(floor_from("floor_epoch = 1\nfloor_seq = 42"), Ok(Floor { epoch: 1, seq: 42 }));
+        for broken in [
+            "",
+            "\0\0\0\0",
+            "garbage\n\n#comment",
+            "floor_epoch = 1\n",
+            "floor_seq = 7\n",
+            "floor_epoch = 1\nfloor_s\u{fffd}q = 7\ninstalled_build = 1019",
+            "floor_epoch 1\nfloor_seq 7\ninstalled_build = 1019",
+            "floor_epoch = 1\nfloor_seq = banana",
+            "floor_epoch = 1\nfloor_seq =",
+            "floor_epoch = 4294967296\nfloor_seq = 7",
+        ] {
+            assert_eq!(floor_from(broken), Err(Refusal::FloorUnreadable), "{broken:?}");
+        }
     }
 
     /// `skip_build` answers an offer. It does not answer "the build you are on

@@ -65,6 +65,7 @@ on:
       - '!scripts/test_cost.py'
       - '!scripts/test_cost_test.py'
       - '!scripts/trees.sh'
+      - '!scripts/yardstick.rs'
       # The Help pages are compiled into the application (issue 618). Last,
       # since the last line that matches a file decides.
       - 'docs/help/**'

@@ -595,7 +595,9 @@ pub(super) fn imported_with(resting_up: Option<hani_core::Facing>) -> crate::mes
 /// Give `app` an update that is downloaded, to put in place in `folder`, and
 /// a new build that starts, which is none: no test starts a process.
 pub(super) fn with_an_update(app: &mut Hani, folder: &Scratch) {
-    app.downloaded_update = Some(folder.join("staged"));
+    let staged = folder.join("staged");
+    std::fs::write(&staged, b"the new build").expect("the staged file");
+    app.downloaded_update = Some(staged);
     app.offer = Some(crate::update::Offer {
         build: 2,
         version: None,
@@ -622,4 +624,11 @@ pub(super) fn wrote_a_net(app: &Hani) -> bool {
 /// `typed` in the field of a number that is `over`, and not entered.
 pub(super) fn typed_in(field: impl Into<crate::ui::Field>, typed: &str, over: f32) -> Message {
     Message::FieldEdited(field.into(), crate::ui::Draft { typed: typed.to_string(), over })
+}
+
+/// What the tips `draw` makes say, in the order made.
+pub(super) fn tips_of<T>(draw: impl FnOnce() -> T) -> Vec<String> {
+    crate::ui::DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
+    drop(draw());
+    crate::ui::DRAWN_TIPS.with(|tips| tips.take())
 }
