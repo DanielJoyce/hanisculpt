@@ -775,9 +775,7 @@ impl Compound {
         // the surface within the band of a voxel that far from where it
         // was, and such a voxel has to have been given its weight by every
         // stamp that reached it, or what it is smoothed by would hang on
-        // which stamp came first. (Held to a brick's width by the volume,
-        // which is short of this for a brush over 40 voxels at full
-        // strength.)
+        // which stamp came first.
         //
         // Asked of the widest stamp of the stroke and not of this one: a
         // voxel left out has not been given its weight, and a wider stamp

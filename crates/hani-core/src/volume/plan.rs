@@ -212,9 +212,10 @@ impl<V: Copy + PartialEq> Plan<V> {
     /// Work out which bricks of the inclusive voxel box `v_min..=v_max` the
     /// edit will visit, and how much of each.
     ///
-    /// Two passes. The first records, for every brick of the box and the ring
-    /// of bricks around it, whether it holds a single value everywhere -- one
-    /// map lookup each, which `fill` makes. The second
+    /// Two passes. The first records, for every brick of the box and of as many
+    /// rings of bricks around it as `reach` can cross ([`rings_of`]), whether
+    /// it holds a single value everywhere -- one map lookup each, which `fill`
+    /// makes. The second
     /// offers each brick of the box to `decide`, and for the ones it answers
     /// [`BrickVerdict::OnlyNearDifferentNeighbours`] about, narrows the range
     /// to whatever sits within `reach` voxels of a neighbour that holds
@@ -235,13 +236,11 @@ impl<V: Copy + PartialEq> Plan<V> {
         protection: impl Fn(BrickCoord) -> Option<u8>,
         decide: impl Fn(&BrickPreview<V>) -> BrickVerdict,
     ) {
-        let dim = BRICK_DIM as i32;
         let b_min = BrickCoord::containing(v_min).0;
         let b_max = BrickCoord::containing(v_max).0;
-        // One brick of margin, because a voxel at a brick's face reads into the
-        // brick next door. `reach` never exceeds a brick, which is checked
-        // below rather than assumed.
-        let ring = if reach.is_some() { IVec3::ONE } else { IVec3::ZERO };
+        // As many bricks of margin as a voxel at a brick's face reads across.
+        let rings = reach.map_or(0, rings_of);
+        let ring = IVec3::splat(rings);
         let grid_min = b_min - ring;
         let grid_size = b_max - b_min + IVec3::ONE + 2 * ring;
         self.grid_min = grid_min;
@@ -294,17 +293,14 @@ impl<V: Copy + PartialEq> Plan<V> {
                             Some((near_lo, near_hi))
                         }
                         BrickVerdict::OnlyNearDifferentNeighbours => match (uniform, reach) {
-                            // Reach is clamped to a brick so that only the 26
-                            // immediate neighbours can be within it. A brush
-                            // that reads further than that would have to look
-                            // at more of them, and clamping keeps the answer
-                            // conservative rather than wrong. `None` when
-                            // nothing else is close enough to reach in, so the
-                            // whole brick stays the value it is.
+                            // `None` when nothing else is close enough to
+                            // reach in, so the whole brick stays the value it
+                            // is.
                             (Some(value), Some(reach)) => reachable_from_elsewhere(
                                 brick,
                                 value,
-                                reach.clamp(0, dim),
+                                reach,
+                                rings,
                                 &at,
                                 &self.fills,
                             ),
@@ -339,13 +335,27 @@ impl<V: Copy + PartialEq> Plan<V> {
     }
 }
 
+/// How many bricks away the furthest is that has a voxel within `reach` voxels
+/// of a brick's face, and so has to be asked what it holds: one for a reach of
+/// up to a brick, 32 voxels, two for up to 64. Never none, for what is found
+/// beside a brick is read by more than the narrowing (`Volume::make_lines`).
+///
+/// It was one whatever the reach, and a reach past a brick was cut to a brick:
+/// a brick of one value that something two bricks off reached into was left as
+/// it was, under a brush of more than 80 voxels at full strength (issue 874).
+fn rings_of(reach: i32) -> i32 {
+    debug_assert!(reach >= 0, "an edit reads {reach} voxels from the one it writes");
+    (reach + BRICK_DIM as i32 - 1).div_euclid(BRICK_DIM as i32).max(1)
+}
+
 /// The part of a uniform brick that an edit could still change, given that the
 /// brick holds `value` everywhere and can read `reach` voxels past its own
 /// faces.
 ///
-/// Returns the inclusive voxel range within `reach` of a neighbouring brick
-/// that holds something other than `value`, or `None` when all 26 of them hold
-/// `value` too and the brick is therefore untouchable.
+/// Returns the inclusive voxel range within `reach` of a brick that holds
+/// something other than `value`, or `None` when every brick up to `rings` away
+/// ([`rings_of`]), the 26 beside it or more, holds `value` too and the brick is
+/// therefore untouchable.
 ///
 /// A bounding box of the union rather than the union itself, which is exact
 /// whenever the differing neighbours are all on one side -- the usual case,
@@ -354,6 +364,7 @@ fn reachable_from_elsewhere<V: PartialEq>(
     brick: IVec3,
     value: V,
     reach: i32,
+    rings: i32,
     at: &impl Fn(IVec3) -> usize,
     fills: &[Option<V>],
 ) -> Option<(IVec3, IVec3)> {
@@ -364,9 +375,9 @@ fn reachable_from_elsewhere<V: PartialEq>(
     let mut lo = IVec3::splat(i32::MAX);
     let mut hi = IVec3::splat(i32::MIN);
 
-    for dz in -1..=1 {
-        for dy in -1..=1 {
-            for dx in -1..=1 {
+    for dz in -rings..=rings {
+        for dy in -rings..=rings {
+            for dx in -rings..=rings {
                 let offset = IVec3::new(dx, dy, dz);
                 if offset == IVec3::ZERO {
                     continue;
@@ -380,9 +391,11 @@ fn reachable_from_elsewhere<V: PartialEq>(
                 let mut near_lo = origin;
                 let mut near_hi = last;
                 for axis in 0..3 {
-                    match offset[axis] {
-                        -1 => near_hi[axis] = origin[axis] + reach - 1,
-                        1 => near_lo[axis] = last[axis] - reach + 1,
+                    // What is left of the reach past the bricks between.
+                    let left = reach - (offset[axis].abs() - 1) * dim;
+                    match offset[axis].signum() {
+                        -1 => near_hi[axis] = near_hi[axis].min(origin[axis] + left - 1),
+                        1 => near_lo[axis] = near_lo[axis].max(last[axis] - left + 1),
                         _ => {}
                     }
                 }

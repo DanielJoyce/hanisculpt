@@ -8025,3 +8025,28 @@ over. Twenty of them, milliseconds a stamp, by a probe of the review of pull req
 871 (best of three or four, load 3.6 to 3.9): Draw at 48, 4.7 before and 10.9 after;
 Draw at 100, 33 and 77; Draw with half a smooth at 100, 45 and 103. In a row of spaced
 dabs at 100: Draw 61.8 and 62.8, Clay 61.9 and 67.8.
+
+### An edit that reads from more than a brick away (2026-12-30, issue 874)
+
+Not a change made for speed. A brick of one value was asked about the 26 bricks beside
+it however far the edit reads, and so was left as it was where something two bricks off
+reached into it. It is asked about as many as the reach crosses. The other way, to visit
+such a brick whole, was built and measured beside it. `what_a_layer_costs` with these
+sizes, a dozen stamps in a row on a ball of 150, milliseconds a stamp, best of three,
+two runs of each, 4 processors:
+
+| Brush | Size, strength | Before (wrong) | Asked as far as it reads | Visited whole |
+|---|---|---:|---:|---:|
+| Draw | 48, 0.3 | 8.7 to 9.1 | 8.9 to 9.3 | 9.3 to 9.4 |
+| Draw | 84, 0.8 | 48.9 to 49.8 | 52.8 to 53.0 | 57.9 to 58.4 |
+| Draw | 100, 0.8 | 73.9 to 76.1 | 84.9 to 85.4 | 96.1 to 96.5 |
+| Clay | 100, 0.8 | 57.6 to 59.0 | 58.1 to 59.1 | 59.1 to 59.2 |
+| Smooth | 48, 0.3 | 17.0 | 17.6 to 18.1 | 18.4 to 18.5 |
+| Smooth | 84, 0.8 | 61.1 to 62.9 | 68.1 to 68.2 | 71.4 to 71.9 |
+| Smooth | 100, 0.8 | 105.0 to 105.5 | 129.9 to 134.7 | 127.3 to 133.6 |
+| Draw with half a smooth | 100, 0.8 | 158.4 to 161.2 | 188.7 to 190.2 | 179.5 to 189.6 |
+
+An edit that reads no more than a brick away asks what it asked. A layer that smooths
+reads past one from a size of about 45 voxels, and from 88 away at 100 (the width its blur
+is made over), and pays for it, though the most it was seen to be out by was 0.000006 of a
+voxel (250 random strokes, against nothing skipped).

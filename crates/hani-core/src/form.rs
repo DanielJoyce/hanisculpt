@@ -610,6 +610,32 @@ mod tests {
         }
     }
 
+    /// The same by more than a brick, which only a coarse form can carry: the
+    /// face near the last of its brick, so that the bulk takes it past the brick
+    /// beside, whose far neighbour was left as it was (issue 874). All but the
+    /// middle is protected, for the time a bulk of a body this size takes.
+    #[test]
+    fn a_bulk_of_more_than_a_brick_moves_the_face_by_what_was_asked() {
+        const TOP: f32 = 3.0 * 32.0 + 27.0;
+        const AMOUNT: f32 = 45.0;
+        let mut plate = Volume::new(1.0);
+        let (half, middle) = (Vec3::new(70.0, 70.0, TOP / 2.0), Vec3::new(48.0, 48.0, TOP / 2.0));
+        plate.edit_box(middle - half - 4.0, middle + half + 4.0, |at, _| {
+            ((at - middle).abs() - half).max_element().clamp(INSIDE, OUTSIDE)
+        });
+        let free = |at: i32| (32..64).contains(&at);
+        plate.edit_mask(IVec3::splat(-96), IVec3::splat(223), |voxel, _, _| {
+            if free(voxel.x) && free(voxel.y) { 0 } else { PROTECTED }
+        });
+        let pyramid = FormPyramid::build(&plate, 5);
+        let bulked = plate.bulked(&pyramid, 4, AMOUNT).expect("a bulk");
+        for z in 64..200 {
+            let wanted = (z as f32 - TOP - AMOUNT).clamp(INSIDE, OUTSIDE);
+            let held = bulked.sample_voxel(IVec3::new(48, 48, z));
+            assert!((held - wanted).abs() < 0.3, "{held} at {z} and not {wanted}");
+        }
+    }
+
     /// The mask scales the bulk: the free side grows by what was asked, the
     /// protected side does not move by a bit, and between them the surface
     /// is one surface.
