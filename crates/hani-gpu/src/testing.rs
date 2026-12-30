@@ -71,13 +71,16 @@
 //! of a [`TestDevice`] and kept past it is destroyed outside any turn.
 //! Nothing refuses that: a clone must not outlive its `TestDevice`.
 //!
-//! **What it costs.** The tests that draw run one after another within a
-//! binary. `tests/offscreen.rs` has done so since 2026-11-28, when its 36
-//! tests took 35 to 39 s with its lock against 13 s without (three runs
-//! each, on a four-core container). The application's ten viewport tests
-//! take 2.8 s for 0.8 s at four threads on the CI runner, and its tests
-//! outside `app::` 4.7 s for 3.1 s (the mean of the clean runs of the loop
-//! above).
+//! **What it costs, and where it no longer applies.** Under `cargo test` the
+//! tests that draw run one after another within a binary: `tests/offscreen.rs`
+//! did from 2026-11-28, when its 36 tests took 35 to 39 s with its lock
+//! against 13 s without (three runs each, on a four-core container), and
+//! its 50 took 106 s so on 2026-12-29. The tests run under cargo-nextest
+//! since that day, each in a process of its own with a loader of its own,
+//! so a turn is never waited for there and they draw side by side: the 50
+//! took 31 s, four at a time (one run on the same container; docs/
+//! PERFORMANCE.md, "A process a test"). The turn still holds for a test
+//! that makes two devices in one process, and for a run by `cargo test`.
 
 use std::cell::Cell;
 use std::sync::{Mutex, MutexGuard, PoisonError};

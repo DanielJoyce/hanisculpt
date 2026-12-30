@@ -204,12 +204,15 @@ README current in the same pull request as the code.
 - `RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets`
 - `RUSTFLAGS="-D warnings" cargo clippy --workspace --target wasm32-unknown-unknown`
   (the browser build; `rustup target add wasm32-unknown-unknown` once)
-- `cargo test -p hani-core` (the dev profile, where contracts and debug
-  assertions are live)
-- `cargo test -p hani-gpu -- --nocapture`, which fails if a render test
-  printed that it skipped for want of a graphics adapter, or if no test of
-  `tests/offscreen.rs` ran
-- `cargo test -p hani-app`
+- `cargo nextest run -p hani-core` (the dev profile, where contracts and
+  debug assertions are live)
+- `cargo nextest run -p hani-gpu`, which fails if a render test finds no
+  graphics adapter (`HANI_REQUIRE_ADAPTER=1`), or if no test of
+  `tests/offscreen.rs` passed
+- `cargo nextest run -p hani-app`
+
+The tests run under cargo-nextest (`cargo install cargo-nextest --locked`),
+each in a process of its own: `.config/nextest.toml`.
 
 `scripts/gate.sh` runs all of it in order, with a release check of the
 tests besides, and prints the counts. A test step that ran no test at all
