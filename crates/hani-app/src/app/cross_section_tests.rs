@@ -18,7 +18,7 @@ use crate::message::{Message, Rail, StudioMessage};
 
 /// The voxels of these fixtures, in millimetres, coarse for the sake of
 /// speed.
-const VOXEL: f32 = 0.5;
+pub(super) const VOXEL: f32 = 0.5;
 
 /// Looking straight down -Z at a ball, so that a drag across the screen is
 /// a drag along X.
@@ -59,12 +59,14 @@ const TOOLS: [Rail; 3] = [Rail::Brush, Rail::Move, Rail::Mask];
 /// half, under every tool that has one.
 ///
 /// Before, it stood at 0.5 of the radius for the smooth curve whatever flat
-/// middle FALLOFF drew, where a middle flat to 0.5 falls to half at 0.75.
+/// middle FALLOFF drew, where a middle flat to 0.5 falls to half at 0.75; and
+/// past 0.92 of the radius, which a middle flat to 0.84 reaches and the Round
+/// shape flat to 0.4, there was none.
 #[test]
 fn the_ring_shows_the_cross_section_in_hand() {
     for rail in TOOLS {
         for shape in Shape::ALL {
-            for plateau in [0.0, 0.5, 0.8] {
+            for plateau in [0.0, 0.5, 0.8, 0.95] {
                 let mut app = in_front();
                 update(&mut app, Message::RailChosen(rail));
                 update(&mut app, Message::BrushRadiusChanged(6.0));
@@ -82,12 +84,7 @@ fn the_ring_shows_the_cross_section_in_hand() {
                     .map(|vertex| Vec3::from(vertex.position).distance(centre) / 6.0)
                     .collect();
                 let half = away.iter().sum::<f32>() / away.len() as f32;
-                // A ring of the widest shapes stands so near the brush's own
-                // that it is not drawn.
-                if away.is_empty() {
-                    assert!(profile.weight(0.9) > 0.5, "{rail:?} {profile:?}: no inner ring");
-                    continue;
-                }
+                assert!(!away.is_empty(), "{rail:?} {profile:?}: no inner ring");
                 assert!(
                     profile.weight(half - 0.05) > 0.5 && profile.weight(half + 0.05) < 0.5,
                     "{rail:?} {profile:?}: the ring stands at {half} of the radius"
@@ -139,7 +136,7 @@ fn a_mask_has_the_cross_section_in_hand() {
 /// from the surface a brush's width to either side of it. Above the surface
 /// there and not above the ball, since a wide flat middle dragged along a
 /// ball takes a cap of the ball with it, which stands above it in front.
-fn bump(app: &Hani) -> f32 {
+pub(super) fn bump(app: &Hani) -> f32 {
     const BESIDE: f32 = 2.5;
     let height = |x: f32| {
         let mut z = super::MODEL_RADIUS_MM + 8.0;
@@ -161,10 +158,9 @@ fn bump(app: &Hani) -> f32 {
     weighted / total
 }
 
-/// How far Move with the cross-section `profile` carries a bump under its
-/// middle, of a drag [`DRAGGED`] long at full strength, over a ball half
-/// masked beside it or free.
-fn carried(profile: Profile, radius: f32, masked: bool) -> f32 {
+/// Move in hand with the cross-section `profile` at full strength, over a
+/// bump in the middle of the view, on a ball half masked beside it or free.
+pub(super) fn pulled(profile: Profile, radius: f32, masked: bool) -> Hani {
     let mut app = in_front();
     if masked {
         // Beside the bump and away from where it goes.
@@ -182,22 +178,29 @@ fn carried(profile: Profile, radius: f32, masked: bool) -> f32 {
     for _ in 0..4 {
         drag(&mut app, &[CENTRE], 1);
     }
-    let before = bump(&app);
     update(&mut app, Message::RailChosen(Rail::Move));
     update(&mut app, Message::BrushRadiusChanged(radius));
     update(&mut app, Message::BrushStrengthChanged(1.0));
     shaped(&mut app, profile);
+    app
+}
+
+/// How far Move with the cross-section `profile` carries that bump, of a drag
+/// [`DRAGGED`] long in ten events.
+fn carried(profile: Profile, radius: f32, masked: bool) -> f32 {
+    let mut app = pulled(profile, radius, masked);
+    let before = bump(&app);
     let to = [CENTRE[0] + pixels(&app, DRAGGED), CENTRE[1]];
     drag(&mut app, &line(CENTRE, to, 10), 1);
     bump(&app) - before
 }
 
 /// The drag of [`carried`], in millimetres.
-const DRAGGED: f32 = 4.0;
+pub(super) const DRAGGED: f32 = 4.0;
 
 /// How many pixels from the middle of the viewport `mm` along X on the
 /// front of the ball are.
-fn pixels(app: &Hani, mm: f32) -> f32 {
+pub(super) fn pixels(app: &Hani, mm: f32) -> f32 {
     let mut out = 0.0;
     loop {
         let at = glam::Vec2::new(CENTRE[0] + out, CENTRE[1]);

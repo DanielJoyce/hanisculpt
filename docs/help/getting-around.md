@@ -202,6 +202,8 @@ Rest the pointer on a button to see what it does.
   size, falloff and strength, and change no tool's. None of these are kept
   when the application closes, and opening, beginning or importing another
   sculpt starts every tool but the one in hand afresh, as one not used yet.
+  A brush of the palette that you put down for the mask, **Move** or Paint
+  keeps its own falloff through that, and starts with the size alone.
 - **[** and **]** change the brush size, and dragging with **S** or **U** held
   changes the size or the weight the bar shows: the strength, the mask's
   strength with the mask in hand, or the opacity in Paint. Each works

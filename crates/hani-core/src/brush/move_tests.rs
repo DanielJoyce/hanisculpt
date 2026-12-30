@@ -5,7 +5,7 @@
 use glam::IVec3;
 
 use super::compound::{MOST_PLATEAU, Profile, Shape};
-use super::move_stroke::{MOVE_DRAG_MARGIN, max_drag};
+use super::move_stroke::{MOVE_DRAG_MARGIN, MOVE_SETTLE_VOXELS, max_drag};
 use super::*;
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::mask::{PROTECTED, UNMASKED};
@@ -405,9 +405,8 @@ proptest::proptest! {
     #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
 
     /// However short a lock of the cross-section is, locks taken up one after
-    /// another carry the surface as far as the pointer goes: a drag that comes
-    /// to rest a hair short of the cap says that the lock is used up, since
-    /// nothing longer would be laid from it.
+    /// another carry the surface as far as the pointer goes, and from the same
+    /// places in however many events it goes there.
     #[test]
     fn lock_after_lock_goes_where_the_pointer_goes(
         shape in proptest::sample::select(&Shape::ALL),
@@ -417,36 +416,44 @@ proptest::proptest! {
     ) {
         let profile = Profile { shape, plateau };
         let brush = Brush { kind: BrushKind::Move, radius, strength: 1.0, ..Brush::default() };
-        let scratch = &mut BrushScratch::new();
-        let mut volume = ramp_along_x(0.05);
-        let mut stroke = MoveStroke::new();
-        let mut grab = Vec3::ZERO;
-        let mut lock = |stroke: &mut MoveStroke, volume: &mut Volume, at| {
-            stroke.begin_shaped(
-                scratch.settle(volume), &brush, profile, at, Symmetry::OFF, Vec3::ZERO,
-            );
-        };
-        lock(&mut stroke, &mut volume, grab);
         let far = 6.0;
-        let mut out = 0.0_f32;
-        while out < far {
-            out = (out + step).min(far);
-            // As many locks as this event wants: how many an event may have is
-            // the application's to say.
-            for _ in 0..64 {
+        // Where the last lock was taken, and where it took what it holds.
+        let carried = |step: f32| {
+            let mut volume = ramp_along_x(0.05);
+            let mut stroke = MoveStroke::new();
+            let lock = |stroke: &mut MoveStroke, volume: &mut Volume, at| {
                 let scratch = &mut BrushScratch::new();
-                stroke.drag_to(scratch.settle(&mut volume), Vec3::X * out, 1.0);
-                if !stroke.is_at_the_limit() {
-                    break;
+                let volume = scratch.settle(volume);
+                stroke.begin_shaped(volume, &brush, profile, at, Symmetry::OFF, Vec3::ZERO);
+            };
+            let mut grab = Vec3::ZERO;
+            lock(&mut stroke, &mut volume, grab);
+            let mut out = 0.0_f32;
+            while out < far {
+                out = (out + step).min(far);
+                // As many locks as this event wants: how many a frame has
+                // time for is the application's to say.
+                for _ in 0..64 {
+                    let scratch = &mut BrushScratch::new();
+                    stroke.drag_to(scratch.settle(&mut volume), Vec3::X * out, 1.0);
+                    if !stroke.is_at_the_limit() {
+                        break;
+                    }
+                    grab += stroke.applied();
+                    lock(&mut stroke, &mut volume, grab);
                 }
-                grab += stroke.applied();
-                lock(&mut stroke, &mut volume, grab);
             }
-        }
-        let reached = grab.x + stroke.applied().x;
+            (grab.x, grab.x + stroke.applied().x)
+        };
+        let ((locked, reached), (at_once, _)) = (carried(step), carried(far));
+        // What is left is too short to lay.
         proptest::prop_assert!(
-            (far - reached).abs() < 0.5,
+            (far - reached).abs() < MOVE_SETTLE_VOXELS + 0.01,
             "{profile:?} at {radius} voxels stopped at {reached} of {far}"
+        );
+        proptest::prop_assert!(
+            (locked - at_once).abs() < 0.01,
+            "{profile:?} at {radius} voxels: last locked at {locked}, and in one event at {at_once}"
         );
     }
 }

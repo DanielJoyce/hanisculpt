@@ -478,15 +478,16 @@ pub fn build(
     };
 
     push_ring(batch, volume, centre, normal, brush.radius, colour);
-    // The inner ring is where the brush has fallen to half strength. Skipped
-    // when it would sit on top of the outer one -- and skipped entirely while a
-    // press would only select, because there is no stroke for a falloff to
-    // describe and the empty middle is what makes that ring read as unfilled.
+    // The inner ring is where the brush has fallen to half strength, however
+    // near the outer one that is: a middle flat to 0.95 has it at 0.975, and
+    // with none drawn the widest middles all looked like one another. Skipped
+    // while a press would only select, because there is no stroke for a falloff
+    // to describe and the empty middle is what makes that ring read as unfilled.
     if mood == CursorMood::Selecting {
         return;
     }
     let inner = brush.radius * half_weight_distance(profile);
-    if inner > brush.radius * 0.08 && inner < brush.radius * 0.92 {
+    if inner > brush.radius * 0.08 {
         push_ring(batch, volume, centre, normal, inner, [colour[0], colour[1], colour[2], 0.45]);
     }
 }

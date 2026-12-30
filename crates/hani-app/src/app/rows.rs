@@ -79,6 +79,23 @@
 //! window lays as many of those groups as it has time for, and at least
 //! one, and the stroke is the same whatever it had time for.
 //!
+//! # So does a drag of the Move brush
+//!
+//! Issue 440. One lock of Move carries the material only so far
+//! (`hani_core`'s `max_drag`): three quarters of a voxel with the widest flat
+//! middle, and half of that over a mask. A quick drag is many locks an event,
+//! and laid two an event at most the rest was dropped, so that the same 4 mm
+//! went 0.4 mm in one event and 3.7 in ten (the review of pull request 848).
+//!
+//! So where the pointer went is kept ([`Owed::Drag`]) and gone to a lock at a
+//! time, one lock being one step of a frame's time as one stamp of a row is.
+//! **Where the material ends does not depend on how the moves fell into
+//! frames**: the same places in the same order, each gone to from where the
+//! last lock left it. A place that a later one follows and that would not use
+//! the lock up is passed over, which is what the later one would have made of
+//! it (`MoveStroke::would_reach_the_limit`). The release waits, as a row's
+//! does, and the whole is one undo entry.
+//!
 //! Off unless set ([`Rows::budget`]): the application sets it for its
 //! window, and a test and a picture lay a move whole, as the relief is
 //! read at once where nothing asked for it in the background
@@ -88,8 +105,9 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use glam::{Vec2, Vec3};
-use hani_core::BrushDirection;
+use hani_core::brush::compound::Profile;
 use hani_core::brush::stamp::{Placement, StampError};
+use hani_core::{Brush, BrushDirection};
 use web_time::Instant;
 
 use super::Hani;
@@ -125,9 +143,10 @@ pub(super) const ROW_AT_ITS_LARGEST: &str = "At its largest: a smaller brush lay
 /// is done a piece at a time for as long too (`app/sketch_shade.rs`).
 pub(super) const A_FRAMES_WORTH: Duration = Duration::from_millis(8);
 
-/// The most moves kept owed before they are laid without waiting for a
-/// frame. Frames stop coming to a window nothing is shown of, and moves
-/// may not (`Hani::pointer_in`): they are not kept without limit.
+/// The most moves kept owed. Frames stop coming to a window nothing is
+/// shown of, and moves may not (`Hani::pointer_in`): they are not kept
+/// without limit. Past it a row's are laid without waiting for a frame, and
+/// a drag's last gives way to the next ([`Hani::owe_a_drag`]).
 const MOST_OWED: usize = 256;
 
 /// How many moves of a sketched line are laid as one frame of a hand's: a
@@ -138,12 +157,26 @@ pub(super) const A_HANDS_MOVES: usize = 4;
 /// What the status line says while a sketched line's stroke is laid.
 pub(super) const LAYING: &str = "laying the stroke";
 
-/// What is owed: a move of a row, which is laid from a stamp at a time, or
-/// one hand's frame of a sketched line, which is laid whole.
+/// What is owed: a move of a row, which is laid from a stamp at a time, one
+/// hand's frame of a sketched line, which is laid whole, or a move of the
+/// Move brush, which is laid from a lock at a time.
 #[derive(Debug, Clone, Copy)]
 enum Owed {
     Row(RowMove),
     Line(HandsFrame),
+    Drag(DragMove),
+}
+
+/// Where one pointer event took the material Move holds, and what it held it
+/// with. Kept, and not asked for when it is laid: once the button is up
+/// Shift makes another brush of the one in hand (`Hani::effective_brush`),
+/// and a key held lets what is owed go on waiting.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct DragMove {
+    pub target: Vec3,
+    pub pressure: f32,
+    pub brush: Brush,
+    pub profile: Profile,
 }
 
 /// One hand's frame of a brush's stroke along a sketched line: up to
@@ -349,8 +382,37 @@ impl Hani {
         self.phases.leave(timed);
     }
 
-    /// Whether there are moves not caught up with: a row's, or a sketched
-    /// line's.
+    /// Keep a move of the Move brush, and lay from what is kept as far as
+    /// this frame has time.
+    pub(super) fn owe_a_drag(&mut self, drag: DragMove) {
+        // Past what is kept the last of them gives way: the way there is a
+        // little straighter, and nothing is held up for it. Everything owed
+        // laid at once, as a row's is, is seconds of locks.
+        if self.studio.rows.owed.len() >= MOST_OWED {
+            self.studio.rows.owed.pop_back();
+        }
+        self.studio.rows.owed.push_back(Owed::Drag(drag));
+        self.lay_owed_rows(false);
+    }
+
+    /// Lay what of a Move's drag was left to a later move of the frame, when
+    /// none is to come: as far as the frame has time, like any other.
+    pub(super) fn lay_the_frames_drag(&mut self) {
+        if self.move_stroke.is_active() {
+            self.lay_owed_rows(false);
+        }
+    }
+
+    /// Where the last of the drag owed goes, if any is.
+    pub(super) fn last_owed_drag(&self) -> Option<Vec3> {
+        match self.studio.rows.owed.back() {
+            Some(Owed::Drag(drag)) => Some(drag.target),
+            _ => None,
+        }
+    }
+
+    /// Whether there are moves not caught up with: a row's, a sketched
+    /// line's, or the Move brush's.
     pub(super) fn rows_owed(&self) -> bool {
         !self.studio.rows.owed.is_empty()
     }
@@ -397,9 +459,10 @@ impl Hani {
         }
     }
 
-    /// A stroke released: ended now unless a row has stamps owed, and then
-    /// when the last is laid. Whether it is to be ended now.
+    /// A stroke released: ended now unless some of it is owed, and then when
+    /// the last is laid. Whether it is to be ended now.
     pub(super) fn end_stroke_unless_rows_owed(&mut self) -> bool {
+        self.lay_the_frames_drag();
         if !self.rows_owed() {
             return true;
         }
@@ -411,10 +474,11 @@ impl Hani {
     /// has time, or `all` of them; mesh what was laid, unless a later move
     /// of the frame is to; and end the stroke if it was let go and nothing
     /// is owed any more.
-    fn lay_owed_rows(&mut self, all: bool) {
+    pub(super) fn lay_owed_rows(&mut self, all: bool) {
         while let Some(mut owed) = self.studio.rows.owed.pop_front() {
             let done = match &mut owed {
                 Owed::Row(row) => self.lay_row_to(row, all),
+                Owed::Drag(drag) => self.lay_drag_to(drag, all),
                 Owed::Line(_) if !all && self.studio.rows.out_of_time() => false,
                 Owed::Line(group) => {
                     let began = Instant::now();
@@ -440,19 +504,58 @@ impl Hani {
         if self.studio.rows.unmeshed && !self.batching {
             self.studio.rows.unmeshed = false;
             self.remesh_dirty();
+            // The ring stands where Move holds the material, for as long as
+            // the button is down.
+            if self.move_grab.is_some() && self.drag.is_some() {
+                self.hover = self.move_grab;
+                self.refresh_overlay();
+            }
         }
-        if self.studio.rows.ends && !self.rows_owed() {
-            self.studio.rows.ends = false;
+        if self.rows_owed() {
+            return;
+        }
+        let ended = std::mem::take(&mut self.studio.rows.ends);
+        if ended {
             self.finish_stroke();
         }
-        if self.studio.rows.line && !self.rows_owed() {
-            self.studio.rows.line = false;
+        if std::mem::take(&mut self.studio.rows.line) || ended {
             // The surface under a pointer that has not moved since is not
             // where it was.
             if let Some(at) = self.cursor {
                 self.refresh_hover(at);
             }
             self.refresh_overlay();
+        }
+    }
+
+    /// Take the material Move holds to where one move took it, a lock at a
+    /// time, until it is there or the frame is out of time. Whether the move
+    /// is done with.
+    ///
+    /// A move that does not use the lock up is laid over by the next one,
+    /// which warps the same locked field anew. So it is not laid when there
+    /// is a next one, and waits for one while more of the frame's moves are
+    /// to come.
+    fn lay_drag_to(&mut self, drag: &DragMove, all: bool) -> bool {
+        loop {
+            if !self.move_stroke.would_reach_the_limit(drag.target, drag.pressure) {
+                if self.rows_owed() {
+                    return true;
+                }
+                if self.batching {
+                    return false;
+                }
+            }
+            if !all && self.studio.rows.out_of_time() {
+                return false;
+            }
+            let began = Instant::now();
+            let there = self.lay_a_lock(drag);
+            self.studio.rows.unmeshed = true;
+            self.studio.rows.took(began);
+            if there {
+                return true;
+            }
         }
     }
 
@@ -580,5 +683,7 @@ impl Hani {
     }
 }
 
+#[cfg(test)]
+mod drag_tests;
 #[cfg(test)]
 mod tests;

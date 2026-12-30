@@ -45,7 +45,7 @@
 //! - **Which kept brush it was taken up as** (`KeepingState::from`), so
 //!   that a brush that comes back changed still says "Clay, changed", and
 //!   Save, Save as new and Revert mean what they meant. A brush forgotten
-//!   while away is a name no brush has; `Hani::taken_up_as` answers for one
+//!   while away is a name no brush has; `Hani::in_hand_as_at` answers for one
 //!   such as for any other.
 //!
 //! Paint's brush, the first time Paint is opened, is the shaping brush made
@@ -125,8 +125,9 @@
 //! back the size it was against a model that is not. Another document,
 //! opened, begun or taken in, starts every tool but the one in hand afresh
 //! ([`Hani::tools_start_afresh`], issue 579): the brush kept comes back with
-//! what it does, and with its size, falloff and strength as a brush first
-//! taken up has them.
+//! what it does, and with its size and strength as a brush first taken up has
+//! them. Its falloff is the one it had where it is in hand as a brush of the
+//! palette ([`Hani::owners_of_kept_brushes`]), and starts afresh where not.
 //!
 //! A stroke open on the way out is ended there, as letting go would end it,
 //! and the drag is let go: it does not go on in the workspace entered with
@@ -144,6 +145,7 @@ use std::sync::Arc;
 use hani_core::BrushKind;
 
 use super::picture_in_hand::{Bench, InHand};
+use super::tool_own::Owner;
 use super::{Hani, Insert};
 use crate::message::{AddMessage, Message, Workspace};
 
@@ -353,6 +355,37 @@ impl Hani {
             held.part_from.take_if(|(_, name)| gone(name));
         }
         self.kept_as.from.take_if(|name| gone(name));
+    }
+
+    /// The tools that the brushes in hand and put by are, of those that
+    /// *Save* would write over a kept brush, or the part over them: the one
+    /// in hand or under its part, the other bench's, and the one the rail's
+    /// Brush would take up again. That one is asked of only where Move or
+    /// the paint brush has its place, for the rail keeps it after it is
+    /// taken up.
+    pub(super) fn owners_of_kept_brushes(&self) -> Vec<Owner> {
+        let (bench, here) = (self.bench(), self.brush_under());
+        let away = match bench {
+            Bench::Shaping => Bench::Painting,
+            Bench::Painting => Bench::Shaping,
+        };
+        let mut brushes = vec![(bench, Some(&here)), (away, self.studio.other.as_ref())];
+        let aside = |(on, held): &(Bench, Option<&Held>)| {
+            let kind = held.map(|held| held.kind);
+            *on == Bench::Shaping && matches!(kind, Some(BrushKind::Move | BrushKind::Paint))
+        };
+        if brushes.iter().any(aside) {
+            brushes.push((Bench::Shaping, self.rail_last_brush.0.as_ref()));
+        }
+        brushes
+            .into_iter()
+            .filter_map(|(bench, held)| held.map(|held| (bench, held)))
+            .filter(|(_, held)| {
+                let kept = self.in_hand_as_at(held.from.as_deref(), held.kind);
+                kept.is_some() || held.part_from.is_some()
+            })
+            .map(|(bench, held)| Owner::of_brush(bench, held.kind, self.touch.kind))
+            .collect()
     }
 
     /// A brush taken up from the palette in Transform is the shaping

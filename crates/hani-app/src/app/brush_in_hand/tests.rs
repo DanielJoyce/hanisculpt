@@ -592,8 +592,9 @@ fn a_kept_brush_written_over_while_away() {
 }
 
 /// A new sculpt begun, or a file opened, while away does not change what the
-/// brush is and does. Its size, falloff and strength start afresh, from what
-/// is in hand, as every tool's do with another document (issue 579).
+/// brush is and does, its cross-section among it. Its size and strength start
+/// afresh, from what is in hand, as every tool's do with another document
+/// (issue 579).
 #[test]
 fn a_new_sculpt_or_a_file_opened_while_away() {
     let directory = Scratch::new("brush-comes-back");
@@ -610,12 +611,8 @@ fn a_new_sculpt_or_a_file_opened_while_away() {
         let radius = app.brush.radius;
         assert_ne!(radius, left.radius, "{}", app.status);
         enter(&mut app, Workspace::Sculpt);
-        let afresh = Whole {
-            radius,
-            falloff: FalloffCurve::Wide,
-            strength: BrushKind::Clay.default_strength(),
-            ..left
-        };
+        assert_ne!(left.falloff, FalloffCurve::Wide, "the two brushes have one falloff");
+        let afresh = Whole { radius, strength: BrushKind::Clay.default_strength(), ..left };
         assert_eq!(whole(&app), afresh, "{}", app.status);
     }
 }

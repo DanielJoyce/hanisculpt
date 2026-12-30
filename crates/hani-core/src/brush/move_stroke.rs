@@ -41,7 +41,9 @@ pub(super) const MOVE_DRAG_MARGIN: f32 = 0.75;
 ///
 /// This is also what makes dragging on past the cap free: once the
 /// displacement has clamped, further motion the same way leaves it unchanged.
-const MOVE_SETTLE_VOXELS: f32 = 0.25;
+/// The last of the way to the cap is laid however short it is
+/// ([`MoveStroke::is_at_the_limit`]).
+pub(super) const MOVE_SETTLE_VOXELS: f32 = 0.25;
 
 impl Brush {
     /// Furthest one lock of Move may carry the surface, in world units, on a
@@ -75,8 +77,8 @@ impl Brush {
 /// the field were read between the voxels. It is not: what may not fold is
 /// one voxel over the next, so the slope is asked over the width of a voxel
 /// ([`Profile::max_slope`]). That also means that a drag of three quarters of
-/// a voxel is always safe, and a brush of few voxels with a wide flat middle
-/// is not held below the least a gesture lays ([`MOVE_SETTLE_VOXELS`]).
+/// a voxel is always safe, and that no lock carries less, however few the
+/// voxels of the brush and however wide its flat middle.
 #[debug_requires(radius > 0.0 && voxel_size > 0.0, "a brush and a lattice of some size")]
 #[debug_ensures(ret > 0.0 && ret < radius.max(voxel_size), "a lock carries less than the brush")]
 pub(super) fn max_drag(profile: Profile, radius: f32, voxel_size: f32) -> f32 {
@@ -260,8 +262,6 @@ pub struct MoveStroke {
     /// The cross-section the gesture is spread over, locked as the brush is.
     slope: Slope,
     max_drag: f32,
-    /// How long a drag uses the lock up. See [`MoveStroke::is_at_the_limit`].
-    limit: f32,
     /// The displacement already standing in the volume, so an event that has
     /// not moved the pointer is free.
     applied: Vec3,
@@ -333,11 +333,6 @@ impl MoveStroke {
         }
         let voxel_size = volume.voxel_size();
         self.max_drag = max_drag(profile, brush.radius, voxel_size) * mask_drag_scale(volume);
-        // As near to the cap as a drag can stop and the rest of the way be too
-        // short to lay: past it no event would move anything again, and the
-        // surface would stand where it was with the pointer gone on.
-        let left = (self.max_drag * 0.02).max(voxel_size * MOVE_SETTLE_VOXELS);
-        self.limit = self.max_drag - left;
 
         for flip in symmetry.twins(centre).iter() {
             let origin = flip.point(at);
@@ -462,7 +457,12 @@ impl MoveStroke {
         };
 
         let voxel_size = volume.voxel_size();
-        if drag.distance(self.applied) < voxel_size * MOVE_SETTLE_VOXELS {
+        // The last of a lock is laid however short it is. Left out, no event
+        // would move anything again, and the surface would stand where it was
+        // with the pointer gone on.
+        let uses_it_up = self.at_the_limit(drag) && !self.is_at_the_limit();
+        let short = drag.distance(self.applied) < voxel_size * MOVE_SETTLE_VOXELS;
+        if short && !uses_it_up {
             return;
         }
         self.applied = drag;
@@ -733,21 +733,38 @@ impl MoveStroke {
     /// The drag that takes what was pressed to `to`, after the gain and the
     /// fold-safe clamp. `None` with nothing locked, and for no number.
     fn drag_of(&self, to: Vec3, pressure: f32) -> Option<Vec3> {
+        self.drag_between(self.anchors.first()?.origin, to, pressure)
+    }
+
+    /// [`MoveStroke::drag_of`] for a lock taken at `from`.
+    fn drag_between(&self, from: Vec3, to: Vec3, pressure: f32) -> Option<Vec3> {
         let gain = super::gain(self.brush.strength, pressure);
-        let drag = (to - self.anchors.first()?.origin) * gain;
-        let drag = drag.clamp_length_max(self.max_drag);
+        let drag = ((to - from) * gain).clamp_length_max(self.max_drag);
         drag.is_finite().then_some(drag)
     }
 
     /// Whether a drag to `to` would use the lock up
     /// ([`MoveStroke::is_at_the_limit`]), so that what comes after it starts
     /// from a new one. One that does not is nothing once a later one is laid.
+    ///
+    /// Of a lock that is used up it is the next one that is asked about,
+    /// taken where this one left what it holds: the answer is then the same
+    /// whether the next is taken yet or not.
     pub fn would_reach_the_limit(&self, to: Vec3, pressure: f32) -> bool {
-        self.drag_of(to, pressure).is_some_and(|drag| self.at_the_limit(drag))
+        let Some(anchor) = self.anchors.first() else {
+            return false;
+        };
+        let used = if self.is_at_the_limit() { self.applied } else { Vec3::ZERO };
+        let drag = self.drag_between(anchor.origin + used, to, pressure);
+        drag.is_some_and(|drag| self.at_the_limit(drag))
     }
 
+    /// The whole of the cap, but for the rounding of a length clamped to it,
+    /// and nothing short of it: a lock given up a little early is given up at
+    /// a place that depends on where the events fell, and so are all that
+    /// follow it, and the drag ends elsewhere for having come in more events.
     fn at_the_limit(&self, drag: Vec3) -> bool {
-        self.max_drag > 0.0 && drag.length() >= self.limit
+        self.max_drag > 0.0 && drag.length() >= self.max_drag * 0.9999
     }
 
     /// How far the surface has actually been carried so far, after the gain
@@ -761,7 +778,8 @@ impl MoveStroke {
     }
 
     /// Whether the gesture has reached the furthest it can safely warp in one
-    /// lock, so the caller should snapshot again and carry on from there.
+    /// lock, and no less, so the caller should snapshot again and carry on
+    /// from there.
     pub fn is_at_the_limit(&self) -> bool {
         self.at_the_limit(self.applied)
     }
@@ -774,13 +792,19 @@ impl MoveStroke {
 /// stops being invertible once `drag * max_slope / radius` reaches 1; with a
 /// mask the gradient the warp actually applies is that of `w * free`, and
 /// `|grad(w * free)| <= |grad w| + |grad free|`. Halving the cap covers the
-/// second term exactly when the mask's own gradient is no steeper than the
-/// brush's falloff, which holds for a mask painted at a comparable radius
-/// with the same cross-section, and for a blurred one. It does not hold for a
-/// mask painted with a much smaller brush, or with a flat middle so wide that
-/// its edge is a step (at a plateau of 0.95 the whole fall is in a twentieth
-/// of the radius), which is why every path that writes the mask writes a
-/// FEATHERED edge and never a step -- see [`crate::mask`].
+/// second term when the mask's own gradient is no steeper than the brush's
+/// falloff: a mask painted at a comparable radius with the same
+/// cross-section, or a blurred one.
+///
+/// **It does not cover a steeper mask, and nothing here looks for one.** One
+/// painted with a much smaller brush is steeper, and so, at the same radius,
+/// is one painted with a wider flat middle than Move's: flat to 0.95 it falls
+/// over a twentieth of the radius, which for a brush of 12 voxels is under
+/// one. A lock of Move's smooth curve carries 3 voxels there over a mask, so
+/// across that edge the bound is broken three times over and the surface can
+/// fold. Every path that writes the mask feathers its edge ([`crate::mask`]),
+/// which makes the fall a voxel wide at the least and does not make it wide
+/// enough for this.
 ///
 /// One bool probe per gesture, not per event: an unmasked body pays nothing and
 /// keeps the full cap.

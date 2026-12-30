@@ -77,7 +77,7 @@ impl Hani {
         for owner in [owners.radius, owners.strength] {
             // Over another document, once it has them there.
             let (own, of) = (self.own(owner), self.owned.of);
-            let put_away = self.owned.kept(owner).is_some();
+            let put_away = self.owned.has_kept(owner);
             for first in self.owned.first.iter_mut().filter(|first| first.owner == owner) {
                 if put_away || of.radius == owner {
                     first.radius.get_or_insert(own.radius);

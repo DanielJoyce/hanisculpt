@@ -4,14 +4,12 @@
 //! paint and move drags, the pen, and the stroke's end. Moved out of
 //! `app.rs` (issue 189).
 
+use hani_core::brush::compound::Profile;
+
+use super::rows::DragMove;
 use super::tool_own::Owner;
 use super::*;
 use crate::message::PaintTouch;
-
-/// How many locks of Move's one pointer event may use up. A masked drag
-/// with the widest flat middle needs two for the surface to keep up with
-/// the pointer, and every other fewer.
-const LOCKS_AN_EVENT: usize = 2;
 
 impl Hani {
     /// Count the stamps just laid into the frame being timed.
@@ -159,7 +157,7 @@ impl Hani {
     /// cursor the way the hand expects, in the plane of the screen, and it
     /// keeps working when the cursor is dragged off the model entirely -- which
     /// is exactly when a grab is most useful.
-    fn view_plane_point(&self, pixel: Vec2, through: Vec3) -> Vec3 {
+    pub(super) fn view_plane_point(&self, pixel: Vec2, through: Vec3) -> Vec3 {
         let (origin, ray) = self.ray_through(pixel);
         let facing = self.camera.forward();
         let denominator = ray.dot(facing);
@@ -177,8 +175,12 @@ impl Hani {
     /// stroke interpolation, no per-stamp normals, no trail of stamps building
     /// on each other. It locks the field once and re-warps that copy by the
     /// whole drag so far.
+    ///
+    /// Where the pointer went is kept, and the material taken there for as
+    /// long as the frame has time (`app/rows.rs`).
     fn move_to(&mut self, pixel: Vec2, start: bool) {
         let brush = self.effective_brush();
+        let profile = self.profile_for(brush);
         let pressure = self.tablet.stamp_pressure(self.pressure_enabled, self.pressure_curve);
         let started = Instant::now();
 
@@ -191,39 +193,21 @@ impl Hani {
             // Past the last early return, so the recorder opens on the body
             // that is about to be warped and not a moment sooner.
             self.arm_recorder();
-            self.lock_at(&brush, point);
+            self.lock_at(&brush, profile, point);
         }
-        let Some(grab) = self.move_grab else {
+        // Through where the material will be when it gets to this event, so
+        // that the drag is the same drag whatever is still owed of it.
+        let Some(through) = self.last_owed_drag().or(self.move_grab) else {
             return;
         };
 
-        let target = self.view_plane_point(pixel, grab);
-        // The next move of this frame lays the whole drag anew, so this one
-        // would never be seen, unless it uses the lock up.
-        if self.batching && !self.move_stroke.would_reach_the_limit(target, pressure) {
-            self.move_owed = Some((target, pressure));
-            return;
-        }
-        self.move_owed = None;
-        self.lay_the_drag(grab, target, pressure);
+        let target = self.view_plane_point(pixel, through);
+        self.owe_a_drag(DragMove { target, pressure, brush, profile });
         self.perf.edit_ms = started.elapsed().as_secs_f32() * 1000.0;
-        self.remesh_dirty();
-        self.hover = Some(grab);
-        self.refresh_overlay();
     }
 
-    /// Lay the drag that a move of this frame left to a later one, if none
-    /// came: what follows a move may refuse the rest of them.
-    fn lay_the_drag_owed(&mut self) {
-        if let (Some((target, pressure)), Some(grab)) = (self.move_owed.take(), self.move_grab) {
-            self.lay_the_drag(grab, target, pressure);
-            self.remesh_dirty();
-        }
-    }
-
-    /// Lock the field round `at` for Move, with the cross-section in hand.
-    fn lock_at(&mut self, brush: &Brush, at: Vec3) {
-        let profile = self.profile_for(*brush);
+    /// Lock the field round `at` for Move, with a cross-section.
+    fn lock_at(&mut self, brush: &Brush, profile: Profile, at: Vec3) {
         let symmetry = self.framed_symmetry();
         self.move_stroke.begin_shaped(
             self.brush_scratch.settle(self.doc.active_volume_mut()),
@@ -236,44 +220,39 @@ impl Hani {
         self.move_grab = Some(at);
     }
 
-    /// Warp what is locked to `target`, and lock again if that used it up.
-    fn lay_the_drag(&mut self, mut grab: Vec3, target: Vec3, pressure: f32) {
-        // Re-anchor once this lock has warped as far as it safely can, and let
-        // the drag carry on from where the material now is.
-        //
-        // Without this a gesture stops dead at `Brush::max_drag`, which is
-        // three quarters of the fold threshold and only a millimetre and a
-        // half for a 3 mm brush with the smooth curve -- the surface simply
-        // refuses to follow the cursor any further, which is exactly the "it
-        // does something, but not what I expected" complaint. The cap itself
-        // cannot just be raised: past the fold threshold a domain warp turns
-        // the field back through itself.
-        // Chaining fold-safe warps gives unlimited reach without ever crossing
-        // it. ZBrush can drag as far as it likes because it moves mesh vertices,
-        // which stretch; a field has to be re-locked instead.
-        //
-        // Safe inside one stroke because `record_for_undo` captures a brick the
-        // first time it is touched and not again, so a chain of locks is still
-        // one undo entry.
-        //
-        // More than one of them to an event, since the edge round a wide flat
-        // middle is steep and a lock of it short: with one alone the surface
-        // fell behind the pointer. No more than that, so that a flick across
-        // the screen does not hold the window; the events after it catch up.
-        for _ in 0..LOCKS_AN_EVENT {
-            let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
-            self.move_stroke.drag_to(volume, target, pressure);
-            if !self.move_stroke.is_at_the_limit() {
-                break;
-            }
+    /// Warp what is locked toward where a drag goes, as far as one lock lets
+    /// it, having locked again first if the last warp used the lock up.
+    /// Whether it got there.
+    ///
+    /// Without a second lock a gesture stops dead at `Brush::max_drag`, which
+    /// is three quarters of the fold threshold and only a millimetre and a
+    /// half for a 3 mm brush with the smooth curve -- the surface simply
+    /// refuses to follow the cursor any further, which is exactly the "it
+    /// does something, but not what I expected" complaint. The cap itself
+    /// cannot just be raised: past the fold threshold a domain warp turns
+    /// the field back through itself.
+    /// Chaining fold-safe warps gives unlimited reach without ever crossing
+    /// it. ZBrush can drag as far as it likes because it moves mesh vertices,
+    /// which stretch; a field has to be re-locked instead.
+    ///
+    /// Safe inside one stroke because `record_for_undo` captures a brick the
+    /// first time it is touched and not again, so a chain of locks is still
+    /// one undo entry.
+    pub(super) fn lay_a_lock(&mut self, drag: &DragMove) -> bool {
+        if self.move_stroke.is_at_the_limit()
+            && let Some(grab) = self.move_grab
+        {
             self.carry_paint_after_a_lock();
-            grab += self.move_stroke.applied();
-            self.lock_at(&self.effective_brush(), grab);
+            let from = grab + self.move_stroke.applied();
+            self.lock_at(&drag.brush, drag.profile, from);
         }
+        let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
+        self.move_stroke.drag_to(volume, drag.target, drag.pressure);
 
         self.perf.stamps = 1;
         self.count_stamps();
-        self.perf.pressure = pressure;
+        self.perf.pressure = drag.pressure;
+        !self.move_stroke.is_at_the_limit()
     }
 
     /// What a left press means while the sculpt tool is live.
@@ -797,7 +776,7 @@ impl Hani {
         if !self.end_stroke_unless_waiting() {
             return;
         }
-        // A row of stamps let go with stamps owed ends when they are laid.
+        // A row or a drag let go with some of it owed ends when it is laid.
         // See `app/rows.rs`.
         if !self.end_stroke_unless_rows_owed() {
             return;
@@ -818,7 +797,9 @@ impl Hani {
     /// ended before it. And a stamp of any other brush ends the frame before
     /// it writes (`Brush::stamp`).
     pub(super) fn end_the_frame(&mut self) {
-        self.lay_the_drag_owed();
+        // The frame's last move may have been refused, with a drag of Move
+        // left to it.
+        self.lay_the_frames_drag();
         if self.brush_scratch.frame_open() {
             self.brush_scratch.finish_frame(self.doc.active_volume_mut());
         }
@@ -842,7 +823,6 @@ impl Hani {
         self.stroke.end();
         self.mask_stroke = None;
         self.painting.poured = Default::default();
-        self.lay_the_drag_owed();
         if self.move_stroke.is_active() && self.carry_paint_after_a_lock() {
             self.remesh_dirty();
         }

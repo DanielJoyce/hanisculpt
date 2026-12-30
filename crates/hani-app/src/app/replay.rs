@@ -861,8 +861,10 @@ mod tests {
     /// the next is taken. What it leaves is what a move a frame does.
     #[test]
     fn a_move_lays_the_last_drag_of_a_frame() {
-        // Out and round, in steps far under what a lock can be dragged.
+        // Out and round, in steps far under what a lock can be dragged; and
+        // then one that is long enough to be laid whatever was laid before it.
         let points: Vec<_> = (0..=48)
+            .chain([54])
             .map(|step| (step as f32, (step as f32 * 0.13).sin()))
             .map(|(step, across)| [SIZE[0] / 2.0 + step * 1.5, SIZE[1] / 2.0 + across * 30.0])
             .collect();

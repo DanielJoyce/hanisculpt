@@ -79,9 +79,14 @@
 //! size its file kept and Smooth at the largest its lattice allows. The tool
 //! in hand keeps its numbers, but for the radius and strength a document
 //! keeps with its view, which are the live tool's (`Hani::apply_view`), and
-//! every other starts as a tool never set does. A sculpt opened again after
-//! an update is a file opened at the start of a run, and is no exception. The
-//! workbench is no other document, and what is set there is kept.
+//! every other starts as a tool never set does. But for the cross-section of
+//! a kept brush put by, under the mask, under Move or on the other bench:
+//! that is the brush's own, no more the model's than its picture is, and a
+//! brush that came back with another tool's was said to be changed and
+//! written over with it by *Save* ([`Kept::edge_alone`]). A sculpt opened
+//! again after an update is a file opened at the start of a run, and is no
+//! exception. The workbench is no other document, and what is set there is
+//! kept.
 
 use hani_core::brush::compound::{Profile, Shape};
 use hani_core::{Brush, BrushKind, FalloffCurve};
@@ -188,13 +193,23 @@ impl Owners {
     }
 }
 
+/// The numbers of a tool put away.
+#[derive(Debug, Clone, Copy)]
+struct Kept {
+    owner: Owner,
+    own: Own,
+    /// Its cross-section alone is its own: the size and the strength were
+    /// for a document that has gone, and start as a tool's never set do.
+    edge_alone: bool,
+}
+
 /// The table: whose the live numbers are, and the numbers of every tool
 /// that has been in hand.
 #[derive(Debug, Clone)]
 pub(crate) struct Owned {
     of: Owners,
     /// A handful at most, one for each tool: looked through, not hashed.
-    kept: Vec<(Owner, Own)>,
+    kept: Vec<Kept>,
     /// Within [`Hani::retool`], or a message ([`Hani::hold_own`]): nothing
     /// is settled until it is done.
     held: bool,
@@ -209,20 +224,32 @@ impl Owned {
         Self { of, kept: Vec::new(), held: false, first: Vec::new() }
     }
 
-    /// `owner`'s numbers as last put away, if it has been in hand.
-    fn kept(&self, owner: Owner) -> Option<Own> {
-        self.kept.iter().find(|(whose, _)| *whose == owner).map(|(_, own)| *own)
+    /// Whether `owner` has had a size and a strength of its own over the
+    /// document in place, now put away.
+    fn has_kept(&self, owner: Owner) -> bool {
+        self.kept.iter().any(|kept| kept.owner == owner && !kept.edge_alone)
+    }
+
+    /// `owner`'s numbers as last put away, or as they start with `in_hand`
+    /// in hand.
+    fn numbers(&self, owner: Owner, in_hand: Own) -> Own {
+        match self.kept.iter().find(|kept| kept.owner == owner) {
+            Some(Kept { own, edge_alone: false, .. }) => *own,
+            Some(Kept { own, edge_alone: true, .. }) => {
+                let Own { radius, strength, .. } = owner.first(in_hand);
+                Own { radius, strength, ..*own }
+            }
+            None => owner.first(in_hand),
+        }
     }
 
     /// `owner`'s numbers, as kept or as they start with `in_hand` in hand,
     /// changed by `change` and kept.
     fn change(&mut self, owner: Owner, in_hand: Own, change: impl FnOnce(&mut Own)) -> Own {
-        let mut own = self.kept(owner).unwrap_or_else(|| owner.first(in_hand));
+        let mut own = self.numbers(owner, in_hand);
         change(&mut own);
-        match self.kept.iter_mut().find(|(whose, _)| *whose == owner) {
-            Some((_, kept)) => *kept = own,
-            None => self.kept.push((owner, own)),
-        }
+        self.kept.retain(|kept| kept.owner != owner);
+        self.kept.push(Kept { owner, own, edge_alone: false });
         own
     }
 }
@@ -276,7 +303,7 @@ impl Hani {
     pub(super) fn own(&self, owner: Owner) -> Own {
         let live = self.live_own();
         let of = self.owned.of;
-        let mut own = self.owned.kept(owner).unwrap_or_else(|| owner.first(live));
+        let mut own = self.owned.numbers(owner, live);
         if of.radius == owner {
             own.radius = live.radius;
         }
@@ -447,12 +474,17 @@ impl Hani {
     }
 
     /// Another document is in place: every tool but the one in hand starts
-    /// as one never set does. See the module's heading. The kept brush a tool
-    /// was in hand as is not changed by it, nor by a change made over the
-    /// document that went (`app/tool_own/since_taken.rs`).
+    /// as one never set does, but for the cross-section of a kept brush put
+    /// by. See the module's heading. The kept brush a tool was in hand as is
+    /// not changed by it, nor by a change of its size or strength made over
+    /// the document that went (`app/tool_own/since_taken.rs`).
     pub(super) fn tools_start_afresh(&mut self) {
         let of = self.owned.of;
-        self.owned.kept.clear();
+        let brushes = self.owners_of_kept_brushes();
+        self.owned.kept.retain_mut(|kept| {
+            kept.edge_alone = true;
+            brushes.contains(&kept.owner)
+        });
         for first in &mut self.owned.first {
             first.radius.take_if(|_| first.owner != of.radius);
             first.strength.take_if(|_| first.owner != of.strength);
@@ -464,7 +496,7 @@ impl Hani {
     /// changes the size in hand too.
     pub(super) fn sizes_kept(&mut self, size: impl Fn(f32) -> f32) {
         let most = self.max_radius();
-        for (_, own) in &mut self.owned.kept {
+        for Kept { own, .. } in &mut self.owned.kept {
             own.radius = size(own.radius).clamp(MIN_RADIUS_MM, most);
         }
         for first in &mut self.owned.first {
@@ -478,7 +510,7 @@ impl Hani {
     #[cfg(test)]
     pub(super) fn every_own(&self) -> Vec<(Owner, Own)> {
         let of = self.owned.of;
-        let mut owners: Vec<Owner> = self.owned.kept.iter().map(|(owner, _)| *owner).collect();
+        let mut owners: Vec<Owner> = self.owned.kept.iter().map(|kept| kept.owner).collect();
         for owner in [of.radius, of.falloff, of.strength] {
             if !owners.contains(&owner) {
                 owners.push(owner);
