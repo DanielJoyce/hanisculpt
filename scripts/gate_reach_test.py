@@ -710,8 +710,16 @@ class WhatDiffers(ARepository):
             when, what = gate_reach.touched(self.root, "HEAD").split(" ", 1)
             return int(when), what
 
+        def later_than(when):
+            """Wait for the disk's clock, which may go on by 4 ms at a time: two
+            moves of one moment are told apart by nothing."""
+            with tempfile.NamedTemporaryFile() as clock:
+                while os.stat(clock.name).st_ctime_ns <= when:
+                    os.utime(clock.name)
+
         first, _ = touched()
         for folder in ("crates", "crates/hani-core", "crates/hani-core/src", "."):
+            later_than(first)
             whole = os.path.normpath(os.path.join(self.root, folder))
             os.rename(whole, whole + ".away")
             os.rename(whole + ".away", whole)
