@@ -7992,3 +7992,10 @@ first and run in turn, three times each, 4 processors:
 
 The other rows are within what they differ by from run to run. A stroke that is a line
 has the rule it had, and what it leaves is the same to the bit (36 strokes).
+
+Equal dabs on one spot cost more: each gives every voxel what the last gave it, to
+the bit, and so is worked out in full, where before all but the first were passed
+over. Twenty of them, milliseconds a stamp, by a probe of the review of pull request
+871 (best of three or four, load 3.6 to 3.9): Draw at 48, 4.7 before and 10.9 after;
+Draw at 100, 33 and 77; Draw with half a smooth at 100, 45 and 103. In a row of spaced
+dabs at 100: Draw 61.8 and 62.8, Clay 61.9 and 67.8.

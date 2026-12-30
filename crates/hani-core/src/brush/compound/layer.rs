@@ -67,7 +67,11 @@
 //! the next gave no more than [`MORE`] over it, and at a brush of 36 on the
 //! tests' ball of 30, where two dabs face 2.4 radians apart, that was 2.39 voxels
 //! one way or the other (issue 384). A smoothing is the same to 0.00001 of a
-//! voxel (measured), its blur adding the same numbers up in another order.
+//! voxel (measured), its blur adding the same numbers up in another order, for
+//! as long as the dabs are of one size. Where the pen sets the size of a brush
+//! that smooths it is not the same: the blur is as wide as the stamp it is made
+//! with, so the last to change a spot says how far it is smoothed from (1.35
+//! voxels at most for Draw with half a smooth at 36, by the pen from 0.4 of that).
 //! That is of dabs that go one way, as a stroke's all do: one that takes away
 //! leaves out what is empty already and does not say what it would have given
 //! it (`brush/skip.rs`), and so one that adds could have it after.
@@ -152,9 +156,9 @@
 //! was laid where anything was and the field only where nothing was, and a
 //! voxel is written from what was laid on it. So a stamp that gives
 //! nothing more changes nothing, to the bit, and takes neither step two nor
-//! a copy; and dabs set down in any order smooth the same, wherever what
-//! they lay and how far each voxel's smoothing goes are the same. Those
-//! are the plain layer's to keep, and it keeps them (above).
+//! a copy; and dabs of one size set down in any order smooth the same,
+//! wherever what they lay and how far each voxel's smoothing goes are the
+//! same. Those are the plain layer's to keep, and it keeps them (above).
 //!
 //! Built first: what was laid written back into the field, over the box
 //! the smoothing is made in, for the blur to read. A review found what
@@ -1804,11 +1808,11 @@ mod tests {
         }
 
         /// How many voxels of a stroke of dabs differ, and by how much at most,
-        /// from the same dabs in the order `keys` sorts them into.
+        /// from the same dabs in the order `keys` sorts them into. Each dab has
+        /// the brush it is laid with, whose size a pen may have set.
         fn apart_in_another_order(
-            compound: &Compound,
             symmetry: Symmetry,
-            stamps: &[Stamp],
+            dabs: &[(Compound, Stamp)],
             keys: &[u32],
         ) -> (usize, f32) {
             let dabbed = |order: &[usize]| {
@@ -1818,9 +1822,10 @@ mod tests {
                 volume.begin_stroke();
                 layer.begin(false);
                 for index in order {
+                    let (compound, stamp) = &dabs[*index];
                     compound.lay_symmetric(
                         &mut volume,
-                        &stamps[*index],
+                        stamp,
                         None,
                         symmetry,
                         CENTRE,
@@ -1831,22 +1836,31 @@ mod tests {
                 volume.end_stroke();
                 volume
             };
-            let first: Vec<usize> = (0..stamps.len()).collect();
+            let first: Vec<usize> = (0..dabs.len()).collect();
             let mut other = first.clone();
             other.sort_by_key(|index| keys[*index]);
-            let (one, other) = (dabbed(&first), dabbed(&other));
-            let (mut count, mut most) = (0, 0.0_f32);
-            for z in 0..100 {
-                for y in 0..100 {
-                    for x in 0..100 {
-                        let voxel = IVec3::new(x, y, z);
-                        let (one, other) = (one.sample_voxel(voxel), other.sample_voxel(voxel));
-                        count += usize::from(one.to_bits() != other.to_bits());
-                        most = most.max((one - other).abs());
-                    }
+            crate::testing::voxels_that_differ(&dabbed(&first), &dabbed(&other))
+        }
+
+        /// Of two dabs that weigh a voxel alike and differ in anything, one
+        /// goes before the other and not the other way about, whichever of the
+        /// two things laid it is that they differ in; and one that differs in
+        /// nothing does not go before itself.
+        #[test]
+        fn of_two_dabs_that_differ_one_goes_before_the_other() {
+            let before = 0.5;
+            let laid = [-1.5, 0.5, 1.0, 2.5];
+            let all: Vec<(f32, f32)> =
+                laid.iter().flat_map(|laid| [0.0, 0.25, 1.0].map(|share| (*laid, share))).collect();
+            for one in &all {
+                for other in &all {
+                    let ways =
+                        [goes_before(*one, *other, before), goes_before(*other, *one, before)];
+                    let wanted = usize::from(one != other);
+                    let went = ways.iter().filter(|way| **way).count();
+                    assert_eq!(went, wanted, "{one:?} and {other:?}: {ways:?}");
                 }
             }
-            (count, most)
         }
 
         /// Nine dabs over the ball from side to side, forwards and backwards
@@ -1859,10 +1873,11 @@ mod tests {
                 [("Draw", Actions::DRAW, 0.5), ("Clay", Actions::CLAY, 0.3)]
             {
                 for radius in [12.0, 24.0, 36.0] {
-                    let stamps: Vec<Stamp> = path(radius, 9).into_iter().map(stamp).collect();
-                    let keys: Vec<u32> = (0..9).rev().collect();
                     let compound = brush(actions, radius, strength);
-                    let apart = apart_in_another_order(&compound, Symmetry::OFF, &stamps, &keys);
+                    let dabs: Vec<_> =
+                        path(radius, 9).into_iter().map(|at| (compound, stamp(at))).collect();
+                    let keys: Vec<u32> = (0..9).rev().collect();
+                    let apart = apart_in_another_order(Symmetry::OFF, &dabs, &keys);
                     assert_eq!(apart, (0, 0.0), "{name} at {radius}");
                 }
             }
@@ -1874,9 +1889,10 @@ mod tests {
             /// Dabs set down in any order are the same layer (issue 384):
             /// whatever the brush is made of, wherever they are, whichever way
             /// the stroke goes and however hard each is pressed, over ground half
-            /// of which is masked, and mirrored. To the bit, but for a smoothing,
-            /// whose blur adds the same numbers up in another order: 0.00001 of
-            /// a voxel is the most that was measured.
+            /// of which is masked, and mirrored; and, for a brush that does not
+            /// smooth, whatever size the pen gives each. To the bit, but for a
+            /// smoothing, whose blur adds the same numbers up in another order:
+            /// 0.00001 of a voxel is the most that was measured.
             #[test]
             fn dabs_in_any_order_are_one_layer(
                 actions in actions(),
@@ -1898,15 +1914,21 @@ mod tests {
                 let compound = Compound { profile, ..brush(actions, radius, strength) };
                 let direction =
                     if subtract { BrushDirection::Subtract } else { BrushDirection::Add };
-                let stamps: Vec<Stamp> = (dabs.iter())
+                let laid: Vec<(Compound, Stamp)> = (dabs.iter())
                     .map(|(x, z, pressure, _)| {
                         let pressure = f32::from(*pressure) / 3.0;
-                        Stamp { direction, pressure, ..stamp(Vec3::new(*x, 1.0, *z).normalize()) }
+                        let at = stamp(Vec3::new(*x, 1.0, *z).normalize());
+                        // A smoothing reads as far as the stamp it is made with.
+                        let sized = if actions.smooth == 0.0 { pressure } else { 1.0 };
+                        (
+                            Compound { radius: radius * sized, ..compound },
+                            Stamp { direction, pressure, ..at },
+                        )
                     })
                     .collect();
                 let keys: Vec<u32> = dabs.iter().map(|dab| dab.3).collect();
                 let symmetry = Symmetry::OFF.with_axis(crate::brush::MirrorAxis::X, mirrored);
-                let (count, most) = apart_in_another_order(&compound, symmetry, &stamps, &keys);
+                let (count, most) = apart_in_another_order(symmetry, &laid, &keys);
                 if actions.smooth == 0.0 {
                     prop_assert_eq!(count, 0, "{} voxels, {} at most", count, most);
                 }
