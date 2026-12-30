@@ -620,6 +620,47 @@ impl Heights {
     /// It was taken to be that far down, and a shape over the end of a model
     /// was draped down a cliff that is not there (issue 707).
     pub fn under(volume: &Volume, relief: &Relief, centre: Vec3, frame: Mat3, half: f32) -> Self {
+        let (reach, rows) = Self::measured(volume, relief, centre, frame, half, true);
+        let (mut values, mut bare): (Vec<f32>, Vec<bool>) =
+            rows.into_flattened().into_iter().unzip();
+        let span = (values.iter())
+            .fold((0.0_f32, 0.0_f32), |(least, most), at| (least.min(*at), most.max(*at)));
+        if bare.contains(&true) {
+            go_on(&mut values, &bare);
+        } else {
+            bare.clear();
+        }
+        Self { reach, values, bare, span }
+    }
+
+    /// The deepest ground there can be ([`Heights::worst`]), and the highest
+    /// there is: what fits on this fits on what [`Heights::under`] finds, for
+    /// far less. The ground is above the square only where a point of the
+    /// square is in the body, so each point outside it is one read.
+    pub fn under_at_worst(
+        volume: &Volume,
+        relief: &Relief,
+        centre: Vec3,
+        frame: Mat3,
+        half: f32,
+    ) -> Self {
+        let (_, rows) = Self::measured(volume, relief, centre, frame, half, false);
+        let most = rows.as_flattened().iter().fold(0.0_f32, |most, (at, _)| most.max(*at));
+        let (deepest, _) = Self::worst(half / volume.voxel_size()).span;
+        Self { span: (deepest, most), ..Self::flat() }
+    }
+
+    /// How far the points measured reach, and for each, a row at a time, the
+    /// height of the ground and whether there is none under it. With `below`
+    /// false a point outside the body is not looked under.
+    fn measured(
+        volume: &Volume,
+        relief: &Relief,
+        centre: Vec3,
+        frame: Mat3,
+        half: f32,
+        below: bool,
+    ) -> (f32, Vec<[(f32, bool); HEIGHT_CELLS + 1]>) {
         let reach = 1.0 + relief.lean.clamp(0.0, 1.0);
         let voxel = volume.voxel_size();
         let side = HEIGHT_CELLS + 1;
@@ -637,6 +678,9 @@ impl Heights {
                 // Outside the body the surface is below, and inside it
                 // above.
                 let way = if start > 0.0 { -1.0 } else { 1.0 };
+                if way < 0.0 && !below {
+                    continue;
+                }
                 let (mut along, mut last) = (0.0_f32, start);
                 let mut found = None;
                 while along.abs() < half {
@@ -659,17 +703,7 @@ impl Heights {
             }
             heights
         };
-        let rows: Vec<_> = (0..side).into_par_iter().map(measured).collect();
-        let (mut values, mut bare): (Vec<f32>, Vec<bool>) =
-            rows.into_flattened().into_iter().unzip();
-        let span = (values.iter())
-            .fold((0.0_f32, 0.0_f32), |(least, most), at| (least.min(*at), most.max(*at)));
-        if bare.contains(&true) {
-            go_on(&mut values, &bare);
-        } else {
-            bare.clear();
-        }
-        Self { reach, values, bare, span }
+        (reach, (0..side).into_par_iter().map(measured).collect())
     }
 
     /// Whether the model ends in the cell of the grid that holds a point of
@@ -1400,6 +1434,9 @@ mod tests {
                             .samples(body)
                     };
                     let found = samples(Heights::under(body, &relief, CENTRE, frame, half));
+                    let near = Heights::under_at_worst(body, &relief, CENTRE, frame, half);
+                    let near = samples(near);
+                    assert!(found <= near, "body {which}, {half} at {turn}: {found} of {near}");
                     let worst = samples(Heights::worst(half));
                     assert!(found <= worst, "body {which}, {half} at {turn}: {found} of {worst}");
                 }
