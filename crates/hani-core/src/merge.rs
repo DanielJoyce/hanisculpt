@@ -507,7 +507,7 @@ impl Document {
             return None;
         }
         let at = self.index_of(source)?;
-        let in_hand = self.active() == source;
+        let in_hand = self.active();
         let taken = self.take_written(written);
         let mut changes = Vec::with_capacity(3);
         // First, so that undoing takes the layers out last, when the stroke's
@@ -524,10 +524,11 @@ impl Document {
         // The result is in hand if what went into it was. Another body taken
         // up since the merge was begun stays in hand: the next thing pressed is
         // meant for that one.
-        if in_hand {
+        if in_hand == source {
             self.set_active(target);
         }
-        Some((MergeOutcome { target, bricks, entry: Entry::new(changes) }, taken))
+        let entry = Entry::new(changes).with_hand_from(in_hand, self);
+        Some((MergeOutcome { target, bricks, entry }, taken))
     }
 }
 

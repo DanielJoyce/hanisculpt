@@ -681,8 +681,7 @@ fn operations() -> Vec<Operation> {
             "A resize",
             |_| {},
             |app, meter| {
-                meter.say(app, Message::WorkingSizeTyped("90".to_string()));
-                meter.say(app, Message::WorkingSizeCommitted);
+                meter.say(app, Message::WorkingSize(90.0));
                 assert!(app.status.starts_with("working size 90"), "{}", app.status);
             },
         ),

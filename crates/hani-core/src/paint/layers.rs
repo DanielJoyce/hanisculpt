@@ -1253,6 +1253,15 @@ impl Layers {
             .collect()
     }
 
+    /// Whether [`Layers::pooled_bricks`] has this one.
+    pub(crate) fn pools_in(&self, coord: BrickCoord, active_paint: &PaintField) -> bool {
+        // The implicit layer is no film.
+        self.metas.iter().enumerate().any(|(index, meta)| {
+            let field = if index == self.active { active_paint } else { &self.fields[index] };
+            meta.pools() && field.brick(coord).is_some()
+        })
+    }
+
     /// Every brick any layer has paint in.
     pub(crate) fn painted_bricks(&self, active_paint: &PaintField) -> Vec<BrickCoord> {
         let mut coords: Vec<BrickCoord> = active_paint.bricks().keys().copied().collect();

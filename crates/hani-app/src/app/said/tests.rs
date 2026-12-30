@@ -579,8 +579,7 @@ fn turning_or_sliding_the_view_leaves_what_was_said() {
 #[test]
 fn a_press_takes_the_status_line_off_the_bar_and_does_not_erase_it() {
     let refused = |app: &mut Hani| {
-        update(app, Message::WorkingSizeTyped("abc".into()));
-        update(app, Message::WorkingSizeCommitted);
+        update(app, Message::WorkingSize(0.0));
         assert!(!app.status.is_empty(), "the fixture's refusal said nothing");
         app.status.clone()
     };

@@ -321,8 +321,7 @@ fn a_change_to_any_body_while_it_runs_throws_the_resample_away() {
             assert_eq!(app.doc.nodes()[1].id, row, "the row did not move: {}", app.status);
         }),
         ("the working size", |app| {
-            update(app, Message::WorkingSizeTyped("30".into()));
-            update(app, Message::WorkingSizeCommitted);
+            update(app, Message::WorkingSize(30.0));
         }),
         // It writes no entry of the history until it is let go.
         ("a mask's slider still held", |app| {

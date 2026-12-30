@@ -22,7 +22,7 @@
 
 use hani_core::{Change, Entry, NodeId, Similarity, Symmetry, SymmetryFrame};
 
-use super::Hani;
+use super::{BodyInHand, Hani};
 
 impl Hani {
     /// The symmetry a stroke lays copies with: the session's planes and
@@ -63,7 +63,7 @@ impl Hani {
         let active = self.doc.active();
         if let Some(change) = self.doc.set_symmetry_settings(active, settings) {
             let name = format!("changed the symmetry of {}", self.body_name(active));
-            self.commit(Entry::new(vec![change]), name);
+            self.commit(Entry::new(vec![change]), BodyInHand::Stays, name);
         }
     }
 
@@ -95,7 +95,11 @@ impl Hani {
             return;
         }
         let name = format!("changed the symmetry of {}", self.body_name(id));
-        self.commit(Entry::new(vec![Change::Symmetry { id, symmetry: before }]), name);
+        self.commit(
+            Entry::new(vec![Change::Symmetry { id, symmetry: before }]),
+            BodyInHand::Stays,
+            name,
+        );
     }
 
     /// Whether the gizmo's row is the body or a folder above it.
@@ -187,7 +191,7 @@ impl Hani {
             return;
         };
         let name = format!("put the symmetry of {} back in the middle", self.body_name(body));
-        self.commit(Entry::new(vec![change]), name);
+        self.commit(Entry::new(vec![change]), BodyInHand::Stays, name);
         self.status = "symmetry: back to the middle of the room".to_string();
         // A plane through the middle of the room may miss the body now.
         self.refuse_mirrors_the_body_does_not_straddle("turned off");

@@ -1707,19 +1707,20 @@ pub enum Message {
     DiagnosticsCopied,
     /// Open the issue tracker in the browser. See `links.rs`.
     IssueOpened,
-    /// Typing in a number's field, by the key `ui::number` was given. Held
+    /// Typing in a number's field, by the field `ui::number` made. Held
     /// as a draft until it is submitted. See `ui.rs`.
-    FieldEdited(&'static str, String),
+    FieldEdited(crate::ui::Field, crate::ui::Draft),
     /// A number's slider moved or its field was submitted: the draft under
     /// the key goes, and then the message carried is acted on as if it had
     /// come alone, and then what its release owes is owed or paid.
     /// `Hani::update` unwraps it before anything else. See `ui.rs`.
-    FieldSet(&'static str, Box<Message>, crate::ui::Release),
+    FieldSet(crate::ui::Field, Box<Message>, crate::ui::Release),
     /// A number's slider let go: what its steps owe under the key is paid,
     /// and nothing is done if they owe nothing. See `app/flush.rs`.
-    FieldReleased(&'static str),
-    /// A field's draft did not read as a number and is let go.
-    FieldDropped(&'static str),
+    FieldReleased(crate::ui::Field),
+    /// A field's draft is let go: it did not read as a number, or *Escape*
+    /// was pressed in the field.
+    FieldDropped(crate::ui::Field),
     /// Edit, Preferences: the card that holds the settings of the
     /// application rather than of the document. See `docs/WORKSPACES.md`.
     /// A button of the tool rail. See `app/rail.rs`.
@@ -1892,13 +1893,13 @@ pub enum Message {
     /// Rebuild the volume at a different voxel size, which is the explicit
     /// operation that increases or reduces detail.
     Resample(f32),
-    /// Typing in the working-size field. Held as text so a half-typed number
-    /// is not rounded or rejected mid-keystroke.
-    WorkingSizeTyped(String),
-    /// Commit the working-size field: scale the model so its longest dimension
-    /// is that many millimetres. Free, and buys no detail -- see
-    /// `Volume::rescale`.
-    WorkingSizeCommitted,
+    /// Scale the model so its longest dimension is that many millimetres.
+    /// Free, and buys no detail -- see `Volume::rescale`.
+    WorkingSize(f32),
+    /// *set* pressed beside the print size: what is typed in its field is
+    /// entered, as *Enter* does. Read when it is pressed and not when the
+    /// button was drawn, or the digits since would be lost.
+    WorkingSizeSet,
     /// The title bar was pressed: start moving the window. The bar IS the
     /// title bar -- the window is undecorated -- so this is what replaces the
     /// one the compositor would otherwise have drawn.
