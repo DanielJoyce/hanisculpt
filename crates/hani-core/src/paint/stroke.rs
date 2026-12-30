@@ -2131,25 +2131,38 @@ mod tests {
     }
 
     proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(2000))]
+
         /// What a sweep says of all the points about one is so of each, one that
         /// climbs along its own way up, and one that has not moved, too.
         #[test]
         fn a_sweep_says_of_many_points_what_it_says_of_each(
             to in proptest::array::uniform3(float_in(-2.0..=2.0)),
+            climb in float_in(0.0..=1.0),
             still in proptest::bool::ANY,
             facing in proptest::array::uniform3(float_in(-1.0..=1.0)),
-            at in proptest::array::uniform3(float_in(-4.0..=4.0)),
-            way in proptest::array::uniform3(float_in(-1.0..=1.0)),
+            at in proptest::array::uniform3(float_in(-3.0..=3.0)),
             round in float_in(0.0..=1.0),
             times in float_in(1.0..=2.0),
         ) {
             let facing = Vec3::from(facing).normalize_or(Vec3::Z);
-            let to = if still { Vec3::ZERO } else { Vec3::from(to) };
+            let to = Vec3::from(to).lerp(facing * 2.0, climb);
+            let to = if still { Vec3::ZERO } else { to };
             let end = |at| End::of(&Stamp::new(at, facing, BrushDirection::Add));
             let sweep = Sweep::between(end(Vec3::ZERO), end(to), 1.5);
-            let (at, way) = (Vec3::from(at), Vec3::from(way).clamp_length_max(1.0));
+            let at = Vec3::from(at);
             if let Some(all) = sweep.within_all(at, round, times) {
-                proptest::prop_assert_eq!(sweep.within(at + way * round, times), all);
+                // Every way about it, and those of the sweep's own.
+                let steps = || -1..=1;
+                let ways = steps()
+                    .flat_map(|x| steps().flat_map(move |y| steps().map(move |z| (x, y, z))))
+                    .map(|(x, y, z)| glam::IVec3::new(x, y, z).as_vec3())
+                    .chain([sweep.axis, sweep.along, sweep.axis + sweep.along.normalize_or_zero()])
+                    .chain([sweep.axis - sweep.along.normalize_or_zero()]);
+                for way in ways.flat_map(|way| [way, -way]) {
+                    let there = at + way.normalize_or_zero() * round;
+                    proptest::prop_assert_eq!(sweep.within(there, times), all, "{}", there);
+                }
             }
         }
     }

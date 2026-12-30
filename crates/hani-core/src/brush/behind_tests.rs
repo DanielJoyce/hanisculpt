@@ -735,6 +735,79 @@ fn a_stroke_has_the_marks_of_the_plain_rule() {
     }
 }
 
+/// So too where what a stamp reads ends in the middle of the form, wherever that is:
+/// a line kept from a stamp that read less, or more, is asked again.
+#[test]
+fn what_is_kept_is_not_of_another_stamps_box() {
+    let bar = |at: Vec3| {
+        let lean = Quat::from_rotation_y(0.3) * at;
+        slab(lean, Vec3::new(1.5, 6.0, 2.0))
+    };
+    let shapes: [&(dyn Fn(Vec3) -> f32 + Sync); 3] =
+        [&bar, &tipped, &|at| over(crumpled, at).abs() - 0.6];
+    let mut seed = 5_u32;
+    let mut roll = |most: i32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 16) as i32 % most
+    };
+    for (place, shape) in shapes.into_iter().enumerate() {
+        let volume = solid(VOXEL, false, shape, |_| BARE);
+        let mut twins = Twins::default();
+        let mut asked = 0;
+        for round in 0..60 {
+            let middle = IVec3::new(roll(12) - 6, roll(12) - 6, roll(12) - 6);
+            let half = IVec3::new(roll(10) + 3, roll(10) + 3, roll(10) + 3);
+            let (lo, hi) = (middle - half, middle + half);
+            let bricks: Vec<_> =
+                bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0)
+                    .map(|coord| (coord, lo.max(coord.origin()), hi.min(coord.max_voxel())))
+                    .collect();
+            let way = Vec3::new(roll(9) as f32 - 4.0, roll(9) as f32 - 4.0, 3.0).normalize();
+            let sides = [Side::at(way)];
+            // From the surface nearest the middle, with a brush that gets to all.
+            let from = middle.as_vec3() * VOXEL;
+            let Some(hit) = crate::raycast(&volume, from + way * 14.0, -way, 28.0) else {
+                continue;
+            };
+            let everywhere = |_: Vec3, _: f32| true;
+            let under = under(&volume, &bricks, hit.position, (lo, hi), everywhere);
+            twins.start();
+            let Some(behind) = under.behind(&sides, &mut twins) else {
+                continue;
+            };
+            for (voxel, mark) in plainly(&under, &sides) {
+                asked += usize::from(mark != CLEAR);
+                assert_eq!(behind.mark(voxel), mark, "shape {place}, {round}: {voxel}");
+            }
+        }
+        assert!(asked > 500, "shape {place}: only {asked}");
+    }
+}
+
+/// Of two cells as near, one the stamp reaches has a point before one it does not,
+/// whichever comes first: a mirror finds them the other way round. A nearer one has
+/// it before either.
+#[test]
+fn of_cells_as_near_the_one_that_is_reached_has_a_point() {
+    // A slit a voxel and most of another wide, its faces as far from the middle of
+    // the cell between them.
+    let slit = |at: Vec3| 0.9 * VOXEL - (at.z - 0.5 * VOXEL).abs();
+    let volume = solid(VOXEL, false, slit, |_| BARE);
+    let point = Vec3::new(0.5, 0.5, 0.5);
+    let (lo, hi) = (IVec3::splat(-8), IVec3::splat(8));
+    let bricks = [(BrickCoord(IVec3::ZERO), IVec3::ZERO, hi)];
+    for (z, from) in [(-1, -0.4), (1, 1.4)] {
+        let at = Vec3::new(0.5, 0.5, from) * VOXEL;
+        let under = under(&volume, &bricks, at, (lo, hi), |_: Vec3, _: f32| true);
+        let field = Field::over(&volume, None, lo, hi);
+        let reached = under.reached(&field, &mut Kept::default());
+        let found = field.which(point, Vec3::Z).of(&reached);
+        assert_eq!(found, Some((IVec3::new(0, 0, z), true)), "from the face at {from}");
+        let nearer = field.which(point - Vec3::Z * 0.1 * z as f32, Vec3::Z).of(&reached);
+        assert_eq!(nearer, Some((IVec3::new(0, 0, -z), false)), "nearer the other");
+    }
+}
+
 /// The rows of cells a stamp gets to are those one gets to from cell to cell, by
 /// what the stamp reads and no further: a wide brush that leans gets past the
 /// corners of its box, and by whole bricks it went on there (issue 839).
