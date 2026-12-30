@@ -352,14 +352,14 @@ impl Hani {
     /// The cable in hand set down along a finished sketch, added or taken
     /// away as `begun`, the Apply's (`Hani::sketch_event`), says. See the
     /// module's heading.
-    #[contracts::debug_requires(
-        self.cable_in_hand() && self.stroke_sketches(),
-        "a line outlived its cable"
-    )]
     ///
     /// Whether the line is done with: not where the cable was refused, past the
     /// memory ceiling as a drag's press is, or a long one for another long work
     /// that runs.
+    #[contracts::debug_requires(
+        self.cable_in_hand() && self.stroke_sketches(),
+        "a line outlived its cable"
+    )]
     pub(super) fn lay_tube_along(&mut self, sketch: &Sketch, begun: Begun) -> bool {
         if self.no_room_for_a_stroke() {
             return false;

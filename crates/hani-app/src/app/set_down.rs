@@ -30,7 +30,7 @@ use hani_core::solid::Join;
 use hani_core::written::Written;
 use hani_core::{Change, Entry, NodeId, StrokeEdit, Volume, solid};
 
-use super::adding::{Piece, with_pieces, with_solids};
+use super::adding::{Mirrors, Piece, with_solids};
 use super::long_work::{Of, Ticket, Words, made_then_meshed};
 use super::maps::MapName;
 use super::models;
@@ -123,9 +123,10 @@ impl Hani {
                 }
             }
             let telling = progress.stretch(to_the_field..making.end);
-            let mut made = with_solids(&pieces, source.as_deref(), twins.copies(), |solids| {
-                solid::body_telling(voxel_size, solids, telling)
-            })?;
+            let mut made =
+                with_solids(&pieces, source.as_deref(), twins.copies(), Mirrors::Last, |solids| {
+                    solid::body_telling(voxel_size, solids, telling)
+                })?;
             if made.world_bounds().is_none() {
                 let why = super::adding::too_small(held);
                 return Some(Box::new(move |app: &mut Hani, _| app.say(why.to_string())));
@@ -161,7 +162,7 @@ impl Hani {
         let begun = self.begin_long_work(words, Of::Body(body), move |progress| {
             let (joining, meshing) = made_then_meshed(ahead, TO_THE_BODY);
             copy.begin_stroke();
-            with_pieces(&pieces, twins.copies(), |solids| {
+            with_solids(&pieces, None, twins.copies(), Mirrors::WithEach, |solids| {
                 let telling = progress.stretch(joining);
                 Join::new().add_all_telling(&mut copy, solids, how, telling)
             })?;

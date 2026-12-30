@@ -8321,7 +8321,7 @@ every brick is opened once, with the solids that reach it in their order
 
 `what_an_apply_of_a_long_cable_costs` (`app/sketch_tube_tests.rs`, ignored), a Freehand
 scribble of 0.5 m over the ball, release, a container of 4 processors that nothing else
-used. Milliseconds of the thread that draws, at Apply:
+used, 4 threads. Milliseconds of the thread that draws, at Apply:
 
 | | Before | After |
 |---|---:|---:|
@@ -8342,6 +8342,11 @@ used. Milliseconds of the thread that draws, at Apply:
 voxels of the pieces' boxes (`Join::work_of`): 4 to 10 ns each on that machine, narrow join
 or wide, and from 10 million on, about 80 ms, it is a long work. In a browser, which has no
 thread to give it, it is done at once.
+
+**On one thread** (`RAYON_NUM_THREADS=1`, which `scripts/cargo-serial.sh nextest` sets by
+itself; the table is of 4) a cable done in the press takes 153 to 272 ms, and the thin one
+with the softest join 14.4 to 14.8 s, as the review of pull request 889 measured. A browser
+is nearest to that, and was not measured itself.
 
 **A wide join is still seconds.** Each run's part of it works the body's distance out over a
 box of its own, 580 million voxels in all for the thinnest scribble, and only the cores

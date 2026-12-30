@@ -1181,8 +1181,8 @@ fn what_a_long_freehand_cable_costs() {
 /// **A long cable laid beside the window is the one laid in the press**, to
 /// the byte: along a line that crosses itself, in a mirror and three radial
 /// copies, added and taken away, with a narrow join and the softest, joined and
-/// as a body of its own, under a mask. One undo takes it back. And past the memory ceiling it
-/// is refused at Apply, with the line left up.
+/// as a body of its own, under a mask. One undo takes it back. And past the
+/// memory ceiling it is refused at Apply, with the line left up in Edit.
 #[test]
 fn a_long_cable_is_the_one_laid_in_the_press() {
     let bytes = |app: &Hani| {

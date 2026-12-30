@@ -9,18 +9,34 @@ use crate::solid::{End, Form, How, Lent, MOST_BLEND, Mirrored, Placed, Step, bod
 use crate::testing::{Noise, assert_same_bits};
 use crate::volume::BrickVerdict;
 
-const CENTRE: Vec3 = Vec3::splat(48.0);
+/// Of the ball, in voxels, as every length here is.
 const RADIUS: f32 = 22.0;
+
+/// Where the ball is, and how big a voxel.
+#[derive(Debug, Clone, Copy)]
+struct Ground {
+    centre: Vec3,
+    voxel: f32,
+}
+
+/// Clear of nought, about it with a brick's edge through the ball, and below.
+const GROUNDS: [Ground; 3] = [
+    Ground { centre: Vec3::splat(48.0), voxel: 1.0 },
+    Ground { centre: Vec3::new(0.0, 3.25, -8.0), voxel: 0.25 },
+    Ground { centre: Vec3::new(-90.0, -64.0, 20.0), voxel: 1.7 },
+];
 
 /// A ball under a mask of every strength: free on one side, protected on the
 /// other, and between the two in grades, over and beside the ball. `inverted`
 /// turns it over.
-fn masked_ball(masked: bool, inverted: bool) -> Volume {
-    let mut volume = Volume::new(1.0);
-    volume.seed_sphere(CENTRE, RADIUS);
+fn masked_ball(ground: Ground, masked: bool, inverted: bool) -> Volume {
+    let mut volume = Volume::new(ground.voxel);
+    volume.seed_sphere(ground.centre, RADIUS * ground.voxel);
     if masked {
-        let (lo, hi) = (IVec3::splat(8), IVec3::splat(88));
-        volume.edit_mask(lo, hi, |voxel, _, _| ((voxel.x - 30) * 9).clamp(0, 255) as u8);
+        let middle = (ground.centre / ground.voxel).round().as_ivec3();
+        volume.edit_mask(middle - 40, middle + 40, |voxel, _, _| {
+            ((voxel.x - middle.x + 18) * 9).clamp(0, 255) as u8
+        });
         volume.mask_mut_unrecorded().set_inverted(inverted);
     }
     volume
@@ -50,14 +66,15 @@ fn one_after_another(volume: &mut Volume, solids: &[&dyn Solid], how: How) {
         );
     };
     for solid in solids {
-        let pad = Vec3::splat(reach + 1.0);
+        let size = volume.voxel_size();
+        let pad = Vec3::splat((reach + 1.0) * size);
         let (low, high) = solid.bounds();
         let (lo, hi) = volume.voxel_bounds(low - pad, high + pad);
         let mut before = crate::FieldRegion::new();
         volume.snapshot_before(lo, hi, &mut before);
         write(volume, lo, hi, &|voxel, value| {
-            let off = solid.distance(voxel.as_vec3());
-            if off >= reach || (off >= solid.sure() && off < OUTSIDE) {
+            let off = solid.distance(voxel.as_vec3() * size) / size;
+            if off >= reach || (off * size >= solid.sure() && off < OUTSIDE) {
                 value
             } else if how.cut {
                 taken_out(value, before.get(voxel), off, blend)
@@ -80,12 +97,15 @@ fn one_after_another(volume: &mut Volume, solids: &[&dyn Solid], how: How) {
 
 /// A cable that crosses itself and leaves the ball, with its ends, and a few
 /// of each other kind of solid, every other one in a mirror.
-fn with_solids(random: &mut Noise, then: impl FnOnce(&[&dyn Solid])) {
+fn with_solids(random: &mut Noise, ground: Ground, then: impl FnOnce(&[&dyn Solid])) {
+    let Ground { centre, voxel } = ground;
     let mut unit = || random.below(2001) as f32 / 1000.0 - 1.0;
-    let lender =
-        body(1.0, &[&Placed::on(Form::Box, CENTRE, Vec3::Y, Vec3::X, 9.0, 0.0).expect("a box")]);
+    let lender = body(
+        voxel,
+        &[&Placed::on(Form::Box, centre, Vec3::Y, Vec3::X, 9.0 * voxel, 0.0).expect("a box")],
+    );
     let extent = lender.surface_bounds().expect("a body with a surface");
-    let radius = 1.0 + unit().abs() * 2.0;
+    let radius = (1.0 + unit().abs() * 2.0) * voxel;
     let (turns, tilt) = (1.5 + unit(), unit());
     let points: Vec<Vec3> = (0..=24)
         .map(|step| {
@@ -93,26 +113,34 @@ fn with_solids(random: &mut Noise, then: impl FnOnce(&[&dyn Solid])) {
             let turn = along * turns * std::f32::consts::TAU;
             let (sin, cos) = turn.sin_cos();
             let out = Vec3::new(cos, sin * tilt.cos(), sin * tilt.sin() + along * 0.6);
-            CENTRE + out.normalize() * (RADIUS + along * 9.0)
+            centre + out.normalize() * (RADIUS + along * 9.0) * voxel
         })
         .collect();
     let steps: Vec<Step> =
         points.windows(2).map(|run| Step { from: run[0], to: run[1], radius }).collect();
     let end = End::Ball.piece(points[24], points[24] - points[23], radius);
     let towards = Vec3::new(unit(), unit(), unit()).normalize();
-    let at = CENTRE + towards * RADIUS;
+    let at = centre + towards * RADIUS * voxel;
     let placed: Vec<Placed> = Form::ALL
         .iter()
         .filter_map(|form| {
-            Placed::on(*form, at, towards, Vec3::X, 5.0 + 6.0 * unit().abs(), unit() * 0.4)
+            Placed::on(
+                *form,
+                at,
+                towards,
+                Vec3::X,
+                (5.0 + 6.0 * unit().abs()) * voxel,
+                unit() * 0.4,
+            )
         })
         .collect();
-    let lent = Lent::on(&lender, extent, at, towards, Vec3::Z, 4.0 + 4.0 * unit().abs(), 0.0);
+    let lent =
+        Lent::on(&lender, extent, at, towards, Vec3::Z, (4.0 + 4.0 * unit().abs()) * voxel, 0.0);
     let mut solids: Vec<&dyn Solid> = steps.iter().map(|step| step as &dyn Solid).collect();
     solids.extend(end.iter().map(|end| end as &dyn Solid));
     solids.extend(placed.iter().map(|placed| placed as &dyn Solid));
     solids.extend(lent.iter().map(|lent| lent as &dyn Solid));
-    let flip = Flip::mirror(Vec3::new(1.0, -1.0, 1.0), CENTRE);
+    let flip = Flip::mirror(Vec3::new(1.0, -1.0, 1.0), centre);
     let twins: Vec<Mirrored<'_>> = solids.iter().map(|of| Mirrored::new(*of, flip)).collect();
     let all: Vec<&dyn Solid> = solids
         .iter()
@@ -126,40 +154,44 @@ fn with_solids(random: &mut Noise, then: impl FnOnce(&[&dyn Solid])) {
 }
 
 /// One pass over many solids leaves what each in turn leaves, every voxel
-/// asked, and the same undo: a cable that crosses itself, each form, a body
+/// asked, and one call for each the same undo, which takes it back: a cable that crosses itself, each form, a body
 /// lent, some mirrored; added and cut, at every width of join; free, and
-/// under a mask of every strength either way up; and again after a stroke has
-/// already added something.
+/// under a mask of every strength either way up; about nought and below it, at
+/// three sizes of voxel; and after a stroke has already added something.
 #[test]
 fn many_solids_in_one_pass_are_what_each_in_turn_is() {
     let mut random = Noise::seeded(586);
     for round in 0..15 {
         let how = How { cut: round % 2 == 1, blend: [0.0, 1.0, 2.0, 3.5, MOST_BLEND][round % 5] };
         let (masked, inverted) = (round % 3 > 0, round % 3 == 2);
-        with_solids(&mut random, |solids| {
-            let what = format!("round {round}, {how:?}, masked {masked}, inverted {inverted}");
+        let ground = GROUNDS[round / 5];
+        with_solids(&mut random, ground, |solids| {
+            let what =
+                format!("round {round}, {ground:?}, {how:?}, masked {masked}, inverted {inverted}");
             let run = |join: Joined| {
-                let mut volume = masked_ball(masked, inverted);
+                let mut volume = masked_ball(ground, masked, inverted);
                 volume.begin_stroke();
                 // The first of them the other way about, so that the stroke
                 // has something of its own in it.
                 join(&mut volume, &solids[..3], How { cut: !how.cut, ..how });
                 join(&mut volume, solids, how);
-                volume.end_stroke().expect("an edit");
-                volume
+                let undo = volume.end_stroke().expect("an edit");
+                (volume, undo)
             };
-            let pass = run(&|volume, solids, how| Join::new().add_all(volume, solids, how));
-            let rule = run(&one_after_another);
+            let (mut pass, undo) =
+                run(&|volume, solids, how| Join::new().add_all(volume, solids, how));
+            let (rule, _) = run(&one_after_another);
             assert_same_bits(&pass, &rule, &what);
             let each = |volume: &mut Volume, solids: &[&dyn Solid], how| {
                 solids.iter().for_each(|solid| Join::new().add(volume, *solid, how));
             };
-            let each = run(&each);
+            let (each, of_each) = run(&each);
             assert_same_bits(&pass, &each, &what);
-            assert!(
-                !crate::testing::same_field(&pass, &masked_ball(masked, inverted)),
-                "{what}: nothing"
-            );
+            assert_eq!((undo.len(), undo.bytes()), (of_each.len(), of_each.bytes()), "{what}");
+            let start = masked_ball(ground, masked, inverted);
+            assert!(!crate::testing::same_field(&pass, &start), "{what}: nothing");
+            pass.apply_edit(undo);
+            assert!(crate::testing::same_field(&pass, &start), "{what}: the undo");
         });
     }
 }
@@ -208,6 +240,30 @@ fn what_a_block_is_said_to_be_is_true_of_every_voxel_of_it() {
         }
     }
     assert!(said[0] > 1000 && said[1] > 1000, "far and sunk: {said:?}");
+}
+
+/// The softest join of a long cable, most of which is its wide part, tells how
+/// far it is to its end, and is stopped on the way.
+#[test]
+fn the_softest_join_of_many_solids_stops_part_way() {
+    use crate::progress::Progress;
+    let ground = GROUNDS[0];
+    with_solids(&mut Noise::seeded(8), ground, |solids| {
+        let joined = |progress: &Progress| {
+            let mut volume = masked_ball(ground, false, false);
+            volume.begin_stroke();
+            let how = How { cut: false, blend: MOST_BLEND };
+            Join::new().add_all_telling(&mut volume, solids, how, progress.whole())
+        };
+        let whole = Progress::default();
+        assert!(joined(&whole).is_some());
+        assert_eq!(whole.thousandths(), 1000, "not all of it was told");
+        for at in [1, 300, 700] {
+            let stopped = Progress::that_stops_at(at);
+            assert!(joined(&stopped).is_none(), "stopped at {at}, and it was joined");
+            assert!(stopped.thousandths() < 1000, "stopped at {at}, and all of it was done");
+        }
+    });
 }
 
 /// Solids joined as a body are told a step each, however they are shared out,

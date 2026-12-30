@@ -534,15 +534,27 @@ pub(super) fn too_small(held: bool) -> &'static str {
 
 /// From how much work ([`Join::work_of`]) a cable is joined beside the window
 /// and not in the press: about 80 ms of it at the 8 ns a voxel measured
-/// (`docs/PERFORMANCE.md`, issue 586), which with the remesh and the entry
+/// on 4 threads (`docs/PERFORMANCE.md`, issue 586), which with the remesh and the entry
 /// after it is the 100 ms a press may take.
 const LONG_JOIN: u64 = 10_000_000;
 
-/// The pieces of a gesture, and their mirrors, as solids.
+/// Where the mirrors of the pieces come in their order, which under a mask in
+/// grades tells in what is laid.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Mirrors {
+    /// After all the pieces: a body of its own.
+    Last,
+    /// Each piece's after it: joined to the body in hand, as a drag does.
+    WithEach,
+}
+
+/// The pieces of a gesture, and their mirrors where `mirrors` has them, as
+/// solids.
 pub(super) fn with_solids<R>(
     pieces: &[Piece],
     source: Option<&Ready>,
     flips: &[hani_core::Flip],
+    mirrors: Mirrors,
     then: impl FnOnce(&[&dyn Solid]) -> R,
 ) -> R {
     let lent: Vec<Lent<'_>> = pieces
@@ -560,7 +572,7 @@ pub(super) fn with_solids<R>(
             _ => None,
         })
         .collect();
-    let mut solids: Vec<&dyn Solid> = Vec::new();
+    let mut solids: Vec<&dyn Solid> = Vec::with_capacity(pieces.len());
     for piece in pieces {
         match piece {
             Piece::Placed(placed) => solids.push(placed),
@@ -573,36 +585,16 @@ pub(super) fn with_solids<R>(
         .iter()
         .flat_map(|solid| flips.iter().map(|flip| Mirrored::new(*solid, *flip)))
         .collect();
-    solids.extend(twins.iter().map(|twin| twin as &dyn Solid));
-    then(&solids)
-}
-
-/// The pieces of a laid cable as solids, each and then its mirrors, which is
-/// the order a drag lays them in.
-pub(super) fn with_pieces<R>(
-    pieces: &[Piece],
-    flips: &[hani_core::Flip],
-    then: impl FnOnce(&[&dyn Solid]) -> R,
-) -> R {
-    let solids: Vec<&dyn Solid> = pieces
-        .iter()
-        .filter_map(|piece| match piece {
-            Piece::Placed(placed) => Some(placed as &dyn Solid),
-            Piece::Step(step) => Some(step),
-            // Set down whole, by `set_map` and `set_down`.
-            Piece::Lent(_) | Piece::Map(_) => None,
-        })
-        .collect();
-    let twins: Vec<Mirrored<'_>> = solids
-        .iter()
-        .flat_map(|solid| flips.iter().map(|flip| Mirrored::new(*solid, *flip)))
-        .collect();
-    let all: Vec<&dyn Solid> = (solids.iter().enumerate())
-        .flat_map(|(at, solid)| {
-            let its = &twins[at * flips.len()..(at + 1) * flips.len()];
-            std::iter::once(*solid).chain(its.iter().map(|twin| twin as &dyn Solid))
-        })
-        .collect();
+    let twin = |twin| twin as &dyn Solid;
+    let all: Vec<&dyn Solid> = match mirrors {
+        Mirrors::Last => solids.iter().copied().chain(twins.iter().map(twin)).collect(),
+        Mirrors::WithEach => (solids.iter().enumerate())
+            .flat_map(|(at, solid)| {
+                let its = &twins[at * flips.len()..(at + 1) * flips.len()];
+                std::iter::once(*solid).chain(its.iter().map(twin))
+            })
+            .collect(),
+    };
     then(&all)
 }
 
@@ -922,7 +914,9 @@ impl Hani {
         // Through the door: a Smooth held over the field is finished first.
         // See `hani_core::brush::door`.
         let mut field = self.brush_scratch.settle(self.doc.active_volume_mut());
-        with_pieces(pieces, twins.copies(), |solids| join.add_all(&mut field, solids, how));
+        with_solids(pieces, None, twins.copies(), Mirrors::WithEach, |solids| {
+            join.add_all(&mut field, solids, how)
+        });
     }
 
     /// Draw what the gesture holds, coarse, without touching the body. See
@@ -930,7 +924,7 @@ impl Hani {
     fn preview_pieces(&mut self) {
         let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
         let AddState { lent, pieces, preview, .. } = &mut self.inserts;
-        *preview = with_solids(pieces, lent.as_deref(), twins.copies(), |solids| {
+        *preview = with_solids(pieces, lent.as_deref(), twins.copies(), Mirrors::Last, |solids| {
             super::insert_preview::coarse_mesh(solids)
         });
         self.refresh_overlay();
@@ -994,7 +988,9 @@ impl Hani {
         let onto =
             joins.then(|| Onto { body: self.doc.active_volume(), blend: self.inserts.blend });
         let drawn = |flips: &[hani_core::brush::Flip]| {
-            with_solids(&pieces, None, flips, |solids| surface_of(solids, cell, onto))
+            with_solids(&pieces, None, flips, Mirrors::Last, |solids| {
+                surface_of(solids, cell, onto)
+            })
         };
         self.inserts.preview =
             if repeated { copied(drawn(&[]), twins.copies()) } else { drawn(twins.copies()) };
@@ -1019,7 +1015,7 @@ impl Hani {
         // until it is done (`app/placed.rs`).
         let alone = self.inserts.separate || self.inserts.what == Some(Insert::Hung);
         let how = if alone { How::ADD } else { self.inserts.how() };
-        let work = with_pieces(pieces, twins.copies(), |solids| {
+        let work = with_solids(pieces, None, twins.copies(), Mirrors::WithEach, |solids| {
             Join::work_of(self.doc.active_volume(), solids, how)
         });
         work >= self.inserts.long_join
@@ -1044,10 +1040,12 @@ impl Hani {
         let Some(what) = self.inserts.what.filter(|what| what.is_cable()) else {
             return true;
         };
-        self.inserts.cut = direction == BrushDirection::Subtract;
+        let cuts = direction == BrushDirection::Subtract;
+        let cut = std::mem::replace(&mut self.inserts.cut, cuts);
         let pieces = self.cable_pieces(points, closed);
         let long = self.is_long_to_join(&pieces);
         if long && self.still_at_long_work() {
+            self.inserts.cut = cut;
             return false;
         }
         // The shape placed by the last drag is done: joined now, as at a
@@ -1332,7 +1330,9 @@ impl Hani {
         let voxel_size = self.doc.voxel_size();
         let source = self.inserts.lent.as_deref();
         let made = stamped.unwrap_or_else(|| {
-            with_solids(&pieces, source, twins.copies(), |solids| solid::body(voxel_size, solids))
+            with_solids(&pieces, source, twins.copies(), Mirrors::Last, |solids| {
+                solid::body(voxel_size, solids)
+            })
         });
         if made.world_bounds().is_none() {
             self.status = match (only_lowers, self.inserts.cut) {

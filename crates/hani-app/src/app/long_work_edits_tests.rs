@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The merge, the cuts, the splits, the revolve and a long cable as long works (issue 679): what each
-//! leaves, and what may happen to the document between the press and the
-//! landing. What holds of every long work, whichever it is, is in
+//! The merge, the cuts, the splits, the revolve and a long cable as long works
+//! (issue 679): what each leaves, and what may happen to the document between
+//! the press and the landing. What holds of every long work, whichever it is, is in
 //! `long_work_tests.rs`, whose document and helpers these use.
 
 use hani_core::PrimitiveKind;
@@ -582,8 +582,8 @@ fn each_waits_for_the_workbench_to_be_left() {
 }
 
 /// While another long work runs a press is refused, at once and saying what
-/// runs, and that one is not lost by it. A cut, a revolve and a cable whose line is
-/// kept up in Edit keep it, for the press that comes after.
+/// runs, and that one is not lost by it. A cut, a revolve and a cable whose line
+/// is kept up in Edit keep it, for the press that comes after.
 #[test]
 fn a_press_while_another_runs_is_refused_and_keeps_the_line() {
     for work in ALL {
@@ -608,8 +608,11 @@ fn a_press_while_another_runs_is_refused_and_keeps_the_line() {
             update(&mut app, Message::SmoothBody(SmoothBodyMessage::Applied));
             work.press(&mut app);
             if edit {
+                // As a cable that was cut would leave it, and this one adds.
+                app.inserts.cut = true;
                 update(&mut app, Message::Sketch(SketchMessage::Apply));
                 assert!(app.sketch.sketcher.editing(), "{work:?}: the line went");
+                assert!(app.inserts.cut, "{work:?}: a refusal changed what is in hand");
             }
             assert!(app.status.starts_with("still smoothing "), "{work:?}: {}", app.status);
             if work == Work::Split {
