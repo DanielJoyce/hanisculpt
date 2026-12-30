@@ -316,7 +316,7 @@ impl Brush {
             // The two that do nothing but blend toward a plane.
             plane: matches!(kind, BrushKind::Clay | BrushKind::Flatten)
                 .then_some(Plane { point: plane_point, normal: stroke_normal }),
-            covered: None,
+            layer: false,
         };
         let decide = |preview: &BrickPreview| verdict.of(preview);
 
