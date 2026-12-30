@@ -89,15 +89,14 @@ The controls in this table are not drawn in a browser, where they would
 do nothing, and a panel left with nothing in it is not drawn either. One
 function, `in_browser::drawn` (`crates/hani-app/src/app/in_browser.rs`),
 says it for each, and a desktop test asks it both ways (issue 270, piece
-5). The table is not every control that is inert in a browser: the Help
-menu's *Snip and report...* is drawn there greyed, and the pickers named
-under "Not done" below are drawn and give no bytes.
+5).
 
 | Not drawn in a browser | Why |
 |---|---|
 | Preferences' PEN and TABLET BUTTONS | the pen is read from the compositor or the operating system, which the browser build does not reach, and a pointer brings no pressure, tilt or button |
 | Preferences' SPACEMOUSE | the same: the browser build has no reader for it |
-| *Check for updates* and *Offer it again*, in Preferences, the Help menu and on the welcome screen | the updater is inert there, as above |
+| *Check for updates* and *Offer it again*, in Preferences, the Help menu and on the welcome screen, and the Help menu's offer of a build | the updater is inert there, as above |
+| The Help menu's *Snip and report...*, and its key on the shortcuts card | WebGPU gives iced no screenshot to mark up |
 | *Welcome screen on startup*, and the welcome screen's *Show this screen on startup* | no setting is kept, and it is read only at startup |
 | *Worker threads* and *Measure* | one core, and the count is read only at the next start |
 | THIS APPLICATION | the three above are all it holds |

@@ -239,9 +239,13 @@ as it was. A number typed and not entered is not in use yet.
   - A stroke laid along a sketched line: *Lazy* and *Size from pressure*.
   - Cut: all of the brush's controls but the mirror planes. Measure: all
     of them.
+  - *Pick from model*, until the press that takes the colour: all of the
+    brush's controls, and not the touch's own. That press paints nothing.
   - *Feature size* and *Depth*, while the pattern is None.
 
-  Flatten and Clay level to a plane and take no tilt from the pen.
+  A brush that levels to a plane takes no tilt from the pen: Flatten, Clay,
+  and any of your own with *Level* above zero in EFFECT. Under the mask the
+  tilt turns the pattern, so it does nothing while the pattern is None.
 
   In Transform and Print the brush's controls are not shown at all.
 - **X**, **Y** and **Z** mirror strokes across a plane. Symmetry is each
@@ -577,6 +581,12 @@ With the Transform tool up, press a folder's row to move, turn or scale
 everything in it at once with the gizmo; press a body's row to go back to
 moving that body alone.
 
+A drag of the gizmo goes in steps: a move in whole voxels, a turn in quarter
+turns, and a scale in twentieths of the size. Hold **Shift** to go freely. Moves
+and turns in steps keep the surface exactly as it is, unless the body has been
+scaled, or moved or turned freely, since the gizmo was taken up. The status
+line says *exact*, or *will resample*, as you drag.
+
 **+**, **−** and **∩** in COMBINE, on the Model tab of Sculpt, Transform
 and Print, put the active body and
 the body below it into a new combining folder. While you work on a row of
@@ -841,6 +851,6 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
 
 **?** on the keyboard shows every key on one card.
 
-**Ctrl ?** snips a part of the window to report: drag across it, draw on it,
+**Ctrl ?**, which a browser does not have, snips a part of the window to report: drag across it, draw on it,
 say what should be different, and open an issue on GitHub with the picture on
 the clipboard to paste in.
