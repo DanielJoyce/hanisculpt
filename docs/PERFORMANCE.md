@@ -8193,5 +8193,18 @@ one run each, worst (and mean): laid, 0.25 mm, 21.1 ms (12.4) before and 19.8 (1
 laid, 1 mm, 17.6 (8.2) and 9.6 (6.1). What is left of the thin one's is its surface, 11 ms.
 A hung line through space is not dropped, and its picture was not touched.
 
+**One shape alone costs a little more.** The pass lists what is to be done to each block
+before it writes, which for one solid is work for nothing. `insert_profile`, both versions
+built first and run in turn, three times each, milliseconds to set down a move:
+
+| Shape, voxels to its edge, join | Before | After |
+|---|---:|---:|
+| Ball, 12, 1 voxel | 0.54 to 0.62 | 0.73 to 0.79 |
+| Ball, 40, 1 voxel | 2.26 to 2.37 | 2.50 to 2.66 |
+| Box, 40, 1 voxel | 3.47 to 3.67 | 3.57 to 3.92 |
+| Ball, 40, 8 voxels | 28.3 to 31.4 | 27.8 to 30.7 |
+
+The field left is the same, by the sum it prints.
+
 **Not done:** a wide join of a long cable quicker than its runs one by one, above. What a
 hung cable costs when it is joined, at the next press, was not measured.
