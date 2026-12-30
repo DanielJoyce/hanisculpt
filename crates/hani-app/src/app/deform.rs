@@ -129,10 +129,6 @@ impl Hani {
         let state = self.deform;
         let kind = state.kind;
         let amount = state.amount();
-        let shown = match kind {
-            DeformKind::Twist | DeformKind::Bend => format!("{amount:.0}°"),
-            DeformKind::Taper => format!("x {amount:.2}"),
-        };
         let step = match kind {
             DeformKind::Twist | DeformKind::Bend => 5.0,
             DeformKind::Taper => 0.05,
@@ -141,6 +137,21 @@ impl Hani {
             DeformKind::Twist => "deform.twist",
             DeformKind::Bend => "deform.bend",
             DeformKind::Taper => "deform.taper",
+        };
+        let amount = crate::ui::number(
+            &self.drafts,
+            key,
+            "Amount",
+            amount,
+            DeformState::range(kind),
+            |value| Message::Deform(DeformMessage::Amount(value)),
+        )
+        .step(step);
+        let amount = match kind {
+            DeformKind::Twist | DeformKind::Bend => {
+                amount.shown(format!("{:.0}", state.amount())).unit("°")
+            }
+            DeformKind::Taper => amount.times(),
         };
         column![
             crate::ui::segmented_tips(
@@ -158,17 +169,7 @@ impl Hani {
             ]
             .spacing(theme::S2)
             .align_y(iced::Alignment::Center),
-            crate::ui::number(
-                &self.drafts,
-                key,
-                "Amount",
-                amount,
-                DeformState::range(kind),
-                |value| Message::Deform(DeformMessage::Amount(value)),
-            )
-            .step(step)
-            .shown(shown)
-            .trailing(crate::ui::tip(
+            amount.trailing(crate::ui::tip(
                 crate::ui::button_secondary("Apply", Some(Message::Deform(DeformMessage::Applied))),
                 "Deform the active body",
             )),

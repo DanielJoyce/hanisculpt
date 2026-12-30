@@ -176,7 +176,8 @@ impl Hani {
                 move |mm| changed(FormMessage::DetailSizeChanged(mm)),
             )
             .step(0.1)
-            .shown(format!("{:.1} mm", form.detail_mm)),
+            .shown(format!("{:.1}", form.detail_mm))
+            .unit(" mm"),
             crate::ui::number(
                 &self.drafts,
                 "form.bulk",
@@ -186,7 +187,8 @@ impl Hani {
                 move |mm| changed(FormMessage::AmountChanged(mm)),
             )
             .step(0.05)
-            .shown(format!("{:+.2} mm", form.amount_mm))
+            .shown(format!("{:+.2}", form.amount_mm))
+            .unit(" mm")
             .trailing(apply(FormMessage::BulkApplied)),
             crate::ui::number(
                 &self.drafts,
@@ -197,7 +199,8 @@ impl Hani {
                 move |gain| changed(FormMessage::GainChanged(gain)),
             )
             .step(0.05)
-            .shown(format!("x {:.2}", form.gain))
+            .shown(format!("{:.2}", form.gain))
+            .times()
             .trailing(apply(FormMessage::DetailGainApplied)),
             // The shell, which was the last row here, heads HOLLOW AND
             // EXTRACT now (issue 270): `app/model_tab.rs`.

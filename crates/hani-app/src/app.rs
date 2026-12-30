@@ -860,6 +860,9 @@ pub struct Hani {
     /// measured again ([`Hani::refresh_model_radius`]), so a stroke with the
     /// panel shut does not pay for it.
     longest_mm: std::cell::OnceCell<f32>,
+    /// Whether the press being handed round the interface landed where the
+    /// cards that are up are left to it. See `ui/presses.rs`.
+    press_kept: std::cell::Cell<bool>,
     /// What this session has done, for a bug report.
     breadcrumbs: crate::breadcrumbs::Breadcrumbs,
     /// The status line as it was when it was last recorded as a breadcrumb.
@@ -2510,6 +2513,7 @@ impl Hani {
             dynamic_radius: false,
             model_radius: ball_mm,
             longest_mm: std::cell::OnceCell::new(),
+            press_kept: std::cell::Cell::new(false),
             breadcrumbs: crate::breadcrumbs::Breadcrumbs::new(),
             crumbed_status: String::new(),
             said: said::Said::default(),
@@ -3337,6 +3341,9 @@ impl Hani {
             Message::LibraryKey(index) => return self.library_key(index),
             Message::KeyMenuOpened(place) => self.key_menu = Some(place),
             Message::KeyMenuClosed => self.key_menu = None,
+            Message::PressedElsewhere => {
+                self.put_the_cards_away();
+            }
             Message::KeyPut(key) => self.put_on_key(key),
             Message::PreferencesOpened => {
                 self.top_menu = None;
@@ -3521,7 +3528,9 @@ impl Hani {
             Message::TopMenuToggled(which) => {
                 // Clicking the open one closes it, which is what a menu bar
                 // does everywhere.
-                self.top_menu = (self.top_menu != Some(which)).then_some(which);
+                let open = self.top_menu != Some(which);
+                self.put_the_cards_away();
+                self.top_menu = open.then_some(which);
             }
             Message::DiagnosticsCopied => {
                 let report = self.diagnostics();
@@ -4425,6 +4434,8 @@ impl Hani {
 mod both_views_tests;
 #[cfg(test)]
 mod camera_tests;
+#[cfg(test)]
+mod cards_up_tests;
 #[cfg(test)]
 mod cut_tests;
 #[cfg(test)]
