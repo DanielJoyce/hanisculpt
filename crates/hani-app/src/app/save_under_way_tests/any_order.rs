@@ -3,7 +3,8 @@
 //! Saves over a few files, on a disk that holds some back and lets them go in
 //! any order (`app/saving.rs`, issue 747). Whatever was done meanwhile, a file
 //! that is opened has the newest work saved to it, and once all has landed so
-//! has every file, and a document that is marked as saved is in its file.
+//! has every file, a document's file is the last it was saved to, and one that
+//! is marked as saved is in it.
 //!
 //! One rule over random runs, and with it the runs that broke it.
 
@@ -56,6 +57,8 @@ struct Run {
     names: [PathBuf; NAMES],
     /// What was last saved to each file, the third being the first.
     newest: [u64; 2],
+    /// The document last saved, and the file it was saved to: that is its file.
+    last_saved: Option<(u64, usize)>,
     disk: Vec<Held>,
     tasks: Vec<BoxStream<Action<Message>>>,
     /// The file to choose, from *Open* until the chooser is up.
@@ -87,6 +90,7 @@ impl Run {
             it,
             names,
             newest,
+            last_saved: None,
             disk: Vec::new(),
             tasks: Vec::new(),
             to_choose: None,
@@ -105,6 +109,7 @@ impl Run {
     fn saved_to(&mut self, path: &Path) {
         let which = self.which(path);
         self.newest[which] = digest(&self.it.app);
+        self.last_saved = Some((self.it.app.document, which));
         self.since.push(which);
     }
 
@@ -287,7 +292,11 @@ impl Run {
         for (name, newest) in self.names.iter().zip(self.newest) {
             assert_eq!(in_file(name), newest, "{name:?} has older work: {}", app.status);
         }
-        if let Some(path) = app.project_path.as_deref().filter(|_| !app.unsaved) {
+        if let Some((_, file)) = self.last_saved.filter(|(document, _)| *document == app.document) {
+            let path = app.project_path.as_deref().expect("it was saved to a file");
+            assert_eq!(self.which(path), file, "not where it was last saved: {}", app.status);
+        }
+        if let Some(path) = app.project_path.as_deref().filter(|_| !app.document_unsaved()) {
             assert_eq!(digest(app), self.newest[self.which(path)], "{path:?}: {}", app.status);
         }
     }
