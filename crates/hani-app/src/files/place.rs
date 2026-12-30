@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Which file on the disk a path is, for whoever must know whether two paths
-//! are the same one: a save that is not to land over a later one, and a file
-//! opened that a save has still to reach (`app/saving.rs`, issue 747).
+//! are the same one: a save that is not to land over a later one, a file
+//! opened that a save has still to reach (`app/saving.rs`, issue 747), and the
+//! files of one export, which are not to be written over each other
+//! (`app/exporting.rs`, issue 515).
 //!
 //! `/home` and `/var/home` are one folder on some systems, and a person's own
 //! links make others. So a path is taken to its folder's one true name

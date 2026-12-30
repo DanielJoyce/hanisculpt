@@ -5172,6 +5172,81 @@ build machine the test's processor time (`time`, the load about 8 to 15) went
 from about 38 s, the mean of four, to 17 to 18.5 s, three runs. No case is
 dropped, and no cap is changed.
 
+### A yardstick for the caps (2026-12-30, issue 881)
+
+Pull requests 875 and 876 went red on the caps with every test passed, on an
+EPYC 9V74 that was 24 to 28 in a hundred slower than that model usually is. So
+the caps go by how fast the runner is, and not by its processor's name: every
+six seconds or so, before it starts a test, `scripts/test_cost.py run` times
+`scripts/yardstick.rs`, and the caps are held against the middle of the times.
+
+**Measured** with eight Linux jobs of one commit (61ce6caa, run 52802274971),
+which fell on four models. The yardstick is the median of 131 to 214 readings
+a job, in milliseconds of processor time; the tests are in seconds of it.
+
+| Processor of the runner | Yardstick | Engine | Application | Offscreen | `hostile_meshes` |
+|---|---:|---:|---:|---:|---:|
+| AMD EPYC 9V45 | 20.4 | 405 | 806 | 134 | 13.5 |
+| AMD EPYC 9V45 | 20.5 | 417 | 816 | 136 | 13.8 |
+| AMD EPYC 9V45 | 21.2 | 427 | 838 | 135 | 14.2 |
+| AMD EPYC 9V45 | 22.4 | 441 | 892 | 138 | 14.4 |
+| Intel Xeon 6973P-C | 26.1 | 513 | 1,030 | 147 | 19.8 |
+| AMD EPYC 9V74 | 28.4 | 576 | 1,117 | 174 | 20.2 |
+| AMD EPYC 9V74 | 28.6 | 579 | 1,124 | 176 | 20.4 |
+| AMD EPYC 7763 | 34.9 | 726 | 1,397 | 211 | 26.9 |
+
+Over the yardstick, the engine's seconds are within 3.3 in a hundred of their
+mean in every job and the application's within 1.1. The offscreen tests' are 9
+under to 7 over: they go by it less steeply, so 28 s of their cap is fixed. The
+caps of the engine and the application are 11 to 17 in a hundred over these
+figures, the offscreen tests' 14 to 29 and `hostile_meshes`' 30 to 56, and at a
+model's least reading (below) no cap and no limit of one test is over what it
+was there. A test of 40 s is over its limit at every model's (arithmetic).
+
+**What the yardstick is.** Four pieces of work in one process: passes over a
+small cube of floats and over a large one, memory touched for the first time,
+and a table with many small allocations. Tried beside them and dropped: a loop
+of Python and a run of zlib, which were up to 9 in a hundred out for the
+application, and pairs of the four. **It is kept as it was measured:** built
+with two of the four alone, the large cube took a sixth less time and the table
+a quarter more. A new compiler may move it too, so a change of
+`rust-toolchain.toml` that turns the caps red wants this table again.
+
+**It does not fit every model.** On the container the agents build on (an Intel
+Xeon at 2.1 GHz) the engine took 22.8 to 24.2 s for each millisecond of it,
+against 19.7 to 20.8 on GitHub's four: just over the cap. So each model has a
+least reading (`AT_LEAST`), and a model with none has caps half as high again,
+with a warning. GitHub gives out three models that the eight jobs did not fall
+on; theirs are worked out from the caps they had, until a job there at its
+usual speed reads the yardstick.
+
+**A slow runner of a model that is usually faster** was not among the eight, and
+crowding the container (the engine's tests at two and at four a time, and at
+four beside two programs that go through memory) did not slow it. The jobs of
+the pull request fell on one. By then `main` had the brushes' pictures (below),
+which made the application's tests cheaper:
+
+| Processor of the runner | Yardstick | Engine | Application | Offscreen | `hostile_meshes` |
+|---|---:|---:|---:|---:|---:|
+| AMD EPYC 9V74, as usual | 28.6 | 561 | 967 | 176 | 21 |
+| **AMD EPYC 9V45, slow** | 29.3 | 576 | 1,000 | 189 | 20 |
+| Intel Xeon Platinum 8573C, slow | 34.3 | 678 | 1,177 | 188 | 26 |
+
+On the slow 9V45 the engine took 31 to 42 in a hundred more than in the four
+jobs above and the yardstick read 31 to 44 more. Every test passed, and by the
+caps before these it would have been red for two binaries: 576 s of 492 for the
+engine and 189 of 178 for the offscreen tests. The caps here were 675 and 210.
+(The 8573C is called slow by its engine, 678 s where another job of the day
+took 538.)
+
+The application's seconds are 33.8 to 34.3 for each millisecond in these three,
+where they were 39.3 to 40.0, so its cap is 975 for the 1,125 that the eight jobs
+gave: 14 in a hundred over (arithmetic).
+
+**What it costs:** a reading every six seconds over the 412 to 699 s that the
+eight test steps took is 1.4 to 4.1 s of processor time (arithmetic; the eight
+read it every three).
+
 ### The brushes' pictures (2026-12-30)
 
 What "What a test's start reads" could not account for. Each test was run in one shared
@@ -8146,6 +8221,42 @@ over. Twenty of them, milliseconds a stamp, by a probe of the review of pull req
 871 (best of three or four, load 3.6 to 3.9): Draw at 48, 4.7 before and 10.9 after;
 Draw at 100, 33 and 77; Draw with half a smooth at 100, 45 and 103. In a row of spaced
 dabs at 100: Draw 61.8 and 62.8, Clay 61.9 and 67.8.
+
+### An edit that reads from more than a brick away (2026-12-30, issue 874)
+
+Not a change made for speed. A brick of one value was asked about the 26 bricks beside
+it however far the edit reads, and so was left as it was where something two bricks off
+reached into it. It is asked about as many as the reach crosses. The other way, to visit
+such a brick whole, was built and measured beside it. `what_a_layer_costs` with these
+sizes, a dozen stamps in a row on a ball of 150, milliseconds a stamp, best of three,
+two runs of each, three threads (what `scripts/cargo-serial.sh test` gives one; one
+thread takes about three times as long):
+
+| Brush | Size, strength | Before (wrong) | Asked as far as it reads | Visited whole |
+|---|---|---:|---:|---:|
+| Draw | 48, 0.3 | 8.7 to 9.1 | 8.9 to 9.3 | 9.3 to 9.4 |
+| Draw | 84, 0.8 | 48.9 to 49.8 | 52.8 to 53.0 | 57.9 to 58.4 |
+| Draw | 100, 0.8 | 73.9 to 76.1 | 84.9 to 85.4 | 96.1 to 96.5 |
+| Clay | 100, 0.8 | 57.6 to 59.0 | 58.1 to 59.1 | 59.1 to 59.2 |
+| Draw with half a smooth | 100, 0.8 | 158.4 to 161.2 | 188.7 to 190.2 | 179.5 to 189.6 |
+
+An edit that reads no more than a brick away asks what it asked. The blur of a layer
+that smooths is made over more than that from a size of about 45 voxels, and over 88 at
+100. How far such a layer has to ask was counted against the same strokes with nothing
+skipped, 300 of them, of one or two dabs whose size a pen changes:
+
+| The blur's part of the reach | Strokes that differ | Most, voxels |
+|---|---:|---:|
+| In full | 0 | 0 |
+| All of it cut to a brick, as before | 10 | 2.4 |
+| The larger of the push and a brick | 9 | 3.2 |
+| The push, and a brick more for the blur | 1 | 0.000002 |
+
+and 1.9 for the last of them in 400 of two or three dabs. So a layer that smooths and
+does anything else asks in full. Smooth by itself is left as it was, at a brick: in full
+it was 129.9 to 134.7 ms at 100 and 0.8, and 105.0 to 105.5 as it is. It is out by up to
+0.96 of a voxel in those 400, by up to 2.17 in 16 of 40 strokes of twelve dabs whose size
+and pressure rise and fall together, and by 0.00001 where one dab is all there is.
 
 ### A long cable, laid in one pass (2026-12-30, issue 586)
 
