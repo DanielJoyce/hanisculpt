@@ -49,41 +49,37 @@
 //! everywhere else it is empty, and holds the far end of the band, not a
 //! small distance that a later brush could bring out as a sheet.
 //!
-//! The side of the body is then a step, where the difference passes
-//! [`DIFFERS`], and not a slope: at its thinnest the body is [`DIFFERS`]
-//! over the surface and [`ROOT`] under it, two voxels, which is more than
-//! a voxel is from corner to corner (arithmetic: the square root of
-//! three), so that a sheet of it has voxels inside it whichever way it
-//! lies across the grid. A wedge thinning to nothing was worked through
-//! first and dropped on paper: where it is under a voxel thick, which
-//! voxels fall inside it turns on how the surface lies across the grid,
-//! and its edge is a fringe of specks.
+//! # The side
+//!
+//! The side is where the difference passes [`DIFFERS`]. At its thinnest the
+//! body is that much over the surface and [`ROOT`] under it, two voxels, which
+//! is more than a voxel is from corner to corner (arithmetic: the square root
+//! of three), so that a sheet of it has voxels inside it whichever way it lies
+//! across the grid. A wedge thinning to nothing has not: which voxels fall
+//! inside it turns on how the surface lies, and its edge is a fringe of specks.
+//!
+//! It was a step, inside or three voxels clear, and a body whose side is a step
+//! is no distance field there: a ray at it could go through (issue 284). Now a
+//! voxel says how far it is from where the difference is [`DIFFERS`], by how
+//! fast the difference changes there ([`side`]), which moves no voxel in or
+//! out; and the bricks that hold a side are put right by the pass the brushes
+//! have for that ([`put_right`]).
 //!
 //! # No speck
 //!
 //! A map with a grain to it raises a great many places by a fraction of a
-//! voxel, each of which would be a crumb of its own. A piece is kept only
-//! if somewhere it **stands proud**: it holds a voxel at which the stroke
-//! raised the surface by more than a voxel, read either of the two ways
-//! [`PROUD`] says. The pieces are found by going from each such voxel
-//! through its neighbours that are inside ([`keep_what_stands_proud`]). So
-//! every piece of the result is one the map raised by more than a voxel
-//! somewhere, and a relief that nowhere raises the surface by a voxel
+//! voxel, each of which would be a crumb of its own. A piece, the voxels inside
+//! that reach each other across faces, is kept only if somewhere it **stands
+//! proud**: a point of it, or of the surface now beside it, has no point of the
+//! body before within [`PROUD`] (`lifted/proud.rs`). And it has more than a
+//! handful of voxels. So a relief that nowhere raises the surface by a voxel
 //! leaves nothing at all: a body with no brick in it.
 //!
-//! **By how far the surface rose, and not by how deep a voxel came to
-//! be.** The rule was at first a voxel that had been outside the body and
-//! was more than a voxel inside it, and that is kept or not by where the
-//! surface lies between two planes of voxels: see [`PROUD`], and
-//! `a_low_relief_on_a_flat_face_is_kept_wherever_the_face_lies`, which
-//! lifts a plateau from 1.2 to 2.6 voxels high off a flat face at five
-//! places across the grid and has it every time, where the first rule
-//! dropped eight of the fifteen that are 1.2, 1.5 and 1.8 voxels high.
-//!
-//! It is not a nicety. With the rule taken out, the Shingle that comes
-//! with the application, 64 voxels across on the tests' ball, is five
-//! pieces, four of them specks at the foot of its overhang (counted by
-//! `a_map_lifted_is_what_it_added_and_no_plate`).
+//! That is a distance, and three rules before it were not. How deep a voxel
+//! came to be turns on where the surface lies between two planes of voxels
+//! (issue 278); by how much the two fields differ, at a voxel or at the surface,
+//! is how far it moved only where both are distances, which under a stamp and on
+//! a body already shaped they are not (issues 306, 312 and 316).
 //!
 //! A speck's voxels are emptied. The band round it, the voxels outside it
 //! that say how near it was, is left where it is in a brick of a piece
@@ -102,18 +98,17 @@
 //! * the result has a mesh with no open edge, and no piece that does not
 //!   stand proud;
 //! * **the result united with the body before is the body the stroke
-//!   left**: wherever the stroke raised the surface, no point of the
-//!   surface it left is more than a voxel from that union. Measured, and
-//!   not counted in voxels the rules above pick out: along 33 by 33 lines
-//!   through each stamp's square, 0.61 of a voxel at the worst over the
-//!   three maps at four seats and the plateaus, and held to a voxel for
-//!   the maps drawn at random. Half a voxel of it is the construction's
-//!   own: the side of the body is where the two fields differ by
-//!   [`DIFFERS`], so a skirt that rises by less than that is left off.
+//!   left**: wherever the stroke raised the surface, no point of the surface
+//!   it left is two voxels from that union, along 33 by 33 lines through each
+//!   stamp's square. Half a voxel is the construction's own: the side of the
+//!   body is where the two fields differ by [`DIFFERS`], so a skirt that rises
+//!   by less is left off. On a grain of bumps 7 voxels across and under 2 high
+//!   it was 1.06 to 1.19 (issue 286);
+//! * no voxel near the result's surface reads three quarters of a voxel
+//!   further from it than it is.
 //!
-//! What is NOT in the result is a relief that nowhere rises by a voxel:
-//! there the union is the body before, and as far from what the stroke
-//! left as the relief is high.
+//! What is NOT in the result is a relief that nowhere rises by a voxel, and a
+//! crumb of a few voxels: there the union is the body before.
 //!
 //! For a map whose displacement is not nought at the edge of its square
 //! the same hold. Its edge is a cliff the shape of the square in the body
@@ -121,11 +116,14 @@
 //! cliff for a side.
 
 use contracts::debug_requires;
-use glam::{IVec3, Vec3};
+use glam::IVec3;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE};
+use crate::brick::{
+    APRON_DIM, BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE,
+};
+use crate::cavity::DIRECTIONS;
 use crate::volume::Volume;
 
 /// How far under the surface as it was the underside of what was added is,
@@ -142,54 +140,9 @@ pub const ROOT: f32 = 1.5;
 /// surface, and it is what leaves [`ROOT`] its voxel of band.
 pub const DIFFERS: f32 = 0.5;
 
-/// By how much the field now and the field before differ, in voxels, at a
-/// voxel inside a piece for the piece to be kept: somewhere the stroke
-/// raised the surface by more than this, or the piece is a speck.
-///
-/// **By how far the surface rose, and not by how deep a voxel is.** The
-/// rule was a voxel that had been outside the body and was more than a
-/// voxel inside it. Where the lowest voxels outside the old surface are
-/// `o` voxels over it, that asks for a rise of more than `1 + o`, and `o`
-/// is wherever the surface happens to lie between two planes of voxels: on
-/// a flat face along the grid it is one number for the whole face. The
-/// review of pull request 280 raised a plateau 1.8 voxels on such a face
-/// with `o` at 0.9, 441 voxels of it, and was handed a body with no brick
-/// in it. The difference of the two fields at a voxel is how far the
-/// surface moved there, wherever the voxel lies; the review tried this
-/// rule and it kept every one of its thirty flat faces.
-///
-/// **And read at the surface as well as under it** (issue 306). The
-/// difference of the two fields is how far the surface moved only where
-/// both are distances, and under a stamp the field now is not: under the
-/// top of a low bump leaning far over, 1.05 voxels off a ball, it fell by
-/// 0.76 over the first voxel down, so the two differed by 1.05 at the
-/// surface and by no more than 0.98 at any voxel under it, and the bump
-/// was dropped (measured by hand on the draw that
-/// `a_relief_that_rises_a_voxel_between_voxels_is_kept` lifts).
-/// Where the surface now crosses the edge between a voxel inside it and a
-/// neighbour across a face, the field now is nought, and the field before
-/// there, over how steep the field before is, is how far that point is
-/// from the surface before: how far the surface rose. It read 1.06 there,
-/// and for a film 0.75 of a voxel high, 0.75. So a voxel stands proud if
-/// the fields differ by more than this at it, or at a crossing on an edge
-/// out of it. Neither alone will do: the property test found a map turned
-/// inside out where the field now is steeper than a distance, and a voxel
-/// more than a voxel inside the body now that had been outside it, whose
-/// piece the surface alone dropped.
-///
-/// **Over how steep the field before is** (the review of pull request 311).
-/// The field before is a distance only on a body no stamp has been through.
-/// On a ball with a round bump released on it 1.5 voxels high, the field
-/// within three voxels of the bump's middle and of its surface is 1.0 to
-/// 1.62 as steep as a distance (measured by central differences), so the
-/// field before at the crossing read a plateau 0.9 of a voxel high laid on
-/// it as 1.008, and kept it, 1,015 voxels. Divided by how steep the field
-/// before is at the voxel ([`steepness`]) it reads the plateau's height
-/// again, and `a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing`
-/// holds it. Where the field before is flatter than a distance (over a
-/// narrow pit or a narrow bump) it is divided by one, not by less, so the
-/// division only ever shortens a reading: see [`steepness`]. The reading at
-/// the voxel is not divided: see issue 312.
+/// How far from the body before, in voxels, some point of a piece is for the
+/// piece to be kept: somewhere the stroke raised the surface by more than this,
+/// or the piece is a speck. See the module documentation and `lifted/proud.rs`.
 pub const PROUD: f32 = 1.0;
 
 /// Which part of a stroke's change is lifted off the body.
@@ -212,102 +165,6 @@ impl Lift {
     }
 }
 
-/// What one voxel of the lifted body holds, from what the body held there
-/// before the stroke and holds now.
-#[inline]
-fn lifted_voxel(before: f32, now: f32, sign: f32) -> f32 {
-    let (was, is) = (sign * before, sign * now);
-    if was - is <= DIFFERS {
-        return OUTSIDE;
-    }
-    is.max(-was - ROOT).clamp(INSIDE, OUTSIDE)
-}
-
-/// How far the surface now is outside the surface before, where it
-/// crosses the edge from a voxel inside the body now to a neighbour that is
-/// not, in units of the field before: the field before at the crossing.
-/// Divided by [`steepness`] it is a distance. Each is `(was, is)`, read the
-/// way round that adds. Nothing where the edge does not cross the surface
-/// now that way.
-#[inline]
-fn rose_at_surface((was, is): (f32, f32), (was_beside, is_beside): (f32, f32)) -> Option<f32> {
-    (is < 0.0 && is_beside >= 0.0).then(|| was + (was_beside - was) * (is / (is - is_beside)))
-}
-
-/// How steep the field before the stroke is at `voxel`: the length of its
-/// gradient, by central differences, in field per voxel, and never less
-/// than one. One where the field is a distance; up to 1.62 under the top
-/// of a bump stamped 1.5 voxels high (see [`PROUD`]).
-///
-/// Never less than one because the division is there to shorten a reading
-/// taken on a field steeper than a distance. On one flatter than a
-/// distance (over a narrow pit or a narrow bump, near the ridge between
-/// two sides and where the band is clamped) the reading undivided
-/// is already what the rule asked before the division, and dividing by
-/// less than one made films under a voxel read proud: the review of pull
-/// request 311 found 27 of 768 films under a voxel kept, up to 1,082
-/// voxels each. Never less than one, 2 are (two films on a carved groove,
-/// which this does not reach), and
-/// `a_relief_under_a_voxel_high_over_a_narrow_pit_leaves_nothing` holds it.
-/// It also stands for the field where it is too flat to read at all.
-fn steepness(volume: &Volume, voxel: IVec3) -> f32 {
-    let across = |step: IVec3| {
-        volume.sample_voxel_before(voxel + step) - volume.sample_voxel_before(voxel - step)
-    };
-    let steep = Vec3::new(across(IVec3::X), across(IVec3::Y), across(IVec3::Z)).length() * 0.5;
-    steep.max(1.0)
-}
-
-/// Which voxels of a lifted brick stand proud: inside the lifted body, and
-/// where the stroke raised the surface by more than [`PROUD`], read either
-/// way that [`PROUD`] says: the two fields at the voxel, or the field
-/// before where the surface now crosses an edge from the voxel to a
-/// neighbour across a face ([`rose_at_surface`]), over how steep the field
-/// before is at the voxel ([`steepness`]), which is read only where there
-/// is a crossing. A voxel at the inner end of the band is a band from the
-/// surface, and is read only the first way.
-fn proud_of(volume: &Volume, built: &Built, sign: f32) -> Bits {
-    const DIM: usize = BRICK_DIM;
-    let coord = built.coord;
-    let (was, is) = (volume.brick_before_stroke(coord), volume.brick(coord));
-    let read = |index: usize| (sign * value_at(was, index), sign * value_at(is, index));
-    let stride = [1, DIM, DIM * DIM];
-    let mut proud = Bits::default();
-    for index in (0..BRICK_VOXELS).filter(|index| built.inside(*index)) {
-        let here = read(index);
-        if here.0 - here.1 > PROUD {
-            proud.set(index);
-            continue;
-        }
-        if here.1 <= INSIDE {
-            continue;
-        }
-        let local = [index % DIM, index / DIM % DIM, index / (DIM * DIM)];
-        let at = coord.origin() + IVec3::new(local[0] as i32, local[1] as i32, local[2] as i32);
-        let mut steep = None;
-        let stands = (0..3).any(|axis| {
-            [false, true].into_iter().any(|up| {
-                let edge = if up { DIM - 1 } else { 0 };
-                let beside = if local[axis] != edge {
-                    read(if up { index + stride[axis] } else { index - stride[axis] })
-                } else {
-                    // Across the brick's face, in whatever brick is there.
-                    let mut voxel = at;
-                    voxel[axis] += if up { 1 } else { -1 };
-                    (sign * volume.sample_voxel_before(voxel), sign * volume.sample_voxel(voxel))
-                };
-                rose_at_surface(here, beside).is_some_and(|rose| {
-                    rose / *steep.get_or_insert_with(|| steepness(volume, at)) > PROUD
-                })
-            })
-        });
-        if stands {
-            proud.set(index);
-        }
-    }
-    proud
-}
-
 /// How many 64-bit words hold a bit for each voxel of a brick.
 const WORDS: usize = BRICK_VOXELS / 64;
 
@@ -316,10 +173,6 @@ const WORDS: usize = BRICK_VOXELS / 64;
 struct Bits(Vec<u64>);
 
 impl Bits {
-    fn all() -> Self {
-        Self(vec![u64::MAX; WORDS])
-    }
-
     #[inline]
     fn get(&self, index: usize) -> bool {
         self.0.get(index / 64).is_some_and(|word| word >> (index % 64) & 1 == 1)
@@ -334,12 +187,13 @@ impl Bits {
     }
 }
 
-/// One brick of what a stroke changed, lifted: what it holds, and which of
-/// its voxels stand proud.
+/// One brick of what a stroke changed, lifted.
 struct Built {
     coord: BrickCoord,
     brick: Brick,
-    proud: Bits,
+    /// Whether a side of what was added is near enough to a voxel of it to be
+    /// told there.
+    side: bool,
 }
 
 impl Built {
@@ -371,83 +225,155 @@ fn value_at(brick: Option<&Brick>, index: usize) -> f32 {
     }
 }
 
-/// One brick the stroke wrote, lifted, or nothing where none of it is part
-/// of what the stroke added.
-fn lift_brick(volume: &Volume, coord: BrickCoord, sign: f32) -> Option<Built> {
-    let (was, is) = (volume.brick_before_stroke(coord), volume.brick(coord));
-    let mut built = if let (Some(before), Some(now)) = (one_value(was), one_value(is)) {
-        let value = lifted_voxel(before, now, sign);
-        if value >= OUTSIDE {
-            return None;
-        }
-        if value < 0.0 && sign * (before - now) > PROUD {
-            return Some(Built { coord, brick: Brick::Uniform(value), proud: Bits::all() });
-        }
-        Built { coord, brick: Brick::Uniform(value), proud: Bits::default() }
-    } else {
-        // Nothing is made for a brick until a voxel of it is found to be
-        // part of what was added: most bricks a stamp writes are of the
-        // body's own surface round about, where it changed nothing.
-        let first = (0..BRICK_VOXELS).find(|index| {
-            lifted_voxel(value_at(was, *index), value_at(is, *index), sign) < OUTSIDE
-        })?;
-        let mut brick = Brick::dense_filled(OUTSIDE);
-        let values = brick.make_dense();
-        for (index, value) in values.iter_mut().enumerate().skip(first) {
-            *value = lifted_voxel(value_at(was, index), value_at(is, index), sign);
-        }
-        Built { coord, brick, proud: Bits::default() }
-    };
-    built.proud = proud_of(volume, &built, sign);
-    Some(built)
+/// The voxel at `index` of the brick at `coord`.
+fn voxel_at(coord: BrickCoord, index: usize) -> IVec3 {
+    const DIM: usize = BRICK_DIM;
+    let local = [index % DIM, index / DIM % DIM, index / (DIM * DIM)];
+    coord.origin() + IVec3::from_array(local.map(|at| at as i32))
 }
 
-/// For each voxel of each brick, whether it is in a piece that stands
-/// proud somewhere ([`PROUD`]): reached from a voxel that does, through
-/// neighbours across a face that are inside.
-fn keep_what_stands_proud(built: &[Built], slot_of: &FxHashMap<BrickCoord, usize>) -> Vec<Bits> {
-    const DIM: usize = BRICK_DIM;
-    let mut kept: Vec<Bits> = built.iter().map(|_| Bits::default()).collect();
-    let mut reached: Vec<(u32, u32)> = Vec::new();
-    for (slot, brick) in built.iter().enumerate() {
-        for index in 0..BRICK_VOXELS {
-            if !brick.proud.get(index) || kept[slot].get(index) {
-                continue;
+/// How far a voxel is outside the side of what was added, in voxels: `rise` is
+/// by how much the fields differ at it, and `steep` how much more or less that
+/// is a voxel on, by the steeper way along each axis. Nought where they differ
+/// by [`DIFFERS`] and nowhere else, so that what was inside by the step is
+/// inside.
+#[inline]
+fn side(rise: f32, steep: f32) -> f32 {
+    let short = DIFFERS - rise;
+    if steep * OUTSIDE > short.abs() {
+        short / steep
+    } else if short >= 0.0 {
+        OUTSIDE
+    } else {
+        INSIDE
+    }
+}
+
+/// By how much the fields before and now differ, the way round that adds: at
+/// each voxel of a brick and at those beside its faces. Laid as an apron is.
+struct Rises(Vec<f32>);
+
+/// The way from a sample of [`Rises`] to the next along each axis.
+const STEPS: [usize; 3] = [1, APRON_DIM, APRON_DIM * APRON_DIM];
+
+/// Where voxel `x`, `y`, `z` of a brick is in its [`Rises`], from -1 of each to
+/// 32.
+#[inline]
+fn sample_at(at: IVec3) -> usize {
+    let at = (at + IVec3::ONE).to_array().map(|at| at as usize);
+    at[0] + at[1] * STEPS[1] + at[2] * STEPS[2]
+}
+
+impl Rises {
+    fn new() -> Self {
+        Self(vec![0.0; APRON_DIM * APRON_DIM * APRON_DIM])
+    }
+
+    /// Read the brick at `coord`, whose lines before and now are `was` and `is`,
+    /// or say that nothing in it was raised by [`DIFFERS`].
+    fn read(
+        &mut self,
+        volume: &Volume,
+        coord: BrickCoord,
+        was: Lines,
+        is: Lines,
+        sign: f32,
+    ) -> bool {
+        const DIM: usize = BRICK_DIM;
+        let mut any = false;
+        for line in 0..DIM * DIM {
+            let from = sample_at(IVec3::new(0, (line % DIM) as i32, (line / DIM) as i32));
+            let (was, is) = (was.line(line), is.line(line));
+            let mut most = f32::MIN;
+            for ((rise, was), is) in self.0[from..from + DIM].iter_mut().zip(was).zip(is) {
+                *rise = sign * (was - is);
+                most = most.max(*rise);
             }
-            debug_assert!(brick.inside(index), "a voxel that stands proud is inside");
-            kept[slot].set(index);
-            reached.push((slot as u32, index as u32));
-            while let Some((slot, index)) = reached.pop() {
-                let (slot, index) = (slot as usize, index as usize);
-                let local = [index % DIM, index / DIM % DIM, index / (DIM * DIM)];
-                let stride = [1, DIM, DIM * DIM];
-                for axis in 0..3 {
-                    for up in [false, true] {
-                        let edge = if up { DIM - 1 } else { 0 };
-                        let (next_slot, next) = if local[axis] != edge {
-                            let next = if up { index + stride[axis] } else { index - stride[axis] };
-                            (slot, next)
-                        } else {
-                            // Across the brick's face, into the brick
-                            // beside it, if any of that was lifted.
-                            let mut beside = built[slot].coord;
-                            beside.0[axis] += if up { 1 } else { -1 };
-                            let Some(beside) = slot_of.get(&beside) else {
-                                continue;
-                            };
-                            let across = (DIM - 1) * stride[axis];
-                            (*beside, if up { index - across } else { index + across })
-                        };
-                        if built[next_slot].inside(next) && !kept[next_slot].get(next) {
-                            kept[next_slot].set(next);
-                            reached.push((next_slot as u32, next as u32));
-                        }
-                    }
+            any |= most > DIFFERS;
+        }
+        if any {
+            // Across the brick's faces, in whatever bricks are there.
+            for face in DIRECTIONS {
+                let beside = BrickCoord(coord.0 + face);
+                let was = Lines(volume.brick_before_stroke(beside));
+                let is = Lines(volume.brick(beside));
+                let axis = (0..3).find(|axis| face[*axis] != 0).expect("a face looks along one");
+                let (from, to) =
+                    if face[axis] > 0 { (0, DIM as i32) } else { (DIM as i32 - 1, -1) };
+                for index in 0..(DIM * DIM) as i32 {
+                    let mut at = IVec3::ZERO;
+                    at[(axis + 1) % 3] = index % DIM as i32;
+                    at[(axis + 2) % 3] = index / DIM as i32;
+                    at[axis] = from;
+                    let (x, line) = (at.x as usize, at.y as usize + at.z as usize * DIM);
+                    at[axis] = to;
+                    self.0[sample_at(at)] = sign * (was.line(line)[x] - is.line(line)[x]);
                 }
             }
         }
+        any
     }
-    kept
+}
+
+/// A brick read a line along X at a time, whatever it is held as.
+#[derive(Clone, Copy)]
+struct Lines<'a>(Option<&'a Brick>);
+
+impl Lines<'_> {
+    #[inline]
+    fn line(&self, line: usize) -> [f32; BRICK_DIM] {
+        match self.0 {
+            None => [OUTSIDE; BRICK_DIM],
+            Some(Brick::Uniform(value)) => [*value; BRICK_DIM],
+            Some(Brick::Dense(values)) => values.as_chunks::<BRICK_DIM>().0[line],
+        }
+    }
+}
+
+/// One brick the stroke wrote, lifted, or nothing where none of it is part
+/// of what the stroke added.
+fn lift_brick(volume: &Volume, rises: &mut Rises, coord: BrickCoord, sign: f32) -> Option<Built> {
+    const DIM: usize = BRICK_DIM;
+    let (was, is) = (volume.brick_before_stroke(coord), volume.brick(coord));
+    if let (Some(before), Some(now)) = (one_value(was), one_value(is)) {
+        let (before, now) = (sign * before, sign * now);
+        let value = now.max(-before - ROOT).clamp(INSIDE, OUTSIDE);
+        return (before - now > DIFFERS && value < OUTSIDE).then_some(Built {
+            coord,
+            brick: Brick::Uniform(value),
+            side: false,
+        });
+    }
+    let (was, is) = (Lines(was), Lines(is));
+    // Most bricks a stamp writes are of the body's own surface round about,
+    // where it changed nothing, or less than is anything.
+    if !rises.read(volume, coord, was, is, sign) {
+        return None;
+    }
+    let rises = &rises.0;
+    let mut brick = Brick::dense_filled(OUTSIDE);
+    let mut sided = false;
+    for (line, values) in brick.make_dense().as_chunks_mut::<DIM>().0.iter_mut().enumerate() {
+        let from = sample_at(IVec3::new(0, (line % DIM) as i32, (line / DIM) as i32));
+        let (was, is) = (was.line(line), is.line(line));
+        let deep: [f32; DIM] = std::array::from_fn(|x| (sign * is[x]).max(-sign * was[x] - ROOT));
+        let mut steep = [0.0_f32; DIM];
+        for step in STEPS {
+            let less = &rises[from - step..from - step + DIM];
+            let here = &rises[from..from + DIM];
+            let more = &rises[from + step..from + step + DIM];
+            for x in 0..DIM {
+                let along = (less[x] - here[x]).abs().max((more[x] - here[x]).abs());
+                steep[x] += along * along;
+            }
+        }
+        for x in 0..DIM {
+            let side = side(rises[from + x], steep[x].sqrt());
+            sided |= side > deep[x] && side < OUTSIDE && deep[x] < OUTSIDE;
+            values[x] = deep[x].max(side).clamp(INSIDE, OUTSIDE);
+        }
+    }
+    Some(Built { coord, brick, side: sided })
 }
 
 /// What the open stroke has added to `volume`, or taken from it, as a body
@@ -462,11 +388,12 @@ pub fn lifted(volume: &Volume, lift: Lift) -> Volume {
     let built: Vec<Built> = volume
         .stroke_bricks()
         .into_par_iter()
-        .filter_map(|coord| lift_brick(volume, coord, sign))
+        .map_init(Rises::new, |rises, coord| lift_brick(volume, rises, coord, sign))
+        .flatten_iter()
         .collect();
     let slot_of: FxHashMap<BrickCoord, usize> =
         built.iter().enumerate().map(|(slot, built)| (built.coord, slot)).collect();
-    let kept = keep_what_stands_proud(&built, &slot_of);
+    let kept = proud::kept(volume, &built, &slot_of, sign);
     // A brick is part of the body if it, or a brick beside it, holds a
     // voxel of a piece that is kept: the band round a piece is three
     // voxels, so it is in the piece's own bricks and the ones beside them.
@@ -480,11 +407,12 @@ pub fn lifted(volume: &Volume, lift: Lift) -> Volume {
         })
     };
     let mut made = volume.made_into(volume.voxel_size());
+    let mut sides = Vec::new();
     for (built, kept) in built.into_iter().zip(&kept) {
         if !part_of_it(built.coord) {
             continue;
         }
-        let Built { coord, mut brick, .. } = built;
+        let Built { coord, mut brick, side } = built;
         if matches!(brick, Brick::Dense(_)) {
             for (index, value) in brick.make_dense().iter_mut().enumerate() {
                 if *value < 0.0 && !kept.get(index) {
@@ -499,12 +427,70 @@ pub fn lifted(volume: &Volume, lift: Lift) -> Volume {
                 made.insert_brick(coord, Brick::Uniform(value));
             }
             Some(_) => {}
-            None => made.insert_brick(coord, brick),
+            None => {
+                made.insert_brick(coord, brick);
+                sides.extend(side.then_some(coord));
+            }
         }
     }
+    put_right(&mut made, sides);
     made.mark_everything_dirty();
     made
 }
+
+/// Make the bricks of `made` with a side in them, `sides`, tell distances in
+/// the band round it, and in the bricks beside them that it reaches into.
+///
+/// Those and no others: what is told from the top of what was added and from
+/// its root was told by the body it was lifted off, and is as good as it was
+/// there.
+fn put_right(made: &mut Volume, mut sides: Vec<BrickCoord>) {
+    let mut reached = Vec::new();
+    for coord in &sides {
+        let Some(Brick::Dense(values)) = made.brick(*coord) else {
+            continue;
+        };
+        let around = (0..27).map(|way| IVec3::new(way % 3, way / 3 % 3, way / 9) - IVec3::ONE);
+        if around.into_iter().all(|way| made.brick(BrickCoord(coord.0 + way)).is_some()) {
+            continue;
+        }
+        let inside = (0..BRICK_VOXELS).filter(|index| values[*index] < 0.0);
+        let (lo, hi) = inside.fold((IVec3::MAX, IVec3::MIN), |(lo, hi), index| {
+            let at = voxel_at(*coord, index);
+            (lo.min(at), hi.max(at))
+        });
+        if lo.x > hi.x {
+            continue;
+        }
+        let band = IVec3::splat(NARROW_BAND as i32);
+        let (lo, hi) = (BrickCoord::containing(lo - band).0, BrickCoord::containing(hi + band).0);
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    let beside = BrickCoord(IVec3::new(x, y, z));
+                    if made.brick(beside).is_none() {
+                        reached.push(beside);
+                    }
+                }
+            }
+        }
+    }
+    reached.sort_unstable();
+    reached.dedup();
+    for coord in &reached {
+        made.insert_brick(*coord, Brick::dense_filled(OUTSIDE));
+    }
+    sides.extend(&reached);
+    sides.sort_unstable();
+    made.redistance_bricks(&sides, true);
+    for coord in reached {
+        if made.brick(coord).and_then(Brick::is_collapsible) == Some(OUTSIDE) {
+            made.take_brick(coord);
+        }
+    }
+}
+
+mod proud;
 
 #[cfg(test)]
 mod tests;

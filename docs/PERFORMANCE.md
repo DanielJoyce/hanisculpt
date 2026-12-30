@@ -7738,3 +7738,35 @@ mends of the hatch, clay strips keep 87 per cent, *Draw* 76, *Clay* 55 and
 So a remesh costs about 30 per cent more with *Creases* off, and less than it did
 with them on. **Not done:** a way that only a brick with a crease pays for. The
 hatch the wider reading takes away is over a whole stroke and not at its creases.
+
+### A map released as a body that is a distance (issues 284, 286, 313 and 316, 2026-12-30)
+
+Not a change made for speed: the sides of a map's own body are put right by the
+brushes' redistance, and a piece is kept by its true distance from the body before.
+`solid::lifted` alone, a release build on 4 processors, the best of 3, a ball of
+radius 200 voxels, milliseconds, what is added and what is taken:
+
+| Map | Voxels across | Before | After |
+|---|---:|---:|---:|
+| Stud | 128 | 5.4, 4.2 | 12.6, 10.2 |
+| Horn | 128 | 2.1, 2.7 | 5.8, 6.0 |
+| Shingle | 128 | 2.7, 3.9 | 11.3, 14.7 |
+| Stud | 240 | 19.1, 20.8 | 23.5, 26.3 |
+| Horn | 240 | 9.4, 10.5 | 20.8, 19.1 |
+| Shingle | 240 | 15.1, 15.0 | 39.6, 40.8 |
+
+Where it goes, for the Shingle at 240: 24 to 27 ms the redistance of the 30 to 36
+bricks of 52 and 48 that hold a side, 8 the build, 5 the pieces and 2 the writing.
+What brought it there, each read on that map: a brick read a line at a time took the
+build from 20 to 30 ms to 6 to 10; the bricks with a side solved and no others, where
+the whole body is 17 to 34; and a brick's pieces found by runs of bits and not voxel
+by voxel (`label_dense`, which Split has as well, with the same labels), which took
+the pieces from 6 ms to 2. How far a point is off the body before is 1 to 2 ms.
+
+With the redistance left out a release is 12 to 21 ms at 240, no more than before. A
+ray meets the body as well then, but on a ball of radius 40 with maps 64 across 164
+to 936 voxels a map read over 0.75 of a voxel further than they are, where with it
+none does.
+
+**Not done:** the Shingle at 240 voxels is 25 ms more, over the 20 a release was
+given.
