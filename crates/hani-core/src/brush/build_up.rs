@@ -80,6 +80,7 @@ mod tests {
     use super::*;
     use crate::brush::compound::{Actions, Compound, Profile, Side};
     use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, Stamp};
+    use crate::testing::float_in;
     use crate::volume::Volume;
 
     #[test]
@@ -109,11 +110,11 @@ mod tests {
         /// gain, never past the cap, and never further for less gain.
         #[test]
         fn the_height_follows_the_gain_and_keeps_to_the_cap(
-            radius in 0.05_f32..40.0,
+            radius in float_in(0.05..40.0),
             plane in -1.0_f32..=1.0,
             gain in 0.0_f32..=1.0,
             less in 0.0_f32..=1.0,
-            voxel_size in 0.02_f32..2.0,
+            voxel_size in float_in(0.02..2.0),
         ) {
             let height = plane_height(radius, plane, gain, voxel_size);
             prop_assert!(height.abs() <= MAX_STAMP_VOXELS * voxel_size);
@@ -149,10 +150,10 @@ mod tests {
         #[test]
         fn no_stamp_lifts_the_middle_past_the_cap(
             voxels_across in 2.0_f32..24.0,
-            strength in 0.01_f32..=1.0,
-            pressure in 0.01_f32..=1.0,
-            voxel_size in 0.1_f32..1.0,
-            plane in 0.05_f32..=1.0,
+            strength in float_in(0.01..=1.0),
+            pressure in float_in(0.01..=1.0),
+            voxel_size in float_in(0.1..1.0),
+            plane in float_in(0.05..=1.0),
         ) {
             let radius = voxels_across * voxel_size * 0.5;
             let stamp = Stamp::new(Vec3::ZERO, Vec3::Z, BrushDirection::Add).with_pressure(pressure);

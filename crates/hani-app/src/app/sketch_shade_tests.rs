@@ -25,7 +25,7 @@
 use super::redraw::Why;
 use super::sketch_cut_tests::{
     Drawn, armed_as, c_drawn, closed_loop_cut_as_shaded, closed_loop_cut_as_shaded_in, cut_armed,
-    the_review_s_u,
+    shaded_and_cut_of, the_review_s_u, under_the_surface_seen,
 };
 use super::test_support::*;
 use super::*;
@@ -63,12 +63,10 @@ fn middle() -> Vec2 {
 /// is seen in `app`'s view.
 fn right_edge_of_the_body(app: &Hani) -> Vec2 {
     let size = Vec2::new(SIZE.x, SIZE.y);
-    let bodies = app.drawn_bodies();
-    let volumes: Vec<&hani_core::Volume> =
-        bodies.iter().filter_map(|body| app.doc.volume(*body)).collect();
+    let bodies = app.drawn_ray_bodies();
     let seen = |x: f32| {
         let (origin, ray) = app.camera.ray_through_pixel(Vec2::new(x, middle().y), size);
-        super::cutting::first_surface_of(&volumes, origin, ray, app.camera.reach()).is_some()
+        super::cutting::first_surface_of(&bodies, origin, ray, app.camera.reach()).is_some()
     };
     let x = (middle().x as i32..SIZE.x as i32).map(|x| x as f32).take_while(|x| seen(*x)).last();
     Vec2::new(x.expect("the body is not seen in the middle of the view"), middle().y)
@@ -170,14 +168,12 @@ fn a_spur_before_a_wall(app: &Hani, aside: f32) -> hani_core::Volume {
 /// surface lies, or nothing.
 fn the_middle_row_seen(app: &Hani) -> Vec<Option<f32>> {
     let size = Vec2::new(SIZE.x, SIZE.y);
-    let bodies = app.drawn_bodies();
-    let volumes: Vec<&hani_core::Volume> =
-        bodies.iter().filter_map(|body| app.doc.volume(*body)).collect();
+    let bodies = app.drawn_ray_bodies();
     let toward_camera = (app.camera.eye() - app.camera.target).normalize();
     (0..SIZE.x as i32)
         .map(|x| {
             let (origin, ray) = app.camera.ray_through_pixel(Vec2::new(x as f32, middle().y), size);
-            super::cutting::first_surface_of(&volumes, origin, ray, app.camera.reach())
+            super::cutting::first_surface_of(&bodies, origin, ray, app.camera.reach())
                 .map(|along| (origin + ray * along - app.camera.target).dot(toward_camera))
         })
         .collect()
@@ -235,6 +231,89 @@ fn with_through_off_what_is_seen_behind_the_cut_s_depth_is_not_shaded() {
     }
 }
 
+/// A rod of 3 mm radius and `length` mm, seen end on from the point the view
+/// turns round, by `app` looking [`straight_on`], and a wall 10 mm behind its
+/// far end.
+fn a_rod_end_on_before_a_wall(app: &Hani, length: f32) -> hani_core::Volume {
+    use hani_core::solid::{Form, Placed};
+    let axes = app.view_axes().expect("the view has no direction");
+    let away = axes.forward;
+    let placed = |form, middle: f32, half| {
+        Placed::on(form, app.camera.target + away * middle, away, axes.up, half, 0.0)
+            .expect("a shape")
+    };
+    let rod = Placed { deep: length / 2.0 / 3.0, ..placed(Form::Cylinder, length / 2.0, 3.0) };
+    let wall = placed(Form::Box, length + 10.0 + 8.0, 8.0);
+    hani_core::solid::body(app.doc.voxel_size(), &[&rod, &wall])
+}
+
+/// **A rod seen end on is shaded, and cut no deeper than it is, however long
+/// it is** (issues 608 and 614): 400 mm of it, 1600 voxels, under a loop
+/// within its end with Through off. A ray was 512 steps of at most 3 voxels, so
+/// one down the rod came out nowhere: the middle of the end was then not
+/// shaded, and the cut, with no depth to stop at, went on through the wall
+/// 10 mm behind.
+#[test]
+fn a_deep_rod_seen_end_on_is_shaded_and_cut_as_deep_as_it_is() {
+    let mut app = cut_armed(Shape::Freehand);
+    straight_on(&mut app);
+    let rod = a_rod_end_on_before_a_wall(&app, 400.0);
+    given_the_body(&mut app, &rod);
+    armed_as(&mut app, Drawn { flip: false, through: false, orthographic: false });
+    let behind = app.camera.target + app.camera.forward() * 418.0;
+    assert!(rod.sample_world(behind) < 0.0, "the wall is not behind the rod");
+    drawn_along(&mut app, &circle(middle(), 18.0));
+    let shown = app.sketch_drawing().expect("nothing was drawn");
+    for by in [Vec2::ZERO, Vec2::X * 8.0, Vec2::Y * -8.0] {
+        assert!(shown.shades(middle() + by), "the rod's end is not shaded {by} from its middle");
+    }
+    release(&mut app);
+    let volume = app.doc.active_volume();
+    let half_way = app.camera.target + app.camera.forward() * 200.0;
+    assert!(volume.sample_world(half_way) > 0.0, "the rod was not cut: {}", app.status);
+    assert!(volume.sample_world(behind) < 0.0, "the wall behind was cut: {}", app.status);
+    assert!(app.status.contains("mm deep"), "{}", app.status);
+}
+
+/// **A closed loop's twin through a mirror is shaded, as it is cut**: a loop
+/// to one side of the ball under Mirror X, in a view turned off the mirror
+/// plane, with Flip and Through each off and on.
+#[test]
+fn the_twin_of_a_closed_loop_is_cut_as_shaded() {
+    let path = circle(middle() + Vec2::new(110.0, -20.0), 50.0);
+    for how in Drawn::in_perspective() {
+        let mut app = cut_armed(Shape::Freehand);
+        app.camera.yaw += 0.4;
+        app.camera.pitch += 0.2;
+        app.publish_camera();
+        armed_as(&mut app, how);
+        update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
+        closed_loop_cut_as_shaded_in(app, "a loop and its twin", &path, how).unwrap();
+    }
+}
+
+/// And in an orthographic view from above: the twin across Z, and the copies
+/// of a turn.
+#[test]
+fn the_twin_across_z_and_the_copies_of_a_turn_are_cut_as_shaded() {
+    let how = Drawn { flip: false, through: true, orthographic: true };
+    let path = circle(middle() + Vec2::new(90.0, 60.0), 30.0);
+    let across_z = Message::SymmetryAxisToggled(MirrorAxis::Z);
+    for symmetry in [across_z, Message::Radial(RadialMessage::Copies(5.0))] {
+        let case = format!("{symmetry:?}");
+        let mut app = cut_armed(Shape::Freehand);
+        app.camera.pitch += 0.9;
+        app.publish_camera();
+        armed_as(&mut app, how);
+        update(&mut app, symmetry);
+        let points = under_the_surface_seen(&app);
+        let (_, agreement, app) = shaded_and_cut_of(app, &path, &points);
+        let said = format!("{case}: {agreement:?} ({})", app.status);
+        assert!(agreement.left == 0 && agreement.lost == 0, "{said}");
+        assert!(agreement.shaded > agreement.of_surely, "only the loop was shaded: {said}");
+    }
+}
+
 /// **Nothing is shaded where nothing is seen**: the loop half off the
 /// body, each of the eight ways. A pixel of the view whose ray, and the
 /// rays 8 px each side of it, meet no body is not shaded, with Flip on as
@@ -246,14 +325,11 @@ fn nothing_is_shaded_where_nothing_is_seen() {
         let mut app = cut_armed(Shape::Freehand);
         armed_as(&mut app, how);
         let size = Vec2::new(SIZE.x, SIZE.y);
-        let bodies = app.drawn_bodies();
         let empty: Vec<Vec2> = {
-            let volumes: Vec<&hani_core::Volume> =
-                bodies.iter().filter_map(|body| app.doc.volume(*body)).collect();
+            let bodies = app.drawn_ray_bodies();
             let missed = |at: Vec2| {
                 let (origin, ray) = app.camera.ray_through_pixel(at, size);
-                super::cutting::first_surface_of(&volumes, origin, ray, app.camera.reach())
-                    .is_none()
+                super::cutting::first_surface_of(&bodies, origin, ray, app.camera.reach()).is_none()
             };
             let around = [Vec2::ZERO, Vec2::X * 8.0, -Vec2::X * 8.0, Vec2::Y * 8.0, -Vec2::Y * 8.0];
             (0..SIZE.y as i32 / 10)
@@ -299,11 +375,15 @@ fn a_view_turned_while_drawing_is_looked_at_afresh() {
     };
     let mut first = cut_armed(Shape::Freehand);
     armed_as(&mut first, how);
+    // A ball turned about its middle looks the same.
+    let rod = a_rod_nearly_end_on(&first);
+    given_the_body(&mut first, &rod);
     let before = held(&mut first);
     turned(&mut first);
     let after = first.sketch_drawing().expect("nothing was drawn").region;
     let mut second = cut_armed(Shape::Freehand);
     armed_as(&mut second, how);
+    given_the_body(&mut second, &rod);
     turned(&mut second);
     let drawn_turned = held(&mut second);
     assert_ne!(before, drawn_turned, "turning the view changed nothing the layer shades");
@@ -353,6 +433,93 @@ fn what_a_closed_shading_costs() {
                  over {later} moves",
                 if through { "on" } else { "off" }
             );
+        }
+    }
+}
+
+/// What a closed line up in Edit costs a frame, at 1080p and at 4K, on the
+/// ball of a new document and on one of 0.1 mm voxels: the frames that look
+/// at the view, with the budget the application gives them, how many of
+/// them there are before the shading lands, the frame that shades, and a
+/// move of the line's knot once the view is looked at, each with what the
+/// layer draws; the loop is a circle of 0.45 of the view's height. A
+/// measurement and no test: run it by hand,
+/// `--release -- --ignored what_a_closed_line_up_costs`.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn what_a_closed_line_up_costs() {
+    let middling = |mut took: Vec<f32>| {
+        took.sort_by(f32::total_cmp);
+        let over = took.iter().filter(|took| **took > 20.0).count();
+        format!(
+            "median {:.1}, worst {:.1} ms, {over} of {} over 20",
+            took[took.len() / 2],
+            took[took.len() - 1],
+            took.len()
+        )
+    };
+    for voxel in [0.25, 0.1] {
+        for size in [Vector::new(1920.0, 1080.0), Vector::new(3840.0, 2160.0)] {
+            for mirror in [false, true] {
+                let mut app = cut_armed(Shape::Freehand);
+                let mut ball = hani_core::Volume::new(voxel);
+                ball.seed_sphere(app.camera.target, MODEL_RADIUS_MM);
+                *app.doc.active_volume_mut() = ball;
+                armed_as(&mut app, Drawn { flip: false, through: true, orthographic: false });
+                update(&mut app, Message::Sketch(SketchMessage::Edit(true)));
+                if mirror {
+                    app.camera.yaw += 0.5;
+                    update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
+                }
+                let moved = |app: &mut Hani, position| {
+                    app.on_pointer(PointerEvent::Moved { position, size })
+                };
+                let button = PointerButton::Left;
+                let path = circle(Vec2::new(size.x, size.y) / 2.0, 0.45 * size.y);
+                app.on_pointer(PointerEvent::Pressed { button, position: path[0], size });
+                path[1..].iter().for_each(|at| moved(&mut app, *at));
+                app.on_pointer(PointerEvent::Released { button });
+                assert!(app.sketch.sketcher.editing(), "not up in Edit: {}", app.status);
+                app.sketch.look_budget = Some(rows::A_FRAMES_WORTH);
+                let drawn = |app: &Hani| {
+                    let started = web_time::Instant::now();
+                    let drawing = app.sketch_drawing().expect("nothing was drawn");
+                    (started.elapsed().as_secs_f32() * 1000.0, drawing)
+                };
+                let (mut looks, mut shades) = (Vec::new(), Vec::new());
+                for _ in 0..5 {
+                    app.sketch.seen.forget();
+                    loop {
+                        let (took, _) = drawn(&app);
+                        if app.sketch.seen.owed() {
+                            looks.push(took)
+                        } else {
+                            break shades.push(took);
+                        }
+                    }
+                }
+                let landed = looks.len() / 5 + 1;
+                let knot = drawn(&app).1.knots[0];
+                let position = Vector::new(knot.x, knot.y);
+                app.on_pointer(PointerEvent::Pressed { button, position, size });
+                let mut moves = Vec::new();
+                for step in 0..60 {
+                    let started = web_time::Instant::now();
+                    let to = position.y - 40.0 * (step as f32 * 0.4).sin();
+                    moved(&mut app, Vector::new(position.x, to));
+                    drawn(&app);
+                    moves.push(started.elapsed().as_secs_f32() * 1000.0);
+                }
+                eprintln!(
+                    "{voxel} mm, {} by {}, mirror {mirror}: {landed} frames to land\n  \
+                     looking: {}\n  shading: {}\n  a move: {}",
+                    size.x,
+                    size.y,
+                    middling(looks),
+                    middling(shades),
+                    middling(moves)
+                );
+            }
         }
     }
 }
@@ -534,7 +701,7 @@ fn the_cut_does_not_shade_what_the_mask_spares() {
     let size = Vec2::new(SIZE.x, SIZE.y);
     let seen = |app: &Hani, pixel: Vec2| {
         let (origin, ray) = app.camera.ray_through_pixel(pixel, size);
-        app.first_surface(&app.drawn_bodies(), origin, ray, app.camera.reach())
+        super::cutting::first_surface_of(&app.drawn_ray_bodies(), origin, ray, app.camera.reach())
             .map(|enter| origin + ray * enter)
     };
     let protected = |app: &Hani, pixel: Vec2| {
@@ -568,6 +735,55 @@ fn the_cut_does_not_shade_what_the_mask_spares() {
         let kept = after.is_some_and(|after| after.distance(before) < 2.0 * voxel);
         assert!(kept, "the cut took the masked disc at {pixel}: {before} then {after:?}");
     }
+}
+
+/// **An open line's shading leaves out what the mask spares**, for the cut
+/// leaves it (issue 614): a disc of 60 px masked in the middle of the ball,
+/// and a Line across the view under it, which takes all above. The masked
+/// disc is not shaded, and the rest of the line's side is, the view past the
+/// ball with it, as without a mask. With Ctrl held it will be masked, and is
+/// shaded.
+#[test]
+fn an_open_line_does_not_shade_what_the_mask_spares() {
+    let mut app = app();
+    update(&mut app, Message::ToolChanged(Tool::Mask));
+    update(&mut app, Message::Sketch(SketchMessage::MaskShape(Some(Shape::Freehand))));
+    drawn_along(&mut app, &circle(middle(), 60.0));
+    release(&mut app);
+    update(&mut app, Message::ToolChanged(Tool::Cut));
+    update(&mut app, Message::Sketch(SketchMessage::Shape(Shape::Line)));
+    // Through the disc: its lower half is on the side that stays.
+    // Between two rows of the look, which are 4 px apart.
+    let level = middle().y + 21.0;
+    let ends = [Vector::new(100.0, level), Vector::new(SIZE.x - 100.0, level)];
+    drawn_along(&mut app, &ends);
+    let shades = |app: &Hani, across: f32, down: f32| {
+        let shown = app.sketch_drawing().expect("nothing was drawn");
+        shown.shades(middle() + Vec2::new(across, down))
+    };
+    for (across, down, shaded, what) in [
+        (0.0, 0.0, false, "the masked disc"),
+        (0.0, -50.0, false, "the masked disc near its top"),
+        (40.0, 14.0, false, "the masked disc just over the line"),
+        (0.0, 21.5, false, "the masked disc half a pixel under the line"),
+        (0.0, 100.0, false, "the ball under the line"),
+        (0.0, -80.0, true, "the ball over the disc"),
+        (90.0, 14.0, true, "the ball beside the disc"),
+        (-380.0, -280.0, true, "the view past the ball"),
+    ] {
+        assert_eq!(shades(&app, across, down), shaded, "{what}");
+    }
+    // Until the look is done, the region whole, and frames asked for.
+    app.sketch.seen.forget();
+    app.sketch.look_budget = Some(std::time::Duration::ZERO);
+    assert!(shades(&app, 0.0, 0.0) && shades(&app, 0.0, -80.0), "the region is not shown whole");
+    assert!(app.frames_for(Why::Look), "no frame is asked for the look under way");
+    app.sketch.look_budget = None;
+    assert!(!shades(&app, 0.0, 0.0), "the disc is shaded once the look is done");
+    app.control = true;
+    assert!(shades(&app, 0.0, 0.0), "with Ctrl the masked disc is not shaded");
+    assert!(!shades(&app, 0.0, 26.0), "with Ctrl the other side is shaded");
+    app.control = false;
 }
 
 /// **The look is done a frame's worth to a frame, the line drawn alone
@@ -623,6 +839,28 @@ fn the_look_is_done_a_piece_a_frame_and_begun_again_when_the_view_changes() {
     update(&mut app, Message::Sketch(SketchMessage::Drop));
     app.sketch.seen.owe(true);
     assert!(!app.frames_for(Why::Look), "frames are asked for a look under no line");
+}
+
+/// **The look's budget is the frame's, from when the shading began**: with
+/// the budget spent before the look, on the cutter and the window, one piece
+/// is looked at and the rest is left to the frames after (issue 614).
+#[test]
+fn the_look_s_budget_counts_what_the_shading_did_before_it() {
+    let mut app = app();
+    let ring = circle(middle(), 150.0);
+    a_closed_line_up_in_edit(&mut app, &ring);
+    let line = app.sketch_drawing().expect("the line went down").line;
+    let (sweep, _) = app.closed_cutter(&line, false, true).expect("a cutter");
+    app.sketch.seen.forget();
+    let budget = std::time::Duration::from_millis(20);
+    app.sketch.look_budget = Some(budget);
+    let began = web_time::Instant::now();
+    while began.elapsed() < budget {
+        std::hint::spin_loop();
+    }
+    let shaded = app.over_what_is_seen(&[sweep], began, |_, _, _| Vec::new());
+    assert!(shaded.is_none(), "the whole look was done in a frame with no time left");
+    assert_eq!(app.sketch.seen.looked_at(), super::sketch_shade::LOOK_PIECE);
 }
 
 /// **The mask's sketch shades the same surface whatever it will do to it**:

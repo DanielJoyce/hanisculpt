@@ -2439,7 +2439,7 @@ Who reads through one now, by the ticket's names:
 
 | The ticket's caller | Where it is now | Its sampler |
 |---|---|---|
-| The pick | `raycast.rs`: `raycast`, `first_solid_spans`, and `raycast_with` for a caller that keeps one | One a ray, which also answers the step's question whether the brick is empty |
+| The pick | `raycast.rs`: `raycast`, `RayBody`, and `raycast_with` for a caller that keeps one | One a ray, which also answers the step's question whether the brick is empty |
 | The ring under the pointer | `hani-app/src/cursor.rs` | One a ring: the walks, the rays (`raycast_with`) and the gradients of its 64 points; a mirrored ring has one of its own |
 | Insert brushes, `Lent::distance` | `solid.rs` | One a read |
 | Displacement stamps, `Draped` | `solid/relief.rs`, `Draped::held` | One a read |
@@ -3287,7 +3287,7 @@ The review of pull request 606 measured the look at 1920 by 1080 with a
 probe of its own (`probe606_cost`, not in the tree) and held the pull
 request for it. Round two, by the lead's decisions on it:
 
-- each ray stops at its first surface (`hani_core::first_crossing`, the
+- each ray stops at its first surface (now `RayBody::first_crossing`, the
   march `raycast_with` uses) where it read every solid span along it;
 - only the points of the grid where the loop's prism can meet the boxes
   of the drawn bodies are looked at (`shading_window`), and, with Flip
@@ -3474,7 +3474,8 @@ syncs: a file that is renamed into place
 before its bytes are on the disk can be found empty after a power cut,
 with the old one gone. The save's syncs have since left the thread that
 draws, as the autosave's had (issue 518, "A save, off the thread that
-draws", below). An export's have not.
+draws", below), and an export's with everything else of it ("An export,
+beside the window").
 
 ### A save, off the thread that draws (2026-12-23, issue 518)
 
@@ -7002,6 +7003,49 @@ shell 106,025, an extract 115,461, and one peeled off 117,298, nearly all of
 these three their own arithmetic. The undo of a split, a part or a ring cut is
 250 to 305, nearly all of it meshing.
 
+### An export, beside the window (issue 518, 2026-12-30)
+
+An export was one call on the thread that draws: the mesh, its check, its
+thinning, its pictures, the file and its syncs. It goes the way of the merge
+now: the press copies the document, which shares its bricks, and the worker does
+the rest, the sync and the rename too (`app/exporting.rs`).
+`what_an_export_costs` (`app/exporting_tests.rs`, ignored), release, on a cloud
+container of four threads, one run of each, load 0.3 before the build of the run
+before the change and 2.7 before that of the run with it, nothing else building.
+The starting ball painted all over is 542,556 triangles, and at a third of the
+voxel 4,884,732:
+
+| | Held, before | At the press | Longest frame until it is there | There after |
+|---|---:|---:|---:|---:|
+| The ball: STL | 167.5 ms | 1.6 ms | 0.4 ms | 210 ms |
+| OBJ | 500 ms | 0.4 ms | 0.1 ms | 375 ms |
+| 3MF | 439 ms | 0.7 ms | 0.1 ms | 372 ms |
+| PLY | 186 ms | 0.5 ms | 0.1 ms | 184 ms |
+| OBJ with its picture | 1.8 s | 0.8 ms | 0.1 ms | 1.7 s |
+| GLB | 3.7 s | 0.6 ms | 0.1 ms | 3.6 s |
+| STL at *Standard* | 6.4 s | 0.7 ms | 0.1 ms | 5.7 s |
+| GLB at *Standard* | 7.1 s | 0.5 ms | 0.1 ms | 6.8 s |
+| At a third of the voxel: STL | 1.7 s | 4.5 ms | 0.1 ms | 1.6 s |
+| OBJ | 3.3 s | 7.8 ms | 0.4 ms | 3.3 s |
+| 3MF | 4.4 s | 10.8 ms | 0.1 ms | 4.3 s |
+| PLY | 2.4 s | 5.1 ms | 1.5 ms | 2.2 s |
+| OBJ with its picture | 16.6 s | 5.2 ms | 22.5 ms | 13.4 s |
+| GLB | 26.5 s | 4.8 ms | 0.5 ms | 22.1 s |
+| STL at *Standard* | 56.8 s | 9.4 ms | 2.3 ms | 58.8 s |
+| GLB at *Standard* | 59.1 s | 5.7 ms | 10.1 ms | 57.9 s |
+
+A frame here is what the application does for one and not the drawing of it: no
+picture is drawn in a test. The export and the frames share the machine's four
+threads, which is thought to be the two frames of 22.5 and 10.1 ms; it was not
+looked into. Nothing was made quicker, nor meant to be. These are single runs,
+and the whole took from 25 % less (OBJ of the ball) to 25 % more (its STL) than
+the one call before; how far two runs of one build differ was not measured. Nearly all of an export at *Standard* is the thinning
+(timed by itself after, 5.9 s for the ball and 54.2 at a third of the voxel),
+whose first sweep over the edges is about four fifths of it and the next two
+most of the rest (a probe that is not kept, on balls of 20 mm at 0.25 and 0.12
+mm and at three tolerances). The percentage on the status line is told by those
+shares.
+
 ### The mask at a vertex, blended (issue 743, 2026-12-24)
 
 A vertex reads the mask from the eight voxels round it, as it reads the paint,
@@ -7834,3 +7878,98 @@ mends of the hatch, clay strips keep 87 per cent, *Draw* 76, *Clay* 55 and
 So a remesh costs about 30 per cent more with *Creases* off, and less than it did
 with them on. **Not done:** a way that only a brick with a crease pays for. The
 hatch the wider reading takes away is over a whole stroke and not at its creases.
+
+### A sketch's shading at 4K, and a ray begun at the body's box (issues 608 and 614, 2026-12-30)
+
+At 4K a move of a closed line up in Edit was over 20 ms, as were the frames
+that shade it. Measured with `what_a_closed_line_up_costs`
+(`app/sketch_shade_tests.rs`, ignored; `cargo test --release -p hani-app --
+--ignored --exact app::sketch_shade_tests::what_a_closed_line_up_costs
+--nocapture`): a circle of 0.45 of the view's height on the ball of a new
+document (0.25 mm) and on one of 0.1 mm voxels, Through on, no mirror, with
+the 8 ms a frame the application gives the look. A cloud machine of four
+cores at 2.3 GHz with nothing else run on it, no graphics card; load
+(`uptime`) before and after each run 0.9 and 3.1, then 2.0 and 3.3. "Lands" is
+the frames from the view's rest to the shading.
+
+| | 1080p, 0.25 mm | 1080p, 0.1 mm | 4K, 0.25 mm | 4K, 0.1 mm |
+|---|---|---|---|---|
+| A move, before (median, worst) | 4.9, 8.0 ms | 5.9, 12.5 ms | 20.6, 29.5 ms | 19.9, 30.8 ms |
+| A move, after | 1.7, 2.2 ms | 2.1, 2.7 ms | 4.8, 5.8 ms | 5.4, 6.6 ms |
+| The frame that shades, before | 6.6, 8.3 ms | 6.1, 11.2 ms | 24.7, 31.4 ms | 20.0, 24.8 ms |
+| The frame that shades, after | 2.6, 4.1 ms | 2.3, 3.0 ms | 5.4, 6.1 ms | 5.3, 6.4 ms |
+| A frame of the look, before | 9.9, 11.8 ms | 10.8, 12.5 ms | 12.3, 21.8 ms | 13.0, 19.8 ms |
+| A frame of the look, after | 8.1, 8.6 ms | 8.2, 8.7 ms | 8.1, 8.6 ms | 8.2, 8.9 ms |
+| Lands, before | 22 frames | 43 | 94 | 167 |
+| Lands, after | 13 frames | 28 | 55 | 99 |
+| Lands, after, on one thread | 43 frames | 84 | 179 | 330 |
+
+With Mirror X on, whose twin is now shaded with the line, a move at 4K is 5.6
+and 6.7 ms (worst 7.6 and 9.1), where with the twin's line alone it was 22.3
+and 20.8. No frame of any row after was over 20 ms. (On one thread, with
+Mirror X, 1 of 1,710 frames of the look was, at 24.3 ms, in a later run.)
+
+- **The move** was the tracing, which made a list for every cell of the grid,
+  nearly all of which no edge is in, and copies of the whole grid; and the
+  cutter's distance to every edge of the outline, twice for each crossing.
+  A cell with no edge is now passed over, the grid is read where it is, and a
+  crossing is found by halving, asking only which side a point is on.
+- **The look's budget** now counts from when the frame began on the shading.
+  The cutter (1.1 to 1.5 ms) was outside it, and so was the list of the points
+  not looked at (0.6 ms at 1080p, 2.6 to 3.6 at 4K), which is now taken a
+  piece at a time.
+- **The ray.** With those two alone the look landed later than before (25
+  frames at 1080p on the 0.25 mm ball, 204 at 4K on the 0.1 mm one), for its
+  budget held more. The pick has long begun its march where the ray enters the
+  body's box and marched nothing for one that misses it; the sketch's rays did
+  not. They are now the same call (`RayBody`), which is engine work every
+  caller shares. The box is the exact one: with the box the pick keeps, which
+  may be a brick larger all round, the same rows were 20 and 168 to 182 frames.
+
+**Not done:** a ray that skims a wall for its whole length goes on at the least
+step, a quarter of a voxel, and no longer gives up after 512 of them. 256 such
+rays along 4,000 voxels were 157 ms on one thread in the test profile, against
+5.3 with the old bound (measured in the review of pull request 865). A wall
+seen exactly edge on can so take one frame of the look past 20 ms. Looking 64
+rays at a time and not 256 would hold that to a quarter, and was dropped: the
+shading landed in 28 to 48 in a hundred more frames (no mirror, load about 3).
+
+On one thread, which is what the browser has, the shading lands in about 0.7
+to 5.5 s at 60 frames a second (arithmetic from the frames). It was not run in
+a browser.
+
+### A map released as a body that is a distance (issues 284, 286, 313 and 316, 2026-12-30)
+
+Not a change made for speed: the sides of a map's own body are put right by the
+brushes' redistance, and a piece is kept by its true distance from the body before.
+`solid::lifted` alone, a release build on 4 processors, the best of 3, a ball of
+radius 200 voxels, milliseconds, what is added and what is taken:
+
+| Map | Voxels across | Before | After |
+|---|---:|---:|---:|
+| Stud | 128 | 5.4, 4.2 | 12.3, 8.4 |
+| Horn | 128 | 2.1, 2.7 | 6.4, 7.0 |
+| Shingle | 128 | 2.7, 3.9 | 12.9, 16.5 |
+| Stud | 240 | 19.1, 20.8 | 25.7, 28.4 |
+| Horn | 240 | 9.4, 10.5 | 24.0, 27.4 |
+| Shingle | 240 | 15.1, 15.0 | 45.7, 47.1 |
+
+Most of it is the redistance of the bricks that the band round a side reaches. A
+first cut solved only those with a side in them, and the Shingle at 240 was 39.6 and
+40.8. What brought it there, each read on that map: a brick read a line at a time
+took the build from 20 to 30 ms to 6 to 10; the bricks at a side solved and no
+others; and a brick's pieces found by runs of bits and not voxel by voxel
+(`label_dense`, which Split has as well, with the same labels), which took the pieces
+from 6 ms to 2. How far a point is off the body before is 1 to 2 ms.
+
+With the redistance left out a release is 12 to 21 ms at 240, no more than before. A
+ray meets the body as well then, but on a ball of radius 40 with maps 64 across 164
+to 936 voxels a map read over 0.75 of a voxel further than they are. With it, 240
+bodies seated at random have 99 such voxels between them, in 9 bodies; the first cut
+had 383, in 30. Of 480 at other seats 64, in 14, and 2.0 at the most. Those left are
+where two sides meet in a voxel, which is where the pass starts from, or in a brick no
+side comes within a voxel of. A side taken anywhere in the band leaves 87, in 6, and
+was 57 and 64 ms for the Stud.
+
+**Not done:** the Shingle at 240 voxels is 31 to 32 ms more, over the 20 a release was
+given: whole bricks are solved, where only the band about a side needs it.

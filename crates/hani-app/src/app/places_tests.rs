@@ -22,8 +22,12 @@ const UNREADABLE: &[u8] = b"a canary, not an autosave";
 /// The one file the planted recent list names: absolute, as the list
 /// keeps only absolute paths, on whatever platform runs the tests, and
 /// never made.
+///
+/// The same path in every process. Under `test_root()`, which is each
+/// process's own, a child that wrote a list over the parent's would have
+/// left other bytes there though the application did nothing (issue 320).
 fn recent_canary() -> PathBuf {
-    crate::paths::test_root().join("a-canary-sculpt.hani")
+    crate::paths::absolute("a-canary-sculpt.hani")
 }
 
 /// Put a crash report, an unreadable autosave and a recent list where
@@ -88,7 +92,7 @@ fn differences(before: &[(PathBuf, Vec<u8>)], after: &[(PathBuf, Vec<u8>)]) -> V
 }
 
 /// The guard on [`built_by_a_test_in_a_process_of_its_own`]: set only by
-/// the test that starts it.
+/// the test that starts it, to the temporary directory it gives it.
 const CHILD: &str = "HANI_TEST_PLACES_CHILD";
 
 /// **The user's crash report, autosave and recent list are not touched by a
@@ -134,7 +138,7 @@ fn a_test_build_leaves_the_users_files_alone() {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command
             .args([child.as_str(), "--exact", "--ignored", "--test-threads=1"])
-            .env(CHILD, "1")
+            .env(CHILD, &tmp)
             .env("HOME", &home)
             .env("TMPDIR", &tmp)
             .env("TMP", &tmp)
@@ -180,9 +184,13 @@ fn a_test_build_leaves_the_users_files_alone() {
 #[test]
 #[ignore = "started by a_test_build_leaves_the_users_files_alone"]
 fn built_by_a_test_in_a_process_of_its_own() {
-    if std::env::var_os(CHILD).is_none() {
+    let Some(tmp) = std::env::var_os(CHILD) else {
         return;
-    }
+    };
+    // Else its folder is beside every other test's, and stays there if this
+    // process is killed (issue 320).
+    let own = crate::paths::test_root();
+    assert!(own.starts_with(&tmp), "{} is outside the folder this was given", own.display());
     let fenced = Places::of_user();
     plant(&fenced);
     let before = everything_under(crate::paths::test_root());

@@ -881,3 +881,29 @@ fn one_that_could_not_be_put_down_is_not_noted() {
     assert!(in_turn(&there, b"second", &down, 2).is_err());
     assert!(down.0.lock().unwrap().is_empty());
 }
+
+/// Several files written whole wait for each other: none is in place before it
+/// is put there, one in whose place nothing can be put says so beforehand, and
+/// one that is dropped leaves the old file and no part.
+#[test]
+fn a_file_that_is_ready_is_not_in_place_until_it_is_put() {
+    let folder = folder("ready");
+    let ready = |name: &str| {
+        let mut file = Replacement::begin(&folder.join(name), Links::Follow).unwrap();
+        std::io::Write::write_all(&mut file, b"new").unwrap();
+        file.ready().unwrap()
+    };
+    std::fs::write(folder.join("first"), b"old").unwrap();
+    std::fs::write(folder.join("dropped"), b"old").unwrap();
+    std::fs::create_dir(folder.join("in the way")).unwrap();
+    let (first, dropped, refused) = (ready("first"), ready("dropped"), ready("in the way"));
+    assert_eq!(std::fs::read(folder.join("first")).unwrap(), b"old");
+    assert!(first.has_room().is_ok() && refused.has_room().is_err());
+    first.put().unwrap();
+    assert!(refused.put().is_err());
+    drop(dropped);
+    assert_eq!(std::fs::read(folder.join("first")).unwrap(), b"new");
+    assert_eq!(std::fs::read(folder.join("dropped")).unwrap(), b"old");
+    assert_eq!(names_in(&folder), ["dropped", "first", "in the way"]);
+    std::fs::remove_dir_all(&folder).unwrap();
+}

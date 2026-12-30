@@ -344,7 +344,7 @@ proptest! {
 
 fn blob() -> impl Strategy<Value = (Vec3, f32, f32)> {
     let across = || -18.0f32..18.0;
-    ((across(), across(), across()).prop_map(Vec3::from), 1.0f32..15.0, 0.2f32..2.5)
+    ((across(), across(), across()).prop_map(Vec3::from), 1.0f32..15.0, float_in(0.2..2.5))
 }
 
 proptest! {
