@@ -62,7 +62,7 @@ use super::alpha::Alpha;
 use super::reach::{Further, Touch};
 use super::skip::{Alone, Plane, Skipping, Stamped};
 use super::{
-    BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, FalloffCurve, MAX_STAMP_VOXELS,
+    BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, FalloffCurve, Flip, MAX_STAMP_VOXELS,
     PINCH_PULL_VOXELS, STAMP_FRACTION_OF_RADIUS, Stamp, Symmetry, admit,
 };
 use crate::brick::{INSIDE, OUTSIDE};
@@ -902,12 +902,30 @@ struct Frame {
 }
 
 impl Frame {
+    /// Of a stamp a symmetry carried, the frame of the stroke's own stamp,
+    /// carried by the same copy ([`Stamp::twin`]), as
+    /// [`crate::pattern::Pattern::prepare`] reads a pattern: so that each
+    /// copy lays the mirror or turned image of the picture. Made afresh from
+    /// the copy's own normal and tangent it is not that: a reflection turns
+    /// a cross product over, and the direction taken for a stamp that has
+    /// not travelled is not the image of the one the stroke's stamp takes
+    /// (issue 593).
     fn of(stamp: &Stamp) -> Self {
-        let out = stamp.normal.normalize_or(Vec3::Z);
+        if stamp.twin == Flip::IDENTITY {
+            return Self::across(stamp.normal, stamp.tangent);
+        }
+        let back = stamp.twin.inverse();
+        let own = Self::across(back.direction(stamp.normal), back.direction(stamp.tangent));
+        Self { along: stamp.twin.direction(own.along), across: stamp.twin.direction(own.across) }
+    }
+
+    /// Across a surface facing `normal`, for a stroke going along `tangent`.
+    fn across(normal: Vec3, tangent: Vec3) -> Self {
+        let out = normal.normalize_or(Vec3::Z);
         // The stroke's direction, laid into the surface. A stamp that has
         // not travelled has none: then any direction across the surface
         // does, and the same one each time.
-        let lying = stamp.tangent - out * stamp.tangent.dot(out);
+        let lying = tangent - out * tangent.dot(out);
         let along = if lying.length_squared() > 1e-12 {
             lying.normalize()
         } else {
