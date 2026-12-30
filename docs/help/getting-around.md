@@ -645,8 +645,11 @@ A model is kept exactly as it came: the file itself, or for a body, its
 shape as a HaniSculpt file. Each time it is set down it is made from that,
 at the size you drag it to, so it never wears. A mesh file bigger than 64 MB,
 or a body bigger than 256 MB, is refused, and the status line says how big
-it was. A large mesh takes a few seconds to make ready the first time it is
-used. Your insert brushes are
+it was. A large mesh takes a moment to make ready the first time it is
+used, and again each time it is set down at a new size. You can go on
+working meanwhile: the shape stays drawn where you let it go until it is
+there, and *Stop* beside the status line gives it up. The next one can be
+dragged out once it is there. In a browser the page waits instead. Your insert brushes are
 brush files like the others, and their models are in the library beside
 your pictures, so a brush works in every sculpt. In a browser they last
 until the page is closed.

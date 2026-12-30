@@ -12,9 +12,10 @@
 //! and its depth) at the document's own voxel size, because that is the
 //! lattice the real keys will be cut on.
 
-use hani_core::part::coupon::{CLEARANCES_MM, coupon};
+use hani_core::part::coupon::{CLEARANCES_MM, Coupon, coupon};
 use hani_core::part::{KeyKind, KeySpec};
-use hani_core::progress::{Progress, Steps};
+use hani_core::progress::{Progress, Steps, Stretch};
+use hani_core::{ExportMesh, MeshReport};
 use iced::Task;
 
 use super::Hani;
@@ -57,26 +58,15 @@ fn write(
         Ok(made) => made,
         Err(why) => return Some(Err(format!("no fit test: {why}"))),
     };
-    if progress.is_stopped() {
-        return None;
-    }
-    let (plate, plate_report) = made.plate.export_mesh();
-    if progress.is_stopped() {
-        return None;
-    }
-    let peg = made.peg.as_ref().map(|peg| peg.export_mesh());
+    let meshes = meshes(&made, progress.stretch(0..900))?;
     // The same verdict an export of the model is held to: nothing is
     // written that would not print.
-    let sound =
-        plate_report.is_printable() && peg.as_ref().is_none_or(|(_, report)| report.is_printable());
-    if !sound {
+    if !meshes.iter().all(|(_, _, report)| report.is_printable()) {
         log::error!("a fit test for {key:?} did not close");
         return Some(Err("no fit test: the pieces did not close".to_string()));
     }
-    let mut parts: Vec<(&str, &hani_core::ExportMesh)> = vec![("Fit test plate", &plate)];
-    if let Some((mesh, _)) = &peg {
-        parts.push(("Fit test peg", mesh));
-    }
+    let parts: Vec<(&str, &ExportMesh)> =
+        meshes.iter().map(|(name, mesh, _)| (*name, mesh)).collect();
     let steps = Steps::new(progress.stretch(900..1000), 1);
     let written = part(path, &steps, |out| hani_core::export::stl::write_all(&parts, out));
     if let Err(why) = put_in_place(written.map(|file| vec![file]), path, progress)? {
@@ -95,6 +85,23 @@ fn write(
         CLEARANCES_MM[0],
         CLEARANCES_MM[CLEARANCES_MM.len() - 1],
     )))
+}
+
+/// The pieces of `made` as they are written, each under its name. `None` if it
+/// was stopped.
+fn meshes(
+    made: &Coupon,
+    stretch: Stretch<'_>,
+) -> Option<Vec<(&'static str, ExportMesh, MeshReport)>> {
+    let pieces = [("Fit test plate", Some(&made.plate)), ("Fit test peg", made.peg.as_ref())];
+    let there = pieces.into_iter().filter_map(|(name, piece)| Some((name, piece?)));
+    there
+        .enumerate()
+        .map(|(at, (name, piece))| {
+            let (mesh, report) = piece.export_mesh_telling(stretch.share(at..at + 1, 2))?;
+            Some((name, mesh, report))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -119,6 +126,18 @@ mod tests {
         let count = u32::from_le_bytes(bytes[80..84].try_into().expect("four bytes")) as usize;
         assert_eq!(bytes.len(), 84 + 50 * count, "the STL is not the length it says");
         count
+    }
+
+    /// Stopped, its pieces are not turned into meshes to be thrown away.
+    #[test]
+    fn a_stopped_fit_test_makes_no_meshes() {
+        let app = app();
+        let made = coupon(app.key_spec, app.doc.voxel_size()).expect("the default key");
+        let progress = Progress::default();
+        assert_eq!(meshes(&made, progress.whole()).map(|meshes| meshes.len()), Some(2));
+        let stopped = Progress::default();
+        stopped.stop();
+        assert!(meshes(&made, stopped.whole()).is_none());
     }
 
     /// The fit test is written for the key as it is set, changes nothing

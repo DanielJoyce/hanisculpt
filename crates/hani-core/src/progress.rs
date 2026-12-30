@@ -114,6 +114,11 @@ impl Stretch<'_> {
         Self { from: at(these.start), to: at(these.end), ..self }
     }
 
+    /// Whether the operation was asked to stop.
+    pub fn is_stopped(self) -> bool {
+        self.progress.is_stopped()
+    }
+
     /// Whether all of it has been told, or it was stopped.
     pub fn is_over(self) -> bool {
         self.progress.is_stopped() || self.progress.thousandths() >= self.to
@@ -155,6 +160,12 @@ impl<'a> Steps<'a> {
             self.step(IN_ONE_GO);
         }
         self.goes_on()
+    }
+
+    /// The rest of a loop of `of` small pieces that asked
+    /// [`Steps::goes_on_to`] for each and is through: what it had not told yet.
+    pub fn through(&self, of: usize) {
+        self.step(of - of.saturating_sub(1) / IN_ONE_GO * IN_ONE_GO);
     }
 
     /// How many steps were told, which may be more than there were.
