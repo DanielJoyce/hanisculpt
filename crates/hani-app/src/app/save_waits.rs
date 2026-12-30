@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What waits for a save, on a disk that does not answer (issue 747).
+//! What waits for a save, on a disk that does not answer (issue 747), or for an
+//! export at the window's closing.
 //!
 //! What closes the window or puts another document in this one's place waits
 //! for the saves under way ([`Hani::held_for_a_save`]), and a save is never
@@ -21,7 +22,8 @@
 //! - **A close** asks nothing more, waits for no thread and touches no
 //!   autosave: the crash net of before the save stands, and the next start
 //!   offers it. If the disk answers before the process is gone, the file is
-//!   written all the same.
+//!   written all the same. An export is what else only a close waits for
+//!   (`app/exporting.rs`): gone on without, it is stopped.
 //! - **New, Open, Recover, an import** go ahead, and the saves are left to
 //!   themselves ([`Hani::leave_the_saves`]). The window lives on, so what they
 //!   come to is still said. Nothing written after them waits for them, but a
@@ -98,14 +100,22 @@ impl Hani {
     }
 
     /// The window that is to close once the saves are answered, those left to
-    /// themselves too: asked for by itself or by the answer to the
-    /// unsaved-work prompt.
+    /// themselves too, and an export is over: asked for by itself or by the
+    /// answer to the unsaved-work prompt.
     pub(super) fn window_waiting_to_close(&self) -> Option<Id> {
-        if !self.saves.under_way() && !self.saves.any_left() {
+        let exporting = self.exports.on_its_way().is_some();
+        if !self.saves.under_way() && !self.saves.any_left() && !exporting {
             return None;
         }
         let held = self.saves.held().iter().find_map(|message| self.window_closed_by(message));
         held.or_else(|| self.saves.go_on().then(|| self.window_the_prompt_closes()).flatten())
+    }
+
+    /// What is still being written, saves first, for a person to read.
+    fn not_written(&self) -> String {
+        let export = self.exports.on_its_way().map(crate::files::shown_path);
+        let saves = Some(self.saves.not_written()).filter(|saves| !saves.is_empty());
+        saves.into_iter().chain(export).collect::<Vec<_>>().join(", ")
     }
 
     /// The window that `message` closes once no save is under way.
@@ -197,7 +207,7 @@ impl Hani {
             (WaitChoice::GoOn, Waits::ItsFile) => Task::none(),
             (WaitChoice::GoOn, Waits::AnotherDocument) => self.leave_the_saves(),
             (WaitChoice::GoOn, Waits::AClose) => {
-                log::warn!("closed with {} not written", self.saves.not_written());
+                log::warn!("closed with {} not written", self.not_written());
                 // Nobody hears of the saves any more, nor waits for them:
                 // what the flush ends may ask for room beside their copies.
                 self.saves = saving::Saves::default();
@@ -255,14 +265,22 @@ impl Hani {
                 return Some(question_card(title, text, [keep_waiting(wait)]));
             }
         };
+        // An export is waited for by nothing but a close.
+        let exporting = !self.saves.under_way() && !self.saves.any_left();
+        let (title, now) = if exporting {
+            ("Still exporting", "stops that")
+        } else {
+            ("Still saving", "may lose that work")
+        };
         // Lowered at the press of Save, so it is what came after.
-        let since = if self.document_marked() { " Changes made since are not saved." } else { "" };
+        let since = if self.document_marked() && !exporting {
+            " Changes made since are not saved."
+        } else {
+            ""
+        };
         Some(question_card(
-            "Still saving",
-            format!(
-                "Not written yet: {}. {doing} now may lose that work.{since}",
-                self.saves.not_written()
-            ),
+            title,
+            format!("Not written yet: {}. {doing} now {now}.{since}", self.not_written()),
             [wait, go_on],
         ))
     }

@@ -1606,7 +1606,7 @@ mod tests {
         // A colour for every vertex: the paint, the clay, and the stroke's
         // soft edge between them, which is neither.
         let path = directory.join("painted.ply");
-        app.export(ExportFormat::Ply, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Ply, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let colours = ply_colours(&std::fs::read(&path).expect("the file should be there"));
         // The colour to within a few levels: all of it is only where every
@@ -1622,7 +1622,7 @@ mod tests {
 
         // A picture: texels of the colour, and more of clay.
         let path = directory.join("painted.obj");
-        app.export(ExportFormat::Textured, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::Textured, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let picture = image::open(directory.join("painted_1.png"))
             .expect("the picture beside the OBJ")
@@ -1635,7 +1635,7 @@ mod tests {
         // A filament for every triangle: the second, where the stroke is,
         // and no other anywhere.
         let path = directory.join("painted.3mf");
-        app.export(ExportFormat::ThreeMf, &path);
+        crate::app::test_support::export_to(&mut app, ExportFormat::ThreeMf, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let written =
             String::from_utf8_lossy(&std::fs::read(&path).expect("the file should be there"))
@@ -1653,7 +1653,7 @@ mod tests {
         // And a body nobody painted is exported as it always was.
         let mut plain = self::app();
         let path = directory.join("plain.3mf");
-        plain.export(ExportFormat::ThreeMf, &path);
+        crate::app::test_support::export_to(&mut plain, ExportFormat::ThreeMf, &path);
         let written =
             String::from_utf8_lossy(&std::fs::read(&path).expect("the file should be there"))
                 .into_owned();

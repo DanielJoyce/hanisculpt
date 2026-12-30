@@ -3474,7 +3474,8 @@ syncs: a file that is renamed into place
 before its bytes are on the disk can be found empty after a power cut,
 with the old one gone. The save's syncs have since left the thread that
 draws, as the autosave's had (issue 518, "A save, off the thread that
-draws", below). An export's have not.
+draws", below), and an export's with everything else of it ("An export,
+beside the window").
 
 ### A save, off the thread that draws (2026-12-23, issue 518)
 
@@ -7001,6 +7002,49 @@ a bend 5,274, a taper 2,493, a bulk 11,137, a detail gain 2,965, a resize 292; a
 shell 106,025, an extract 115,461, and one peeled off 117,298, nearly all of
 these three their own arithmetic. The undo of a split, a part or a ring cut is
 250 to 305, nearly all of it meshing.
+
+### An export, beside the window (issue 518, 2026-12-30)
+
+An export was one call on the thread that draws: the mesh, its check, its
+thinning, its pictures, the file and its syncs. It goes the way of the merge
+now: the press copies the document, which shares its bricks, and the worker does
+the rest, the sync and the rename too (`app/exporting.rs`).
+`what_an_export_costs` (`app/exporting_tests.rs`, ignored), release, on a cloud
+container of four threads, one run of each, load 0.3 before the build of the run
+before the change and 2.7 before that of the run with it, nothing else building.
+The starting ball painted all over is 542,556 triangles, and at a third of the
+voxel 4,884,732:
+
+| | Held, before | At the press | Longest frame until it is there | There after |
+|---|---:|---:|---:|---:|
+| The ball: STL | 167.5 ms | 1.6 ms | 0.4 ms | 210 ms |
+| OBJ | 500 ms | 0.4 ms | 0.1 ms | 375 ms |
+| 3MF | 439 ms | 0.7 ms | 0.1 ms | 372 ms |
+| PLY | 186 ms | 0.5 ms | 0.1 ms | 184 ms |
+| OBJ with its picture | 1.8 s | 0.8 ms | 0.1 ms | 1.7 s |
+| GLB | 3.7 s | 0.6 ms | 0.1 ms | 3.6 s |
+| STL at *Standard* | 6.4 s | 0.7 ms | 0.1 ms | 5.7 s |
+| GLB at *Standard* | 7.1 s | 0.5 ms | 0.1 ms | 6.8 s |
+| At a third of the voxel: STL | 1.7 s | 4.5 ms | 0.1 ms | 1.6 s |
+| OBJ | 3.3 s | 7.8 ms | 0.4 ms | 3.3 s |
+| 3MF | 4.4 s | 10.8 ms | 0.1 ms | 4.3 s |
+| PLY | 2.4 s | 5.1 ms | 1.5 ms | 2.2 s |
+| OBJ with its picture | 16.6 s | 5.2 ms | 22.5 ms | 13.4 s |
+| GLB | 26.5 s | 4.8 ms | 0.5 ms | 22.1 s |
+| STL at *Standard* | 56.8 s | 9.4 ms | 2.3 ms | 58.8 s |
+| GLB at *Standard* | 59.1 s | 5.7 ms | 10.1 ms | 57.9 s |
+
+A frame here is what the application does for one and not the drawing of it: no
+picture is drawn in a test. The export and the frames share the machine's four
+threads, which is thought to be the two frames of 22.5 and 10.1 ms; it was not
+looked into. Nothing was made quicker, nor meant to be. These are single runs,
+and the whole took from 25 % less (OBJ of the ball) to 25 % more (its STL) than
+the one call before; how far two runs of one build differ was not measured. Nearly all of an export at *Standard* is the thinning
+(timed by itself after, 5.9 s for the ball and 54.2 at a third of the voxel),
+whose first sweep over the edges is about four fifths of it and the next two
+most of the rest (a probe that is not kept, on balls of 20 mm at 0.25 and 0.12
+mm and at three tolerances). The percentage on the status line is told by those
+shares.
 
 ### The mask at a vertex, blended (issue 743, 2026-12-24)
 

@@ -42,6 +42,12 @@
 //!   workbench has the document aside (`app/workbench.rs`). A work on the
 //!   piece on the bench is of what is there, and does not wait for it.
 //!
+//! **One that writes files** ([`Of::Files`], `app/exporting.rs`) is of a copy
+//! alone and changes nothing of the document. So nothing is a change under it
+//! and it waits for nothing: it goes on over another document and beside the
+//! workbench, and lands with a body in hand. Once it puts its files in place it
+//! can no longer be stopped ([`Progress::commit`]).
+//!
 //! One that is ended is told so by its [`Progress`], which it asks between one
 //! piece and the next, and nothing waits for it to have heard: the next may be
 //! begun at once.
@@ -55,7 +61,8 @@
 //! Nothing else waits for it. A document may be opened, begun or saved while
 //! it runs, and the window closed: a save writes the document as it is and
 //! not the one being made, another document is a change and so ends the work,
-//! and a close leaves the thread to the end of the process. From the workbench
+//! and a close leaves the thread to the end of the process, but waits for one
+//! that writes files. From the workbench
 //! each of them leaves the bench first, and is then the same.
 //!
 //! # A pool of its own
@@ -135,6 +142,9 @@ pub(super) enum Of {
     /// None: what it makes is a body more, on this document's lattice and
     /// where its bodies are now. What is done to them meanwhile is not lost.
     NewBody,
+    /// None: it writes files from a copy, and has nothing to put in the
+    /// document. See the module documentation.
+    Files,
 }
 
 /// How a work's thousandths go to what it makes of the bodies, `making` of
@@ -197,6 +207,8 @@ impl Witness {
                 app.doc.bodies().map(|(body, volume)| Content::of(body, volume)).collect(),
             ),
             Of::NewBody => (app.history.times_cleared(), Vec::new()),
+            // Not asked for.
+            Of::Files => (0, Vec::new()),
         };
         Self { voxel_size: app.doc.voxel_size(), history, bodies }
     }
@@ -275,7 +287,14 @@ impl LongWork {
     /// What is being done, while it is not done: what may be stopped.
     pub(super) fn may_be_stopped(&self) -> Option<&str> {
         let running = self.running.as_ref()?;
-        matches!(running.answer, Answer::Coming(_)).then_some(running.words.doing.as_str())
+        let going = matches!(running.answer, Answer::Coming(_)) && !running.progress.is_committed();
+        going.then_some(running.words.doing.as_str())
+    }
+
+    /// Have the thread of the one that runs end, as the application does.
+    /// Whether it will: not where it is past stopping.
+    pub(super) fn stop_at_the_close(&self) -> bool {
+        self.running.as_ref().is_none_or(|running| running.progress.stop())
     }
 
     /// The pool for a work about to begin, if there are threads for one.
@@ -397,12 +416,13 @@ impl Hani {
             return self.on_the_bench() || self.modal_open() || self.has_a_body_in_hand();
         };
         matches!(running.answer, Answer::Here(Some(_)))
+            && running.of != Of::Files
             && (self.is_aside(running) || self.modal_open() || self.has_a_body_in_hand())
     }
 
     /// Whether the document a work is of is behind the workbench.
     fn is_aside(&self, running: &Running) -> bool {
-        self.on_the_bench() && !running.of_the_piece
+        self.on_the_bench() && !running.of_the_piece && running.of != Of::Files
     }
 
     /// Whether a frame has something to do for a long work: a reason for
@@ -414,6 +434,9 @@ impl Hani {
 
     /// Why a work can never land, if it cannot.
     fn why_it_is_lost(&self, running: &Running) -> Option<&'static str> {
+        if running.of == Of::Files {
+            return None;
+        }
         if running.of_the_piece && !self.on_the_bench() {
             return Some("it was of the piece on the workbench");
         }
@@ -461,10 +484,11 @@ impl Hani {
     }
 
     /// Stop the work under way, asked for by a person. Nothing if it was done
-    /// first.
+    /// first, or its files are being put in place.
     pub(super) fn stop_long_work(&mut self) {
+        let stops = |running: &mut Running| running.progress.stop();
         if self.long_work.may_be_stopped().is_some()
-            && let Some(running) = self.long_work.running.take()
+            && let Some(running) = self.long_work.running.take_if(stops)
         {
             self.end_long_work(running, "stopped");
         }
@@ -475,8 +499,11 @@ impl Hani {
     /// Work that is lost is said over a tool's prompt, as what an action says
     /// is (`app/said.rs`): how far it was is not. What the action that ended it
     /// has just said stays, before it.
-    fn end_long_work(&mut self, running: Running, why: &str) {
+    fn end_long_work(&mut self, mut running: Running, why: &str) {
         running.progress.stop();
+        // Now, and not when the rest is let go of: whoever began it may ask at
+        // once whether it still runs.
+        drop(std::mem::take(&mut running.ticket));
         let lost = format!("{}: {why}", running.words.not_done);
         let words = if self.status == running.said || self.status.is_empty() {
             lost
@@ -513,17 +540,19 @@ impl Hani {
             }
             return;
         }
-        let Some(Running { answer: Answer::Here(Some(done)), ticket, .. }) =
+        let Some(Running { answer: Answer::Here(Some(done)), ticket, of, .. }) =
             self.long_work.running.take()
         else {
             return;
         };
         drop(ticket);
-        // It changes the document, on a frame no message warned of.
-        self.make_room_to_change(0);
-        // And a gizmo armed since holds a handle on a body that may go: put
-        // down, and armed again after this frame on what is in hand then.
-        self.disarm_gizmo(true);
+        if of != Of::Files {
+            // It changes the document, on a frame no message warned of.
+            self.make_room_to_change(0);
+            // And a gizmo armed since holds a handle on a body that may go: put
+            // down, and armed again after this frame on what is in hand then.
+            self.disarm_gizmo(true);
+        }
         (done.landing)(self, done.took);
     }
 }

@@ -53,6 +53,7 @@ use rustc_hash::FxHashMap;
 
 use crate::body::{Document, NodeMeta};
 use crate::mesh::BrickMesh;
+use crate::progress::{Progress, Steps, Stretch};
 use crate::volume::Volume;
 
 /// A single welded mesh, ready to write out.
@@ -260,21 +261,50 @@ impl Document {
     /// status line, because the eye is one unprotected bit in a 40-byte record
     /// and it is the bit that decides whether a part reaches the printer.
     pub fn export_bodies(&self, visible: &[bool]) -> Vec<ExportedBody> {
+        self.export_bodies_telling(visible, None, Progress::default().whole())
+            .expect("nobody stops it")
+            .0
+    }
+
+    /// [`Document::export_bodies`], or with a `spec`
+    /// [`Document::export_bodies_decimated`], whose reports are given beside
+    /// the bodies and are none without it. `None` if it was stopped.
+    pub fn export_bodies_telling(
+        &self,
+        visible: &[bool],
+        spec: Option<decimate::DecimateSpec>,
+        stretch: Stretch<'_>,
+    ) -> Option<(Vec<ExportedBody>, Vec<decimate::DecimateReport>)> {
         assert_eq!(
             visible.len(),
             self.node_count(),
             "the visibility mask is indexed by node position and must cover every node"
         );
-        self.nodes()
+        let shown: Vec<_> = self
+            .nodes()
             .iter()
             .zip(visible)
             .filter(|(_, shown)| **shown)
-            .filter_map(|(node, _)| {
-                let volume = node.volume()?;
-                let (mesh, report) = volume.export_mesh();
-                Some((node.meta(), mesh, report))
-            })
-            .collect()
+            .filter_map(|(node, _)| Some((node, node.volume()?)))
+            .collect();
+        // By their bricks, which is about what each takes.
+        let of = shown.iter().map(|(_, volume)| volume.brick_count()).sum();
+        let (mut bodies, mut reports, mut done) = (Vec::new(), Vec::new(), 0);
+        for (node, volume) in shown {
+            let share = stretch.share(done..done + volume.brick_count(), of);
+            done += volume.brick_count();
+            let (mesh, report) = match spec {
+                None => volume.export_mesh_telling(share)?,
+                Some(spec) => {
+                    let (mesh, report, decimated) =
+                        volume.export_mesh_decimated_telling(spec, share)?;
+                    reports.push(decimated);
+                    (mesh, report)
+                }
+            };
+            bodies.push((node.meta(), mesh, report));
+        }
+        Some((bodies, reports))
     }
 }
 
@@ -295,6 +325,12 @@ impl ExportMesh {
     /// they have different causes: a hole, an over-used edge, and a winding
     /// disagreement are not the same problem.
     pub fn validate(&self) -> MeshReport {
+        self.validate_telling(Progress::default().whole()).expect("nobody stops it")
+    }
+
+    /// [`ExportMesh::validate`]. `None` if it was stopped.
+    pub(crate) fn validate_telling(&self, stretch: Stretch<'_>) -> Option<MeshReport> {
+        let steps = Steps::new(stretch, self.triangles.len());
         // Uses of each edge, and how many of those traversed it low-to-high.
         // Two triangles sharing an edge should traverse it in OPPOSITE
         // directions; both going the same way means one of them is flipped.
@@ -302,7 +338,10 @@ impl ExportMesh {
         uses.reserve(self.triangles.len() * 3);
 
         let mut zero_area = 0;
-        for triangle in &self.triangles {
+        for (index, triangle) in self.triangles.iter().enumerate() {
+            if !steps.goes_on_to(index) {
+                return None;
+            }
             let [a, b, c] = *triangle;
             let area = (self.positions[b as usize] - self.positions[a as usize])
                 .cross(self.positions[c as usize] - self.positions[a as usize])
@@ -319,7 +358,7 @@ impl ExportMesh {
             }
         }
 
-        MeshReport {
+        Some(MeshReport {
             vertices: self.positions.len(),
             triangles: self.triangles.len(),
             collapsed_triangles: 0,
@@ -330,7 +369,7 @@ impl ExportMesh {
                 .filter(|(count, forward)| *count == 2 && (*forward == 2 || *forward == 0))
                 .count(),
             zero_area_triangles: zero_area,
-        }
+        })
     }
 }
 
@@ -341,6 +380,14 @@ impl Volume {
     /// write a file when [`MeshReport::is_printable`] is false rather than
     /// handing a slicer something it cannot use.
     pub fn export_mesh(&self) -> (ExportMesh, MeshReport) {
+        self.export_mesh_telling(Progress::default().whole()).expect("nobody stops it")
+    }
+
+    /// [`Volume::export_mesh`]. `None` if it was stopped.
+    pub(crate) fn export_mesh_telling(
+        &self,
+        stretch: Stretch<'_>,
+    ) -> Option<(ExportMesh, MeshReport)> {
         let mut coords: Vec<_> = self.brick_coords().collect();
         // The bricks with data, plus a one brick margin: a brick with no voxels
         // of its own still owns the quads on its low faces, and leaving those
@@ -348,7 +395,10 @@ impl Volume {
         expand_by_one(&mut coords);
 
         let mut meshes = vec![BrickMesh::default(); coords.len()];
-        self.mesh_bricks(&coords, &mut meshes);
+        // Shared out by what each takes of a large ball (`docs/PERFORMANCE.md`).
+        let steps = Steps::new(stretch.share(0..2, 10), coords.len());
+        self.mesh_bricks_telling(&coords, &mut meshes, Some(&steps));
+        let welding = Steps::new(stretch.share(2..6, 10), meshes.len());
 
         // Welded on the lattice cell each vertex came from, which is an exact
         // integer identity. See BrickMesh::cells for why welding on positions
@@ -367,6 +417,10 @@ impl Volume {
 
         let mut remap: Vec<u32> = Vec::new();
         for brick in &meshes {
+            if !welding.goes_on() {
+                return None;
+            }
+            welding.step(1);
             remap.clear();
             remap.reserve(brick.vertices.len());
             for (at, vertex) in brick.vertices.iter().enumerate() {
@@ -400,9 +454,9 @@ impl Volume {
         mesh.normals =
             normal_sums.into_iter().map(|sum| sum.try_normalize().unwrap_or(Vec3::Y)).collect();
 
-        let mut report = mesh.validate();
+        let mut report = mesh.validate_telling(stretch.share(6..10, 10))?;
         report.collapsed_triangles = collapsed;
-        (mesh, report)
+        Some((mesh, report))
     }
 }
 
@@ -1142,5 +1196,41 @@ mod tests {
             },
             "a field added to MeshReport and not to `summed` would show up here"
         );
+    }
+
+    /// An export told to stop, however far it is, gives nothing, and each of
+    /// its loops begins at most one more batch: what it had told by then is
+    /// little more than where it was stopped. One nobody stops says all of it.
+    #[test]
+    fn an_export_that_is_stopped_gives_nothing() {
+        let mut doc = Document::new(0.5);
+        doc.active_volume_mut().seed_sphere(Vec3::ZERO, 12.0);
+        let visible = vec![true; doc.node_count()];
+        for spec in [None, Some(decimate::DecimateSpec::within(0.05))] {
+            let whole = Progress::default();
+            let (bodies, reports) =
+                doc.export_bodies_telling(&visible, spec, whole.whole()).expect("not stopped");
+            assert_eq!(bodies.len(), 1);
+            assert_eq!(reports.len(), usize::from(spec.is_some()));
+            assert!(whole.thousandths() > 850, "it says {}", whole.thousandths());
+            for at in [0, 10, 40, 100, 300, 500, 700, 800] {
+                let progress = Progress::that_stops_at(at);
+                let made = doc.export_bodies_telling(&visible, spec, progress.whole());
+                assert!(made.is_none(), "stopped at {at} with {spec:?}, it gave bodies");
+                let far = progress.thousandths();
+                assert!(far < 900, "stopped at {at} with {spec:?}, it went on to {far}");
+            }
+        }
+        let mesh = doc.active_volume().export_mesh().0;
+        let spec = unwrap::UnwrapSpec { size: 256, ..Default::default() };
+        for at in [0, 200, 500] {
+            assert!(mesh.unwrapped_telling(spec, Progress::that_stops_at(at).whole()).is_none());
+        }
+        let unwrap = mesh.unwrapped(spec);
+        let stopped = Progress::default();
+        assert!(stopped.stop());
+        let volume = doc.active_volume();
+        assert!(unwrap.finish_baked(&mesh, volume, 4, stopped.whole()).is_none());
+        assert!(unwrap.normals_baked(&mesh, volume, 4, stopped.whole()).is_none());
     }
 }

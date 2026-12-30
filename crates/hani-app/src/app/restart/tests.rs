@@ -99,6 +99,34 @@ fn work_done_while_an_update_installs_is_asked_about_and_cancel_stays() {
     assert_eq!(started.get(), 1);
 }
 
+/// An export that fails while the build is put in place keeps its words on the
+/// screen: with nothing to ask about, the restart does not take them away.
+#[test]
+fn a_restart_does_not_take_away_the_words_of_an_export_that_failed() {
+    let scratch = Scratch::new("restart-export-failed");
+    let (mut app, started) = installing(&scratch);
+    assert!(!app.document_unsaved());
+    let gone = scratch.join("gone");
+    std::fs::create_dir(&gone).expect("a folder");
+    let hold = app.long_work.hold_the_next();
+    let chosen = Message::ExportChosen(ExportFormat::Stl, Some(gone.join("model.stl")));
+    update(&mut app, chosen);
+    std::fs::remove_dir(&gone).expect("the folder goes");
+    assert!(!ends(&mut app) && started.get() == 0, "it did not wait for the export");
+    drop(hold);
+    app.long_work.wait_for_the_answer();
+    // A first frame asks the window for what no test's window answers.
+    let _ = (app.ask_the_monitor(), app.ask_for_the_pen());
+
+    assert!(!closes(&mut app, Message::Frame), "the window went with the words");
+    assert!(app.status.starts_with("could not write"), "{}", app.status);
+    assert!(app.confirm.is_none() && started.get() == 0);
+    assert_eq!(app.update_in_place(), Some("build 2"));
+    // Asked again, it goes.
+    assert!(closes(&mut app, Message::UpdateInstallRequested(Id::unique())));
+    assert_eq!(started.get(), 1);
+}
+
 /// Discard starts the new build once, with this window still there, and it
 /// offers the net this session wrote.
 #[test]

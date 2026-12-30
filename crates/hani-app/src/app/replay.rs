@@ -598,6 +598,7 @@ impl Hani {
         // about the stroke it played. A save pressed meanwhile is waited
         // for (`app/saving.rs`).
         drop(self.settle_saves());
+        self.leave_the_export();
         self.flush_settings().chain(iced::exit())
     }
 
