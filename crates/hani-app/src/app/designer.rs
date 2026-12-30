@@ -43,7 +43,7 @@ use crate::paint_index::{Kind, hex};
 use crate::theme;
 
 /// How big the designer's picture of the paint is, in pixels.
-const PICTURE: usize = 160;
+pub(super) const PICTURE: usize = 160;
 
 /// A paint being made or changed.
 #[derive(Debug, Clone, PartialEq)]
@@ -193,6 +193,19 @@ impl Hani {
         self.say_whether_the_racks_are_kept(kept);
     }
 
+    /// The paint as it is designed, at the pixels its picture has on the
+    /// screen.
+    pub(super) fn designed_picture(&self, designer: &Designer) -> iced::widget::image::Handle {
+        super::paint_preview::designed(
+            designer.colour(),
+            designer.kind,
+            designer.is_chrome(),
+            designer.finish,
+            self.picture_pixels(PICTURE),
+            self.painting.pooling,
+        )
+    }
+
     /// The card.
     pub(super) fn designer_card(&self) -> Option<Element<'_, Message>> {
         let designer = self.painting.designer.as_ref()?;
@@ -201,16 +214,9 @@ impl Hani {
             |words: &'static str| text(words).size(theme::LABEL_SIZE).color(theme::TEXT_DIM);
         let colour = designer.colour();
 
-        let picture = image(super::paint_preview::of_paint(
-            colour,
-            designer.kind,
-            designer.is_chrome(),
-            designer.finish,
-            PICTURE,
-            self.painting.pooling,
-        ))
-        .width(Length::Fixed(PICTURE as f32))
-        .height(Length::Fixed(PICTURE as f32));
+        let picture = image(self.designed_picture(designer))
+            .width(Length::Fixed(PICTURE as f32))
+            .height(Length::Fixed(PICTURE as f32));
         let kinds = kinds_offered();
         let effect = match designer.kind.touch() {
             Some(touch) => touch.label(),
@@ -286,7 +292,7 @@ impl Hani {
                     0.0..=1.0,
                     |v| Message::Designer(DesignerMessage::Mix(v)),
                 )
-                .shown(format!("{:.0}%", designer.mix * 100.0)),
+                .percent(),
             );
         }
 
@@ -490,5 +496,20 @@ mod tests {
                         && u16::from(mixed[c]) <= u16::from(a[c].max(b[c])) + 1);
             }
         }
+    }
+
+    /// A drag of the designer's colour keeps none of the pictures it went
+    /// through: each is 0.4 MB at 200%.
+    #[test]
+    fn a_colour_dragged_in_the_designer_keeps_no_pictures() {
+        let mut app = app();
+        update(&mut app, Message::Designer(DesignerMessage::New));
+        let mut designed = app.painting.designer.clone().expect("open");
+        let kept = super::super::paint_preview::kept();
+        for red in 0..20 {
+            designed.base[0] = red * 10;
+            app.designed_picture(&designed);
+        }
+        assert_eq!(super::super::paint_preview::kept(), kept);
     }
 }

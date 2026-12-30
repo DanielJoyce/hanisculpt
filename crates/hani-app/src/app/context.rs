@@ -72,7 +72,8 @@ impl Hani {
             Message::BrushRadiusChanged,
         )
         .step(0.05)
-        .shown(format!("{:.2} mm", self.brush.radius))
+        .shown(format!("{:.2}", self.brush.radius))
+        .unit(" mm")
         .greyed_because(self.greyed_why(greyed, Greyable::Radius));
         // The S drag is named where the tool in hand takes it (issue 442).
         let number = if greyed {
