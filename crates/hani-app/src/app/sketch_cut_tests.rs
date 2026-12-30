@@ -1256,7 +1256,7 @@ pub(super) fn down_the_ball_at(app: &Hani, x: f32) -> Vec<Vector> {
 /// on the ball's surface, has its mirror image within a pixel of the
 /// cutter's surface, and has what went and what stayed within a
 /// millimetre of it after the release; there are some, and at most
-/// [`super::sketch_twin::MOST_TWIN_POINTS`].
+/// [`super::sketch_twin::MOST_DRAWN`].
 #[test]
 fn the_twin_lies_where_the_mirrored_cut_meets_the_surface() {
     let views = [(0.0, 0.0), (0.3, 0.0), (0.6, 0.0), (0.6, 0.4), (-0.3, 0.5), (0.6, 0.35)];
@@ -1289,9 +1289,10 @@ fn the_twin_lies_where_the_mirrored_cut_meets_the_surface() {
             assert_eq!(shown.twins.len(), 1, "{case}: the twin was not drawn");
             let twin = shown.twins[0].clone();
             assert!(twin.at.len() >= 8, "{case}: {} twin points", twin.at.len());
-            assert!(twin.at.len() <= super::sketch_twin::MOST_TWIN_POINTS + 1, "{case}: too many");
+            assert!(twin.at.len() <= super::sketch_twin::MOST_DRAWN, "{case}: too many");
             if !closed {
-                let drawn: Vec<Vec2> = twin.pieces.concat();
+                let drawn: Vec<Vec2> =
+                    twin.pieces.iter().flat_map(|piece| piece.points.clone()).collect();
                 assert_eq!(drawn.len(), twin.at.len(), "{case}: points and pieces differ");
                 for (at, pixel) in twin.at.iter().zip(&drawn) {
                     let seen = super::measure::to_pixels(&app.camera, *at, size).expect("behind");
@@ -1305,7 +1306,14 @@ fn the_twin_lies_where_the_mirrored_cut_meets_the_surface() {
             // back to that plane, is seen on the outline.
             let axes = app.view_axes().expect("the view has no direction");
             let anchor = app.sketch_anchor(&axes, &shown.line);
-            let drawn = [shown.line.clone()];
+            // An open line's with the parts its cut goes on by.
+            let mut edge = shown.line.clone();
+            if !closed {
+                let along = (edge[edge.len() - 1] - edge[0]).normalize() * 2000.0;
+                edge.insert(0, edge[0] - along);
+                edge.push(edge[edge.len() - 1] + along);
+            }
+            let drawn = [edge];
             for at in &twin.at {
                 let image = Vec3::new(-at.x, at.y, at.z);
                 let on_cutter = if closed {

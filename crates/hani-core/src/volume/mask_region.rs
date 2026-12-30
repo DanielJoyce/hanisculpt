@@ -84,11 +84,14 @@ impl Volume {
         // Off `self` for the loop, as `edit_mask` takes it: the recorder and
         // the dirty set are fields of the same struct.
         let mut mask = std::mem::take(&mut self.mask);
-        // What one pass of blur makes of the whole mask, read before any of
-        // it is changed. Only the band where protection changes is walked
-        // (`MaskField::filtered`). Add and Erase read none of it.
+        // What one pass of blur makes of the mask in the region's own bricks,
+        // read before any of it is changed: a voxel of them reads the bricks
+        // next to them and no further. Add and Erase read none of it.
         let blurred = match op {
-            RegionOp::Soften => mask.filtered(MaskFilter::Blur, 1.0),
+            RegionOp::Soften => {
+                let coords: Vec<BrickCoord> = region.brick_coords().collect();
+                mask.filtered_at(&coords, MaskFilter::Blur, 1.0)
+            }
             RegionOp::Add | RegionOp::Erase => MaskField::default(),
         };
         let blurred_fill = |coord: BrickCoord, protection: u8| match op {
@@ -175,6 +178,39 @@ mod tests {
         let plane = ClipPlane::new(Vec3::new(2.0, 0.0, 0.0), Vec3::X).unwrap();
         let region = volume.cutter_mask(&[plane], 2.0 * VOXEL);
         (volume, region)
+    }
+
+    /// **What a soften reads is the region's bricks** (issue 405): the blur
+    /// asked for in some bricks is the whole mask's there, to the bit, a brick
+    /// at the edge of the mask and one that holds nothing among them, and
+    /// there is none of it elsewhere. Under either polarity.
+    #[test]
+    fn a_blur_asked_for_in_some_bricks_is_the_whole_ones_there_and_nothing_elsewhere() {
+        let (mut volume, region) = fixture();
+        volume.lay_mask_region(&region, RegionOp::Add).expect("a mask");
+        for inverted in [false, true] {
+            volume.mask_mut_unrecorded().set_inverted(inverted);
+            let mask = volume.mask();
+            let whole = mask.filtered(MaskFilter::Blur, 1.0);
+            let mut held: Vec<BrickCoord> = mask.brick_coords().collect();
+            held.sort_unstable();
+            let mut some: Vec<BrickCoord> = held.iter().copied().step_by(3).collect();
+            let beside = BrickCoord(held[0].0 - IVec3::X);
+            some.push(beside);
+            let part = mask.filtered_at(&some, MaskFilter::Blur, 1.0);
+            for &coord in &some {
+                let (low, high) = (coord.origin(), coord.max_voxel());
+                for z in low.z..=high.z {
+                    for y in low.y..=high.y {
+                        for x in low.x..=high.x {
+                            let at = IVec3::new(x, y, z);
+                            assert_eq!(part.at(at), whole.at(at), "{at}, {inverted}");
+                        }
+                    }
+                }
+            }
+            assert!(part.brick_coords().all(|coord| some.contains(&coord)), "{inverted}");
+        }
     }
 
     /// Every voxel of every brick either mask holds, resolved, in a fixed

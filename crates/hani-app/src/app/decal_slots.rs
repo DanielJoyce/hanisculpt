@@ -48,7 +48,7 @@ use crate::message::{DecalMessage, Message};
 use crate::theme;
 
 /// The settings file the built-in pictures' slots are kept in.
-const BUILT_IN_FILE: &str = "decal-slots.conf";
+pub(super) const BUILT_IN_FILE: &str = "decal-slots.conf";
 /// What a slot file beside a picture taken in ends with.
 pub(super) const SLOT_EXTENSION: &str = "slots";
 /// Swatches to a line.
@@ -166,14 +166,9 @@ fn written(held: &Held) -> String {
     out
 }
 
-/// The built-in pictures' file, as it is, by each picture's label. Empty
-/// in a test, which must not read the user's files.
-pub(super) fn built_in_kept() -> Vec<(String, String)> {
-    if cfg!(test) {
-        return Vec::new();
-    }
-    crate::paths::config_file(BUILT_IN_FILE)
-        .and_then(|path| std::fs::read_to_string(path).ok())
+/// The built-in pictures' file, as it is, by each picture's label.
+pub(super) fn built_in_kept(file: Option<&std::path::Path>) -> Vec<(String, String)> {
+    file.and_then(|path| std::fs::read_to_string(path).ok())
         .map(|text| by_picture(&text))
         .unwrap_or_default()
 }
@@ -198,24 +193,10 @@ pub(super) fn own_file(directory: &std::path::Path, name: &str) -> PathBuf {
     directory.join(format!("{name}.{SLOT_EXTENSION}"))
 }
 
-/// Keep what `held`'s slots are set to, in its file. Nothing in a test,
-/// which must not write the user's files, or in a browser, which has no
-/// directory.
-fn keep(held: &Held, built_ins: &[Held]) -> Result<(), String> {
-    if cfg!(test) {
-        return Ok(());
-    }
-    keep_in(
-        held,
-        built_ins,
-        super::decal::directory().as_deref(),
-        crate::paths::config_file(BUILT_IN_FILE).as_deref(),
-    )
-}
-
-/// [`keep`], in `directory` for a picture taken in and in `file` for the
-/// built-in ones.
-fn keep_in(
+/// Keep what `held`'s slots are set to, in `directory` for a picture taken
+/// in and in `file` for the built-in ones; nowhere where there is none, as
+/// in a browser.
+fn keep(
     held: &Held,
     built_ins: &[Held],
     directory: Option<&std::path::Path>,
@@ -307,7 +288,13 @@ impl Hani {
             _ => return,
         }
         let held = held.clone();
-        if let Err(why) = keep(&held, decal.built_ins()) {
+        let kept = keep(
+            &held,
+            decal.built_ins(),
+            decal.directory.as_deref(),
+            decal.built_in_file.as_deref(),
+        );
+        if let Err(why) = kept {
             self.status = format!("the slots were not kept: {why}");
         }
     }
@@ -490,12 +477,12 @@ mod tests {
         assert!(held.as_filed(), "with no slot file it is not in its own colours");
 
         held.paints[0] = SlotPaint { colour: [212, 175, 55], metal: Metal::Flakes };
-        keep_in(&held, &[], Some(&directory), None).expect("kept");
+        keep(&held, &[], Some(&directory), None).expect("kept");
         let again = super::super::decal::load_all(directory.to_path_buf());
         assert_eq!(again[0].paints, held.paints, "the slots did not come back as left");
 
         held.paints = own_paints(held.slots.as_deref());
-        keep_in(&held, &[], Some(&directory), None).expect("kept");
+        keep(&held, &[], Some(&directory), None).expect("kept");
         assert!(
             !own_file(&directory, "Banner").exists(),
             "a picture in its own colours kept a file"
@@ -522,7 +509,7 @@ mod tests {
             .collect();
         let mut changed = built_ins.clone();
         changed[2].paints[1] = SlotPaint { colour: [10, 200, 30], metal: Metal::Chrome };
-        keep_in(&changed[2], &changed, None, Some(&file)).expect("kept");
+        keep(&changed[2], &changed, None, Some(&file)).expect("kept");
         let text = std::fs::read_to_string(&file).expect("the file");
         let kept = by_picture(&text);
         for (each, wanted) in built_ins.iter().zip(&changed) {
@@ -557,8 +544,8 @@ mod tests {
                 )
             })
             .collect();
-        keep_in(&own, &[], Some(&directory), None).expect("kept");
-        keep_in(&built_in[0], &built_in, None, Some(&file)).expect("kept");
+        keep(&own, &[], Some(&directory), None).expect("kept");
+        keep(&built_in[0], &built_in, None, Some(&file)).expect("kept");
         let own_path = own_file(&directory, "Test");
         let kept = [std::fs::read(&own_path).unwrap(), std::fs::read(&file).unwrap()];
 
@@ -568,10 +555,10 @@ mod tests {
         // one folder, are blocked by one.
         let blocked = crate::files::InTheWay::of(&file);
         assert!(
-            keep_in(&own, &[], Some(&directory), None).is_err(),
+            keep(&own, &[], Some(&directory), None).is_err(),
             "a blocked write was let through"
         );
-        assert!(keep_in(&built_in[0], &built_in, None, Some(&file)).is_err());
+        assert!(keep(&built_in[0], &built_in, None, Some(&file)).is_err());
         assert_eq!([std::fs::read(&own_path).unwrap(), std::fs::read(&file).unwrap()], kept);
         drop(blocked);
         assert_eq!(crate::files::parts_in(&directory), Vec::<String>::new());
@@ -636,6 +623,49 @@ mod through_the_application {
             .into_iter()
             .min_by_key(|(cell, _)| (*cell - voxel).length_squared())
             .expect("something painted")
+    }
+
+    /// A slot given the paint in hand is there at the next start, of a
+    /// picture taken in and of a built-in one, and Reset is kept as well:
+    /// through the application, into its own places (issue 478).
+    #[test]
+    fn the_slots_given_are_there_at_the_next_start() {
+        use crate::app::test_support::{PlacesIn, Scratch, app_over};
+
+        let scratch = Scratch::new("decal-slots-kept");
+        let start = || app_over(scratch.places());
+        let held = |app: &Hani, name: &str| {
+            let all = app.painting.decal.built_ins().iter().chain(&app.painting.decal.own);
+            all.clone().find(|held| held.name == name).expect(name).paints.clone()
+        };
+        let app = start();
+        let directory = app.painting.decal.directory.clone().expect("a folder for decals");
+        std::fs::create_dir_all(&directory).expect("the folder");
+        let two = image::RgbaImage::from_fn(8, 8, |x, _| {
+            image::Rgba(if x < 4 { [200, 30, 35, 255] } else { [245, 245, 240, 255] })
+        });
+        two.save(directory.join("Two.png")).expect("a picture");
+
+        let mut app = start();
+        let built_in = app.painting.decal.held().name.clone();
+        update(&mut app, Message::Painting(PaintingMessage::Colour(GREEN)));
+        update(&mut app, Message::Decal(DecalMessage::SlotGiven(0)));
+        assert_eq!(app.status, "slot 1 given the paint in hand");
+        let own = app.painting.decal.own.iter().position(|held| held.name == "Two");
+        let own = crate::message::DecalPick::Own(own.expect("the picture is not among the decals"));
+        update(&mut app, Message::Decal(DecalMessage::Chosen(own)));
+        update(&mut app, Message::Decal(DecalMessage::SlotGiven(1)));
+        assert_eq!(app.status, "slot 2 given the paint in hand");
+
+        let mut again = start();
+        for (name, slot) in [(built_in.as_str(), 0), ("Two", 1)] {
+            assert_eq!(held(&again, name), held(&app, name), "{name}");
+            assert_eq!(held(&again, name)[slot].colour, GREEN, "{name}");
+        }
+        update(&mut again, Message::Decal(DecalMessage::SlotsReset));
+        let reset = held(&start(), &built_in);
+        assert_ne!(reset[0].colour, GREEN, "the reset was not kept");
+        assert_eq!(held(&start(), "Two")[1].colour, GREEN, "another's slots went with it");
     }
 
     /// A slot given the paint in hand is dabbed in it; *Reset* puts the

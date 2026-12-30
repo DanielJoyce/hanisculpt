@@ -973,11 +973,10 @@ mod paint_brush_tests {
         assert_eq!(effective.strength, BrushKind::Smooth.default_strength());
     }
 
-    /// A palette change recolours the viewport through the uniforms every
-    /// message; the thumbnails are drawn on brick changes, so they have to be
-    /// told.
+    /// Paint is in its own colours and not a filament slot's (issue 190), so
+    /// a sync draws no body's picture again (issue 500).
     #[test]
-    fn syncing_the_palette_marks_every_thumbnail_stale() {
+    fn syncing_the_palette_draws_no_thumbnail_again() {
         let mut app = app();
         paint_drag(&mut app);
         app.thumbs.settle_now();
@@ -994,7 +993,8 @@ mod paint_brush_tests {
             present: true,
         }];
         update(&mut app, Message::PaletteSynced(Ok(Some(reported))));
-        assert!(app.thumbs.stale_count() > 0, "a palette change left the thumbnails as they were");
+        assert_eq!(app.palette.slots[0].colour.as_str(), "#123456", "nothing was synced");
+        assert_eq!(app.thumbs.stale_count(), 0, "a sync draws the bodies again");
     }
 
     /// The toggle reaches the shader and touches nothing else: no brick dirty,

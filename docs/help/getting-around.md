@@ -517,15 +517,19 @@ brush's stroke are drawn the same way.
 - A **closed** line is spun as it is, with no caps to the axis, into a
   ring: a loop beside the axis makes a doughnut. A closed line that
   crosses the axis is refused, and so is one too thin to make a solid.
-- The axis is **sticky**: whatever of the line is drawn within a few
-  pixels of it, on either side, is taken as on it. A loop drawn down the
+- The axis is **sticky**: whatever of the line is drawn within four
+  pixels of it on the screen, on either side, is taken as on it. That is
+  more of the model zoomed out, and less zoomed in: zoom in to leave a
+  narrow hole down the middle. A loop drawn down the
   axis and out round one side spins into a solid with no hole down its
   middle, though the hand wandered a little either side of the axis.
   Further across than that, a closed line crosses the axis.
 - A Freehand line begun or ended at the axis stays **open**, however near
   its two ends come: the axis closes it. Draw a ball's outline from the
   top of the axis round to its foot, and it spins into a ball. Away from
-  the axis, ends let go near each other close the line, as elsewhere.
+  the axis, a loop closes when it comes back near where it began. A small
+  ball's outline drawn a little off the axis stays open, and the axis
+  closes it.
 - With Edit on, a line refused stays up, with the reason on the status
   line: drag its points to mend it and press **Revolve** again. With Edit
   off it goes.

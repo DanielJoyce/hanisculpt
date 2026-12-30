@@ -210,6 +210,14 @@ pub fn ends_meet(path: &[Vec2]) -> bool {
 /// arc drawn from the axis round and back to it has its ends a ball's
 /// width apart, within [`CLOSE_REACH_PX`] for a small one, and closed by
 /// its chord it would spin into a ring round a hole (issue 389).
+///
+/// A small ball's outline drawn a little further off stays open too (issue
+/// 412): never further than [`CLOSE_REACH_PX`] from where it began, and with
+/// an end nearer the axis than its ends are to each other, which are three
+/// quarters as far apart as any of it is from its first point, or more. A
+/// small loop let go a little short of its start has its ends near each
+/// other and closes, as one that has been further than the reach and come
+/// back does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OpenBeside {
     pub x: f32,
@@ -217,12 +225,16 @@ pub struct OpenBeside {
 }
 
 impl OpenBeside {
-    /// Whether either end of `path` is within the reach.
+    /// Whether either end of `path` is within the reach, or it is as a small
+    /// ball's outline is: see the type.
     fn holds_open(&self, path: &[Vec2]) -> bool {
-        [path.first(), path.last()]
-            .into_iter()
-            .flatten()
-            .any(|end| (end.x - self.x).abs() <= self.reach)
+        let (Some(first), Some(last)) = (path.first(), path.last()) else {
+            return true;
+        };
+        let off = (first.x - self.x).abs().min((last.x - self.x).abs());
+        let apart = first.distance(*last);
+        let furthest = path.iter().map(|point| point.distance(*first)).fold(0.0, f32::max);
+        off <= self.reach || off < apart && furthest <= CLOSE_REACH_PX && apart >= 0.75 * furthest
     }
 }
 
@@ -590,7 +602,8 @@ impl Sketcher {
                 }
                 // Ends within the reach close it, whether or not the pointer
                 // ever left the reach: a small loop is a small loop, and its
-                // chord of a few pixels says no side.
+                // chord of a few pixels says no side. Not so beside an axis,
+                // which closes what is open: see [`OpenBeside`].
                 let closed = closes && freehand_closes(&path, self.open_beside);
                 let sketch =
                     Sketch { shape: Shape::Freehand, knots: fitted(&path, closed), closed };

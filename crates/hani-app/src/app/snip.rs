@@ -345,10 +345,8 @@ impl Hani {
                     return Task::none();
                 };
                 let link = issue_link(&card.title, &card.comment.text(), &about());
-                if self.picture_out()
-                    && let Err(why) = crate::links::open_in_browser(&link)
-                {
-                    self.status = why;
+                if self.picture_out() {
+                    return self.open_link(&link);
                 }
             }
             SnipMessage::Closed => self.snip.stage = Stage::Off,
@@ -399,10 +397,12 @@ impl Hani {
                 height: card.height as usize,
                 bytes: Cow::Owned(flat),
             };
-            if self.snip.clipboard.is_none() {
+            if self.snip.clipboard.is_none() && !cfg!(test) {
                 self.snip.clipboard = arboard::Clipboard::new().ok();
             }
             let copied = match self.snip.clipboard.as_mut() {
+                // No test writes over the clipboard of whoever runs the suite.
+                _ if cfg!(test) => Ok(()),
                 Some(clipboard) => clipboard.set_image(picture).map_err(|error| error.to_string()),
                 None => Err("there is no clipboard to write to".to_string()),
             };

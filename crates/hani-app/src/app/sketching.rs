@@ -347,9 +347,11 @@ impl<Message> canvas::Program<Message> for SketchLayer {
         };
         shade(&drawing.region, theme::ACCENT_TINT);
         for piece in drawing.twins.iter().flat_map(|twin| &twin.pieces) {
-            if piece.len() >= 2 {
-                frame.stroke(&path(piece, false), stroke(theme::TEXT_DIM, 1.0));
-            }
+            // Dotted where the model hides it.
+            let segments: &[f32] = if piece.hidden { &[1.0, 5.0] } else { &[] };
+            let line_dash = canvas::LineDash { segments, offset: 0 };
+            let stroke = canvas::Stroke { line_dash, ..stroke(theme::TEXT_DIM, 1.0) };
+            frame.stroke(&path(&piece.points, false), stroke);
         }
         if drawing.line.len() >= 2 {
             frame.stroke(&path(&drawing.line, drawing.closed), stroke(theme::TEXT, 2.0));
@@ -732,13 +734,7 @@ impl Hani {
         pixel: Vec2,
         depth: f32,
     ) -> Option<Vec3> {
-        let (origin, ray) = self.ray_through(pixel);
-        let along = ray.dot(axes.forward);
-        if along.abs() < 1.0e-6 {
-            return None;
-        }
-        let plane = axes.eye + axes.forward * depth;
-        Some(origin + ray * ((plane - origin).dot(axes.forward) / along))
+        axes.on_facing_plane(self.ray_through(pixel), depth)
     }
 
     /// What the layer draws now, or nothing.

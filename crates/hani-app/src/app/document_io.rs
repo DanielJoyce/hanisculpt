@@ -25,19 +25,17 @@ impl Hani {
         // History refers to bricks of the volume that just went away, so keeping
         // it would let undo splice pieces of the discarded model into this one.
         self.history.clear();
+        // Told how large a voxel is, and published, by the rebuild below.
         self.camera = self.framed(Vec3::ZERO, radius_mm);
-        // `framing` leaves the default lattice behind, and the floor is a
-        // number of voxels, so it has to be told the real one.
-        self.refresh_camera_lattice();
         self.project_path = None;
         // A new sculpt starts with no pictures and no floor. See
         // `app/references.rs`.
         self.adopt_references(hani_core::reference::References::default());
         self.unsaved = false;
         self.status = String::new();
-        self.publish_camera();
         self.rebuild_everything();
         self.refresh_detail_advice();
+        // After the rebuild, which sizes a Dynamic brush to the new model.
         self.refresh_overlay();
     }
 
@@ -602,10 +600,7 @@ impl Hani {
         self.unsaved = true;
         self.status = format!(
             "imported {}: {}, {:.0} ms",
-            imported.source.file_name().map_or_else(
-                || crate::files::shown_path(&imported.source),
-                |name| crate::files::shown(name.to_string_lossy()),
-            ),
+            crate::files::shown_path(&imported.source),
             imported.report.summary(),
             imported.elapsed_ms,
         );
@@ -816,7 +811,7 @@ impl Hani {
 
         match crate::slicer::open(&slicer, &staged) {
             Ok(()) => {
-                self.status = format!("opened in {}", slicer.display());
+                self.status = format!("opened in {}", crate::files::shown_path(&slicer));
             }
             Err(why) => self.status = format!("could not open the slicer: {why}"),
         }
@@ -1292,7 +1287,8 @@ mod export_tests {
         let directory = Scratch::new("export-palette");
         let path = directory.join("painted.3mf");
         let mut app = app();
-        app.palette.slots[0].colour = "#123456".to_string();
+        app.palette.slots[0].colour =
+            crate::palette::SlotColour::read("#123456").expect("a colour");
         app.palette.slots[1].material = crate::palette::SlotText::clean("PETG").unwrap();
 
         app.export(ExportFormat::ThreeMf, &path);

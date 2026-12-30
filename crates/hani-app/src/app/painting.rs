@@ -108,8 +108,9 @@ pub(super) struct Poured {
     pub voxels: usize,
     /// Whether one of them stopped at the limit.
     pub at_the_limit: bool,
-    /// Whether the status line is one of theirs.
-    pub said: bool,
+    /// The last status line that was theirs, to be cleared only while it
+    /// still stands: another's words are left.
+    pub said: String,
     /// The last the memory ceiling itself refused, and where: refused for
     /// the rest of the drag. Flooding a large area again at each event, to
     /// refuse it again, held the pointer.
@@ -1338,6 +1339,13 @@ mod tests {
         release(&mut app);
         assert_eq!(app.status, "", "still \"here\" off the mask");
 
+        // Another's words, come in the middle of the drag, are left.
+        press(&mut app, Vector::new(CENTRE.x, CENTRE.y - RING));
+        app.status = "another's words".to_string();
+        drag_to(&mut app, CENTRE);
+        release(&mut app);
+        assert_eq!(app.status, "another's words");
+
         press(&mut app, Vector::new(CENTRE.x, CENTRE.y - RING));
         release(&mut app);
         assert!(app.status.starts_with("a fill stops where the mask"), "{}", app.status);
@@ -1499,7 +1507,7 @@ mod tests {
         use crate::message::ExportFormat;
         let directory = Scratch::new("colour-exports");
         let mut app = app();
-        let swatch = app.palette.slots[1].swatch().into_rgba8();
+        let swatch = app.palette.slots[1].colour.swatch().into_rgba8();
         let colour = [swatch[0], swatch[1], swatch[2]];
         let clay = crate::app::paints::UNPAINTED;
         assert_ne!(colour, clay, "the fixture's filament is the clay's colour");

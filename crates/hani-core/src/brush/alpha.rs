@@ -147,10 +147,20 @@ impl Alpha {
         if heights.len() != expected {
             return Err(AlphaError::WrongCount { expected, found: heights.len() });
         }
-        if heights.iter().any(|height| !height.is_finite()) {
-            return Err(AlphaError::NotFinite);
-        }
+        Self::from_heights_by(width, height, |at| heights[at])
+    }
 
+    /// [`Self::from_heights`], of `width` by `height` heights asked for one
+    /// at a time by where each would be in the slice, so that a large
+    /// picture's need not be written out first.
+    pub fn from_heights_by(
+        width: usize,
+        height: usize,
+        height_at: impl Fn(usize) -> f32,
+    ) -> Result<Self, AlphaError> {
+        if width < 2 || height < 2 || width.checked_mul(height).is_none() {
+            return Err(AlphaError::TooSmall);
+        }
         let longer = width.max(height);
         // How many source texels one texel of the alpha stands for.
         let step = longer.div_ceil(MAX_ALPHA_SIZE).max(1);
@@ -165,7 +175,11 @@ impl Alpha {
                 for sx in column * step..((column + 1) * step).min(longer) {
                     count += 1;
                     if sx >= left && sx < left + width && sy >= top && sy < top + height {
-                        sum += heights[(sy - top) * width + (sx - left)].clamp(0.0, 1.0);
+                        let height = height_at((sy - top) * width + (sx - left));
+                        if !height.is_finite() {
+                            return Err(AlphaError::NotFinite);
+                        }
+                        sum += height.clamp(0.0, 1.0);
                     }
                 }
             }
