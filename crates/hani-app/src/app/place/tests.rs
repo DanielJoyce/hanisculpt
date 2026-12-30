@@ -155,12 +155,13 @@ fn soft_join_and_held_off_are_place_s_alone() {
                 assert_eq!(app.rail_lit(), Rail::Place, "{what}");
             }
             // The bar is the name and the mirror planes with Place in hand,
-            // and a cable's thickness besides (issue 443: Place heeds it);
+            // and a cable's thickness and the Stroke strip besides (issues
+            // 443 and 592);
             // and the size, the greyed strength and falloff, the mirror
             // planes and the greyed Stroke strip in Sculpt.
             let bar = app.context_bar_items().len();
             let cable = app.inserts.what.is_some_and(|what| what.is_cable());
-            let want = if now == Workspace::Transform { 2 + usize::from(cable) } else { 6 };
+            let want = if now == Workspace::Transform { 2 + 2 * usize::from(cable) } else { 6 };
             assert_eq!(bar, want, "the bar with {what} in {now:?}");
         }
     }

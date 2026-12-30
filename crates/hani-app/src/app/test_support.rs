@@ -629,3 +629,10 @@ pub(super) fn wrote_a_net(app: &Hani) -> bool {
 pub(super) fn typed_in(field: impl Into<crate::ui::Field>, typed: &str, over: f32) -> Message {
     Message::FieldEdited(field.into(), crate::ui::Draft { typed: typed.to_string(), over })
 }
+
+/// What the tips `draw` makes say, in the order made.
+pub(super) fn tips_of<T>(draw: impl FnOnce() -> T) -> Vec<String> {
+    crate::ui::DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
+    drop(draw());
+    crate::ui::DRAWN_TIPS.with(|tips| tips.take())
+}

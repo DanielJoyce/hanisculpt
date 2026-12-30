@@ -894,17 +894,18 @@ Smooth and flatten have no opposite, so inverting them does nothing and the
 interface says so.
 
 **A stroke can be laid along a line** (issue 390, since 2026-12-14,
-`app/sketch_stroke.rs`). *Stroke* on the bar, in Sculpt and Paint, offers
-Drawn, Line, Polyline and Curve; with a shape, a press draws the line as
-the cut's is drawn, and the brush is then laid along it as one stroke and
-one undo. It is not a stroke of its own kind: the line is walked in steps
-of at most 2 px through the same press, moves and release a pointer
-makes, at full pressure with the lead and the pen's lean off, so it lays
-the bytes a mouse dragged along those pixels lays, mirrored and masked as
-that would be; a smooth (Shift) is laid as a drag of four moves to a frame. A long
-line is laid over the frames after Apply, drawn as it goes, and whatever needs the
-finished model (undo, a save, the next press) lays the rest first. Move, a stamp
-pressed once, and the paint brush's Fill, Decal and Airbrush grey it out.
+`app/sketch_stroke.rs`). *Stroke* on the bar, in Sculpt and Paint and for a
+cable in Transform, offers Drawn, Line, Polyline and Curve; with a shape, a
+press draws the line as the cut's is drawn, and the brush is then laid along it
+as one stroke and one undo. It is not a stroke of its own kind: the line is
+walked in steps of at most 2 px through the same press, moves and release a
+pointer makes, at full pressure with the lead and the pen's lean off, so it
+lays the bytes a mouse dragged along those pixels lays, mirrored and masked as
+that would be; a smooth (Shift) is laid as a drag of four moves to a frame. A
+long line is laid over the frames after Apply, drawn as it goes, and whatever
+needs the finished model (undo, a save, the next press) lays the rest first.
+Move, a stamp pressed once, and the paint brush's Fill, Decal and Airbrush grey
+it out.
 
 **A cable can follow a drawn line** (issue 571, `app/sketch_tube.rs`).
 With *Cable* or *Hung cable* in hand the Stroke strip offers Freehand as
@@ -914,8 +915,9 @@ through the air along a Curve or Freehand. While the line is up the tube
 that Apply will add is drawn along it, at the cable's own thickness, with
 its ends and its mirror twins, and follows a knot dragged and the view
 turned. Apply is one step to undo, as the drag is; a closed line makes a
-loop. With Shift held no cable is drawn, and Apply smooths along the line
-and adds nothing.
+loop. With Shift held in Sculpt no cable is drawn, and Apply smooths along
+the line and adds nothing. On *Place* in Transform the cable is added as a
+body of its own (issue 592).
 
 **How fast clay builds up is the strength's to say** (issue 179, since
 2026-11-27, `brush/build_up.rs`). Clay's plane used to sit 0.35 of the radius
@@ -1117,8 +1119,9 @@ The tests worth knowing about:
   `hani-evdev`'s pen test they are the three that make a real device on the
   desktop the tests run from, and **no test makes a device unless asked**:
   without `HANI_TEST_UINPUT=1` the three print that they skipped, and still
-  count as passed. CI sets it, opens the devices' nodes with a rule of udev's,
-  and fails unless all three read theirs. To run them:
+  count as passed (`0` is no as well, and any other value fails them). CI sets
+  it, opens the devices' nodes with a rule of udev's, and fails unless all
+  three read theirs. To run them:
 
   ```fish
   env HANI_TEST_UINPUT=1 scripts/cargo-serial.sh nextest run --workspace a_virtual_
@@ -1129,11 +1132,12 @@ The tests worth knowing about:
   `input` group.
 - **The tests that draw need a graphics adapter**, Mesa's lavapipe on CI.
   Without one they print that they skipped, and count as passed, unless
-  `HANI_REQUIRE_ADAPTER=1` is set, when each fails saying so. CI and
-  `scripts/gate.sh` set it, so a runner that has lost its adapter fails and
-  does not go green having drawn nothing. On a machine with no graphics card,
-  such as a container, lavapipe is in `mesa-vulkan-drivers` on Debian, Ubuntu
-  and Fedora, and in `vulkan-swrast` on Arch.
+  `HANI_REQUIRE_ADAPTER=1` is set, when each fails saying so (`0` is
+  no, and any other value fails them). CI and `scripts/gate.sh` set it, so a
+  runner that has lost its adapter fails and does not go green having drawn
+  nothing. On a machine with no graphics card, such as a container, lavapipe is
+  in `mesa-vulkan-drivers` on Debian, Ubuntu and Fedora, and in `vulkan-swrast`
+  on Arch.
 - **No test reads or writes HaniSculpt's own settings, autosave, crash report
   or recent list in your folders, or looks there for a slicer.** An
   application a test builds keeps its files, and looks for an installed

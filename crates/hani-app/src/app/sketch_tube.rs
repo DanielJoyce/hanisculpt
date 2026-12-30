@@ -38,7 +38,8 @@
 //! up in Edit, and while a knot is dragged, from what it would set down at
 //! Apply ([`Hani::cable_line`] and [`Hani::preview_cable`]): the surface of
 //! the very pieces Apply joins, mirrored as symmetry asks, with the soft
-//! join to the body; and red, without it, with the invert key down. Made
+//! join to the body unless it is to be a body of its own (on Transform's
+//! Place); and red, without it, with the invert key down. Made
 //! again only when what it is made from has changed ([`Sketched`]): the
 //! sketch, the view, the settings, the symmetry or the document.
 //!
@@ -47,7 +48,9 @@
 //! Shift at Apply smooths along the line, as a Shift drag over a cable
 //! does (`app/shift_smooths.rs`): the line is laid as a drag along it
 //! would lay it (`Hani::lay_stroke_along`), which smooths and sets
-//! nothing down; and no tube is drawn while Shift is held.
+//! nothing down; and no tube is drawn while Shift is held. That is Sculpt's.
+//! On Transform's Place the cable is made a body of its own whatever is
+//! held, as a drag's is there (issue 592).
 
 use glam::{Mat4, Vec2, Vec3};
 use hani_core::solid::{self, End};

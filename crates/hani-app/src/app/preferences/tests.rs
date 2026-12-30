@@ -8,11 +8,10 @@
 
 use super::super::panel::SNIP_TIP;
 use super::super::pressing::{Screen, stands_down};
-use super::super::test_support::{Scratch, with_an_update};
+use super::super::test_support::{Scratch, tips_of, with_an_update};
 use super::*;
 use crate::message::{DockTab, OverhangMessage, PanelSection, TopMenu, Workspace};
 use crate::pen::buttons::PenButton;
-use crate::ui::DRAWN_TIPS;
 use crate::update::When;
 
 fn app() -> Hani {
@@ -23,13 +22,6 @@ fn app() -> Hani {
 
 fn update(app: &mut Hani, message: Message) {
     drop(app.update(message));
-}
-
-/// What the tips `draw` makes say, in the order made.
-fn tips_of<T>(draw: impl FnOnce() -> T) -> Vec<String> {
-    DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
-    drop(draw());
-    DRAWN_TIPS.with(|tips| tips.take())
 }
 
 /// The draft keys of the numbers `draw` makes, in the order made.
