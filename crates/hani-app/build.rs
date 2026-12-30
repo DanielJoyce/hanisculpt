@@ -19,8 +19,10 @@ use std::process::Command;
 /// one of these is what the stamp calls `-dirty`, and is what it is asked again
 /// after: one list for both, or a stamp is kept that is no longer so (issue
 /// 626). `scripts/gate_reach_test.py` fails for a file that a source compiles
-/// in and that is under none of them.
-pub const COMPILED_IN: [&str; 15] = [
+/// in and that is under none of them, and for one of them with nothing in it
+/// that is compiled in. A `src` is whole, with its tests; what only a test
+/// includes from elsewhere is not here.
+pub const COMPILED_IN: [&str; 14] = [
     "build.rs",
     "Cargo.toml",
     "src",
@@ -35,7 +37,6 @@ pub const COMPILED_IN: [&str; 15] = [
     "../../assets/fonts",
     "../../assets/paints",
     "../../docs/help",
-    "../../scripts/paint_overrides.tsv",
 ];
 
 /// And on Linux, the one system that `hani-evdev` is built for.
@@ -121,9 +122,19 @@ pub fn commit(here: &Path, linux: bool) -> Option<String> {
     Some(if dirty { commit + "-dirty" } else { commit })
 }
 
+/// What git tells the programs that its hooks run of the repository the hook is
+/// for. Each is believed before the folder git is asked in: in a linked
+/// worktree `GIT_DIR` alone makes that folder the top of the tree, where the
+/// lists above lead out of the repository and nothing is found to be dirty.
+pub const OF_A_HOOK: [&str; 3] = ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"];
+
 /// What git answers in a folder, if it does and it is not nothing.
 fn git(here: &Path, asked: &[&str]) -> Option<String> {
-    let output = Command::new("git").current_dir(here).args(asked).output().ok()?;
+    let mut command = Command::new("git");
+    for name in OF_A_HOOK {
+        command.env_remove(name);
+    }
+    let output = command.current_dir(here).args(asked).output().ok()?;
     let answer = String::from_utf8(output.stdout).ok()?.trim().to_owned();
     (output.status.success() && !answer.is_empty()).then_some(answer)
 }

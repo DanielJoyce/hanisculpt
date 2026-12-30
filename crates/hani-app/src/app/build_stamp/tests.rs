@@ -14,9 +14,14 @@ use crate::app::test_support::Scratch;
 #[allow(dead_code, reason = "its `main` is cargo's to run")]
 mod script;
 
-/// Git in a folder, with nobody's settings.
+/// Git in a folder, with nobody's settings, and of the repository that folder
+/// is in though a hook of another runs the tests.
 fn git(folder: &Path, asked: &[&str]) {
-    let done = Command::new("git")
+    let mut command = Command::new("git");
+    for name in script::OF_A_HOOK {
+        command.env_remove(name);
+    }
+    let done = command
         .current_dir(folder)
         .envs([("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")])
         .args(["-c", "user.name=a", "-c", "user.email=a@example.invalid"])
@@ -71,7 +76,7 @@ fn a_build_is_dirty_for_what_is_compiled_in_and_for_nothing_else() {
         std::fs::write(&path, "edited\n").expect("written");
         for linux in [true, false] {
             let compiled_in = match file {
-                "README.md" => false,
+                "README.md" | "scripts/paint_overrides.tsv" => false,
                 "crates/hani-evdev/src/lib.rs" => linux,
                 _ => true,
             };
@@ -119,4 +124,31 @@ fn a_commit_changes_a_file_that_is_watched_with_the_logs_on_or_off() {
             );
         }
     }
+}
+
+/// The two tests above, run again as a hook of some other repository runs them:
+/// they pass, so the stamp is of the folder it is asked in, and that repository
+/// is as it was.
+#[test]
+fn the_repository_of_a_hook_is_neither_asked_nor_written_to() {
+    let scratch = Scratch::new("build-stamp-hook");
+    let hooked = repository(&scratch);
+    let kept = || {
+        ["HEAD", "refs/heads/main", "logs/HEAD", "config", "index"]
+            .map(|name| std::fs::read(hooked.join(".git").join(name)).expect("is there"))
+    };
+    let before = kept();
+    let here = module_path!().split_once("::").map_or(module_path!(), |(_, rest)| rest);
+    let done = Command::new(std::env::current_exe().expect("the test binary"))
+        .arg(format!("{here}::a_build_is_dirty_for_what_is_compiled_in_and_for_nothing_else"))
+        .arg(format!("{here}::a_commit_changes_a_file_that_is_watched_with_the_logs_on_or_off"))
+        .args(["--exact", "--test-threads=1"])
+        .env("GIT_DIR", hooked.join(".git"))
+        .env("GIT_INDEX_FILE", hooked.join(".git/index"))
+        .env("GIT_WORK_TREE", &hooked)
+        .output()
+        .expect("the test binary starts again");
+    let said = String::from_utf8_lossy(&done.stdout);
+    assert!(done.status.success() && said.contains("2 passed"), "{said}");
+    assert!(kept() == before, "the repository of the hook was written to");
 }

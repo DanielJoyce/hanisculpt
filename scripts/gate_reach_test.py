@@ -129,6 +129,14 @@ BY_HAND = {
 INCLUDE = re.compile(r"\binclude(?:_[a-z0-9_]+)?!\s*[(\[{]\s*(?:r?#*\"([^\"]*)\")?")
 MODULE = re.compile(r"#!?\[[^\]]*\bpath\s*=\s*\"([^\"]*)\"")
 FROM_THE_CRATE = re.compile(r"CARGO_MANIFEST_(?:DIR|PATH)(?:\"\)\s*\)?\s*\.join\(\s*\"([^\"]*)\")?")
+# A module of tests written in place, to the brace under its `mod`, and by its
+# name a file of tests: what these alone include is in no application.
+TESTS_IN_PLACE = re.compile(
+    r"^( *)#\[cfg\((?:test|all\(test\b[^\n]*)\)\]\n(?: *#\[[^\n]*\n|\n)*"
+    r"\1(?:pub(?:\([^)]*\))? )?mod \w+ \{\n.*?^\1\}",
+    re.M | re.S,
+)
+TESTS_BY_NAME = re.compile(r"(?:/|_)tests(?:\.rs$|/)")
 # From any quote to the next, so that no string is missed for where another
 # one ended.
 STRING = re.compile(r"\"(?=([^\"]*)\")")
@@ -297,6 +305,7 @@ class WhatTheSourcesRead(unittest.TestCase):
         with open(os.path.join(ROOT, self.crates["hani-evdev"].folder, "src/lib.rs"), encoding="utf-8") as file:
             self.assertIn('#![cfg(target_os = "linux")]', file.read())
         seen = set()
+        everything = set()
         for name in {"hani-app"} | app.needs:
             crate = self.crates[name]
             listed = lists["COMPILED_IN"]
@@ -304,12 +313,13 @@ class WhatTheSourcesRead(unittest.TestCase):
                 listed = listed + lists["COMPILED_IN_ON_LINUX"]
             compiled = {file for file in self.files if file.startswith(crate.folder + "/src/")}
             into = {crate.folder + "/Cargo.toml", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"}
+            into |= {crate.folder + "/build.rs"} & self.files
             for file in sorted(compiled):
                 whole = os.path.join(ROOT, file)
-                if not file.endswith(".rs") or not os.path.exists(whole):
+                if not file.endswith(".rs") or TESTS_BY_NAME.search(file) or not os.path.exists(whole):
                     continue
                 with open(whole, encoding="utf-8") as source:
-                    code = re.sub(r"(?m)^\s*//.*", "", source.read())
+                    code = TESTS_IN_PLACE.sub("", re.sub(r"(?m)^\s*//.*", "", source.read()))
                 for one in [*INCLUDE.finditer(code), *MODULE.finditer(code)]:
                     into.add(os.path.normpath(os.path.join(os.path.dirname(file), one.group(1) or "")))
             lost = [
@@ -320,7 +330,35 @@ class WhatTheSourcesRead(unittest.TestCase):
             with self.subTest(crate=name):
                 self.assertEqual(lost, [], "a list of crates/hani-app/build.rs must name them")
             seen |= into
+            everything |= into | compiled
         self.assertIn("docs/help/paints.md", seen)
+        # And nothing is listed that is in no application, as a file that a
+        # test alone includes is not.
+        for path in lists["COMPILED_IN"] + lists["COMPILED_IN_ON_LINUX"]:
+            with self.subTest(listed=path):
+                self.assertTrue(any(file == path or file.startswith(path + "/") for file in everything))
+
+    def test_what_a_test_alone_includes_is_told_apart(self):
+        for text, left in [
+            ('a();\n#[cfg(test)]\nmod tests {\n    fn b() {}\n}\nc();', "a();\n\nc();"),
+            ('#[cfg(test)]\n#[allow(dead_code)]\npub(super) mod t {\n    b!();\n}\n', "\n"),
+            ('#[cfg(all(test, unix))]\nmod t {\n    b!();\n}\n', "\n"),
+            ('mod a {\n    #[cfg(test)]\n    mod t {\n        b!();\n    }\n    c!();\n}', "mod a {\n\n    c!();\n}"),
+            ('#[cfg(not(test))]\nmod t {\n    b!();\n}', None),
+            ('#[cfg(test)]\nmod t;\nmod u {\n    b!();\n}', None),
+            ('#[cfg(test)]\nuse a;\nmod u {\n    b!();\n}', None),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(TESTS_IN_PLACE.sub("", text), text if left is None else left)
+        for file, tests in [
+            ("crates/a/src/b/tests.rs", True),
+            ("crates/a/src/b_tests.rs", True),
+            ("crates/a/src/b/tests/c.rs", True),
+            ("crates/a/src/contests.rs", False),
+            ("crates/a/src/b.rs", False),
+        ]:
+            with self.subTest(file=file):
+                self.assertEqual(bool(TESTS_BY_NAME.search(file)), tests)
 
     def test_the_scan_sees_each_way_out_of_a_crate(self):
         files = {"docs/WEB.md", "crates/a/src/b/c.rs", "crates/z/src/lib.rs"}
@@ -560,6 +598,11 @@ class TheNames(unittest.TestCase):
             tests = {crate: next(iter(sorted(set().union(*found.values())))) for crate, found in gate_names.binaries().items()}
             whole = "".join(f"        PASS [   0.001s] (1/9) {crate} {test}\n" for crate, test in tests.items())
             self.assertEqual(asked(whole), (0, []))
+            for asks in ("--all", "--unread", "--ran"):
+                command = [sys.executable, os.path.join(ROOT, "scripts", "gate_names.py"), asks, log + "-gone"]
+                done = subprocess.run(command, capture_output=True, text=True)
+                said = f"gate_names: no log could be read at {log}-gone: No such file or directory\n"
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (1, "", said), asks)
 
     def test_every_file_of_the_crates_with_a_test_is_read(self):
         seen = set()
@@ -668,8 +711,8 @@ class WhatDiffers(ARepository):
             return int(when), what
 
         first, _ = touched()
-        for folder in ("crates", "crates/hani-core", "crates/hani-core/src"):
-            whole = os.path.join(self.root, folder)
+        for folder in ("crates", "crates/hani-core", "crates/hani-core/src", "."):
+            whole = os.path.normpath(os.path.join(self.root, folder))
             os.rename(whole, whole + ".away")
             os.rename(whole + ".away", whole)
             when, what = touched()

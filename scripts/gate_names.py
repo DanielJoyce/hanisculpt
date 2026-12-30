@@ -263,26 +263,32 @@ def amiss(log: str, crates: dict) -> list:
     ]
 
 
+def log_at(path: str) -> str:
+    """A log, or the end of this, with a sentence, if it cannot be read."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as file:
+            return file.read()
+    except OSError as error:
+        sys.exit(f"gate_names: no log could be read at {path}: {error.strerror}")
+
+
 def main() -> int:
     arguments = sys.argv[1:]
     if arguments[:1] == ["--ran"] and len(arguments) >= 2:
         ended = {}
         for path in arguments[1:]:
-            with open(path, encoding="utf-8", errors="replace") as file:
-                for test, status in ran(file.read()).items():
-                    ended.setdefault(test, status)
+            for test, status in ran(log_at(path)).items():
+                ended.setdefault(test, status)
         for (binary, name), status in ended.items():
             print(f"{status}\t{binary}\t{name}")
         return 0
     if arguments[:1] == ["--unread"] and len(arguments) == 2:
-        with open(arguments[1], encoding="utf-8", errors="replace") as file:
-            log = file.read()
+        log = log_at(arguments[1])
         named = {crate_of(binary) for binary, _ in ran(log)}
         print(*unread(log, binaries(named)), sep="\n", end="")
         return 0
     if arguments[:1] == ["--all"] and len(arguments) == 2:
-        with open(arguments[1], encoding="utf-8", errors="replace") as file:
-            wrong = amiss(file.read(), binaries())
+        wrong = amiss(log_at(arguments[1]), binaries())
         print(*wrong, sep="\n", end="\n" if wrong else "")
         return 1 if wrong else 0
     if not arguments or arguments[0].startswith("-"):

@@ -452,15 +452,20 @@ lane=$(lane_for "$subcommand")
 # Refuses a CARGO_TARGET_DIR that is another checkout's: cargo would call that
 # one's crates fresh and run its code (see the head of this file). A folder is
 # a checkout's if it is in its `target/`, which may be a link to another disk,
-# or if `.hani-checkout` in it names it. That file is linked into place whole,
-# so of two that come at once one is written and both read it. A folder that
-# cargo has built in and that names nobody may be anyone's.
+# or if `.hani-checkout` in it names it. Where the `target` of one is a link to
+# another's, it is the one's whose `target` is no link. That file is linked into
+# place whole, so of two that come at once one is written and both read it. A
+# folder that cargo has built in and that names nobody may be anyone's.
 given_folder() {
     local folder=$1 tree whose="" mark
     folder=$(realpath -m -- "$folder")
     while IFS= read -r -d '' tree; do
         case "$tree" in "worktree "*) tree=$(realpath -m -- "${tree#worktree }") ;; *) continue ;; esac
-        case "$folder/" in "$(realpath -m -- "$tree/target")/"*) whose=$tree ;; esac
+        case "$folder/" in
+            "$(realpath -m -- "$tree/target")/"*)
+                if [ -z "$whose" ] || [ ! -L "$tree/target" ]; then whose=$tree; fi
+                ;;
+        esac
     done < <(git worktree list --porcelain -z)
     if [ -z "$whose" ]; then
         if [ ! -e "$folder/.hani-checkout" ] && [ -e "$folder/.rustc_info.json" ]; then

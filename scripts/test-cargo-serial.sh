@@ -204,6 +204,22 @@ given given "$toy/disk/target"
 rule "though another's is, by whichever name" prints "exit 1"
 rm "$toy/b/target"
 mv "$toy/disk/target" "$toy/b/target"
+# The one with the link is listed after the other here, and then before it.
+ln -s "$main/target" "$toy/given/target"
+given given "$toy/given/target"
+rule "nor is another's its own when its target is a link to that" prints "exit 1"
+rule "and it is told whose it is" grep -q "build folder of $main," "$err"
+given main "$main/target"
+rule "while the one it is goes on using it" prints main
+rm "$toy/given/target"
+mv "$toy/a/target" "$toy/disk/target"
+ln -s "$toy/b/target" "$toy/a/target"
+given a "$toy/b/target"
+rule "whichever of the two git lists first" prints "exit 1"
+given b "$toy/b/target"
+rule "and there too it is still the other's" prints b
+rm "$toy/a/target"
+mv "$toy/disk/target" "$toy/a/target"
 
 # A cargo is writing the main checkout's folder, here a lock held as cargo
 # holds it. The worktree waits, saying so, and has taken nothing until then.

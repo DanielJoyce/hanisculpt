@@ -207,7 +207,7 @@ def touched(root: str, tree: str) -> str:
     for name in folders:
         folder = os.lstat(os.path.join(root, name))
         if folder.st_ctime_ns > folder.st_mtime_ns:
-            times.append((folder.st_ctime_ns, name + "/"))
+            times.append((folder.st_ctime_ns, (name or ".") + "/"))
     at, name = max(times, default=(0, "no file"))
     return f"{at} {shown(name)}"
 
