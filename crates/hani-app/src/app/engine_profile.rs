@@ -1126,27 +1126,29 @@ fn preset_taken_up(app: &mut Hani, name: &str, radius_mm: f32) {
 fn what_a_stamp_costs() {
     let wanted = std::env::var("HANI_STAMPS").unwrap_or_default();
     let played = |meter: fn(&Hani) -> Meter, times: usize| {
-        let strokes = stamped().into_iter().filter(|(name, ..)| name.contains(&wanted));
-        strokes
-            .map(|(name, dressed, ready, voxels)| {
-                let strokes = (0..times)
-                    .map(|_| {
-                        let mut app = if dressed { model(FINE, true) } else { app() };
-                        if !dressed {
-                            resampled_to(&mut app, FINE);
-                            app.viewport_size = Vec2::new(SIZE.x, SIZE.y);
-                        }
-                        ready(&mut app, voxels * FINE);
-                        meshed_whole(&mut app);
-                        let mut meter = meter(&app);
-                        meter.lays(&mut app, &across_the_edge());
-                        assert!(meter.spending.each.len() > 2, "{name}: {}", app.status);
-                        meter.spending.each
-                    })
-                    .collect::<Vec<_>>();
-                (name, strokes)
-            })
-            .collect::<Vec<_>>()
+        let wanted = wanted.clone();
+        let strokes = stamped().into_iter().filter(move |(name, ..)| name.contains(&wanted));
+        strokes.map(move |(name, dressed, ready, voxels)| {
+            let strokes = (0..times)
+                .map(|_| {
+                    let mut app = if dressed { model(FINE, true) } else { app() };
+                    if !dressed {
+                        resampled_to(&mut app, FINE);
+                        app.viewport_size = Vec2::new(SIZE.x, SIZE.y);
+                    }
+                    ready(&mut app, voxels * FINE);
+                    meshed_whole(&mut app);
+                    let mut meter = meter(&app);
+                    // A row's stamps lie a stamp apart: it wants the longer way.
+                    let row = name.starts_with("Rivet row");
+                    let path = if row { round_the_middle() } else { across_the_edge() };
+                    meter.lays(&mut app, &path);
+                    assert!(meter.spending.each.len() > 2, "{name}: {}", app.status);
+                    meter.spending.each
+                })
+                .collect::<Vec<_>>();
+            (name, strokes)
+        })
     };
 
     tally::count_everywhere(true);
