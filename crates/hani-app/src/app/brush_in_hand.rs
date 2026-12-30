@@ -125,9 +125,10 @@
 //! back the size it was against a model that is not. Another document,
 //! opened, begun or taken in, starts every tool but the one in hand afresh
 //! ([`Hani::tools_start_afresh`], issue 579): the brush kept comes back with
-//! what it does, and with its size and strength as a brush first taken up has
-//! them. Its falloff is the one it had where it is in hand as a brush of the
-//! palette ([`Hani::owners_of_kept_brushes`]), and starts afresh where not.
+//! what it does, and with its size as a brush first taken up has it. Where it
+//! is in hand as a brush of the palette ([`Hani::owners_of_kept_brushes`]) its
+//! falloff is the one it had and its strength the one it was kept with, and
+//! both start afresh where not.
 //!
 //! A stroke open on the way out is ended there, as letting go would end it,
 //! and the drag is let go: it does not go on in the workspace entered with
@@ -360,10 +361,11 @@ impl Hani {
     /// The tools that the brushes in hand and put by are, of those that
     /// *Save* would write over a kept brush, or the part over them: the one
     /// in hand or under its part, the other bench's, and the one the rail's
-    /// Brush would take up again. That one is asked of only where Move or
+    /// Brush would take up again; each with the strength its kept brush
+    /// says, if it says one. The rail's is asked of only where Move or
     /// the paint brush has its place, for the rail keeps it after it is
     /// taken up.
-    pub(super) fn owners_of_kept_brushes(&self) -> Vec<Owner> {
+    pub(super) fn owners_of_kept_brushes(&self) -> Vec<(Owner, Option<f32>)> {
         let (bench, here) = (self.bench(), self.brush_under());
         let away = match bench {
             Bench::Shaping => Bench::Painting,
@@ -380,11 +382,12 @@ impl Hani {
         brushes
             .into_iter()
             .filter_map(|(bench, held)| held.map(|held| (bench, held)))
-            .filter(|(_, held)| {
+            .filter_map(|(bench, held)| {
                 let kept = self.in_hand_as_at(held.from.as_deref(), held.kind);
-                kept.is_some() || held.part_from.is_some()
+                let says = kept.and_then(|at| self.studio.presets.palette()[at].0.strength);
+                (kept.is_some() || held.part_from.is_some())
+                    .then(|| (Owner::of_brush(bench, held.kind, self.touch.kind), says))
             })
-            .map(|(bench, held)| Owner::of_brush(bench, held.kind, self.touch.kind))
             .collect()
     }
 

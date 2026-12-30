@@ -3068,6 +3068,11 @@ impl Hani {
         // a finished stroke. After the moves, which a row has to take in
         // first. See `app/rows.rs`.
         if self.rows_owed() && !rows::lets_rows_wait(&message) {
+            // But for the rest of a drag of Move, which an undo would only
+            // take back.
+            if matches!(message, Message::Undo) {
+                self.drop_the_drag_owed();
+            }
             self.finish_owed_rows();
         }
         // A stroke in hand is ended before anything a hand does not do in
@@ -4405,12 +4410,12 @@ impl Hani {
 mod both_views_tests;
 #[cfg(test)]
 mod camera_tests;
+#[cfg(test)]
+mod cards_up_tests;
 // A brush does what its ring shows (issue 440). See
 // `app/cross_section_tests.rs`.
 #[cfg(test)]
 mod cross_section_tests;
-#[cfg(test)]
-mod cards_up_tests;
 #[cfg(test)]
 mod cut_tests;
 #[cfg(test)]

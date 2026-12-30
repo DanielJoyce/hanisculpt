@@ -415,6 +415,10 @@ mod skip_both_ways_tests;
 #[cfg(test)]
 mod move_paint_tests;
 
+// A Move whose locks go past what cannot fold.
+#[cfg(test)]
+mod long_lock_tests;
+
 // A Move's three grids against the same, of every brick visited on one core.
 #[cfg(test)]
 mod move_grids_tests;

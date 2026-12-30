@@ -627,12 +627,11 @@ impl Hani {
                 } else {
                     MIN_STRENGTH..=self.max_strength()
                 }),
-                // A sculpt's view keeps `brush.strength`, which is the
-                // mask's strength while the mask is in hand.
+                // A sculpt opened leaves the strength in hand alone, and
+                // the mask is no brush of the palette.
                 kept: match shown {
-                    Weighs::Strength => Kept::PresetAndDocument,
-                    Weighs::MaskStrength => Kept::Document,
-                    Weighs::Opacity => Kept::Not,
+                    Weighs::Strength => Kept::Preset,
+                    Weighs::MaskStrength | Weighs::Opacity => Kept::Not,
                 },
             },
             // The weight the bar shows, and only where it shows it live

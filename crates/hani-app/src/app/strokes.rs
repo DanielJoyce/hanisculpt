@@ -243,8 +243,12 @@ impl Hani {
             && let Some(grab) = self.move_grab
         {
             self.carry_paint_after_a_lock();
-            let from = grab + self.move_stroke.applied();
-            self.lock_at(&drag.brush, drag.profile, from);
+            // Further than that when the hand is further ahead than there is
+            // time to lay. See `app/rows.rs`.
+            let reach = self.reach_of_a_lock(drag);
+            let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
+            let from = self.move_stroke.lock_again(volume, &drag.brush, drag.profile, reach);
+            self.move_grab = from.or(Some(grab));
         }
         let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
         self.move_stroke.drag_to(volume, drag.target, drag.pressure);

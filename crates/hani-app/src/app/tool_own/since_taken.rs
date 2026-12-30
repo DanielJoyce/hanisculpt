@@ -16,7 +16,7 @@
 //! they came to hand. What the application changes and not the person is
 //! changed here as well: every size when the model is scaled
 //! ([`Hani::sizes_kept`]), what a file opened sets
-//! ([`Hani::numbers_set_by_a_file`]), and what a tool not in hand starts
+//! ([`Hani::size_set_by_a_file`]), and what a tool not in hand starts
 //! with over another document ([`Hani::tools_start_afresh`]), which is not
 //! known until it is brought out there.
 //!
@@ -133,15 +133,12 @@ impl Hani {
         }
     }
 
-    /// The live size and strength set by a file opened, and not by hand.
-    pub(in crate::app) fn numbers_set_by_a_file(&mut self) {
+    /// The live size set by a file opened, and not by hand.
+    pub(in crate::app) fn size_set_by_a_file(&mut self) {
         let (of, live) = (self.owned.of, self.brush);
         for first in &mut self.owned.first {
             if first.owner == of.radius {
                 first.radius = Some(live.radius);
-            }
-            if first.owner == of.strength {
-                first.strength = Some(live.strength);
             }
         }
         self.note_the_first();

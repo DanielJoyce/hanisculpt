@@ -208,9 +208,12 @@ as it was. A number typed and not entered is not in use yet.
   another family's (Clay's turned to Draw's) bring out that family's
   size, falloff and strength, and change no tool's. None of these are kept
   when the application closes, and opening, beginning or importing another
-  sculpt starts every tool but the one in hand afresh, as one not used yet.
-  A brush of the palette that you put down for the mask, **Move** or Paint
-  keeps its own falloff through that, and starts with the size alone.
+  sculpt starts every tool but the one in hand afresh, as one not used yet:
+  at the size in hand, which for a sculpt opened is the one it was saved
+  with. The tool in hand keeps its strength and falloff. A brush of the
+  palette that you put down for the mask, **Move** or Paint keeps its own
+  falloff through that too, and has the strength it was kept with, if it
+  was kept with one.
 - **[** and **]** change the brush size, and dragging with **S** or **U** held
   changes the size or the weight the bar shows: the strength, the mask's
   strength with the mask in hand, or the opacity in Paint. Each works

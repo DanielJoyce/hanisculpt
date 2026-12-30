@@ -267,6 +267,9 @@ pub struct View {
     pub camera_pitch: f32,
     pub camera_roll: f32,
     pub brush_radius: f32,
+    /// The strength of the tool in hand when it was saved. The application
+    /// gives it to no tool on opening, and it stays a place in the layout
+    /// until that next changes.
     pub brush_strength: f32,
 }
 

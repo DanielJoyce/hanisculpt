@@ -1529,8 +1529,10 @@ fn a_kept_parts_name_does_not_pass_to_another_part() {
 
 /// A kept brush put by, its size and strength moved, is not in hand as
 /// changed over another document: the numbers a hand moved went with the one
-/// that was here, and what the tool starts with there no hand set, which
-/// *Save* would write over the brush's own (issues 579 and 819). Put by in
+/// that was here, and *Save* would write what the tool starts with there over
+/// the brush's own (issues 579 and 819). It starts with the strength it was
+/// kept with, which is a share and the brush's own, and at the size in hand,
+/// which is in millimetres and the document's. Put by in
 /// each way there is: the other bench open, Move over it, and the mask, whose
 /// own size is moved while it waits.
 #[test]
@@ -1548,13 +1550,14 @@ fn a_kept_brush_put_by_is_not_changed_by_another_document() {
                 update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
                 update(&mut app, Message::BrushRadiusChanged(2.5));
                 take_a_brush(&mut app, BrushKind::Clay);
+                update(&mut app, Message::BrushStrengthChanged(0.42));
                 keep_as(&mut app, "My clay");
                 let says = |app: &Hani| {
                     let kept = app.taken_up().expect("a kept brush").preset;
                     (kept.size_mm, kept.strength)
                 };
                 let said = says(&app);
-                assert_eq!(said.0, Some(2.5), "{case}: the fixture's brush says no size");
+                assert_eq!(said, (Some(2.5), Some(0.42)), "{case}: what the fixture's brush says");
                 update(&mut app, Message::BrushRadiusChanged(1.25));
                 update(&mut app, Message::BrushStrengthChanged(0.11));
                 assert_eq!(in_hand_as(&app), ("My clay".to_string(), true), "{case}");
@@ -1576,7 +1579,7 @@ fn a_kept_brush_put_by_is_not_changed_by_another_document() {
                 }
                 update(&mut app, Message::RailChosen(Rail::Brush));
                 assert_eq!(in_hand_as(&app), unchanged, "{case}");
-                assert_eq!(app.brush.strength, BrushKind::Clay.default_strength(), "{case}");
+                assert_eq!(app.brush.strength, 0.42, "{case}: not the strength it was kept with");
                 // Something else of it changed and saved leaves them be.
                 update(&mut app, Message::Studio(StudioMessage::LazyChanged(7.0)));
                 update(&mut app, Message::Keep(KeepMessage::Save));
@@ -1585,6 +1588,52 @@ fn a_kept_brush_put_by_is_not_changed_by_another_document() {
                 update(&mut app, Message::BrushStrengthChanged(0.13));
                 assert_eq!(in_hand_as(&app), ("My clay".to_string(), true), "{case}: moved");
             }
+        }
+    }
+}
+
+/// One that says no strength, as a brush file taken in may not, starts with
+/// its kind's own over another document; and so does the brush that is left of
+/// one deleted while it was put by, which is the palette's Clay.
+#[test]
+fn a_kept_brush_that_says_no_strength_or_is_deleted_starts_as_its_kind() {
+    let kept = kept("579-no-strength");
+    let own = {
+        let mut app = app_of_its_own_over(8.0);
+        take_a_brush(&mut app, BrushKind::Clay);
+        app.brush.strength
+    };
+    for road in ROADS {
+        for deleted in [false, true] {
+            let case = format!("{road:?}, deleted {deleted}");
+            let mut app = app_of_its_own_over(8.0);
+            app.welcome = false;
+            update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+            let line = if deleted {
+                "Finch = brush:Clay, strength:0.42\n"
+            } else {
+                "Finch = brush:Clay\n"
+            };
+            let file = ("finch.brush".to_string(), line.to_string());
+            update(&mut app, Message::Studio(StudioMessage::BrushImported(Some(vec![Ok(file)]))));
+            take_up(&mut app, "Finch");
+            let says = app.taken_up().expect("a kept brush").preset.strength;
+            assert_eq!(says, deleted.then_some(0.42), "{case}: what the fixture's brush says");
+            update(&mut app, Message::BrushStrengthChanged(0.11));
+            update(&mut app, Message::RailChosen(Rail::Mask));
+            if deleted {
+                let at =
+                    app.studio.presets.palette().iter().position(|(own, _)| own.name == "Finch");
+                let at = at.expect("the brush is on the palette");
+                update(&mut app, Message::Studio(StudioMessage::PresetRemoved(at)));
+                assert!(!app.studio.presets.palette().iter().any(|(own, _)| own.name == "Finch"));
+            }
+            road.take(&mut app, &kept);
+            update(&mut app, Message::RailChosen(Rail::Brush));
+            assert_eq!(app.brush.kind, BrushKind::Clay, "{case}");
+            assert_eq!(app.brush.strength, own, "{case}: not Clay's own strength");
+            let name = if deleted { "Clay" } else { "Finch" };
+            assert_eq!(in_hand_as(&app), (name.to_string(), false), "{case}");
         }
     }
 }

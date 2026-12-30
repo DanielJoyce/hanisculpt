@@ -77,13 +77,17 @@
 //! millimetres, and one that was right for the model that went is not for the
 //! next. Until then a small model opened after a large one had Draw at the
 //! size its file kept and Smooth at the largest its lattice allows. The tool
-//! in hand keeps its numbers, but for the radius and strength a document
-//! keeps with its view, which are the live tool's (`Hani::apply_view`), and
-//! every other starts as a tool never set does. But for the cross-section of
-//! a kept brush put by, under the mask, under Move or on the other bench:
-//! that is the brush's own, no more the model's than its picture is, and a
-//! brush that came back with another tool's was said to be changed and
-//! written over with it by *Save* ([`Kept::edge_alone`]). A sculpt opened
+//! in hand keeps its numbers, but for the radius a document keeps with its
+//! view, which is the live tool's (`Hani::apply_view`), and every other
+//! starts as a tool never set does. But for a kept brush put by, under the
+//! mask, under Move or on the other bench: its cross-section and its strength
+//! are the brush's own, no more the model's than its picture is. It has the
+//! cross-section it was put by with, for a brush that came back with another
+//! tool's was said to be changed and written over with it by *Save*; and the
+//! strength it was kept with, if it says one ([`Kept::size_is_gone`]). A
+//! strength is a share and not millimetres, so a sculpt opened gives the tool
+//! in hand none: the one saved with it was that of whatever tool was in hand
+//! then, the mask's given to Draw (issue 517). A sculpt opened
 //! again after an update is a file opened at the start of a run, and is no
 //! exception. The workbench is no other document, and what is set there is
 //! kept.
@@ -198,9 +202,9 @@ impl Owners {
 struct Kept {
     owner: Owner,
     own: Own,
-    /// Its cross-section alone is its own: the size and the strength were
-    /// for a document that has gone, and start as a tool's never set do.
-    edge_alone: bool,
+    /// Its size was for a document that has gone, and starts as a tool's
+    /// never set does. The rest is its own.
+    size_is_gone: bool,
 }
 
 /// The table: whose the live numbers are, and the numbers of every tool
@@ -224,20 +228,19 @@ impl Owned {
         Self { of, kept: Vec::new(), held: false, first: Vec::new() }
     }
 
-    /// Whether `owner` has had a size and a strength of its own over the
-    /// document in place, now put away.
+    /// Whether `owner` has had a size of its own over the document in place,
+    /// now put away.
     fn has_kept(&self, owner: Owner) -> bool {
-        self.kept.iter().any(|kept| kept.owner == owner && !kept.edge_alone)
+        self.kept.iter().any(|kept| kept.owner == owner && !kept.size_is_gone)
     }
 
     /// `owner`'s numbers as last put away, or as they start with `in_hand`
     /// in hand.
     fn numbers(&self, owner: Owner, in_hand: Own) -> Own {
         match self.kept.iter().find(|kept| kept.owner == owner) {
-            Some(Kept { own, edge_alone: false, .. }) => *own,
-            Some(Kept { own, edge_alone: true, .. }) => {
-                let Own { radius, strength, .. } = owner.first(in_hand);
-                Own { radius, strength, ..*own }
+            Some(Kept { own, size_is_gone: false, .. }) => *own,
+            Some(Kept { own, size_is_gone: true, .. }) => {
+                Own { radius: owner.first(in_hand).radius, ..*own }
             }
             None => owner.first(in_hand),
         }
@@ -249,7 +252,7 @@ impl Owned {
         let mut own = self.numbers(owner, in_hand);
         change(&mut own);
         self.kept.retain(|kept| kept.owner != owner);
-        self.kept.push(Kept { owner, own, edge_alone: false });
+        self.kept.push(Kept { owner, own, size_is_gone: false });
         own
     }
 }
@@ -474,16 +477,21 @@ impl Hani {
     }
 
     /// Another document is in place: every tool but the one in hand starts
-    /// as one never set does, but for the cross-section of a kept brush put
-    /// by. See the module's heading. The kept brush a tool was in hand as is
-    /// not changed by it, nor by a change of its size or strength made over
-    /// the document that went (`app/tool_own/since_taken.rs`).
+    /// as one never set does, but for the cross-section and the strength of a
+    /// kept brush put by. See the module's heading. The kept brush a tool was
+    /// in hand as is not changed by it, nor by a change of its size or
+    /// strength made over the document that went
+    /// (`app/tool_own/since_taken.rs`).
     pub(super) fn tools_start_afresh(&mut self) {
         let of = self.owned.of;
         let brushes = self.owners_of_kept_brushes();
         self.owned.kept.retain_mut(|kept| {
-            kept.edge_alone = true;
-            brushes.contains(&kept.owner)
+            let brush = brushes.iter().find(|(owner, _)| *owner == kept.owner);
+            if let Some((owner, says)) = brush {
+                kept.size_is_gone = true;
+                kept.own.strength = says.unwrap_or(owner.first(kept.own).strength);
+            }
+            brush.is_some()
         });
         for first in &mut self.owned.first {
             first.radius.take_if(|_| first.owner != of.radius);

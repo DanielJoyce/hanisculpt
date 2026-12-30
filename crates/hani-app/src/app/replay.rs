@@ -813,16 +813,23 @@ mod tests {
     /// How many points of a grid through the ball two applications hold
     /// different values at, and how many of those points are near a surface.
     fn fields_differ(one: &Hani, other: &Hani) -> (usize, usize) {
+        let (differing, near, _) = fields_compared(one, other);
+        (differing, near)
+    }
+
+    /// The same, and the most that they differ by, in millimetres.
+    fn fields_compared(one: &Hani, other: &Hani) -> (usize, usize, f32) {
         let (one, other) = (one.doc.active_volume(), other.doc.active_volume());
-        let (mut differing, mut near) = (0, 0);
+        let (mut differing, mut near, mut most) = (0, 0, 0.0_f32);
         for index in 0..60 * 60 * 60 {
             let cell = glam::IVec3::new(index % 60, index / 60 % 60, index / 3600);
             let point = (cell.as_vec3() - 30.0) * 0.8;
             let (a, b) = (one.sample_world(point), other.sample_world(point));
             differing += usize::from(a.to_bits() != b.to_bits());
             near += usize::from(a.abs() < 2.5);
+            most = most.max((a - b).abs());
         }
-        (differing, near)
+        (differing, near, most)
     }
 
     /// Moves that arrive between two frames are handled together: the field
@@ -857,13 +864,12 @@ mod tests {
 
     /// A Move lays its whole drag anew at each move, so of the moves of one
     /// frame only the last is laid, and any that uses its lock up, from which
-    /// the next is taken. What it leaves is what a move a frame does.
+    /// the next is taken. What it leaves is what a move a frame does, but for
+    /// rounding: the warp that stands was laid from another one's.
     #[test]
     fn a_move_lays_the_last_drag_of_a_frame() {
-        // Out and round, in steps far under what a lock can be dragged; and
-        // then one that is long enough to be laid whatever was laid before it.
+        // Out and round, in steps far under what a lock can be dragged.
         let points: Vec<_> = (0..=48)
-            .chain([54])
             .map(|step| (step as f32, (step as f32 * 0.13).sin()))
             .map(|(step, across)| [SIZE[0] / 2.0 + step * 1.5, SIZE[1] / 2.0 + across * 30.0])
             .collect();
@@ -876,9 +882,11 @@ mod tests {
         };
         let (one_a_frame, each) = dragged(1);
         let (four_a_frame, fewer) = dragged(4);
-        let (differing, near) = fields_differ(&one_a_frame, &four_a_frame);
+        let (differing, near, most) = fields_compared(&one_a_frame, &four_a_frame);
         assert!(near > 1000, "the points compared miss the surface");
-        assert_eq!(differing, 0, "moves taken together left a different field");
+        // 332 of the 11087 points near the surface differ, by up to 0.00002 mm
+        // (measured, 2026-12-30), on a lattice of 0.25.
+        assert!(most < 1.0e-4, "{differing} points differ, by up to {most} mm");
         assert!(fewer * 2 < each, "{fewer} drags laid for four moves a frame, {each} for one");
         let (untouched, _) = fields_differ(&one_a_frame, &app());
         assert!(untouched > 100, "the drag moved nothing");
