@@ -60,14 +60,14 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND};
-use crate::mesh::{BrickMesh, KeptScratch, MeshScratch, MeshedAhead};
+use crate::mesh::{BrickMesh, MeshedAhead};
 use crate::progress::{Progress, Steps, Stretch};
 #[cfg(test)]
 use crate::project::MAX_VOLUME_BYTES;
 use crate::raycast::{Hit, raycast};
 use crate::tally::{self, Part};
 use crate::undo::Change;
-use crate::volume::{PARALLEL_MESH_THRESHOLD, Volume, VolumeStats};
+use crate::volume::{Volume, VolumeStats};
 
 /// Which node, for as long as the document lives.
 ///
@@ -1650,15 +1650,15 @@ impl Document {
     /// Mesh one batch of dirty bricks drawn from anywhere in the document.
     ///
     /// **The batching is the point, and it is why this is not a loop over
-    /// bodies at the call site.** [`Volume::mesh_bricks`] decides between the
-    /// serial and the parallel path on the number of coordinates *in one call*
-    /// ([`PARALLEL_MESH_THRESHOLD`]). Eight bodies with three dirty bricks each,
+    /// bodies at the call site.** `mesh::each_of` decides between the
+    /// serial and the parallel path on the number of coordinates *in one call*.
+    /// Eight bodies with three dirty bricks each,
     /// meshed body by body, is eight calls that each fall under the threshold:
     /// twenty-four bricks all on one core on a twenty-four thread machine, with
     /// nothing anywhere reporting it. Taking `(body, coord)` pairs makes that
     /// decision once, over the real total.
     ///
-    /// **Every pair is dispatched through that body's [`Volume::mesh_brick`],
+    /// **Every pair is dispatched through that body's [`Volume::mesh_drawn`],
     /// which gathers its own apron.** This is the first new entry point into
     /// the meshing path since the apron rule was written and therefore the
     /// first place the rule is at risk: a brick meshed against an apron
@@ -1671,39 +1671,25 @@ impl Document {
     /// what releases its slot in the renderer's pool rather than leaving the
     /// triangles on screen.
     pub fn mesh_dirty(&self, work: &[(NodeId, BrickCoord)], out: &mut [BrickMesh]) {
-        assert_eq!(work.len(), out.len(), "one output mesh per dirty brick");
-        let _meshing = tally::during(Part::Meshing);
-
-        if work.len() < PARALLEL_MESH_THRESHOLD {
-            let mut scratch = KeptScratch::take();
-            for ((body, coord), mesh) in work.iter().zip(out.iter_mut()) {
-                self.mesh_one(*body, *coord, &mut scratch, mesh);
-            }
-            return;
-        }
-
-        out.par_iter_mut().zip(work.par_iter()).for_each_init(
-            KeptScratch::take,
-            |scratch, (mesh, (body, coord))| {
-                self.mesh_one(*body, *coord, scratch, mesh);
-            },
-        );
+        self.mesh_batch(work, false, out);
     }
 
-    /// One brick of one body, through the only path from voxels to triangles.
-    fn mesh_one(
+    /// [`Document::mesh_dirty`], with the crease shading or without: each
+    /// brick as the window draws it, through the only path from voxels to
+    /// triangles.
+    pub(crate) fn mesh_batch(
         &self,
-        body: NodeId,
-        coord: BrickCoord,
-        scratch: &mut MeshScratch,
-        out: &mut BrickMesh,
+        work: &[(NodeId, BrickCoord)],
+        cavity: bool,
+        out: &mut [BrickMesh],
     ) {
-        match self.volume(body) {
-            Some(volume) => volume.mesh_brick(coord, scratch, out),
+        let _meshing = tally::during(Part::Meshing);
+        crate::mesh::each_of(work, out, |(body, coord), scratch, mesh| match self.volume(*body) {
+            Some(volume) => volume.mesh_drawn(*coord, cavity, scratch, mesh),
             // A boolean group's result, painted from its rows. See
             // `result_paint.rs`.
-            None => self.mesh_result(body, coord, false, scratch, out),
-        }
+            None => self.mesh_result(*body, *coord, cavity, scratch, mesh),
+        });
     }
 
     /// Scale the whole document in world space, without touching a voxel.
@@ -2584,10 +2570,15 @@ mod tests {
 
         // The same bricks meshed one body at a time, which is what the batch
         // has to agree with.
-        let mut scratch = MeshScratch::new();
+        let mut scratch = crate::mesh::MeshScratch::new();
         for ((body, coord), batch) in work.iter().zip(batched.iter()) {
             let mut alone = BrickMesh::default();
-            doc.volume(*body).expect("a live body").mesh_brick(*coord, &mut scratch, &mut alone);
+            doc.volume(*body).expect("a live body").mesh_drawn(
+                *coord,
+                false,
+                &mut scratch,
+                &mut alone,
+            );
             assert_eq!(alone.vertices, batch.vertices, "{body:?} {coord:?} meshed differently");
             assert_eq!(alone.indices, batch.indices, "{body:?} {coord:?} meshed differently");
         }
@@ -2605,7 +2596,10 @@ mod tests {
         doc.active_volume_mut().seed_sphere(Vec3::ZERO, 10.0);
         let mut work = Vec::new();
         doc.take_dirty(&mut work);
-        assert!(work.len() > PARALLEL_MESH_THRESHOLD, "the fixture must reach the parallel path");
+        assert!(
+            work.len() > crate::mesh::PARALLEL_MESH_THRESHOLD,
+            "the fixture must reach the parallel path"
+        );
 
         let mut parallel = vec![BrickMesh::default(); work.len()];
         doc.mesh_dirty(&work, &mut parallel);

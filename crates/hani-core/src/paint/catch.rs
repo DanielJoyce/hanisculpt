@@ -840,7 +840,7 @@ impl Volume {
                     self.sample_voxel(voxel)
                 }
             };
-            let origin = coord.origin().as_vec3() - Vec3::ONE;
+            let origin = low.as_vec3();
             seen.clear();
             seen.resize(nets.positions.len(), u32::MAX);
             for triangle in nets.indices.as_chunks::<3>().0 {
