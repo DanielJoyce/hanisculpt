@@ -17,7 +17,8 @@ use crate::message::{
 };
 
 /// Every screen: each tool with each tab of its dock, either card at the
-/// pointer, each menu of the bar and each card over the interface.
+/// pointer, each menu of the bar and each card over the interface. Not every
+/// state of each: *Still saving* is up for a close and not for a file.
 fn on_every_screen(mut look: impl FnMut(&str, &Hani)) {
     let new = || {
         let mut app = app();
@@ -52,6 +53,21 @@ fn on_every_screen(mut look: impl FnMut(&str, &Hani)) {
     let mut app = new();
     app.confirm = Some(PendingAction::NewSculpt);
     look("Confirm", &app);
+    // The two that `open` leaves out: a name taken in the browser's store, and
+    // a close that has waited long for an export.
+    let mut app = new();
+    app.shelf.taken.push_back("a sculpt".to_string());
+    assert_eq!(app.top_card_drawn().map(|(card, _)| card), Some(TopCard::NameTaken));
+    look("NameTaken", &app);
+    let folder = Scratch::new("tips-still-saving");
+    let mut app = app_of_its_own_over(6.0);
+    app.welcome = false;
+    let hold = super::exporting::exporting_tests::held_export(&mut app, ExportFormat::Stl, &folder);
+    update(&mut app, Message::CloseRequested(the_window()));
+    app.offer_to_go_on(web_time::Instant::now() + super::save_waits::PATIENCE);
+    assert_eq!(app.top_card_drawn().map(|(card, _)| card), Some(TopCard::StillSaving));
+    look("StillSaving", &app);
+    drop((app, hold));
     // What wants more than a new window: two bodies in a combining folder with
     // its joins shown, more than one light, a paint looked for, a piece on
     // the workbench, a ring round a part, the revolve's axis.
@@ -164,8 +180,15 @@ fn sent_from(screen: &mut Screen, at: iced::Point) -> String {
     format!("{sent:?}")
 }
 
-/// Whatever takes a press and has no word to say what it is, or an
+/// What takes a press and has for its word a sign, a number or an
 /// abbreviation, has a tip (`crate::ui::says_nothing`).
+///
+/// A walk of the screen meets words and tips, so what has neither, not so much
+/// as an empty text, is not met here. An icon, a picture and a swatch take
+/// their tip where they are made, and a button round an empty text or a space
+/// is found in the source (`a_button_with_no_word_made_by_hand_has_a_tip`). A
+/// checkbox with no label, or an empty text by way of a variable, is found by
+/// nobody but a reader.
 ///
 /// A word that is in no tip's control and says nothing is pressed. If the
 /// press sends something, the control is named by another word that sends the

@@ -26,7 +26,7 @@ paths:
 # The interface: panels and controls
 
 - **The interface is controls, not prose.** What a field is or does goes in a tooltip or in Help. On screen: label, value, unit, heading, and a status line after an action. No caption, hint or path.
-- **The widgets are in `crate::ui`:** `number` (with `.tip`, `.greyed` with its reason, `.on_release`), `toggle`, `segmented` and `segmented_tips` (each with `_greyed` and `_unless`), `tip_greyed`, `tip_unless` and `tip_if_greyed`, `heading`, `sub_label`, `disclosure`, `icon_button`, `picture_button`, `swatch_button`, `button_secondary`, `close_button`, `tip`, `side_tip`. Colours and sizes are `theme.rs`'s. A new kind of control is added there, once.
+- **The widgets are in `crate::ui`:** `number` (with `.tip`, `.greyed` with its reason, `.on_release`), `toggle`, `segmented` and `segmented_tips` (each with `_greyed` and `_unless`), `tip_greyed`, `tip_unless` and `tip_if_greyed`, `heading`, `sub_label`, `disclosure`, `icon_button`, `picture_button`, `swatch_button`, `button_secondary`, `close_button`, `tip`, `side_tip`. Colours and sizes are `theme.rs`'s. A new kind of control is added there, once, not by hand in a panel.
 - **A number's unit** is `Number::unit`, `.percent()` or `.times()`, once: shown, read, and any other refused.
 - **A card or menu over the interface** joins `put_the_cards_away` (`app/at_pointer.rs`).
 - **Our own pictures** are made at `Hani::picture_pixels`.

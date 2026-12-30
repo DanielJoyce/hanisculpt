@@ -294,8 +294,9 @@ One pull request each.
   every control's words (`theme::LABEL_SIZE`, 11 px) where there were
   three, and padding from named constants (`theme::PAD_*`).
 - **`tip`**: what a control does not say on the screen, on hover. Every
-  button that is only an icon has one, and a test reads every source file
-  and fails on a `button(icon::icon(` not inside a `crate::ui::tip(`. Since
+  button that is only an icon has one: `icon_button` takes it, and a test
+  reads every source file and fails on an icon drawn by anything else
+  (`no_icon_is_drawn_outside_the_component`). Since
   issue 206 one with a word on it has a tip only where that says more than
   the word.
 

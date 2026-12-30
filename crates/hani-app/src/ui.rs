@@ -689,8 +689,10 @@ pub fn captioned_button<'a>(
     name: IconName,
     word: impl Into<std::borrow::Cow<'a, str>>,
 ) -> IconButton<'a> {
+    let word = word.into();
+    debug_assert!(!word.trim().is_empty(), "{name:?} has no word under it");
     let mut made = IconButton::of(Face::Icon(name), None);
-    made.word = Some((Word::Under, word.into()));
+    made.word = Some((Word::Under, word));
     made
 }
 
@@ -1804,8 +1806,8 @@ pub(crate) mod tests {
         found
     }
 
-    /// A button with no word made by hand (a swatch: `text("")` with a colour
-    /// behind it) is in a tip, wherever it is made: read from the source
+    /// A button with no word made by hand (a swatch: `text("")` or a space, with a
+    /// colour behind it) is in a tip, wherever it is made: read from the source
     /// (`application_code`), for the screens that `app/tips_tests.rs` does not
     /// put up. An icon and a picture cannot be drawn without one
     /// (`no_icon_is_drawn_outside_the_component`).
@@ -1814,7 +1816,9 @@ pub(crate) mod tests {
         let mut untipped = Vec::new();
         for (path, code) in application_code().iter().filter(|(path, _)| !path.ends_with("ui.rs")) {
             for (called, leading, inside) in buttons_in(code) {
-                let wordless = inside.contains("text(\"\")");
+                let bare =
+                    ["space(", "space::", "Space::"].iter().any(|empty| inside.contains(empty));
+                let wordless = inside.contains("text(\"\")") || bare && !inside.contains("text(");
                 let tips = ["tip(", "tip_greyed(", "tip_unless("];
                 if wordless && !tips.iter().any(|tip| leading.ends_with(tip)) {
                     let shown: String = inside.chars().take(60).collect();

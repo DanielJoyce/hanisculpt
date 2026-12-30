@@ -71,6 +71,13 @@ use super::takes::Greyable;
 use crate::message::{LoadedStamp, Message, ModelsMessage, StudioMessage};
 use crate::theme;
 
+#[cfg(test)]
+thread_local! {
+    /// How many brushes' tiles were built on this thread, drawn or not: a
+    /// test of issue 341, whose fault was tiles built and thrown away.
+    pub(super) static TILES_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// How tall a stamp is, as a share of half its width. At 1 a dome is a
 /// hemisphere.
 pub(super) const HEIGHT_RANGE: std::ops::RangeInclusive<f32> = 0.02..=1.0;
@@ -1418,6 +1425,8 @@ impl Hani {
     /// A brush's picture, at the pixels its tile has on the screen.
     /// `of` is how many brushes the palette has.
     pub(super) fn tile_picture(&self, preset: &Preset, of: usize) -> iced::widget::image::Handle {
+        #[cfg(test)]
+        TILES_BUILT.with(|built| built.set(built.get() + 1));
         super::swatch::handle(preset, self.asking(), self.picture_pixels(SWATCH_HEIGHT), of)
     }
 

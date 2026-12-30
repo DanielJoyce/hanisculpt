@@ -9,7 +9,7 @@ use proptest::prelude::*;
 use super::super::BooleanMessage;
 use super::super::Insert;
 use super::super::maps::MapName;
-use super::super::pressing::{Screen, stands_down};
+use super::super::studio::TILES_BUILT;
 use super::{Block, Hani};
 use crate::message::{
     AddMessage, DockTab, KeepMessage, LayersMessage, MapsMessage, Message, ModelsMessage,
@@ -878,24 +878,10 @@ fn deleting_the_rack_in_hand_opens_nothing() {
 /// all built and those of a shut one thrown away (issue 341).
 #[test]
 fn a_shut_group_of_brushes_builds_no_tile() {
-    if stands_down("a shut group's tiles") {
-        return;
-    }
-    // By the name under each.
     let tiles = |app: &Hani| {
-        let palette = app.studio.presets.palette();
-        let named: Vec<&str> = app
-            .offered()
-            .iter()
-            .flat_map(|group| group.places.clone())
-            .map(|at| palette[at].0.name.as_str())
-            .collect();
-        let blocks = app.dock_blocks(app.desk.now, DockTab::Pick);
-        blocks
-            .into_iter()
-            .flat_map(|block| Screen::of(block).words())
-            .filter(|(word, _)| named.contains(&word.as_str()))
-            .count()
+        let before = TILES_BUILT.get();
+        drop(app.dock_blocks(app.desk.now, DockTab::Pick));
+        TILES_BUILT.get() - before
     };
     for space in [Workspace::Sculpt, Workspace::Transform] {
         let mut app = app();
@@ -905,11 +891,10 @@ fn a_shut_group_of_brushes_builds_no_tile() {
         for group in &groups {
             shut(&mut app, group.panel);
         }
-        // Transform's ADD has names that brushes have too.
-        let elsewhere = tiles(&app);
+        assert_eq!(tiles(&app), 0, "{space:?}");
         for group in &groups {
             update(&mut app, Message::SectionToggled(group.panel));
-            assert_eq!(tiles(&app) - elsewhere, group.places.len(), "{space:?}: {}", group.heading);
+            assert_eq!(tiles(&app), group.places.len(), "{space:?}: {}", group.heading);
             update(&mut app, Message::SectionToggled(group.panel));
         }
     }
