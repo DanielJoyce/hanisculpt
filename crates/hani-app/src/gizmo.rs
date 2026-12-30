@@ -554,11 +554,7 @@ pub fn drag(
     snap: Option<f32>,
 ) -> Similarity {
     let origin = gizmo.pinned_origin();
-    let aspect = viewport.x / viewport.y.max(1.0);
-    let ray = |pixel: Vec2| {
-        let ndc = OrbitCamera::ndc_from_pixels(pixel, viewport);
-        camera.ray(ndc, aspect)
-    };
+    let ray = |pixel: Vec2| camera.ray_through_pixel(pixel, viewport);
 
     match handle {
         Handle::Axis(index) => {
