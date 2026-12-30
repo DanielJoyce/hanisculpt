@@ -2401,9 +2401,10 @@ impl Hani {
 
         let settings = crate::update::settings();
         app.update_settings = settings.clone();
-        let floor = crate::update::floor();
         let running = build_number();
-        if settings.when == crate::update::When::Always {
+        if settings.when == crate::update::When::Always
+            && let Some(floor) = app.floor_or_said(crate::update::floor())
+        {
             boot.push(Task::perform(
                 async move { crate::update::check(running, &settings, floor).ok().flatten() },
                 Message::UpdateChecked,
@@ -4485,6 +4486,8 @@ mod import_tests;
 mod join_tests;
 // What is meshed again when a body leaves the document (issue 713). See
 // `app/let_go_tests.rs`.
+#[cfg(test)]
+mod kept_by_tests;
 #[cfg(test)]
 mod let_go_tests;
 // What each guard of `update` answers for every message (issue 426). See

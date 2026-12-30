@@ -260,6 +260,18 @@ fn two_libraries_on_one_directory_keep_both() {
     assert_eq!(after.agrees(), Ok(()));
 }
 
+/// A file longer than a browser's hash can count is refused unread, and one
+/// that long is not taken in on the desktop to be missing there (issue 494).
+#[test]
+fn a_file_too_long_to_hash_in_a_browser_is_refused() {
+    let mut library = Library::session();
+    // Never written to, so no memory is had for it.
+    let bytes = vec![0; crate::sha256::MOST_IN_A_BROWSER as usize + 1];
+    let refused = library.take_in(Kind::Shape, name("Long"), &bytes, "stl");
+    assert!(refused.is_err_and(|why| why.contains("Long")));
+    assert_eq!(library.index.items.len(), 0);
+}
+
 /// An index written by a later build is read and not written over.
 #[test]
 fn a_later_index_is_read_and_not_changed() {

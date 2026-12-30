@@ -641,7 +641,7 @@ impl Hani {
                 // A map is made a shape the first time it is taken up,
                 // and one that cannot be is not taken up.
                 if let Insert::Map(map) = what
-                    && let Err(why) = maps::relief(map)
+                    && let Err(why) = maps::take_up(map)
                 {
                     self.status = why;
                     return;

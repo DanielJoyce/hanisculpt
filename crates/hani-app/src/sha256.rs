@@ -30,6 +30,13 @@ use contracts::debug_ensures;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Hash([u8; 32]);
 
+/// The most bytes this can hash in a browser: the count of bits is kept in a
+/// `usize`, 32 bits wide there, and 512 MiB is one bit too many. The library,
+/// the only one that hashes there, refuses more on every platform
+/// (`Library::take_in`); the updater, which is not in a browser, has no need
+/// to.
+pub const MOST_IN_A_BROWSER: u64 = u32::MAX as u64 / 8;
+
 /// How many hexadecimal digits a hash is written in.
 pub const DIGITS: usize = 64;
 
@@ -177,6 +184,14 @@ mod tests {
         std::fs::write(&file, [b'a'; 1_000_000]).unwrap();
         assert_eq!(of_file(&file).unwrap().hex(), MILLION_A);
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// The count of bits of the most a browser hashes is a 32-bit number, and
+    /// of one byte more is not.
+    #[test]
+    fn the_most_a_browser_hashes_is_counted_in_32_bits() {
+        assert!((MOST_IN_A_BROWSER as u32).checked_mul(8).is_some());
+        assert!((MOST_IN_A_BROWSER as u32 + 1).checked_mul(8).is_none());
     }
 
     #[test]
