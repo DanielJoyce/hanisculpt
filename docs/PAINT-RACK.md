@@ -1275,7 +1275,8 @@ for; a colour is stood
 for when a mix of two slots (or one alone) is within 0.05 of it in Oklab,
 and a colour with patches of the picture in it (a pixel whose four
 neighbours are its colour, 0.2% of the picture or more) must be within
-0.02 of one slot alone. So a purple band between a red and a blue is a
+0.02 of one slot alone, and is laid as that slot alone (issue 305): two flat
+colours that close share a slot. So a purple band between a red and a blue is a
 slot of its own, and the soft edge between a red and a blue is a mix. A
 picture of eight flat colours or fewer comes back as exactly those, and
 the six that come with the application as drawn: the star white and

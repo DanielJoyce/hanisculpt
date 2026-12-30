@@ -75,9 +75,11 @@ from typing import NamedTuple
 # keeps the room it had (arithmetic): 800 to 1,340, 122 to 148, 450 to 490
 # and 24 to 28. Then the starting ball's meshes were kept on disk (issue 840):
 # the application's tests took 735 s of processor time for 800 on a four-core
-# container, one run each way, so its cap is 1,340 times that (arithmetic).
+# container, one run each way, so its cap was 1,340 times that (arithmetic),
+# 1,230. Then a start was made to read less (issue 850): 706 s for 749 there,
+# two runs each way, and 1,230 times that is 1,160 (arithmetic).
 CAPS = {
-    "hanisculpt": 1230,
+    "hanisculpt": 1160,
     "hani_core": 490,
     "offscreen": 148,
     "hostile_meshes": 28,

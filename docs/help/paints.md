@@ -137,11 +137,12 @@ With a varnish in hand on its Varnish layer, the *Decal* touch's stamps
 stamp the varnish's finish in the stamp's shape on that layer, as a gloss
 stencil goes on a matte model. While it is dragged it is drawn pale where
 the varnish will show, which over another finish is less than its whole
-shape where the stamp is grey. With
-a paint in hand, a stamp is that paint on a decal layer of its own. A
-decal's picture goes on in its own colours, on a decal layer, whatever is
-in hand. A varnish is not taken up in the *Decal* touch, having no colour
-for a decal's slot.
+shape where the stamp is grey. With a paint in hand, a stamp is that paint on a
+decal layer of its own. A decal's picture goes on in its own colours, on a
+decal layer, whatever is in hand. Colours of a picture too close to tell
+apart side by side can share one swatch, and are then laid as one colour. A
+varnish is not taken up in the *Decal* touch, having no colour for a decal's
+slot.
 
 A varnish's picture on the rack is a slate grey ball varnished with it: a
 gloss one glossy, a matte one flat.
