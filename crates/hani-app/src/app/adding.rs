@@ -984,9 +984,12 @@ impl Hani {
     }
 
     /// Whether what is drawn now takes away: a drag's as it was begun, and
-    /// one along a sketch by the invert key as it would be at Apply.
+    /// one along a sketch by the invert key as it would be at Apply. A body of
+    /// its own takes nothing away, whatever is held.
     pub(super) fn preview_cuts(&self) -> bool {
-        if self.inserts.press.is_some() {
+        if self.inserts.separate {
+            false
+        } else if self.inserts.press.is_some() {
             self.inserts.cut
         } else {
             self.stroke_direction() == BrushDirection::Subtract

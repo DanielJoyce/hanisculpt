@@ -345,8 +345,8 @@ as it was. A number typed and not entered is not in use yet.
     the strip is greyed for, another tool or another workspace puts away a
     line that is up. Stroke is Drawn each time the application starts.
 - **A cable along a line.** With a cable in hand (*Cable* or *Hung
-  cable*, in Sculpt), Stroke offers **Freehand** as well, and
-  with a shape chosen the line is the cable's path. While the line is
+  cable*, in Sculpt, or on *Place* in Transform), Stroke offers
+  **Freehand** as well, and with a shape chosen the line is the cable's path. While the line is
   up the cable is drawn along it, at the cable's own thickness, with its
   ends, and it follows a knot as you drag it and the view as you turn it.
   **Apply** (or **Enter**) adds it: one step to undo, mirrored as the
@@ -365,7 +365,10 @@ as it was. A number typed and not entered is not in use yet.
     is laid on the model under the line, and not where the cable would
     hang.
   - A closed line makes a loop, with no ends.
-  - What is drawn is what **Apply** adds, with the *Soft join* where it
+  - On *Place* in Transform the cable is added as a body of its own and
+    the model stays as it was, whatever key is held. There is no Stroke
+    there for a part that is not a cable.
+  - In Sculpt, what is drawn is what **Apply** adds, with the *Soft join* where it
     meets the model. Where the model is masked the whole cable is drawn,
     and Apply adds what the mask lets through. Copies of a long thin
     cable, by a mirror or radial symmetry, are each drawn whole and without
@@ -373,7 +376,7 @@ as it was. A number typed and not entered is not in use yet.
     are drawn, and Apply adds them all.
     With the invert key held it is the cable that is taken away, in red,
     without the join.
-  - A hung cable that you have just added can still be moved. Beginning
+  - In Sculpt a hung cable that you have just added can still be moved. Beginning
     the next line joins it to the model.
 - **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere, on the 3D view or on a control, puts them away, and the control does what it does. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
 - A brush changed from the one on the palette says so beside its name,

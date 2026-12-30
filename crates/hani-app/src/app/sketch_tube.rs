@@ -38,7 +38,8 @@
 //! up in Edit, and while a knot is dragged, from what it would set down at
 //! Apply ([`Hani::cable_line`] and [`Hani::preview_cable`]): the surface of
 //! the very pieces Apply joins, mirrored as symmetry asks, with the soft
-//! join to the body; and red, without it, with the invert key down. Made
+//! join to the body unless it is to be a body of its own (on Transform's
+//! Place); and red, without it, with the invert key down. Made
 //! again only when what it is made from has changed ([`Sketched`]): the
 //! sketch, the view, the settings, the symmetry or the document.
 //!

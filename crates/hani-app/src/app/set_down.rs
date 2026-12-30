@@ -78,7 +78,7 @@ impl Hani {
         let voxel_size = self.doc.voxel_size();
         let room = self.read_room();
         let held = self.inserts.held;
-        let cut = goes.cut;
+        let cut = goes.cut && !goes.separate;
         // Placed, it is in a folder that combines, whose result is meshed as it
         // lands.
         let ahead = self.meshing_ahead().filter(|_| goes.separate);

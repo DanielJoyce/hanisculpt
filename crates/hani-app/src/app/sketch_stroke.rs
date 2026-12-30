@@ -44,7 +44,8 @@
 //!
 //! With a cable in hand, laid or hung, the strip is live and offers
 //! Freehand besides (`sketch::CABLE`), and Apply lays the cable along the
-//! line instead (`app/sketch_tube.rs`, issue 571).
+//! line instead (`app/sketch_tube.rs`, issue 571). On Transform's Place the
+//! strip is a cable's alone, and is not shown for another part (issue 592).
 //!
 //! The strip is greyed for a brush that drags one press, for which a line
 //! means nothing: Move, a picture stamped once, a part or a shape being
@@ -122,13 +123,16 @@ impl Hani {
     }
 
     /// Whether the bar shows the Stroke strip: the brush in hand, in Sculpt
-    /// or Paint, and the left click not taken by a measurement or the
+    /// or Paint, or a cable on Transform's Place, whose other parts no line
+    /// is for; and the left click not taken by a measurement or the
     /// revolve's axis.
     pub(super) fn stroke_strip_shown(&self) -> bool {
-        self.tool == Tool::Sculpt
-            && matches!(self.desk.now, Workspace::Sculpt | Workspace::Paint)
-            && !self.measure.armed
-            && !self.revolve.armed
+        let offered = match self.desk.now {
+            Workspace::Sculpt | Workspace::Paint => true,
+            Workspace::Transform => self.placing_a_cable(),
+            Workspace::Print => false,
+        };
+        self.tool == Tool::Sculpt && offered && !self.measure.armed && !self.revolve.armed
     }
 
     /// Whether the strip is shown with a shape chosen on it: a brush that can

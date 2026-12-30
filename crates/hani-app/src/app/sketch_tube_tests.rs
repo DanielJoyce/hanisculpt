@@ -42,6 +42,17 @@ fn cabling(cable: Insert) -> Hani {
     app
 }
 
+/// `cable` in hand on Transform's Place, at [`RADIUS`].
+fn placing(cable: Insert) -> Hani {
+    let mut app = brushing(Workspace::Sculpt);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(cable))));
+    update(&mut app, Message::BrushRadiusChanged(RADIUS));
+    assert!(app.placing_a_cable() && app.inserts.separate, "no cable on Place");
+    assert!((app.brush.radius - RADIUS).abs() < 1.0e-4, "the radius is {}", app.brush.radius);
+    app
+}
+
 /// As [`cabling`], with `shape` chosen on the Stroke strip and Edit on, so
 /// that a line drawn stays up until Enter.
 fn sketching(cable: Insert, shape: Shape) -> Hani {
@@ -868,6 +879,107 @@ fn one_undo_takes_the_cable_back() {
             "{cable:?}: one undo did not put the body back"
         );
         assert_eq!(app.doc.node_count(), nodes, "{cable:?}: one undo left a body");
+    }
+}
+
+/// **On Transform's Place a line lays the cable as a body of its own**, laid
+/// or hung and by every shape: the body in hand is as it was to the bit, the
+/// tube drawn is the surface of the new body, mirrored, and one undo takes it
+/// away (issue 592).
+#[test]
+fn on_place_a_line_lays_a_cable_that_is_a_body_of_its_own() {
+    for cable in [Insert::Laid, Insert::Hung] {
+        for shape in Shape::ALL {
+            let case = format!("{cable:?} {shape:?}");
+            let mut app = placing(cable);
+            update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(shape))));
+            update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
+            update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
+            let ball = app.doc.active();
+            let line = [on_ball(&app, 0.2, 0.3), on_ball(&app, 0.5, -0.3), on_ball(&app, 0.7, 0.2)];
+            draw_up(&mut app, shape, &line, false);
+            let tube = app.inserts.preview.clone();
+            let field = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
+            let (nodes, entries) = (app.doc.node_count(), app.history.stats().undo_entries);
+            key(&mut app, Named::Enter);
+            assert_eq!(app.doc.node_count(), nodes + 1, "{case}: {}", app.status);
+            assert_eq!(app.history.stats().undo_entries, entries + 1, "{case}: undo entries");
+            let volume = |app: &Hani, id| {
+                let node = app.doc.node(id).expect("no such body");
+                node.volume().expect("not a body").duplicated(glam::IVec3::ZERO)
+            };
+            assert!(
+                hani_core::testing::same_field(&field, &volume(&app, ball)),
+                "{case}: the body in hand was changed"
+            );
+            let added = hung_cable(&app);
+            assert!(tube.len() > 1000, "{case}: a tube of {} triangles", tube.len());
+            for corner in tube.iter().flatten() {
+                let off = added.sample_world(*corner);
+                assert!(off.abs() < 0.5, "{case}: {corner} is {off} voxels off");
+            }
+            assert!(tube.iter().flatten().any(|corner| corner.x < -2.0), "{case}: no twin");
+            update(&mut app, Message::Undo);
+            assert_eq!(app.doc.node_count(), nodes, "{case}: one undo left a body");
+        }
+    }
+}
+
+/// On Place the strip is a cable's alone: a part of another kind has none,
+/// and taking one up, or another tool, puts away a line that is up.
+#[test]
+fn on_place_the_strip_is_shown_for_a_cable_alone() {
+    let ball = AddMessage::Chosen(Some(Insert::Shape(hani_core::solid::Form::Ball)));
+    for away in [Message::Add(ball), Message::RailChosen(crate::message::Rail::Transform)] {
+        let mut app = placing(Insert::Laid);
+        assert!(app.stroke_strip_shown() && app.stroke_live(), "a cable has no live strip");
+        update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Freehand))));
+        update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
+        let line = [on_ball(&app, -0.6, 0.0), on_ball(&app, 0.6, 0.0)];
+        draw_up(&mut app, Shape::Freehand, &line, false);
+        let nodes = app.doc.node_count();
+        update(&mut app, away.clone());
+        assert!(!app.stroke_strip_shown(), "{away:?}: the strip is shown");
+        assert!(!app.sketch.sketcher.is_up(), "{away:?}: the line stayed up");
+        assert!(app.inserts.preview.is_empty(), "{away:?}: the tube stayed");
+        assert_eq!(app.doc.node_count(), nodes, "{away:?}: a body was added");
+    }
+}
+
+/// Shift on Place does not smooth, there as in a drag: the cable is drawn and
+/// added. Nor does the invert key take anything away, or draw it in red: a
+/// body of its own is added whatever is held.
+#[test]
+fn on_place_shift_and_the_invert_key_do_what_they_do_to_a_drag() {
+    for (shift, control) in [(true, false), (false, true)] {
+        let held = if shift { "Shift" } else { "Ctrl" };
+        let modifiers = PointerEvent::Modifiers { shift, control, alt: false };
+        // What a drag along the same pixels adds.
+        let mut dragged = placing(Insert::Laid);
+        let line = [on_ball(&dragged, -0.6, 0.1), on_ball(&dragged, 0.6, 0.1)];
+        update(&mut dragged, Message::Pointer(modifiers));
+        pressed(&mut dragged, line[0]);
+        for step in 1..=300 {
+            moved(&mut dragged, line[0].lerp(line[1], step as f32 / 300.0));
+        }
+        assert!(!dragged.preview_cuts(), "{held}: the drag is drawn as a cut");
+        released(&mut dragged);
+
+        let mut app = placing(Insert::Laid);
+        update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Line))));
+        update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
+        draw_up(&mut app, Shape::Line, &line, false);
+        update(&mut app, Message::Pointer(modifiers));
+        assert!(!app.inserts.preview.is_empty(), "{held}: no tube is drawn");
+        assert!(!app.preview_cuts(), "{held}: it is drawn as a cut");
+        key(&mut app, Named::Enter);
+        assert_eq!(app.doc.node_count(), dragged.doc.node_count(), "{held}: bodies");
+        for along in [0.05, 0.5, 0.95] {
+            let middle = centre_over(&app, line[0].lerp(line[1], along)).expect("off the ball");
+            for (which, app) in [("the line", &app), ("the drag", &dragged)] {
+                assert!(inside(hung_cable(app), middle), "{held}: {which} has none at {along}");
+            }
+        }
     }
 }
 
