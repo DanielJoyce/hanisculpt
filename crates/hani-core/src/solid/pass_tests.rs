@@ -26,6 +26,9 @@ fn masked_ball(masked: bool, inverted: bool) -> Volume {
     volume
 }
 
+/// A way to join solids to a body.
+type Joined<'a> = &'a dyn Fn(&mut Volume, &[&dyn Solid], How);
+
 /// Each solid in turn, and of each every voxel of its box in turn: the rule
 /// itself, with nothing left out.
 fn one_after_another(volume: &mut Volume, solids: &[&dyn Solid], how: How) {
@@ -135,7 +138,7 @@ fn many_solids_in_one_pass_are_what_each_in_turn_is() {
         let (masked, inverted) = (round % 3 > 0, round % 3 == 2);
         with_solids(&mut random, |solids| {
             let what = format!("round {round}, {how:?}, masked {masked}, inverted {inverted}");
-            let run = |join: &dyn Fn(&mut Volume, &[&dyn Solid], How)| {
+            let run = |join: Joined| {
                 let mut volume = masked_ball(masked, inverted);
                 volume.begin_stroke();
                 // The first of them the other way about, so that the stroke
