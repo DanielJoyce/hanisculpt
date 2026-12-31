@@ -34,11 +34,12 @@
 //! SOFT JOINS in front of the user, opens it if it was shut
 //! (`booleans.rs`). The one find in the dock, the rack's, is inside
 //! RACK, so its matches are under the field that was typed in.
-
-use iced::Element;
+use iced::widget::{column, row};
+use iced::{Alignment, Element};
 
 use super::Hani;
 use crate::message::{Message, PanelSection};
+use crate::theme;
 
 /// A block of the dock: which it is, whether it is open, and what is
 /// drawn, its heading and, open, what it holds. Which it is and whether it
@@ -182,6 +183,88 @@ fn grew<T: PartialEq>(was: (T, usize), is: (T, usize)) -> bool {
 /// moving does, and they are most of the messages there are.
 pub(super) fn may_add_rows(message: &Message) -> bool {
     message.class().may_add_rows()
+}
+
+impl Hani {
+    /// A collapsible block: a clickable heading, and a body built only when it
+    /// is open.
+    ///
+    /// The body is a closure rather than an `Element` so a closed section
+    /// costs nothing to lay out: `view` runs every frame.
+    ///
+    /// The solo badge rides here rather than inside `bodies_panel` for one
+    /// reason: it has to survive the section being collapsed. Soloing a body,
+    /// folding the Bodies section away and forgetting is the same predicament as
+    /// soloing and scrolling away, which is what the indicator exists for.
+    pub(super) fn section<'a>(
+        &'a self,
+        which: PanelSection,
+        body: impl FnOnce() -> Element<'a, Message>,
+    ) -> Panel<'a> {
+        // The SOLO badge goes beside the heading and not inside it: inside,
+        // a press on the word would fold the section away, which is not
+        // what a status indicator should do. See `ui::heading`.
+        self.section_with(which, self.solo_badge(which), body)
+    }
+
+    /// [`Self::section`] with something of the caller's beside the heading,
+    /// such as the name of the brush in hand.
+    ///
+    /// Every block of the dock is made here, which is how one of them is
+    /// told from another.
+    pub(super) fn section_with<'a>(
+        &'a self,
+        which: PanelSection,
+        extra: Option<Element<'a, Message>>,
+        body: impl FnOnce() -> Element<'a, Message>,
+    ) -> Panel<'a> {
+        self.fold(which, extra, None, body)
+    }
+
+    /// [`Self::section_with`] with buttons of their own after what is
+    /// beside the heading, outside its hover line, so that each says what
+    /// it does on hover and not what the section is for: BODIES' view
+    /// buttons.
+    pub(super) fn fold<'a>(
+        &'a self,
+        which: PanelSection,
+        extra: Option<Element<'a, Message>>,
+        buttons: Option<Element<'a, Message>>,
+        body: impl FnOnce() -> Element<'a, Message>,
+    ) -> Panel<'a> {
+        // The heading says what the section is for on hover, over the
+        // heading and what is beside it, the brush's name or the folder's.
+        // See `app/help.rs`.
+        let open = self.expanded[which as usize];
+        let mut heading: Element<'a, Message> = crate::ui::tip_maybe(
+            crate::ui::heading(which.title(), open, Message::SectionToggled(which), extra),
+            super::help::section_tip(which),
+        );
+        if let Some(buttons) = buttons {
+            heading = row![heading, buttons].align_y(Alignment::Center).spacing(theme::S2).into();
+        }
+        let element =
+            if open { column![heading, body()].spacing(theme::S2).into() } else { heading };
+        Panel { which, open, listed: None, element }
+    }
+
+    /// [`Self::section`] whose body is a column of `controls`, which says
+    /// how many it laid out (`Panel::listed`).
+    pub(super) fn section_of<'a>(
+        &'a self,
+        which: PanelSection,
+        spacing: f32,
+        controls: impl FnOnce() -> Vec<Element<'a, Message>>,
+    ) -> Panel<'a> {
+        let mut listed = None;
+        let mut panel = self.section(which, || {
+            let controls = controls();
+            listed = Some(controls.len());
+            iced::widget::Column::with_children(controls).spacing(spacing).into()
+        });
+        panel.listed = listed;
+        panel
+    }
 }
 
 #[cfg(test)]

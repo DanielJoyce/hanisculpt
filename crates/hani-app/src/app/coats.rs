@@ -12,19 +12,33 @@
 //! spongechop come from is also the sponge's, which prefers what faces
 //! it.
 
+use crate::ui::Spec;
+use hani_core::paint::catch::Sponge;
 use hani_core::paint::coats::{ABOVE, Spongechop, Zenithal, light_from};
 use hani_core::paint::growth::PaintChange;
-use hani_core::paint::layers::{Blend, LayerMeta};
+use hani_core::paint::layers::{Blend, LayerId, LayerMeta};
+use hani_core::progress::Stretch;
+use hani_core::written::Written;
+use hani_core::{NodeId, Volume};
 use iced::widget::{button, checkbox, column, container, row, text};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
+use super::long_work::{Of, Words, made_then_meshed};
 use super::status::Status;
 use crate::message::{CoatColour, CoatsMessage, Message, PanelSection};
 use crate::theme;
 
 /// How wide a zenithal's cone may be, in degrees.
-const CONE_RANGE: std::ops::RangeInclusive<f32> = 5.0..=90.0;
+const CONE_SPEC: Spec = Spec::degrees(5.0..=90.0);
+
+/// Where the light the coats are laid by comes from, round and up.
+const AZIMUTH_SPEC: Spec = Spec::degrees(-180.0..=180.0);
+const HEIGHT_SPEC: Spec = Spec::degrees(-90.0..=90.0);
+
+/// How much of a coat laid beside the window, in thousandths, is the laying:
+/// the rest is the meshes. By `coat_costs` and `what_a_stop_takes`.
+const LAYING: u32 = 900;
 
 /// The coats' settings.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,8 +98,8 @@ impl Hani {
                 coats.height = toward.y.clamp(-1.0, 1.0).asin().to_degrees();
                 coats.azimuth = toward.x.atan2(toward.z).to_degrees();
             }
-            CoatsMessage::Azimuth(degrees) => coats.azimuth = degrees.clamp(-180.0, 180.0),
-            CoatsMessage::Height(degrees) => coats.height = degrees.clamp(-90.0, 90.0),
+            CoatsMessage::Azimuth(degrees) => coats.azimuth = AZIMUTH_SPEC.held(degrees),
+            CoatsMessage::Height(degrees) => coats.height = HEIGHT_SPEC.held(degrees),
             CoatsMessage::Take(which) => {
                 let colour = self.painting.colour;
                 match which {
@@ -108,7 +122,7 @@ impl Hani {
                 coats.zenithal.middle = on.then_some(coats.middle);
             }
             CoatsMessage::Cone(degrees) => {
-                coats.zenithal.cone = degrees.clamp(*CONE_RANGE.start(), *CONE_RANGE.end());
+                coats.zenithal.cone = CONE_SPEC.held(degrees);
             }
             CoatsMessage::Shadows(on) => coats.zenithal.shadows = on,
             CoatsMessage::Contrast(on) => coats.chop.contrast = on.then_some(coats.contrast),
@@ -139,25 +153,43 @@ impl Hani {
         let (name, blends, lay): (_, &[Blend], Lay) = match message {
             CoatsMessage::BaseCoat => {
                 let colour = self.painting.colour;
-                ("base coat", &[Blend::Normal], Box::new(move |volume| volume.base_coat(colour)))
+                (
+                    "base coat",
+                    &[Blend::Normal],
+                    Lay::Now(Box::new(move |volume| volume.base_coat(colour))),
+                )
             }
             CoatsMessage::Zenithal => {
                 let zenithal = Zenithal { light: coats.light(), ..coats.zenithal };
-                ("zenithal", &[Blend::Normal], Box::new(move |volume| volume.zenithal(&zenithal)))
+                (
+                    "zenithal",
+                    &[Blend::Normal],
+                    Lay::Now(Box::new(move |volume| volume.zenithal(&zenithal))),
+                )
             }
             CoatsMessage::VarnishCoat => {
                 let finish = coats.varnish;
-                ("varnish", &[Blend::Varnish], Box::new(move |volume| volume.varnish_coat(finish)))
+                (
+                    "varnish",
+                    &[Blend::Varnish],
+                    Lay::Now(Box::new(move |volume| volume.varnish_coat(finish))),
+                )
             }
             CoatsMessage::Spongechop => {
                 coats.chop.seed = coats.chop.seed.wrapping_add(1);
-                let chop =
-                    Spongechop { light: coats.light(), sponge: self.catch.sponge, ..coats.chop };
+                let Sponge { grain_mm, foam, .. } = self.catch.sponge;
+                let chop = Spongechop { light: coats.light(), grain_mm, foam, ..coats.chop };
                 let blends: &[Blend] = match chop.contrast {
                     Some(_) => &[Blend::Normal, Blend::Normal, Blend::Normal, Blend::Contrast],
                     None => &[Blend::Normal, Blend::Normal, Blend::Normal],
                 };
-                ("spongechop", blends, Box::new(move |volume| volume.spongechop(&chop)))
+                (
+                    "spongechop",
+                    blends,
+                    Lay::Beside(Box::new(move |volume, telling| {
+                        volume.spongechop_telling(&chop, telling)
+                    })),
+                )
             }
             _ => return None,
         };
@@ -176,26 +208,90 @@ impl Hani {
     }
 
     /// Lay `coat` on the active body, as one undo entry, asked of the
-    /// ceiling before it is laid.
+    /// ceiling before it is laid: here and now, or beside the window
+    /// (`app/long_work.rs`) if it reads the shape, on a copy of the body that
+    /// takes its place when it is done.
     pub(super) fn apply_coat(&mut self, coat: Coat) {
         let name = coat.name;
+        if matches!(coat.lay, Lay::Beside(_)) && self.still_at_long_work() {
+            return;
+        }
         if self.no_room_to_paint(&format!("the {name}"), &self.coat_change(&coat)) {
             return;
         }
         let body = self.doc.active();
         let layers = self.doc.active_volume().layers();
-        let before = super::layers::Before::Added(layers.metas(), layers.active_id());
-        if !(coat.lay)(self.doc.active_volume_mut()) {
+        let (had, active) = (layers.metas(), layers.active_id());
+        match coat.lay {
+            Lay::Now(lay) => {
+                let laid = lay(self.doc.active_volume_mut());
+                self.say_the_coat_is_laid(name, body, (had, active), laid);
+            }
+            Lay::Beside(lay) => {
+                let on = self.active_body_name();
+                let mut copy = self.doc.active_volume().to_coat_aside();
+                let ahead = self.meshing_ahead();
+                let words = Words {
+                    doing: format!("laying a {name} on {on}"),
+                    not_done: format!("no {name} on {on}"),
+                    stopped: "the coat stopped",
+                    changed: "the model changed while it was being laid",
+                };
+                self.begin_long_work(words, Of::Body(body), move |progress| {
+                    let (laying, meshing) = made_then_meshed(ahead, LAYING);
+                    let laid = lay(&mut copy, progress.stretch(laying))?;
+                    let hand = copy.layers().active_id();
+                    let written = Written::new(vec![(body, copy)]);
+                    let written = written.meshed(ahead, progress.stretch(meshing))?;
+                    Some(Box::new(move |app: &mut Hani, _| {
+                        if laid {
+                            app.put_the_coated_in_place(body, written, (active, hand));
+                        }
+                        app.say_the_coat_is_laid(name, body, (had, active), laid);
+                    }))
+                });
+            }
+        }
+    }
+
+    /// Put a body coated beside the window in its place, the layer in hand the
+    /// coat's, unless another than the one the coat was pressed on has been
+    /// chosen since: `hands` is that one and the coat's.
+    fn put_the_coated_in_place(
+        &mut self,
+        body: NodeId,
+        written: Written,
+        hands: (LayerId, LayerId),
+    ) {
+        let taken = self.doc.take_written(written);
+        self.show_what_was_taken(taken);
+        if let Some(volume) = self.doc.volume_mut(body)
+            && volume.layers().active_id() == hands.0
+            && let Some(at) = volume.layers().index_of(hands.1)
+        {
+            volume.set_active_layer(at);
+        }
+    }
+
+    /// Say what came of a coat, and push its entry: of the layers it added to
+    /// those the body `had`, which is all undoing it takes out.
+    fn say_the_coat_is_laid(
+        &mut self,
+        name: &str,
+        body: NodeId,
+        had: (Vec<LayerMeta>, LayerId),
+        laid: bool,
+    ) {
+        if !laid {
             self.status = Status::refused(format!(
                 "no room for the {name}: a body holds {} layers at most",
                 hani_core::paint::layers::MAX_LAYERS
             ));
             return;
         }
-        // The layers the coat added, which is all undoing it takes out.
         let done = format!("laid a {name}");
         self.status = Status::told(done.clone());
-        self.push_layers_entry(body, before, None, &done);
+        self.push_layers_entry(body, super::layers::Before::Added(had.0, had.1), None, &done);
         self.remesh_dirty();
     }
 
@@ -264,23 +360,17 @@ impl Hani {
                 "coats.azimuth",
                 "Light round",
                 coats.azimuth,
-                -180.0..=180.0,
+                AZIMUTH_SPEC,
                 |v| { Message::Coats(CoatsMessage::Azimuth(v)) }
-            )
-            .step(1.0)
-            .shown(format!("{:.0}", coats.azimuth))
-            .unit("°"),
+            ),
             crate::ui::number(
                 &self.drafts,
                 "coats.height",
                 "Light up",
                 coats.height,
-                -90.0..=90.0,
+                HEIGHT_SPEC,
                 |v| { Message::Coats(CoatsMessage::Height(v)) }
-            )
-            .step(1.0)
-            .shown(format!("{:.0}", coats.height))
-            .unit("°"),
+            ),
         ]
         .spacing(theme::S2);
 
@@ -315,12 +405,9 @@ impl Hani {
                 "coats.cone",
                 "Spray cone",
                 zenithal.cone,
-                CONE_RANGE,
+                CONE_SPEC,
                 |v| { Message::Coats(CoatsMessage::Cone(v)) }
-            )
-            .step(1.0)
-            .shown(format!("{:.0}", zenithal.cone))
-            .unit("°"),
+            ),
         ]
         .spacing(theme::S2);
 
@@ -408,11 +495,21 @@ pub(super) struct Coat {
 
 /// How a coat is laid on a body: false, and nothing laid, where the body
 /// already holds as many layers as it may.
-type Lay = Box<dyn FnOnce(&mut hani_core::Volume) -> bool>;
+enum Lay {
+    /// In the press.
+    Now(Box<dyn FnOnce(&mut Volume) -> bool>),
+    /// Beside the window, of a coat that reads the shape, which takes seconds
+    /// to work out on a large body nobody has read: `None` if it was stopped.
+    Beside(BesideTheWindow),
+}
+
+type BesideTheWindow = Box<dyn FnOnce(&mut Volume, Stretch<'_>) -> Option<bool> + Send>;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::settle_long_work;
+    use crate::message::LayersMessage;
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -453,12 +550,81 @@ mod tests {
         assert_eq!(names(&app)[1], "Zenithal");
         coats(&mut app, CoatsMessage::Contrast(true));
         coats(&mut app, CoatsMessage::Spongechop);
+        settle_long_work(&mut app);
+        assert_eq!(app.status, "laid a spongechop");
         assert_eq!(names(&app).len(), 7, "{:?}", names(&app));
         update(&mut app, Message::Undo);
         assert_eq!(names(&app).len(), 3, "the spongechop was not one undo");
         update(&mut app, Message::Undo);
         update(&mut app, Message::Undo);
         assert_eq!(names(&app), ["Paint"]);
+    }
+
+    /// A spongechop reads the shape of the whole body, and does it beside the
+    /// window: the press reads none of it and lays nothing, and the frame that
+    /// puts it in place has it read. The layer in hand is then the coat's own,
+    /// or the one chosen meanwhile; and a body changed meanwhile keeps its
+    /// change and is not coated.
+    #[test]
+    fn a_spongechop_is_laid_beside_the_window() {
+        use hani_core::testing::tally::counted_here;
+        for (meanwhile, comes_to, in_hand) in [
+            (None, "laid a spongechop", 5),
+            (Some(LayersMessage::Chosen(0)), "laid a spongechop", 0),
+            (Some(LayersMessage::Added), "the model changed while it was being laid", 2),
+        ] {
+            let mut app = app_on_a_small_ball();
+            update(&mut app, Message::Layers(LayersMessage::Added));
+            coats(&mut app, CoatsMessage::Contrast(true));
+            let hold = app.long_work.hold_the_next();
+            let ((), pressed) = counted_here(|| coats(&mut app, CoatsMessage::Spongechop));
+            assert_eq!((pressed.rolled, names(&app).len()), (0, 2), "in the press");
+            assert!(app.status.starts_with("laying a spongechop on "), "{}", app.status);
+            if let Some(message) = meanwhile.clone() {
+                update(&mut app, Message::Layers(message));
+            }
+            drop(hold);
+            app.long_work.wait_for_the_answer();
+            let ((), landed) = counted_here(|| update(&mut app, Message::Frame));
+            assert_eq!(landed.rolled, 0, "{meanwhile:?}: the window's thread read the shape");
+            assert!(app.status.ends_with(comes_to), "{meanwhile:?}: {}", app.status);
+            assert_eq!(app.doc.active_volume().layers().active(), in_hand, "{meanwhile:?}");
+        }
+    }
+
+    /// A spongechop is of the body it was pressed on, whichever is in hand when
+    /// it lands, and undoing it takes its layers off that one: with as many
+    /// layers on the other body as make their ids the same ones, and with
+    /// fewer. A row named and hidden meanwhile is no change to the body.
+    #[test]
+    fn a_spongechop_that_lands_behind_another_body_is_undone_whole() {
+        for more in 0..4 {
+            let mut app = app_on_a_small_ball();
+            let body = app.doc.active();
+            update(&mut app, Message::BodyDuplicated);
+            let other = app.doc.active();
+            for _ in 0..more {
+                update(&mut app, Message::Layers(LayersMessage::Added));
+            }
+            update(&mut app, Message::BodySelected(body));
+            let hold = app.long_work.hold_the_next();
+            coats(&mut app, CoatsMessage::Spongechop);
+            update(&mut app, Message::BodySelected(other));
+            update(&mut app, Message::BodyRenameBegan(body));
+            update(&mut app, Message::BodyRenameEdited("Head".into()));
+            update(&mut app, Message::BodyRenameSubmitted);
+            for _ in 0..2 {
+                update(&mut app, Message::BodyVisibilityToggled(body));
+            }
+            drop(hold);
+            settle_long_work(&mut app);
+            assert_eq!(app.status, "laid a spongechop", "{more} more layers");
+            let of = |app: &Hani, body| app.doc.volume(body).expect("a body").layers().metas();
+            assert_eq!((of(&app, body).len(), of(&app, other).len()), (4, 1 + more));
+            update(&mut app, Message::Undo);
+            let left = (of(&app, body).len(), of(&app, other).len());
+            assert_eq!(left, (1, 1 + more), "{more} more layers: {}", app.status);
+        }
     }
 
     /// A zenithal from above is seen light on top and dark underneath:

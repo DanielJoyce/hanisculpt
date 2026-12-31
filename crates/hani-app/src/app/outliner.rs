@@ -2368,7 +2368,7 @@ mod solo_tests {
 /// The body panel: primitives, the eye, delete, and the element tree that draws
 /// them.
 ///
-/// **`panel.rs` had literally zero coverage before this module**, because
+/// **The views had literally zero coverage before this module**, because
 /// `view()` was never called by any test in the crate -- so no assertion at any
 /// level could see a row panic, a heading vanish, or a widget tree fail to
 /// build. Building an `Element` needs no GPU and no window, which is what makes
@@ -3747,7 +3747,7 @@ mod body_panel_tests {
     /// It asserts nothing about what the tree looks like, on purpose: what it
     /// catches is a row that panics, a widget built from an index that is no
     /// longer there, and a `view()` that stops compiling against its own state.
-    /// Before this existed, `panel.rs` had no coverage of any kind.
+    /// Before this existed, no view had coverage of any kind.
     ///
     /// The folder steps are here for the same reason the rename ones are: a
     /// folder row is a DIFFERENT shape from a body row -- a chevron and a count

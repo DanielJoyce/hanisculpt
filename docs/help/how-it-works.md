@@ -73,10 +73,10 @@ changes the numbers in the voxels under it:
   again at half or twice the voxel size, and clear undo. They and *Smooth*
   are done beside the window: look round, change a brush or save meanwhile,
   and the status line says how far they are. One runs at a time, and another
-  asked for is refused until it is in place. Change what is being worked on
-  before then (every body for *finer* and *coarser*, the one body for
-  *Smooth*; shape, mask or paint, an undo too) and what was being made is
-  thrown away, as the status line says; so is it if you open or begin
+  asked for is refused until it is in place. Change any body before then
+  (its shape, mask or paint, an undo too) and what was being made is thrown
+  away, as the status line says; so is a *Smooth* whose body is hidden when
+  it is done; and so is what was being made if you open or begin
   another sculpt. One that finishes while a card is open or the workbench is
   up waits until you are back at the model. A save made meanwhile holds the
   model as it was before. A large model catches for a moment as they start

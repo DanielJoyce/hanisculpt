@@ -72,22 +72,25 @@
 //! * **The paint brush's colour and touch**, which belong to the paint
 //!   rack.
 
+use crate::ui::Spec;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use contracts::debug_ensures;
 use hani_core::brush::alpha::BuiltIn;
-use hani_core::brush::compound::{Actions, MOST_PLATEAU, Profile, Shape, Side};
-use hani_core::solid::{BuiltInMap, End, Form, MOST_BLEND};
-use hani_core::{BrushKind, MAX_SCALE_MM, Pattern, PatternKind};
+use hani_core::brush::compound::{Actions, Profile, Shape, Side};
+use hani_core::solid::{BuiltInMap, End, Form};
+use hani_core::{BrushKind, Pattern, PatternKind};
 
-use super::adding::{DEFAULT_BLEND, Kind, LIFT_RANGE, MAP, MODELS, SAG_RANGE, Setup};
+use super::adding::{BLEND_SPEC, DEFAULT_BLEND, Kind, LIFT_SPEC, MAP, MODELS, SAG_SPEC, Setup};
 use super::brush_setup::{BrushSetup, settled_pattern};
 use super::maps::MapOf;
 use super::models::{MOST_MODELS, Model, SIMPLE_SHAPES, simple_shapes};
-use super::pattern_controls::DEPTH_RANGE;
+use super::pattern_controls::{DEPTH_SPEC, KEPT_FEATURE_SPEC};
 use super::status::Status;
-use super::studio::{ALONG_RANGE, HEIGHT_RANGE, LAZY_RANGE, SIZE_RANGE};
+use super::studio::{
+    ALONG_SPEC, HEIGHT_SPEC, HOW_MUCH_SPEC, LAZY_SPEC, OUT_OR_IN_SPEC, PLATEAU_SPEC, SIZE_SPEC,
+};
 use super::{MIN_RADIUS_MM, MIN_STRENGTH, most_strength};
 use crate::paths::Places;
 
@@ -255,11 +258,8 @@ impl Preset {
         } else {
             Pattern::default()
         };
-        self.setup.dabs = if self.setup.dabs > 0.0 {
-            self.setup.dabs.clamp(*ALONG_RANGE.start(), *ALONG_RANGE.end())
-        } else {
-            0.0
-        };
+        self.setup.dabs =
+            if self.setup.dabs > 0.0 { ALONG_SPEC.held(self.setup.dabs) } else { 0.0 };
         if let Some(actions) = self.setup.custom {
             let mut actions = actions.legal();
             // A plane nothing is levelled to is no setting at all, and two
@@ -272,9 +272,7 @@ impl Preset {
             self.setup.custom = (Actions::of(self.kind) != Some(actions)).then_some(actions);
         }
         self.strength = self.strength.map(|strength| strength.min(most_strength(self.kind)));
-        let plateau = self.profile.plateau;
-        self.profile.plateau =
-            if plateau.is_finite() { plateau.clamp(0.0, MOST_PLATEAU) } else { 0.0 };
+        self.profile.plateau = PLATEAU_SPEC.held(self.profile.plateau);
         self
     }
 
@@ -312,7 +310,7 @@ impl Preset {
             && (self.setup.custom.is_some() || Actions::of(self.kind).is_some());
         let tip =
             on_the_field || (self.tip.is_none() && self.setup.build_up && self.setup.dabs == 0.0);
-        let dabs = self.setup.dabs == 0.0 || ALONG_RANGE.contains(&self.setup.dabs);
+        let dabs = self.setup.dabs == 0.0 || ALONG_SPEC.range().contains(&self.setup.dabs);
         let adds = match self.add {
             None => self.models.is_empty(),
             Some(setup) => {
@@ -340,7 +338,7 @@ impl Preset {
             && tip
             && dabs
             && adds
-            && (0.0..=MOST_PLATEAU).contains(&self.profile.plateau)
+            && PLATEAU_SPEC.range().contains(&self.profile.plateau)
     }
 
     /// Whether the brush in hand, as the preset `now`, is this brush: the
@@ -526,12 +524,12 @@ impl Preset {
             };
             let (key, value) = (key.trim().to_ascii_lowercase(), value.trim());
             let named = |label: &str| label.eq_ignore_ascii_case(value);
-            let number = |range: std::ops::RangeInclusive<f32>| {
+            let number = |spec: Spec| {
                 value
                     .parse::<f32>()
                     .ok()
                     .filter(|number| number.is_finite())
-                    .map(|number| number.clamp(*range.start(), *range.end()))
+                    .map(|number| spec.held(number))
             };
             match key.as_str() {
                 "brush" => {
@@ -542,20 +540,23 @@ impl Preset {
                 }
                 "push" | "inflate" | "pinch" | "plane" | "gather" => {
                     let index = AMOUNTS.iter().position(|amount| *amount == key);
-                    if let (Some(index), Some(amount)) = (index, number(-1.0..=1.0)) {
+                    if let (Some(index), Some(amount)) = (index, number(OUT_OR_IN_SPEC)) {
                         amounts[index] = Some(amount);
                     }
                 }
                 "smooth" | "level" => {
                     let index = AMOUNTS.iter().position(|amount| *amount == key);
-                    if let (Some(index), Some(amount)) = (index, number(0.0..=1.0)) {
+                    if let (Some(index), Some(amount)) = (index, number(HOW_MUCH_SPEC)) {
                         amounts[index] = Some(amount);
                     }
                 }
                 "side" => side = Side::ALL.into_iter().find(|side| named(side.label())).or(side),
-                "size" => self.size_mm = number(MIN_RADIUS_MM..=BIGGEST_MM).or(self.size_mm),
+                "size" => {
+                    self.size_mm =
+                        number(Spec::millimetres(MIN_RADIUS_MM..=BIGGEST_MM)).or(self.size_mm)
+                }
                 "strength" => {
-                    self.strength = number(MIN_STRENGTH..=f32::MAX).or(self.strength);
+                    self.strength = number(Spec::share(MIN_STRENGTH..=f32::MAX)).or(self.strength);
                 }
                 "falloff" => {
                     if let Some(shape) = Shape::ALL.into_iter().find(|shape| named(shape.label())) {
@@ -563,7 +564,7 @@ impl Preset {
                     }
                 }
                 "plateau" => {
-                    if let Some(plateau) = number(0.0..=MOST_PLATEAU) {
+                    if let Some(plateau) = number(PLATEAU_SPEC) {
                         self.profile.plateau = plateau;
                     }
                 }
@@ -614,9 +615,9 @@ impl Preset {
                 // side of `add:Map` it is on.
                 "map" => add.map = MapOf::named(value).or(add.map),
                 "as" => add.separate = named(BODY) || (add.separate && !named("baked")),
-                "join" => add.blend = number(0.0..=MOST_BLEND).unwrap_or(add.blend),
-                "lift" => add.lift = number(LIFT_RANGE).unwrap_or(add.lift),
-                "sag" => add.sag = number(SAG_RANGE).unwrap_or(add.sag),
+                "join" => add.blend = number(BLEND_SPEC).unwrap_or(add.blend),
+                "lift" => add.lift = number(LIFT_SPEC).unwrap_or(add.lift),
+                "sag" => add.sag = number(SAG_SPEC).unwrap_or(add.sag),
                 // Which way up a shape goes on: four numbers, a rotation.
                 // See `app/insert_turn.rs`.
                 "turn" => {
@@ -641,23 +642,23 @@ impl Preset {
                     }
                 }
                 "dabs" => {
-                    if let Some(widths) = number(ALONG_RANGE) {
+                    if let Some(widths) = number(ALONG_SPEC) {
                         self.setup.dabs = widths;
                     }
                 }
-                "height" => height = number(HEIGHT_RANGE).or(height),
+                "height" => height = number(HEIGHT_SPEC).or(height),
                 "along" => {
-                    if let Some(widths) = number(ALONG_RANGE) {
+                    if let Some(widths) = number(ALONG_SPEC) {
                         self.along = widths;
                     }
                 }
                 "lazy" => {
-                    if let Some(pixels) = number(LAZY_RANGE) {
+                    if let Some(pixels) = number(LAZY_SPEC) {
                         self.setup.lazy_px = pixels;
                     }
                 }
                 "pressure" => {
-                    if let Some(share) = number(SIZE_RANGE) {
+                    if let Some(share) = number(SIZE_SPEC) {
                         self.setup.size_from_pressure = share;
                     }
                 }
@@ -667,12 +668,12 @@ impl Preset {
                     pattern.kind = kind.unwrap_or(pattern.kind);
                 }
                 "feature" => {
-                    if let Some(scale_mm) = number(MIN_RADIUS_MM..=MAX_SCALE_MM) {
+                    if let Some(scale_mm) = number(KEPT_FEATURE_SPEC) {
                         self.setup.pattern.scale_mm = scale_mm;
                     }
                 }
                 "depth" => {
-                    if let Some(depth) = number(DEPTH_RANGE) {
+                    if let Some(depth) = number(DEPTH_SPEC) {
                         self.setup.pattern.depth = depth;
                     }
                 }
@@ -1647,8 +1648,8 @@ mod tests {
     }
 
     /// Every brush, shape, side and picture there is can be named in the
-    /// file, in any letter case, and a line as it was written before a
-    /// brush had amounts still reads as the brush it was.
+    /// file, in any letter case, and a line that says a brush's kind and no
+    /// amounts reads as that brush.
     #[test]
     fn every_brush_shape_side_and_picture_can_be_named() {
         let read = |line: &str| Presets::of_lines(line).list.remove(0);
@@ -1696,8 +1697,8 @@ mod tests {
         );
         let stamp = read("a = stamp:Dome, buildup:off, dabs:2");
         assert_eq!((stamp.setup.build_up, stamp.setup.dabs), (true, 0.0));
-        assert_eq!(read("a = dabs:0.1").setup.dabs, *ALONG_RANGE.start());
-        assert_eq!(read("a = dabs:99").setup.dabs, *ALONG_RANGE.end());
+        assert_eq!(read("a = dabs:0.1").setup.dabs, ALONG_SPEC.least());
+        assert_eq!(read("a = dabs:99").setup.dabs, ALONG_SPEC.most());
         // A brush that adds: every kind a file can name, its settings in
         // any order, and nothing of an ordinary brush left on the line.
         for kind in Kind::kept() {
@@ -1797,14 +1798,14 @@ mod tests {
         let preset = read("size:900, strength:7, lazy:-4, pressure:3, stamp:Dome, height:55");
         assert_eq!(preset.size_mm, Some(BIGGEST_MM));
         assert_eq!(preset.strength, Some(most_strength(BrushKind::Draw)));
-        assert_eq!(preset.setup.lazy_px, *LAZY_RANGE.start());
-        assert_eq!(preset.setup.size_from_pressure, *SIZE_RANGE.end());
-        assert_eq!(preset.stamp, Some((StampOf::BuiltIn(BuiltIn::Dome), *HEIGHT_RANGE.end())));
+        assert_eq!(preset.setup.lazy_px, LAZY_SPEC.least());
+        assert_eq!(preset.setup.size_from_pressure, SIZE_SPEC.most());
+        assert_eq!(preset.stamp, Some((StampOf::BuiltIn(BuiltIn::Dome), HEIGHT_SPEC.most())));
 
         let preset = read("size:0, strength:0, height:0.5, plateau:7");
         assert_eq!(preset.size_mm, Some(MIN_RADIUS_MM));
         assert_eq!(preset.strength, Some(MIN_STRENGTH));
-        assert_eq!(preset.profile.plateau, MOST_PLATEAU);
+        assert_eq!(preset.profile.plateau, PLATEAU_SPEC.most());
         assert_eq!(preset.stamp, None, "a height alone took up the stamp");
 
         let amounts = read("push:-9, pinch:4, smooth:-2, level:3").setup.custom.expect("amounts");
@@ -1823,8 +1824,8 @@ mod tests {
 
         // A row is a row of stamps: its spacing is brought into range,
         // and without a stamp it is nothing.
-        assert_eq!(read("stamp:Dome, along:9").along, *ALONG_RANGE.end());
-        assert_eq!(read("along:0.1, stamp:Dome").along, *ALONG_RANGE.start());
+        assert_eq!(read("stamp:Dome, along:9").along, ALONG_SPEC.most());
+        assert_eq!(read("along:0.1, stamp:Dome").along, ALONG_SPEC.least());
         assert_eq!(read("along:2").along, 0.0, "a row of no stamp");
         assert_eq!(read("along:2, push:-0.6, pinch:1").along, 0.0);
         assert_eq!(read("stamp:Dome, along:x").along, 0.0);
@@ -2148,11 +2149,14 @@ mod tests {
                             .contains(&strength)),
                     "{text:?}"
                 );
-                assert!(LAZY_RANGE.contains(&preset.setup.lazy_px), "{text:?}");
-                assert!(SIZE_RANGE.contains(&preset.setup.size_from_pressure), "{text:?}");
+                assert!(LAZY_SPEC.range().contains(&preset.setup.lazy_px), "{text:?}");
+                assert!(SIZE_SPEC.range().contains(&preset.setup.size_from_pressure), "{text:?}");
                 if let Some((_, height)) = preset.stamp {
-                    assert!(HEIGHT_RANGE.contains(&height), "{text:?}");
-                    assert!(preset.along == 0.0 || ALONG_RANGE.contains(&preset.along), "{text:?}");
+                    assert!(HEIGHT_SPEC.range().contains(&height), "{text:?}");
+                    assert!(
+                        preset.along == 0.0 || ALONG_SPEC.range().contains(&preset.along),
+                        "{text:?}"
+                    );
                 }
                 // And what was read is itself a file that reads back.
                 let alone = Presets { list: vec![preset.clone()], unread: Vec::new() };

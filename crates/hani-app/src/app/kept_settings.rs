@@ -15,7 +15,7 @@
 //! Where each is since issue 270, piece 5: the printer and the slicer in
 //! SLICER AND PRINTER, on Print's Export tab; the build skipped under
 //! *Check for updates* in Preferences' THIS APPLICATION; the slots in
-//! FILAMENTS, on the Export tab (`app/panel.rs`).
+//! FILAMENTS, on the Export tab (`app/export_panels.rs`).
 
 use iced::widget::{column, row, text, text_input};
 use iced::{Alignment, Element, Length};

@@ -63,6 +63,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::brick::{BRICK_DIM, Brick, BrickCoord};
+use crate::progress::{Shared, Told};
 use crate::volume::Volume;
 
 /// Nodes along a block's edge. A block is the unit the lattice is stored
@@ -590,20 +591,41 @@ pub(crate) fn build_chunks(
     radius_mm: f32,
     chunks: &[IVec3],
 ) -> Vec<(IVec3, ClosingChunk)> {
-    crate::tally::rolled(|| chunks.len());
-    build_chunks_by(volume, lattice, radius_mm, chunks, A_FLOOD)
+    build_chunks_telling(volume, lattice, radius_mm, chunks, None).expect("nobody stops it")
 }
 
-/// [`build_chunks`], `at_once` chunks a flood.
+/// [`build_chunks`], told as each flood is done: `None` if it was stopped,
+/// which is asked before each.
+pub(crate) fn build_chunks_telling(
+    volume: &Volume,
+    lattice: Lattice,
+    radius_mm: f32,
+    chunks: &[IVec3],
+    told: Told<'_>,
+) -> Option<Vec<(IVec3, ClosingChunk)>> {
+    crate::tally::rolled(|| chunks.len());
+    build_chunks_by(volume, lattice, radius_mm, chunks, A_FLOOD, told)
+}
+
+/// [`build_chunks_telling`], `at_once` chunks a flood.
 fn build_chunks_by(
     volume: &Volume,
     lattice: Lattice,
     radius_mm: f32,
     chunks: &[IVec3],
     at_once: usize,
-) -> Vec<(IVec3, ClosingChunk)> {
+    told: Told<'_>,
+) -> Option<Vec<(IVec3, ClosingChunk)>> {
     if chunks.len() <= at_once {
-        return flood_chunks(volume, lattice, radius_mm, chunks, None);
+        let one = Shared::of(told, 1);
+        if one.as_ref().is_some_and(|one| !one.goes_on()) {
+            return None;
+        }
+        let out = flood_chunks(volume, lattice, radius_mm, chunks, None);
+        if let Some(one) = one {
+            one.piece_done();
+        }
+        return Some(out);
     }
     // Most of a body's box is far from its surface, and what is there holds
     // nothing: not flooded, so that each flood has as much to do.
@@ -617,12 +639,19 @@ fn build_chunks_by(
     // Neighbours together, so that a flood's chunks share their margins.
     let mut near: Vec<IVec3> = near.into_iter().collect();
     near.sort_unstable_by_key(|chunk| along_a_curve(*chunk));
+    let floods = Shared::of(told, near.len().div_ceil(at_once));
     for some in near.chunks(at_once) {
+        if floods.as_ref().is_some_and(|floods| !floods.goes_on()) {
+            return None;
+        }
         let part = Part::new(volume, lattice, radius_mm, some);
         let round: Vec<IVec3> = part.asked_round(some, &asked);
         out.extend(flood_chunks(volume, lattice, radius_mm, &round, Some((some, &part))));
+        if let Some(floods) = &floods {
+            floods.piece_done();
+        }
     }
-    out
+    Some(out)
 }
 
 /// What of a flood over many chunks is worked out for a few of them, so that
@@ -2086,7 +2115,8 @@ mod tests {
                 let chunks: Vec<IVec3> = chunks_meeting(all, lattice.spacing).collect();
                 let one = flood_chunks(&volume, lattice, radius, &chunks, None);
                 for at_once in [3, 40] {
-                    let many = build_chunks_by(&volume, lattice, radius, &chunks, at_once);
+                    let many = build_chunks_by(&volume, lattice, radius, &chunks, at_once, None)
+                        .expect("nobody stops it");
                     let (differ, blocks) = blocks_that_differ(&one, &many);
                     assert_eq!(
                         (differ, blocks > 0),
@@ -2097,6 +2127,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A stop is heard between one flood of a whole body and the next, and one
+    /// not stopped is told to its end.
+    #[test]
+    fn a_stop_is_heard_between_floods() {
+        use crate::progress::{Progress, Steps};
+        let mut volume = Volume::new(0.5);
+        volume.seed_sphere(Vec3::ZERO, 6.0);
+        let lattice = crate::paint::ball::lattice_of(0.5, 1.0);
+        let all = volume_box(&volume).expect("a body");
+        let chunks: Vec<IVec3> = chunks_meeting(all, lattice.spacing).collect();
+        let built = |progress: &Progress| {
+            let steps = Steps::new(progress.whole(), 1000);
+            build_chunks_by(&volume, lattice, 1.0, &chunks, 3, Some((&steps, 1000))).is_some()
+        };
+        let stopped = Progress::that_stops_at(300);
+        assert!(!built(&stopped));
+        assert_eq!(stopped.told_past_the_stop(), 1, "it went on to {}", stopped.thousandths());
+        let whole = Progress::default();
+        assert!(built(&whole));
+        assert_eq!(whole.thousandths(), 1000);
     }
 
     /// A closing worked out a stamp's width at a time reads what one worked

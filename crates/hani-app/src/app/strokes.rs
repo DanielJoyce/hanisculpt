@@ -41,8 +41,7 @@ impl Hani {
         }
         let factor = self.model_radius / previous_model_radius;
         if (factor - 1.0).abs() > 1.0e-4 {
-            self.brush.radius =
-                (self.brush.radius * factor).clamp(MIN_RADIUS_MM, self.max_radius());
+            self.brush.radius = self.radius_spec().held(self.brush.radius * factor);
             // Every tool's size scales with the model, not only the one in
             // hand: Smooth left at 2 mm on a model since doubled is 4 mm
             // when it is taken up again (the review of pull request 574, H2).
@@ -82,20 +81,9 @@ impl Hani {
         }
     }
 
-    /// Apply the brush along the stroke path up to the point under the cursor.
-    ///
-    /// The stroke walks from its previous stamp to the new one at a fixed
-    /// spacing, so a fast drag lays a continuous cut instead of a dotted trail.
-    /// The stamps are applied one after another rather than batched, because
-    /// each one has to see the field the previous one left behind.
-    ///
-    /// Move is the exception, and takes none of that path. It locked the field
-    /// when the button went down and re-warps that same copy by the whole drag
-    /// so far, so it wants the raw pointer position and one pass, not a trail
-    /// of stamps that each build on the last. See `MoveStroke`.
     /// Set the live tool's strength. See `app/tool_own.rs`.
     pub(super) fn strength_set(&mut self, strength: f32) {
-        self.brush.strength = strength;
+        self.brush.strength = self.strength_spec().held(strength);
     }
 
     /// The highest strength the live tool allows. See [`MAX_MASK_STRENGTH`].
@@ -552,6 +540,17 @@ impl Hani {
         self.remesh_dirty();
     }
 
+    /// Apply the brush along the stroke path up to the point under the cursor.
+    ///
+    /// The stroke walks from its previous stamp to the new one at a fixed
+    /// spacing, so a fast drag lays a continuous cut instead of a dotted trail.
+    /// The stamps are applied one after another rather than batched, because
+    /// each one has to see the field the previous one left behind.
+    ///
+    /// Move is the exception, and takes none of that path. It locked the field
+    /// when the button went down and re-warps that same copy by the whole drag
+    /// so far, so it wants the raw pointer position and one pass, not a trail
+    /// of stamps that each build on the last. See `MoveStroke`.
     pub(super) fn sculpt_to(&mut self, pixel: Vec2, direction: BrushDirection, start: bool) {
         // Every drag's end takes the press of an insert with it. See
         // `app/dropped_drag.rs`.
@@ -737,7 +736,7 @@ impl Hani {
         let radius = if self.tool_in_hand_shift_aside().reads().radius {
             self.brush.radius
         } else {
-            smooth.radius.clamp(MIN_RADIUS_MM, self.max_radius())
+            self.radius_spec().held(smooth.radius)
         };
         Brush { kind, radius, strength: smooth.strength, falloff: smooth.falloff, ..self.brush }
     }
@@ -1046,8 +1045,8 @@ mod paint_brush_tests {
         assert_eq!(view.strength, CAVITY_STRENGTH, "the toggle did not reach the shared frame");
         assert_eq!(
             view.gain,
-            CAVITY_FEATURE_MM / app.doc.voxel_size() / 4.0,
-            "the gain is not the feature size over the voxel size"
+            hani_core::signals::crease_gain(app.doc.voxel_size()),
+            "the gain is not that of the document's voxel size"
         );
         let published_on = app.shared.pending_cavity_for_tests();
         let fresh = &published_on[published_off.len()..];

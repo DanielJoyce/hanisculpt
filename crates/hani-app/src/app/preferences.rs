@@ -162,7 +162,7 @@ impl Hani {
         .max_width(620.0)
         .max_height(640.0)
         .style(theme::menu_card);
-        super::panel::modal_layer(card)
+        super::cards::modal_layer(card)
     }
 
     /// One panel: its heading, which folds it, and under it, while it is

@@ -52,6 +52,7 @@
 //! kernel, called and not copied, as it was before there was a palette.
 //! Anything else is the generic brush.
 
+use crate::ui::Spec;
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
@@ -82,16 +83,32 @@ thread_local! {
 
 /// How tall a stamp is, as a share of half its width. At 1 a dome is a
 /// hemisphere.
-pub(super) const HEIGHT_RANGE: std::ops::RangeInclusive<f32> = 0.02..=1.0;
+pub(super) const HEIGHT_SPEC: Spec = Spec::share(0.02..=1.0);
 
 /// How far behind the pointer a lazy stroke may trail, in pixels of the
 /// viewport. Eighty is a long lead: at that the brush is being towed.
-pub(super) const LAZY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=80.0;
+pub(super) const LAZY_SPEC: Spec = Spec::whole(0.0..=80.0).unit(" px").word(0.0, "off");
 
 /// How far apart the stamps of a row may be, centre to centre, in stamp
 /// widths. Half a width is stamps overlapping by half, which is a rope or
 /// a row of scales; past four the row is not read as a row.
-pub(super) const ALONG_RANGE: std::ops::RangeInclusive<f32> = 0.5..=4.0;
+/// By tenths, a width being the brush's own and not a share of something.
+pub(super) const ALONG_SPEC: Spec = Spec::share(0.5..=4.0).step(0.1, 1).unit(" wide");
+
+/// How far apart a built-up stroke's dabs are, in the same widths, or
+/// nothing for a line. By halves and not [`ALONG_SPEC`]'s tenths: the least
+/// above nothing is half a width, and a key that stepped finer than that
+/// would be held up to it again and never come to a line.
+pub(super) const DABS_SPEC: Spec =
+    Spec::whole(0.0..=ALONG_SPEC.most()).step(0.5, 1).unit(" wide").word(0.0, "a line");
+
+/// How much a brush of actions pushes, inflates or pinches, one way or the
+/// other, and how much it smooths or levels.
+pub(super) const OUT_OR_IN_SPEC: Spec = Spec::share(-1.0..=1.0).signed().word(0.0, "none");
+pub(super) const HOW_MUCH_SPEC: Spec = Spec::share(0.0..=1.0).word(0.0, "none");
+
+/// Where the plane a brush levels to lies, in radii off the surface.
+const PLANE_SPEC: Spec = OUT_OR_IN_SPEC.word(0.0, "surface");
 
 /// How far apart a row's stamps are when the row is first asked for: with
 /// a gap of half a stamp between them, which reads as a row of separate
@@ -114,7 +131,7 @@ const POPUP_ACROSS: usize = 5;
 const AIM_STEPS: usize = 48;
 
 /// How much of the brush's size pressure decides, 0 for none of it.
-pub(super) const SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+pub(super) const SIZE_SPEC: Spec = Spec::share(0.0..=1.0);
 
 /// The least a brush shrinks to under the lightest touch, as a share of its
 /// size. Not nothing: a stroke that begins with no brush at all begins with
@@ -122,11 +139,11 @@ pub(super) const SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
 const SMALLEST_SHARE: f32 = 0.1;
 
 /// How much of the middle of a stroke may be flat. See [`MOST_PLATEAU`].
-pub(super) const PLATEAU_RANGE: std::ops::RangeInclusive<f32> = 0.0..=MOST_PLATEAU;
+pub(super) const PLATEAU_SPEC: Spec = Spec::share(0.0..=MOST_PLATEAU).word(0.0, "none");
 
 /// `share` as a flat middle can be.
 pub(super) fn plateau_within(share: f32) -> f32 {
-    clamped(share, PLATEAU_RANGE)
+    PLATEAU_SPEC.held(share)
 }
 
 /// What the application remembers for its brushes, past what upstream's
@@ -311,7 +328,7 @@ impl StudioState {
             StudioMessage::BuildUpToggled(on) => self.build_up = on,
             StudioMessage::DabsChanged(widths) => {
                 // Not a number is not more than nothing, and is a line.
-                self.dabs = if widths > 0.0 { clamped(widths, ALONG_RANGE) } else { 0.0 };
+                self.dabs = if widths > 0.0 { ALONG_SPEC.held(widths) } else { 0.0 };
             }
             StudioMessage::TipToggled(on) => {
                 self.tip_on = on;
@@ -321,9 +338,9 @@ impl StudioState {
                     self.stamp_on = false;
                 }
             }
-            StudioMessage::LazyChanged(pixels) => self.lazy_px = clamped(pixels, LAZY_RANGE),
+            StudioMessage::LazyChanged(pixels) => self.lazy_px = LAZY_SPEC.held(pixels),
             StudioMessage::SizeFromPressureChanged(share) => {
-                self.size_from_pressure = clamped(share, SIZE_RANGE);
+                self.size_from_pressure = SIZE_SPEC.held(share);
             }
             StudioMessage::StampToggled(on) => {
                 self.stamp_on = on;
@@ -355,11 +372,11 @@ impl StudioState {
                 }
             },
             StudioMessage::StampHeightChanged(share) => {
-                self.stamp_height = clamped(share, HEIGHT_RANGE);
+                self.stamp_height = HEIGHT_SPEC.held(share);
             }
             StudioMessage::StampAlongChanged(widths) => {
                 // Not a number is not more than nothing, and is off.
-                self.stamp_along = if widths > 0.0 { clamped(widths, ALONG_RANGE) } else { 0.0 };
+                self.stamp_along = if widths > 0.0 { ALONG_SPEC.held(widths) } else { 0.0 };
             }
             // The dialog is opened by `Hani::studio_changed`, which is the
             // one that can return a task.
@@ -443,11 +460,6 @@ fn brush_text(
     }
 }
 
-/// Into a slider's range, with a NaN sent to the bottom of it.
-fn clamped(value: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
-    if value.is_nan() { *range.start() } else { value.clamp(*range.start(), *range.end()) }
-}
-
 /// What the picture chosen in a picker is for, which its tips say.
 #[derive(Clone, Copy)]
 enum PictureGoes {
@@ -521,9 +533,7 @@ impl Hani {
                 self.studio.presets = Presets::load(&self.places);
                 self.forget_the_gone();
                 // And the library, whose index may have been mended by
-                // hand, and the folders pictures and maps were kept in
-                // before, which may have had a file put in them:
-                // `app/library.rs`.
+                // hand: `app/library.rs`.
                 super::library::read_again();
                 super::brush_pictures::forget_kept();
                 self.studio.own = super::brush_pictures::kept();
@@ -1110,15 +1120,9 @@ impl Hani {
             "studio.plateau",
             "Flat middle",
             self.studio.plateau,
-            PLATEAU_RANGE,
+            PLATEAU_SPEC,
             |share| Message::Studio(StudioMessage::PlateauChanged(share)),
-        )
-        .step(0.05)
-        .shown(if self.studio.plateau > 0.0 {
-            format!("{:.2}", self.studio.plateau)
-        } else {
-            "none".to_string()
-        });
+        );
         let plateau = plateau.greyed(greyed);
         column![
             crate::ui::sub_label("Profile"),
@@ -1149,20 +1153,11 @@ impl Hani {
         let greyed = self.greyed_why(greyed, Greyable::Effect);
         let amount = |key: &'static str,
                       label: &'static str,
-                      range: std::ops::RangeInclusive<f32>,
+                      spec: Spec,
                       value: f32,
                       with: fn(Actions, f32) -> Actions| {
-            let signed = *range.start() < 0.0;
-            crate::ui::number(&self.drafts, key, label, value, range, move |amount| {
+            crate::ui::number(&self.drafts, key, label, value, spec, move |amount| {
                 Message::Studio(StudioMessage::ActionsChosen(with(actions, amount)))
-            })
-            .step(0.05)
-            .shown(if value == 0.0 {
-                "none".to_string()
-            } else if signed {
-                format!("{value:+.2}")
-            } else {
-                format!("{value:.2}")
             })
             .greyed(greyed)
         };
@@ -1172,33 +1167,44 @@ impl Hani {
         // in proportion, and a slider that stops short of the pointer
         // reads as a slider that is stuck.
         let mut amounts = column![
-            amount("amount.push", "Push out", -1.0..=1.0, actions.push, |actions, push| Actions {
-                push,
-                inflate: actions.inflate.clamp(push.abs() - 1.0, 1.0 - push.abs()),
-                ..actions
-            }),
-            amount("amount.inflate", "Inflate", -1.0..=1.0, actions.inflate, |actions, inflate| {
+            amount("amount.push", "Push out", OUT_OR_IN_SPEC, actions.push, |actions, push| {
                 Actions {
-                    inflate,
-                    push: actions.push.clamp(inflate.abs() - 1.0, 1.0 - inflate.abs()),
+                    push,
+                    inflate: actions.inflate.clamp(push.abs() - 1.0, 1.0 - push.abs()),
                     ..actions
                 }
-            },),
-            amount("amount.gather", "Pinch", -1.0..=1.0, actions.gather, |actions, gather| {
+            }),
+            amount(
+                "amount.inflate",
+                "Inflate",
+                OUT_OR_IN_SPEC,
+                actions.inflate,
+                |actions, inflate| {
+                    Actions {
+                        inflate,
+                        push: actions.push.clamp(inflate.abs() - 1.0, 1.0 - inflate.abs()),
+                        ..actions
+                    }
+                },
+            ),
+            amount("amount.gather", "Pinch", OUT_OR_IN_SPEC, actions.gather, |actions, gather| {
                 Actions { gather, ..actions }
             },),
             // Upstream's pinch, by what it does to what is under the
             // brush and not by its name: see `Actions::pinch`. Plus is
             // steeper sided, minus worn down.
-            amount("amount.pinch", "Pinch steeper", -1.0..=1.0, actions.pinch, |actions, pinch| {
-                Actions { pinch, ..actions }
-            },),
-            amount("amount.smooth", "Smooth", 0.0..=1.0, actions.smooth, |actions, smooth| {
+            amount(
+                "amount.pinch",
+                "Pinch steeper",
+                OUT_OR_IN_SPEC,
+                actions.pinch,
+                |actions, pinch| { Actions { pinch, ..actions } },
+            ),
+            amount("amount.smooth", "Smooth", HOW_MUCH_SPEC, actions.smooth, |actions, smooth| {
                 Actions { smooth, ..actions }
             },),
-            amount("amount.level", "Level", 0.0..=1.0, actions.level, |actions, level| Actions {
-                level,
-                ..actions
+            amount("amount.level", "Level", HOW_MUCH_SPEC, actions.level, |actions, level| {
+                Actions { level, ..actions }
             }),
         ]
         .spacing(theme::S2);
@@ -1206,13 +1212,8 @@ impl Hani {
         if actions.level > 0.0 {
             amounts = amounts
                 .push(
-                    amount("amount.plane", "Plane", -1.0..=1.0, actions.plane, |actions, plane| {
+                    amount("amount.plane", "Plane", PLANE_SPEC, actions.plane, |actions, plane| {
                         Actions { plane, ..actions }
-                    })
-                    .shown(if actions.plane == 0.0 {
-                        "surface".to_string()
-                    } else {
-                        format!("{:+.2}", actions.plane)
                     })
                     .tip("Above the surface, or below it, in radii of the brush"),
                 )
@@ -1701,16 +1702,9 @@ impl Hani {
                 "studio.dabs",
                 "Set down every",
                 self.studio.dabs,
-                0.0..=*ALONG_RANGE.end(),
+                DABS_SPEC,
                 move |widths| changed(StudioMessage::DabsChanged(widths)),
             )
-            .step(0.5)
-            .shown(if self.studio.dabs > 0.0 {
-                format!("{:.1}", self.studio.dabs)
-            } else {
-                "a line".to_string()
-            })
-            .unit(" wide")
             .greyed(greyed),
         ]
         .spacing(theme::S2)
@@ -1776,10 +1770,9 @@ impl Hani {
                         "studio.stamp_height",
                         "Height",
                         self.studio.stamp_height,
-                        HEIGHT_RANGE,
+                        HEIGHT_SPEC,
                         move |share| changed(StudioMessage::StampHeightChanged(share)),
                     )
-                    .step(0.01)
                     .tip("How tall the stamp is, as a share of its size")
                     .greyed(greyed),
                 )
@@ -1801,12 +1794,9 @@ impl Hani {
                         "studio.stamp_along",
                         "One every",
                         self.studio.stamp_along,
-                        ALONG_RANGE,
+                        ALONG_SPEC,
                         move |widths| changed(StudioMessage::StampAlongChanged(widths)),
                     )
-                    .step(0.1)
-                    .shown(format!("{:.1}", self.studio.stamp_along))
-                    .unit(" wide")
                     .greyed(greyed),
                 );
             }
@@ -1839,16 +1829,9 @@ impl Hani {
                     "studio.lazy",
                     "Lazy",
                     self.studio.lazy_px,
-                    LAZY_RANGE,
+                    LAZY_SPEC,
                     move |pixels| changed(StudioMessage::LazyChanged(pixels)),
                 )
-                .step(1.0)
-                .shown(if self.studio.lazy_px > 0.0 {
-                    format!("{:.0}", self.studio.lazy_px)
-                } else {
-                    "off".to_string()
-                })
-                .unit(" px")
                 .greyed(self.greyed_why(greyed, Greyable::Lazy)),
             );
         }
@@ -1859,7 +1842,7 @@ impl Hani {
                     "studio.size_from_pressure",
                     "Size from pressure",
                     self.studio.size_from_pressure,
-                    SIZE_RANGE,
+                    SIZE_SPEC,
                     move |share| changed(StudioMessage::SizeFromPressureChanged(share)),
                 )
                 .greyed(self.greyed_why(greyed, Greyable::SizeFromPressure)),
@@ -2283,7 +2266,7 @@ mod tests {
     /// disappears instead." It was refused whole and the field put back.
     #[test]
     fn a_stamp_dragged_past_its_largest_stays_at_its_largest() {
-        for height in [*HEIGHT_RANGE.start(), 0.35, *HEIGHT_RANGE.end()] {
+        for height in [HEIGHT_SPEC.least(), 0.35, HEIGHT_SPEC.most()] {
             let tall = |app: &mut Hani| {
                 update(app, Message::Studio(StudioMessage::StampHeightChanged(height)))
             };
@@ -2472,9 +2455,9 @@ mod tests {
         assert!(app.perf.stamps > 0, "with the stamp put away a drag laid no brush stamps");
 
         set(&mut app, StudioMessage::StampHeightChanged(5.0));
-        assert_eq!(app.studio.stamp_height, *HEIGHT_RANGE.end());
+        assert_eq!(app.studio.stamp_height, HEIGHT_SPEC.most());
         set(&mut app, StudioMessage::StampHeightChanged(f32::NAN));
-        assert_eq!(app.studio.stamp_height, *HEIGHT_RANGE.start());
+        assert_eq!(app.studio.stamp_height, HEIGHT_SPEC.least());
         set(&mut app, StudioMessage::StampToggled(true));
         drop(app.tool_tab(app.desk.now));
     }
@@ -2488,13 +2471,13 @@ mod tests {
         assert_eq!((app.studio.lazy_px, app.studio.size_from_pressure), (33.0, 0.4));
         set(&mut app, StudioMessage::LazyChanged(900.0));
         set(&mut app, StudioMessage::SizeFromPressureChanged(-3.0));
-        assert_eq!(app.studio.lazy_px, *LAZY_RANGE.end());
+        assert_eq!(app.studio.lazy_px, LAZY_SPEC.most());
         assert_eq!(app.studio.size_from_pressure, 0.0);
         set(&mut app, StudioMessage::LazyChanged(f32::NAN));
         set(&mut app, StudioMessage::SizeFromPressureChanged(f32::NAN));
         assert_eq!((app.studio.lazy_px, app.studio.size_from_pressure), (0.0, 0.0));
         set(&mut app, StudioMessage::PlateauChanged(7.0));
-        assert_eq!(app.studio.plateau, *PLATEAU_RANGE.end());
+        assert_eq!(app.studio.plateau, PLATEAU_SPEC.most());
         set(&mut app, StudioMessage::PlateauChanged(f32::NAN));
         assert_eq!(app.studio.plateau, 0.0);
         // Every panel there is, for a brush that levels (which has a plane to set), one
@@ -3516,31 +3499,24 @@ mod tests {
         bytes
     }
 
-    /// A brush kept with a picture before the library, which named the
-    /// picture's file in `brush-pictures`, takes that picture up after the
-    /// move, by either name of two files that were the same picture. See
-    /// `app/library.rs`.
+    /// A brush file that names a picture takes it up by either of two names
+    /// the one picture was taken in under. See `app/library.rs`.
     #[test]
-    fn a_brush_kept_before_the_library_takes_its_picture_up_after_it() {
-        let scratch = super::super::test_support::Scratch::new("brush-before-the-library");
-        let (pictures, maps) = (scratch.join("brush-pictures"), scratch.join("maps"));
-        std::fs::create_dir_all(&pictures).unwrap();
+    fn a_brush_takes_its_picture_up_by_either_of_its_names() {
         let bytes = picture_of(0x5a);
-        std::fs::write(pictures.join("Kept before.png"), &bytes).unwrap();
-        std::fs::write(pictures.join("Kept before twice.png"), &bytes).unwrap();
-        let moved = super::super::library::take_in_from_folders(&pictures, &maps);
-        assert_eq!(moved.taken, 2);
+        for file in ["Kept once.png", "Kept twice.png"] {
+            super::super::brush_pictures::take_in(file, &bytes).expect("a PNG is a picture");
+        }
 
         let mut app = app();
-        let presets = Presets::of_lines(
-            "Before = stamp:Kept before, height:0.6\nTwice = tip:Kept before twice\n",
-        );
+        let presets =
+            Presets::of_lines("Once = stamp:Kept once, height:0.6\nTwice = tip:Kept twice\n");
         for brush in presets.list {
             assert!(app.studio.presets.put(brush));
         }
-        let name = super::super::maps::MapName::new("Kept before").unwrap();
+        let name = super::super::maps::MapName::new("Kept once").unwrap();
         set(&mut app, StudioMessage::StampChosen(BuiltIn::Bar));
-        choose(&mut app, "Before");
+        choose(&mut app, "Once");
         assert_eq!(app.studio.own_in_hand, Some(name), "the brush did not take its picture up");
         assert_eq!(app.studio.built_in, None);
         assert_eq!(
@@ -3548,12 +3524,12 @@ mod tests {
             super::super::brush_pictures::decode("p.png", &bytes).unwrap()
         );
 
-        // The second file's name finds the one picture, in hand under the
+        // The second name finds the one picture, in hand under the
         // name it is listed under.
         set(&mut app, StudioMessage::StampChosen(BuiltIn::Bar));
         choose(&mut app, "Twice");
         assert_eq!(app.studio.own_in_hand, Some(name));
-        assert_eq!(app.studio.alpha_name, "Kept before");
+        assert_eq!(app.studio.alpha_name, "Kept once");
     }
 
     /// The same picture taken in twice, under two names, is one picture
@@ -3664,8 +3640,8 @@ mod tests {
         let knobbed = || {
             let mut app = app();
             choose(&mut app, "Layer");
-            update(&mut app, Message::BrushRadiusChanged(1.0));
-            update(&mut app, Message::BrushStrengthChanged(1.0));
+            update(&mut app, Message::BrushRadiusChanged(1.25));
+            update(&mut app, Message::BrushStrengthChanged(0.8));
             press(&mut app);
             release(&mut app);
             app
@@ -3860,9 +3836,9 @@ mod tests {
 
         // Dabs are clamped as a row's spacing is, and nothing is a line.
         set(&mut app, StudioMessage::DabsChanged(99.0));
-        assert_eq!(app.studio.dabs, *ALONG_RANGE.end());
+        assert_eq!(app.studio.dabs, ALONG_SPEC.most());
         set(&mut app, StudioMessage::DabsChanged(0.1));
-        assert_eq!(app.studio.dabs, *ALONG_RANGE.start());
+        assert_eq!(app.studio.dabs, ALONG_SPEC.least());
         for nothing in [0.0, -1.0, f32::NAN] {
             set(&mut app, StudioMessage::DabsChanged(nothing));
             assert_eq!(app.studio.dabs, 0.0);

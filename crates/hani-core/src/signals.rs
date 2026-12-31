@@ -73,6 +73,29 @@ use crate::brick::{APRON_DIM, APRON_VOXELS, BrickCoord, NARROW_BAND, apron_index
 use crate::mesh::{self, BrickMesh, MeshScratch, within_cells};
 use crate::volume::{Held, Near, Volume};
 
+/// The feature size that is a full crease, in millimetres: what the view draws
+/// fully dark, and what a Fill that stops at creases stops at first.
+///
+/// A size and not a curvature, for the reason the cavity MASK's slider is one:
+/// it means the same thing at every voxel size. Narrower features than this
+/// saturate; broader ones fade in proportion, so a fold four times as wide is
+/// drawn a quarter as dark. One millimetre is about the finest thing a
+/// filament printer resolves, which makes "drawn fully dark" and "will be a
+/// real crease in the print" roughly the same statement.
+const CREASE_MM: f32 = 1.0;
+
+/// How many units of the crease signal a full crease is, at `voxel_size`
+/// millimetres a voxel.
+///
+/// A feature `w` voxels across reads a curvature of `4 / w`, so `w / 4` brings
+/// one of exactly that size to a full crease, and one twice as broad to half
+/// of one. The voxel size is in the ratio, so the same model at a finer voxel
+/// has the same creases.
+#[contracts::debug_requires(voxel_size > 0.0)]
+pub fn crease_gain(voxel_size: f32) -> f32 {
+    CREASE_MM / voxel_size / 4.0
+}
+
 /// The largest curvature the byte can carry, in 1/voxel.
 ///
 /// A sphere of radius `R` voxels reads `2 / R`, so this is a feature two
@@ -431,6 +454,19 @@ mod tests {
             }
         }
         (sum / count as f32, count)
+    }
+
+    /// A hollow a millimetre across, meshed, is a full crease at the voxel size
+    /// it is that wide at, and one twice as broad half of one.
+    #[test]
+    fn a_hollow_a_millimetre_across_is_a_full_crease() {
+        for radius in [6.0, 12.0] {
+            let (bend, count) = mean_cavity(&meshed(&void(radius)), radius + 3.0);
+            assert!(count > 100, "{count} vertices");
+            let drawn = |mm: f32| bend * crease_gain(mm / (2.0 * radius));
+            assert!((drawn(1.0) - 1.0).abs() < 0.15, "{radius}: {}", drawn(1.0));
+            assert!((drawn(2.0) - 0.5).abs() < 0.08, "{radius}: {}", drawn(2.0));
+        }
     }
 
     #[test]

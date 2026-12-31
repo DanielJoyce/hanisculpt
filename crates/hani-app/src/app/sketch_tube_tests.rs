@@ -435,7 +435,10 @@ fn the_tube_drawn_is_the_surface_of_what_apply_adds() {
     for cable in [Insert::Laid, Insert::Hung] {
         for (case, shape, closed, points) in cases {
             let mut app = sketching(cable, shape);
-            update(&mut app, Message::Add(AddMessage::BlendChanged(super::adding::MOST_BLEND)));
+            update(
+                &mut app,
+                Message::Add(AddMessage::BlendChanged(super::adding::BLEND_SPEC.most())),
+            );
             update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
             let points: Vec<Vec2> = points.iter().map(|(x, y)| on_ball(&app, *x, *y)).collect();
             draw_up(&mut app, shape, &points, closed);
@@ -480,7 +483,7 @@ fn assert_is_what_was_added(
 fn a_line_over_a_hung_cable_is_drawn_joined_to_it() {
     for cable in [Insert::Laid, Insert::Hung] {
         let mut app = sketching(Insert::Hung, Shape::Line);
-        update(&mut app, Message::Add(AddMessage::BlendChanged(super::adding::MOST_BLEND)));
+        update(&mut app, Message::Add(AddMessage::BlendChanged(super::adding::BLEND_SPEC.most())));
         let line = |app: &Hani, from: (f32, f32), to: (f32, f32)| {
             [on_ball(app, from.0, from.1), on_ball(app, to.0, to.1)]
         };

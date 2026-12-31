@@ -45,6 +45,7 @@ use web_time::Instant;
 use glam::Vec2;
 
 use crate::camera::OrbitCamera;
+use crate::ui::Spec;
 
 /// The puck's six raw axes, in the order the kernel reports them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,6 +243,15 @@ impl Mode {
 /// How many buttons can be bound. The SpaceNavigator has exactly two; a puck
 /// with more has the extras logged and ignored rather than silently dropped.
 pub const BUTTON_COUNT: usize = 2;
+
+/// What the puck's numbers can be, whether set in Preferences or read from
+/// the file: the counts an axis is still under, how long with no event makes
+/// it let go, and each speed as a multiple of its default, which is how it is
+/// shown, 6e-7 being a number nobody can reason about. The time goes by tens, a
+/// millisecond of it being nothing a hand can tell.
+pub const DEADZONE_SPEC: Spec = Spec::whole(0.0..=120.0);
+pub const STALE_SPEC: Spec = Spec::whole(20.0..=1000.0).step(10.0, 0).unit(" ms");
+pub const SPEED_SPEC: Spec = Spec::times(0.1..=5.0);
 
 /// Everything tunable about the puck.
 ///
@@ -786,6 +796,7 @@ impl Config {
     }
 
     fn merge(&mut self, text: &str) {
+        let usual = Config::default();
         for (key, value) in crate::paths::entries(text) {
             // An unknown key or an unparseable value leaves the default in
             // place rather than failing the whole file, so a config written by
@@ -797,17 +808,18 @@ impl Config {
                     _ => {}
                 },
                 "deadzone" => {
-                    if let Ok(parsed) = value.parse::<f32>() {
-                        self.deadzone = parsed.max(0.0);
+                    if let Ok(parsed) = value.parse::<f32>()
+                        && parsed.is_finite()
+                    {
+                        self.deadzone = DEADZONE_SPEC.held(parsed);
                     }
                 }
-                "pan_sens" => set_positive(&mut self.pan_sens, value),
-                "zoom_sens" => set_positive(&mut self.zoom_sens, value),
-                "orbit_sens" => set_positive(&mut self.orbit_sens, value),
+                "pan_sens" => set_speed(&mut self.pan_sens, usual.pan_sens, value),
+                "zoom_sens" => set_speed(&mut self.zoom_sens, usual.zoom_sens, value),
+                "orbit_sens" => set_speed(&mut self.orbit_sens, usual.orbit_sens, value),
                 "stale_ms" => {
                     if let Ok(parsed) = value.parse::<u64>() {
-                        // Zero would make every sample stale and the puck dead.
-                        self.stale_ms = parsed.max(1);
+                        self.stale_ms = STALE_SPEC.held(parsed as f32) as u64;
                     }
                 }
                 _ => {
@@ -862,12 +874,14 @@ impl Config {
     }
 }
 
-fn set_positive(field: &mut f32, value: &str) {
+/// A speed read from the file, held to [`SPEED_SPEC`] times its `usual`;
+/// one of nothing or less is no speed, and leaves the default.
+fn set_speed(field: &mut f32, usual: f32, value: &str) {
     if let Ok(parsed) = value.parse::<f32>()
         && parsed.is_finite()
         && parsed > 0.0
     {
-        *field = parsed;
+        *field = SPEED_SPEC.scaled(usual).held(parsed);
     }
 }
 
@@ -1781,7 +1795,7 @@ mod tests {
         assert_eq!(config.deadzone, Config::default().deadzone);
         assert_eq!(config.pan_sens, Config::default().pan_sens, "a negative sensitivity");
         assert_eq!(config.zoom_sens, Config::default().zoom_sens, "a zero sensitivity");
-        assert!(config.stale_ms >= 1, "a zero timeout would make the puck permanently stale");
+        assert_eq!(config.stale_ms, 20, "a zero timeout would make the puck permanently stale");
         assert_eq!(config.buttons, Config::default().buttons);
         for action in Action::ALL {
             assert_eq!(
@@ -1791,6 +1805,19 @@ mod tests {
                 action.key()
             );
         }
+    }
+
+    /// The file's numbers are held to what Preferences offers (issue 444).
+    #[test]
+    fn a_number_in_the_file_is_held_to_its_spec() {
+        let (usual, mut config) = (Config::default(), Config::default());
+        config.merge("deadzone = nan\n");
+        assert_eq!(config.deadzone, usual.deadzone);
+        config.merge("deadzone = 9000\npan_sens = 1\nzoom_sens = 1e-30\nstale_ms = 90000\n");
+        assert_eq!(config.deadzone, DEADZONE_SPEC.most());
+        assert_eq!(config.pan_sens, SPEED_SPEC.scaled(usual.pan_sens).most());
+        assert_eq!(config.zoom_sens, SPEED_SPEC.scaled(usual.zoom_sens).least());
+        assert_eq!(config.stale_ms, 1000);
     }
 
     #[test]

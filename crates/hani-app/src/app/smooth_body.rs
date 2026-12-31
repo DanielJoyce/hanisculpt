@@ -23,11 +23,12 @@
 //! body and smooths the copy beside the window (`app/long_work.rs`, which
 //! began here), and the status line says so. When it is done it takes the
 //! body's place and its undo entry is pushed. A second click while one runs
-//! is refused, and the status line says why. If the body changed while it ran
-//! (a stroke, an undo, anything that went into the history), the smoothing
-//! is thrown away and the status line says that too: it was made from a body
-//! that is no longer there. In the web build, which has no threads to start,
-//! the click smooths on the window's thread and the window waits for it.
+//! is refused, and the status line says why. If the model changed while it ran
+//! (a stroke, an undo; not a name or an eye), the smoothing is thrown away and
+//! the status line says that too: it was made from a body that is no longer
+//! there. So is it if the body is hidden when it is done, as undo changes no
+//! hidden body. In the web build, which has no threads to start, the click
+//! smooths on the window's thread and the window waits for it.
 //!
 //! # In a combining folder
 //!
@@ -38,6 +39,7 @@
 //! The strength is not kept in a file: it is this session's, as the
 //! deformers' amounts and the shell's wall are.
 
+use crate::ui::Spec;
 use hani_core::NodeId;
 use hani_core::brush::reach::SmoothedAllOver;
 use hani_core::written::Written;
@@ -49,7 +51,7 @@ use super::{BodyInHand, Hani};
 use crate::message::{Message, SmoothBodyMessage};
 
 /// The range of the strength, which a setting is clamped to.
-pub(super) const STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.05..=1.0;
+pub(super) const STRENGTH_SPEC: Spec = Spec::share(0.05..=1.0);
 
 /// How much of it, in thousandths, is the smoothing: the rest is the meshes.
 /// By `what_a_stop_takes` (`app/engine_profile.rs`).
@@ -59,7 +61,6 @@ const SMOOTHING: u32 = 900;
 /// the status line says of it.
 struct Smoothed {
     body: NodeId,
-    name: String,
     strength: f32,
     written: Written,
     all_over: SmoothedAllOver,
@@ -90,11 +91,7 @@ impl Hani {
     pub(super) fn smooth_body_changed(&mut self, message: SmoothBodyMessage) {
         match message {
             SmoothBodyMessage::Strength(strength) => {
-                self.smooth_body.strength = if strength.is_nan() {
-                    *STRENGTH_RANGE.start()
-                } else {
-                    strength.clamp(*STRENGTH_RANGE.start(), *STRENGTH_RANGE.end())
-                };
+                self.smooth_body.strength = STRENGTH_SPEC.held(strength);
             }
             SmoothBodyMessage::Applied => self.smooth_active_body(),
         }
@@ -124,21 +121,23 @@ impl Hani {
             doing: format!("smoothing {name}"),
             not_done: format!("{name} not smoothed"),
             stopped: "the smoothing stopped",
-            changed: "it changed while it was being smoothed",
+            changed: "the model changed while it was being smoothed",
         };
         self.smooth_body.running = self.begin_long_work(words, Of::Body(body), move |progress| {
             let (smoothing, meshing) = made_then_meshed(ahead, SMOOTHING);
             let all_over = copy.smooth_all_over_telling(strength, progress.stretch(smoothing))?;
             let written = Written::new(vec![(body, copy)]);
             let written = written.meshed(ahead, progress.stretch(meshing))?;
-            let smoothed = Smoothed { body, name, strength, written, all_over };
+            let smoothed = Smoothed { body, strength, written, all_over };
             Some(Box::new(move |app: &mut Hani, took| app.put_smoothed_in_place(smoothed, took)))
         });
     }
 
     /// Put a finished smoothing in place, as one undo entry.
     fn put_smoothed_in_place(&mut self, smoothed: Smoothed, took: std::time::Duration) {
-        let Smoothed { body, name, strength, written, all_over } = smoothed;
+        let Smoothed { body, strength, written, all_over } = smoothed;
+        // As it is called now.
+        let name = self.body_name(body);
         let Some(edit) = all_over.edit else {
             self.status = Status::refused(format!("{name} not smoothed: nothing there to smooth"));
             return;
@@ -169,11 +168,9 @@ impl Hani {
             "smooth.body",
             "Strength",
             strength,
-            STRENGTH_RANGE,
+            STRENGTH_SPEC,
             |value| Message::SmoothBody(SmoothBodyMessage::Strength(value)),
         )
-        .step(0.05)
-        .shown(format!("{strength:.2}"))
         .tip("How much one click of Smooth smooths: higher takes away larger forms")
         .trailing(crate::ui::tip(
             crate::ui::button_secondary(
@@ -378,7 +375,7 @@ mod tests {
         update(&mut app, Message::SmoothBody(SmoothBodyMessage::Strength(7.0)));
         assert_eq!(app.smooth_body.strength, 1.0);
         update(&mut app, Message::SmoothBody(SmoothBodyMessage::Strength(f32::NAN)));
-        assert_eq!(app.smooth_body.strength, *STRENGTH_RANGE.start());
+        assert_eq!(app.smooth_body.strength, STRENGTH_SPEC.least());
         drop(app.smooth_body_row());
     }
 }

@@ -7,7 +7,20 @@
 use super::apart::Said;
 use super::long_work::Words;
 use super::*;
+use crate::ui::Spec;
 use hani_core::project::charged_mask;
+
+/// How much of a mask filter is applied. By twentieths where another share
+/// goes by hundredths: each step filters the whole body and meshes it again,
+/// and a sweep is twenty of those (`Hani::mask_amount_changed`).
+pub(super) const AMOUNT_SPEC: Spec = Spec::share(0.0..=1.0).step(0.05, 2);
+
+/// How strongly the mask is tinted.
+pub(super) const TINT_SPEC: Spec = Spec::share(0.0..=1.0);
+
+/// How thin a part is masked by *Thinner than*, in voxels.
+pub(super) const THINNER_SPEC: Spec =
+    Spec::whole(1.0..=hani_core::MAX_THICKNESS_VOXELS as f32).unit(" vx");
 
 /// Past this, a generator is slow enough to be worth saying so out loud.
 const SLOW: std::time::Duration = std::time::Duration::from_millis(100);
@@ -68,15 +81,10 @@ impl Hani {
             flat: self.flat_paint,
             sparkle: self.painting.sparkle,
         });
-        // The gain is what makes the setting a size in millimetres: a feature
-        // `w` voxels across reads a curvature of `4 / w`, so `w / 4` brings a
-        // feature of exactly that size to a full crease, and one twice as
-        // broad to half of one. The document's voxel size is in the ratio, so
-        // the same model at a finer voxel draws the same creases.
         let overhang = self.overhang_view();
         self.shared.set_cavity_view(crate::viewport::CavityView {
             strength: if self.show_cavity { CAVITY_STRENGTH } else { 0.0 },
-            gain: CAVITY_FEATURE_MM / self.doc.voxel_size() / 4.0,
+            gain: hani_core::signals::crease_gain(self.doc.voxel_size()),
             overhang,
         });
     }
@@ -282,7 +290,7 @@ impl Hani {
     /// `iced::Task` in two halves, as the generators were first planned, not a
     /// coarser step.**
     pub(super) fn mask_amount_changed(&mut self, amount: f32) {
-        let amount = amount.clamp(0.0, 1.0);
+        let amount = AMOUNT_SPEC.held(amount);
         self.mask_amount = amount;
         let body = self.doc.active();
 
@@ -2372,9 +2380,9 @@ mod mask_generator_tests {
         assert_eq!(app.mask_thickness_voxels, 1, "the thinnest wall is one voxel, never zero");
 
         update(&mut app, Message::MaskFeatureChanged(-1.0));
-        assert_eq!(app.mask_feature_mm, *MASK_FEATURE_RANGE_MM.start());
+        assert_eq!(app.mask_feature_mm, MASK_FEATURE_SPEC.least());
         update(&mut app, Message::MaskFeatureChanged(1000.0));
-        assert_eq!(app.mask_feature_mm, *MASK_FEATURE_RANGE_MM.end());
+        assert_eq!(app.mask_feature_mm, MASK_FEATURE_SPEC.most());
     }
 
     /// **The refusal is part of the feature and not a nicety.** A generated
