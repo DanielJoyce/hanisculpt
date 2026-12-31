@@ -14,6 +14,7 @@ pub(crate) use adding::{AddMessage, MapsMessage};
 mod apart;
 // The crash net, written without stopping the drawing. See `app/autosave.rs`.
 mod autosave;
+pub(crate) use autosave::AutosaveMessage;
 // A project written in the background, by the crash net and by a save, and
 // the save. See `app/writer.rs` and `app/saving.rs`.
 mod saving;
@@ -38,6 +39,7 @@ mod placed;
 mod set_down;
 pub(crate) use booleans::BooleanMessage;
 mod cards;
+pub(crate) use cards::ShortcutsMessage;
 // The gizmo on a folder. See `app/group_gizmo.rs`.
 mod context;
 pub(crate) use context::FALLOFF_WIDTH;
@@ -101,10 +103,13 @@ pub(crate) use explode::ExplodeMessage;
 pub use ring_cut::CutWay;
 // How much memory a sculpt may take. See `app/ceiling.rs`.
 pub(crate) mod ceiling;
+pub(crate) use ceiling::CeilingMessage;
 // How many worker threads, and a measurement of it. See `app/cores.rs`.
 pub(crate) mod cores;
+pub(crate) use cores::CoresMessage;
 // How fast the view is turned and zoomed by hand. See `app/navigation.rs`.
 mod navigation;
+pub(crate) use navigation::NavigationMessage;
 // When a setting is written. See `app/still.rs`.
 mod still;
 // Where the window was left. See `app/window_place.rs`.
@@ -198,12 +203,16 @@ mod references;
 pub(crate) use references::ReferenceMessage;
 // Save, Save as new and Revert for the brush in hand: `app/keeping.rs`.
 mod keeping;
+pub(crate) use keeping::KeepMessage;
 // How big the interface is drawn: `app/ui_scale.rs`.
 mod ui_scale;
+pub(crate) use ui_scale::ScaleMessage;
 // The view's lens: `app/view_lens.rs`.
 mod view_lens;
+pub(crate) use view_lens::LensMessage;
 // How wide the dock is, by its handle: `app/dock_width.rs`.
 mod dock_width;
+pub(crate) use dock_width::DockWidthMessage;
 // How a drag ends, let go or dropped (issue 583). See
 // `app/dropped_drag.rs`.
 mod dropped_drag;
@@ -250,10 +259,12 @@ mod shape_reading;
 mod shelf;
 pub(crate) use shelf::{AfterFetch, ShelfMessage};
 mod spacemouse_panel;
+pub(crate) use spacemouse_panel::SpaceMouseSetting;
 mod stats_readout;
 mod top_menu;
 pub(crate) use top_menu::TopMenu;
 mod welcome_card;
+pub(crate) use welcome_card::WelcomeMessage;
 // Shift smooths over an insert and the stamp in Sculpt (issue 570). See
 // `app/shift_smooths.rs`.
 mod shift_smooths;
@@ -268,6 +279,7 @@ mod pen;
 mod pen_buttons;
 pub(crate) use pen_buttons::PenButtonMessage;
 mod pen_settings;
+pub(crate) use pen_settings::PenMessage;
 // What a pen's stroke leaves, measured. See `app/pen_strokes.rs`.
 mod pen_strokes;
 // Where a frame's time goes. See `app/phases.rs`.
@@ -279,11 +291,14 @@ mod folds;
 pub(crate) use folds::PanelSection;
 // Edit, Preferences, in five panels that fold. See `app/preferences.rs`.
 mod preferences;
-pub(crate) use preferences::PreferencesPanel;
+pub(crate) use preferences::{PreferencesMessage, PreferencesPanel};
 // What the browser build draws of Preferences and Export. See
 // `app/in_browser.rs`.
 mod in_browser;
 mod presets;
+// The slicer and the printer, asked. See `app/printing.rs`.
+mod printing;
+pub(crate) use printing::PrintMessage;
 // A stroke kept in a file and played back. See `app/replay.rs`.
 mod replay;
 // When the window asks for frames, and why. See `app/redraw.rs`.
@@ -381,11 +396,9 @@ use self::let_go::LetGoFor;
 use crate::camera::OrbitCamera;
 use crate::cursor;
 use crate::gizmo;
-use crate::message::{Message, PointerButton, PointerEvent, SpaceMouseSetting};
+use crate::message::{Message, PointerButton, PointerEvent};
 use crate::navcube;
-use crate::spacemouse::{
-    Action as PuckAction, AxisBinding, ButtonAction, Config as SpaceMouseConfig, SpaceMouse,
-};
+use crate::spacemouse::{ButtonAction, Config as SpaceMouseConfig, SpaceMouse};
 use crate::tablet::Tablet;
 use crate::viewport::{SharedFrame, ThumbRequest};
 
@@ -2055,7 +2068,7 @@ fn key_event(
         // factor changed: the pictures made at the pixels there were are
         // made again. See `Hani::picture_pixels`.
         iced::Event::Window(iced::window::Event::Rescaled(factor)) => {
-            Some(Message::Scale(crate::message::ScaleMessage::SystemMeasured(factor)))
+            Some(Message::Scale(crate::app::ScaleMessage::SystemMeasured(factor)))
         }
         // See `app/window_place.rs`.
         iced::Event::Window(iced::window::Event::Opened { .. }) if !in_browser::BROWSER => {
@@ -3294,15 +3307,8 @@ impl Hani {
             Message::PressedElsewhere => {
                 self.menu = None;
             }
-            Message::PreferencesOpened => {
-                self.open_page(Page::Preferences);
-            }
-            Message::PreferencesClosed => self.close_page(Page::Preferences),
-            Message::PreferencesFolded(panel) => self.preference_folds.toggle(panel),
-            Message::ShortcutsOpened => {
-                self.open_page(Page::Shortcuts);
-            }
-            Message::ShortcutsClosed => self.close_page(Page::Shortcuts),
+            Message::Preferences(message) => self.preferences_changed(message),
+            Message::Shortcuts(message) => self.shortcuts_changed(message),
             Message::LongWorkStopped => return self.long_work_stopped(),
             // See `app/help.rs`.
             Message::Help(message) => return self.help_changed(message),
@@ -3332,19 +3338,9 @@ impl Hani {
             }
             Message::Shelf(message) => return self.shelf_changed(message),
             Message::Snip(message) => return self.snip_changed(message),
-            Message::WelcomeOpened => {
-                self.open_page(Page::Welcome);
-            }
+            Message::Welcome(message) => self.welcome_changed(message),
             Message::Update(message) => return self.update_changed(message),
             Message::Link(message) => return self.link_changed(message),
-            // Nothing to do: `dismisses_the_welcome` already cleared the flag
-            // before dispatch, which is what closes it for every other button
-            // on the card too.
-            Message::WelcomeClosed => {}
-            Message::WelcomeOnStartupSet(show) => {
-                self.settings.set(&crate::settings::WELCOME_SHOWN, show);
-                self.keep_settings();
-            }
             Message::SymmetryAxisToggled(axis) => self.toggle_mirror(axis),
             // See `app/radial.rs`.
             Message::Radial(message) => self.radial_changed(message),
@@ -3355,88 +3351,7 @@ impl Hani {
                 self.menu = (self.menu != Some(which)).then_some(which);
             }
             Message::BugReport(message) => return self.bug_report_changed(message),
-            Message::OpenInSlicer => {
-                self.menu = None;
-                self.hand_to_slicer();
-            }
-            Message::PrinterChecked => {
-                self.menu = None;
-                let Some(printer) = self.printer_or_said() else {
-                    return Task::none();
-                };
-                self.status = Status::told(format!("asking {}…", printer.host));
-                return Task::perform(
-                    async move {
-                        crate::printer::status(&printer.host, printer.port)
-                            .map(|status| status.summary())
-                    },
-                    Message::PrinterAnswered,
-                );
-            }
-            Message::PrinterAnswered(answer) => {
-                self.status = match answer {
-                    Ok(summary) => Status::told(summary),
-                    Err(why) => Status::refused(format!("could not reach the printer: {why}")),
-                };
-            }
-            Message::PaletteSyncRequested => {
-                self.menu = None;
-                let Some(printer) = self.printer_or_said() else {
-                    return Task::none();
-                };
-                self.status = Status::told(format!("asking {} what is loaded…", printer.host));
-                return Task::perform(
-                    async move { crate::printer::filaments(&printer.host, printer.port) },
-                    Message::PaletteSynced,
-                );
-            }
-            Message::PaletteSynced(answer) => {
-                self.status = match answer {
-                    Ok(Some(reported)) => {
-                        let crate::palette::Synced { given, skipped, beyond } =
-                            self.palette.sync_from_printer(&reported);
-                        // The FILAMENTS fields show what the machine gave,
-                        // not what was typed in them and not kept; what it
-                        // gave nothing for keeps what was typed (issue 500).
-                        for given in &given {
-                            self.kept.let_go_of(given);
-                        }
-                        let loaded = given.len();
-                        let plural = |count: usize| if count == 1 { "" } else { "s" };
-                        // Saved here rather than on quit: this is the only
-                        // moment the palette is known to match the machine, and
-                        // a crash between here and quitting would lose the one
-                        // thing the user pressed a button to get.
-                        let mut said = match self.palette.save(&self.places) {
-                            Ok(()) => {
-                                Status::told(format!("synced {loaded} filament{}", plural(loaded)))
-                            }
-                            Err(why) => {
-                                let why = crate::files::not_kept("the filaments", why);
-                                Status::refused(format!("synced; {why}"))
-                            }
-                        };
-                        // Never a silent partial sync: an empty head is left
-                        // alone deliberately, and the user should hear which.
-                        if !skipped.is_empty() {
-                            let list: Vec<String> = skipped.iter().map(usize::to_string).collect();
-                            said = said.and(&format!(
-                                ". Slot{} {} empty, left alone",
-                                plural(skipped.len()),
-                                list.join(", ")
-                            ));
-                        }
-                        if beyond > 0 {
-                            said = said.and(&format!(". {beyond} more than there are slots"));
-                        }
-                        said
-                    }
-                    Ok(None) => {
-                        Status::refused("that printer does not report which filament is loaded")
-                    }
-                    Err(why) => Status::refused(format!("could not reach the printer: {why}")),
-                };
-            }
+            Message::Print(message) => return self.print_changed(message),
             Message::KeyPressed { key, modifiers } => return self.on_key(key, modifiers),
             // **Deliberately empty, and it must stay empty.** The work this
             // message does happens before `dispatch` is called at all: it is
@@ -3448,10 +3363,6 @@ impl Hani {
             Message::Field(message) => return self.field_changed(message),
             Message::Orient(message) => self.orient_changed(message),
             Message::ToolChanged(tool) => return self.tool_changed(tool),
-            Message::DynamicRadiusToggled(on) => {
-                self.settings.set(&crate::settings::DYNAMIC_RADIUS, on);
-                self.keep_settings();
-            }
             Message::Outliner(message) => return self.outliner_changed(message),
             Message::Mask(message) => self.mask_changed(message),
             Message::View(message) => self.view_changed(message),
@@ -3498,12 +3409,6 @@ impl Hani {
             // See `app/maps.rs`.
             Message::Maps(message) => return self.maps_changed(message),
             Message::Workbench(message) => return self.workbench_changed(message),
-            // One of the sizes on offer, or the setting stays as it is.
-            Message::TextureSizeChanged(size) => {
-                if paints::TEXTURE_SIZES.contains(&size) {
-                    self.texture_size = size;
-                }
-            }
             Message::PaintTouch(message) => self.paint_touch_changed(message),
             Message::Explode(message) => self.explode_changed(message),
             Message::PenButton(message) => self.pen_button_changed(message),

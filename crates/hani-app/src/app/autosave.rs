@@ -39,7 +39,7 @@ use super::status::Status;
 use super::writer::{Unsaved, Writer, Writing, nobody_answered};
 use crate::app::{SaveMessage, TitleBarMessage};
 use crate::files::{Links, Replacement};
-use crate::message::{AutosaveMessage, Message};
+use crate::message::Message;
 use crate::settings::{AUTOSAVE_EVERY, AUTOSAVE_PAUSE, Described, Setting};
 use crate::ui::Spec;
 
@@ -153,6 +153,17 @@ impl Autosave {
 /// somebody's.
 pub(super) fn net_part(path: &Path) -> std::io::Result<Replacement> {
     Replacement::begin(path, Links::Refuse)
+}
+
+/// When the crash net is written, in Preferences.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AutosaveMessage {
+    /// The seconds from one to the next, as the number is dragged or typed.
+    Every(f32),
+    /// The seconds the hand is still first.
+    Pause(f32),
+    /// Either let go, or entered: the settings written.
+    Kept,
 }
 
 impl Hani {

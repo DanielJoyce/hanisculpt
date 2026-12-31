@@ -743,7 +743,7 @@ pub(super) mod gizmo_tests {
         let turning =
             |app: &Hani| matches!(app.drag.map(|drag| drag.kind), Some(DragKind::Transforming(_)));
         assert!(turning(&app), "the press did not take the gizmo");
-        let flipped = Message::Lens(crate::message::LensMessage::Flipped);
+        let flipped = Message::Lens(crate::app::LensMessage::Flipped);
         update(&mut app, flipped);
         assert!(turning(&app), "the switch ended the drag");
         moved(&mut app, grip + along * 40.0);
@@ -1050,11 +1050,11 @@ pub(super) mod gizmo_tests {
         assert_eq!(let_go.history.stats().undo_entries, before + 1);
 
         let mut carded = held();
-        update(&mut carded, Message::PreferencesOpened);
+        update(&mut carded, Message::Preferences(PreferencesMessage::Opened));
         assert!(carded.drag.is_none(), "the handle is still held under the card");
         assert!(carded.gizmo.is_none_or(|gizmo| gizmo.grabbed.is_none()), "a handle still lit");
         update(&mut carded, release.clone());
-        update(&mut carded, Message::PreferencesClosed);
+        update(&mut carded, Message::Preferences(PreferencesMessage::Closed));
 
         let mut put_away = held();
         update(&mut put_away, away.clone());

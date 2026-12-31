@@ -16,7 +16,7 @@ use iced::Element;
 use iced::widget::{checkbox, column};
 
 use super::Hani;
-use crate::message::{Message, NavigationMessage};
+use crate::message::Message;
 use crate::settings::{Described, ORBIT_REVERSED, ORBIT_SPEED, Setting, ZOOM_REVERSED, ZOOM_SPEED};
 use crate::theme;
 use crate::ui::Spec;
@@ -24,6 +24,19 @@ use crate::ui::Spec;
 /// What the speed kept in `setting` can be: the setting's range.
 pub(super) fn speed_spec(setting: &Setting<f32>) -> Spec {
     Spec::times(setting.range().clone())
+}
+
+/// How the view is turned and zoomed by hand, in Preferences.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NavigationMessage {
+    /// A speed, over the one it comes at, as the number is dragged or typed:
+    /// set, used at once, and owed a write.
+    OrbitSpeed(f32),
+    ZoomSpeed(f32),
+    /// Either let go, or entered: the settings written.
+    SpeedKept,
+    OrbitReversed(bool),
+    ZoomReversed(bool),
 }
 
 impl Hani {

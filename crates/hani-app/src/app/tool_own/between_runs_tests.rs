@@ -18,6 +18,7 @@ use proptest::test_runner::TestCaseResult;
 use super::super::tool_own_tests::back_to_draw;
 use super::super::{Hani, Own, Owner};
 use super::{Comes, SizesFor};
+use crate::app::KeepMessage;
 use crate::app::context::{RADIUS_KEY, STRENGTH_KEY};
 use crate::app::net::Net;
 use crate::app::restart::Install;
@@ -33,7 +34,7 @@ use crate::app::{
     MIN_STRENGTH, PaintTouch, PaintTouchMessage, Rail, SaveMessage, StudioMessage, TitleBarMessage,
     UpdateMessage, WorkbenchMessage, Workspace, WorkspaceMessage,
 };
-use crate::message::{KeepMessage, Message};
+use crate::message::Message;
 use crate::paths::Places;
 use crate::ui::Release;
 
@@ -693,7 +694,7 @@ fn scale_with_model_leaves_a_size_that_came_with_the_model() {
     open(&mut app, &kept.first());
     work(&mut app, 0.0);
     let mut app = again(app);
-    update(&mut app, Message::DynamicRadiusToggled(true));
+    update(&mut app, Message::Brush(BrushMessage::DynamicRadius(true)));
     // A model twice as large in place, measured as a frame measures it.
     let twice = crate::app::MODEL_RADIUS_MM * 2.0;
     app.doc.active_volume_mut().seed_sphere(glam::Vec3::ZERO, twice);
@@ -751,7 +752,7 @@ fn sizes_left_with_scale_with_model_on_are_there_in_the_next_run() {
     large.save_project(&kept.first());
     for (case, does, all) in cases {
         let mut app = started(Places::of_its_own("588-scaled-own"));
-        update(&mut app, Message::DynamicRadiusToggled(true));
+        update(&mut app, Message::Brush(BrushMessage::DynamicRadius(true)));
         open(&mut app, &kept.first());
         work(&mut app, 0.0);
         let mut app = again(app);
@@ -769,7 +770,7 @@ fn sizes_that_grew_with_the_model_are_kept_as_they_became() {
     let kept = Sculpts::new("588-grown");
     let path = kept.first();
     let mut app = started(Places::of_its_own("588-grown-own"));
-    update(&mut app, Message::DynamicRadiusToggled(true));
+    update(&mut app, Message::Brush(BrushMessage::DynamicRadius(true)));
     open(&mut app, &path);
     work(&mut app, 0.0);
     grown(&mut app, 1.5);
@@ -791,7 +792,7 @@ fn a_start_with_scale_with_model_on_scales_nothing() {
     let sizes_of = |scales: bool| {
         let mut app = started(Places::of_its_own("588-first"));
         if scales {
-            update(&mut app, Message::DynamicRadiusToggled(true));
+            update(&mut app, Message::Brush(BrushMessage::DynamicRadius(true)));
         }
         let mut app = again(app);
         app.remesh_dirty();
@@ -807,7 +808,7 @@ fn a_start_with_scale_with_model_on_scales_nothing() {
 fn a_start_and_a_close_write_nothing() {
     for asks in [false, true] {
         let mut app = started(Places::of_its_own("588-quiet"));
-        update(&mut app, Message::DynamicRadiusToggled(true));
+        update(&mut app, Message::Brush(BrushMessage::DynamicRadius(true)));
         work(&mut app, 0.0);
         let mut app = again(app);
         app.remesh_dirty();

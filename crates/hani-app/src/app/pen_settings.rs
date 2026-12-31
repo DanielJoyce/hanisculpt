@@ -15,7 +15,6 @@ use iced::{Alignment, Element};
 
 use super::Hani;
 use crate::message::Message;
-use crate::message::PenMessage;
 use crate::settings::{Described, PEN_CURVE, PEN_PRESSURE, PEN_TILT};
 use crate::tablet::Diagnosis;
 use crate::theme;
@@ -24,6 +23,20 @@ use crate::ui::Spec;
 /// What the curve can be: its setting's range.
 pub(super) fn curve_spec() -> Spec {
     Spec::share(PEN_CURVE.range().clone())
+}
+
+/// How the pen is read, from PEN in Preferences.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PenMessage {
+    /// Whether its pressure is read.
+    Pressure(bool),
+    /// The pressure's curve, as the number is dragged or typed: set, and
+    /// owed a write.
+    Curve(f32),
+    /// The curve's number let go, or entered: the setting written.
+    CurveKept,
+    /// Whether its lean steers a stroke.
+    Tilt(bool),
 }
 
 impl Hani {

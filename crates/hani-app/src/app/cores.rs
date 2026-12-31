@@ -24,7 +24,7 @@ use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use super::status::Status;
-use crate::message::{CoresMessage, Message};
+use crate::message::Message;
 use crate::settings::{Setting, WORKER_THREADS};
 use crate::theme;
 
@@ -106,6 +106,15 @@ async fn measured() -> Vec<Trial> {
         let _ = send.send(calibrate::measure(&calibrate::counts(available())));
     });
     receive.await.unwrap_or_default()
+}
+
+/// The worker threads, in Preferences.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CoresMessage {
+    Chosen(crate::app::ThreadsChoice),
+    /// Time the work with each count of threads.
+    Measure,
+    Measured(Vec<hani_core::calibrate::Trial>),
 }
 
 impl Hani {

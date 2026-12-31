@@ -625,7 +625,7 @@ fn open_line_cut_as_shaded(case: &str, path: &[Vector], orthographic: bool) -> T
     prop_assume!(first.distance(last) > crate::sketch::CLOSE_REACH_PX + 4.0);
     prop_assume!(!on_the_cube(first));
     let mut app = cut_armed(Shape::Freehand);
-    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
+    update(&mut app, Message::Lens(crate::app::LensMessage::Perspective(!orthographic)));
     let (shown, agreement, app) = shaded_and_cut(app, path);
     prop_assert!(!shown.closed, "{}: the line closed", case);
     cut_as_shaded(&format!("{case} ortho {orthographic}"), &agreement, &app)
@@ -816,7 +816,7 @@ pub(super) fn closed_cut_armed(how: Drawn) -> Hani {
 
 /// The cut in `app` set as `how` says.
 pub(super) fn armed_as(app: &mut Hani, how: Drawn) {
-    update(app, Message::Lens(crate::message::LensMessage::Perspective(!how.orthographic)));
+    update(app, Message::Lens(crate::app::LensMessage::Perspective(!how.orthographic)));
     update(app, Message::Sketch(SketchMessage::Through(how.through)));
     update(app, Message::Sketch(SketchMessage::Flip(how.flip)));
 }
@@ -1155,7 +1155,7 @@ fn a_bowed_drag_takes_the_whole_of_its_side() {
 #[test]
 fn an_open_line_cuts_in_an_orthographic_view() {
     let mut app = cut_armed(Shape::Line);
-    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(false)));
+    update(&mut app, Message::Lens(crate::app::LensMessage::Perspective(false)));
     assert!(app.camera.orthographic, "the view did not turn orthographic");
     let row = 0.4;
     let points = inside_the_ball(&app);

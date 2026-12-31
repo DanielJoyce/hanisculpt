@@ -127,7 +127,7 @@ fn an_export_is_of_the_press_whatever_is_done_after_it() {
             update(&mut app, Message::Undo);
             update(&mut app, Message::Undo);
             update(&mut app, Message::Export(ExportMessage::DetailChanged(ExportDetail::Fine)));
-            update(&mut app, Message::TextureSizeChanged(1024));
+            update(&mut app, Message::Export(ExportMessage::TextureSize(1024)));
             app.palette.slots.truncate(1);
             update(&mut app, Message::Lighting(LightingMessage::Material(Unpainted::Resin)));
             app.keep_lighting();

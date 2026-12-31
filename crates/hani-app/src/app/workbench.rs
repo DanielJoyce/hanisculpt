@@ -315,6 +315,7 @@ mod tests {
         PaintTouchMessage, PaintingMessage, PendingAction, SaveMessage, ShelfMessage,
         StudioMessage, TitleBarMessage, UpdateMessage,
     };
+    use crate::app::{LensMessage, PrintMessage};
     use crate::message::{PointerButton, PointerEvent};
 
     const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
@@ -486,7 +487,6 @@ mod tests {
     /// size at its target (`app/view_lens.rs`).
     #[test]
     fn the_field_of_view_set_on_the_bench_stays() {
-        use crate::message::LensMessage;
         let mut app = at_work();
         let camera = app.camera;
         update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
@@ -674,7 +674,7 @@ mod tests {
             doc.bodies().any(|(_, volume)| volume.films_wait_for_relief())
         };
         let aside = app.bench.as_ref().is_some_and(|bench| waits(&bench.doc));
-        update(&mut app, Message::OpenInSlicer);
+        update(&mut app, Message::Print(PrintMessage::SlicerOpened));
         set_relief_in_background(false);
         assert!(aside, "no film of the model waited");
         assert!(!app.on_the_bench());

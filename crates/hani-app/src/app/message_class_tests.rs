@@ -30,11 +30,7 @@
 //! answers the same for everything inside it.
 
 use super::*;
-use crate::message::{
-    AutosaveMessage, CeilingMessage, CoresMessage, DockWidthMessage, KeepMessage, LensMessage,
-    NavigationMessage, PenMessage, PointerButton, PointerEvent, ScaleMessage, SpaceMouseSetting,
-    TouchPhase,
-};
+use crate::message::{PointerButton, PointerEvent, TouchPhase};
 use iced::Vector;
 
 const AT: Vector = Vector { x: 400.0, y: 300.0 };
@@ -105,11 +101,11 @@ walk! {
             position: AT,
             size: SIZE,
         }),
-    Message::OpenInSlicer => Message::OpenInSlicer,
-    Message::PrinterChecked => Message::PrinterChecked,
-    Message::PrinterAnswered(_) => Message::PrinterAnswered(Ok(String::new())),
-    Message::PaletteSyncRequested => Message::PaletteSyncRequested,
-    Message::PaletteSynced(_) => Message::PaletteSynced(Ok(None)),
+    Message::Print(PrintMessage::SlicerOpened) => Message::Print(PrintMessage::SlicerOpened),
+    Message::Print(PrintMessage::Checked) => Message::Print(PrintMessage::Checked),
+    Message::Print(PrintMessage::Answered(_)) => Message::Print(PrintMessage::Answered(Ok(String::new()))),
+    Message::Print(PrintMessage::PaletteSyncRequested) => Message::Print(PrintMessage::PaletteSyncRequested),
+    Message::Print(PrintMessage::PaletteSynced(_)) => Message::Print(PrintMessage::PaletteSynced(Ok(None))),
     Message::BugReport(BugReportMessage::Opened) => Message::BugReport(BugReportMessage::Opened),
     Message::BugReport(BugReportMessage::Edited(_)) =>
         Message::BugReport(BugReportMessage::Edited(iced::widget::text_editor::Action::SelectAll)),
@@ -134,7 +130,7 @@ walk! {
     Message::Brush(BrushMessage::RadiusScaled(_)) => Message::Brush(BrushMessage::RadiusScaled(1.1)),
     Message::Brush(BrushMessage::SizingStarted(_)) => Message::Brush(BrushMessage::SizingStarted(SizingTarget::Radius)),
     Message::Brush(BrushMessage::SizingEnded(_)) => Message::Brush(BrushMessage::SizingEnded(crate::app::SizingTarget::Radius)),
-    Message::DynamicRadiusToggled(_) => Message::DynamicRadiusToggled(true),
+    Message::Brush(BrushMessage::DynamicRadius(_)) => Message::Brush(BrushMessage::DynamicRadius(true)),
     Message::KeyPressed { key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Shift), .. } => Message::KeyPressed {
         key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Shift),
         modifiers: iced::keyboard::Modifiers::SHIFT,
@@ -173,10 +169,10 @@ walk! {
     Message::Keys(KeysMessage::Cleared) => Message::Keys(KeysMessage::Cleared),
     Message::Keys(KeysMessage::Reset) => Message::Keys(KeysMessage::Reset),
     Message::PressedElsewhere => Message::PressedElsewhere,
-    Message::PreferencesOpened => Message::PreferencesOpened,
-    Message::PreferencesClosed => Message::PreferencesClosed,
-    Message::ShortcutsOpened => Message::ShortcutsOpened,
-    Message::ShortcutsClosed => Message::ShortcutsClosed,
+    Message::Preferences(PreferencesMessage::Opened) => Message::Preferences(PreferencesMessage::Opened),
+    Message::Preferences(PreferencesMessage::Closed) => Message::Preferences(PreferencesMessage::Closed),
+    Message::Shortcuts(ShortcutsMessage::Opened) => Message::Shortcuts(ShortcutsMessage::Opened),
+    Message::Shortcuts(ShortcutsMessage::Closed) => Message::Shortcuts(ShortcutsMessage::Closed),
     Message::LongWorkStopped => Message::LongWorkStopped,
     Message::Help(_) => Message::Help(HelpMessage::Opened),
     Message::About(_) => Message::About(true),
@@ -244,8 +240,8 @@ walk! {
     Message::Document(DocumentMessage::RecentForgotten(_)) => Message::Document(DocumentMessage::RecentForgotten(std::path::PathBuf::new())),
     Message::Document(DocumentMessage::RecoverAutosave) => Message::Document(DocumentMessage::RecoverAutosave),
     Message::Document(DocumentMessage::DiscardAutosave) => Message::Document(DocumentMessage::DiscardAutosave),
-    Message::WelcomeOpened => Message::WelcomeOpened,
-    Message::WelcomeClosed => Message::WelcomeClosed,
+    Message::Welcome(WelcomeMessage::Opened) => Message::Welcome(WelcomeMessage::Opened),
+    Message::Welcome(WelcomeMessage::Closed) => Message::Welcome(WelcomeMessage::Closed),
     Message::Update(UpdateMessage::Checked(_)) => Message::Update(UpdateMessage::Checked(None)),
     Message::Update(UpdateMessage::DownloadRequested) => Message::Update(UpdateMessage::DownloadRequested),
     Message::Update(UpdateMessage::RevertRequested) => Message::Update(UpdateMessage::RevertRequested),
@@ -259,7 +255,7 @@ walk! {
     Message::Update(UpdateMessage::Downloaded(_)) => Message::Update(UpdateMessage::Downloaded(Ok(std::path::PathBuf::new()))),
     Message::Update(UpdateMessage::CheckSet(_)) => Message::Update(UpdateMessage::CheckSet(true)),
     Message::Link(LinkMessage::Opened(_)) => Message::Link(LinkMessage::Opened(String::new())),
-    Message::WelcomeOnStartupSet(_) => Message::WelcomeOnStartupSet(true),
+    Message::Welcome(WelcomeMessage::OnStartupSet(_)) => Message::Welcome(WelcomeMessage::OnStartupSet(true)),
     Message::Document(DocumentMessage::ImportRequested) => Message::Document(DocumentMessage::ImportRequested),
     Message::Document(DocumentMessage::ImportChosen(_)) => Message::Document(DocumentMessage::ImportChosen(None)),
     Message::Document(DocumentMessage::ImportLoaded(_)) => Message::Document(DocumentMessage::ImportLoaded(ImportPayload::new(Err(
@@ -290,7 +286,7 @@ walk! {
     Message::Save(SaveMessage::ThenContinue(_)) => Message::Save(SaveMessage::ThenContinue(None)),
     Message::SpaceMouse(_) => Message::SpaceMouse(SpaceMouseSetting::Deadzone(0.1)),
     Message::SectionToggled(_) => Message::SectionToggled(PanelSection::Bodies),
-    Message::PreferencesFolded(_) => Message::PreferencesFolded(PreferencesPanel::Pen),
+    Message::Preferences(PreferencesMessage::Folded(_)) => Message::Preferences(PreferencesMessage::Folded(PreferencesPanel::Pen)),
     Message::View(ViewMessage::StatsToggled) => Message::View(ViewMessage::StatsToggled),
     Message::View(ViewMessage::Rebuilt) => Message::View(ViewMessage::Rebuilt),
     Message::ToolChanged(_) => Message::ToolChanged(Tool::Sculpt),
@@ -365,7 +361,7 @@ walk! {
     Message::Maps(_) => Message::Maps(MapsMessage::Requested),
     Message::Workbench(_) => Message::Workbench(WorkbenchMessage::Fresh),
     Message::Measure(_) => Message::Measure(MeasureMessage::Armed(true)),
-    Message::TextureSizeChanged(_) => Message::TextureSizeChanged(1024),
+    Message::Export(ExportMessage::TextureSize(_)) => Message::Export(ExportMessage::TextureSize(1024)),
     Message::View(ViewMessage::FlatPaintToggled) => Message::View(ViewMessage::FlatPaintToggled),
     Message::View(ViewMessage::PaintToggled) => Message::View(ViewMessage::PaintToggled),
     Message::View(ViewMessage::CavityToggled) => Message::View(ViewMessage::CavityToggled),
@@ -449,7 +445,7 @@ fn what_dismisses_the_welcome() {
     pin("dismisses_the_welcome", dismisses_the_welcome, |message| {
         matches!(
             message,
-            Message::WelcomeClosed
+            Message::Welcome(WelcomeMessage::Closed)
                 | Message::Document(DocumentMessage::NewSculpt)
                 | Message::Document(DocumentMessage::OpenRequested)
                 | Message::Document(DocumentMessage::ImportRequested)
@@ -473,8 +469,8 @@ fn what_closes_the_file_menu() {
                 | Message::Save(SaveMessage::Requested)
                 | Message::Save(SaveMessage::AsRequested)
                 | Message::Export(ExportMessage::Requested(_))
-                | Message::OpenInSlicer
-                | Message::PrinterChecked
+                | Message::Print(PrintMessage::SlicerOpened)
+                | Message::Print(PrintMessage::Checked)
                 | Message::Shelf(ShelfMessage::ToComputer)
         )
     });
@@ -553,8 +549,8 @@ fn what_is_done_by_a_person() {
         !by_itself(message)
             && !matches!(
                 message,
-                Message::PrinterAnswered(_)
-                    | Message::PaletteSynced(_)
+                Message::Print(PrintMessage::Answered(_))
+                    | Message::Print(PrintMessage::PaletteSynced(_))
                     | Message::Update(UpdateMessage::Downloaded(_))
                     | Message::Update(UpdateMessage::Installed(..))
                     | Message::FitTest(FitTestMessage::Chosen(_))
@@ -719,7 +715,7 @@ fn what_reads_the_films() {
             message,
             Message::Export(ExportMessage::Requested(_))
                 | Message::Export(ExportMessage::Chosen(..))
-                | Message::OpenInSlicer
+                | Message::Print(PrintMessage::SlicerOpened)
         )
     });
 }
@@ -736,7 +732,7 @@ fn what_leaves_the_bench() {
                 | Message::Export(ExportMessage::Requested(_))
                 | Message::Export(ExportMessage::Chosen(..))
                 | Message::Export(ExportMessage::Pressed(_))
-                | Message::OpenInSlicer
+                | Message::Print(PrintMessage::SlicerOpened)
                 | Message::FitTest(FitTestMessage::Requested)
                 | Message::Document(DocumentMessage::NewSculpt)
                 | Message::Document(DocumentMessage::ResetSphere)
@@ -841,8 +837,8 @@ fn what_a_stroke_goes_on_past() {
                 | Message::Window(_)
                 | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
                 // An answer that changes nothing in hand.
-                | Message::PrinterAnswered(_)
-                | Message::PaletteSynced(_)
+                | Message::Print(PrintMessage::Answered(_))
+                | Message::Print(PrintMessage::PaletteSynced(_))
                 | Message::Update(UpdateMessage::Checked(_))
                 | Message::Save(SaveMessage::Answered)
                 | Message::Update(UpdateMessage::Installed(..))

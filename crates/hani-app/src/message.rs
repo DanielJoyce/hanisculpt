@@ -5,127 +5,7 @@
 use hani_core::MirrorAxis;
 use iced::Vector;
 
-use crate::app::{KeySetting, PanelSection, Rail, Tool, TopMenu};
-use crate::spacemouse::{Action, Axis, ButtonAction, Mode};
-
-/// How big the interface is drawn. See `app/ui_scale.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ScaleMessage {
-    /// The monitor's height in logical pixels, as iced gives it, or none.
-    MonitorMeasured(Option<f32>),
-    /// The system's own factor for the window: pixels to a logical pixel,
-    /// before this application's, as the window was asked or was rescaled.
-    SystemMeasured(f32),
-    AutoToggled(bool),
-    /// The slider moved: shown in the preview, not yet applied.
-    Previewed(f32),
-    Applied,
-    /// Back to Auto.
-    Reset,
-}
-
-/// How the pen is read, from PEN in Preferences. See `app/pen_settings.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PenMessage {
-    /// Whether its pressure is read.
-    Pressure(bool),
-    /// The pressure's curve, as the number is dragged or typed: set, and
-    /// owed a write.
-    Curve(f32),
-    /// The curve's number let go, or entered: the setting written.
-    CurveKept,
-    /// Whether its lean steers a stroke.
-    Tilt(bool),
-}
-
-/// The view's lens, from the View menu. See `app/view_lens.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum LensMessage {
-    /// The field of view, in degrees, as the number is dragged or typed:
-    /// set, and owed a write.
-    FieldOfView(f32),
-    /// The field of view's number let go, or entered: the setting written.
-    Kept,
-    /// The Perspective switch: on, a perspective view; off, orthographic.
-    Perspective(bool),
-    /// The key: the other projection.
-    Flipped,
-    /// The letter of that key, chosen.
-    KeyChosen(crate::settings::FreeLetter),
-}
-
-/// How wide the dock is. See `app/dock_width.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum DockWidthMessage {
-    /// The handle between the viewport and the dock pressed.
-    Grabbed,
-    /// Where the pointer is across the window, with the handle held.
-    Dragged(f32),
-    /// The button up.
-    Dropped,
-    /// Back to the width the dock came at.
-    Reset,
-}
-
-/// Save, Save as new and Revert for the brush in hand. See
-/// `app/keeping.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum KeepMessage {
-    /// Over the brush it was taken up as.
-    Save,
-    /// Open the name field for a new brush.
-    SaveAsOpened,
-    SaveAsNamed(String),
-    /// Keep it under the name typed.
-    SaveAsKept,
-    SaveAsClosed,
-    /// Take up the brush it was taken up as, as it was kept.
-    Revert,
-}
-
-/// How the view is turned and zoomed by hand, in Preferences. See
-/// `app/navigation.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum NavigationMessage {
-    /// A speed, over the one it comes at, as the number is dragged or typed:
-    /// set, used at once, and owed a write.
-    OrbitSpeed(f32),
-    ZoomSpeed(f32),
-    /// Either let go, or entered: the settings written.
-    SpeedKept,
-    OrbitReversed(bool),
-    ZoomReversed(bool),
-}
-
-/// When the crash net is written, in Preferences. See `app/autosave.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum AutosaveMessage {
-    /// The seconds from one to the next, as the number is dragged or typed.
-    Every(f32),
-    /// The seconds the hand is still first.
-    Pause(f32),
-    /// Either let go, or entered: the settings written.
-    Kept,
-}
-
-/// The memory ceiling's number, in Preferences. See `app/ceiling.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum CeilingMessage {
-    /// The ceiling, in gibibytes, as the number is dragged or typed: set,
-    /// asked at once, and owed a write.
-    Set(f32),
-    /// The number let go, or entered: the setting written.
-    Kept,
-}
-
-/// The worker threads, in Preferences. See `app/cores.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum CoresMessage {
-    Chosen(crate::app::ThreadsChoice),
-    /// Time the work with each count of threads.
-    Measure,
-    Measured(Vec<hani_core::calibrate::Trial>),
-}
+use crate::app::{KeySetting, PanelSection, Rail, SpaceMouseSetting, Tool, TopMenu};
 
 /// Which pointer button an event refers to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,50 +72,11 @@ pub enum TouchPhase {
     Up,
 }
 
-/// One change to the SpaceMouse settings.
-///
-/// Gathered into one message rather than a variant each, because there are
-/// twelve of them and they all do the same thing: patch the config and, for
-/// the ones that are not mid drag, write it out.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum SpaceMouseSetting {
-    Mode(Mode),
-    Deadzone(f32),
-    PanSpeed(f32),
-    ZoomSpeed(f32),
-    OrbitSpeed(f32),
-    /// How long a still puck is taken to be still, in milliseconds.
-    StaleMs(f32),
-    /// Which raw axis drives an action.
-    Binding(Action, Axis),
-    Invert(Action, bool),
-    Button(usize, ButtonAction),
-    /// Flip every axis at once.
-    InvertAll,
-    /// Back to the built in defaults.
-    Reset,
-    /// Persist the current settings. Sent when a slider is released rather
-    /// than on every step of a drag, which would rewrite the file sixty times
-    /// a second.
-    Save,
-}
-
 /// Not `Copy`: one variant carries the raw text of a numeric field being typed
 /// into, which has to be owned so a half typed value survives.
 #[derive(Debug, Clone)]
 pub enum Message {
     Pointer(PointerEvent),
-    /// Export the sculpt to a staging file and open it in OrcaSlicer.
-    OpenInSlicer,
-    /// Ask the configured printer what it is doing.
-    PrinterChecked,
-    /// What it said.
-    PrinterAnswered(Result<String, String>),
-    /// Ask the printer which filament is loaded, and take it into the palette.
-    PaletteSyncRequested,
-    /// What it said. `Ok(None)` is a printer that does not report filament,
-    /// which is a different thing from one that could not be reached.
-    PaletteSynced(Result<Option<Vec<crate::printer::Filament>>, String>),
     /// One presented frame, asked for only while something moves or is owed
     /// one: what is on that list is `Hani::why_frames` (`app/redraw.rs`).
     Frame,
@@ -257,9 +98,6 @@ pub enum Message {
     SymmetryAxisToggled(MirrorAxis),
     /// Radial symmetry's copies and axis. See `app/radial.rs`.
     Radial(crate::app::RadialMessage),
-    /// Whether the radius tracks the model's size (ZBrush calls it Dynamic)
-    /// rather than staying a fixed number of millimetres.
-    DynamicRadiusToggled(bool),
     /// A key was pressed and nothing in the widget tree wanted it.
     ///
     /// **Carries the key, not the message the key means.** The subscription
@@ -309,13 +147,6 @@ pub enum Message {
     /// A press that landed neither on the view nor on the card or menu that
     /// is up, which goes. See `ui/presses.rs`.
     PressedElsewhere,
-    /// Edit, Preferences: the card that holds the settings of the
-    /// application rather than of the document. See `docs/WORKSPACES.md`.
-    PreferencesOpened,
-    PreferencesClosed,
-    /// Help, Keyboard shortcuts: every key and held modifier, on a card.
-    ShortcutsOpened,
-    ShortcutsClosed,
     /// The Stop beside the progress of a long work. See `app/long_work.rs`.
     LongWorkStopped,
     /// Help: opened, a page, a search, a link in a page, closed. See
@@ -344,23 +175,13 @@ pub enum Message {
     /// from the compositor. See `pen.rs` and `app/pen.rs`.
     PenSample(crate::tablet::PenState),
     /// How the pen is read. See `app/pen_settings.rs`.
-    Pen(PenMessage),
+    Pen(crate::app::PenMessage),
     ResetPressurePeak,
     Undo,
     Redo,
-    /// Show the welcome screen, from the Help menu.
-    WelcomeOpened,
-    /// Dismiss it. Escape does this too.
-    WelcomeClosed,
-    /// The "show this on startup" tick, which is written through immediately:
-    /// a preference that only lands when the dialog is dismissed the right way
-    /// is one that silently forgets.
-    WelcomeOnStartupSet(bool),
     SpaceMouse(SpaceMouseSetting),
     /// Open or close one block of the properties panel.
     SectionToggled(PanelSection),
-    /// Open or close one panel of Preferences. See `app/preferences.rs`.
-    PreferencesFolded(crate::app::PreferencesPanel),
     /// Choose what a left drag does. Pressing the live tool goes back to
     /// [`crate::app::Tool::Sculpt`], so this covers arming AND disarming and
     /// the cut costs no second variant.
@@ -378,13 +199,13 @@ pub enum Message {
     /// The reference pictures and the floor. See `app/references.rs`.
     Reference(crate::app::ReferenceMessage),
     /// Save, Save as new or Revert the brush in hand. See `app/keeping.rs`.
-    Keep(KeepMessage),
+    Keep(crate::app::KeepMessage),
     /// How big the interface is drawn. See `app/ui_scale.rs`.
-    Scale(ScaleMessage),
+    Scale(crate::app::ScaleMessage),
     /// The view's lens. See `app/view_lens.rs`.
-    Lens(LensMessage),
+    Lens(crate::app::LensMessage),
     /// How wide the dock is. See `app/dock_width.rs`.
-    DockWidth(DockWidthMessage),
+    DockWidth(crate::app::DockWidthMessage),
     /// Which way up an insert goes on. See `app/insert_turn.rs`.
     Turn(crate::app::TurnMessage),
     /// The revolve's axis up or away. See `app/revolve.rs`.
@@ -403,9 +224,6 @@ pub enum Message {
     /// The measure: begin one, or clear what was measured. View state: it
     /// changes no voxel and is not saved. See `app/measure.rs`.
     Measure(crate::app::MeasureMessage),
-    /// How many texels on a side a baked texture is: 1024, 2048 or 4096. A
-    /// setting of the application, like the export detail.
-    TextureSizeChanged(u32),
     /// Change the key the next parting uses. It changes no voxel.
     KeySettingChanged(KeySetting),
     /// The overhang view's switch and its one setting.
@@ -417,15 +235,15 @@ pub enum Message {
     /// The racks of paints. See `app/rack.rs`.
     Rack(crate::app::RackMessage),
     Designer(crate::app::DesignerMessage),
-    Cores(CoresMessage),
+    Cores(crate::app::CoresMessage),
     /// The memory ceiling, in Preferences. See `app/ceiling.rs`.
-    Ceiling(CeilingMessage),
+    Ceiling(crate::app::CeilingMessage),
     /// The window moved, resized or come up. See `app/window_place.rs`.
     Window(crate::app::WindowMessage),
     /// How the view is turned and zoomed by hand. See `app/navigation.rs`.
-    Navigation(NavigationMessage),
+    Navigation(crate::app::NavigationMessage),
     /// When the crash net is written. See `app/autosave.rs`.
-    Autosave(AutosaveMessage),
+    Autosave(crate::app::AutosaveMessage),
     Ring(crate::app::RingMessage),
     /// The sketch. See `app/sketching.rs`.
     Sketch(crate::app::SketchMessage),
@@ -480,4 +298,12 @@ pub enum Message {
     TitleBar(crate::app::TitleBarMessage),
     /// A number's field and its slider. See `app/flush.rs`.
     Field(crate::app::FieldMessage),
+    /// The Preferences page. See `app/preferences.rs`.
+    Preferences(crate::app::PreferencesMessage),
+    /// The welcome screen. See `app/welcome_card.rs`.
+    Welcome(crate::app::WelcomeMessage),
+    /// The slicer and the printer. See `app/printing.rs`.
+    Print(crate::app::PrintMessage),
+    /// The page of every key. See `app/cards.rs`.
+    Shortcuts(crate::app::ShortcutsMessage),
 }

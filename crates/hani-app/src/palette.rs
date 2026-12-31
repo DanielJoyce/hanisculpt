@@ -318,7 +318,7 @@ impl Palette {
     ///
     /// The places are the application's, and a test's application has a
     /// folder of its own (issue 194), so a test that keeps the slots, or
-    /// sends `PaletteSynced`, writes there and can read it back. On
+    /// sends `PrintMessage::PaletteSynced`, writes there and can read it back. On
     /// 2026-09-05 one wrote over the developer's own `filaments.conf`, when
     /// this asked for the user's folder by name.
     pub fn save(&self, places: &crate::paths::Places) -> Result<(), String> {

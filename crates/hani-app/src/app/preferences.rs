@@ -23,6 +23,7 @@ use iced::{Alignment, Element, Length};
 use super::Hani;
 use super::in_browser::{BROWSER, Control, drawn};
 use super::top_card::Page;
+use crate::app::WelcomeMessage;
 use crate::message::Message;
 use crate::theme;
 
@@ -116,7 +117,27 @@ impl PreferenceFolds {
     }
 }
 
+/// The Preferences page, opened, shut, and one of its panels folded.
+#[derive(Debug, Clone)]
+pub enum PreferencesMessage {
+    /// Edit, Preferences: the card that holds the settings of the
+    /// application rather than of the document. See `docs/WORKSPACES.md`.
+    Opened,
+    Closed,
+    /// Open or close one panel of Preferences.
+    Folded(crate::app::PreferencesPanel),
+}
+
 impl Hani {
+    /// What a message of the Preferences page does.
+    pub(super) fn preferences_changed(&mut self, message: PreferencesMessage) {
+        match message {
+            PreferencesMessage::Opened => self.open_page(Page::Preferences),
+            PreferencesMessage::Closed => self.close_page(Page::Preferences),
+            PreferencesMessage::Folded(panel) => self.preference_folds.toggle(panel),
+        }
+    }
+
     /// Whether what is in `panel` is on the screen: Preferences up, and the
     /// panel drawn in this build and open. The pen's readout and the lit
     /// rows ask for frames only while it is (`app/redraw.rs`).
@@ -156,7 +177,7 @@ impl Hani {
                 row![
                     text("Preferences").size(theme::TITLE_SIZE).color(theme::TEXT),
                     space().width(Length::Fill),
-                    crate::ui::close_button(Message::PreferencesClosed),
+                    crate::ui::close_button(Message::Preferences(PreferencesMessage::Closed)),
                 ]
                 .align_y(Alignment::Center),
                 scrollable(body).height(Length::Shrink),
@@ -179,7 +200,12 @@ impl Hani {
     ) -> Element<'_, Message> {
         let open = self.preference_folds.open(panel);
         let heading = crate::ui::tip_maybe(
-            crate::ui::heading(panel.title(), open, Message::PreferencesFolded(panel), None),
+            crate::ui::heading(
+                panel.title(),
+                open,
+                Message::Preferences(PreferencesMessage::Folded(panel)),
+                None,
+            ),
             panel.tip(),
         );
         if !open {
@@ -221,7 +247,7 @@ impl Hani {
             block = block.push(
                 checkbox(self.settings.get(&crate::settings::WELCOME_SHOWN))
                     .label("Welcome screen on startup")
-                    .on_toggle(Message::WelcomeOnStartupSet)
+                    .on_toggle(|value| Message::Welcome(WelcomeMessage::OnStartupSet(value)))
                     .text_size(theme::LABEL_SIZE),
             );
         }

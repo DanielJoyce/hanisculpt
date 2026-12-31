@@ -939,8 +939,8 @@ mod tests {
     use crate::app::decal_slots::SlotPaint;
     use crate::app::layers::Metal;
     use crate::app::test_support::covered_voxels;
-    use crate::app::{BrushMessage, PaintTouchMessage};
-    use crate::message::{LensMessage, PointerButton, PointerEvent};
+    use crate::app::{BrushMessage, LensMessage, PaintTouchMessage};
+    use crate::message::{PointerButton, PointerEvent};
     use iced::Vector;
 
     const SIZE: Vector = Vector { x: 800.0, y: 600.0 };

@@ -292,7 +292,7 @@ mod tests {
     use super::super::at_pointer::OpenMenu;
     use super::super::test_support::*;
     use super::*;
-    use crate::app::BrushMessage;
+    use crate::app::{BrushMessage, PreferencesMessage, ShortcutsMessage};
     use crate::spacemouse::ButtonAction;
     use hani_core::{BrushDirection, BrushKind, MirrorAxis};
     use proptest::prelude::*;
@@ -357,11 +357,11 @@ mod tests {
             size: iced::Vector::new(640.0, 620.0),
         });
         set(&mut app, PenButton::Lower, PenAction::Menu);
-        update(&mut app, Message::PreferencesOpened);
+        update(&mut app, Message::Preferences(PreferencesMessage::Opened));
         pen(&mut app, PenButton::Lower, true);
         pen(&mut app, PenButton::Lower, false);
         assert!(app.menu.is_none(), "a press with Preferences up opened it");
-        update(&mut app, Message::PreferencesClosed);
+        update(&mut app, Message::Preferences(PreferencesMessage::Closed));
         pen(&mut app, PenButton::Lower, true);
         assert_eq!(app.menu, Some(OpenMenu::Tool(glam::Vec2::new(120.0, 90.0))));
         pen(&mut app, PenButton::Lower, false);
@@ -404,7 +404,7 @@ mod tests {
         set(&mut app, PenButton::Lower, PenAction::Run(ButtonAction::ToggleSymmetry));
         set(&mut app, PenButton::Upper, PenAction::Smooth);
         set(&mut app, PenButton::Pad(0), PenAction::Invert);
-        update(&mut app, Message::PreferencesOpened);
+        update(&mut app, Message::Preferences(PreferencesMessage::Opened));
         let camera = format!("{:?}", app.camera);
 
         for button in [PenButton::Lower, PenButton::Upper, PenButton::Pad(0)] {
@@ -431,7 +431,7 @@ mod tests {
 
         // Closed: nothing is lit, nothing tried is done now, and what was
         // held is let go of without being done.
-        update(&mut app, Message::PreferencesClosed);
+        update(&mut app, Message::Preferences(PreferencesMessage::Closed));
         pen(&mut app, PenButton::Upper, false);
         pen(&mut app, PenButton::Pad(0), false);
         assert!(!app.pen_button_lit(PenButton::Upper));
@@ -462,7 +462,7 @@ mod tests {
                 size: SIZE,
             });
             set(&mut app, PenButton::Lower, action);
-            update(&mut app, Message::PreferencesOpened);
+            update(&mut app, Message::Preferences(PreferencesMessage::Opened));
             let press = PenPress::made(app.pen_routing().does);
             assert_eq!(press, PenPress::Under(DeviceButtons::Light));
             escape(&mut app);
@@ -491,8 +491,12 @@ mod tests {
     fn no_button_acts_behind_a_card() {
         type Card = (&'static str, fn() -> Message, fn() -> Message);
         let cards: [Card; 4] = [
-            ("Preferences", || Message::PreferencesOpened, || Message::PreferencesClosed),
-            ("Shortcuts", || Message::ShortcutsOpened, escape_key),
+            (
+                "Preferences",
+                || Message::Preferences(PreferencesMessage::Opened),
+                || Message::Preferences(PreferencesMessage::Closed),
+            ),
+            ("Shortcuts", || Message::Shortcuts(ShortcutsMessage::Opened), escape_key),
             ("Help", || Message::Help(crate::app::HelpMessage::Opened), escape_key),
             ("About", || Message::About(true), || Message::About(false)),
         ];
@@ -533,7 +537,7 @@ mod tests {
     #[test]
     fn a_tap_in_preferences_is_lit_for_a_moment() {
         let mut app = app();
-        update(&mut app, Message::PreferencesOpened);
+        update(&mut app, Message::Preferences(PreferencesMessage::Opened));
         pen(&mut app, PenButton::Upper, true);
         pen(&mut app, PenButton::Upper, false);
         assert!(app.pen_button_lit(PenButton::Upper));
@@ -543,7 +547,7 @@ mod tests {
     fn a_third_button_and_the_tablets_have_rows_once_heard_of() {
         let mut app = app();
         assert_eq!(app.pen_button_rows(), [PenButton::Lower, PenButton::Upper]);
-        update(&mut app, Message::PreferencesOpened);
+        update(&mut app, Message::Preferences(PreferencesMessage::Opened));
         pen(&mut app, PenButton::Third, true);
         pen(&mut app, PenButton::Pad(1), true);
         assert_eq!(
@@ -576,7 +580,7 @@ mod tests {
         assert!(app.pen_button_rows().contains(&PenButton::Pad(5)), "a set button has no row");
         assert!(app.status.contains("Tablet button 6"), "{}", app.status);
         assert!(!app.status.is_a_refusal(), "{}", app.status);
-        update(&mut app, Message::PreferencesOpened);
+        update(&mut app, Message::Preferences(PreferencesMessage::Opened));
         assert_eq!(app.pen_routing().does, DeviceButtons::Light);
         drop(app.view());
     }
@@ -627,7 +631,7 @@ mod tests {
                 set(&mut app, button, action);
             }
             three_toggles(&mut app);
-            update(&mut app, Message::PreferencesOpened);
+            update(&mut app, Message::Preferences(PreferencesMessage::Opened));
             let camera = format!("{:?}", app.camera);
             for (button, pressed) in presses {
                 pen(&mut app, button, pressed);
@@ -635,7 +639,7 @@ mod tests {
                 prop_assert_eq!(app.effective_brush().kind, BrushKind::Draw);
                 prop_assert_eq!(app.stroke_direction(), BrushDirection::Add);
             }
-            update(&mut app, Message::PreferencesClosed);
+            update(&mut app, Message::Preferences(PreferencesMessage::Closed));
             for button in [PenButton::Lower, PenButton::Upper, PenButton::Third] {
                 pen(&mut app, button, false);
             }

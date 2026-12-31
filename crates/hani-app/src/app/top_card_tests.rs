@@ -52,7 +52,7 @@ pub(super) fn open(app: &mut Hani, card: TopCard) -> bool {
             update(app, Message::Snip(SnipMessage::Started));
             update(app, Message::Snip(SnipMessage::Captured(frozen())));
         }
-        TopCard::Welcome => update(app, Message::WelcomeOpened),
+        TopCard::Welcome => update(app, Message::Welcome(WelcomeMessage::Opened)),
         TopCard::Shortcuts => app.page = Some(Page::Shortcuts),
         TopCard::Help => app.page = Some(Page::Help),
         TopCard::About => app.page = Some(Page::About),

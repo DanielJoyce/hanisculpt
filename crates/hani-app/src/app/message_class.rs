@@ -37,9 +37,10 @@
 //! and its exports', the fit test's, the brush's, the keys', the pen's
 //! buttons', the workspaces', the view's, the turn's from the cube, the paint
 //! touch's, the bug report's, a link's, the updater's, the title bar's, a
-//! number's field's, an answer that comes back among a feature's messages):
-//! there every message inside is named, so that a new one is asked. The
-//! others are matched whole, for these reasons:
+//! number's field's, the slicer's and the printer's, the welcome screen's, an
+//! answer that comes back among a feature's messages): there every message
+//! inside is named, so that a new one is asked. The others are matched
+//! whole, for these reasons:
 //!
 //! * `Lens`: every one is [`Class::Framing`], a change of the view.
 //! * `Explode`, `Size`, `Radial`, `Facing`, `Boolean`, `Kept`, `Lighting`,
@@ -48,7 +49,7 @@
 //!   `Layers`, `Rack`, `Designer`, `Ceiling`, `Navigation`, `Autosave`,
 //!   `Ring`, `Sketch`, `Airbrush`, `Coats`: every one is a control of one
 //!   panel or bar, used by a person now.
-//! * `Help` and `CloseAnswered`: the same, of a card.
+//! * `Help`, `Preferences` and `Shortcuts`: the same, of a card.
 //!
 //! An answer that comes back later, put inside one of them, is what splits
 //! it. A key is asked whether it waits for the next key
@@ -56,13 +57,14 @@
 //! ([`does_nothing_itself`]).
 
 use crate::app::{
-    AfterFetch, BrushMessage, BugReportMessage, ConfirmChoice, DecalMessage, DocumentMessage,
-    ExportMessage, FieldMessage, FitTestMessage, KeysMessage, LinkMessage, MapsMessage,
-    MaskMessage, ModelsMessage, OrientMessage, OutlinerMessage, PaintTouchMessage,
-    PenButtonMessage, ReferenceMessage, SaveMessage, ShelfMessage, SnipMessage, StudioMessage,
-    TitleBarMessage, TurnMessage, UpdateMessage, ViewMessage, WorkspaceMessage,
+    AfterFetch, BrushMessage, BugReportMessage, ConfirmChoice, CoresMessage, DecalMessage,
+    DocumentMessage, ExportMessage, FieldMessage, FitTestMessage, KeysMessage, LinkMessage,
+    MapsMessage, MaskMessage, ModelsMessage, OrientMessage, OutlinerMessage, PaintTouchMessage,
+    PenButtonMessage, PrintMessage, ReferenceMessage, SaveMessage, ScaleMessage, ShelfMessage,
+    SnipMessage, StudioMessage, TitleBarMessage, TurnMessage, UpdateMessage, ViewMessage,
+    WelcomeMessage, WorkspaceMessage,
 };
-use crate::message::{CoresMessage, Message, PointerEvent, ScaleMessage, TouchPhase};
+use crate::message::{Message, PointerEvent, TouchPhase};
 
 /// What kind of message one is, for the guards of `update`: every kind that
 /// some guard answers in a way of its own. What the guards ask is the
@@ -412,8 +414,8 @@ impl Message {
             | Message::Decal(DecalMessage::TakenIn(_)) => Class::TakenInHand,
             // Answers: a file picked, a download, a printer, a timing, what
             // a browser keeps, a picture of the window taken.
-            Message::PrinterAnswered(..)
-            | Message::PaletteSynced(..)
+            Message::Print(PrintMessage::Answered(..))
+            | Message::Print(PrintMessage::PaletteSynced(..))
             | Message::Update(UpdateMessage::Downloaded(..))
             | Message::Update(UpdateMessage::Installed(_, Err(_)))
             | Message::FitTest(FitTestMessage::Chosen(..))
@@ -456,7 +458,7 @@ impl Message {
             // of the tool put down.
             Message::ToolChanged(_) => Class::ToolChange,
             Message::Outliner(OutlinerMessage::RenameEdited(_)) => Class::Renaming,
-            Message::WelcomeClosed => Class::WelcomeShut,
+            Message::Welcome(WelcomeMessage::Closed) => Class::WelcomeShut,
             // The sculpts a browser keeps (`app/shelf.rs`): offered by the
             // welcome card, and about the document, whose name the card
             // offers to save under.
@@ -469,7 +471,7 @@ impl Message {
             // away a crash net unopened, and nothing of the document. The
             // net is taken away once no thread writes, which a save does.
             Message::Document(DocumentMessage::DiscardAutosave) => Class::NetDiscarded,
-            Message::PrinterChecked => Class::FromTheMenu,
+            Message::Print(PrintMessage::Checked) => Class::FromTheMenu,
             // The File menu's entry that puts the crash net in the
             // document's place, and the ones that keep the document.
             Message::Document(DocumentMessage::RecoverAutosave) => Class::NetRecovered,
@@ -478,7 +480,7 @@ impl Message {
             | Message::Shelf(ShelfMessage::ToComputer) => Class::MenuKeeps,
             // An export, and the 3MF a slicer is handed, bake the colours
             // the films are put together into, so they are finished first.
-            Message::Export(ExportMessage::Requested(_)) | Message::OpenInSlicer => Class::MenuExports,
+            Message::Export(ExportMessage::Requested(_)) | Message::Print(PrintMessage::SlicerOpened) => Class::MenuExports,
             // The file an export is written to: an answer, about the
             // document.
             Message::Export(ExportMessage::Chosen(..)) => Class::ExportTo,
@@ -504,7 +506,7 @@ impl Message {
                 | ShelfMessage::Download(_)
                 | ShelfMessage::Delete(_),
             ) => Class::Action,
-            Message::PaletteSyncRequested
+            Message::Print(PrintMessage::PaletteSyncRequested)
             | Message::BugReport(BugReportMessage::Opened)
             | Message::BugReport(BugReportMessage::Edited(..))
             | Message::BugReport(BugReportMessage::DetailToggled(..))
@@ -517,7 +519,7 @@ impl Message {
             | Message::Brush(BrushMessage::PatternScale(..))
             | Message::Brush(BrushMessage::PatternDepth(..))
             | Message::Radial(..)
-            | Message::DynamicRadiusToggled(..)
+            | Message::Brush(BrushMessage::DynamicRadius(..))
             | Message::PressedNothing
             | Message::Orient(OrientMessage::Face(..))
             | Message::Facing(..)
@@ -540,10 +542,8 @@ impl Message {
             | Message::Keys(KeysMessage::Cleared)
             | Message::Keys(KeysMessage::Reset)
             | Message::PressedElsewhere
-            | Message::PreferencesOpened
-            | Message::PreferencesClosed
-            | Message::ShortcutsOpened
-            | Message::ShortcutsClosed
+            | Message::Preferences(..)
+            | Message::Shortcuts(..)
             | Message::LongWorkStopped
             | Message::Help(..)
             | Message::About(..)
@@ -557,13 +557,13 @@ impl Message {
             | Message::ResetPressurePeak
             | Message::Document(DocumentMessage::RecentCleared)
             | Message::Document(DocumentMessage::RecentForgotten(..))
-            | Message::WelcomeOpened
+            | Message::Welcome(WelcomeMessage::Opened)
             | Message::Update(UpdateMessage::DownloadRequested)
             | Message::Update(UpdateMessage::RevertRequested)
             | Message::Update(UpdateMessage::InstallPressed)
             | Message::Update(UpdateMessage::CheckSet(..))
             | Message::Link(LinkMessage::Opened(..))
-            | Message::WelcomeOnStartupSet(..)
+            | Message::Welcome(WelcomeMessage::OnStartupSet(..))
             | Message::Size(..)
             | Message::TitleBar(TitleBarMessage::Dragged)
             | Message::TitleBar(TitleBarMessage::DoubleClicked)
@@ -573,7 +573,6 @@ impl Message {
             | Message::Save(SaveMessage::WaitAnswered(_))
             | Message::SpaceMouse(..)
             | Message::SectionToggled(..)
-            | Message::PreferencesFolded(..)
             | Message::View(ViewMessage::StatsToggled)
             // The rebuild banner's button, pressed (issue 488).
             | Message::View(ViewMessage::Rebuilt)
@@ -624,7 +623,7 @@ impl Message {
             | Message::Maps(MapsMessage::Requested)
             | Message::Workbench(..)
             | Message::Measure(..)
-            | Message::TextureSizeChanged(..)
+            | Message::Export(ExportMessage::TextureSize(..))
             | Message::View(ViewMessage::FlatPaintToggled)
             | Message::View(ViewMessage::PaintToggled)
             | Message::View(ViewMessage::CavityToggled)

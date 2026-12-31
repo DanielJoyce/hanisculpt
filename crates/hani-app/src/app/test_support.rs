@@ -269,7 +269,7 @@ pub(super) fn with_ball(radius_mm: f32) -> Hani {
 /// projection changed and no more, a view would be at the distance of
 /// whichever test, or case of a property, went before.
 pub(super) fn ball_seen(app: &mut Hani, orthographic: bool) {
-    update(app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
+    update(app, Message::Lens(crate::app::LensMessage::Perspective(!orthographic)));
     app.open_under(app.camera.lens(), MODEL_RADIUS_MM);
 }
 

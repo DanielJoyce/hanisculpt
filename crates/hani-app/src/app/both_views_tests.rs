@@ -8,7 +8,7 @@
 
 use super::test_support::*;
 use super::*;
-use crate::message::{LensMessage, PointerEvent, TouchPhase};
+use crate::message::{PointerEvent, TouchPhase};
 use glam::{IVec3, Vec2, Vec3};
 use hani_core::BrushKind;
 use iced::Vector;

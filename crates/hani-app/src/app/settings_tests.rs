@@ -12,7 +12,6 @@
 use super::test_support::{app, app_of_its_own, app_over, update};
 use super::*;
 use crate::camera::Lens;
-use crate::message::{CoresMessage, DockWidthMessage, LensMessage, PenMessage, ScaleMessage};
 use crate::pen::{PenAction, PenButton};
 use crate::settings::{
     DOCK_WIDTH, FIELD_OF_VIEW, FreeLetter, INTERFACE_SCALE, MASK_FEATHER, PERSPECTIVE,
@@ -219,7 +218,6 @@ fn a_settings_file_not_ours_to_write_is_left_as_it_is_and_the_status_bar_says_wh
 #[test]
 fn two_copies_keep_what_each_changed() {
     use crate::app::PaintingMessage;
-    use crate::message::SpaceMouseSetting;
     use crate::settings::{FILM_POOLING, FILM_SPARKLE, PUCK_DEADZONE, PUCK_PAN_SPEED, Settings};
     let mut one = app_of_its_own();
     let mut other = app_over(one.places.clone());
@@ -241,7 +239,6 @@ fn two_copies_keep_what_each_changed() {
 /// change to one of its settings leaves the line of another as it was written.
 #[test]
 fn a_spacemouse_change_is_its_own_line_and_a_reset_is_all_of_them() {
-    use crate::message::SpaceMouseSetting;
     use crate::settings::{PUCK_DEADZONE, PUCK_STILL_AFTER, Settings};
     let mut one = app_of_its_own();
     let path = one.places.config_file("spacemouse.conf").expect("a settings folder");
@@ -272,7 +269,7 @@ fn a_spacemouse_file_that_did_not_read_is_left() {
     let found = b"format = 1\ndeadzone = 40 # \xff\n";
     std::fs::write(&path, found).unwrap();
     let mut app = app_over(places);
-    update(&mut app, Message::SpaceMouse(crate::message::SpaceMouseSetting::InvertAll));
+    update(&mut app, Message::SpaceMouse(crate::app::SpaceMouseSetting::InvertAll));
     assert_eq!(std::fs::read(&path).unwrap(), found, "written over");
     assert!(app.not_kept().is_some_and(|said| said.contains("spacemouse.conf")));
 }

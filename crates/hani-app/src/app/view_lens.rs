@@ -44,7 +44,7 @@ use iced::Element;
 
 use super::Hani;
 use crate::camera::{Lens, OrbitCamera};
-use crate::message::{LensMessage, Message};
+use crate::message::Message;
 use crate::settings::{
     Described, FIELD_OF_VIEW, FreeLetter, PERSPECTIVE, PERSPECTIVE_KEY, Settings,
 };
@@ -65,6 +65,22 @@ const PERSPECTIVE_TIP: &str =
 
 /// Why the field of view is greyed in an orthographic view.
 const NO_ANGLE: &str = "An orthographic view has no angle: turn Perspective on";
+
+/// The view's lens, from the View menu.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LensMessage {
+    /// The field of view, in degrees, as the number is dragged or typed:
+    /// set, and owed a write.
+    FieldOfView(f32),
+    /// The field of view's number let go, or entered: the setting written.
+    Kept,
+    /// The Perspective switch: on, a perspective view; off, orthographic.
+    Perspective(bool),
+    /// The key: the other projection.
+    Flipped,
+    /// The letter of that key, chosen.
+    KeyChosen(crate::settings::FreeLetter),
+}
 
 impl Hani {
     /// One message of the View menu's lens.

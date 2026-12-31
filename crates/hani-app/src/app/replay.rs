@@ -693,7 +693,10 @@ impl Hani {
 mod tests {
     use super::super::phases::Phase;
     use super::*;
-    use crate::app::{AddMessage, LayersMessage, PaintingMessage, ViewMessage, WorkspaceMessage};
+    use crate::app::{
+        AddMessage, LayersMessage, NavigationMessage, PaintingMessage, ViewMessage,
+        WorkspaceMessage,
+    };
     use crate::tablet::Tablet;
     use hani_core::testing::tally;
 
@@ -801,7 +804,7 @@ mod tests {
     /// another speed of zoom, they leave the same field.
     #[test]
     fn a_replay_does_not_go_by_the_settings_of_where_it_is_played() {
-        use crate::message::{NavigationMessage, TouchPhase};
+        use crate::message::TouchPhase;
         let size = SIZE;
         let points = [[400.0, 300.0], [412.0, 300.0], [430.0, 306.0], [448.0, 312.0]];
         let by_mouse = || {
@@ -833,7 +836,7 @@ mod tests {
             let path = directory.join("strokes.txt");
             let mut made = app();
             for message in [
-                Message::DynamicRadiusToggled(true),
+                Message::Brush(BrushMessage::DynamicRadius(true)),
                 Message::Navigation(NavigationMessage::ZoomSpeed(2.0)),
                 Message::Brush(BrushMessage::Radius(9.0)),
                 Message::Brush(BrushMessage::Strength(1.0)),

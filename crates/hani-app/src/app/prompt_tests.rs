@@ -396,7 +396,7 @@ fn the_welcome_screen_s_own_tick_leaves_it_up() {
     let mut app = app_of_its_own();
     assert!(app.settings.get(&WELCOME_SHOWN), "a first run does not show it");
     app.page = Some(Page::Welcome);
-    update(&mut app, Message::WelcomeOnStartupSet(false));
+    update(&mut app, Message::Welcome(WelcomeMessage::OnStartupSet(false)));
     assert_eq!(app.page, Some(Page::Welcome));
     assert!(!Settings::load(&app.places).get(&WELCOME_SHOWN), "it is not kept");
 }
@@ -586,14 +586,14 @@ fn a_file_menu_entry_chosen_closes_the_menu() {
 
 #[test]
 fn the_screens_own_controls_do_not_dismiss_it() {
-    assert!(!dismisses_the_welcome(&Message::WelcomeOnStartupSet(false)));
+    assert!(!dismisses_the_welcome(&Message::Welcome(WelcomeMessage::OnStartupSet(false))));
     // The update tick sits on the same card and must behave the same way.
     // It is deliberately in none of the three classifiers, exactly like the
     // tick beside it: an unlisted variant commits an in-flight rename and
     // disarms the gizmo, and that is what the sibling control already does.
     assert!(!dismisses_the_welcome(&Message::Update(UpdateMessage::CheckSet(false))));
     assert!(!dismisses_the_welcome(&Message::Update(UpdateMessage::CheckSet(true))));
-    assert!(!dismisses_the_welcome(&Message::WelcomeOnStartupSet(true)));
+    assert!(!dismisses_the_welcome(&Message::Welcome(WelcomeMessage::OnStartupSet(true))));
     assert!(
         !dismisses_the_welcome(&Message::Link(LinkMessage::Opened(
             crate::links::RELEASE_PAGE.into()
@@ -605,7 +605,7 @@ fn the_screens_own_controls_do_not_dismiss_it() {
     assert!(dismisses_the_welcome(&Message::Document(DocumentMessage::NewSculpt)));
     assert!(dismisses_the_welcome(&Message::Document(DocumentMessage::OpenRequested)));
     assert!(dismisses_the_welcome(&Message::Document(DocumentMessage::ImportRequested)));
-    assert!(dismisses_the_welcome(&Message::WelcomeClosed));
+    assert!(dismisses_the_welcome(&Message::Welcome(WelcomeMessage::Closed)));
 }
 
 /// No shortcut may reach the document through the welcome screen.

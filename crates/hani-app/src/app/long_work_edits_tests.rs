@@ -502,7 +502,7 @@ fn a_merge_leaves_in_hand_what_was_taken_up_meanwhile() {
 fn a_merge_leaves_a_dynamic_brush_the_size_it_was() {
     let mut app = Work::Merge.ready();
     app.doc.active_volume_mut().seed_sphere(glam::Vec3::X * 12.0, 6.0);
-    update(&mut app, Message::DynamicRadiusToggled(true));
+    update(&mut app, Message::Brush(BrushMessage::DynamicRadius(true)));
     let hold = app.long_work.hold_the_next();
     Work::Merge.press(&mut app);
     let target = another(&app);

@@ -16,6 +16,7 @@ use iced::widget::{button, column, container, opaque, row, space, text};
 use iced::{Alignment, Element, Length, Padding};
 
 use super::Hani;
+use super::top_card::Page;
 use crate::app::{ConfirmChoice, SaveMessage};
 use crate::message::Message;
 use crate::theme;
@@ -60,7 +61,23 @@ const SHORTCUTS: [(&str, &str); 28] = [
     (SNIP_KEY, "Snip a part of the window to report"),
 ];
 
+/// The page of every key and held modifier, opened and shut.
+#[derive(Debug, Clone)]
+pub enum ShortcutsMessage {
+    /// Help, Keyboard shortcuts: every key and held modifier, on a card.
+    Opened,
+    Closed,
+}
+
 impl Hani {
+    /// What a message of the page of keys does.
+    pub(super) fn shortcuts_changed(&mut self, message: ShortcutsMessage) {
+        match message {
+            ShortcutsMessage::Opened => self.open_page(Page::Shortcuts),
+            ShortcutsMessage::Closed => self.close_page(Page::Shortcuts),
+        }
+    }
+
     /// What the status bar's line says, and whether it is a refusal: what
     /// [`Hani::status_bar`] draws.
     pub(super) fn status_line(&self) -> (&str, bool) {
@@ -133,7 +150,7 @@ impl Hani {
                 row![
                     text("Keyboard shortcuts").size(theme::TITLE_SIZE).color(theme::TEXT),
                     space().width(Length::Fill),
-                    crate::ui::close_button(Message::ShortcutsClosed),
+                    crate::ui::close_button(Message::Shortcuts(ShortcutsMessage::Closed)),
                 ]
                 .align_y(Alignment::Center),
                 row![
@@ -283,6 +300,7 @@ pub(super) fn modal_layer<'a>(card: impl Into<Element<'a, Message>>) -> Element<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::PreferencesMessage;
     use crate::app::test_support::escape;
     use crate::app::{
         KeysMessage, OutlinerMessage, PanelSection, TopMenu, Workspace, WorkspaceMessage,
@@ -303,8 +321,14 @@ mod tests {
         let mut app = app();
         app.page = None;
         for (open, close) in [
-            (Message::PreferencesOpened, Message::PreferencesClosed),
-            (Message::ShortcutsOpened, Message::ShortcutsClosed),
+            (
+                Message::Preferences(PreferencesMessage::Opened),
+                Message::Preferences(PreferencesMessage::Closed),
+            ),
+            (
+                Message::Shortcuts(ShortcutsMessage::Opened),
+                Message::Shortcuts(ShortcutsMessage::Closed),
+            ),
         ] {
             update(&mut app, Message::TopMenuToggled(TopMenu::Edit));
             update(&mut app, open.clone());

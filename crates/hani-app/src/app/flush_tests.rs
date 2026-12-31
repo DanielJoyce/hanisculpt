@@ -9,8 +9,10 @@
 use super::super::lighting::{LightingMessage, LightingState};
 use super::super::test_support::{Scratch, app_of_its_own, update, with_an_update};
 use super::*;
-use crate::app::{PaintingMessage, TitleBarMessage, UpdateMessage, ViewMessage, WorkbenchMessage};
-use crate::message::{DockWidthMessage, SpaceMouseSetting};
+use crate::app::{
+    DockWidthMessage, PaintingMessage, SpaceMouseSetting, TitleBarMessage, UpdateMessage,
+    ViewMessage, WorkbenchMessage,
+};
 
 fn close(app: &mut Hani) {
     update(app, Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
