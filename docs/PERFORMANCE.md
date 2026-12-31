@@ -1464,20 +1464,21 @@ The charts drawn on the final tree match round two's to the pixel
 
 #### What a drybrush and a sponge missed (2026-12-31, issues 239 and 240)
 
-A second, shorter reading of how convex the surface is, and for a ball wide enough a
-third flood for it. `shape_costs`, the figure at 0.1 mm, four threads, the build machine
+A second, shorter reading of how convex the surface is, and for balls over 1 mm and under
+3.2 a third flood for it. `shape_costs`, the figure at 0.1 mm, four threads, the build machine
 (4 cores, nothing beside it), two runs of each:
 
 | | Before | After |
 |---|---:|---:|
-| The relief of a ball of 0.5 mm | 654, 660 ms | 674, 677 ms |
-| Of 1 mm | 155, 148 ms | 153, 157 ms |
-| Of 2 mm | 51, 51 ms | 61, 64 ms |
+| The relief of a ball of 0.5 mm | 636, 644 ms | 659, 655 ms |
+| Of 1 mm | 152, 148 ms | 151, 152 ms |
+| Of 2 mm | 51, 53 ms | 60, 59 ms |
 | What each holds | 13.3, 3.3, 0.8 MB | the same |
-| A drybrush stamp, 5 mm | 22.7, 23.3 ms | 24.2, 25.6 ms |
-| A sponge stamp, 5 mm | 22.8, 23.4 ms | 23.4, 25.2 ms |
+| A drybrush stamp, 5 mm | 23.1, 24.3 ms | 23.9, 23.2 ms |
+| A sponge stamp, 5 mm | 23.4, 24.1 ms | 23.1, 24.2 ms |
 
-The two readings are kept as two halves of the word one had. **Not done:** the flood is
+A ball of 2 mm pays about a seventh more, for the flood, and one of 0.5 about a fortieth;
+the rest is within the spread. The two readings are kept as two halves of the word one had. **Not done:** the flood is
 made for a wash's ball too, which does not read it.
 
 ### Smooth that reaches, and Smooth all over (2026-11-29)

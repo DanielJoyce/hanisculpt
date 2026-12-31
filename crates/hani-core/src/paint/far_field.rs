@@ -1366,7 +1366,8 @@ const NO_CRESTS_FROM_A_VOXEL_OF: (f32, f32) = (0.15, 0.2);
 
 /// How much more convex a crest has to read by the short stencil than by the
 /// long one to count: on a form broad enough for the long one they say the
-/// same, and the short one's reading is the rougher.
+/// same, and the short one's reading is the rougher: at a half, the flat off a
+/// close row on a tilted slab read 0.46 by a ball of 1 mm, and at this 0.40.
 const CREST_OVER: f32 = 0.8;
 
 /// The same where the short stencil reads the surface closed: less, as it is

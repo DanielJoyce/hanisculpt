@@ -1900,9 +1900,19 @@ folds; `charts_of_the_paints_on_what_was_missed` and `_on_folds` make them.
   line, lips and all. A drybrush and a sponge read it over a quarter as well
   (`Rolled::crest`). A film does not: it was tried, and a contrast went from
   pale to dark on a rod with nothing between.
+* **By size.** The second reading is of the surface as it is for brushes up to
+  2 mm, closed by a ball half the small one's size from 2.8, and between the
+  two from one to the other. It goes out between brushes of 5 and 6.4 mm, and
+  between voxels of 0.15 and 0.2 mm: past those the lattice, or the field,
+  cannot hold a fine line, and its broken floor read as crests on the flat
+  beside it. So it is a small drybrush that finds the lips of a line 0.15 mm
+  wide, one up to about 2.5 mm; a larger one does or does not by where the
+  line falls on the lattice.
 * Tried and dropped: that second reading of the surface as it is at every
   size, by which a 4 mm drybrush painted the flat between fine lines in blocks;
-  and the balls' centres moved onto the curve, which changed nothing.
+  the balls' centres moved onto the curve, which changed nothing; and the
+  second reading by a brush of 8 mm, which painted the flat up to a
+  millimetre off a line.
 
 On `shape_costs`' figure, 30 mm tall at 0.1 mm, painted all over (105,005
 voxels at the surface, by how much of 255 each moved, measured):
@@ -1911,14 +1921,17 @@ voxels at the surface, by how much of 255 each moved, measured):
 |---|---:|---:|
 | A wash, 1 mm and 2 mm of reach | 2.1 %, 19.3 % | none, 0.3 % |
 | A contrast, 1 mm | 0.1 % | none |
-| A drybrush of 1, 2 and 4 mm | 1.1, 6.7, 12.2 % | 0.8, 4.8, 8.8 % |
+| A drybrush of 1, 2 and 4 mm | 1.0, 6.4, 10.1 % | 0.7, 4.5, 6.7 % |
 | A sponge of 2, 4 and 8 mm | none, 2.0, 12.8 % | none, none, 0.4 % |
 
 Not done: the middle of a flat top is nowhere near an edge to a brush narrower
 than it, and a drybrush leaves it, where a real one would touch it; that wants
-another reading of what a top is (issue 256). A 4 mm drybrush leaves a few
-specks beside a wavy line, and misses tubes 0.8 mm thick and 0.2 mm apart
-where they fall just so on the lattice. A corner of a plate still reads
+another reading of what a top is (issue 256). A drybrush of about 3 mm finds
+no lips on a fine line, and one of 3.4 to 5 misses tubes 0.8 mm thick and
+0.2 mm apart where they fall just so on the lattice. Over a voxel of 0.2 mm
+and up, and by a brush over 6.4, close forms and lips are caught as they
+were. A small brush catches fine roughness more than it did. On a slab tilted
+to the lattice a drybrush can leave a speck beside a close row of lines. A corner of a plate still reads
 0.12 mm deep under an 8 mm brush, half of what it did.
 
 ### After use: the paint designer, and a picture of each paint (2026-11-25)

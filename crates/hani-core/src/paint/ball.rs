@@ -1885,7 +1885,11 @@ mod tests {
                 (high.max(-line) / voxel).clamp(INSIDE, OUTSIDE)
             });
             volume.take_dirty(&mut Vec::new());
-            for ball in [1.2_f32, 1.4, 2.8, 4.0] {
+            for ball in [1.0_f32, 1.2, 1.4, 2.8, 4.0] {
+                // By the smallest, 0.53 of the convexity itself at 0.25.
+                if voxel > 0.2 && ball < 1.1 {
+                    continue;
+                }
                 let relief = volume.relief_over(ball, &asked);
                 for index in 0..1600 {
                     let (x, z) = ((index % 40 - 20) as f32 * 0.09, (index / 40 - 20) as f32 * 0.09);

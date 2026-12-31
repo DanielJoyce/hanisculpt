@@ -121,8 +121,9 @@ than it is wide goes as dark as a broad fold, a crest as round as the ball
 or sharper is pale, and a flat between fine lines stays a flat. *Pooling*
 is how fast the depth turns into tone. A drybrush is a ball half the
 brush's size: it catches what is convex at that size where the ball can
-reach, so a small brush catches the fine edges and a large one the crests
-of broad forms as well, thin ones too, and *Catches* is how convex the
+reach, so a small brush catches the fine edges, the lips of a fine line
+and the tops of folds that lie close together among them, and a large one
+the crests of broad forms as well, thin ones too, and *Catches* is how convex the
 surface must be to take paint. A sponge is the same ball pressed on: what
 it cannot reach is spared by as much as *Into recesses* says the foam does
 not give, so a large sponge keeps out of crevices a small one gets into.
