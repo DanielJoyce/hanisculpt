@@ -16,10 +16,10 @@ use super::super::test_support::{
 use super::super::{DragKind, Hani, Tool};
 use crate::app::adding::Insert;
 use crate::app::maps::MapOf;
+use crate::app::{ConfirmChoice, DocumentMessage, SaveMessage};
 use crate::devices::spacemouse::ButtonAction;
 use crate::message::{
-    AddMessage, ConfirmChoice, LensMessage, Message, PointerButton, PointerEvent, StudioMessage,
-    Workspace,
+    AddMessage, LensMessage, Message, PointerButton, PointerEvent, StudioMessage, Workspace,
 };
 use crate::pen::{PenAction, PenButton};
 use hani_core::BrushKind;
@@ -370,7 +370,10 @@ fn nothing_held_reaches_another_sculpt() {
     let folder = Scratch::new("584-open");
     let path = folder.join("plain.hani");
     with_ball(6.0).save_project(&path);
-    for asked in [Message::NewSculpt, Message::OpenChosen(Some(path))] {
+    for asked in [
+        Message::Document(DocumentMessage::NewSculpt),
+        Message::Document(DocumentMessage::OpenChosen(Some(path))),
+    ] {
         let fresh = {
             let mut app = with_ball(8.0);
             app.unsaved = false;
@@ -389,7 +392,10 @@ fn nothing_held_reaches_another_sculpt() {
             nothing_is_held(&app, &case);
             if stroke {
                 assert_eq!(app.history.stats().undo_entries, 1, "{case}");
-                update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+                update(
+                    &mut app,
+                    Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)),
+                );
             }
             assert_eq!(app.history.stats().undo_entries, 0, "{case}");
             update(&mut app, moved(end()));

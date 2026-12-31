@@ -106,7 +106,7 @@ pub(super) fn with_field(app: &mut Hani, volume: hani_core::Volume) {
 
 /// The Detail control pressed for `voxel_size`, and its answer in place.
 pub(super) fn resampled_to(app: &mut Hani, voxel_size: f32) {
-    update(app, Message::Resample(voxel_size));
+    update(app, Message::Size(SizeMessage::Resample(voxel_size)));
     settle_long_work(app);
     assert_eq!(app.doc.voxel_size(), voxel_size, "the resample was not taken: {}", app.status);
 }
@@ -137,7 +137,7 @@ pub(super) fn wait_out_the_interval(app: &mut Hani) {
     interval_and_pause_gone_by(app);
     update(app, Message::Wake);
     app.autosave.writer.settle_or_fail();
-    update(app, Message::SaveAnswered);
+    update(app, Message::Save(SaveMessage::Answered));
 }
 
 /// The writing thread, kept busy until this is dropped, so that a save or an
@@ -402,26 +402,26 @@ pub(super) fn with_a_deleted_body_next_to_go(app: &mut Hani) {
 /// Merge Down pressed, and what came of it in place: the merge, or nothing
 /// where it asks first or is refused.
 pub(super) fn merge_down(app: &mut Hani) {
-    update(app, Message::BodyMergedDown);
+    update(app, Message::Outliner(OutlinerMessage::MergedDown));
     land_what_was_begun(app);
 }
 
 /// Split's button pressed, and its card up if the body in hand is in parts.
 pub(super) fn look_for_parts(app: &mut Hani) {
-    update(app, Message::BodySplit);
+    update(app, Message::Outliner(OutlinerMessage::Split));
     land_what_was_begun(app);
 }
 
 /// The body in hand split into its loose parts, card and all.
 pub(super) fn split_into_parts(app: &mut Hani) {
     look_for_parts(app);
-    update(app, Message::BodySplitConfirmed);
+    update(app, Message::Outliner(OutlinerMessage::SplitConfirmed));
     land_what_was_begun(app);
 }
 
 /// The body in hand split along its mask, and its halves in place.
 pub(super) fn split_the_mask_off(app: &mut Hani) {
-    update(app, Message::BodySplitMasked);
+    update(app, Message::Mask(MaskMessage::SplitOff));
     land_what_was_begun(app);
 }
 
@@ -430,8 +430,8 @@ pub(super) fn split_the_mask_off(app: &mut Hani) {
 pub(super) fn amount_step(amount: f32) -> Message {
     Message::FieldSet(
         "mask.amount".into(),
-        Box::new(Message::MaskAmountChanged(amount)),
-        crate::ui::Release::Owed(Box::new(Message::MaskAmountReleased)),
+        Box::new(Message::Mask(MaskMessage::AmountChanged(amount))),
+        crate::ui::Release::Owed(Box::new(Message::Mask(MaskMessage::AmountReleased))),
     )
 }
 
@@ -596,11 +596,13 @@ impl PlacesIn for Scratch {
 
 /// Build what a finished import delivers, with a chosen guess about which
 /// way the mesh's own up pointed.
-pub(super) fn imported_with(resting_up: Option<hani_core::Facing>) -> crate::message::Imported {
+pub(super) fn imported_with(
+    resting_up: Option<hani_core::Facing>,
+) -> crate::app::document_io::Imported {
     let mut volume = hani_core::Volume::new(0.5);
     volume.seed_sphere(Vec3::new(0.0, 20.0, 0.0), 6.0);
     volume.mark_everything_dirty();
-    crate::message::Imported {
+    crate::app::document_io::Imported {
         volume,
         report: hani_core::voxelise::VoxeliseReport::default(),
         source: std::path::PathBuf::from("nightwing.obj"),

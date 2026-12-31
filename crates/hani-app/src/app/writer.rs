@@ -30,6 +30,7 @@ use hani_core::project::{Outline, ProjectError};
 use hani_core::{Document, ProjectState};
 use iced::Task;
 
+use crate::app::SaveMessage;
 use crate::files::{Finished, Replacement};
 use crate::message::Message;
 
@@ -86,7 +87,7 @@ impl Writer {
     /// Do `write` on a thread of its own, once the write before it is over.
     /// Two never run at one time, and the caller waits for neither. The task
     /// handed back is the word that it is over, which comes however it ends,
-    /// with no thread to do it too: [`Message::SaveAnswered`].
+    /// with no thread to do it too: [`SaveMessage::Answered`].
     pub(super) fn start<Write: FnOnce() + Send + 'static>(
         &self,
         name: &str,
@@ -116,7 +117,7 @@ impl Writer {
             // nobody to give it ([`nobody_answered`]).
             Err(error) => log::error!("could not start the thread for {name}: {error}"),
         }
-        Task::perform(nudged, |_| Message::SaveAnswered)
+        Task::perform(nudged, |_| Message::Save(SaveMessage::Answered))
     }
 
     /// Wait until no thread is writing. For the moments a file is about to be

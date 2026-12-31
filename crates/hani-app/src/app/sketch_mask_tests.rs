@@ -494,7 +494,7 @@ fn an_open_line_adds_and_with_ctrl_erases_its_side() {
     assert!(app.status.starts_with("masked"), "{}", app.status);
 
     let mut app = mask_straight_on(Some(Shape::Line));
-    update(&mut app, Message::MaskAllApplied);
+    update(&mut app, Message::Mask(MaskMessage::AllApplied));
     assert_eq!(right_and_left(&app), (255, 255), "Mask All");
     app.control = true;
     drawn_and_released(&mut app, &line);
@@ -513,7 +513,7 @@ fn a_closed_shape_adds_and_with_ctrl_erases_its_inside() {
     assert_eq!((protection(&app, inside), protection(&app, outside)), (255, 0), "{}", app.status);
 
     let mut app = mask_straight_on(Some(Shape::Freehand));
-    update(&mut app, Message::MaskAllApplied);
+    update(&mut app, Message::Mask(MaskMessage::AllApplied));
     app.control = true;
     drawn_and_released(&mut app, &ring);
     assert_eq!((protection(&app, inside), protection(&app, outside)), (0, 255), "{}", app.status);
@@ -534,7 +534,7 @@ fn erasing_nothing_and_adding_to_a_full_mask_change_nothing() {
     assert!(app.status.starts_with("nothing to unmask"), "{}", app.status);
 
     let mut app = mask_straight_on(Some(Shape::Line));
-    update(&mut app, Message::MaskAllApplied);
+    update(&mut app, Message::Mask(MaskMessage::AllApplied));
     let (bytes, entries) = (mask_bytes(&app), app.history.stats().undo_entries);
     drawn_and_released(&mut app, &line);
     assert!(mask_bytes(&app) == bytes, "adding to a full mask changed it");
@@ -691,7 +691,7 @@ fn a_line_up_is_put_down_when_the_tool_strip_workspace_or_document_changes() {
         ("shape", Message::Sketch(SketchMessage::MaskShape(Some(Shape::Freehand)))),
         ("brush", Message::Sketch(SketchMessage::MaskShape(None))),
         ("workspace", Message::WorkspaceChosen(Workspace::Paint)),
-        ("document", Message::NewSculpt),
+        ("document", Message::Document(DocumentMessage::NewSculpt)),
     ];
     for (case, change) in changes {
         let mut app = a_line_up_in_edit(Shape::Line);

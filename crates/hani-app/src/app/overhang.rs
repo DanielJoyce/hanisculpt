@@ -171,8 +171,9 @@ pub(super) fn summary(bodies: &[hani_core::ExportedBody], steepest: f32) -> Stri
 mod tests {
     use super::*;
     use crate::app::workbench::Piece;
+    use crate::app::{ExportFormat, OutlinerMessage};
+    use crate::message::FormMessage;
     use crate::message::WorkbenchMessage;
-    use crate::message::{ExportFormat, FormMessage};
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -264,7 +265,7 @@ mod tests {
         let low = app.doc.add_body("Low", low);
         let under_both = published(&mut app)[1];
         assert!((under_both - (-55.0 + overhang::FIRST_LAYER_MM)).abs() < 0.1, "{under_both}");
-        update(&mut app, Message::BodyVisibilityToggled(low));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(low)));
         assert!((published(&mut app)[1] - before).abs() < 0.05, "a hidden body held the plate");
 
         // The crease view's two numbers still go beside the overhang's two.

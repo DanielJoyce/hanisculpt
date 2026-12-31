@@ -14,7 +14,7 @@ use super::super::test_support::*;
 use super::super::*;
 use super::*;
 use crate::files::is_part;
-use crate::message::{LayersMessage, PaintTouch, PaintingMessage, WaitChoice, WorkbenchMessage};
+use crate::message::{LayersMessage, PaintTouch, PaintingMessage, WorkbenchMessage};
 use hani_core::testing::Scratch;
 
 /// Every file in `folder`, by its name.
@@ -81,7 +81,7 @@ pub(in crate::app) fn held_export(
     folder: &Path,
 ) -> long_work::Hold {
     let hold = app.long_work.hold_the_next();
-    update(app, Message::ExportChosen(format, Some(target(folder, format))));
+    update(app, Message::Export(ExportMessage::Chosen(format, Some(target(folder, format)))));
     assert!(app.long_work.is_running(), "no export was begun: {}", app.status);
     hold
 }
@@ -127,16 +127,16 @@ fn an_export_is_of_the_press_whatever_is_done_after_it() {
             update(&mut app, Message::Undo);
             update(&mut app, Message::Undo);
             update(&mut app, Message::Undo);
-            update(&mut app, Message::ExportDetailChanged(ExportDetail::Fine));
+            update(&mut app, Message::Export(ExportMessage::DetailChanged(ExportDetail::Fine)));
             update(&mut app, Message::TextureSizeChanged(1024));
             app.palette.slots.truncate(1);
             update(&mut app, Message::Lighting(LightingMessage::Material(Unpainted::Resin)));
             app.keep_lighting();
             update(&mut app, Message::Wake);
-            update(&mut app, Message::BodyDeleted);
+            update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
             assert_eq!(app.doc.body_count(), 1, "nothing was deleted: {}", app.status);
-            update(&mut app, Message::NewSculpt);
-            update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+            update(&mut app, Message::Document(DocumentMessage::NewSculpt));
+            update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
             assert!(app.confirm.is_none() && !app.unsaved, "no new sculpt: {}", app.status);
             let_go(&mut app, hold);
 
@@ -228,11 +228,11 @@ fn one_export_at_a_time_and_the_second_is_told_so() {
     let hold = held_export(&mut app, ExportFormat::Stl, &folder);
     let second = folder.join("second.obj");
     for asked in [
-        Message::ExportChosen(ExportFormat::Obj, Some(second.clone())),
-        Message::ExportRequested(ExportFormat::Obj),
-        Message::Export(ExportFormat::Obj),
-        Message::FitTestChosen(Some(second.clone())),
-        Message::Resample(1.0),
+        Message::Export(ExportMessage::Chosen(ExportFormat::Obj, Some(second.clone()))),
+        Message::Export(ExportMessage::Requested(ExportFormat::Obj)),
+        Message::Export(ExportMessage::Pressed(ExportFormat::Obj)),
+        Message::FitTest(FitTestMessage::Chosen(Some(second.clone()))),
+        Message::Size(SizeMessage::Resample(1.0)),
     ] {
         app.status = Status::default();
         let what = format!("{asked:?}");
@@ -419,7 +419,7 @@ fn another_document_does_not_wait_for_an_export() {
     let mut app = with_ball(6.0);
     let hold = held_export(&mut app, ExportFormat::Stl, &folder);
     let document = app.document;
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
     assert_ne!(app.document, document, "New waited: {}", app.status);
     let_go(&mut app, hold);
     assert!(app.status.starts_with("exported"), "{}", app.status);
@@ -436,7 +436,7 @@ fn a_close_asks_about_the_work_before_it_waits_for_the_export() {
     let hold = held_export(&mut app, ExportFormat::Stl, &folder);
     update(&mut app, Message::CloseRequested(the_window()));
     assert!(app.confirm.is_some(), "nothing was asked: {}", app.status);
-    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+    update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     assert!(!app.is_leaving(), "it did not wait");
     let_go(&mut app, hold);
     assert!(app.is_leaving(), "the close did not go on: {}", app.status);
@@ -455,10 +455,10 @@ fn a_close_after_a_save_waits_for_the_export_too() {
         update(&mut app, Message::CloseRequested(the_window()));
         let busy = HeldBack::of(&app);
         let project = folder.join("model.hani");
-        update(&mut app, Message::SavedThenContinue(Some(project.clone())));
+        update(&mut app, Message::Save(SaveMessage::ThenContinue(Some(project.clone()))));
         let save = |app: &mut Hani| {
             app.autosave.writer.settle_or_fail();
-            update(app, Message::SaveAnswered);
+            update(app, Message::Save(SaveMessage::Answered));
         };
         if export_first {
             let_go(&mut app, hold);
@@ -550,7 +550,7 @@ fn a_close_can_be_told_not_to_wait_for_the_export() {
         }
         drop(hold);
     });
-    update(&mut app, Message::WaitAnswered(WaitChoice::GoOn));
+    update(&mut app, Message::Save(SaveMessage::WaitAnswered(WaitChoice::GoOn)));
     assert!(app.is_leaving(), "it waits still: {}", app.status);
     assert!(export.is_stopped());
     goes_on.join().expect("it let go");
@@ -756,7 +756,7 @@ fn without_threads_an_export_is_done_at_the_press() {
     let mut app = with_ball(6.0);
     app.long_work.threads = false;
     let path = target(&folder, ExportFormat::Stl);
-    update(&mut app, Message::ExportChosen(ExportFormat::Stl, Some(path.clone())));
+    update(&mut app, Message::Export(ExportMessage::Chosen(ExportFormat::Stl, Some(path.clone()))));
     assert!(path.is_file(), "nothing was written: {}", app.status);
     a_frame_and_its_answers(&mut app);
     assert!(app.status.starts_with("exported"), "{}", app.status);
@@ -786,7 +786,7 @@ fn what_an_export_costs() {
             app.export_detail = detail;
             let path = folder.join(format!("ball.{}", format.extension()));
             let began = Instant::now();
-            update(&mut app, Message::ExportChosen(format, Some(path.clone())));
+            update(&mut app, Message::Export(ExportMessage::Chosen(format, Some(path.clone()))));
             let held = began.elapsed();
             // Frames as a window asks for them, until the export has landed.
             let mut longest = Duration::ZERO;

@@ -830,11 +830,11 @@ fn no_tube_is_drawn_while_the_body_in_hand_is_not() {
     update(&mut app, Message::Frame);
     let tube = app.inserts.preview.clone();
     assert!(!tube.is_empty(), "no tube is drawn");
-    update(&mut app, Message::SoloEntered(other));
+    update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(other)));
     assert!(!app.active_is_drawn(), "the ball is still drawn");
     assert!(app.sketch.sketcher.editing(), "solo took the line down");
     assert!(app.inserts.preview.is_empty(), "a tube is drawn over a body not drawn");
-    update(&mut app, Message::SoloExited);
+    update(&mut app, Message::Outliner(OutlinerMessage::SoloExited));
     assert_eq!(app.inserts.preview, tube, "the tube did not come back");
 }
 

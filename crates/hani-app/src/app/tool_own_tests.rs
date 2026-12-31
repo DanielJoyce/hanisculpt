@@ -19,6 +19,7 @@ use super::super::takes::takes_tests::{Row, every_row, set_up_in};
 use super::super::test_support::{SIZE, app, centre_of_viewport, key_down, key_up, update};
 use super::super::{Hani, Tool};
 use super::{Own, Owner};
+use crate::app::DocumentMessage;
 use crate::message::{
     AddMessage, MeasureMessage, Message, PaintTouch, PointerEvent, Rail, SketchMessage,
     StudioMessage, Workspace,
@@ -370,7 +371,7 @@ fn a_kept_size_is_held_to_the_document_it_is_brought_out_on() {
     assert_eq!(app.brush.radius, 16.0, "the lattice of the fixture allows less than 16 mm");
     kind(&mut app, BrushKind::Draw);
     radius(&mut app, 2.0);
-    // The lattice alone, and not by `Message::Resample`, which would work the
+    // The lattice alone, and not by `SizeMessage::Resample`, which would work the
     // whole ball out again at a fifth of the size: what is held is asked of
     // the document in place, however it came to be so fine.
     app.doc = hani_core::Document::from_volume(hani_core::Volume::new(0.05)).into();
@@ -573,7 +574,7 @@ fn a_message_is_one_change_of_tool() {
         Message::Undo,
         Message::PreferencesOpened,
         Message::ShortcutsOpened,
-        Message::OpenChosen(Some(path)),
+        Message::Document(DocumentMessage::OpenChosen(Some(path))),
     ];
     let parts = [Insert::Shape(hani_core::solid::Form::Ball), Insert::Laid, Insert::Hung];
     let messages: Vec<Message> = rails
@@ -607,7 +608,7 @@ fn a_message_is_one_change_of_tool() {
             // tool in hand; and no other's.
             let sets_its_own = match message {
                 Message::RailChosen(Rail::Brush) => app.rail_last_brush.0.is_none(),
-                Message::OpenChosen(_) | Message::Studio(_) => true,
+                Message::Document(DocumentMessage::OpenChosen(_)) | Message::Studio(_) => true,
                 _ => false,
             };
             let (changed, first) = owns_changed_by(&mut app, |app| update(app, message.clone()));

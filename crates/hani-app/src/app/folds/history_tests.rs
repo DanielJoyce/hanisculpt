@@ -13,6 +13,7 @@ use proptest::prelude::*;
 
 use super::super::BooleanMessage;
 use super::Hani;
+use crate::app::OutlinerMessage;
 use crate::message::{
     CoatsMessage, LayersMessage, Message, PanelSection, PointerButton, PointerEvent,
     SpaceMouseSetting, StudioMessage, TopMenu, Workspace,
@@ -207,7 +208,10 @@ fn a_body_undone_and_redone_opens_nothing() {
             update(&mut app, Message::WorkspaceChosen(now));
             shut(&mut app, PanelSection::Bodies);
             let rows = app.doc.node_count();
-            update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+            update(
+                &mut app,
+                Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+            );
             assert_eq!(app.doc.node_count(), rows + 1, "{now:?}: no body was added");
             assert!(is_open(&app, PanelSection::Bodies), "{now:?}: the user's add left it shut");
             shut(&mut app, PanelSection::Bodies);
@@ -219,7 +223,7 @@ fn a_body_undone_and_redone_opens_nothing() {
             assert!(!is_open(&app, PanelSection::Bodies), "{road:?} in {now:?}: the redo");
 
             // Deleted, which opens nothing, and brought back by an undo.
-            update(&mut app, Message::BodyDeleted);
+            update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
             assert_eq!(app.doc.node_count(), rows, "{now:?}: the delete: {}", app.status);
             undo(&mut app, road);
             assert_eq!(app.doc.node_count(), rows + 1, "{road:?} in {now:?}: no body came back");
@@ -236,7 +240,10 @@ fn an_undo_in_another_workspace_opens_nothing_in_either() {
         let mut app = app();
         update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
         shut(&mut app, PanelSection::Bodies);
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         assert!(is_open(&app, PanelSection::Bodies), "the add left Transform's BODIES shut");
         shut(&mut app, PanelSection::Bodies);
         let rows = app.doc.node_count();
@@ -295,9 +302,12 @@ fn an_undo_that_takes_rows_away_shuts_nothing() {
     for road in ROADS {
         let mut app = app();
         update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let first = app.doc.nodes()[0].id;
-        update(&mut app, Message::BodySelected(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
         update(
             &mut app,
             Message::Boolean(BooleanMessage::WithBelow(hani_core::combine::BoolOp::Cut)),
@@ -332,7 +342,10 @@ fn an_undo_that_takes_rows_away_shuts_nothing() {
 #[test]
 fn the_history_holds_no_brush_map_or_paint() {
     let mut app = app();
-    update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+    update(
+        &mut app,
+        Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+    );
     let held = |app: &Hani| {
         let paints = app.painting.rack.rack().paints.len();
         (app.studio.presets.list.len(), app.inserts.maps.len(), paints)
@@ -425,15 +438,15 @@ proptest! {
             match add {
                 Add::Body(now) => {
                     update(&mut app, Message::WorkspaceChosen(now));
-                    update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+                    update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)));
                 }
                 Add::Copy(now) => {
                     update(&mut app, Message::WorkspaceChosen(now));
-                    update(&mut app, Message::BodyDuplicated);
+                    update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
                 }
                 Add::Group(now) => {
                     update(&mut app, Message::WorkspaceChosen(now));
-                    update(&mut app, Message::BodyGrouped);
+                    update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
                 }
                 Add::Layer => {
                     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));

@@ -24,7 +24,7 @@ use iced::touch;
 use iced::widget::shader;
 use iced::{Point, Rectangle, Vector};
 
-use crate::app::{SizingTarget, Tool};
+use crate::app::{MaskMessage, OutlinerMessage, SizingTarget, Tool};
 use crate::camera::OrbitCamera;
 use crate::message::{Message, PointerButton, PointerEvent, TouchPhase};
 use crate::navcube;
@@ -1056,9 +1056,9 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
             // you are on, and the alt form is the "show me everything again"
             // escape hatch for having hidden things and lost track of what.
             return Some(if alt {
-                Message::EveryBodyShown
+                Message::Outliner(OutlinerMessage::EveryBodyShown)
             } else {
-                Message::ActiveBodyVisibilityToggled
+                Message::Outliner(OutlinerMessage::ActiveVisibilityToggled)
             });
         }
         if command && !alt && character.eq_ignore_ascii_case("g") {
@@ -1070,7 +1070,11 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
             // arrives as "G" -- matching the lowercase form alone would make
             // ctrl+shift+G spell nothing at all, which is the bug this reads
             // as a typo.
-            return Some(if shift { Message::BodyUngrouped } else { Message::BodyGrouped });
+            return Some(if shift {
+                Message::Outliner(OutlinerMessage::Ungrouped)
+            } else {
+                Message::Outliner(OutlinerMessage::Grouped)
+            });
         }
         // Ctrl and 1 to 4: a workspace. The bare digits are the library's.
         if command
@@ -1141,7 +1145,7 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
         // The open mode's palette at the pointer. It was `b`; P for palette
         // since the modes each have one (`docs/WORKSPACES.md`).
         "p" => Some(Message::Studio(crate::message::StudioMessage::PaletteToggled)),
-        "h" => Some(Message::MaskPeekStarted),
+        "h" => Some(Message::Mask(MaskMessage::PeekStarted)),
         // Blender's and Nomad's own key for this, taken rather than invented.
         // It is the one keystroke that recovers ANY camera, however lost, and
         // it is the other half of letting the camera move freely at all.
@@ -2437,6 +2441,7 @@ mod apply_tests {
 #[cfg(test)]
 mod shortcut_tests {
     use super::*;
+    use crate::app::OutlinerMessage;
 
     /// Note the test target: `shortcut`, not a synthesised key event. This is
     /// a Wayland session, where XTEST key and pointer synthesis silently does
@@ -2587,10 +2592,16 @@ mod shortcut_tests {
     /// pair would simply never fire, with no error anywhere.
     #[test]
     fn ctrl_g_groups_and_ctrl_shift_g_ungroups_whatever_case_arrives() {
-        assert!(matches!(control("g"), Some(Message::BodyGrouped)));
-        assert!(matches!(control("G"), Some(Message::BodyGrouped)));
-        assert!(matches!(shortcut("G", true, true, false), Some(Message::BodyUngrouped)));
-        assert!(matches!(shortcut("g", true, true, false), Some(Message::BodyUngrouped)));
+        assert!(matches!(control("g"), Some(Message::Outliner(OutlinerMessage::Grouped))));
+        assert!(matches!(control("G"), Some(Message::Outliner(OutlinerMessage::Grouped))));
+        assert!(matches!(
+            shortcut("G", true, true, false),
+            Some(Message::Outliner(OutlinerMessage::Ungrouped))
+        ));
+        assert!(matches!(
+            shortcut("g", true, true, false),
+            Some(Message::Outliner(OutlinerMessage::Ungrouped))
+        ));
 
         // Bare `g` is unclaimed and must stay so, and ctrl+alt+G is not a
         // second spelling of either.

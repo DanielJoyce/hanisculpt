@@ -241,6 +241,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::OutlinerMessage;
     use crate::message::Message;
 
     fn update(app: &mut Hani, message: Message) {
@@ -250,7 +251,10 @@ mod tests {
     /// The first body and a cube, both in a folder.
     fn grouped() -> (Hani, NodeId, [NodeId; 2]) {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let cube = app.doc.active();
         let first = app.doc.nodes()[0].id;
         let (folder, _) = app.doc.group(first, "Pair").expect("room for a folder");
@@ -276,7 +280,7 @@ mod tests {
     fn a_folder_moves_as_one_and_is_undone_as_one() {
         let (mut app, folder, bodies) = grouped();
         update(&mut app, Message::ToolChanged(super::super::Tool::Transform));
-        update(&mut app, Message::BodySelected(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(folder)));
         assert_eq!(app.gizmo.map(|gizmo| gizmo.body), Some(folder), "{}", app.status);
         let before: Vec<Vec3> = bodies.iter().map(|body| middle(&app, *body)).collect();
 
@@ -306,9 +310,9 @@ mod tests {
     fn a_body_row_puts_the_folder_down() {
         let (mut app, folder, [first, _]) = grouped();
         update(&mut app, Message::ToolChanged(super::super::Tool::Transform));
-        update(&mut app, Message::BodySelected(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(folder)));
         assert_eq!(app.gizmo.map(|gizmo| gizmo.body), Some(folder));
-        update(&mut app, Message::BodySelected(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
         assert_eq!(app.gizmo.map(|gizmo| gizmo.body), Some(first));
     }
 

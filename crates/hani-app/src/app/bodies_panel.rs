@@ -11,6 +11,7 @@ use iced::{Alignment, Element, Length, Padding};
 
 use super::Hani;
 use super::cards::{answer_button, modal_layer};
+use crate::app::OutlinerMessage;
 use crate::icon;
 use crate::message::{Message, PanelSection};
 use crate::theme;
@@ -114,7 +115,7 @@ impl Hani {
                     .drawing(crate::ui::Drawing::Inline)
                     .fitted(theme::PAD_FIELD)
                     .quiet()
-                    .on_press(Message::SoloExited),
+                    .on_press(Message::Outliner(OutlinerMessage::SoloExited)),
             ]
             .align_y(Alignment::Center)
             .spacing(theme::S1)
@@ -281,14 +282,17 @@ impl Hani {
                 .drawing(crate::ui::Drawing::Inline)
                 .fitted(theme::PAD_BUTTON)
                 .lit(self.adding)
-                .on_press(Message::PrimitiveMenuToggled),
+                .on_press(Message::Outliner(OutlinerMessage::PrimitiveMenuToggled)),
             // Greyed rather than refusing on press: the last body cannot go,
             // and a button that looks pressable and is not teaches the user
             // that the application ignores them.
             crate::ui::icon_button(icon::IconName::Trash, "Delete this body")
                 .drawing(crate::ui::Drawing::Inline)
                 .fitted(theme::PAD_BUTTON)
-                .on_press_maybe((self.doc.body_count() > 1).then_some(Message::BodyDeleted)),
+                .on_press_maybe(
+                    (self.doc.body_count() > 1)
+                        .then_some(Message::Outliner(OutlinerMessage::Deleted))
+                ),
             // Always pressable, and REFUSING on press with the count in the
             // status line -- never greyed. Three reasons, in order of weight:
             //
@@ -311,7 +315,7 @@ impl Hani {
             crate::ui::icon_button(icon::IconName::Copy, "Duplicate")
                 .drawing(crate::ui::Drawing::Inline)
                 .fitted(theme::PAD_BUTTON)
-                .on_press(Message::BodyDuplicated),
+                .on_press(Message::Outliner(OutlinerMessage::Duplicated)),
             // Always pressable and refusing on press, for the three reasons
             // above -- and here the first of them is sharper still. Whether a
             // merge is legal is "is the next row a body at this depth", which
@@ -322,7 +326,7 @@ impl Hani {
             crate::ui::icon_button(icon::IconName::MergeDown, "Merge into the body below")
                 .drawing(crate::ui::Drawing::Inline)
                 .fitted(theme::PAD_BUTTON)
-                .on_press(Message::BodyMergedDown),
+                .on_press(Message::Outliner(OutlinerMessage::MergedDown)),
             // Always pressable and refusing on press, for the same three
             // reasons. Whether a split would do anything cannot be known
             // without walking every voxel of the body, which is the one thing
@@ -331,7 +335,7 @@ impl Hani {
             crate::ui::icon_button(icon::IconName::Split, "Split into its separate pieces")
                 .drawing(crate::ui::Drawing::Inline)
                 .fitted(theme::PAD_BUTTON)
-                .on_press(Message::BodySplit),
+                .on_press(Message::Outliner(OutlinerMessage::Split)),
         ]
         .spacing(theme::S2)
         .into()
@@ -349,7 +353,7 @@ impl Hani {
                     button(text(kind.label()).size(theme::LABEL_SIZE))
                         .width(Length::Fill)
                         .style(theme::tool_button)
-                        .on_press(Message::PrimitiveAdded(kind)),
+                        .on_press(Message::Outliner(OutlinerMessage::PrimitiveAdded(kind))),
                 )
             })
             .into()
@@ -497,7 +501,7 @@ impl Hani {
                     .drawing(crate::ui::Drawing::Inline)
                     .fitted(0.0)
                     .quiet()
-                    .on_press(Message::FolderCollapseToggled(node.id)),
+                    .on_press(Message::Outliner(OutlinerMessage::FolderCollapseToggled(node.id))),
             );
         }
 
@@ -518,8 +522,8 @@ impl Hani {
             Some(typed) => line.push(
                 text_input("name", typed)
                     .id(super::RENAME_FIELD)
-                    .on_input(Message::BodyRenameEdited)
-                    .on_submit(Message::BodyRenameSubmitted)
+                    .on_input(|text| Message::Outliner(OutlinerMessage::RenameEdited(text)))
+                    .on_submit(Message::Outliner(OutlinerMessage::RenameSubmitted))
                     .padding(theme::PAD_FIELD)
                     .size(theme::LABEL_SIZE)
                     .width(Length::Fill),
@@ -544,7 +548,7 @@ impl Hani {
                         .drawing(crate::ui::Drawing::Inline)
                         .fitted(theme::PAD_CHOICE)
                         .quiet()
-                        .on_press(Message::FolderDeleted(node.id)),
+                        .on_press(Message::Outliner(OutlinerMessage::FolderDeleted(node.id))),
                 );
         }
 
@@ -569,9 +573,9 @@ impl Hani {
                 // never lies about what it will do. Escape and the header
                 // indicator are the other two.
                 .on_press(if facts.soloed {
-                    Message::SoloExited
+                    Message::Outliner(OutlinerMessage::SoloExited)
                 } else {
-                    Message::SoloEntered(node.id)
+                    Message::Outliner(OutlinerMessage::SoloEntered(node.id))
                 }),
             );
         }
@@ -582,7 +586,7 @@ impl Hani {
                 .fitted(theme::PAD_CHOICE)
                 .quiet()
                 .ink(eye_ink)
-                .on_press(Message::BodyVisibilityToggled(node.id)),
+                .on_press(Message::Outliner(OutlinerMessage::VisibilityToggled(node.id))),
         );
 
         // Active outranks out-of-scope, and it has to: selecting a row solo is
@@ -612,7 +616,7 @@ impl Hani {
                 .center_y(Length::Fixed(row_h))
                 .style(background),
         )
-        .on_press(Message::BodySelected(node.id))
+        .on_press(Message::Outliner(OutlinerMessage::Selected(node.id)))
         // A DOUBLE click renames, and it is on the ROW rather than on the name.
         // `MouseArea::update` publishes `on_press` first and then the double
         // click (`mouse_area.rs:376-392`), so this selects the row AND starts
@@ -630,7 +634,7 @@ impl Hani {
         // *Deliberate shortcut:* this makes a double click on the THUMBNAIL
         // rename too, where Photoshop opens layer styles. Revisit when the
         // thumbnail gains an action of its own; drawing it gave it none.
-        .on_double_click(Message::BodyRenameBegan(node.id));
+        .on_double_click(Message::Outliner(OutlinerMessage::RenameBegan(node.id)));
 
         if !facts.dragging {
             // **No drag, no handler.** `on_move` takes a boxed closure, so
@@ -644,9 +648,11 @@ impl Hani {
         // crossing a row's edge, so the events that matter are the ones inside
         // a row rather than the ones between two.
         let area = area
-            .on_move(move |point| Message::BodyRowDragged {
-                over: index,
-                fraction: (point.y / row_h).clamp(0.0, 1.0),
+            .on_move(move |point| {
+                Message::Outliner(OutlinerMessage::RowDragged {
+                    over: index,
+                    fraction: (point.y / row_h).clamp(0.0, 1.0),
+                })
             })
             .interaction(if facts.refusing {
                 // The third indicator, and the one every shipped tree drag gets
@@ -728,10 +734,14 @@ impl Hani {
                 row![
                     answer_button(
                         "Delete",
-                        Some(Message::BodyDeleteConfirmed),
+                        Some(Message::Outliner(OutlinerMessage::DeleteConfirmed)),
                         theme::danger_button
                     ),
-                    answer_button("Cancel", Some(Message::BodyDeleteCancelled), theme::tool_button),
+                    answer_button(
+                        "Cancel",
+                        Some(Message::Outliner(OutlinerMessage::DeleteCancelled)),
+                        theme::tool_button
+                    ),
                 ]
                 .spacing(theme::S3),
             ]
@@ -776,8 +786,16 @@ impl Hani {
                 .size(theme::CAPTION_SIZE)
                 .color(theme::TEXT_MUTE),
                 row![
-                    answer_button("Merge", Some(Message::BodyMergeConfirmed), theme::danger_button),
-                    answer_button("Cancel", Some(Message::BodyMergeCancelled), theme::tool_button),
+                    answer_button(
+                        "Merge",
+                        Some(Message::Outliner(OutlinerMessage::MergeConfirmed)),
+                        theme::danger_button
+                    ),
+                    answer_button(
+                        "Cancel",
+                        Some(Message::Outliner(OutlinerMessage::MergeCancelled)),
+                        theme::tool_button
+                    ),
                 ]
                 .spacing(theme::S3),
             ]
@@ -849,8 +867,16 @@ impl Hani {
                 .size(theme::CAPTION_SIZE)
                 .color(theme::TEXT_MUTE),
                 row![
-                    answer_button("Split", Some(Message::BodySplitConfirmed), theme::danger_button),
-                    answer_button("Cancel", Some(Message::BodySplitCancelled), theme::tool_button),
+                    answer_button(
+                        "Split",
+                        Some(Message::Outliner(OutlinerMessage::SplitConfirmed)),
+                        theme::danger_button
+                    ),
+                    answer_button(
+                        "Cancel",
+                        Some(Message::Outliner(OutlinerMessage::SplitCancelled)),
+                        theme::tool_button
+                    ),
                 ]
                 .spacing(theme::S3),
             ]

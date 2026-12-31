@@ -9,6 +9,7 @@ use super::cut_tests::take_up_part_with_a_line;
 use super::row_tests::{app, drag, line, moved, update};
 use super::test_support::{land_what_was_begun, settle_long_work, with_ceiling};
 use super::{Hani, Insert, Tool};
+use crate::app::OutlinerMessage;
 use crate::message::{
     AddMessage, KeepMessage, MeasureMessage, Message, Rail, RevolveMessage, SketchMessage,
     StudioMessage, Workspace,
@@ -192,7 +193,7 @@ fn a_tool_pressed_for_still_gives_its_hint() {
 fn undo_and_redo_say_what_they_did() {
     let mut app = app();
     let name = app.active_body_name();
-    update(&mut app, Message::BodyDuplicated);
+    update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
     assert!(app.status.starts_with("duplicated"), "{}", app.status);
     let done = app.status.clone();
     let copy = app.active_body_name();
@@ -204,7 +205,7 @@ fn undo_and_redo_say_what_they_did() {
 
     // On the ball in the middle of the view, and not on the copy beside it.
     let original = app.doc.nodes()[0].id;
-    update(&mut app, Message::BodySelected(original));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(original)));
     drag(&mut app, &line([330.0, 300.0], [470.0, 300.0], 8), 1);
     update(&mut app, Message::Undo);
     assert_eq!(app.status, "undid: a stroke");
@@ -229,7 +230,7 @@ fn undo_names_the_split_it_takes_back() {
 #[test]
 fn undo_and_redo_with_nothing_left_say_so() {
     let mut app = app();
-    update(&mut app, Message::BodyDuplicated);
+    update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
     update(&mut app, Message::Undo);
     update(&mut app, Message::Undo);
     assert_eq!(app.status, "nothing to undo");

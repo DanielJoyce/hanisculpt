@@ -134,7 +134,7 @@ mod tests {
         Scratch, amount_step, app, app_with_unsaved_work, centre_of_viewport, digest, press,
         release, update, with_ball,
     };
-    use crate::message::{AfterFetch, ImportPayload, ShelfMessage};
+    use crate::message::{AfterFetch, ShelfMessage};
     use hani_core::PrimitiveKind;
 
     /// The ways from an answer to a document in the place of this one.
@@ -156,8 +156,8 @@ mod tests {
             update(
                 app,
                 match self {
-                    Road::Open => Message::OpenRequested,
-                    Road::Import => Message::ImportRequested,
+                    Road::Open => Message::Document(DocumentMessage::OpenRequested),
+                    Road::Import => Message::Document(DocumentMessage::ImportRequested),
                     Road::Shelf => Message::Shelf(ShelfMessage::Open("Kept".into())),
                 },
             );
@@ -169,11 +169,16 @@ mod tests {
                 Road::Open => {
                     let path = folder.join("chosen.hani");
                     with_ball(6.0).save_project(&path);
-                    update(app, Message::OpenChosen(Some(path)));
+                    update(app, Message::Document(DocumentMessage::OpenChosen(Some(path))));
                 }
                 Road::Import => {
-                    update(app, Message::ImportChosen(Some(folder.join("chosen.stl"))));
-                    update(app, Message::ImportLoaded(a_mesh_read()));
+                    update(
+                        app,
+                        Message::Document(DocumentMessage::ImportChosen(Some(
+                            folder.join("chosen.stl"),
+                        ))),
+                    );
+                    update(app, Message::Document(DocumentMessage::ImportLoaded(a_mesh_read())));
                 }
                 Road::Shelf => {
                     let bytes = with_ball(6.0).project_bytes().unwrap();
@@ -187,8 +192,8 @@ mod tests {
             update(
                 app,
                 match self {
-                    Road::Open => Message::OpenChosen(None),
-                    Road::Import => Message::ImportChosen(None),
+                    Road::Open => Message::Document(DocumentMessage::OpenChosen(None)),
+                    Road::Import => Message::Document(DocumentMessage::ImportChosen(None)),
                     Road::Shelf => fetched(Ok(None)),
                 },
             );
@@ -211,12 +216,12 @@ mod tests {
     }
 
     fn change(app: &mut Hani) {
-        update(app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
     }
 
     fn discard(app: &mut Hani) {
         assert!(app.confirm.is_some(), "nothing was asked");
-        update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+        update(app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     }
 
     /// Work done while the chooser is up is asked about when the file is
@@ -241,7 +246,10 @@ mod tests {
                 assert_eq!((app.documents, digest(&app)), (documents, work), "{road:?}");
                 assert!(app.document_unsaved(), "{road:?}");
 
-                update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Cancel));
+                update(
+                    &mut app,
+                    Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Cancel)),
+                );
                 assert_eq!((app.documents, digest(&app)), (documents, work), "{road:?}");
                 assert!(app.unsaved, "{road:?}: the work is marked saved");
                 assert!(!app.status.starts_with("importing"), "{road:?}: {}", app.status);
@@ -338,11 +346,19 @@ mod tests {
                 } else {
                     let missing = folder.join("missing");
                     match road {
-                        Road::Open => update(&mut app, Message::OpenChosen(Some(missing))),
+                        Road::Open => update(
+                            &mut app,
+                            Message::Document(DocumentMessage::OpenChosen(Some(missing))),
+                        ),
                         Road::Import => {
                             let failed =
                                 hani_core::import::read_path(&missing).map(|_| unreachable!());
-                            update(&mut app, Message::ImportLoaded(ImportPayload::new(failed)));
+                            update(
+                                &mut app,
+                                Message::Document(DocumentMessage::ImportLoaded(
+                                    ImportPayload::new(failed),
+                                )),
+                            );
                         }
                         Road::Shelf => update(&mut app, fetched(Err("no store".into()))),
                     }
@@ -351,7 +367,7 @@ mod tests {
                 assert!(app.confirm.is_none(), "{road:?}: asked with nothing to put there");
                 assert_eq!(digest(&app), work);
                 assert!(app.unsaved && app.let_go.is_none(), "{road:?}: marked saved");
-                update(&mut app, Message::NewSculpt);
+                update(&mut app, Message::Document(DocumentMessage::NewSculpt));
                 assert_eq!(app.confirm, Some(PendingAction::NewSculpt), "{road:?}");
             }
         }
@@ -390,7 +406,7 @@ mod tests {
         let mut app = app_with_unsaved_work();
         Road::Import.ask(&mut app);
         discard(&mut app);
-        update(&mut app, Message::NewSculpt);
+        update(&mut app, Message::Document(DocumentMessage::NewSculpt));
         discard(&mut app);
         assert!(app.let_go.is_none(), "the answer outlived its document");
         change(&mut app);

@@ -7,8 +7,11 @@ use iced::widget::{button, checkbox, column, container, row, space, text};
 use iced::{Alignment, Element, Length, Padding};
 
 use super::Hani;
+use crate::app::{
+    DocumentMessage, ExportFormat, ExportMessage, MaskMessage, OutlinerMessage, SaveMessage,
+};
 use crate::icon;
-use crate::message::{ExportFormat, Message, TopMenu};
+use crate::message::{Message, TopMenu};
 use crate::theme;
 
 /// The Help menu's *Snip and report...*, on hover.
@@ -99,7 +102,7 @@ impl Hani {
                                 ExportFormat::Glb => "Export GLB, texture inside…",
                             },
                             Some(super::tips::export(format)),
-                            Message::ExportRequested(format),
+                            Message::Export(ExportMessage::Requested(format)),
                         ))
                     },
                 );
@@ -128,15 +131,21 @@ impl Hani {
                                     .drawing(crate::ui::Drawing::Inline)
                                     .fitted(theme::PAD_CHOICE)
                                     .quiet()
-                                    .on_press(Message::RecentForgotten(path.clone())),
+                                    .on_press(Message::Document(DocumentMessage::RecentForgotten(
+                                        path.clone()
+                                    ))),
                             ]
                             .align_y(iced::Alignment::Center),
                         )
                     });
 
                 let mut items = column![
-                    entry("New", Some("Start again from a ball"), Message::NewSculpt),
-                    entry("Open…", None, Message::OpenRequested),
+                    entry(
+                        "New",
+                        Some("Start again from a ball"),
+                        Message::Document(DocumentMessage::NewSculpt)
+                    ),
+                    entry("Open…", None, Message::Document(DocumentMessage::OpenRequested)),
                     // "and replace" because that is what it does: the mesh
                     // becomes the whole document, and every body already in it
                     // goes. Named "Import mesh…" it read as an add, which is
@@ -146,7 +155,7 @@ impl Hani {
                     entry(
                         "Import and replace…",
                         Some("In place of every body"),
-                        Message::ImportRequested
+                        Message::Document(DocumentMessage::ImportRequested)
                     ),
                 ]
                 .spacing(1);
@@ -159,12 +168,12 @@ impl Hani {
                         .push(entry(
                             "Recover autosave",
                             Some("What was kept when the application last stopped"),
-                            Message::RecoverAutosave,
+                            Message::Document(DocumentMessage::RecoverAutosave),
                         ))
                         .push(entry(
                             "Discard autosave",
                             Some("What was kept when the application last stopped, unopened"),
-                            Message::DiscardAutosave,
+                            Message::Document(DocumentMessage::DiscardAutosave),
                         ));
                 }
                 if !self.recent.is_empty() {
@@ -177,14 +186,16 @@ impl Hani {
                     items = items.push(recent);
                     // The list is kept in a file, so it is the user's to clear
                     // (`app/kept_settings.rs`).
-                    items = items.push(entry("Clear recent files", None, Message::RecentCleared));
+                    items = items.push(entry(
+                        "Clear recent files",
+                        None,
+                        Message::Document(DocumentMessage::RecentCleared),
+                    ));
                     items = items.push(separator());
                 }
-                let items = items.push(entry("Save", None, Message::SaveRequested)).push(entry(
-                    "Save As…",
-                    None,
-                    Message::SaveAsRequested,
-                ));
+                let items = items
+                    .push(entry("Save", None, Message::Save(SaveMessage::Requested)))
+                    .push(entry("Save As…", None, Message::Save(SaveMessage::AsRequested)));
                 // In a browser, Save keeps the sculpt there; these list what
                 // it keeps and download one. See `app/shelf.rs`.
                 #[cfg(target_arch = "wasm32")]
@@ -225,8 +236,8 @@ impl Hani {
                     self.history.can_redo().then_some(Message::Redo)
                 ),
                 separator(),
-                keyed("Invert the mask", "", None, Some(Message::MaskInverted)),
-                keyed("Clear the mask", "", None, Some(Message::MaskCleared)),
+                keyed("Invert the mask", "", None, Some(Message::Mask(MaskMessage::Inverted))),
+                keyed("Clear the mask", "", None, Some(Message::Mask(MaskMessage::Cleared))),
                 separator(),
                 // The settings of the application rather than of the
                 // document: the pen, the SpaceMouse, the update check. They
@@ -243,7 +254,7 @@ impl Hani {
                     self.overhang.shown,
                     Message::Overhang(crate::message::OverhangMessage::Shown(!self.overhang.shown))
                 ),
-                switch("Mask", self.show_mask, Message::ShowMaskToggled),
+                switch("Mask", self.show_mask, Message::Mask(MaskMessage::ShownToggled)),
                 // See `app/lighting.rs`.
                 switch(
                     "Lighting",
@@ -251,7 +262,11 @@ impl Hani {
                     Message::Lighting(super::LightingMessage::Shown(!self.lighting_shown()))
                 ),
                 separator(),
-                switch("Pictures in the bodies list", self.thumbnails, Message::ThumbnailsToggled),
+                switch(
+                    "Pictures in the bodies list",
+                    self.thumbnails,
+                    Message::Outliner(OutlinerMessage::ThumbnailsToggled)
+                ),
                 switch("Frame stats", self.stats_open, Message::StatsToggled),
                 separator(),
                 // See `app/view_lens.rs`.

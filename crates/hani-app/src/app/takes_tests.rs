@@ -31,6 +31,7 @@ use super::super::{Hani, Tool};
 use super::{Edge, Greyable, Heeds, Kept, Number, State, Surfaces, Takes, ToolInHand, Weighs};
 use hani_core::solid::Form;
 
+use crate::app::{DocumentMessage, MaskMessage};
 use crate::message::{
     AddMessage, DecalMessage, DockTab, MeasureMessage, Message, PaintTouch, PaintingMessage,
     PanelSection, PenMessage, Rail, SketchMessage, StudioMessage, Workspace,
@@ -246,7 +247,7 @@ pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
         |touch| vec![Message::WorkspaceChosen(Workspace::Paint), Message::PaintTouchChosen(touch)];
     let masking = |also: Option<MaskFilter>| {
         let mut messages = vec![Message::RailChosen(Rail::Mask)];
-        messages.extend(also.map(Message::MaskFilterChosen));
+        messages.extend(also.map(|filter| Message::Mask(MaskMessage::FilterChosen(filter))));
         messages
     };
     let line = || Message::Sketch(SketchMessage::StrokeShape(Some(crate::sketch::Shape::Line)));
@@ -1555,9 +1556,12 @@ fn probes() -> Vec<Probe> {
         probe("symmetry", Row::Draw, vec![Message::SymmetryAxisToggled(x)], |app| {
             app.symmetry_settings().axis(hani_core::brush::MirrorAxis::X).to_string()
         }),
-        probe("mask controls", Row::Mask, vec![Message::MaskTintChanged(0.8)], |app| {
-            app.mask_tint.to_string()
-        }),
+        probe(
+            "mask controls",
+            Row::Mask,
+            vec![Message::Mask(MaskMessage::TintChanged(0.8))],
+            |app| app.mask_tint.to_string(),
+        ),
     ]
 }
 
@@ -1655,7 +1659,7 @@ fn kept_by_trial(probe: &Probe, folder: &std::path::Path) -> Kept {
     let by_preset = (probe.read)(&again) == set;
 
     let mut other = set_up_in(small_window(), probe.row);
-    update(&mut other, Message::OpenRecent(path.clone()));
+    update(&mut other, Message::Document(DocumentMessage::OpenRecent(path.clone())));
     // The starting ball's sculpts filled the temporary folder in an
     // earlier run; this test wrote it, and takes it away.
     std::fs::remove_file(&path).ok();

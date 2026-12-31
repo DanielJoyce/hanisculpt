@@ -16,7 +16,8 @@ use iced::widget::{button, column, container, opaque, row, space, text};
 use iced::{Alignment, Element, Length, Padding};
 
 use super::Hani;
-use crate::message::{ConfirmChoice, Message};
+use crate::app::{ConfirmChoice, SaveMessage};
+use crate::message::Message;
 use crate::theme;
 
 /// In place of the letter of the key that switches the projection, which is
@@ -183,19 +184,21 @@ impl Hani {
                 Reply {
                     label: "Save",
                     what: None,
-                    sends: Some(Message::ConfirmAnswered(ConfirmChoice::Save)),
+                    sends: Some(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save))),
                     style: theme::tool_button_active,
                 },
                 Reply {
                     label: "Discard",
                     what: None,
-                    sends: Some(Message::ConfirmAnswered(ConfirmChoice::Discard)),
+                    sends: Some(Message::Save(SaveMessage::ConfirmAnswered(
+                        ConfirmChoice::Discard,
+                    ))),
                     style: theme::danger_button,
                 },
                 Reply {
                     label: "Cancel",
                     what: None,
-                    sends: Some(Message::ConfirmAnswered(ConfirmChoice::Cancel)),
+                    sends: Some(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Cancel))),
                     style: theme::tool_button,
                 },
             ],
@@ -280,6 +283,7 @@ pub(super) fn modal_layer<'a>(card: impl Into<Element<'a, Message>>) -> Element<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::OutlinerMessage;
     use crate::app::test_support::escape;
     use crate::message::{PanelSection, TopMenu};
 
@@ -333,7 +337,7 @@ mod tests {
         ));
         assert!(matches!(
             crate::viewport::shortcut(",", true, false, false),
-            Some(Message::ActiveBodyVisibilityToggled)
+            Some(Message::Outliner(OutlinerMessage::ActiveVisibilityToggled))
         ));
     }
 

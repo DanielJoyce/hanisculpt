@@ -8,6 +8,17 @@
 use super::let_go::LetGoFor;
 use super::*;
 
+/// What the user answered to the unsaved-work prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmChoice {
+    /// Write the file first, then go on with whatever was asked for.
+    Save,
+    /// Throw the changes away and go on.
+    Discard,
+    /// Stay where we are and do nothing.
+    Cancel,
+}
+
 impl Hani {
     /// What the sculpt is called, for the window title and the header.
     ///
@@ -86,7 +97,9 @@ impl Hani {
             // replace it with: see `app/let_go.rs`.
             PendingAction::Open => {
                 self.let_the_document_go(LetGoFor::AFile);
-                Task::perform(pick_project_to_open(self.last_folder.clone()), Message::OpenChosen)
+                Task::perform(pick_project_to_open(self.last_folder.clone()), |path| {
+                    Message::Document(DocumentMessage::OpenChosen(path))
+                })
             }
             PendingAction::OpenRecent(path) => {
                 self.open_project(&path);
@@ -108,7 +121,9 @@ impl Hani {
             }
             PendingAction::Import => {
                 self.let_the_document_go(LetGoFor::AFile);
-                Task::perform(pick_mesh_to_import(self.last_folder.clone()), Message::ImportChosen)
+                Task::perform(pick_mesh_to_import(self.last_folder.clone()), |path| {
+                    Message::Document(DocumentMessage::ImportChosen(path))
+                })
             }
             PendingAction::ImportRead(read) => {
                 if let Some(Ok(imported)) = read.take() {
@@ -220,11 +235,10 @@ impl Hani {
                 // happen.
                 Some(path) => self.save_and_go_on(path),
                 // No file yet, so ask for one. The prompt stays up until the
-                // dialog comes back, which is what `SavedThenContinue` settles.
-                None => Task::perform(
-                    pick_project_to_save(self.last_folder.clone()),
-                    Message::SavedThenContinue,
-                ),
+                // dialog comes back, which is what `SaveMessage::ThenContinue` settles.
+                None => Task::perform(pick_project_to_save(self.last_folder.clone()), |path| {
+                    Message::Save(SaveMessage::ThenContinue(path))
+                }),
             },
         }
     }

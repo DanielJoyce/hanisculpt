@@ -16,9 +16,11 @@ mod autosave;
 // A project written in the background, by the crash net and by a save, and
 // the save. See `app/writer.rs` and `app/saving.rs`.
 mod saving;
+pub(crate) use saving::SaveMessage;
 mod writer;
 // What waits for a save, on a disk that does not answer.
 mod save_waits;
+pub(crate) use save_waits::WaitChoice;
 // Where the crash net is written, and a refused one kept. See `app/net.rs`.
 mod net;
 // Boolean groups in the list and on the model. See `app/booleans.rs`.
@@ -86,6 +88,7 @@ mod sketch_stroke;
 mod sketch_tube;
 // The hierarchy's Explode and Solo active. See `app/explode.rs`.
 mod explode;
+pub(crate) use explode::ExplodeMessage;
 pub use ring_cut::CutWay;
 // How much memory a sculpt may take. See `app/ceiling.rs`.
 pub(crate) mod ceiling;
@@ -128,6 +131,7 @@ mod brush_pictures;
 // One library of what brushes take, pictures and maps kept under the hash
 // of their bytes: `app/library.rs`.
 mod fit_test;
+pub(crate) use fit_test::FitTestMessage;
 mod library;
 // Twist, bend and taper. See `app/deform.rs`.
 mod deform;
@@ -158,6 +162,7 @@ mod long_work;
 mod making;
 // An export, which is such work: `app/exporting.rs`.
 mod exporting;
+pub(crate) use exporting::{ExportDetail, ExportFormat, ExportMessage};
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
 mod smooth_body;
 // What the engine's reports are on the status line. See `app/reports.rs`.
@@ -294,16 +299,21 @@ mod camera_ops;
 mod cutting;
 mod diagnostics;
 mod document_io;
+pub(crate) use document_io::{DocumentMessage, ImportPayload};
 mod flush;
 mod gizmo_ops;
 mod input;
 mod lifecycle;
+pub(crate) use lifecycle::ConfirmChoice;
 mod mask_ops;
+pub(crate) use mask_ops::{MaskGenerator, MaskMessage};
 mod meshing;
 mod outliner;
+pub(crate) use outliner::OutlinerMessage;
 mod overlay;
 mod strokes;
 mod working_size;
+pub(crate) use working_size::SizeMessage;
 
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
@@ -328,8 +338,7 @@ use crate::camera::OrbitCamera;
 use crate::cursor;
 use crate::gizmo;
 use crate::message::{
-    ConfirmChoice, ExportDetail, ExportFormat, KeySetting, MaskGenerator, Message, PanelSection,
-    PointerButton, PointerEvent, SpaceMouseSetting,
+    KeySetting, Message, PanelSection, PointerButton, PointerEvent, SpaceMouseSetting,
 };
 use crate::navcube;
 use crate::spacemouse::{
@@ -1304,7 +1313,7 @@ pub struct Hani {
     /// The thickest wall a thickness mask selects, in VOXELS.
     ///
     /// Voxels because the ceiling is the narrow band's and not the model's --
-    /// see [`Message::MaskThicknessChanged`].
+    /// see [`MaskMessage::ThicknessChanged`].
     mask_thickness_voxels: u32,
     /// Which body's picture lives in which cell of the atlas, and which of them
     /// are out of date. See [`crate::thumbnails::Thumbnails`], whose header is
@@ -1616,7 +1625,7 @@ pub(crate) enum PendingAction {
     /// Put the mesh an [`PendingAction::Import`] has read in the document's
     /// place: asked about only where something changed while it was chosen
     /// and read. See `app/let_go.rs`.
-    ImportRead(crate::message::ImportPayload),
+    ImportRead(ImportPayload),
     /// Carries the window, because with `exit_on_close_request(false)` the
     /// close has to be issued by us against that specific window.
     Quit(iced::window::Id),
@@ -1698,14 +1707,6 @@ async fn pick_project_to_save(near: LastFolder) -> Option<std::path::PathBuf> {
         .await
 }
 
-/// Ask where an export goes. In a browser the export is a download, and
-/// the browser asks where it goes, or puts it with the others.
-async fn pick_export_target(near: LastFolder, format: ExportFormat) -> Option<std::path::PathBuf> {
-    let (label, extension) = (format.label(), format.extension());
-    let name = format!("sculpt.{extension}");
-    crate::files::pick_save(near, format!("Export {label}"), label, extension, name).await
-}
-
 /// Ask for a mesh to import, as [`pick_project_to_open`] asks for a sculpt.
 async fn pick_mesh_to_import(near: LastFolder) -> Option<std::path::PathBuf> {
     crate::files::pick_to_open(near, "Import mesh", crate::files::MESH).await
@@ -1782,7 +1783,7 @@ const NO_MASK_HERE: u64 = 0;
 /// Lifted out of the `format!` it was written in so that it can be asserted
 /// without an application. That is not hypothetical: the sentence this replaces
 /// sent users to the BODIES panel, whose verb row is five icons and whose Split
-/// fires [`Message::BodySplit`] -- the connected-component split, a different
+/// fires [`OutlinerMessage::Split`] -- the connected-component split, a different
 /// operation -- and nothing in the suite could see it, because the sentence
 /// only ever existed inside a gesture handler. A beta user found it in an hour.
 ///
@@ -2056,7 +2057,7 @@ fn key_event(
         }) => match character.to_ascii_lowercase().as_str() {
             "s" => Some(Message::SizingEnded(SizingTarget::Radius)),
             "u" => Some(Message::SizingEnded(SizingTarget::Weight)),
-            "h" => Some(Message::MaskPeekEnded),
+            "h" => Some(Message::Mask(MaskMessage::PeekEnded)),
             _ => None,
         },
         _ => None,
@@ -2157,7 +2158,7 @@ fn bake_placed(
 ///   else (`text_input.rs:1249-1261`), so releasing the `s`, `u` or `h` of a
 ///   body called "Head" or "Skull" arrives here Ignored, decoded by
 ///   [`key_event`] into [`Message::SizingEnded`] or
-///   [`Message::MaskPeekEnded`], and the default committed the half-typed
+///   [`MaskMessage::PeekEnded`], and the default committed the half-typed
 ///   name and closed the field. Both messages clear one field of session
 ///   state and by construction touch no document, so keeping the rename open
 ///   across them is unconditionally right rather than a lesser evil.
@@ -3875,134 +3876,11 @@ impl Hani {
                 self.settings.set(&crate::settings::DYNAMIC_RADIUS, on);
                 self.keep_settings();
             }
-
-            // --- the body panel ----------------------------------------------
-            Message::BodySelected(id) => {
-                // One press, two jobs: it chooses the row AND picks it up. The
-                // row's `mouse_area` has one `on_press` message to give, and
-                // the second job costs nothing until the pointer moves.
-                self.select_body(id);
-                // A folder row takes the folder in hand for the gizmo. See
-                // `app/group_gizmo.rs`.
-                self.row_pressed(id);
-                self.arm_row_drag(id);
-            }
-            Message::BodyRowDragged { over, fraction } => self.track_row_drag(over, fraction),
-            Message::BodyVisibilityToggled(id) => self.toggle_visibility(id),
-            Message::ActiveBodyVisibilityToggled => {
-                let active = self.doc.active();
-                self.toggle_visibility(active);
-            }
-            Message::EveryBodyShown => self.show_everything(),
-            Message::PrimitiveMenuToggled => self.adding = !self.adding,
-            Message::PrimitiveAdded(kind) => {
-                // Closed whatever happens, including on a refusal: a menu that
-                // stays open after a press that was refused reads as a press
-                // that never landed.
-                self.adding = false;
-                let before = self.doc.body_count();
-                self.add_primitive(kind);
-
-                // **A primitive arrives with its gizmo already on it**, which
-                // is ZBrush's behaviour and the reason Thomas asked for it: you
-                // add a cube in order to put it somewhere and give it a shape,
-                // so making that the default saves reaching for the tool every
-                // single time. It also puts the thing you just made under an
-                // obvious handle, which is the clearest possible answer to
-                // "where did it go" -- a primitive is placed clear of the
-                // model, so it can arrive outside the view.
-                //
-                // Only when a body was actually added: `add_primitive` refuses
-                // on the body ceiling and on the mesh pool. And in Transform
-                // alone, whose tool it is (issue 364): in Sculpt and in Print
-                // the tool in hand stays (issue 345), and a body added there is
-                // moved in Transform. A shape to set down stays in hand, so
-                // that an add does not change what the next drag does, and so
-                // does the revolve's axis. The measure is put down, as by any
-                // other button of the rail: it is what Transform falls back on
-                // where the body in hand cannot take a gizmo.
-                //
-                // The tool alone is taken up here. The gizmo is armed after
-                // the message, as for a row chosen (see `update_once`): armed
-                // here it was refused, "that body is hidden", because `shown`
-                // is published after `dispatch` and is one entry short.
-                if self.doc.body_count() > before
-                    && self.tool == Tool::Sculpt
-                    && self.desk.now == crate::message::Workspace::Transform
-                    && !self.inserting()
-                    && !self.revolve.armed
-                {
-                    self.measure_changed(crate::message::MeasureMessage::Armed(false));
-                    self.retool(|app| app.tool = Tool::Transform);
-                }
-            }
-            Message::BodyDeleted => self.delete_active_body(),
-            Message::BodyDuplicated => self.duplicate_active_body(),
-            Message::BodyGrouped => self.group_active_body(),
-            Message::BodyUngrouped => self.ungroup_active_body(),
-            Message::FolderCollapseToggled(id) => self.toggle_collapse(id),
-            Message::FolderDeleted(id) => self.delete_folder(id),
-            Message::BodyDeleteConfirmed => {
-                if let Some(Question::Delete(pending)) = self.question.take() {
-                    self.remove_body(pending.id);
-                }
-            }
-            Message::BodyDeleteCancelled => {
-                // Nothing else: cancelling changes not one byte of the
-                // document, which is the whole promise of the prompt.
-                self.question = None;
-            }
-            Message::BodyMergedDown => self.merge_active_body_down(),
-            Message::BodyMergeConfirmed => {
-                if let Some(Question::Merge(pending)) = self.question.take() {
-                    self.apply_merge(pending.source);
-                }
-            }
-            Message::BodyMergeCancelled => {
-                // As above: cancelling a merge changes nothing at all, which is
-                // the only reason it is safe to ask.
-                self.question = None;
-            }
-            Message::BodySplit => self.split_active_body(),
-            Message::BodySplitConfirmed => {
-                // A card is answered once there is nothing else at work.
-                if matches!(self.question, Some(Question::Split(_))) && !self.still_at_long_work() {
-                    self.apply_split();
-                }
-            }
-            Message::BodySplitCancelled => {
-                // The plan goes with it, and with the plan the labelling. That
-                // is the whole cost of cancelling: a walk that has to be done
-                // again if they press the button once more.
-                self.question = None;
-            }
-            // Session state, so deliberately NOT `unsaved`: nothing about it is
-            // written to the file.
-            Message::ThumbnailsToggled => {
-                self.thumbnails = !self.thumbnails;
-                if self.thumbnails {
-                    // Nothing was kept up to date while they were off, so every
-                    // picture is a guess until it is drawn again. Marking them
-                    // stale is not a document change and does not dirty it.
-                    self.thumbs.stale_everything();
-                }
-            }
-            // The tint, and nothing but the tint. None of these three marks a
-            // brick dirty, touches a protection value or dirties the document:
-            // the polarity and the strength are uniforms the shader reads, and
-            // the standing card is unconditional and does not consult them. See
-            // the `show_mask` field for the whole of that argument.
-            Message::ShowMaskToggled => self.show_mask = !self.show_mask,
-            Message::MaskTintChanged(tint) => self.mask_tint = mask_ops::TINT_SPEC.held(tint),
+            Message::Outliner(message) => return self.outliner_changed(message),
+            Message::Mask(message) => self.mask_changed(message),
             Message::CameraFramedOnActive => self.frame_active(),
-            Message::MaskPeekStarted => self.mask_peek = true,
-            Message::MaskPeekEnded => self.mask_peek = false,
             Message::ShowPaintToggled => self.show_paint = !self.show_paint,
-            // A remesh of everything, because the signal travels in the mesh:
-            // on, every brick has to be measured, and off, every brick has to
-            // stop paying for bytes nothing reads. No voxel changes, so no
-            // undo entry and no dirtied document.
-            Message::ExportDetailChanged(detail) => self.export_detail = detail,
+            Message::Export(message) => return self.export_changed(message),
             // Clamped on arrival to the sliders' own ranges, so a value from
             // anywhere else cannot ask the engine for a key of no size.
             Message::KeySettingChanged(setting) => {
@@ -4023,6 +3901,10 @@ impl Hani {
                 // again, so the change shows. See `app/ring_cut.rs`.
                 self.replan_ring_keys();
             }
+            // A remesh of everything, because the signal travels in the mesh:
+            // on, every brick has to be measured, and off, every brick has to
+            // stop paying for bytes nothing reads. No voxel changes, so no
+            // undo entry and no dirtied document.
             Message::ShowCavityToggled => {
                 self.show_cavity = !self.show_cavity;
                 self.doc.mark_everything_dirty();
@@ -4084,58 +3966,10 @@ impl Hani {
                 // `app/dry_preview.rs`.
                 self.refresh_overlay();
             }
-            // And the verbs, which DO change protection and all of which are
-            // undoable in one entry apiece.
-            Message::MaskCleared => self.clear_mask(),
-            Message::MaskInverted => self.invert_mask(),
-            Message::MaskAllApplied => self.mask_all(),
-            Message::MaskFilterChosen(filter) => {
-                // A live gesture belongs to the filter it started under, so
-                // this commits it rather than switching under it.
-                self.commit_mask_filter();
-                self.mask_amount = 0.0;
-                self.mask_filter = filter;
-            }
-            Message::MaskAmountChanged(amount) => self.mask_amount_changed(amount),
-            Message::MaskAmountReleased => self.mask_amount_released(),
             // Nothing more is owed for it, and so the end of this update
             // writes it: `Hani::keep_tools_after`.
             Message::ToolNumberReleased => {}
-            Message::MaskGenerated(which) => self.generate_mask(which),
-            Message::MaskFeatureChanged(mm) => {
-                self.mask_feature_mm = MASK_FEATURE_SPEC.held(mm);
-            }
-            Message::MaskThicknessChanged(voxels) => {
-                self.mask_thickness_voxels = mask_ops::THINNER_SPEC.held(voxels).round() as u32;
-            }
-            Message::BodySplitMasked => self.split_the_mask_off(),
-            // A view mode, and likewise not `unsaved` -- with the one exception
-            // `enter_solo` documents, where soloing a row whose eye is off turns
-            // that eye on and THAT is an ordinary edit.
-            Message::SoloEntered(id) => self.enter_solo(id),
-            Message::SoloExited => self.exit_solo(),
-            // See `app/explode.rs`.
-            Message::ExplodeToggled => self.toggle_explode(),
-            Message::SoloActiveToggled => self.toggle_solo_active(),
-            Message::OthersSeeThroughToggled => self.toggle_see_through(),
-            Message::BodyRenameBegan(id) => return self.begin_rename(id),
-            Message::BodyRenameEdited(text) => {
-                if let Some((_, held)) = &mut self.renaming {
-                    // Clamped as it is typed, and not at commit. The field's
-                    // job is to show what the file will hold: a thirty-third
-                    // byte that looks accepted and is dropped on the next save
-                    // is exactly the silent loss `name_that_fits` exists to
-                    // stop, moved one layer up where it is more convincing.
-                    held.clear();
-                    held.push_str(hani_core::name_that_fits(&text));
-                }
-            }
-            // Nothing, and that is not an oversight: `update`'s guard has
-            // already committed by the time this arrives, because
-            // `keeps_the_rename_open` does not list it. Committing here as well
-            // would be a second commit point, which is the one thing the guard
-            // exists to prevent.
-            Message::BodyRenameSubmitted => {}
+            Message::Explode(message) => self.explode_changed(message),
 
             Message::BrushRadiusScaled(factor) => self.radius_stepped(factor),
             Message::PenButton(button, press) => self.pen_button(button, press),
@@ -4146,22 +3980,7 @@ impl Hani {
             Message::PenSample(state) => self.pen_sample(state),
             Message::Undo => self.undo(),
             Message::Redo => self.redo(),
-            Message::Export(format) => {
-                // Before a file is asked for that would not be written.
-                if self.still_at_long_work() {
-                    return Task::none();
-                }
-                return Task::perform(
-                    pick_export_target(self.last_folder.clone(), format),
-                    move |path| Message::ExportChosen(format, path),
-                );
-            }
-            Message::Resample(voxel_size) => self.resample(voxel_size),
-            Message::WorkingSize(longest_mm) => self.set_working_size(longest_mm),
-            Message::WorkingSizeSet => {
-                let entered = self.working_size().submitted();
-                return self.update(entered);
-            }
+            Message::Size(message) => return self.size_changed(message),
             Message::SpaceMouse(setting) => self.configure_spacemouse(setting),
             Message::SectionToggled(section) => {
                 let open = &mut self.expanded[section as usize];
@@ -4169,13 +3988,9 @@ impl Hani {
             }
             Message::StatsToggled => self.stats_open = !self.stats_open,
             Message::ViewRebuilt => self.rebuild_view(),
-            // Both the panel button and File > New come here, so the two
-            // cannot drift apart. Both discard the document, so both ask.
-            Message::ResetSphere | Message::NewSculpt => {
-                return self.guard(PendingAction::NewSculpt);
-            }
+            Message::Document(message) => return self.document_changed(message),
 
-            // --- the unsaved-work prompt -------------------------------------
+            // --- the window --------------------------------------------------
             // The window is undecorated, so these four are the title bar the
             // compositor is no longer drawing. Each needs the window's id and
             // none of them has it, so each asks for it first.
@@ -4212,156 +4027,8 @@ impl Hani {
             Message::CloseRequested(_)
                 if cfg!(target_arch = "wasm32") && !crate::web::window_buttons() => {}
             Message::CloseRequested(id) => return self.guard(PendingAction::Quit(id)),
-            Message::ConfirmAnswered(choice) => return self.answer_confirm(choice),
-            Message::WaitAnswered(choice) => return self.wait_answered(choice),
-            Message::SavedThenContinue(path) => {
-                let Some(path) = path else {
-                    // The save dialog was dismissed. That is not an answer to
-                    // the prompt, so the prompt stays up.
-                    return Task::none();
-                };
-                return self.save_and_go_on(path);
-            }
-
-            // --- files -------------------------------------------------------
-            // Each is two halves: ask for a path off the UI thread, then act on
-            // whatever came back. A `None` means the dialog was dismissed, which
-            // is not an error and must leave everything alone.
-            Message::OpenRequested => return self.guard(PendingAction::Open),
-            Message::OpenRecent(path) => return self.guard(PendingAction::OpenRecent(path)),
-            Message::RecentForgotten(path) => {
-                let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-                self.status = match self.recent.take_off(&path) {
-                    Ok(()) => Status::told(format!(
-                        "{} is off the recent files",
-                        crate::files::shown(name)
-                    )),
-                    Err(why) => Status::refused(crate::files::not_kept("the recent files", why)),
-                };
-            }
-            Message::RecentCleared => {
-                self.menu = None;
-                self.status = match self.recent.clear() {
-                    Ok(()) => Status::told("recent files cleared"),
-                    Err(why) => Status::refused(crate::files::not_kept("the recent files", why)),
-                };
-            }
-            Message::RecoverAutosave => return self.guard(PendingAction::RecoverAutosave),
-            // Asks nothing: it touches no document, only a net left by
-            // another session.
-            Message::DiscardAutosave => self.discard_autosave(),
-
-            // --- importing a mesh --------------------------------------------
-            Message::ImportRequested => return self.guard(PendingAction::Import),
-            Message::ImportChosen(path) => {
-                let Some(path) = path else {
-                    return self.replace_now(LetGoFor::AFile, None);
-                };
-                self.status =
-                    Status::told(format!("importing {}…", crate::files::shown_path(&path)));
-                let voxel_size = self.doc.voxel_size();
-                // Off the update loop, unlike open and save. Measured by
-                // `cargo bench -p hani-core --bench import`: a 542k triangle
-                // sphere reads in 62 ms and voxelises in 148 to 210 ms
-                // depending on voxel size -- so not the seconds this was first
-                // written for, but still twelve dropped frames if it ran on the
-                // thread that draws, and a scan or a fine voxel size scales it
-                // straight past that.
-                let (room, pictures) = (self.read_room(), self.pictures_held());
-                return Task::perform(
-                    async move {
-                        let read = document_io::mesh_to_import(path, voxel_size, room, pictures);
-                        crate::message::ImportPayload::new(read)
-                    },
-                    Message::ImportLoaded,
-                );
-            }
-            Message::ImportLoaded(payload) => {
-                match payload.take() {
-                    Some(Ok(imported)) => {
-                        if let Some(why) = self.no_room_to_import(&imported) {
-                            self.status = Status::refused(why);
-                            log::warn!("{}", self.status);
-                            return self.replace_now(LetGoFor::AFile, None);
-                        }
-                        let read = crate::message::ImportPayload::new(Ok(imported));
-                        return self
-                            .replace_now(LetGoFor::AFile, Some(PendingAction::ImportRead(read)));
-                    }
-                    Some(Err(error)) => {
-                        self.status = Status::refused(format!(
-                            "could not import: {}",
-                            refused_mesh::words(&error)
-                        ));
-                        log::error!("{}", self.status);
-                        return self.replace_now(LetGoFor::AFile, None);
-                    }
-                    // Already taken, which can only happen if the message were
-                    // delivered twice. Nothing to do, and nothing is lost.
-                    None => {}
-                }
-            }
-            Message::OpenChosen(path) => {
-                return self.replace_now(LetGoFor::AFile, path.map(PendingAction::OpenRecent));
-            }
-            // In a browser, kept there. See `app/shelf.rs`.
-            #[cfg(target_arch = "wasm32")]
-            Message::SaveRequested => {
-                return self.shelf_save();
-            }
-            #[cfg(target_arch = "wasm32")]
-            Message::SaveAsRequested => {
-                return self.shelf_changed(crate::message::ShelfMessage::Opened);
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Message::SaveRequested => match self.save_target() {
-                // Save over the file it came from; with no file yet this is a
-                // Save As, which is what a first Save should do.
-                Some(path) => return self.begin_save(path),
-                None => {
-                    return Task::perform(
-                        pick_project_to_save(self.last_folder.clone()),
-                        Message::SaveChosen,
-                    );
-                }
-            },
-            #[cfg(not(target_arch = "wasm32"))]
-            Message::SaveAsRequested => {
-                return Task::perform(
-                    pick_project_to_save(self.last_folder.clone()),
-                    Message::SaveChosen,
-                );
-            }
-            Message::SaveChosen(path) => {
-                if let Some(path) = path {
-                    return self.begin_save(path);
-                }
-            }
-            Message::SaveAnswered => {
-                self.hear_the_autosave();
-                return self.save_may_be_done();
-            }
-            Message::ExportRequested(format) => {
-                // Before a file is asked for that would not be written.
-                if self.still_at_long_work() {
-                    return Task::none();
-                }
-                return Task::perform(
-                    pick_export_target(self.last_folder.clone(), format),
-                    move |path| Message::ExportChosen(format, path),
-                );
-            }
-            Message::ExportChosen(format, path) => {
-                if let Some(path) = path {
-                    self.export(format, &path);
-                }
-            }
-            Message::FitTestRequested => return self.fit_test_requested(),
-            Message::FitTestChosen(path) => {
-                if let Some(path) = path {
-                    self.write_fit_test(&path);
-                }
-            }
+            Message::Save(message) => return self.save_changed(message),
+            Message::FitTest(message) => return self.fit_test_changed(message),
         }
         Task::none()
     }

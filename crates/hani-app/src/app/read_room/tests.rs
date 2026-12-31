@@ -10,7 +10,8 @@ use super::*;
 use crate::app::models::{self, Fineness};
 use crate::app::net::Net;
 use crate::app::test_support::*;
-use crate::message::{ConfirmChoice, Message};
+use crate::app::{ConfirmChoice, DocumentMessage, SaveMessage};
+use crate::message::Message;
 use crate::paths::Places;
 use hani_core::testing::{Scratch, assert_file_holds, project_that_comes_to};
 use std::path::{Path, PathBuf};
@@ -75,9 +76,9 @@ fn a_file_the_machine_cannot_spare_the_memory_for_is_refused_by_open() {
     let work = digest(&app);
     with_spare(&mut app, || Some(GIB + GIB / 4));
 
-    update(&mut app, Message::OpenRequested);
-    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
-    update(&mut app, Message::OpenChosen(Some(path.clone())));
+    update(&mut app, Message::Document(DocumentMessage::OpenRequested));
+    update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
+    update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(path.clone()))));
     assert_eq!(
         app.status,
         format!(
@@ -106,7 +107,7 @@ fn what_is_kept_is_let_go_before_a_file_is_refused_for_want_of_memory() {
     let mut app = app();
 
     with_ceiling(&mut app, GIB);
-    update(&mut app, Message::OpenChosen(Some(path.clone())));
+    update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(path.clone()))));
     assert!(app.status.ends_with("the memory ceiling in Preferences"), "{}", app.status);
     assert!(kept() > 0, "let go for a file that would not open for it");
 
@@ -115,7 +116,7 @@ fn what_is_kept_is_let_go_before_a_file_is_refused_for_want_of_memory() {
         let kept = maps::most_weight_and_made().1;
         Some(if kept > 0 { GIB + GIB / 4 } else { GIB + GIB * 3 / 8 })
     });
-    update(&mut app, Message::OpenChosen(Some(path)));
+    update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(path))));
     assert!(app.status.contains("has 1.3 GB of memory to spare"), "{}", app.status);
     assert_eq!(kept(), 0);
 }
@@ -135,11 +136,11 @@ fn what_came_free_counts_where_the_machines_answer_does_not_move() {
     let horn = || maps::relief(maps::MapOf::BuiltIn(hani_core::solid::BuiltInMap::Horn));
     let in_hand = horn().expect("a shape");
     assert!(in_hand.held_bytes() > 1 << 16);
-    update(&mut app, Message::OpenChosen(Some(path.clone())));
+    update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(path.clone()))));
     assert!(app.status.contains("has 1.2 GB of memory to spare"), "{}", app.status);
     drop(in_hand);
     drop(horn().expect("a shape"));
-    update(&mut app, Message::OpenChosen(Some(path)));
+    update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(path))));
     assert!(app.status.contains("has 1.3 GB of memory to spare"), "{}", app.status);
 }
 
@@ -156,7 +157,7 @@ fn a_file_past_the_ceiling_is_refused_in_the_ceilings_words() {
         let mut app = app();
         with_ceiling(&mut app, GIB);
         with_spare(&mut app, spare);
-        update(&mut app, Message::OpenChosen(Some(path.clone())));
+        update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(path.clone()))));
         assert!(
             app.status.starts_with("could not read ")
                 && app.status.ends_with("or raise the memory ceiling in Preferences"),
@@ -173,12 +174,12 @@ fn an_everyday_sculpt_opens_whatever_the_machine_can_spare() {
     let folder = Scratch::new("spare-small");
     let path = folder.join("small.hani");
     let mut writer = with_ball(10.0);
-    update(&mut writer, Message::SaveChosen(Some(path.clone())));
+    update(&mut writer, Message::Save(SaveMessage::Chosen(Some(path.clone()))));
     let _ = writer.settle_saves();
 
     let mut app = app();
     with_spare(&mut app, || Some(1));
-    update(&mut app, Message::OpenChosen(Some(path.clone())));
+    update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(path.clone()))));
     assert_eq!(app.project_path.as_ref(), Some(&path), "the open said: {}", app.status);
     assert_eq!(digest(&app), digest(&writer));
 }
@@ -224,9 +225,12 @@ fn a_crash_net_there_is_no_memory_for_is_kept_and_offered_again() {
 
         // Twice: a refusal does not use the offer up.
         for time in 1..=2 {
-            update(&mut app, Message::RecoverAutosave);
+            update(&mut app, Message::Document(DocumentMessage::RecoverAutosave));
             if app.confirm.is_some() {
-                update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+                update(
+                    &mut app,
+                    Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)),
+                );
             }
             assert!(
                 app.status.starts_with("could not read ")
@@ -272,7 +276,7 @@ fn a_crash_net_refused_for_memory_is_recovered_when_there_is_room() {
     let mut app = app_over(places);
     let enough = app.ceiling;
     with_ceiling(&mut app, charge - 1);
-    update(&mut app, Message::RecoverAutosave);
+    update(&mut app, Message::Document(DocumentMessage::RecoverAutosave));
     assert!(
         app.status.starts_with("could not read "),
         "read under too low a ceiling: {}",
@@ -281,7 +285,7 @@ fn a_crash_net_refused_for_memory_is_recovered_when_there_is_room() {
     assert_ne!(digest(&app), work);
 
     with_ceiling(&mut app, enough);
-    update(&mut app, Message::RecoverAutosave);
+    update(&mut app, Message::Document(DocumentMessage::RecoverAutosave));
     assert_eq!(digest(&app), work, "not recovered: {}", app.status);
     assert!(app.marked_unsaved(), "recovered work is in no file");
 }
@@ -345,7 +349,7 @@ fn open_says_when_the_sculpt_in_hand_has_the_memory() {
     let mut app = app();
     assert!(charged(&app) > 8 << 20, "the fixture needs a sculpt of half of what is taken");
     app.machine = Machine { spare: || Some(GIB + GIB / 2), total: || Some(IN_ALL) };
-    update(&mut app, Message::OpenChosen(Some(path)));
+    update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(path))));
     let sculpt = "; save the sculpt in hand, start a new one and open it again";
     assert!(app.status.ends_with(sculpt), "{}", app.status);
 }
@@ -373,14 +377,14 @@ fn recover_passes_over_a_net_that_is_too_large_to_the_next() {
     let mut app = app_over(places);
     with_spare(&mut app, || Some(1));
     assert_eq!(app.net.standing(), [large.clone(), small.clone()]);
-    update(&mut app, Message::RecoverAutosave);
+    update(&mut app, Message::Document(DocumentMessage::RecoverAutosave));
     let next = format!("; {} is next in File > Recover", crate::files::shown_path(&small));
     assert!(app.status.starts_with("could not read "), "{}", app.status);
     assert!(app.status.ends_with(&next), "{}", app.status);
     assert_eq!(app.net.standing(), [small.clone(), large.clone()]);
     assert_file_holds(&small, &kept, "the next net");
 
-    update(&mut app, Message::RecoverAutosave);
+    update(&mut app, Message::Document(DocumentMessage::RecoverAutosave));
     assert_eq!(digest(&app), work, "the next was not recovered: {}", app.status);
     assert_eq!(
         app.net.standing(),
@@ -473,7 +477,7 @@ fn a_sculpt_opened_again_waits_for_the_memory() {
     let mine = folder.join("mine.hani");
     press(&mut app, centre_of_viewport());
     release(&mut app);
-    update(&mut app, Message::SaveChosen(Some(mine.clone())));
+    update(&mut app, Message::Save(SaveMessage::Chosen(Some(mine.clone()))));
     let _ = app.settle_saves();
     assert!(!app.document_unsaved(), "the fixture did not save: {}", app.status);
     with_spare(&mut app, || Some(64 * GIB));
@@ -488,7 +492,7 @@ fn a_sculpt_opened_again_waits_for_the_memory() {
     app.go_on_with_the_resume(at(1));
     assert_eq!((digest(&app), app.resume_due()), (work, None), "work was taken away");
     let mut app = refused();
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
     with_spare(&mut app, || Some(64 * GIB));
     app.go_on_with_the_resume(at(1));
     assert!(app.project_path.is_none() && app.resume_due().is_none(), "New was undone");

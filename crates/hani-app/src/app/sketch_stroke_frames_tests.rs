@@ -179,11 +179,11 @@ fn what_reads_the_body_finds_the_line_laid_whole() {
     assert!(body_bytes(&app) == reference, "undo: it was not the whole line");
 
     let does: [(&str, Message); 6] = [
-        ("save", Message::SaveChosen(Some(path.clone()))),
+        ("save", Message::Save(SaveMessage::Chosen(Some(path.clone())))),
         ("workspace", Message::WorkspaceChosen(Workspace::Paint)),
         ("a number", Message::BrushStrengthChanged(0.7)),
         ("a brush", Message::BrushKindChanged(hani_core::BrushKind::Inflate)),
-        ("a new document", Message::NewSculpt),
+        ("a new document", Message::Document(DocumentMessage::NewSculpt)),
         (
             "a press",
             Message::Pointer(PointerEvent::Pressed {
@@ -204,7 +204,7 @@ fn what_reads_the_body_finds_the_line_laid_whole() {
         assert_eq!(app.history.stats().undo_entries, entries + 1, "{case}: not one undo entry");
     }
     let mut opened = super::test_support::app();
-    update(&mut opened, Message::OpenChosen(Some(path)));
+    update(&mut opened, Message::Document(DocumentMessage::OpenChosen(Some(path))));
     assert!(body_bytes(&opened).field == reference.field, "the file holds part of the line");
 }
 

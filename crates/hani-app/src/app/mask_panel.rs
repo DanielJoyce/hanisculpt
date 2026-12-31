@@ -9,8 +9,8 @@ use iced::widget::{button, checkbox, column, container, opaque, row, text};
 use iced::{Element, Length};
 
 use super::Hani;
-use crate::app::MaskCard;
-use crate::message::{MaskGenerator, Message};
+use crate::app::{MaskCard, MaskGenerator, MaskMessage};
+use crate::message::Message;
 use crate::theme;
 
 impl Hani {
@@ -50,7 +50,7 @@ impl Hani {
     /// drag lands in `Tool::Sculpt` (`put_cut_down`), so that gate is shut before
     /// the status line naming the verb can even be read. It was named as being
     /// in the BODIES panel, which has no such button -- the Split icon there is
-    /// `Message::BodySplit`, a different operation -- and a beta user hunted for
+    /// `OutlinerMessage::Split`, a different operation -- and a beta user hunted for
     /// it within an hour of the repository going public.
     ///
     /// It is NOT gated any more tightly than its two siblings, and that is
@@ -93,12 +93,12 @@ impl Hani {
             // other two only change the mask sitting on it.
             body = body.push(
                 row![
-                    verb("invert", None, Message::MaskInverted),
-                    verb("clear", None, Message::MaskCleared),
+                    verb("invert", None, Message::Mask(MaskMessage::Inverted)),
+                    verb("clear", None, Message::Mask(MaskMessage::Cleared)),
                     verb(
                         "split off",
                         Some("Makes the masked part a body of its own"),
-                        Message::BodySplitMasked
+                        Message::Mask(MaskMessage::SplitOff)
                     ),
                 ]
                 .spacing(theme::S2),
@@ -172,9 +172,9 @@ impl Hani {
             "Amount",
             self.mask_amount,
             super::mask_ops::AMOUNT_SPEC,
-            Message::MaskAmountChanged,
+            |amount| Message::Mask(MaskMessage::AmountChanged(amount)),
         )
-        .on_release(Message::MaskAmountReleased)
+        .on_release(Message::Mask(MaskMessage::AmountReleased))
     }
 
     /// The mask's controls, one wiring for both places they are drawn: the
@@ -202,7 +202,7 @@ impl Hani {
                     } else {
                         theme::tool_button
                     })
-                    .on_press(Message::MaskFilterChosen(which)),
+                    .on_press(Message::Mask(MaskMessage::FilterChosen(which))),
                 super::tips::MASK_FILTER,
             )
         };
@@ -216,19 +216,19 @@ impl Hani {
                 button(text(which.label()).size(theme::LABEL_SIZE))
                     .width(Length::Fill)
                     .style(theme::tool_button)
-                    .on_press(Message::MaskGenerated(which)),
+                    .on_press(Message::Mask(MaskMessage::Generated(which))),
                 super::tips::mask_generator(which),
             )
         };
 
         let mut controls: Vec<Element<'_, Message>> = vec![
             row![
-                verb("Clear", None, Message::MaskCleared),
-                verb("Invert", None, Message::MaskInverted)
+                verb("Clear", None, Message::Mask(MaskMessage::Cleared)),
+                verb("Invert", None, Message::Mask(MaskMessage::Inverted))
             ]
             .spacing(theme::S1)
             .into(),
-            verb("Mask all", None, Message::MaskAllApplied),
+            verb("Mask all", None, Message::Mask(MaskMessage::AllApplied)),
             row![filter(MaskFilter::Blur), filter(MaskFilter::Sharpen)].spacing(theme::S1).into(),
             row![filter(MaskFilter::Grow), filter(MaskFilter::Shrink)].spacing(theme::S1).into(),
             self.mask_amount_number().into(),
@@ -241,7 +241,7 @@ impl Hani {
                 "Tint",
                 self.mask_tint,
                 super::mask_ops::TINT_SPEC,
-                Message::MaskTintChanged,
+                |tint| Message::Mask(MaskMessage::TintChanged(tint)),
             )
             .into(),
         ];
@@ -249,7 +249,7 @@ impl Hani {
             controls.push(
                 checkbox(self.show_mask)
                     .label("Show mask")
-                    .on_toggle(|_| Message::ShowMaskToggled)
+                    .on_toggle(|_| Message::Mask(MaskMessage::ShownToggled))
                     .text_size(theme::LABEL_SIZE)
                     .into(),
             );
@@ -271,7 +271,7 @@ impl Hani {
                 "Feature",
                 self.mask_feature_mm,
                 super::MASK_FEATURE_SPEC,
-                Message::MaskFeatureChanged,
+                |mm| Message::Mask(MaskMessage::FeatureChanged(mm)),
             )
             .into(),
             // In VOXELS with the millimetres beside it, and the other way round
@@ -287,7 +287,7 @@ impl Hani {
                 ),
                 self.mask_thickness_voxels as f32,
                 super::mask_ops::THINNER_SPEC,
-                Message::MaskThicknessChanged,
+                |voxels| Message::Mask(MaskMessage::ThicknessChanged(voxels)),
             )
             .into(),
             // Here rather than in the bodies panel's verb row, which is icons:
@@ -304,7 +304,7 @@ impl Hani {
             verb(
                 "Split off the mask",
                 Some("Makes the masked part a body of its own"),
-                Message::BodySplitMasked,
+                Message::Mask(MaskMessage::SplitOff),
             ),
         ]);
         controls

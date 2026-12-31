@@ -4,7 +4,7 @@
 //!
 //! A test that sends a message straight to `Hani::update` says what the
 //! message does, and nothing of whether the button sends it: the reviewer
-//! of pull request 344 wired STRUCTURE's Group to `BodyUngrouped` and
+//! of pull request 344 wired STRUCTURE's Group to `Ungrouped` and
 //! DISPLAY's Creases to `ShowPaintToggled`, and eighteen tests passed.
 //! This module puts a view's `Element` through iced's own loop with no
 //! window (`iced_runtime::UserInterface`, as `pen/layer.rs` and
@@ -20,7 +20,7 @@
 //!     return;
 //! }
 //! let said = Screen::of(app.dock()).press("Group");
-//! assert!(matches!(said[..], [Message::BodyGrouped]), "{said:?}");
+//! assert!(matches!(said[..], [Message::Outliner(OutlinerMessage::Grouped)]), "{said:?}");
 //! ```
 //!
 //! - Build what is to be pressed from the application as it stands, press,
@@ -572,6 +572,7 @@ impl Operation for Words {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::OutlinerMessage;
     use iced::widget::{button, checkbox, column, container, scrollable, space, text};
 
     /// What a press that is refused says.
@@ -629,16 +630,19 @@ mod tests {
             return;
         }
         let view: Element<'_, Message> = column![
-            button(text("First")).on_press(Message::BodyGrouped),
+            button(text("First")).on_press(Message::Outliner(OutlinerMessage::Grouped)),
             text("A label"),
             button(text("Greyed")),
-            button(text("Second")).on_press(Message::BodyUngrouped),
+            button(text("Second")).on_press(Message::Outliner(OutlinerMessage::Ungrouped)),
             checkbox(false).label("Ticked").on_toggle(|_| Message::ShowCavityToggled),
         ]
         .into();
         let mut screen = Screen::of(view);
-        assert!(matches!(screen.press("Second")[..], [Message::BodyUngrouped]));
-        assert!(matches!(screen.press("First")[..], [Message::BodyGrouped]));
+        assert!(matches!(
+            screen.press("Second")[..],
+            [Message::Outliner(OutlinerMessage::Ungrouped)]
+        ));
+        assert!(matches!(screen.press("First")[..], [Message::Outliner(OutlinerMessage::Grouped)]));
         assert!(matches!(screen.press("Ticked")[..], [Message::ShowCavityToggled]));
         assert!(screen.press("Greyed").is_empty(), "a greyed button sent something");
         assert!(screen.press("A label").is_empty());
@@ -655,14 +659,22 @@ mod tests {
             return;
         }
         let view: Element<'_, Message> = column![
-            icon_button(IconName::Plus, "Add").on_press(Message::BodyGrouped),
+            icon_button(IconName::Plus, "Add")
+                .on_press(Message::Outliner(OutlinerMessage::Grouped)),
             icon_button(IconName::Trash, "Take away"),
-            icon_button(IconName::Copy, "Copy").on_press(Message::BodyUngrouped),
+            icon_button(IconName::Copy, "Copy")
+                .on_press(Message::Outliner(OutlinerMessage::Ungrouped)),
         ]
         .into();
         let mut screen = Screen::of(view);
-        assert!(matches!(screen.press_tip("Copy")[..], [Message::BodyUngrouped]));
-        assert!(matches!(screen.press_tip("Add")[..], [Message::BodyGrouped]));
+        assert!(matches!(
+            screen.press_tip("Copy")[..],
+            [Message::Outliner(OutlinerMessage::Ungrouped)]
+        ));
+        assert!(matches!(
+            screen.press_tip("Add")[..],
+            [Message::Outliner(OutlinerMessage::Grouped)]
+        ));
         assert!(screen.press_tip("Take away").is_empty(), "a greyed icon sent something");
         assert!(screen.has_tip("Take away"));
         assert!(!screen.has_tip("Split"));
@@ -675,8 +687,8 @@ mod tests {
         }
         let why = refusal(|| {
             let view: Element<'_, Message> = column![
-                button(text("Twice")).on_press(Message::BodyGrouped),
-                button(text("Twice")).on_press(Message::BodyUngrouped),
+                button(text("Twice")).on_press(Message::Outliner(OutlinerMessage::Grouped)),
+                button(text("Twice")).on_press(Message::Outliner(OutlinerMessage::Ungrouped)),
             ]
             .into();
             let _ = Screen::of(view).press("Twice");
@@ -708,9 +720,9 @@ mod tests {
         let scrolled = || -> Element<'static, Message> {
             column![
                 scrollable(column![
-                    button(text("Half")).on_press(Message::BodyUngrouped),
+                    button(text("Half")).on_press(Message::Outliner(OutlinerMessage::Ungrouped)),
                     space().height(500),
-                    button(text("Deep")).on_press(Message::BodyGrouped),
+                    button(text("Deep")).on_press(Message::Outliner(OutlinerMessage::Grouped)),
                 ])
                 .height(100),
                 text("Below"),
@@ -721,13 +733,16 @@ mod tests {
             let _ = Screen::of(scrolled()).press("Deep");
         });
         assert!(why.contains("where no press can reach it"), "{why}");
-        assert!(matches!(Screen::of(scrolled()).press("Half")[..], [Message::BodyUngrouped]));
+        assert!(matches!(
+            Screen::of(scrolled()).press("Half")[..],
+            [Message::Outliner(OutlinerMessage::Ungrouped)]
+        ));
 
         let why = refusal(|| {
             let view: Element<'_, Message> = column![
                 container(column![
                     space().height(500),
-                    button(text("Clipped")).on_press(Message::BodyGrouped),
+                    button(text("Clipped")).on_press(Message::Outliner(OutlinerMessage::Grouped)),
                 ])
                 .height(100)
                 .clip(true),

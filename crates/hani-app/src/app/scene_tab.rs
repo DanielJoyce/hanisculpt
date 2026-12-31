@@ -20,6 +20,7 @@ use iced::widget::{checkbox, column};
 
 use super::Hani;
 use super::folds::Panel;
+use crate::app::{MaskMessage, OutlinerMessage};
 use crate::message::{Message, OverhangMessage, PanelSection};
 use crate::theme;
 
@@ -66,11 +67,11 @@ impl Hani {
                 Message::Overhang(OverhangMessage::Shown(!self.overhang.shown)),
                 Some("Mark what would print over air")
             ),
-            switch("Mask", self.show_mask, Message::ShowMaskToggled, None),
+            switch("Mask", self.show_mask, Message::Mask(MaskMessage::ShownToggled), None),
             switch(
                 "Pictures in the bodies list",
                 self.thumbnails,
-                Message::ThumbnailsToggled,
+                Message::Outliner(OutlinerMessage::ThumbnailsToggled),
                 None
             ),
             switch(
@@ -88,6 +89,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{MaskMessage, OutlinerMessage};
     use crate::message::{DockTab, Workspace};
 
     fn update(app: &mut Hani, message: Message) {
@@ -145,9 +147,15 @@ mod tests {
             let said = press(&app, "Creases");
             assert!(matches!(said[..], [Message::ShowCavityToggled]), "{now:?}: Creases {said:?}");
             let said = press(&app, "Mask");
-            assert!(matches!(said[..], [Message::ShowMaskToggled]), "{now:?}: Mask {said:?}");
+            assert!(
+                matches!(said[..], [Message::Mask(MaskMessage::ShownToggled)]),
+                "{now:?}: Mask {said:?}"
+            );
             let said = press(&app, "Pictures in the bodies list");
-            assert!(matches!(said[..], [Message::ThumbnailsToggled]), "{now:?}: Pictures {said:?}");
+            assert!(
+                matches!(said[..], [Message::Outliner(OutlinerMessage::ThumbnailsToggled)]),
+                "{now:?}: Pictures {said:?}"
+            );
             let said = press(&app, "Frame stats");
             assert!(matches!(said[..], [Message::StatsToggled]), "{now:?}: Frame stats {said:?}");
             for _ in 0..2 {

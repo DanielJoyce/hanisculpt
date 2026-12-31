@@ -727,6 +727,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::ExportFormat;
     use crate::app::test_support::{most_covered, painted};
     use crate::message::{PointerButton, PointerEvent};
     use glam::IVec3;
@@ -1575,7 +1576,6 @@ mod tests {
     /// picture, and as a 3MF.
     #[test]
     fn painted_colour_is_in_the_files_that_carry_colour() {
-        use crate::message::ExportFormat;
         let directory = Scratch::new("colour-exports");
         let mut app = app();
         let swatch = app.palette.slots[1].colour.swatch().into_rgba8();

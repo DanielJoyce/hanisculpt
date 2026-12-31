@@ -35,6 +35,7 @@ use iced::{Element, Length};
 
 use super::folds::Panel;
 use super::{Hani, Tool};
+use crate::app::FitTestMessage;
 use crate::message::{KeySetting, Message, PanelSection};
 use crate::theme;
 
@@ -176,7 +177,7 @@ impl Hani {
             crate::ui::tip(
                 button(text("Print a fit test\u{2026}").size(theme::LABEL_SIZE))
                     .style(theme::tool_button)
-                    .on_press(Message::FitTestRequested),
+                    .on_press(Message::FitTest(FitTestMessage::Requested)),
                 "A plate of sockets at six clearances and a peg to try them",
             ),
         ]

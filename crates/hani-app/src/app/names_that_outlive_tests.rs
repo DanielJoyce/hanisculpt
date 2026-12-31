@@ -24,11 +24,14 @@ use super::test_support::{
 use super::top_card::Question;
 use super::workbench::Piece;
 use super::{CubeMenu, Hani, Tool};
+use crate::app::{
+    ConfirmChoice, DocumentMessage, ExplodeMessage, ImportPayload, MaskMessage, OutlinerMessage,
+    SaveMessage,
+};
 use crate::message::{
-    AddMessage, AfterFetch, ConfirmChoice, FacingMessage, HollowMessage, ImportPayload,
-    KeepMessage, LayersMessage, MeasureMessage, Message, PaintMode, PaintingMessage, PanelSection,
-    PointerButton, PointerEvent, RackMessage, Rail, ShelfMessage, StudioMessage, WorkbenchMessage,
-    Workspace,
+    AddMessage, AfterFetch, FacingMessage, HollowMessage, KeepMessage, LayersMessage,
+    MeasureMessage, Message, PaintMode, PaintingMessage, PanelSection, PointerButton, PointerEvent,
+    RackMessage, Rail, ShelfMessage, StudioMessage, WorkbenchMessage, Workspace,
 };
 
 /// Every road that puts another document in this one's place for good.
@@ -77,10 +80,10 @@ impl Road {
         let documents = app.documents;
         let path = kept.path.clone();
         let message = match self {
-            Road::NewSculpt => Message::NewSculpt,
-            Road::ResetSphere => Message::ResetSphere,
-            Road::Open => Message::OpenChosen(Some(path)),
-            Road::Recent => Message::OpenRecent(path),
+            Road::NewSculpt => Message::Document(DocumentMessage::NewSculpt),
+            Road::ResetSphere => Message::Document(DocumentMessage::ResetSphere),
+            Road::Open => Message::Document(DocumentMessage::OpenChosen(Some(path))),
+            Road::Recent => Message::Document(DocumentMessage::OpenRecent(path)),
             Road::Shelf => Message::Shelf(ShelfMessage::Fetched {
                 name: "plain".to_string(),
                 result: Ok(Some(crate::web::Found {
@@ -91,19 +94,19 @@ impl Road {
             }),
             Road::Recover => {
                 app.net = super::net::Net::offering(path);
-                Message::RecoverAutosave
+                Message::Document(DocumentMessage::RecoverAutosave)
             }
             Road::Import => {
                 let mut read = imported_with(None);
                 read.volume.seed_sphere(Vec3::ZERO, 6.0);
                 read.volume.mark_everything_dirty();
                 read.report.longest_mm = 12.0;
-                Message::ImportLoaded(ImportPayload::new(Ok(read)))
+                Message::Document(DocumentMessage::ImportLoaded(ImportPayload::new(Ok(read))))
             }
         };
         update(app, message);
         if asks && app.confirm.is_some() {
-            update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+            update(app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
         }
         assert!(app.confirm.is_none(), "{self:?}: a card asked");
         assert_ne!(app.documents, documents, "{self:?}: no other document: {}", app.status);
@@ -175,7 +178,7 @@ fn a_shape_placed_goes_with_its_document() {
         assert!(!waits(&app), "{road:?}: the panel says a shape waits in the new document");
 
         shut_bodies(&mut app);
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let theirs = a_folder(&app);
         assert_eq!(theirs, placed, "{road:?}: the numbers do not meet, and this says nothing");
         assert!(
@@ -353,11 +356,11 @@ fn a_shape_that_could_not_be_joined_still_waits() {
     let ball = app.doc.active();
     set_one_down(&mut app, 0.0);
     let shape = app.doc.bodies().map(|(id, _)| id).find(|id| *id != ball).expect("the shape");
-    update(&mut app, Message::BodyVisibilityToggled(shape));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(shape)));
     update(&mut app, Message::Add(AddMessage::Chosen(None)));
     assert_eq!(app.doc.node_count(), 3, "a hidden shape was joined");
     assert!(app.status.starts_with("not baked"), "{}", app.status);
-    update(&mut app, Message::BodyVisibilityToggled(shape));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(shape)));
     assert_eq!(app.doc.node_count(), 3, "it was joined with nothing in hand");
     assert!(!app.status.starts_with("not baked"), "it is said again after every message");
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
@@ -373,13 +376,13 @@ fn a_shape_that_could_not_be_joined_still_waits() {
     let ball = app.doc.active();
     set_one_down(&mut app, 0.0);
     let shape = app.doc.bodies().map(|(id, _)| id).find(|id| *id != ball).expect("the shape");
-    update(&mut app, Message::BodyVisibilityToggled(shape));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(shape)));
     set_one_down(&mut app, -40.0);
     assert_eq!(app.doc.node_count(), 5, "{}", app.status);
-    update(&mut app, Message::BodyVisibilityToggled(shape));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(shape)));
     // The first of them taken in hand, which goes with its join: an undo puts
     // it back in hand.
-    update(&mut app, Message::BodySelected(shape));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(shape)));
     let entries = app.history.stats().undo_entries;
     update(&mut app, Message::Add(AddMessage::Chosen(None)));
     assert_eq!(app.doc.node_count(), 1, "one of the two was left: {}", app.status);
@@ -395,11 +398,11 @@ fn a_shape_that_could_not_be_joined_still_waits() {
     set_one_down(&mut app, -40.0);
     let second = app.doc.bodies().map(|(id, _)| id).find(|id| !before.contains(id));
     let second = second.expect("the second shape");
-    update(&mut app, Message::BodyVisibilityToggled(second));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(second)));
     update(&mut app, Message::Add(AddMessage::Chosen(None)));
     assert_eq!(app.doc.node_count(), 5, "{}", app.status);
-    update(&mut app, Message::BodyVisibilityToggled(first));
-    update(&mut app, Message::BodyVisibilityToggled(second));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(first)));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(second)));
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
     update(&mut app, Message::Add(AddMessage::Chosen(None)));
     assert_eq!(app.doc.node_count(), 1, "one of the two was forgotten: {}", app.status);
@@ -411,7 +414,7 @@ fn one_remembered() -> (Hani, NodeId) {
     let (mut app, shape) = one_hidden();
     update(&mut app, Message::Add(AddMessage::Chosen(None)));
     assert_eq!(app.doc.node_count(), 3, "a hidden shape was joined");
-    update(&mut app, Message::BodyVisibilityToggled(shape));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(shape)));
     (app, shape)
 }
 
@@ -421,7 +424,7 @@ fn one_hidden() -> (Hani, NodeId) {
     let ball = app.doc.active();
     set_one_down(&mut app, 0.0);
     let shape = app.doc.bodies().map(|(id, _)| id).find(|id| *id != ball).expect("the shape");
-    update(&mut app, Message::BodyVisibilityToggled(shape));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(shape)));
     (app, shape)
 }
 
@@ -560,25 +563,25 @@ fn a_folder_changed_by_hand_is_the_user_s_own() {
     type Change = fn(&mut Hani, NodeId);
     let changes: [(&str, Change); 6] = [
         ("duplicated", |app, shape| {
-            update(app, Message::BodySelected(shape));
-            update(app, Message::BodyDuplicated);
+            update(app, Message::Outliner(OutlinerMessage::Selected(shape)));
+            update(app, Message::Outliner(OutlinerMessage::Duplicated));
         }),
         ("moved out", |app, shape| {
             app.doc.move_to_folder(shape, None).expect("it moves");
         }),
         ("deleted", |app, shape| {
-            update(app, Message::BodySelected(shape));
-            update(app, Message::BodyDeleted);
+            update(app, Message::Outliner(OutlinerMessage::Selected(shape)));
+            update(app, Message::Outliner(OutlinerMessage::Deleted));
         }),
         ("moved in", |app, _| {
             let folder = a_folder(app);
-            update(app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+            update(app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
             let cube = app.doc.active();
             app.doc.move_to_folder(cube, Some(folder)).expect("it moves");
         }),
         ("moved out for another", |app, shape| {
             let folder = a_folder(app);
-            update(app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+            update(app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
             let cube = app.doc.active();
             app.doc.move_to_folder(cube, Some(folder)).expect("it moves");
             app.doc.move_to_folder(shape, None).expect("it moves");
@@ -617,7 +620,7 @@ fn a_folder_changed_by_hand_is_the_user_s_own() {
 fn a_folder_within_a_folder_changed_by_hand_is_the_user_s_own() {
     let (mut app, first) = one_hidden();
     set_one_down(&mut app, -40.0);
-    update(&mut app, Message::BodyVisibilityToggled(first));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(first)));
     let inner = app.waiting_shape().expect("the second waits");
     app.doc.move_to_folder(first, Some(inner)).expect("it moves");
     assert_eq!(app.doc.subtree_of(inner).map(|rows| rows.len()), Some(4));
@@ -647,7 +650,7 @@ fn a_hidden_shape_waits_across_the_workbench() {
         assert!(app.status.starts_with("back at the model"), "{}", app.status);
         assert_eq!(app.doc.node_count(), 3);
 
-        update(&mut app, Message::BodyVisibilityToggled(shape));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(shape)));
         update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
         assert!(waits(&app), "in hand {in_hand}: the bench had it forgotten");
         update(&mut app, Message::Add(AddMessage::Chosen(None)));
@@ -689,8 +692,8 @@ fn a_shape_set_down_over_a_hidden_one_leaves_bodies_shut() {
     set_one_down(&mut app, -40.0);
     assert_eq!(app.doc.node_count(), 5, "{}", app.status);
     assert!(!app.expanded[PanelSection::Bodies as usize], "the second opened BODIES");
-    update(&mut app, Message::BodySelected(shape));
-    update(&mut app, Message::BodyDuplicated);
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(shape)));
+    update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
     assert_eq!(app.doc.node_count(), 6, "{}", app.status);
     assert!(app.expanded[PanelSection::Bodies as usize], "a copy did not open BODIES");
 }
@@ -749,21 +752,21 @@ fn a_folder_in_hand_goes_with_its_document() {
     let kept = kept("360-folder");
     for road in ROADS {
         let mut app = with_ball(8.0);
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = a_folder(&app);
-        update(&mut app, Message::BodySelected(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(folder)));
         assert_eq!(app.gizmo_folder(), Some(folder));
         road.take(&mut app, &kept);
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         assert_eq!(a_folder(&app), folder, "{road:?}: the numbers do not meet");
         assert_eq!(app.gizmo_folder(), None, "{road:?}: a folder nobody pressed is in hand");
     }
     let mut app = with_ball(8.0);
-    update(&mut app, Message::BodyGrouped);
+    update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
     let folder = a_folder(&app);
-    update(&mut app, Message::BodySelected(folder));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(folder)));
     update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
-    update(&mut app, Message::BodyGrouped);
+    update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
     assert_eq!(app.gizmo_folder(), None, "a folder in hand crossed to the bench");
 }
 
@@ -813,10 +816,10 @@ fn a_turn_is_spent_on_the_model_it_turned() {
 /// The varnish in hand and a second body, whose layer is paint.
 fn a_varnish_and_a_second_body() -> (Hani, NodeId, NodeId) {
     let mut app = with_ball(8.0);
-    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+    update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
     let second = app.doc.active();
     let first = app.doc.bodies().map(|(id, _)| id).find(|id| *id != second).expect("two");
-    update(&mut app, Message::BodySelected(first));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
     update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
     // The body in hand has a varnish layer over its paint.
@@ -852,17 +855,21 @@ fn layers_of(app: &Hani, body: NodeId) -> usize {
 fn a_varnish_follows_a_change_of_body() {
     type To = (&'static str, fn(&mut Hani, NodeId));
     let roads: [To; 5] = [
-        ("its row", |app, second| update(app, Message::BodySelected(second))),
-        ("a body added", |app, _| update(app, Message::PrimitiveAdded(PrimitiveKind::Sphere))),
-        ("the body deleted", |app, _| update(app, Message::BodyDeleted)),
+        ("its row", |app, second| {
+            update(app, Message::Outliner(OutlinerMessage::Selected(second)))
+        }),
+        ("a body added", |app, _| {
+            update(app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Sphere)))
+        }),
+        ("the body deleted", |app, _| update(app, Message::Outliner(OutlinerMessage::Deleted))),
         ("a split's undo", |app, second| {
-            update(app, Message::BodySelected(second));
-            update(app, Message::BodyDuplicated);
+            update(app, Message::Outliner(OutlinerMessage::Selected(second)));
+            update(app, Message::Outliner(OutlinerMessage::Duplicated));
             update(app, Message::Undo);
         }),
         ("a new sculpt", |app, _| {
             app.unsaved = false;
-            update(app, Message::NewSculpt);
+            update(app, Message::Document(DocumentMessage::NewSculpt));
         }),
     ];
     for (says, to) in roads {
@@ -876,7 +883,7 @@ fn a_varnish_follows_a_change_of_body() {
         update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Paint)));
         assert_eq!(layers_of(&app, now), layers, "{says}: Paint added a layer unasked");
         if says == "its row" {
-            update(&mut app, Message::BodySelected(first));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
             assert!(app.painting.varnish, "the varnish's own layer left it out of hand");
         }
     }
@@ -914,17 +921,17 @@ fn a_varnish_put_down_leaves_the_tool_its_numbers() {
     };
     let was = numbers(&app);
     for (body, varnish) in [(second, false), (first, true)] {
-        update(&mut app, Message::BodySelected(body));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(body)));
         assert_eq!(app.painting.varnish, varnish);
         assert_eq!(numbers(&app), was, "varnish {varnish}");
     }
     // One taken up while erasing waits for Paint on the layer it was taken
     // up over: a change of body puts it down, as a change of layer does.
-    update(&mut app, Message::BodySelected(second));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(second)));
     update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Erase)));
     take_up_gloss(&mut app);
     assert!(app.painting.varnish && active_blend(&app) == Blend::Normal, "{}", app.status);
-    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+    update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
     assert!(!app.painting.varnish, "it waits over another body");
 }
 
@@ -936,10 +943,10 @@ fn the_mask_s_card_goes_with_its_document() {
     let folder = Scratch::new("360-mask");
     let path = folder.join("masked.hani");
     let mut app = with_ball(8.0);
-    update(&mut app, Message::MaskAllApplied);
+    update(&mut app, Message::Mask(MaskMessage::AllApplied));
     app.save_project(&path);
     let open = |app: &mut Hani| {
-        update(app, Message::OpenChosen(Some(path.clone())));
+        update(app, Message::Document(DocumentMessage::OpenChosen(Some(path.clone()))));
         update(app, Message::Frame);
     };
     open(&mut app);
@@ -960,18 +967,18 @@ fn a_row_s_picture_goes_with_its_document() {
     let folder = Scratch::new("360-pictures");
     let path = folder.join("two.hani");
     let mut app = with_ball(8.0);
-    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
-    update(&mut app, Message::BodyGrouped);
+    update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
+    update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
     let made = a_folder(&app);
     update(&mut app, Message::Boolean(BooleanMessage::Combine(made)));
     app.save_project(&path);
-    update(&mut app, Message::OpenChosen(Some(path.clone())));
+    update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(path.clone()))));
     let bodies: Vec<NodeId> = app.doc.bodies().map(|(id, _)| id).collect();
     for body in &bodies {
         app.thumbs.requested(*body);
     }
     assert_eq!(app.thumbs.stale_count(), 0);
-    update(&mut app, Message::OpenChosen(Some(path)));
+    update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(path))));
     assert_eq!(app.thumbs.stale_count(), bodies.len(), "a row shows the old document's body");
 }
 
@@ -993,16 +1000,19 @@ fn a_body_added_comes_under_the_gizmo_in_transform_alone() {
                 let mut app = with_ball(8.0);
                 update(&mut app, Message::WorkspaceChosen(now));
                 if folder {
-                    update(&mut app, Message::BodyGrouped);
+                    update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
                     let made = a_folder(&app);
-                    update(&mut app, Message::BodySelected(made));
+                    update(&mut app, Message::Outliner(OutlinerMessage::Selected(made)));
                     assert_eq!(app.gizmo_folder(), Some(made), "{case}");
                 }
                 if hidden {
                     let body = app.doc.active();
-                    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
-                    update(&mut app, Message::BodyVisibilityToggled(body));
-                    update(&mut app, Message::BodySelected(body));
+                    update(
+                        &mut app,
+                        Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)),
+                    );
+                    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(body)));
+                    update(&mut app, Message::Outliner(OutlinerMessage::Selected(body)));
                     assert!(app.hidden_bodies.contains(&body), "{case}");
                     // The measure is taken up with the next message.
                     shut_bodies(&mut app);
@@ -1011,7 +1021,10 @@ fn a_body_added_comes_under_the_gizmo_in_transform_alone() {
                 }
                 let (tool, bodies) = (app.tool, app.doc.body_count());
                 assert!(!app.inserting(), "{case}");
-                update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+                update(
+                    &mut app,
+                    Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)),
+                );
                 let added = app.doc.active();
                 assert_eq!(app.doc.body_count(), bodies + 1, "{case}: {}", app.status);
                 assert_eq!(app.gizmo_folder(), None, "{case}: the folder is still in hand");
@@ -1037,7 +1050,7 @@ fn a_body_added_keeps_a_shape_in_hand() {
     update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
     assert_eq!(app.tool, Tool::Sculpt);
-    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+    update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
     assert_eq!(app.doc.body_count(), 2);
     assert!(app.inserting() && app.tool == Tool::Sculpt && app.gizmo.is_none());
     assert!(app.status.starts_with("added a cube"), "{}", app.status);
@@ -1051,11 +1064,11 @@ fn a_body_taken_in_hand_puts_the_folder_down() {
     let in_hand = || {
         let mut app = with_ball(8.0);
         let ball = app.doc.active();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = a_folder(&app);
-        update(&mut app, Message::BodySelected(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(folder)));
         assert_eq!((app.gizmo_folder(), app.doc.active()), (Some(folder), cube));
         (app, ball)
     };
@@ -1067,7 +1080,7 @@ fn a_body_taken_in_hand_puts_the_folder_down() {
     assert_eq!(app.gizmo_folder(), None, "a press on another body left the folder in hand");
 
     let (mut app, _) = in_hand();
-    update(&mut app, Message::BodyDuplicated);
+    update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
     assert_eq!(app.gizmo_folder(), None, "a copy made left the folder in hand");
 
     let (mut app, _) = in_hand();
@@ -1086,9 +1099,9 @@ fn a_shape_set_down_as_a_body_puts_the_folder_down() {
     let mut app = with_ball(8.0);
     let ball = app.doc.active();
     update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
-    update(&mut app, Message::BodyGrouped);
+    update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
     let folder = a_folder(&app);
-    update(&mut app, Message::BodySelected(folder));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(folder)));
     update(&mut app, Message::RailChosen(Rail::Place));
     assert_eq!(app.gizmo_folder(), Some(folder), "taking a shape up puts no folder down");
     set_one_down(&mut app, 0.0);
@@ -1107,7 +1120,7 @@ fn bodies_drawn_apart_go_with_their_document() {
     let kept = kept("360-explode");
     let two = || {
         let mut app = with_ball(8.0);
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         app
     };
     let seen = |app: &Hani| (app.camera.target, app.camera.distance);
@@ -1119,7 +1132,7 @@ fn bodies_drawn_apart_go_with_their_document() {
             seen(&app)
         };
         let mut app = two();
-        update(&mut app, Message::ExplodeToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::Toggled));
         app.settle_explode();
         assert!(app.exploded(), "{}", app.status);
         road.take(&mut app, &kept);
@@ -1133,7 +1146,7 @@ fn bodies_drawn_apart_go_with_their_document() {
     }
     // The bench, and the way back from it: the view as it was together.
     let (mut app, together) = (two(), seen(&two()));
-    update(&mut app, Message::ExplodeToggled);
+    update(&mut app, Message::Explode(ExplodeMessage::Toggled));
     app.settle_explode();
     update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Copy)));
     assert!(!app.exploded(), "the piece on the bench is drawn apart");
@@ -1151,7 +1164,7 @@ fn what_is_measured_shown_or_asked_goes_with_its_document() {
     let kept = kept("360-rest");
     for road in ROADS {
         let mut app = with_ball(8.0);
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = a_folder(&app);
         update(&mut app, Message::Boolean(BooleanMessage::Combine(folder)));
         update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
@@ -1162,7 +1175,7 @@ fn what_is_measured_shown_or_asked_goes_with_its_document() {
         app.question = Some(Question::Orient(Facing::Front));
         // A row pressed, the button still down, and the ring over the model.
         let body = app.doc.active();
-        update(&mut app, Message::BodySelected(body));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(body)));
         app.hover = Some(Vec3::ZERO);
         app.hover_body = Some(body);
         app.overhang.plate = Some(((app.history.revision(), app.doc.world_bounds()), 0.0));
@@ -1174,7 +1187,7 @@ fn what_is_measured_shown_or_asked_goes_with_its_document() {
         assert!(app.measure.armed, "{road:?}: the measure was put down");
         assert!(app.question.is_none(), "{road:?}: the question outlived its model");
         assert!(app.row_drag.is_none(), "{road:?}");
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let theirs = a_folder(&app);
         update(&mut app, Message::Boolean(BooleanMessage::Combine(theirs)));
         assert_eq!(theirs, folder);
@@ -1187,13 +1200,13 @@ fn what_is_measured_shown_or_asked_goes_with_its_document() {
 #[test]
 fn a_turn_of_the_model_leaves_no_point_of_it_behind() {
     let mut app = with_ball(8.0);
-    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+    update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
     let view = (app.camera.target, app.camera.distance);
     update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
     update(&mut app, pressed(CENTRE));
     update(&mut app, released());
     assert!(app.measure.from.is_some(), "nothing was measured from");
-    update(&mut app, Message::ExplodeToggled);
+    update(&mut app, Message::Explode(ExplodeMessage::Toggled));
     app.settle_explode();
     face(&mut app, Facing::Up, Facing::Front);
     assert!(app.measure.from.is_none(), "a point of the model as it stood stayed");

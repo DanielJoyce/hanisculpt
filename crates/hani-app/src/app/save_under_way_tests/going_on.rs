@@ -8,13 +8,12 @@ use super::closing::{a_long_wait, until_the_card};
 use super::*;
 use crate::app::pressing::{Screen, stands_down};
 use crate::app::save_waits::SaveWaits;
-use crate::message::WaitChoice;
 
 impl Running {
     /// *New*, asked for with a save stuck, and told to go on without it. What
     /// is kept back is the words of the saves left, which come with the disk.
     fn new_without_the_disk(&mut self) -> VecDeque<Task<Message>> {
-        self.send(Message::NewSculpt);
+        self.send(Message::Document(DocumentMessage::NewSculpt));
         self.goes_on()
     }
 
@@ -22,7 +21,7 @@ impl Running {
     pub(super) fn goes_on(&mut self) -> VecDeque<Task<Message>> {
         a_long_wait(self);
         assert!(self.app.saves.under_way(), "nothing is stuck");
-        self.send(Message::WaitAnswered(WaitChoice::GoOn));
+        self.send(Message::Save(SaveMessage::WaitAnswered(WaitChoice::GoOn)));
         assert!(!self.app.saves.under_way() && !self.app.offers_to_go_on());
         assert_eq!(self.app.saves.waits, SaveWaits::Not);
         std::mem::take(&mut self.tasks)
@@ -48,16 +47,16 @@ fn another_document_does_not_wait_for_ever() {
         match road {
             "New" => {
                 it.save_to(&path);
-                it.send(Message::NewSculpt);
+                it.send(Message::Document(DocumentMessage::NewSculpt));
             }
             "an open" => {
                 it.save_to(&path);
-                it.send(Message::OpenRecent(other.clone()));
+                it.send(Message::Document(DocumentMessage::OpenRecent(other.clone())));
             }
             _ => {
                 it.app.project_path = Some(path.clone());
-                it.send(Message::NewSculpt);
-                it.send(Message::ConfirmAnswered(ConfirmChoice::Save));
+                it.send(Message::Document(DocumentMessage::NewSculpt));
+                it.send(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save)));
             }
         }
         assert_eq!(digest(&it.app), work, "{road}: it did not wait");
@@ -144,10 +143,10 @@ fn a_later_save_that_failed_does_not_silence_the_one_left() {
     let (path, later) = (it.path.clone(), it.folder.join("later.hani"));
     let held = HeldBack::of(&it.app);
     it.save_to(&path);
-    it.send(Message::OpenRequested);
+    it.send(Message::Document(DocumentMessage::OpenRequested));
     // With it the chooser: not run.
     drop(it.goes_on());
-    it.send(Message::OpenChosen(None));
+    it.send(Message::Document(DocumentMessage::OpenChosen(None)));
     it.change();
     block_the_rename(&later);
     it.save_to(&later);
@@ -155,7 +154,7 @@ fn a_later_save_that_failed_does_not_silence_the_one_left() {
     assert!(it.app.status.starts_with("could not replace "), "{}", it.app.status);
     drop(held);
     it.app.saves.wait_for_those_left();
-    it.send(Message::SaveAnswered);
+    it.send(Message::Save(SaveMessage::Answered));
     assert!(it.app.status.starts_with("saved "), "silenced: {}", it.app.status);
     assert_eq!(it.app.project_path, Some(path));
     assert!(it.app.unsaved, "the later work is in no file");
@@ -208,18 +207,18 @@ fn a_chooser_dismissed_after_going_on_leaves_the_work_marked() {
         with_ball(6.0).save_project(&other);
         let held = HeldBack::of(&it.app);
         it.save_to(&path);
-        it.send(Message::OpenRequested);
+        it.send(Message::Document(DocumentMessage::OpenRequested));
         // The task is the chooser: not run.
         drop(it.goes_on());
         assert!(it.app.confirm.is_none(), "asked twice");
-        it.send(Message::OpenChosen(chosen.then(|| other.clone())));
+        it.send(Message::Document(DocumentMessage::OpenChosen(chosen.then(|| other.clone()))));
         assert!(it.app.confirm.is_none(), "asked twice");
         assert_eq!(it.app.unsaved, !chosen, "chosen {chosen}: {}", it.app.status);
         assert_eq!(it.app.project_path, chosen.then_some(other));
         // The document that is here still takes the file once it is down.
         drop(held);
         it.app.saves.wait_for_those_left();
-        it.send(Message::SaveAnswered);
+        it.send(Message::Save(SaveMessage::Answered));
         assert!(path.is_file() && !it.app.saves.any_left(), "{}", it.app.status);
         assert_eq!(it.app.project_path == Some(path), !chosen);
     }
@@ -231,10 +230,10 @@ fn a_chooser_dismissed_after_going_on_leaves_the_work_marked() {
 fn an_import_of_several_bodies_place_is_still_asked_about() {
     let mut it = Running::new("go-on-import");
     let path = it.path.clone();
-    it.send(Message::BodyDuplicated);
+    it.send(Message::Outliner(OutlinerMessage::Duplicated));
     let held = HeldBack::of(&it.app);
     it.save_to(&path);
-    it.send(Message::ImportRequested);
+    it.send(Message::Document(DocumentMessage::ImportRequested));
     let left = it.goes_on();
     assert_eq!(it.app.confirm, Some(PendingAction::Import));
     drop(held);
@@ -253,7 +252,7 @@ fn the_card_of_another_document_says_so() {
     let path = it.path.clone();
     let held = HeldBack::of(&it.app);
     it.save_to(&path);
-    it.send(Message::NewSculpt);
+    it.send(Message::Document(DocumentMessage::NewSculpt));
     until_the_card(&mut it);
     let words = Screen::of(it.app.view()).words();
     let shows = |said: &str| words.iter().any(|(word, _)| word == said);
@@ -265,7 +264,7 @@ fn the_card_of_another_document_says_so() {
     );
     assert!(shows("Keep waiting") && shows("Go on without waiting"), "{words:?}");
     // Told to wait, *New* is not forgotten.
-    it.send(Message::WaitAnswered(WaitChoice::Wait));
+    it.send(Message::Save(SaveMessage::WaitAnswered(WaitChoice::Wait)));
     assert!(!it.app.offers_to_go_on());
     let work = digest(&it.app);
     drop(held);

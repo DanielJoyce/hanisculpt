@@ -11,6 +11,7 @@ use super::super::Insert;
 use super::super::maps::MapName;
 use super::super::studio::TILES_BUILT;
 use super::{Block, Hani};
+use crate::app::{DocumentMessage, OutlinerMessage};
 use crate::message::{
     AddMessage, DockTab, KeepMessage, LayersMessage, MapsMessage, Message, ModelsMessage,
     PanelSection, PointerButton, PointerEvent, RackMessage, Rail, RevolveMessage, StudioMessage,
@@ -145,9 +146,12 @@ fn expected(now: Workspace, tab: DockTab, joins: bool) -> Vec<PanelSection> {
 /// Returns the folder, with Sculpt open.
 fn furnished() -> (Hani, hani_core::NodeId) {
     let mut app = app();
-    update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+    update(
+        &mut app,
+        Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+    );
     let first = app.doc.nodes()[0].id;
-    update(&mut app, Message::BodySelected(first));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
     update(&mut app, Message::Boolean(BooleanMessage::WithBelow(BoolOp::Cut)));
     let folder = app.doc.nodes()[0].id;
     update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
@@ -729,9 +733,12 @@ fn a_body_added_opens_bodies_where_it_was_added() {
     update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
     shut(&mut app, PanelSection::Bodies);
     let first = app.doc.nodes()[0].id;
-    update(&mut app, Message::BodySelected(first));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
     assert!(!open(&app, PanelSection::Bodies), "choosing a body opened BODIES");
-    update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+    update(
+        &mut app,
+        Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+    );
     assert!(open(&app, PanelSection::Bodies), "a body added left BODIES shut");
     update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
     assert!(!open(&app, PanelSection::Bodies), "BODIES opened in another workspace");
@@ -823,16 +830,19 @@ fn a_paint_put_on_the_rack_opens_the_rack() {
 fn choosing_a_longer_list_opens_nothing() {
     let mut app = app();
     let first = app.doc.active();
-    update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+    update(
+        &mut app,
+        Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+    );
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
     let second = app.doc.nodes().iter().map(|node| node.id).find(|id| *id != first).expect("two");
-    update(&mut app, Message::BodySelected(second));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(second)));
     update(&mut app, Message::Layers(LayersMessage::Added));
     update(&mut app, Message::Layers(LayersMessage::Added));
-    update(&mut app, Message::BodySelected(first));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
     let fewer = app.doc.active_volume().layers().len();
     shut(&mut app, PanelSection::Layers);
-    update(&mut app, Message::BodySelected(second));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(second)));
     assert!(app.doc.active_volume().layers().len() > fewer, "the second body has no more layers");
     assert!(!open(&app, PanelSection::Layers), "choosing a body with more layers opened LAYERS");
 
@@ -962,9 +972,12 @@ fn a_document_put_in_place_of_another_opens_and_shuts_nothing() {
     let mut saver = app();
     let first = saver.doc.active();
     for _ in 0..2 {
-        update(&mut saver, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut saver,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
     }
-    update(&mut saver, Message::BodySelected(first));
+    update(&mut saver, Message::Outliner(OutlinerMessage::Selected(first)));
     update(&mut saver, Message::Layers(LayersMessage::Added));
     update(&mut saver, Message::Layers(LayersMessage::Added));
     saver.save_project(&path);
@@ -976,7 +989,7 @@ fn a_document_put_in_place_of_another_opens_and_shuts_nothing() {
     shut(&mut app, PanelSection::Layers);
     let (rows, active, layers) =
         (app.doc.node_count(), app.doc.active(), app.doc.active_volume().layers().len());
-    update(&mut app, Message::OpenChosen(Some(path.clone())));
+    update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(path.clone()))));
     assert!(app.status.starts_with("opened"), "{}", app.status);
     assert!(app.doc.node_count() > rows, "the file has no more bodies");
     assert_eq!(app.doc.active(), active, "the body in hand is not the same id");
@@ -989,7 +1002,7 @@ fn a_document_put_in_place_of_another_opens_and_shuts_nothing() {
 
     // And open, they stay open over a new sculpt with fewer.
     update(&mut app, Message::SectionToggled(PanelSection::Bodies));
-    update(&mut app, Message::ResetSphere);
+    update(&mut app, Message::Document(DocumentMessage::ResetSphere));
     assert!(app.doc.node_count() < rows + 2, "{}", app.status);
     assert!(open(&app, PanelSection::Bodies), "a new sculpt shut BODIES");
 }

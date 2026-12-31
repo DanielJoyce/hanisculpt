@@ -12,6 +12,7 @@ use super::test_support::{
     update,
 };
 use super::{Hani, Tool};
+use crate::app::OutlinerMessage;
 use crate::message::{HollowMessage, Message, Workspace};
 use crate::spacemouse::ButtonAction;
 
@@ -19,16 +20,16 @@ use crate::spacemouse::ButtonAction;
 fn three() -> Hani {
     let mut app = app();
     for kind in [PrimitiveKind::Cube, PrimitiveKind::Sphere] {
-        update(&mut app, Message::PrimitiveAdded(kind));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(kind)));
     }
     let middle = app.doc.nodes()[1].id;
-    update(&mut app, Message::BodySelected(middle));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(middle)));
     app
 }
 
 /// The body in hand put in a folder: the folder.
 fn grouped(app: &mut Hani) -> NodeId {
-    update(app, Message::BodyGrouped);
+    update(app, Message::Outliner(OutlinerMessage::Grouped));
     let at = app.doc.index_of(app.doc.active()).expect("the body in hand has a row");
     app.doc.nodes()[at - 1].id
 }
@@ -40,7 +41,7 @@ fn combined(app: &mut Hani) -> NodeId {
     let folder = app.doc.nodes().iter().find(|row| !row.is_body()).expect("a folder").id;
     let at = app.doc.index_of(folder).expect("its row");
     let second = app.doc.nodes()[at + 2].id;
-    update(app, Message::BodySelected(second));
+    update(app, Message::Outliner(OutlinerMessage::Selected(second)));
     folder
 }
 
@@ -53,10 +54,18 @@ type Step = fn(&mut Hani);
 /// The operations that put another body in hand: what is made ready first,
 /// and the operation.
 const MOVES: [(&str, Step, Step); 10] = [
-    ("add", |_| (), |app| update(app, Message::PrimitiveAdded(PrimitiveKind::Cube))),
-    ("duplicate", |_| (), |app| update(app, Message::BodyDuplicated)),
-    ("delete", |_| (), |app| update(app, Message::BodyDeleted)),
-    ("hide", |_| (), |app| update(app, Message::ActiveBodyVisibilityToggled)),
+    (
+        "add",
+        |_| (),
+        |app| update(app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube))),
+    ),
+    ("duplicate", |_| (), |app| update(app, Message::Outliner(OutlinerMessage::Duplicated))),
+    ("delete", |_| (), |app| update(app, Message::Outliner(OutlinerMessage::Deleted))),
+    (
+        "hide",
+        |_| (),
+        |app| update(app, Message::Outliner(OutlinerMessage::ActiveVisibilityToggled)),
+    ),
     (
         "delete a folder",
         |app| {
@@ -65,7 +74,7 @@ const MOVES: [(&str, Step, Step); 10] = [
         |app| {
             let at = app.doc.index_of(app.doc.active()).expect("a row");
             let folder = app.doc.nodes()[at - 1].id;
-            update(app, Message::FolderDeleted(folder));
+            update(app, Message::Outliner(OutlinerMessage::FolderDeleted(folder)));
         },
     ),
     ("merge down", |_| (), merge_down),
@@ -117,7 +126,7 @@ fn an_undo_puts_the_body_back_in_hand_that_was_before_the_operation() {
         let Some(third) = third.map(|row| row.id) else {
             panic!("{what} left one body");
         };
-        update(&mut app, Message::BodySelected(third));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(third)));
         update(&mut app, Message::Undo);
         assert_eq!(in_hand(&app), before, "{what} undone with another body in hand");
     }
@@ -130,10 +139,10 @@ fn an_undo_of_what_left_the_hand_alone_leaves_it_alone() {
     let mut app = three();
     let [first, middle, last] = [0, 1, 2].map(|at| app.doc.nodes()[at].id);
     let folder = grouped(&mut app);
-    update(&mut app, Message::BodySelected(last));
-    update(&mut app, Message::FolderDeleted(folder));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(last)));
+    update(&mut app, Message::Outliner(OutlinerMessage::FolderDeleted(folder)));
     assert_eq!(in_hand(&app), last, "a delete elsewhere moved the hand");
-    update(&mut app, Message::BodySelected(first));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
     // The delete, and the folder made before it.
     for message in [Message::Undo, Message::Undo, Message::Redo, Message::Redo] {
         update(&mut app, message);
@@ -147,12 +156,12 @@ fn an_undo_of_what_left_the_hand_alone_leaves_it_alone() {
 fn folder_in_hand(first: Step) -> (Hani, NodeId) {
     let mut app = three();
     let [in_folder, second] = [0, 1].map(|at| app.doc.nodes()[at].id);
-    update(&mut app, Message::BodySelected(in_folder));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(in_folder)));
     let folder = grouped(&mut app);
-    update(&mut app, Message::BodySelected(second));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(second)));
     first(&mut app);
     update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
-    update(&mut app, Message::BodySelected(folder));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(folder)));
     assert_eq!(app.tool, Tool::Transform);
     assert_eq!(gizmo_on(&app), Some(folder), "{}", app.status);
     assert_eq!(in_hand(&app), in_folder);
@@ -168,9 +177,9 @@ fn gizmo_on(app: &Hani) -> Option<NodeId> {
 /// status line names, and not on the folder, whose bodies it would move.
 #[test]
 fn an_undo_that_moves_the_hand_puts_a_folder_down() {
-    let delete: Step = |app| update(app, Message::BodyDeleted);
+    let delete: Step = |app| update(app, Message::Outliner(OutlinerMessage::Deleted));
     let undone: Step = |app| {
-        update(app, Message::BodyDeleted);
+        update(app, Message::Outliner(OutlinerMessage::Deleted));
         update(app, Message::Undo);
     };
     let steps: [(&str, Step, Step); 4] = [
@@ -196,7 +205,7 @@ fn an_undo_that_moves_the_hand_puts_a_folder_down() {
 fn an_undo_that_leaves_the_hand_alone_leaves_a_folder_in_hand() {
     let (mut app, folder) = folder_in_hand(|_| ());
     let last = app.doc.nodes().iter().rfind(|row| row.is_body()).expect("a body").id;
-    update(&mut app, Message::BodyVisibilityToggled(last));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(last)));
     for message in [Message::Undo, Message::Redo] {
         update(&mut app, message);
         assert_eq!(app.gizmo_folder(), Some(folder), "{}", app.status);
@@ -210,10 +219,10 @@ fn an_undo_that_leaves_the_hand_alone_leaves_a_folder_in_hand() {
 fn hiding_the_body_in_hand_puts_a_folder_down() {
     let (mut app, folder) = folder_in_hand(|_| ());
     let last = app.doc.nodes().iter().rfind(|row| row.is_body()).expect("a body").id;
-    update(&mut app, Message::BodyVisibilityToggled(last));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(last)));
     assert_eq!(app.gizmo_folder(), Some(folder), "{}", app.status);
     let before = in_hand(&app);
-    update(&mut app, Message::BodyVisibilityToggled(folder));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(folder)));
     assert_ne!(in_hand(&app), before, "{}", app.status);
     assert_eq!(app.gizmo_folder(), None, "{}", app.status);
     assert_eq!(gizmo_on(&app), Some(in_hand(&app)), "{}", app.status);
@@ -229,8 +238,8 @@ fn an_undo_of_a_split_answered_with_another_body_in_hand_gives_that_one_back() {
     look_for_parts(&mut app);
     assert!(app.question.is_some(), "no card: {}", app.status);
     let other = app.doc.nodes().iter().find(|row| row.id != source).expect("another body").id;
-    update(&mut app, Message::BodySelected(other));
-    update(&mut app, Message::BodySplitConfirmed);
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(other)));
+    update(&mut app, Message::Outliner(OutlinerMessage::SplitConfirmed));
     land_what_was_begun(&mut app);
     let part = in_hand(&app);
     assert!(part != source && part != other, "the split left the hand: {}", app.status);
@@ -249,30 +258,30 @@ fn an_undo_that_moves_the_hand_says_to_which_body() {
     let [first, middle] = [0, 1].map(|at| app.doc.nodes()[at].id);
     let middle_name = app.body_name(middle);
     let deleted = format!("deleted {middle_name}");
-    update(&mut app, Message::BodyDeleted);
+    update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
     let after_name = app.body_name(app.doc.active());
 
-    update(&mut app, Message::BodySelected(first));
-    update(&mut app, Message::SoloEntered(first));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
+    update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(first)));
     update(&mut app, Message::Undo);
     let hidden = format!("undid: {deleted}; {middle_name} in hand, hidden by solo");
     assert_eq!(app.status, hidden);
     assert_eq!(app.solo, Some(first), "the undo left solo");
-    update(&mut app, Message::SoloExited);
+    update(&mut app, Message::Outliner(OutlinerMessage::SoloExited));
     update(&mut app, Message::Redo);
     assert_eq!(app.status, format!("redid: {deleted}; {after_name} in hand"));
     update(&mut app, Message::Undo);
     assert_eq!(app.status, format!("undid: {deleted}; {middle_name} in hand"));
 
     // Solo of the body that goes is no solo by the time it is said.
-    update(&mut app, Message::SoloEntered(middle));
+    update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(middle)));
     update(&mut app, Message::Redo);
     assert_eq!(app.status, format!("redid: {deleted}; {after_name} in hand"));
     update(&mut app, Message::Undo);
 
     // The hand stays, and nothing is said of it.
     let in_hand = app.active_body_name();
-    update(&mut app, Message::BodyVisibilityToggled(first));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(first)));
     update(&mut app, Message::Undo);
     assert_eq!(app.active_body_name(), in_hand);
     assert!(app.status.starts_with("undid: ") && !app.status.contains("in hand"), "{}", app.status);
@@ -286,7 +295,7 @@ fn an_empty_body_put_back_in_hand_is_the_one_the_camera_measures() {
     let empty = app.doc.active();
     let voxel = app.doc.active_volume().voxel_size();
     *app.doc.active_volume_mut() = hani_core::Volume::new(voxel);
-    update(&mut app, Message::BodyDeleted);
+    update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
     assert_ne!(in_hand(&app), empty, "{}", app.status);
     update(&mut app, Message::Undo);
     assert_eq!(in_hand(&app), empty, "{}", app.status);

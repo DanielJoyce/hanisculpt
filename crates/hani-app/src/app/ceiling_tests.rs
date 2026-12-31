@@ -113,7 +113,7 @@ fn a_refusal_after_a_save_is_said_anew() {
     refused_and_said(&mut app);
 
     update(&mut app, Message::Layers(LayersMessage::Deleted(1)));
-    update(&mut app, Message::SaveChosen(Some(directory.join("sculpt.hani"))));
+    update(&mut app, Message::Save(SaveMessage::Chosen(Some(directory.join("sculpt.hani")))));
     let _ = app.settle_saves();
     assert!(app.status.starts_with("saved"), "the save under the ceiling said: {}", app.status);
 
@@ -136,7 +136,7 @@ fn a_refusal_of_a_document_opened_after_one_is_said() {
     let path = directory.join("one-layer.hani");
     let (mut writer, _) = painted_twice();
     update(&mut writer, Message::Layers(LayersMessage::Deleted(1)));
-    update(&mut writer, Message::SaveChosen(Some(path.clone())));
+    update(&mut writer, Message::Save(SaveMessage::Chosen(Some(path.clone()))));
     let _ = writer.settle_saves();
     assert!(writer.status.starts_with("saved"), "the file was not written: {}", writer.status);
 
@@ -147,7 +147,7 @@ fn a_refusal_of_a_document_opened_after_one_is_said() {
 
     // Not asked about: what is there is another test's.
     app.unsaved = false;
-    update(&mut app, Message::OpenChosen(Some(path.clone())));
+    update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(path.clone()))));
     assert_eq!(
         app.project_path.as_ref(),
         Some(&path),
@@ -194,7 +194,7 @@ fn a_save_past_the_ceiling_is_refused_and_keeps_the_work() {
     with_ceiling(&mut app, ceiling);
     let paint = painted(&app);
 
-    update(&mut app, Message::SaveChosen(Some(path.clone())));
+    update(&mut app, Message::Save(SaveMessage::Chosen(Some(path.clone()))));
     let _ = app.settle_saves();
     assert!(
         app.status.starts_with("could not write ")
@@ -209,7 +209,7 @@ fn a_save_past_the_ceiling_is_refused_and_keeps_the_work() {
     assert!(painted(&app) == paint, "a refused save changed the paint");
 
     update(&mut app, Message::Layers(LayersMessage::Deleted(1)));
-    update(&mut app, Message::SaveChosen(Some(path.clone())));
+    update(&mut app, Message::Save(SaveMessage::Chosen(Some(path.clone()))));
     let _ = app.settle_saves();
     assert!(app.status.starts_with("saved"), "with a layer removed the save said: {}", app.status);
     assert!(!app.unsaved && path.exists(), "with a layer removed nothing was saved");
@@ -222,13 +222,13 @@ fn a_file_past_the_ceiling_is_refused_by_open_with_its_words() {
     let directory = Scratch::new("ceiling-open");
     let path = directory.join("sculpt.hani");
     let (mut writer, ceiling) = painted_twice();
-    update(&mut writer, Message::SaveChosen(Some(path.clone())));
+    update(&mut writer, Message::Save(SaveMessage::Chosen(Some(path.clone()))));
     let _ = writer.settle_saves();
     assert!(writer.status.starts_with("saved"), "the file was not written: {}", writer.status);
 
     let mut opener = app();
     with_ceiling(&mut opener, ceiling);
-    update(&mut opener, Message::OpenChosen(Some(path.clone())));
+    update(&mut opener, Message::Document(DocumentMessage::OpenChosen(Some(path.clone()))));
     assert!(
         opener.status.starts_with("could not read ")
             && opener.status.contains(": with its paint layers it comes to about ")
@@ -256,7 +256,7 @@ fn an_autosave_past_the_ceiling_is_refused_by_recover_with_its_words() {
 
     let mut app = app_over(places);
     with_ceiling(&mut app, ceiling);
-    update(&mut app, Message::RecoverAutosave);
+    update(&mut app, Message::Document(DocumentMessage::RecoverAutosave));
     assert!(
         app.status.starts_with("could not read ")
             && app.status.contains(": with its paint layers it comes to about ")
@@ -283,12 +283,12 @@ fn a_body_of_very_many_bricks_is_saved_and_opened_again() {
     writer.doc.add_body("Solid", solid);
     assert!(charged(&writer) < 100 << 20, "charged {} bytes", charged(&writer));
 
-    update(&mut writer, Message::SaveChosen(Some(path.clone())));
+    update(&mut writer, Message::Save(SaveMessage::Chosen(Some(path.clone()))));
     let _ = writer.settle_saves();
     assert!(writer.status.starts_with("saved"), "the save said: {}", writer.status);
 
     let mut opener = app();
-    update(&mut opener, Message::OpenChosen(Some(path.clone())));
+    update(&mut opener, Message::Document(DocumentMessage::OpenChosen(Some(path.clone()))));
     assert_eq!(opener.project_path.as_ref(), Some(&path), "the open said: {}", opener.status);
     assert_eq!(opener.doc.body_count(), 2);
     for ((_, wrote), (_, read)) in writer.doc.bodies().zip(opener.doc.bodies()) {

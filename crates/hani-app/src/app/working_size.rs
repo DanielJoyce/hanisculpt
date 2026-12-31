@@ -31,7 +31,35 @@ const FDM_LINE_MM: f32 = 0.4;
 /// `what_a_stop_takes` (`app/engine_profile.rs`).
 const REBUILDING: u32 = 500;
 
+/// The voxel size, and the size of the print.
+#[derive(Debug, Clone)]
+pub enum SizeMessage {
+    /// Rebuild the volume at a different voxel size, which is the explicit
+    /// operation that increases or reduces detail.
+    Resample(f32),
+    /// Scale the model so its longest dimension is that many millimetres.
+    /// Free, and buys no detail -- see `Volume::rescale`.
+    Longest(f32),
+    /// *set* pressed beside the print size: what is typed in its field is
+    /// entered, as *Enter* does. Read when it is pressed and not when the
+    /// button was drawn, or the digits since would be lost.
+    LongestSet,
+}
+
 impl Hani {
+    /// What a message of the sizes does.
+    pub(super) fn size_changed(&mut self, message: SizeMessage) -> Task<Message> {
+        match message {
+            SizeMessage::Resample(voxel_size) => self.resample(voxel_size),
+            SizeMessage::Longest(longest_mm) => self.set_working_size(longest_mm),
+            SizeMessage::LongestSet => {
+                let entered = self.working_size().submitted();
+                return self.update(entered);
+            }
+        }
+        Task::none()
+    }
+
     /// The voxel size a request actually lands on.
     pub(super) fn clamped_voxel_size(requested: f32) -> f32 {
         requested.clamp(FINEST_VOXEL_MM, COARSEST_VOXEL_MM)
@@ -391,7 +419,8 @@ impl Hani {
                     button(text("finer").size(theme::LABEL_SIZE))
                         .style(theme::tool_button)
                         .on_press_maybe(
-                            (finer >= FINEST_VOXEL_MM).then_some(Message::Resample(finer))
+                            (finer >= FINEST_VOXEL_MM)
+                                .then_some(Message::Size(SizeMessage::Resample(finer)))
                         ),
                     "Halve the voxel: more detail, more memory",
                 ),
@@ -399,7 +428,8 @@ impl Hani {
                     button(text("coarser").size(theme::LABEL_SIZE))
                         .style(theme::tool_button)
                         .on_press_maybe(
-                            (coarser <= COARSEST_VOXEL_MM).then_some(Message::Resample(coarser))
+                            (coarser <= COARSEST_VOXEL_MM)
+                                .then_some(Message::Size(SizeMessage::Resample(coarser)))
                         ),
                     "Double the voxel: less detail, less memory",
                 ),
@@ -421,7 +451,7 @@ impl Hani {
             // What the voxel's range refuses is said, and not held to. It has
             // no slider to take a step: a tenth is what it is shown to.
             Spec::millimetres(0.0..=f32::MAX).step(0.1, 1),
-            Message::WorkingSize,
+            |mm| Message::Size(SizeMessage::Longest(mm)),
         )
         .tip("How long the model's longest side is")
         .typed_only()
@@ -441,7 +471,7 @@ impl Hani {
         let set = crate::ui::tip_unless(
             button(text("set").size(theme::LABEL_SIZE))
                 .style(theme::tool_button)
-                .on_press_maybe(greyed.is_none().then_some(Message::WorkingSizeSet)),
+                .on_press_maybe(greyed.is_none().then_some(Message::Size(SizeMessage::LongestSet))),
             "Scale the model so its longest side is this long",
             greyed,
         );
@@ -501,10 +531,13 @@ mod working_size_tests {
         assert_eq!(longest(&app), first);
         assert_eq!(app.longest_mm(), first, "after its undo");
         let ball = app.doc.active();
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         assert!((longest(&app) - first).abs() > 1.0, "the cube is as long as the ball");
         assert_eq!(app.longest_mm(), longest(&app), "with the cube in hand");
-        update(&mut app, Message::BodySelected(ball));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(ball)));
         assert_eq!(app.longest_mm(), first, "with the ball in hand again");
     }
 
@@ -553,7 +586,7 @@ mod working_size_tests {
         let longest_before = (was.1 - was.0).max_element();
         let voxel_before = app.doc.voxel_size();
 
-        update(&mut app, Message::WorkingSize(30.0));
+        update(&mut app, Message::Size(SizeMessage::Longest(30.0)));
 
         let now = app.doc.active_volume().surface_bounds().expect("still a surface");
         let longest_after = (now.1 - now.0).max_element();
@@ -581,9 +614,12 @@ mod working_size_tests {
     #[test]
     fn what_is_up_over_the_model_is_resized_with_it() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let ball = app.doc.bodies().next().expect("a ball").0;
-        update(&mut app, Message::BodySelected(ball));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(ball)));
         app.measure.from = Some(Vec3::new(1.0, 2.0, 3.0));
         app.measure.to = Some(Vec3::new(1.0, 2.0, 7.0));
         app.toggle_explode();
@@ -616,7 +652,7 @@ mod working_size_tests {
         let across_before =
             ((bounds.1 - bounds.0).max_element() / app.doc.voxel_size()).round() as i64;
 
-        update(&mut app, Message::WorkingSize(12.0));
+        update(&mut app, Message::Size(SizeMessage::Longest(12.0)));
 
         let bounds = app.doc.active_volume().surface_bounds().expect("a surface");
         let across_after =
@@ -635,7 +671,7 @@ mod working_size_tests {
         let mut app = app();
         let voxel_before = app.doc.voxel_size();
 
-        update(&mut app, Message::WorkingSize(0.001));
+        update(&mut app, Message::Size(SizeMessage::Longest(0.001)));
 
         assert_eq!(app.doc.voxel_size(), voxel_before, "the model was resized anyway");
         assert!(app.status.contains("could not resize"), "no refusal shown: {}", app.status);
@@ -736,7 +772,7 @@ mod working_size_tests {
             ..Default::default()
         });
 
-        update(&mut app, Message::Resample(VOXEL_SIZE_MM / 2.0));
+        update(&mut app, Message::Size(SizeMessage::Resample(VOXEL_SIZE_MM / 2.0)));
         crate::app::test_support::settle_long_work(&mut app);
 
         let expected = VOXEL_SIZE_MM / (11.0f32 / 6.0).sqrt() * 1.03;
@@ -771,7 +807,7 @@ mod working_size_tests {
         app.ceiling = app.charged() * 3 / 2;
         let before = app.doc.voxel_size();
 
-        update(&mut app, Message::Resample(before / 2.0));
+        update(&mut app, Message::Size(SizeMessage::Resample(before / 2.0)));
         crate::app::test_support::settle_long_work(&mut app);
 
         assert!(app.doc.voxel_size() < before, "it should still go finer, just not that fine");
@@ -797,7 +833,7 @@ mod working_size_tests {
         });
         let before = app.doc.voxel_size();
 
-        update(&mut app, Message::Resample(before / 2.0));
+        update(&mut app, Message::Size(SizeMessage::Resample(before / 2.0)));
 
         assert!(!app.long_work.is_running(), "a refused step was begun");
         assert_eq!(app.doc.voxel_size(), before, "there was no room, so nothing should move");

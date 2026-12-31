@@ -11,6 +11,7 @@ use super::super::test_support::{
     update, with_ceiling,
 };
 use super::*;
+use crate::app::OutlinerMessage;
 use crate::message::{AddMessage, Message, ModelsMessage, PointerButton, PointerEvent, Workspace};
 
 /// A new insert brush in hand with a gear in it.
@@ -205,7 +206,10 @@ fn a_model_goes_to_the_body_it_was_dragged_out_on() {
     dragged_out(&mut app, 40.0);
     let bare = solid_voxels(&app);
     let held = let_go(&mut app);
-    update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+    update(
+        &mut app,
+        Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+    );
     let second = app.doc.active();
     assert_ne!(first, second);
     let cube = app.doc.active_volume().shape_only();
@@ -214,7 +218,7 @@ fn a_model_goes_to_the_body_it_was_dragged_out_on() {
     assert_eq!(app.doc.parent_of(second), None, "it went to the body in hand");
     update(&mut app, Message::Add(AddMessage::Chosen(None)));
     assert!(same_field(app.doc.active_volume(), &cube));
-    update(&mut app, Message::BodySelected(first));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
     assert!(solid_voxels(&app) > bare, "{}", app.status);
 }
 
@@ -225,15 +229,18 @@ fn a_model_whose_body_is_gone() {
     for separate in [false, true] {
         let mut app = with_a_gear(&format!("Gear for a body gone, {separate}"));
         let first = app.doc.active();
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let cube = app.doc.active();
-        update(&mut app, Message::BodyVisibilityToggled(cube));
-        update(&mut app, Message::BodySelected(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(cube)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
         update(&mut app, Message::Add(AddMessage::SeparateToggled(separate)));
         dragged_out(&mut app, 40.0);
         let held = let_go(&mut app);
-        update(&mut app, Message::BodySelected(first));
-        update(&mut app, Message::BodyDeleted);
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
         assert!(app.doc.node(first).is_none(), "{}", app.status);
         let rows = app.doc.node_count();
         land(&mut app, held);
@@ -249,20 +256,23 @@ fn a_model_whose_body_is_gone() {
 fn a_cut_whose_body_is_hidden_waits() {
     let mut app = with_a_gear("Gear for a body hidden");
     let on = app.doc.active();
-    update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
-    update(&mut app, Message::BodySelected(on));
+    update(
+        &mut app,
+        Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+    );
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(on)));
     update(&mut app, Message::ToolChanged(crate::app::Tool::Sculpt));
     dragged_out(&mut app, 40.0);
     app.inserts.cut = true;
     let bare = solid_voxels(&app);
     let held = let_go(&mut app);
-    update(&mut app, Message::BodyVisibilityToggled(on));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(on)));
     land(&mut app, held);
     assert!(app.status.contains("is hidden"), "{}", app.status);
     assert_eq!(app.inserts.placed.len(), 1);
-    update(&mut app, Message::BodyVisibilityToggled(on));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(on)));
     update(&mut app, Message::Add(AddMessage::Chosen(None)));
-    update(&mut app, Message::BodySelected(on));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(on)));
     assert_eq!(app.doc.body_count(), 2, "{}", app.status);
     assert!(solid_voxels(&app) < bare, "nothing was cut");
 }
