@@ -866,7 +866,8 @@ fn a_split_leaves_in_hand_what_was_taken_up_meanwhile() {
 fn nothing_lands_on_a_body_that_is_hidden() {
     let coat = Message::Coats(crate::message::CoatsMessage::Spongechop);
     let smooth = Message::SmoothBody(SmoothBodyMessage::Applied);
-    let begun: [(&str, &dyn Fn() -> (Hani, Hold)); 5] = [
+    type Begun<'a> = &'a dyn Fn() -> (Hani, Hold);
+    let begun: [(&str, Begun); 5] = [
         ("a cable", &|| Work::Cable.begun()),
         ("a straight cut", &|| Work::StraightCut.begun()),
         ("a drawn cut", &|| Work::DrawnCut.begun()),
