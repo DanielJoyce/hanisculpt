@@ -391,7 +391,11 @@ fn a_merge_and_a_cut_are_of_what_every_body_is_made_of() {
         update(&mut app, Message::BodyRenameBegan(lower));
         update(&mut app, Message::BodyRenameEdited("Head".into()));
         update(&mut app, Message::BodyRenameSubmitted);
-        update(&mut app, Message::BodyVisibilityToggled(lower));
+        // A cut changes it, and does not land on a body nobody sees:
+        // `nothing_lands_on_a_body_that_is_hidden`.
+        if !matches!(work, Work::StraightCut | Work::DrawnCut) {
+            update(&mut app, Message::BodyVisibilityToggled(lower));
+        }
         assert_ne!(app.history.revision(), entries, "no entry was written");
         let_it_land(&mut app, hold);
         assert!(app.status.starts_with(work.done()), "{work:?}: {}", app.status);
@@ -852,4 +856,67 @@ fn a_split_leaves_in_hand_what_was_taken_up_meanwhile() {
         assert!(app.doc.node(first).expect("a row").name.ends_with(" masked"));
         assert_eq!(app.doc.active(), if taken_up { other } else { first }, "{}", app.status);
     }
+}
+
+/// What lands on a body hidden meanwhile could not be undone, nor anything
+/// before it: showing the body is an entry on top, whose undo hides it. So it
+/// is not put in place, and undo goes on as before. One hidden and shown again,
+/// or named, is no matter: it lands, and is undone to the byte.
+#[test]
+fn nothing_lands_on_a_body_that_is_hidden() {
+    let coat = Message::Coats(crate::message::CoatsMessage::Spongechop);
+    let smooth = Message::SmoothBody(SmoothBodyMessage::Applied);
+    let begun: [(&str, &dyn Fn() -> (Hani, Hold)); 5] = [
+        ("a cable", &|| Work::Cable.begun()),
+        ("a straight cut", &|| Work::StraightCut.begun()),
+        ("a drawn cut", &|| Work::DrawnCut.begun()),
+        ("a coat", &|| pressed(coat.clone())),
+        ("a smooth", &|| pressed(smooth.clone())),
+    ];
+    for (what, begun) in begun {
+        for shown_again in [false, true] {
+            let (mut app, hold) = begun();
+            let (body, before) = (app.doc.active(), in_a_file(&app));
+            let entries = app.history.stats().undo_entries;
+            update(&mut app, Message::BodyRenameBegan(body));
+            update(&mut app, Message::BodyRenameEdited("Head".into()));
+            update(&mut app, Message::BodyRenameSubmitted);
+            update(&mut app, Message::BodyVisibilityToggled(body));
+            if shown_again {
+                update(&mut app, Message::BodyVisibilityToggled(body));
+            }
+            let_it_land(&mut app, hold);
+            let ended = app.status.ends_with("Head is hidden") && app.status.is_a_refusal();
+            assert_eq!(ended, !shown_again, "{what}: {}", app.status);
+            assert!(!app.status.contains("smoothed Body 1"), "{}", app.status);
+            let more = app.history.stats().undo_entries - entries;
+            assert_eq!(more, if shown_again { 4 } else { 2 }, "{what}: {}", app.status);
+            for _ in 0..more {
+                update(&mut app, Message::Undo);
+                assert!(!app.status.is_a_refusal(), "{what}: {}", app.status);
+            }
+            assert_same_bytes(&in_a_file(&app), &before, what);
+        }
+    }
+
+    // Nor is one begun there.
+    for message in [coat.clone(), smooth.clone()] {
+        let mut app = two_bodies();
+        let body = app.doc.active();
+        update(&mut app, Message::BodyVisibilityToggled(body));
+        update(&mut app, Message::BodySelected(body));
+        assert_eq!(app.doc.active(), body);
+        update(&mut app, message);
+        assert!(!app.long_work.is_running());
+        assert!(app.status.is_a_refusal() && app.status.ends_with("is hidden"), "{}", app.status);
+    }
+}
+
+/// `message` sent to the two bodies, with the worker held.
+fn pressed(message: Message) -> (Hani, Hold) {
+    let mut app = two_bodies();
+    let hold = app.long_work.hold_the_next();
+    update(&mut app, message);
+    assert!(app.long_work.is_running(), "{}", app.status);
+    (app, hold)
 }

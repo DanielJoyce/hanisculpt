@@ -64,6 +64,7 @@ impl Volume {
     /// ([`Volume::spongechop_telling`]): with the relief this body has, though
     /// no layer of it reads one, so that the next coat does not work it out
     /// again.
+    #[contracts::debug_ensures(ret.dirty_count() == 0 || self.dirty_count() > 0 || self.films_wait_for_relief())]
     pub fn to_coat_aside(&self) -> Volume {
         self.duplicated_to_go_on(true)
     }

@@ -24,7 +24,8 @@
 //! began here), and the status line says so. When it is done it takes the
 //! body's place and its undo entry is pushed. A second click while one runs
 //! is refused, and the status line says why. If the model changed while it ran
-//! (a stroke, an undo, anything that went into the history), the smoothing
+//! (a stroke, an undo; not a name or an eye), or the body is hidden when it is
+//! done, the smoothing
 //! is thrown away and the status line says that too: it was made from a body
 //! that is no longer there. In the web build, which has no threads to start,
 //! the click smooths on the window's thread and the window waits for it.
@@ -59,7 +60,6 @@ const SMOOTHING: u32 = 900;
 /// the status line says of it.
 struct Smoothed {
     body: NodeId,
-    name: String,
     strength: f32,
     written: Written,
     all_over: SmoothedAllOver,
@@ -131,14 +131,16 @@ impl Hani {
             let all_over = copy.smooth_all_over_telling(strength, progress.stretch(smoothing))?;
             let written = Written::new(vec![(body, copy)]);
             let written = written.meshed(ahead, progress.stretch(meshing))?;
-            let smoothed = Smoothed { body, name, strength, written, all_over };
+            let smoothed = Smoothed { body, strength, written, all_over };
             Some(Box::new(move |app: &mut Hani, took| app.put_smoothed_in_place(smoothed, took)))
         });
     }
 
     /// Put a finished smoothing in place, as one undo entry.
     fn put_smoothed_in_place(&mut self, smoothed: Smoothed, took: std::time::Duration) {
-        let Smoothed { body, name, strength, written, all_over } = smoothed;
+        let Smoothed { body, strength, written, all_over } = smoothed;
+        // As it is called now.
+        let name = self.body_name(body);
         let Some(edit) = all_over.edit else {
             self.status = Status::refused(format!("{name} not smoothed: nothing there to smooth"));
             return;
