@@ -36,9 +36,9 @@ use std::path::PathBuf;
 const FILE: &str = "welcome.conf";
 const KEY: &str = "show_on_startup";
 
-/// Where the preference is kept, so the tests and the writer agree.
-fn file() -> Option<PathBuf> {
-    crate::paths::config_file(FILE)
+/// Where the preference is kept, so the reader and the writer agree.
+fn file(places: &crate::paths::Places) -> Option<PathBuf> {
+    places.config_file(FILE)
 }
 
 /// Whether to open the welcome screen when the application starts.
@@ -48,8 +48,8 @@ fn file() -> Option<PathBuf> {
 /// silently *hiding* the screen from someone who never asked to hide it --
 /// which on a first run would mean meeting an empty sculpt with no idea what
 /// the keys are.
-pub fn on_startup() -> bool {
-    read_from(file().as_deref())
+pub fn on_startup(places: &crate::paths::Places) -> bool {
+    read_from(file(places).as_deref())
 }
 
 fn read_from(path: Option<&std::path::Path>) -> bool {
@@ -65,8 +65,8 @@ fn read_from(path: Option<&std::path::Path>) -> bool {
 }
 
 /// Remember the answer, or say why it could not be.
-pub fn set_on_startup(show: bool) -> Result<(), String> {
-    write_to(file().as_deref(), show)
+pub fn set_on_startup(places: &crate::paths::Places, show: bool) -> Result<(), String> {
+    write_to(file(places).as_deref(), show)
 }
 
 fn write_to(path: Option<&std::path::Path>, show: bool) -> Result<(), String> {

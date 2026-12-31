@@ -101,6 +101,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 pub use backend::{Backend, File, Found};
+#[cfg(test)]
+pub use registry::every;
 pub use registry::{
     DOCK_WIDTH, Described, FIELD_OF_VIEW, INTERFACE_SCALE, MASK_FEATHER, MASK_THROUGH,
     MEMORY_CEILING, PAD_BUTTONS, PEN_CURVE, PEN_LOWER, PEN_PRESSURE, PEN_THIRD, PEN_TILT,

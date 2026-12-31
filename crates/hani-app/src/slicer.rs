@@ -28,6 +28,9 @@ use std::path::{Path, PathBuf};
 
 use crate::paths::Places;
 
+/// The settings' file, whose one line is `datadir`.
+pub(crate) const FILE: &str = "slicer.conf";
+
 /// OrcaSlicer's flatpak app ids, current first.
 ///
 /// `io.github.softfever.OrcaSlicer` is the pre-2.3.2 id. It is gone from
@@ -383,7 +386,7 @@ fn discover(roots: &[PathBuf]) -> Vec<PathBuf> {
 /// packaging format or a fork that no probe here knows is one line in
 /// `slicer.conf`, rather than a bug report and a wait for a release.
 fn configured_datadir(places: &Places) -> Option<PathBuf> {
-    let path = places.config_file("slicer.conf")?;
+    let path = places.config_file(FILE)?;
     let text = std::fs::read_to_string(path).ok()?;
     crate::paths::entries(&text)
         .find(|(key, _)| *key == "datadir")
