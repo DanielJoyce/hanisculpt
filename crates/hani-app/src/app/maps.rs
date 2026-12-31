@@ -34,7 +34,7 @@ use hani_core::solid::{BuiltInMap, MAX_MAP_SIZE, Relief, VectorMap};
 use super::cache::{Cache, bounds};
 #[cfg(test)]
 use super::library::Library;
-use super::library::{self, BuiltInItem, Kind, Located};
+use super::library::{self, BuiltInItem, Kind, Located, Wanted};
 use crate::sha256::Hash;
 
 /// The longest a map's name is, in bytes.
@@ -159,7 +159,7 @@ pub(super) fn take_in(file_name: &str, bytes: &[u8]) -> Result<MapName, String> 
     // Read with the library let go, and kept with it held.
     let (name, shape) = read(file_name, bytes)?;
     let taken = library::library().take_in(Kind::Vector, name, bytes, EXTENSION)?;
-    shapes().get_or_make(&Made::Kept(taken.hash), || Arc::new(shape));
+    shapes().put(Made::Kept(taken.hash), Arc::new(shape));
     Ok(taken.label)
 }
 
@@ -172,7 +172,7 @@ pub(super) fn take_in_to(
 ) -> Result<MapName, String> {
     let (name, shape) = read(file_name, bytes)?;
     let taken = library.take_in(Kind::Vector, name, bytes, EXTENSION)?;
-    shapes().get_or_make(&Made::Kept(taken.hash), || Arc::new(shape));
+    shapes().put(Made::Kept(taken.hash), Arc::new(shape));
     Ok(taken.label)
 }
 
@@ -196,15 +196,19 @@ fn shapes() -> &'static Cache<Made, Arc<Relief>> {
     &SHAPES
 }
 
-/// The shape of a map, made the first time it is asked for. A map that
-/// was taken in is read from the library.
+/// The shape of a map, made the first time it is asked for, for a picture of
+/// it. A map that was taken in is read from the library.
 pub(super) fn relief(map: MapOf) -> Result<Arc<Relief>, String> {
+    relief_for(map, Wanted::ByAView)
+}
+
+fn relief_for(map: MapOf, wanted: Wanted) -> Result<Arc<Relief>, String> {
     // Found with the library held, and read with it let go.
     let located = match map {
         MapOf::BuiltIn(_) => None,
         MapOf::Named(name) => library::library().locate(Kind::Vector, name),
     };
-    shape_of(map, located)
+    shape_of(map, located, wanted)
 }
 
 /// A map taken up: made a shape if it was not, and the finer sizes of it,
@@ -213,7 +217,7 @@ pub(super) fn relief(map: MapOf) -> Result<Arc<Relief>, String> {
 /// alone it was a quarter of a second of it (`what_a_stamp_costs`). In a
 /// browser, which has no thread for it, they are built here.
 pub(super) fn take_up(map: MapOf) -> Result<Arc<Relief>, String> {
-    let relief = relief(map)?;
+    let relief = relief_for(map, Wanted::InHand)?;
     if relief.is_built() {
         return Ok(relief);
     }
@@ -235,10 +239,10 @@ pub(super) fn relief_in(library: &Library, map: MapOf) -> Result<Arc<Relief>, St
         MapOf::BuiltIn(_) => None,
         MapOf::Named(name) => library.locate(Kind::Vector, name),
     };
-    shape_of(map, located)
+    shape_of(map, located, Wanted::InHand)
 }
 
-fn shape_of(map: MapOf, located: Option<Located>) -> Result<Arc<Relief>, String> {
+fn shape_of(map: MapOf, located: Option<Located>, wanted: Wanted) -> Result<Arc<Relief>, String> {
     let made = match (map, &located) {
         (MapOf::BuiltIn(kind), _) => Made::BuiltIn(kind),
         (MapOf::Named(_), Some(located)) => Made::Kept(located.hash),
@@ -246,14 +250,23 @@ fn shape_of(map: MapOf, located: Option<Located>) -> Result<Arc<Relief>, String>
             return Err(format!("there is no map called {}", name.as_str()));
         }
     };
-    shapes().try_get_or_make(&made, || {
-        let read = match (map, located) {
-            (MapOf::BuiltIn(kind), _) => kind.map(),
-            (_, Some(located)) => read_bytes(&located.bytes_at_the_window()?)?,
-            (_, None) => unreachable!("said above"),
-        };
-        let shape = Relief::of(&read).map_err(|why| format!("{}: {why}", map.label()))?;
+    let shaped = |read: &VectorMap| {
+        let shape = Relief::of(read).map_err(|why| format!("{}: {why}", map.label()))?;
         Ok(Arc::new(shape))
+    };
+    let Some(located) = located else {
+        return shapes().try_get_or_make(&made, || match map {
+            MapOf::BuiltIn(kind) => shaped(&kind.map()),
+            MapOf::Named(_) => unreachable!("said above"),
+        });
+    };
+    if located.is_in_doubt(wanted) {
+        shapes().remove(&made);
+    }
+    shapes().try_get_or_make(&made, || {
+        let bytes = located.bytes_for(wanted)?;
+        let shape = read_bytes(&bytes).and_then(|read| shaped(&read));
+        shape.inspect_err(|_| located.refuse())
     })
 }
 

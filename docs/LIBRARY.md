@@ -255,8 +255,6 @@ cost more, and Windows and macOS.
 - Tags are kept and written back but nothing sets or shows them.
 - The old folders are left in place, so on disk a moved picture is there
   twice until a later release removes them.
-- An item's file is not checked against its hash when it is read: a file
-  changed by hand in `items` is read as what it now is.
 - The hash is checked against the published vectors on the desktop only:
   the browser build's tests are not run (none of the application's are, in
   a browser). It is the same source in both builds.
@@ -323,11 +321,12 @@ bounds in `app/cache/bounds.rs`.
 Nothing breaks when it is gone
 (`a_mesh_is_made_ready_from_its_exemplar_alone`).
 
-**An item's file is checked against its hash as it is read.** One changed on
-the disk since it was taken in is refused as a missing one is, and taken in
-again it is put right. A model's is always checked. A picture's or a map's is
-read on the thread that draws, and one of more than 1 MiB, 4.4 ms of hashing,
-is taken as it is.
+**An item's file is checked against its hash.** One changed on the disk since
+it was taken in is refused as a missing one is, and taken in again it is put
+right. What is taken in hand is checked as it is read, and so is a model
+whatever it is read for. A brush's tile is drawn at once with its picture or map
+as the file is, the file is hashed after it, beside the window, and if it was
+changed the tile is drawn again without it (`app/library/doubts.rs`).
 
 **Not super large.** An exemplar over the limit is refused when it is
 added, with its size and the limit on the status line: 256 MiB for a body's

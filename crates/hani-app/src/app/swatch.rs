@@ -71,8 +71,11 @@ use iced::widget::image::Handle;
 
 use super::adding::Kind;
 use super::cache::Cache;
+use super::library;
+use super::maps::MapOf;
 use super::models::{Asking, Without};
 use super::presets::{Preset, StampOf};
+use crate::sha256::Hash;
 
 /// How big the slab in a picture is, in voxels, and the shape of the
 /// picture.
@@ -206,6 +209,22 @@ fn alpha_of(picture: StampOf) -> Alpha {
             Err(_) => BuiltIn::Dome,
         },
     })
+}
+
+/// The user's own files a preset's picture is made with, its map, stamp and
+/// tip, by what they are: none for one that is not to be had, and is left out
+/// of the picture ([`alpha_of`], [`stroked`]). Models are [`Without`]'s.
+fn own_files(preset: &Preset) -> [Option<Hash>; 3] {
+    let map = match preset.add.map(|setup| setup.what) {
+        Some(Kind::Map(MapOf::Named(name))) => Some((library::Kind::Vector, name)),
+        _ => None,
+    };
+    let picture = |of| match of {
+        Some(StampOf::Own(name)) => Some((library::Kind::Height, name)),
+        _ => None,
+    };
+    [map, picture(preset.stamp.map(|(of, _)| of)), picture(preset.tip)]
+        .map(|own| own.and_then(|(kind, name)| library::library().to_show(kind, name)))
 }
 
 /// What a brush is run along: the flat, unless it has nothing to do
@@ -513,11 +532,13 @@ pub(super) fn pixels(preset: &Preset, asking: impl Into<Asking>, tall: usize) ->
 }
 
 /// A picture kept: the slab after the brush, its picture as last asked for
-/// and how tall that was, and, where its model was left out, why.
+/// and how tall that was, the user's files it was to be made with
+/// ([`own_files`]), and, where its model was left out, why.
 pub(super) struct Tile {
     slab: Arc<FieldRegion>,
     tall: usize,
     handle: Handle,
+    files: [Option<Hash>; 3],
     without: Option<Without>,
 }
 
@@ -549,19 +570,25 @@ impl Tiles {
     /// is looked at again and the brush not run again. See the module
     /// documentation. One made without its model is made again once the model
     /// is ready, or there is more memory for it (`models::ready_to_picture`,
-    /// issue 824).
+    /// issue 824); one with a picture or a map of the user's, when its file is
+    /// found changed, and when it is taken in again.
     pub(super) fn shown(&self, preset: &Preset, asking: &Asking, tall: usize) -> Shown {
         let drawn = |slab: &FieldRegion| {
             let (across, down) = size(tall);
             Handle::from_rgba(across as u32, down as u32, seen(slab, tall))
         };
         let key = preset.key();
-        let will_do = |tile: &Arc<Tile>| tile.without.is_none_or(|why| !why.is_over(asking));
+        // Before it is drawn: a file may be refused while it is.
+        let files = own_files(preset);
+        let will_do = |tile: &Arc<Tile>| {
+            tile.files == files && tile.without.is_none_or(|why| !why.is_over(asking))
+        };
         let tile = match self.0.get_if(&key, will_do) {
             Some(tile) if tile.tall == tall => tile,
             Some(tile) => {
                 let handle = drawn(&tile.slab);
-                let tile = Tile { slab: tile.slab.clone(), tall, handle, without: tile.without };
+                let tile =
+                    Tile { slab: tile.slab.clone(), tall, handle, files, without: tile.without };
                 self.keep(key, tile)
             }
             None => {
@@ -571,7 +598,7 @@ impl Tiles {
                 let made = |without| tests::kept(&key).unwrap_or_else(|| made(without));
                 let slab = Arc::new(made(&mut without));
                 let handle = drawn(&slab);
-                self.keep(key, Tile { slab, tall, handle, without })
+                self.keep(key, Tile { slab, tall, handle, files, without })
             }
         };
         let waits = matches!(tile.without, Some(Without::NotYet(_)));

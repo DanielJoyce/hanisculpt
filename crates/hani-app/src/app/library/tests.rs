@@ -341,19 +341,17 @@ fn an_item_that_cannot_be_written_leaves_the_library_as_it_was() {
 }
 
 /// An item's file changed on the disk is not handed out as the item, nor what
-/// is read from it kept under the item's hash; taken in again it is put right,
-/// though it was as long. At the window one too long to hash there is taken as
-/// it is.
+/// is read from it kept under the item's hash; taken in again, from its bytes
+/// or from a file, it is put right, though it was as long.
 #[test]
 fn a_file_changed_on_the_disk_is_not_the_item() {
     use crate::app::{brush_pictures, maps};
     let scratch = Scratch::new("changed");
     let mut library = Library::open(scratch.library());
-    let long = MOST_HASHED_AT_THE_WINDOW + 1;
     let items = [
         (Kind::Height, "Lichen", "png", png(3), png(4)),
         (Kind::Vector, "Fold", "exr", exr(0.5), exr(0.7)),
-        (Kind::Colour, "Long", "png", vec![1; long], vec![2; long]),
+        (Kind::Colour, "Long", "png", vec![1; 3 << 20], vec![2; 3 << 20]),
     ];
     for (kind, called, extension, was, now) in items {
         library.take_in(kind, name(called), &was, extension).unwrap();
@@ -369,13 +367,53 @@ fn a_file_changed_on_the_disk_is_not_the_item() {
                 let shape = maps::relief_in(&library, maps::MapOf::Named(name(called)));
                 assert_eq!(shape.err(), Some(why));
             }
-            _ => assert_eq!(&*located.bytes_at_the_window().unwrap(), &now[..]),
+            _ => {}
         }
         library.take_in(kind, name(called), &was, extension).unwrap();
         assert_eq!(&*located.bytes().expect("put right"), &was[..]);
-        std::fs::remove_file(path).unwrap();
-        assert!(located.bytes().is_err() && located.bytes_at_the_window().is_err());
+
+        std::fs::write(path, &now).unwrap();
+        let from = scratch.join("was");
+        std::fs::write(&from, &was).unwrap();
+        library
+            .keep(kind, name(called), located.hash, extension, Source::File(&from))
+            .expect("taken in from a file");
+        assert_eq!(&*located.bytes().expect("put right from a file"), &was[..]);
     }
+}
+
+/// A view has the bytes of a file as they are, however many, and they are
+/// hashed after it. Until then they are not to be taken in hand; found to be
+/// others, or not to be had, no view is given them again until the item is
+/// taken in.
+#[test]
+fn what_a_view_reads_is_hashed_after_it() {
+    let scratch = Scratch::new("a-view-reads");
+    let mut library = Library::open(scratch.library());
+    let (was, now) = (vec![1; 3 << 20], vec![2; 3 << 20]);
+    library.take_in(Kind::Height, name("Long"), &was, "png").unwrap();
+    let located = library.locate(Kind::Height, name("Long")).unwrap();
+    let Where::File(path) = &located.at else { panic!("it is in a file") };
+    let doubted = || [Wanted::InHand, Wanted::ByAView].map(|wanted| located.is_in_doubt(wanted));
+
+    assert_eq!(&*located.bytes_for(Wanted::ByAView).unwrap(), &was[..]);
+    library.doubts.wait();
+    assert_eq!(doubted(), [false, false], "it is what was taken in");
+
+    std::fs::write(path, &now).unwrap();
+    assert_eq!(&*located.bytes_for(Wanted::ByAView).unwrap(), &now[..]);
+    library.doubts.wait();
+    assert_eq!(doubted(), [true, true]);
+    assert_eq!(library.to_show(Kind::Height, name("Long")), None);
+    std::fs::write(path, &was).unwrap();
+    assert!(located.bytes_for(Wanted::ByAView).is_err(), "a view tries a refused file again");
+    library.take_in(Kind::Height, name("Long"), &was, "png").unwrap();
+    assert_eq!(doubted(), [false, false]);
+    assert_eq!(library.to_show(Kind::Height, name("Long")), Some(located.hash));
+
+    std::fs::remove_file(path).unwrap();
+    assert!(located.bytes_for(Wanted::ByAView).is_err());
+    assert_eq!(doubted(), [true, true], "every view looks for a file that is gone");
 }
 
 /// The folders used before, with a brush file naming what is in them.
@@ -700,7 +738,7 @@ fn what_the_library_costs_a_start() {
     drop(none);
     println!("opening no library at all: {:.3} ms", started.elapsed().as_secs_f64() * 1000.0);
     // What it costs to check a file as it is read.
-    for long in [MOST_HASHED_AT_THE_WINDOW, 128 << 20] {
+    for long in [1 << 20, 128 << 20] {
         let bytes: Vec<u8> = (0..long).map(|at| (at * 31 % 251) as u8).collect();
         let took = (0..9).map(|_| {
             let started = std::time::Instant::now();

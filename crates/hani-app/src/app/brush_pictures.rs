@@ -36,7 +36,7 @@ use hani_core::brush::alpha::Alpha;
 use super::cache::{Cache, bounds};
 #[cfg(test)]
 use super::library::Library;
-use super::library::{self, Kind, Located, Taken};
+use super::library::{self, Kind, Located, Taken, Wanted};
 use super::maps::MapName;
 use crate::sha256::Hash;
 
@@ -158,29 +158,41 @@ pub(super) fn most_weight_and_made() -> (usize, usize, usize) {
     (pictures().most(), pictures().weight(), pictures().made())
 }
 
-/// A kept picture by name, read once.
+/// A kept picture by name, read once, for a picture of its brush.
 pub(super) fn alpha(name: MapName) -> Result<Arc<Alpha>, String> {
-    found(name).map(|(_, alpha)| alpha)
+    let located = library::library().locate(Kind::Height, name);
+    picture_of(name, located, Wanted::ByAView).map(|(_, alpha)| alpha)
 }
 
-/// A kept picture by any name it has, and the name it is listed under.
+/// A kept picture by any name it has, and the name it is listed under, to be
+/// taken in hand.
 pub(super) fn found(name: MapName) -> Result<(MapName, Arc<Alpha>), String> {
     // Found with the library held, and read with it let go.
     let located = library::library().locate(Kind::Height, name);
-    picture_of(name, located)
+    picture_of(name, located, Wanted::InHand)
 }
 
 /// [`found`], in a library of the caller's choosing.
 #[cfg(test)]
 pub(super) fn found_in(library: &Library, name: MapName) -> Result<(MapName, Arc<Alpha>), String> {
-    picture_of(name, library.locate(Kind::Height, name))
+    picture_of(name, library.locate(Kind::Height, name), Wanted::InHand)
 }
 
-fn picture_of(name: MapName, located: Option<Located>) -> Result<(MapName, Arc<Alpha>), String> {
+fn picture_of(
+    name: MapName,
+    located: Option<Located>,
+    wanted: Wanted,
+) -> Result<(MapName, Arc<Alpha>), String> {
     let located = located.ok_or_else(|| format!("there is no picture called {}", name.as_str()))?;
+    if located.is_in_doubt(wanted) {
+        pictures().remove(&located.hash);
+    }
     let read = || {
-        let bytes = located.bytes_at_the_window()?;
-        decode(name.as_str(), &bytes).map(Arc::new).map_err(|why| why.to_string())
+        let bytes = located.bytes_for(wanted)?;
+        decode(name.as_str(), &bytes).map(Arc::new).map_err(|why| {
+            located.refuse();
+            why.to_string()
+        })
     };
     let alpha = pictures().try_get_or_make(&located.hash, read)?;
     Ok((located.label, alpha))

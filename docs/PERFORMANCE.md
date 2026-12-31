@@ -8346,5 +8346,18 @@ A frame, the middle of 200, milliseconds:
 | a rack of 200 paints, the view | 0.345 | 0.362 |
 | laid out too | 1.100 | 1.089 |
 
+An item's file is checked against its hash. The first view of a brush palette of 24
+brushes, each with a picture of its own of 1,041,563 bytes, milliseconds, by
+`what_the_first_view_of_the_palette_costs`: release, the build machine to itself, two
+runs of each by turns, the middle of 9 views and the least and the most:
+
+| The files are hashed | The first view | Load average, 1 and 5 minutes |
+|---|---:|---:|
+| as the view reads them | 333 (331 to 339) and 336 (333 to 356) | 5.0, 6.1 and 7.2, 7.4 |
+| beside the window | 265 (244 to 271) and 228 (223 to 247) | 6.6, 9.0 and 7.2, 6.5 |
+
+Hashing the 24 alone is 104 to 127 (middles of the same runs). Beside the window it had
+ended when the view had.
+
 **Not done:** two maps of the largest kind (330 MiB, by arithmetic) looked at by turns
 are each made again when a brush of theirs is next taken up; their tiles are not.

@@ -3,6 +3,9 @@
 //! What is kept to be asked for again, over the whole application (issue
 //! 460). See `app/cache.rs`.
 
+use hani_core::testing::Scratch;
+use iced::widget::image::Handle;
+
 use super::adding::{Insert, Kind, Setup};
 use super::cache::Cache;
 use super::cache::bounds::Bounds;
@@ -11,13 +14,13 @@ use super::maps::{self, MapName, MapOf};
 use super::models::{self, Fineness, MOST_MODELS, Model};
 use super::paint_preview::PaintPictures;
 use super::pictures::Pictures;
-use super::presets::{self, Preset};
+use super::presets::{self, Preset, StampOf};
 use super::pressing::{self, Screen};
 use super::read_room::{ROOMY, let_what_is_kept_go};
 use super::swatch::{MOST_TILES, Tiles};
 use super::test_support::{app, app_of_its_own, press, release, update};
 use super::{Hani, Message, brush_pictures, library};
-use crate::message::{AddMessage, PointerEvent, StudioMessage, Workspace};
+use crate::message::{AddMessage, LoadedStamp, PointerEvent, StudioMessage, Workspace};
 
 /// A map's file whose shape leans about `lean` half-widths past its square:
 /// `which` tells one from another.
@@ -251,6 +254,210 @@ fn brush_pictures_are_kept_within_their_bound() {
     assert_eq!(brush_pictures::most_weight_and_made().2, past + 1);
 }
 
+/// A brush that stamps the user's own picture `name`.
+fn a_brush_of_picture(name: MapName) -> Preset {
+    let mut preset = Preset::plain(name.as_str());
+    preset.stamp = Some((StampOf::Own(name), 0.5));
+    preset
+}
+
+/// The application at the palette, its library in files of a scratch folder.
+fn at_the_palette_of_files(called: &str) -> (Scratch, Hani) {
+    let scratch = Scratch::new(called);
+    *library::library() = library::Library::open(scratch.join("library"));
+    let mut app = app_of_its_own();
+    app.welcome = false;
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    app.studio.popup = Some(glam::Vec2::new(300.0, 200.0));
+    (scratch, app)
+}
+
+/// A picture or a map changed on the disk by another program: the palette is
+/// drawn at once, and again without it once its file is hashed, whatever its
+/// length. Taken in hand it is refused, before it was hashed or after; and
+/// taken in again its brush has its picture again.
+#[test]
+fn a_changed_file_leaves_the_palette_and_comes_back_taken_in_again() {
+    let (scratch, mut app) = at_the_palette_of_files("changed-in-the-palette");
+    // The map's file is over 1 MiB, the picture's a few kilobytes.
+    let map_file = |which| a_wide_map(which, 577);
+    assert!(map_file(0).len() > 1 << 20, "{}", map_file(0).len());
+    let picture = [a_picture_file(3, 64), a_picture_file(4, 64)];
+    let map = [map_file(0), map_file(9)];
+    let taken_in = |app: &mut Hani, is_map: bool| {
+        if is_map {
+            maps::take_in("changed map.exr", &map[0]).expect("a map")
+        } else {
+            let (name, alpha) = brush_pictures::take_in("changed.png", &picture[0]).expect("one");
+            let loaded = LoadedStamp { name: name.as_str().into(), alpha, own: Some(name) };
+            let loaded = StudioMessage::StampImageLoaded(Some(Ok(loaded)));
+            update(app, Message::Studio(loaded));
+            name
+        }
+    };
+    for (is_map, files, extension) in [(false, &picture, "png"), (true, &map, "exr")] {
+        let name = taken_in(&mut app, is_map);
+        let (brush, choose) = if is_map {
+            let of = MapOf::Named(name);
+            (a_brush_of(of), Message::Add(AddMessage::Chosen(Some(Insert::Map(of)))))
+        } else {
+            (a_brush_of_picture(name), Message::Studio(StudioMessage::OwnPictureChosen(name)))
+        };
+        app.studio.presets.list.push(brush.clone());
+        let tile = |app: &Hani| app.tile_picture(&brush).handle;
+        let right = tile(&app);
+        library::library().wait_until_hashed();
+        assert_eq!(tile(&app).id(), right.id(), "what was right is drawn again");
+
+        let hash = crate::sha256::Hash::of(&files[0]);
+        let file = format!("library/items/{}.{extension}", hash.hex());
+        std::fs::write(scratch.join(&file), &files[1]).expect("changed");
+        let read_anew = |app: &Hani| {
+            brush_pictures::forget_kept();
+            maps::forget_kept();
+            app.pictures.forget_the_library();
+        };
+        read_anew(&app);
+        drop(app.view());
+        library::library().wait_until_hashed();
+        let without = tile(&app);
+        assert_ne!(pixels_of(&without), pixels_of(&right), "{file}: the changed file's");
+        drop(app.view());
+        assert_eq!(tile(&app).id(), without.id(), "{file}: drawn again at every view");
+        update(&mut app, choose.clone());
+        assert!(app.status.contains("changed on the disk"), "{file}: {}", app.status);
+
+        assert_eq!(taken_in(&mut app, is_map), name);
+        assert_eq!(pixels_of(&tile(&app)), pixels_of(&right), "{file}: added again");
+        app.status.clear();
+        update(&mut app, choose.clone());
+        assert!(!app.status.contains("changed on the disk"), "{file}: {}", app.status);
+
+        // Put away, and shown again but not hashed when it is chosen.
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        std::fs::write(scratch.join(&file), &files[1]).expect("changed");
+        library::library().hash_nothing_beside();
+        read_anew(&app);
+        drop(app.view());
+        update(&mut app, choose);
+        assert!(app.status.contains("changed on the disk"), "{file}: {}", app.status);
+        assert_eq!(pixels_of(&tile(&app)), pixels_of(&without), "{file}: refused in hand");
+
+        // Another file under its name is another picture.
+        let other = if is_map {
+            maps::take_in("changed map.exr", &files[1]).expect("a map")
+        } else {
+            brush_pictures::take_in("changed.png", &files[1]).expect("a picture").0
+        };
+        assert_eq!(other, name);
+        let other = pixels_of(&tile(&app));
+        assert!(other != pixels_of(&right) && other != pixels_of(&without), "{file}: another");
+        library::read_again();
+    }
+}
+
+/// A changed file that a view has read is not what is had of the item once it is
+/// taken in again, though it was not hashed yet.
+#[test]
+fn what_is_taken_in_again_is_of_the_file_it_was_taken_from() {
+    let (scratch, _app) = at_the_palette_of_files("taken-in-again");
+    let change = |was: &[u8], extension: &str, now: &[u8]| {
+        let hash = crate::sha256::Hash::of(was).hex();
+        std::fs::write(scratch.join(format!("library/items/{hash}.{extension}")), now).unwrap();
+        brush_pictures::forget_kept();
+        maps::forget_kept();
+    };
+    library::library().hash_nothing_beside();
+
+    let [was, now] = [0, 9].map(|which| a_wide_map(which, 65));
+    let map = MapOf::Named(maps::take_in("again map.exr", &was).expect("a map"));
+    change(&was, "exr", &now);
+    let changed = maps::relief(map).expect("read as it is");
+    maps::take_in("again map.exr", &was).expect("a map");
+    assert!(!std::sync::Arc::ptr_eq(&changed, &maps::relief(map).unwrap()), "the map");
+
+    let [was, now] = [3, 4].map(|which| a_picture_file(which, 64));
+    let (name, _) = brush_pictures::take_in("again.png", &was).expect("a picture");
+    change(&was, "png", &now);
+    let changed = brush_pictures::alpha(name).expect("read as it is");
+    brush_pictures::take_in("again.png", &was).expect("a picture");
+    assert!(!std::sync::Arc::ptr_eq(&changed, &brush_pictures::alpha(name).unwrap()), "picture");
+}
+
+fn pixels_of(handle: &Handle) -> Vec<u8> {
+    let Handle::Rgba { pixels, .. } = handle else { panic!("a tile is of pixels") };
+    pixels.to_vec()
+}
+
+/// A map's file `across` pixels a side: a dome, taller by `which`.
+fn a_wide_map(which: usize, across: usize) -> Vec<u8> {
+    let half = (across / 2) as f32;
+    maps::tests::exr_of(across, across, move |x, y| {
+        let (u, v) = (x as f32 / half - 1.0, y as f32 / half - 1.0);
+        let dome = (1.0 - (u * u + v * v) / 0.6).max(0.0);
+        // Rough, so that its file is not squeezed to nothing.
+        let rough = ((x * 7919 + y * 104_729) % 1009) as f32 * 1e-5;
+        (0.0, 0.0, dome * (0.5 + which as f32 * 0.05) + rough)
+    })
+}
+
+/// How long the first view of a palette of 24 brushes, each with a picture of
+/// about 1 MB, holds the window. A measurement, run by hand in release:
+/// `HANI_CARGO_ALONE=1 scripts/cargo-serial.sh test --release -p hani-app --
+/// --ignored --nocapture what_the_first_view_of_the_palette_costs`.
+#[test]
+#[ignore = "a measurement, not a claim: run by hand, in release"]
+fn what_the_first_view_of_the_palette_costs() {
+    let (_scratch, mut app) = at_the_palette_of_files("the-first-view");
+    drop(app.view());
+    let mut files = Vec::new();
+    for which in 0..24 {
+        let mut state = (which as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        // Noise, which is not squeezed.
+        let picture = image::GrayImage::from_fn(1020, 1020, |_, _| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            image::Luma([(state >> 32) as u8])
+        });
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut bytes, image::ImageFormat::Png).expect("a png writes");
+        let bytes = bytes.into_inner();
+        let (name, _) =
+            brush_pictures::take_in(&format!("noise {which}.png"), &bytes).expect("a picture");
+        app.studio.presets.list.push(a_brush_of_picture(name));
+        files.push(bytes);
+    }
+    let median = |mut each: Vec<f64>| {
+        each.sort_by(f64::total_cmp);
+        format!("{:.0} ms ({:.0} to {:.0})", each[each.len() / 2], each[0], each[each.len() - 1])
+    };
+    let took = |work: &mut dyn FnMut()| {
+        let begun = web_time::Instant::now();
+        work();
+        begun.elapsed().as_secs_f64() * 1000.0
+    };
+    let (mut views, mut settled, mut hashed) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..9 {
+        brush_pictures::forget_kept();
+        app.pictures.forget_the_library();
+        views.push(took(&mut || drop(app.view())));
+        settled.push(took(&mut || library::library().wait_until_hashed()));
+        hashed.push(took(&mut || {
+            for file in &files {
+                std::hint::black_box(crate::sha256::Hash::of(file));
+            }
+        }));
+    }
+    eprintln!(
+        "24 pictures of {} bytes: the first view {}, hashed {} after it; hashing them alone {}",
+        files[0].len(),
+        median(views),
+        median(settled),
+        median(hashed)
+    );
+}
+
 /// The memory this process has in hand, in MiB, where the system says.
 fn resident() -> f64 {
     let said = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
@@ -259,10 +466,10 @@ fn resident() -> f64 {
 }
 
 /// What is held once every map of a library was taken up, every size of it
-/// built, and every model and brush picture of it asked for; and what a frame of the brush palette and of the paint rack costs. A
-/// measurement, run by hand in release: `HANI_CARGO_ALONE=1
-/// scripts/cargo-serial.sh test --release -p hani-app -- --ignored --nocapture
-/// what_the_caches_hold`.
+/// built, and every model and brush picture of it asked for; and what a frame
+/// of the brush palette and of the paint rack costs. A measurement, run by hand
+/// in release: `HANI_CARGO_ALONE=1 scripts/cargo-serial.sh test --release -p
+/// hani-app -- --ignored --nocapture what_the_caches_hold`.
 #[test]
 #[ignore = "a measurement, not a claim: run by hand, in release"]
 fn what_the_caches_hold() {
