@@ -164,7 +164,6 @@ impl Spec {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use proptest::prelude::*;
 
     /// The numbers that go by another step than their quantity's, each for
     /// the reason said where its spec is.
@@ -236,23 +235,20 @@ pub(super) mod tests {
         }
     }
 
-    proptest! {
-        /// Whatever is sent is held to the range, what is in it is left
-        /// alone, and ends that have crossed are no panic.
-        #[test]
-        fn what_is_held_is_in_range(
-            value in proptest::num::f32::ANY,
-            least in -100.0_f32..100.0,
-            most in -100.0_f32..100.0,
-        ) {
+    /// Whatever is sent is held to the range, what is in it is left alone,
+    /// and ends that have crossed are no panic.
+    #[test]
+    fn what_is_held_is_in_range() {
+        let ends = [-100.0_f32, -2.5, 0.0, 0.3, 100.0];
+        let beyond =
+            [f32::NEG_INFINITY, f32::MIN, -0.0, 1.0e-40, 0.2, 7.0, f32::MAX, f32::INFINITY];
+        for (least, most) in ends.into_iter().flat_map(|least| ends.map(|most| (least, most))) {
             let spec = Spec::share(least..=most);
-            let held = spec.held(value);
-            prop_assert!(held >= least);
-            if least <= most {
-                prop_assert!(held <= most);
-            }
-            if spec.range().contains(&value) {
-                prop_assert_eq!(held, value);
+            for value in ends.into_iter().chain(beyond).chain([f32::NAN]) {
+                let held = spec.held(value);
+                assert!(held >= least, "{value} held to {held} by {spec:?}");
+                assert!(least > most || held <= most, "{value} held to {held} by {spec:?}");
+                assert!(!spec.range().contains(&value) || held == value, "{value}: {held}");
             }
         }
     }
