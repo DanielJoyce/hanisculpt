@@ -933,6 +933,10 @@ fn an_edit_of_a_hidden_body_is_undone_in_view() {
             update(&mut app, edit.clone());
 
             let name = app.doc.node(row).expect("a row").name.clone();
+            update(&mut app, Message::Undo);
+            let at = app.doc.index_of(body).expect("the body");
+            assert!(app.drawn_nodes()[at], "{what}: undone out of sight");
+            update(&mut app, Message::Redo);
             let said = walked(&mut app, entries, &before, &what);
             assert!(said[0].contains(&format!("; showing {name}")), "{what}: {}", said[0]);
             assert!(!said[1].contains("; showing"), "{what}: {}", said[1]);
@@ -949,6 +953,28 @@ fn an_edit_of_a_hidden_body_is_undone_in_view() {
     update(&mut app, Message::BodyDuplicated);
     let said = walked(&mut app, entries, &before, "a duplicate");
     assert!(!said[0].contains("showing"), "{}", said[0]);
+}
+
+/// Solo stays on over an undo that opens an eye, and the status line does not say
+/// that a body is shown which solo hides; one that solo shows is said as it is.
+#[test]
+fn an_undo_under_solo_says_what_solo_hides() {
+    for hidden in [Hidden::ByItsEye, Hidden::ByItsFolder] {
+        let (mut app, body) = hidden.ready();
+        let other = another(&app);
+        let row = hidden.hide(&mut app, body);
+        update(&mut app, Message::BodySelected(body));
+        update(&mut app, Message::MaskInverted);
+        update(&mut app, Message::SoloEntered(other));
+        update(&mut app, Message::Undo);
+        assert_eq!(app.solo, Some(other), "{hidden:?}: {}", app.status);
+        let said = format!("; showing {}, hidden by solo", app.body_name(row));
+        assert!(app.status.contains(&said), "{hidden:?}: {}", app.status);
+
+        update(&mut app, Message::SoloExited);
+        update(&mut app, Message::Redo);
+        assert!(!app.status.contains("solo"), "{hidden:?}: {}", app.status);
+    }
 }
 
 /// A body named or hidden while a work on it runs does not end the work: it

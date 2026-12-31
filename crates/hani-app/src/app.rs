@@ -2834,20 +2834,6 @@ impl Hani {
         self.doc.nodes().iter().filter(|node| node.is_body()).map(|node| node.id).collect()
     }
 
-    /// What a step showed so that what it changed is seen, or hid again, for the
-    /// status line: the rows whose eyes it was, by name.
-    fn eyes_said(&self, step: &hani_core::Applied) -> String {
-        let said = |verb: &str, rows: &[NodeId]| {
-            let here = rows.iter().filter(|row| self.doc.node(**row).is_some());
-            let names: Vec<String> = here.map(|row| self.body_name(*row)).collect();
-            if names.is_empty() {
-                return String::new();
-            }
-            format!("; {verb} {}", names.join(", "))
-        };
-        said("showing", &step.opened) + &said("hiding", &step.closed)
-    }
-
     /// What undo and redo both do once something has actually moved.
     ///
     /// `refresh_overlay` is in here because the brush ring and the mirror

@@ -32,9 +32,9 @@ cut, a revolve and a very long or very softly joined cable are worked out while
 you go on, one at a time: the status line says how far it is, and **Stop**
 beside it gives it up and leaves the model as it was. Changing the model before
 it is done, or while *Split* asks whether to go on, gives it up too, and the
-status line says so. A name or an eye is no change. A revolve, and a cable that hangs or is a body
-of its own, are given up only if the whole model is replaced, turned or scaled:
-the new body comes beside whatever else you did meanwhile. An export, the fit
+status line says so. A name or an eye is no change. A revolve, and a cable that
+hangs or is a body of its own, are given up only if the whole model is replaced,
+turned or scaled: the new body comes beside whatever else you did meanwhile. An export, the fit
 test's and *Open in OrcaSlicer* among them, is written while you go on too, one
 at a time with the others. The file is of the model as it was when you asked for
 it, whatever you change, open or begin meanwhile. Nothing is put in place of an
@@ -763,7 +763,8 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   the one from before it back in hand, and the status line names it. A folder
   in hand is then put down, as when you pick a body.
 - An undo that changes a body you have hidden shows it, with the folders it is
-  in, and the status line says so. The redo hides them again.
+  in, and the status line says so. The redo hides them again. Solo stays on, and
+  the status line says if it still hides the body.
 - A sculpt is saved as one `.hani` file holding everything: the bodies, the
   mask, the paint and its layers, and the reference pictures. A file made
   by an older build does not open, and nor does a file damaged in any part:

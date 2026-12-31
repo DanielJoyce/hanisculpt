@@ -9,6 +9,7 @@ use glam::Vec3;
 use proptest::prelude::*;
 
 use crate::body::{Document, NodeId};
+use crate::combine::BoolState;
 use crate::project::{self, ProjectState};
 use crate::undo::{Change, Entry, History, UndoOutcome};
 use crate::volume::Volume;
@@ -28,6 +29,15 @@ enum Step {
     Beside(usize),
     Merge(usize),
     Delete(usize),
+    /// Every body made again, and one more, in one entry: a gizmo's bake of a
+    /// folder, a hollow.
+    Several,
+    /// The name of a layer.
+    LayerName(usize),
+    Ungroup(usize),
+    /// Whether a folder combines what is in it.
+    Combine(usize),
+    Bake(usize),
     Undo,
     Redo,
 }
@@ -54,6 +64,13 @@ fn made_of(doc: &Document) -> Vec<(NodeId, (u64, u64, usize))> {
         .collect()
 }
 
+/// The rows that no eye hides.
+fn in_view(doc: &Document) -> Vec<NodeId> {
+    let mut shown = Vec::new();
+    doc.saved_visibility(&mut shown);
+    doc.nodes().iter().zip(shown).filter(|(_, shown)| *shown).map(|(node, _)| node.id).collect()
+}
+
 /// Do `step`, and give the entry of it, if it can be done.
 fn done(doc: &mut Document, step: Step) -> Option<Entry> {
     let in_hand = doc.active();
@@ -61,6 +78,10 @@ fn done(doc: &mut Document, step: Step) -> Option<Entry> {
     let body = |at: usize| {
         let bodies: Vec<NodeId> = doc.bodies().map(|(id, _)| id).collect();
         bodies[at % bodies.len()]
+    };
+    let folder = |at: usize| {
+        let folders: Vec<_> = doc.nodes().iter().filter(|node| !node.is_body()).collect();
+        (!folders.is_empty()).then(|| folders[at % folders.len()].id)
     };
     let outline = doc.outline();
     let changes = match step {
@@ -126,24 +147,55 @@ fn done(doc: &mut Document, step: Step) -> Option<Entry> {
             let id = row(at);
             doc.delete_subtree(id)?
         }
+        Step::Several => {
+            let ids: Vec<NodeId> = doc.bodies().map(|(id, _)| id).collect();
+            let mut changes = Vec::new();
+            for body in ids {
+                let volume = Box::new(doc.replace_volume(body, ball())?);
+                changes.push(Change::WholeVolume { body, volume });
+            }
+            let id = doc.add_body("Made", ball());
+            changes.push(Change::NodeAdded { at: doc.index_of(id)?, id });
+            changes
+        }
+        Step::LayerName(at) => {
+            let body = body(at);
+            let volume = doc.volume_mut(body)?;
+            let (mut metas, active) = (volume.layers().metas(), volume.layers().active_id());
+            metas.last_mut()?.name.push('+');
+            let (metas, active) = volume.arrange_layers(metas, active);
+            vec![Change::LayerSettings { body, metas, active }]
+        }
+        Step::Ungroup(at) => {
+            let id = folder(at)?;
+            doc.ungroup(id)?
+        }
+        Step::Combine(at) => {
+            let id = folder(at)?;
+            let state = doc.bool_state(id);
+            vec![doc.set_bool_state(id, BoolState { combines: !state.combines, ..state })?]
+        }
+        Step::Bake(at) => {
+            let id = folder(at)?;
+            doc.bake_boolean(id).ok()?
+        }
         Step::Undo | Step::Redo => return None,
     };
     Some(Entry::new(changes).with_hand_from(in_hand, doc))
 }
 
-/// One step of the history, and that what it changed of a body is in view.
+/// One step of the history, and that what it changed of a body is in view: when
+/// it is done, or when it begins, as a redo hides what the undo showed.
 fn stepped(doc: &mut Document, history: &mut History, back: bool) -> Result<bool, TestCaseError> {
     let before = made_of(doc);
+    let seen = in_view(doc);
     let outcome = if back { history.undo(doc) } else { history.redo(doc) };
     let UndoOutcome::Applied(step) = outcome else { return Ok(false) };
-    if back {
-        let mut shown = Vec::new();
-        doc.saved_visibility(&mut shown);
-        for (id, now) in made_of(doc) {
-            let changed = before.iter().any(|(was, made)| *was == id && *made != now);
-            let at = doc.index_of(id).expect("a body");
-            prop_assert!(!changed || shown[at], "{:?} changed out of sight: {:?}", id, step);
-        }
+    let see = in_view(doc);
+    for (id, now) in made_of(doc) {
+        let changed = before.iter().any(|(was, made)| *was == id && *made != now);
+        let seen = see.contains(&id) || (!back && seen.contains(&id));
+        prop_assert!(!changed || seen, "{:?} changed out of sight: {:?}", id, step);
     }
     Ok(true)
 }
@@ -219,16 +271,21 @@ fn step() -> impl Strategy<Value = Step> {
         1 => at().prop_map(Step::Beside),
         1 => at().prop_map(Step::Merge),
         1 => at().prop_map(Step::Delete),
+        1 => Just(Step::Several),
+        1 => at().prop_map(Step::LayerName),
+        1 => at().prop_map(Step::Ungroup),
+        2 => at().prop_map(Step::Combine),
+        2 => at().prop_map(Step::Bake),
         4 => Just(Step::Undo),
         2 => Just(Step::Redo),
     ]
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(ProptestConfig::with_cases(128))]
     #[test]
     fn the_history_is_walked_to_its_first_entry_and_back_whatever_is_hidden(
-        steps in prop::collection::vec(step(), 1..20),
+        steps in prop::collection::vec(step(), 1..32),
     ) {
         walk(&steps)?;
     }
@@ -255,4 +312,34 @@ fn an_eye_opened_by_an_undo_stays_open_under_the_next() {
         assert!(matches!(history.redo(&mut doc), UndoOutcome::Applied(_)));
     }
     assert!(in_a_file(&doc) == was);
+}
+
+/// A combining folder baked while its own eye is closed: its base comes out of
+/// it, in view, and the undo puts the base back as it was under the folder, which
+/// it shows.
+#[test]
+fn undoing_the_bake_of_a_hidden_folder_shows_it() {
+    let mut doc = Document::from_volume(ball());
+    doc.add_body("Second", ball());
+    let mut history = History::default();
+    let mut push = |doc: &mut Document, step| {
+        history.push(done(doc, step).expect("it can be done"));
+    };
+    push(&mut doc, Step::Group(0));
+    let folder = doc.nodes()[0].id;
+    push(&mut doc, Step::Into(2, 0));
+    push(&mut doc, Step::Combine(0));
+    push(&mut doc, Step::Shape(1));
+    push(&mut doc, Step::Eye(0));
+    push(&mut doc, Step::Bake(0));
+    let baked = in_a_file(&doc);
+    for _ in 0..2 {
+        let UndoOutcome::Applied(step) = history.undo(&mut doc) else {
+            panic!("nothing was undone");
+        };
+        assert_eq!(step.opened, [folder]);
+        assert!(doc.node(folder).expect("the folder").visible, "it was put back out of sight");
+        assert!(matches!(history.redo(&mut doc), UndoOutcome::Applied(_)));
+        assert!(in_a_file(&doc) == baked);
+    }
 }

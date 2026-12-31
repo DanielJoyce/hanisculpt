@@ -1591,11 +1591,38 @@ impl Hani {
         let Some(at) = self.doc.index_of(now).filter(|_| now != was) else {
             return String::new();
         };
-        let (mut kept, mut drawn) = (Vec::new(), Vec::new());
+        let mut kept = Vec::new();
         self.doc.saved_visibility(&mut kept);
-        self.doc.display_visibility(self.solo, &mut drawn);
-        let hidden = if kept[at] && !drawn[at] { ", hidden by solo" } else { "" };
+        let hidden = if kept[at] { self.solo_said(&[now]) } else { "" };
         format!("; {} in hand{hidden}", self.body_name(now))
+    }
+
+    /// What a step of the history showed so that what it changed is seen, or hid
+    /// again, for the status line: the rows whose eyes it was, by name.
+    pub(super) fn eyes_said(&self, step: &hani_core::Applied) -> String {
+        let said = |verb: &str, rows: &[NodeId]| {
+            let here = rows.iter().filter(|row| self.doc.node(**row).is_some());
+            let names: Vec<String> = here.map(|row| self.body_name(*row)).collect();
+            if names.is_empty() {
+                return String::new();
+            }
+            format!("; {verb} {}", names.join(", "))
+        };
+        let shown = said("showing", &step.opened);
+        let hidden = if shown.is_empty() { "" } else { self.solo_said(&step.opened) };
+        shown + hidden + &said("hiding", &step.closed)
+    }
+
+    /// What is said after rows whose eyes are open: that solo hides them, if no
+    /// body of theirs is drawn for it.
+    fn solo_said(&self, rows: &[NodeId]) -> &'static str {
+        let mut drawn = Vec::new();
+        self.doc.display_visibility(self.solo, &mut drawn);
+        let is_drawn = |row: &NodeId| {
+            let mut under = self.doc.subtree_of(*row).into_iter().flatten();
+            under.any(|at| drawn[at] && self.doc.nodes()[at].is_body())
+        };
+        if self.solo.is_none() || rows.iter().any(is_drawn) { "" } else { ", hidden by solo" }
     }
 
     /// Drop solo the moment the row it names stops existing.

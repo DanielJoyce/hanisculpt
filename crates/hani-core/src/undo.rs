@@ -592,7 +592,7 @@ impl Change {
                     "an outline change is a permutation over a fixed id set"
                 );
                 // Only the eyes this change moved: one that an undo above it
-                // opened ([`Entry::to_show`]) stays open. And so the inverse
+                // opened ([`to_show`]) stays open. And so the inverse
                 // holds the outline as it is now, which may not be `after`.
                 let now = doc.outline();
                 let eye = |metas: &[NodeMeta], id| {
@@ -734,6 +734,49 @@ fn same_ids(before: &[NodeMeta], after: &[NodeMeta]) -> bool {
     ids(before) == ids(after)
 }
 
+/// The closed eyes, a body's own and those of the folders over it, that hide
+/// what `changes` are of: opened by a step of the history, so that nothing
+/// changes out of sight.
+///
+/// Until issue 908 such a step was refused, and showing the body as the
+/// refusal asked was an entry of its own, whose undo hid it again: nothing
+/// under it could be undone any more.
+///
+/// **A change of the rows and of their settings opens nothing**, as the list
+/// shows it whatever the eyes say. Opening one would do harm besides:
+///
+/// - `NodeRemoved` puts back a body that is not in the document, with the
+///   eye it had, which a person closed.
+/// - `NodeAdded` takes one out. A folder opened for it would stay open over
+///   what is still in it.
+/// - `Outline` is how the eye itself is undone.
+fn to_show(changes: &[Change], doc: &Document) -> Vec<NodeId> {
+    let mut closed = Vec::new();
+    for change in changes {
+        let body = match change {
+            Change::Bricks { body, .. }
+            | Change::WholeMask { body, .. }
+            | Change::WholeVolume { body, .. }
+            | Change::Layers { body, .. }
+            | Change::LayerSettings { body, .. }
+            | Change::LayersAdded { body, .. }
+            | Change::LayersTaken { body, .. } => *body,
+            Change::NodeAdded { .. }
+            | Change::NodeRemoved { .. }
+            | Change::Outline { .. }
+            | Change::Boolean { .. }
+            | Change::SymmetryFrame { .. }
+            | Change::Symmetry { .. } => continue,
+        };
+        for row in doc.closed_eyes_over(body) {
+            if !closed.contains(&row) {
+                closed.push(row);
+            }
+        }
+    }
+    closed
+}
+
 /// One gesture: everything it changed, across every body it touched.
 pub struct Entry {
     changes: Vec<Change>,
@@ -747,9 +790,25 @@ pub struct Entry {
     reclaim_bytes: usize,
     /// Where the operation moved the hand, if it did.
     hand: Option<Hand>,
-    /// The rows whose eyes the step that made this one opened
-    /// ([`Entry::to_show`]), which applying it closes again.
-    opened: Vec<NodeId>,
+    /// The eyes that the step that made this one opened, which applying it
+    /// closes again.
+    opened: Opened,
+}
+
+/// The rows whose eyes a step of the history opened ([`to_show`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Opened {
+    /// Before its changes were made.
+    before: Vec<NodeId>,
+    /// After them: a body they changed was put under a folder that is hidden,
+    /// as by undoing the bake of one.
+    after: Vec<NodeId>,
+}
+
+impl Opened {
+    fn rows(&self) -> Vec<NodeId> {
+        self.before.iter().chain(&self.after).copied().collect()
+    }
 }
 
 /// The body in hand before an operation and the one after it. Two different
@@ -784,7 +843,7 @@ impl Entry {
             stroke_bytes,
             reclaim_bytes,
             hand: None,
-            opened: Vec::new(),
+            opened: Opened::default(),
         }
     }
 
@@ -868,49 +927,6 @@ impl Entry {
         self.changes.first().map(Change::node)
     }
 
-    /// The closed eyes, a body's own and those of the folders over it, that hide
-    /// what this entry would change: opened before it is applied, so that
-    /// nothing changes out of sight.
-    ///
-    /// Until issue 908 such an entry was refused, and showing the body as the
-    /// refusal asked was an entry of its own, whose undo hid it again: nothing
-    /// under it could be undone any more.
-    ///
-    /// **A change of the rows and of their settings opens nothing**, as the list
-    /// shows it whatever the eyes say. Opening one would do harm besides:
-    ///
-    /// - `NodeRemoved` puts back a body that is not in the document, with the
-    ///   eye it had, which a person closed.
-    /// - `NodeAdded` takes one out. A folder opened for it would stay open over
-    ///   what is still in it.
-    /// - `Outline` is how the eye itself is undone.
-    fn to_show(&self, doc: &Document) -> Vec<NodeId> {
-        let mut closed = Vec::new();
-        for change in &self.changes {
-            let body = match change {
-                Change::Bricks { body, .. }
-                | Change::WholeMask { body, .. }
-                | Change::WholeVolume { body, .. }
-                | Change::Layers { body, .. }
-                | Change::LayerSettings { body, .. }
-                | Change::LayersAdded { body, .. }
-                | Change::LayersTaken { body, .. } => *body,
-                Change::NodeAdded { .. }
-                | Change::NodeRemoved { .. }
-                | Change::Outline { .. }
-                | Change::Boolean { .. }
-                | Change::SymmetryFrame { .. }
-                | Change::Symmetry { .. } => continue,
-            };
-            for row in doc.closed_eyes_over(body) {
-                if !closed.contains(&row) {
-                    closed.push(row);
-                }
-            }
-        }
-        closed
-    }
-
     /// Apply every change and hand back the entry that would undo this one.
     ///
     /// Reverse order, inverses collected as they are produced. The module doc
@@ -924,14 +940,16 @@ impl Entry {
     /// first that this puts there is in hand after it, or the nearest row if
     /// it puts none ([`Document::remove`]), and the inverse gives it back.
     ///
-    /// **What it changes is in view**: the eyes over it are opened first, and the
-    /// inverse closes them. Those this one's own step opened are closed last.
+    /// **What it changes is in view**: the eyes over it are opened, those that are
+    /// closed before the changes and those that are after, and the inverse closes
+    /// each where this opened it.
     #[contracts::debug_ensures(doc.volume(doc.active()).is_some())]
     fn apply(self, doc: &mut Document) -> Self {
         let in_hand = doc.active();
         let hand = self.hand;
-        let opened = self.to_show(doc);
-        doc.set_eyes(&opened, true);
+        let before = to_show(&self.changes, doc);
+        doc.set_eyes(&before, true);
+        doc.set_eyes(&self.opened.after, false);
         let mut inverses = Vec::with_capacity(self.changes.len());
         for change in self.changes.into_iter().rev() {
             inverses.push(change.apply(doc));
@@ -952,7 +970,10 @@ impl Entry {
         if let Some(next) = next.filter(|id| doc.volume(*id).is_some()) {
             doc.set_active(next);
         }
-        doc.set_eyes(&self.opened, false);
+        let after = to_show(&inverses, doc);
+        doc.set_eyes(&after, true);
+        doc.set_eyes(&self.opened.before, false);
+        let opened = Opened { before, after };
         let hand = match hand {
             Some(Hand { before, after }) => Hand::moved(after, before),
             None => Hand::moved(in_hand, doc.active()),
@@ -1279,12 +1300,12 @@ impl History {
         // this entry's LAST one, which is not what "the body undo touched"
         // means to anything asking.
         let touched = entry.first_node().expect("an entry always holds at least one change");
-        let closed = entry.opened.clone();
+        let closed = entry.opened.rows();
         let mut inverse = entry.apply(doc);
         inverse.serial = self.next_serial();
         self.bytes += inverse.stroke_bytes;
         self.reclaim_bytes += inverse.reclaim_bytes;
-        let opened = inverse.opened.clone();
+        let opened = inverse.opened.rows();
         keep(self, inverse);
         self.trim();
         UndoOutcome::Applied(Applied { touched, opened, closed })
