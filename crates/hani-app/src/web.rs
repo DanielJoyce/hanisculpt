@@ -10,6 +10,9 @@
 //! a reader that asked a picked file for its path would not build for the
 //! browser. See `docs/WEB.md`.
 
+#[cfg(target_arch = "wasm32")]
+use crate::settings::backend::NotInPage;
+
 /// Send a panic's message to the browser's console. Natively nothing: the
 /// default hook already prints it.
 pub fn console_panics() {
@@ -179,10 +182,8 @@ impl crate::settings::backend::PageStorage for LocalStorage {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-use crate::settings::backend::NotInPage;
-
-/// Which refusal `error` is, by the name every browser gives it.
+/// Which refusal `error` is, by the name the standard gives it. Under any
+/// other it is said in the browser's words.
 #[cfg(target_arch = "wasm32")]
 fn not_in_page(error: wasm_bindgen::JsValue) -> NotInPage {
     let name = js_sys::Reflect::get(&error, &wasm_bindgen::JsValue::from_str("name"));

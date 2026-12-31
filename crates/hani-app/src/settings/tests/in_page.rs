@@ -181,7 +181,7 @@ fn a_text_with_no_format_line_is_set_aside_in_the_page() {
     page.holds.set(Some("settings.conf".len() + bare.len()));
     assert_eq!(
         tab(&page).said_at_start(),
-        ["settings not read: settings.conf: the browser has no room for it"]
+        ["settings not read: settings.conf could not be set aside: the browser has no room for it"]
     );
     assert_eq!(page.has("settings.conf").as_deref(), Some(bare));
 }

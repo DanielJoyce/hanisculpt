@@ -144,12 +144,22 @@ pub enum NotInPage {
 #[cfg(any(test, target_arch = "wasm32"))]
 impl NotInPage {
     /// In words for a status line, of `file`.
-    fn of(self, file: &File) -> String {
+    fn of(&self, file: &File) -> String {
         match self {
-            NotInPage::ShutOff => "the browser lets this page keep nothing".into(),
-            NotInPage::NoRoom => format!("{}: the browser has no room for it", file.name),
-            NotInPage::Other(why) => format!("{}: {why}", file.name),
+            NotInPage::ShutOff => self.to_string(),
+            NotInPage::NoRoom | NotInPage::Other(_) => format!("{}: {self}", file.name),
         }
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+impl std::fmt::Display for NotInPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            NotInPage::ShutOff => "the browser lets this page keep nothing",
+            NotInPage::NoRoom => "the browser has no room for it",
+            NotInPage::Other(why) => why,
+        })
     }
 }
 
@@ -175,7 +185,7 @@ impl<S: PageStorage> Backend for InPage<S> {
     /// Under the names the disk gives, and the new before the old goes. One
     /// that holds this very text is a copy an earlier try left.
     fn set_aside(&self, file: &File) -> Result<String, String> {
-        let refused = |why: NotInPage| why.of(file);
+        let refused = |why: NotInPage| format!("{} could not be set aside: {why}", file.name);
         let Some(text) = self.0.text(file.name).map_err(refused)? else {
             return Err(format!("{} could not be set aside", file.name));
         };

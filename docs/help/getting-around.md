@@ -217,17 +217,17 @@ as it was. A number typed and not entered is not in use yet.
   tool it becomes, and no other's. Amounts in EFFECT that make the brush
   another family's (Clay's turned to Draw's) bring out that family's
   size, falloff and strength, and change no tool's.
-- **The next start brings each tool back as you left it**, on the desktop:
-  its size, falloff and strength, though you only picked it and worked with
-  what it had. The falloff and the strength stay whichever sculpt you go on
-  to. A size is in millimetres and goes with the sculpt it was set on: open
-  that sculpt first after a start, and the sizes are there. The sizes of one
-  sculpt are kept, the last one you worked on: once you open another, or set
-  a size on the ball a start begins with, the first one's are gone. Opening
-  another, beginning one, importing a mesh or recovering one after a crash
-  starts the size of every tool afresh, as one not used yet: at the size in
-  hand, which for a sculpt opened or recovered is the one it was saved with.
-  Opening again the sculpt that is open leaves every size as it is.
+- **The next start brings each tool back as you left it**: its size, falloff
+  and strength, though you only picked it and worked with what it had. The
+  falloff and the strength stay whichever sculpt you go on to. A size is in
+  millimetres and goes with the sculpt it was set on: open that sculpt first
+  after a start, and the sizes are there. The sizes of one sculpt are kept, the
+  last one you worked on: once you open another, or set a size on the ball a
+  start begins with, the first one's are gone. Opening another, beginning one,
+  importing a mesh or recovering one after a crash starts the size of every
+  tool afresh, as one not used yet: at the size in hand, which for a sculpt
+  opened or recovered is the one it was saved with. Opening again the sculpt
+  that is open leaves every size as it is.
 - **What you set with a brush of the palette in hand is for *Save* to keep**
   with that brush. A start begins with Draw, not with the brush you had in
   hand. If the brush is still in hand when you quit, the tool of its kind is

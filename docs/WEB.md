@@ -128,6 +128,9 @@ of the registry's rows that a browser has a control for.
 - **Two tabs** are two copies of the application: each changes the lines of
   what was set in it and no other, and shows what another set at its next
   start.
+- **A sculpt kept in the browser** is known again by its name there, so a tool's
+  sizes, which go with the sculpt they were set on, are back when it is the
+  first thing opened, as with a file on the desktop.
 - **Refused**, the foot of the window says so and why, as for a full disk, for
   as long as it is so: *the browser lets this page keep nothing* where storage
   is blocked, which the start says too, and *the browser has no room for it*

@@ -431,7 +431,7 @@ impl Hani {
         let file = format!("{name}.{PROJECT_EXTENSION}");
         let path = crate::files::hold(&file, Arc::unwrap_or_clone(found.bytes));
         if let Ok((doc, state)) = self.read_project(&path) {
-            self.adopt_project(&path, doc, state, Comes::Another);
+            self.adopt_project(&path, doc, state, Comes::Fetched(&name));
             // It is no file, but a sculpt kept here.
             self.project_path = None;
             self.unsaved = self.shelf.changes(&name) != changes;

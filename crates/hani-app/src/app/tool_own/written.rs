@@ -17,7 +17,7 @@
 //! knows a falloff or a tool this one does not.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use hani_core::BrushKind;
@@ -107,32 +107,44 @@ impl Owner {
     }
 }
 
+/// Where a sculpt is kept, by which it is known again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Home {
+    File(PathBuf),
+    /// Under this name in the browser (`app/shelf.rs`).
+    Shelf(String),
+}
+
 /// The size of each tool that has one, by its name, in millimetres, and the
-/// file of the sculpt they were set on.
+/// sculpt they were set on, by its home.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Sizes {
     of: BTreeMap<String, f32>,
-    sculpt: Option<PathBuf>,
+    sculpt: Option<Home>,
 }
 
 impl Sizes {
     /// No tool has one.
     pub(crate) const NONE: Self = Self { of: BTreeMap::new(), sculpt: None };
 
-    /// These sizes, set on the sculpt in the file `sculpt`, or on one in none.
-    /// A path the file would not give back as it is counts for none: opened
-    /// again, that sculpt starts the sizes afresh.
-    pub(super) fn on(sculpt: Option<&Path>, of: BTreeMap<String, f32>) -> Self {
-        let kept = |path: &&Path| {
-            path.to_str().is_some_and(|path| {
-                !path.is_empty() && path.trim() == path && !path.contains(char::is_control)
+    /// These sizes, set on the `sculpt`, or on one kept nowhere. A path or a
+    /// name the settings file would not give back as it is counts for none:
+    /// opened again, that sculpt starts the sizes afresh.
+    pub(super) fn on(sculpt: Option<Home>, of: BTreeMap<String, f32>) -> Self {
+        let kept = |sculpt: &Home| {
+            let text = match sculpt {
+                Home::File(path) => path.to_str(),
+                Home::Shelf(name) => Some(name.as_str()),
+            };
+            text.is_some_and(|text| {
+                !text.is_empty() && text.trim() == text && !text.contains(char::is_control)
             })
         };
-        Self { of, sculpt: sculpt.filter(kept).map(Path::to_path_buf) }
+        Self { of, sculpt: sculpt.filter(kept) }
     }
 
-    pub(super) fn sculpt(&self) -> Option<&Path> {
-        self.sculpt.as_deref()
+    pub(super) fn sculpt(&self) -> Option<&Home> {
+        self.sculpt.as_ref()
     }
 
     /// `owner`'s, if it has one.
@@ -158,7 +170,9 @@ impl Sizes {
     }
 }
 
-/// As `brush.draw:2.5 mask:4 on /a/sculpt.hani`. An entry that is no name with
+/// As `brush.draw:2.5 mask:4 on /a/sculpt.hani`, or `... kept as A sculpt` of
+/// one in the browser: whichever comes first, since the rest is the path or
+/// the name. An entry that is no name with
 /// a finite number is left out, and the others are read.
 impl Value for Sizes {
     type Range = Spec;
@@ -167,10 +181,11 @@ impl Value for Sizes {
     const HAS_A_HASH: bool = true;
 
     fn parsed(text: &str) -> Option<Self> {
-        let (sizes, sculpt) = match text.split_once(ON) {
-            Some((sizes, sculpt)) => (sizes, Some(Path::new(sculpt))),
-            None => (text, None),
-        };
+        let on = text.split_once(ON).map(|(sizes, path)| (sizes, Home::File(path.into())));
+        let kept_as =
+            text.split_once(KEPT_AS).map(|(sizes, name)| (sizes, Home::Shelf(name.into())));
+        let first = on.into_iter().chain(kept_as).min_by_key(|(sizes, _)| sizes.len());
+        let (sizes, sculpt) = first.map_or((text, None), |(sizes, home)| (sizes, Some(home)));
         let size = |entry: &str| {
             let (name, size) = entry.split_once(':')?;
             Some((name.to_string(), f32::parsed(size)?))
@@ -184,9 +199,16 @@ impl Value for Sizes {
         if text.is_empty() {
             text.push_str("none");
         }
-        if let Some(sculpt) = &self.sculpt {
-            text.push_str(ON);
-            text.push_str(&sculpt.to_string_lossy());
+        match &self.sculpt {
+            Some(Home::File(path)) => {
+                text.push_str(ON);
+                text.push_str(&path.to_string_lossy());
+            }
+            Some(Home::Shelf(name)) => {
+                text.push_str(KEPT_AS);
+                text.push_str(name);
+            }
+            None => {}
         }
         text
     }
@@ -207,6 +229,9 @@ impl Value for Sizes {
 
 /// What stands between the sizes and the file of their sculpt.
 const ON: &str = " on ";
+
+/// And between them and the name it has in the browser.
+const KEPT_AS: &str = " kept as ";
 
 /// The shape of a falloff, by the word a kept brush's file has for it
 /// (`app/presets.rs`).

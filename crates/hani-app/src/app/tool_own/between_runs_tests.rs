@@ -1462,3 +1462,86 @@ fn a_tool_has_a_row_for_what_its_controls_set() {
         assert_eq!(has, *set, "{owner:?}: falloff, flat middle, strength");
     }
 }
+
+/// A visit to the page: the application over the page's settings.
+fn visit(page: &Rc<crate::settings::tests::in_page::Page>) -> Hani {
+    let mut app = app_of_its_own();
+    app.settings = crate::settings::tests::in_page::tab(page);
+    app.page = None;
+    app.tools_at_start(|_| None);
+    app
+}
+
+/// The sculpt the browser keeps as `name` fetched and opened.
+fn fetched(app: &mut Hani, name: &str) {
+    use crate::app::{AfterFetch, ShelfMessage};
+    let bytes = std::sync::Arc::new(app.project_bytes().expect("the bytes"));
+    let found = crate::web::Found { bytes, stamp: crate::web::Stamp(1) };
+    app.unsaved = false;
+    let then = AfterFetch::Open { changes: 0 };
+    let message = ShelfMessage::Fetched { name: name.into(), result: Ok(Some(found)), then };
+    update(app, Message::Shelf(message));
+    assert!(app.status.starts_with("opened"), "{}", app.status);
+}
+
+/// A sculpt the browser keeps is known again by its name there (issue 453):
+/// opened first in the next visit, the sizes set on it are back; opened again
+/// they stay; and over another they start afresh.
+#[test]
+fn a_sculpt_of_the_browsers_shelf_has_its_sizes_at_the_next_visit() {
+    let page = Rc::default();
+    let mut app = visit(&page);
+    fetched(&mut app, "A on b");
+    // The tool in hand has the size kept with the view. Clay's is the
+    // settings' alone.
+    let clays = |app: &mut Hani| {
+        brush(app, BrushKind::Clay);
+        let size = app.brush.radius;
+        brush(app, BrushKind::Draw);
+        size
+    };
+    brush(&mut app, BrushKind::Clay);
+    update(&mut app, Message::Brush(BrushMessage::Radius(1.5)));
+    brush(&mut app, BrushKind::Draw);
+    update(&mut app, Message::Brush(BrushMessage::Radius(2.5)));
+    fetched(&mut app, "A on b");
+    assert_eq!(clays(&mut app), 1.5, "opened again");
+    update(&mut app, Message::PageHidden);
+
+    let mut app = visit(&page);
+    fetched(&mut app, "A on b");
+    assert_eq!((clays(&mut app), app.brush.radius), (1.5, 2.5), "at the next visit");
+
+    let app = visit(&page);
+    let is_afresh = |comes| matches!(app.sizes_for(comes), SizesFor::Afresh);
+    assert!(is_afresh(Comes::Fetched("Another")));
+    assert!(is_afresh(Comes::Opened(Path::new("A on b"))), "a file of the name");
+}
+
+/// A sculpt first stored after its sizes were set has them under its name.
+#[test]
+fn a_sculpt_stored_in_the_browser_takes_its_sizes_there() {
+    let page = Rc::default();
+    let mut app = visit(&page);
+    update(&mut app, Message::Brush(BrushMessage::Radius(1.5)));
+    app.shelf.stored_as("Mine".into(), crate::web::Stamp(1));
+    update(&mut app, Message::PageHidden);
+    let app = visit(&page);
+    assert!(matches!(app.sizes_for(Comes::Fetched("Mine")), SizesFor::AsLeft(_)));
+}
+
+/// The sizes read back with the sculpt they are of, though its path or its name
+/// has the words that come before one.
+#[test]
+fn a_sculpt_reads_back_whatever_it_is_called() {
+    use crate::app::tool_own::written::{Home, Sizes};
+    use crate::settings::Value as _;
+    for home in [
+        Home::File("/a on b/c kept as d on e.hani".into()),
+        Home::Shelf("a on /b kept as c".into()),
+        Home::Shelf("1/2 # 3".into()),
+    ] {
+        let sizes = Sizes::on(Some(home), [("mask".to_string(), 4.0)].into());
+        assert_eq!(Sizes::parsed(&sizes.written()), Some(sizes));
+    }
+}
