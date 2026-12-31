@@ -14,6 +14,7 @@
 //! the eyedropper armed, a press takes the colour under the pointer and
 //! nothing is painted until the next press.
 
+use crate::ui::Spec;
 use glam::Vec3;
 use hani_core::paint::stroke::{Mode, PaintStroke, Pigment};
 use hani_core::{BrushDirection, PastCeiling, Stamp};
@@ -27,7 +28,7 @@ use crate::message::{Message, PaintMode, PaintTouch, PaintingMessage};
 use crate::theme;
 
 /// How little and how much of itself a full touch of the brush may lay.
-pub(super) const OPACITY_RANGE: std::ops::RangeInclusive<f32> = 0.05..=1.0;
+pub(super) const OPACITY_SPEC: Spec = Spec::share(0.05..=1.0);
 
 /// How unlike the paint it began on a fill runs over, until it is told
 /// otherwise: an eighth of the way from black to white. Enough to take a
@@ -215,7 +216,7 @@ impl Hani {
                 self.take_up_colour(colour);
             }
             PaintingMessage::Opacity(opacity) => {
-                self.painting.opacity = opacity.clamp(*OPACITY_RANGE.start(), *OPACITY_RANGE.end());
+                self.painting.opacity = OPACITY_SPEC.held(opacity);
             }
             PaintingMessage::Mode(mode) => {
                 let was = self.on_the_brush();
@@ -501,12 +502,14 @@ impl Hani {
                 "paint.fill_like",
                 "Runs over paint within",
                 f32::from(like),
-                0.0..=255.0,
-                |levels| Message::Painting(PaintingMessage::FillLike(levels.round() as u8)),
+                super::colour_field::LEVEL_SPEC,
+                |levels| {
+                    Message::Painting(PaintingMessage::FillLike(
+                        super::colour_field::LEVEL_SPEC.held(levels).round() as u8,
+                    ))
+                },
             )
-            .step(1.0)
-            .tip(tip)
-            .shown(like.to_string()),
+            .tip(tip),
         )
     }
 
@@ -1649,7 +1652,7 @@ mod tests {
         set(&mut app, PaintingMessage::Opacity(7.0));
         assert_eq!(app.painting.opacity, 1.0);
         set(&mut app, PaintingMessage::Opacity(-1.0));
-        assert_eq!(app.painting.opacity, *OPACITY_RANGE.start());
+        assert_eq!(app.painting.opacity, OPACITY_SPEC.least());
         set(&mut app, PaintingMessage::Colour([1, 2, 3]));
         set(&mut app, PaintingMessage::Channel(1, 200));
         set(&mut app, PaintingMessage::Channel(9, 77));

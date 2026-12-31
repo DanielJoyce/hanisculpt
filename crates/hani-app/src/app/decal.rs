@@ -24,6 +24,7 @@
 //! colours goes on in its slots, each in the paint it was given: see
 //! `app/decal_slots.rs`.
 
+use crate::ui::Spec;
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
@@ -46,7 +47,7 @@ const DIRECTORY: &str = "decals";
 /// A drag shorter than this, in pixels, is a click.
 const CLICK_PX: f32 = 4.0;
 /// How soft an edge may be, as a share of the picture's size.
-const SOFT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=0.5;
+const SOFT_SPEC: Spec = Spec::percent(0.0..=0.5);
 
 /// The six pictures that come with the application, in
 /// `BuiltInPicture::ALL`'s order, each read into its slots and every slot in
@@ -362,9 +363,7 @@ impl Hani {
                 }
             }
             DecalMessage::AsStamp(on) => decal.as_stamp = on,
-            DecalMessage::Soft(soft) => {
-                decal.soft = soft.clamp(*SOFT_RANGE.start(), *SOFT_RANGE.end())
-            }
+            DecalMessage::Soft(soft) => decal.soft = SOFT_SPEC.held(soft),
             DecalMessage::TakeIn => {
                 return Task::perform(take_in(decal.directory.clone()), |taken| {
                     Message::Decal(DecalMessage::TakenIn(taken))
@@ -864,17 +863,14 @@ impl Hani {
             settings = settings.push(swatches);
         }
         settings
-            .push(
-                crate::ui::number(
-                    &self.drafts,
-                    "decal.soft",
-                    "Soft edge",
-                    decal.soft,
-                    SOFT_RANGE,
-                    |v| Message::Decal(DecalMessage::Soft(v)),
-                )
-                .percent(),
-            )
+            .push(crate::ui::number(
+                &self.drafts,
+                "decal.soft",
+                "Soft edge",
+                decal.soft,
+                SOFT_SPEC,
+                |v| Message::Decal(DecalMessage::Soft(v)),
+            ))
             .into()
     }
 }

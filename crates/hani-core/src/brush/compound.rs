@@ -723,11 +723,6 @@ impl Compound {
             (None, None)
         };
         let further = further.as_ref();
-        if reads {
-            volume.snapshot(read_lo, read_hi, &mut scratch.region);
-        }
-        let region = &scratch.region;
-
         let read_voxels = (reach / voxel_size).ceil() as i32 + 1;
 
         // Which bricks of the box can change at all. Each action's own
@@ -751,6 +746,13 @@ impl Compound {
         // What `decide` says of a brick that holds one value, said of a
         // voxel. See `volume/settled.rs`.
         let settled = verdict.settled();
+
+        // Planned first, so that what is copied is what the stamp can read.
+        let planned = volume.plan_edit(lo, hi, read_voxels, true, decide);
+        if reads {
+            volume.snapshot_for(&planned, read_lo, read_hi, read_voxels, &mut scratch.region);
+        }
+        let region = &scratch.region;
 
         // The same arithmetic a run of voxels at a time, where the brush
         // can be done that way: with no pattern and no picture across its
@@ -919,12 +921,9 @@ impl Compound {
                 held
             },
         };
-        let write = |volume: &mut Volume| {
-            volume.edit_voxels_by_runs(lo, hi, read_voxels, true, settled, decide, edit);
-        };
         match kept {
-            Some(copies) => copies.beside_the_ways(|| write(volume)),
-            None => write(volume),
+            Some(copies) => copies.beside_the_ways(|| volume.write_planned(planned, settled, edit)),
+            None => volume.write_planned(planned, settled, edit),
         }
         // The kept copy may serve the next stamp, if the stamp did nothing
         // but smooth toward it. See `brush/reach.rs`. A stamp that also

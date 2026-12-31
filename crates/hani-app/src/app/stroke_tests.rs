@@ -1534,7 +1534,7 @@ fn a_typed_radius_arrives_on_enter_and_still_clamps() {
                 key,
                 "Radius",
                 app.brush.radius,
-                MIN_RADIUS_MM..=app.max_radius(),
+                app.radius_spec(),
                 Message::BrushRadiusChanged,
             )
             .submitted(),
@@ -1543,7 +1543,7 @@ fn a_typed_radius_arrives_on_enter_and_still_clamps() {
                 key,
                 "Strength",
                 app.brush.strength,
-                MIN_STRENGTH..=app.max_strength(),
+                app.strength_spec(),
                 Message::BrushStrengthChanged,
             )
             .submitted(),

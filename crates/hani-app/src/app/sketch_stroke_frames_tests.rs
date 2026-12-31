@@ -181,7 +181,7 @@ fn what_reads_the_body_finds_the_line_laid_whole() {
     let does: [(&str, Message); 6] = [
         ("save", Message::SaveChosen(Some(path.clone()))),
         ("workspace", Message::WorkspaceChosen(Workspace::Paint)),
-        ("a number", Message::BrushStrengthChanged(0.9)),
+        ("a number", Message::BrushStrengthChanged(0.7)),
         ("a brush", Message::BrushKindChanged(hani_core::BrushKind::Inflate)),
         ("a new document", Message::NewSculpt),
         (

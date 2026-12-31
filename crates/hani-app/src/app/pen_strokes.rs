@@ -431,7 +431,7 @@ mod tests {
             app.brush.radius
         };
         let mut last = 0.0;
-        for strength in [0.1, 0.3, 0.5, 0.8, 1.0] {
+        for strength in [0.1, 0.3, 0.5, 0.65, 0.8] {
             let tall = pass("Clay strips", true, strength, None);
             assert!(tall > last, "a pass at {strength} stood {tall} mm, one weaker {last}");
             assert!(tall < radius, "a pass at {strength} stood {tall} mm off a {radius} mm brush");
@@ -468,7 +468,7 @@ mod tests {
                 println!(
                     "--- {brush}, build up {build_up}: strength, one pass (mm), five passes, fifteen"
                 );
-                for strength in [0.05, 0.1, 0.15, 0.3, 0.5, 0.75, 1.0] {
+                for strength in [0.05, 0.1, 0.15, 0.3, 0.5, 0.65, 0.8] {
                     println!(
                         "{strength:5.2}  {:6.2}  {:6.2}  {:6.2}",
                         at(brush, build_up, strength, &straight()),
