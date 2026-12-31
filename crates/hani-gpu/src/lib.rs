@@ -28,6 +28,8 @@ pub mod reference;
 pub mod renderer;
 // The Lighting block's presets, and a light's two angles. See `rigs.rs`.
 pub mod rigs;
+// The sculpt shader with the constants it shares with the Rust.
+mod shaders;
 pub mod spread;
 // The way of the pool's meshes to the card. See `staging.rs`.
 mod staging;

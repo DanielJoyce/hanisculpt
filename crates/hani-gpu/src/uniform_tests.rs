@@ -360,7 +360,13 @@ fn shaders() -> Vec<(String, String)> {
         .filter(|path| path.extension().is_some_and(|end| end == "wgsl"))
         .map(|path| {
             let name = path.file_name().expect("a file has a name").to_string_lossy().into_owned();
-            (name, std::fs::read_to_string(&path).expect("a shader is read"))
+            // As it is compiled, with the constants put before it.
+            let source = if name == "sculpt.wgsl" {
+                crate::shaders::sculpt()
+            } else {
+                std::fs::read_to_string(&path).expect("a shader is read")
+            };
+            (name, source)
         })
         .collect();
     shaders.sort();
