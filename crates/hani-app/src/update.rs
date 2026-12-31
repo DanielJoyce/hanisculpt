@@ -1068,8 +1068,7 @@ fn record_check_at(state: &std::path::Path, lock: &std::path::Path, now: u64) {
 
 /// One line for the diagnostics and the About panel: what the updater is set
 /// to, what it last installed, and how fresh the last successful check is.
-pub fn outcome_line() -> String {
-    let settings = settings(&crate::paths::Places::of_user());
+pub fn outcome_line(settings: &Settings) -> String {
     let when = match settings.when {
         When::Never => "off",
         When::Always => "on",
@@ -2258,7 +2257,7 @@ mod tests {
     /// stopped updating" is otherwise a conversation rather than a diagnosis.
     #[test]
     fn the_diagnostics_line_names_the_setting_and_the_freshness() {
-        let line = outcome_line();
+        let line = outcome_line(&Settings::default());
         assert!(
             ["off", "on", "welcome"].iter().any(|state| line.contains(state)),
             "it must say whether checking is on: {line}"

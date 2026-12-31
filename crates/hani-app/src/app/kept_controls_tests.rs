@@ -53,6 +53,21 @@ struct Row {
     /// The words or the tip each control to be worked is found by, in turn:
     /// one, or the one that chooses and the one that applies.
     says: &'static [&'static str],
+    way: Way,
+}
+
+/// How it is seen that the control changed its key. A line that comes with
+/// its file, at what it was before, is no work of the control's.
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    /// Worked once, or by whatever else writes the file, the line is there;
+    /// worked again, it says something else.
+    Twice,
+    /// The same, but these words are pressed first: worked twice, the control
+    /// would be where it began.
+    After(&'static str),
+    /// The line comes or goes, and no other line of any file does.
+    Comes,
 }
 
 const fn row(
@@ -61,7 +76,17 @@ const fn row(
     place: Place,
     says: &'static [&'static str],
 ) -> Row {
-    Row { file, key, place, says }
+    Row { file, key, place, says, way: Way::Twice }
+}
+
+impl Row {
+    const fn after(self, first: &'static str) -> Self {
+        Self { way: Way::After(first), ..self }
+    }
+
+    const fn comes(self) -> Self {
+        Self { way: Way::Comes, ..self }
+    }
 }
 
 const PREFERENCES: Place =
@@ -234,8 +259,8 @@ const CONTROLS: &[Row] = &[
     row("settings.conf", "mask.feather", MASK_SHAPE, &["Feather"]),
     row("welcome.conf", "show_on_startup", PREFERENCES, &["Welcome screen on startup"]),
     row("update.conf", "check_for_updates", PREFERENCES, &["Check for updates"]),
-    row("update.conf", "skip_build", SKIPPED, &["Offer it again"]),
-    row("recent", "a file", FILE_MENU, &["Forget this file"]),
+    row("update.conf", "skip_build", SKIPPED, &["Offer it again"]).comes(),
+    row("recent", "a file", FILE_MENU, &["Forget this file"]).comes(),
     row("printer.conf", "host", EXPORT, &["Host"]),
     row("printer.conf", "port", EXPORT, &["Port"]),
     row("slicer.conf", "datadir", SLICER, &["Presets"]),
@@ -245,9 +270,9 @@ const CONTROLS: &[Row] = &[
     row("paint.conf", "reach", PAINT_FILM, &["Pooling reach"]),
     row("paint.conf", "sparkle", PAINT_FILM, &["Sparkle"]),
     row("rack.conf", "in_hand", RACK, &["New rack"]),
-    row("decal-slots.conf", "*.N", DECAL, &["Slot 1: give it the paint in hand"]),
-    row("keys.conf", "sculpt.N", KEYS_OF_SCULPT, &["Pick it with the 8 key"]),
-    row("keys.conf", "transform.N", KEYS_OF_TRANSFORM, &["Pick it with the 8 key"]),
+    row("decal-slots.conf", "*.N", DECAL, &["Slot 1: give it the paint in hand"]).comes(),
+    row("keys.conf", "sculpt.N", KEYS_OF_SCULPT, &["Pick it with the 8 key"]).after("Pick it with the 7 key"),
+    row("keys.conf", "transform.N", KEYS_OF_TRANSFORM, &["Pick it with the 8 key"]).comes(),
     row("pen.conf", "pressure.on", PREFERENCES, &["Pressure"]),
     row("pen.conf", "pressure.curve", PREFERENCES, &["Curve"]),
     row("pen.conf", "tilt.on", PREFERENCES, &["Tilt steers stroke"]),
@@ -268,17 +293,17 @@ const CONTROLS: &[Row] = &[
     row("spacemouse.conf", "orbit_polar", PREFERENCES, &["Rotate ↑↓"]),
     row("spacemouse.conf", "roll", PREFERENCES, &["Roll"]),
     row("spacemouse.conf", "button_N", PREFERENCES, &["Button 1"]),
-    row("sketch.conf", "cut_shape", CUT, &["Freehand"]),
+    row("sketch.conf", "cut_shape", CUT, &["Freehand"]).after("Line"),
     row("sketch.conf", "cut_edit", CUT, &["Edit"]),
     row("sketch.conf", "cut_through", CUT_SHAPE, &["Through"]),
     row("sketch.conf", "part_edit", PART, &["Edit"]),
-    row("sketch.conf", "mask_shape", MASK, &["Freehand"]),
+    row("sketch.conf", "mask_shape", MASK, &["Freehand"]).after("Line"),
     row("sketch.conf", "mask_edit", MASK_SHAPE, &["Edit"]),
     row("sketch.conf", "mask_through", MASK_SHAPE, &["Through"]),
     row("sketch.conf", "revolve_shape", REVOLVE, &["Line"]),
     row("sketch.conf", "revolve_edit", REVOLVE, &["Edit"]),
     row("sketch.conf", "stroke_edit", STROKE, &["Edit"]),
-    row("lighting.conf", "preset", LIGHTS, &["Overhead"]),
+    row("lighting.conf", "preset", LIGHTS, &["Overhead"]).after("Lightbox"),
     row("lighting.conf", "material", POLYSTYRENE, &["Material"]),
     row("lighting.conf", "polystyrene", POLYSTYRENE, &["Colour"]),
     row("lighting.conf", "resin", RESIN, &["Colour"]),
@@ -286,8 +311,8 @@ const CONTROLS: &[Row] = &[
     row("lighting.conf", "*.sky", LIGHTS, &["Sky"]),
     row("lighting.conf", "*.ground", LIGHTS, &["Ground"]),
     row("lighting.conf", "*.lights", LIGHTS, &["Add"]),
-    row("lighting.conf", "*.lightN.on", LIGHTS, &["On"]),
-    row("lighting.conf", "*.lightN.camera", LIGHTS, &["With the camera"]),
+    row("lighting.conf", "*.lightN.on", LIGHTS, &["On"]).after("Round"),
+    row("lighting.conf", "*.lightN.camera", LIGHTS, &["With the camera"]).after("Round"),
     row("lighting.conf", "*.lightN.round", LIGHTS, &["Round"]),
     row("lighting.conf", "*.lightN.up", LIGHTS, &["Up"]),
     row("lighting.conf", "*.lightN.strength", LIGHTS, &["Strength"]),
@@ -315,23 +340,29 @@ fn the_same(file: &str, key: &str) -> String {
     same
 }
 
+/// The lines a file has under one of [`the_same`]'s names: each whole key, and
+/// what it is set to.
+type Lines = BTreeMap<String, String>;
+
 /// Every key in the settings files of `app`, and all that is kept under it.
-fn kept(app: &Hani) -> BTreeMap<(String, String), Vec<String>> {
+fn kept(app: &Hani) -> BTreeMap<(String, String), Lines> {
     let folder = app.places.config_file("").expect("a test's places have a settings folder");
-    let mut kept: BTreeMap<_, Vec<String>> = BTreeMap::new();
+    let mut kept: BTreeMap<_, Lines> = BTreeMap::new();
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let file = entry.file_name().to_string_lossy().into_owned();
         let text = std::fs::read_to_string(entry.path()).expect("a settings file is text");
         if file == "recent" {
             for line in text.lines() {
-                kept.entry((file.clone(), "a file".into())).or_default().push(line.into());
+                kept.entry((file.clone(), "a file".into()))
+                    .or_default()
+                    .insert(line.into(), String::new());
             }
             continue;
         }
         for (key, value) in crate::paths::entries(&text) {
             kept.entry((file.clone(), the_same(&file, key)))
                 .or_default()
-                .push(format!("{key} = {value}"));
+                .insert(key.into(), value.into());
         }
     }
     kept
@@ -355,13 +386,15 @@ fn pressed(screen: &mut Screen, at: Point) -> Vec<Message> {
 
 /// What the control at `at` sends when it is pressed; when that opens a list,
 /// when one further down it is chosen; and when it is a field, when a digit
-/// is typed over its last character and entered.
-fn worked_at(app: &Hani, place: Place, at: Point) -> Vec<Message> {
+/// is typed over its last character and entered. `other` asks for another
+/// choice, and another digit.
+fn worked_at(app: &Hani, place: Place, at: Point, other: bool) -> Vec<Message> {
     let sent = pressed(&mut Screen::of((place.view)(app)), at);
     if !sent.is_empty() {
         return sent;
     }
-    for below in [28.0, 52.0] {
+    let (listed, digit) = if other { ([52.0, 28.0], "3") } else { ([28.0, 52.0], "7") };
+    for below in listed {
         let below = Point::new(at.x, at.y + below);
         // What is there with no list open is another control.
         let another = pressed(&mut Screen::of((place.view)(app)), below);
@@ -374,7 +407,7 @@ fn worked_at(app: &Hani, place: Place, at: Point) -> Vec<Message> {
     }
     let mut screen = Screen::of((place.view)(app));
     pressed(&mut screen, at);
-    let digit = Key::Character("7".into());
+    let digit = Key::Character(digit.into());
     let keys =
         [Key::Named(Named::End), Key::Named(Named::Backspace), digit, Key::Named(Named::Enter)];
     screen.type_keys(&keys, Modifiers::empty())
@@ -386,6 +419,7 @@ fn work(
     app: &mut Hani,
     place: Place,
     says: &str,
+    again: bool,
     mut done: impl FnMut(&Hani, bool) -> bool,
 ) -> bool {
     let mut screen = Screen::of((place.view)(app));
@@ -395,7 +429,7 @@ fn work(
         for down in [0.0, 22.0] {
             for right in 0..12 {
                 let at = Point::new(there.x + 6.0 + 24.0 * right as f32, there.center_y() + down);
-                let sent = worked_at(app, place, at);
+                let sent = worked_at(app, place, at, (right % 2 == 1) != again);
                 let sends = !sent.is_empty();
                 heard(app, sent);
                 if done(app, sends) {
@@ -407,16 +441,67 @@ fn work(
     false
 }
 
+/// Work the control of `row`, whichever way it is worked, until `done`.
+fn turn(app: &mut Hani, row: &Row, again: bool, done: impl Fn(&Hani) -> bool) -> bool {
+    match row.says {
+        [] => {
+            drag_the_dock(app, if again { 800.0 } else { 850.0 });
+            done(app)
+        }
+        [first @ .., last] => {
+            first.iter().all(|says| work(app, row.place, says, again, |_, sends| sends))
+                && work(app, row.place, last, again, |app, _| done(app))
+        }
+    }
+}
+
+/// Whether the control of `row` changes the key of `row` in the file.
+fn changes_its_key(app: &mut Hani, row: &Row) -> bool {
+    let key = (row.file.to_string(), row.key.to_string());
+    let lines = |app: &Hani| kept(app).get(&key).cloned().unwrap_or_default();
+    let is_there = |app: &Hani| !lines(app).is_empty();
+    let there = match row.way {
+        Way::Twice => turn(app, row, false, is_there),
+        Way::After(first) => work(app, row.place, first, false, |app, _| is_there(app)),
+        Way::Comes => {
+            let before = kept(app);
+            return turn(app, row, false, |app| {
+                let mut now = kept(app);
+                let (was, is) = (before.get(&key), now.get(&key).cloned());
+                let one = was.map_or(0, Lines::len).abs_diff(is.as_ref().map_or(0, Lines::len));
+                // The rest is as it was.
+                now.remove(&key);
+                now.extend(was.map(|was| (key.clone(), was.clone())));
+                one == 1 && now == before
+            });
+        }
+    };
+    // A choice may have put the place away, as a key's does its row.
+    let drawn = |app: &Hani, says: &str| {
+        let mut screen = Screen::of((row.place.view)(app));
+        screen.words().into_iter().chain(screen.tips()).any(|(said, _)| said == says)
+    };
+    if row.says.first().is_some_and(|says| !drawn(app, says)) {
+        (row.place.put_up)(app);
+    }
+    let before = lines(app);
+    there
+        && turn(app, row, true, |app| {
+            let now = lines(app);
+            before.iter().any(|(key, was)| now.get(key).is_some_and(|now| now != was))
+        })
+}
+
 /// Drag the dock's edge: a press on it, and the pointer moved while it is
 /// held, which are not one press on one screen.
-fn drag_the_dock(app: &mut Hani) {
+fn drag_the_dock(app: &mut Hani, to: f32) {
     let sent = Screen::of(app.dock_handle()).press_at(Point::new(4.0, 40.0));
     assert!(
         sent.iter().any(|sent| matches!(sent, Message::DockWidth(DockWidthMessage::Grabbed))),
         "a press on the dock's edge sent {sent:?}"
     );
     heard_in_the_drag(app, sent);
-    for across in [900.0, 850.0] {
+    for across in [900.0, to] {
         let layer = app.dock_drag_layer().expect("the drag's own layer");
         let sent = Screen::of(layer).press_at(Point::new(across, 40.0));
         // Its release ends the drag: only the last one's is heard.
@@ -461,20 +546,7 @@ fn every_kept_key_has_a_control_that_changes_it() {
         app.expanded = [true; PanelSection::ALL.len()];
         (row.place.put_up)(&mut app);
         heard(&mut app, Vec::new());
-        let key = (row.file.to_string(), row.key.to_string());
-        let before = kept(&app).get(&key).cloned();
-        let changed = |app: &Hani| kept(app).get(&key).cloned() != before;
-        let worked = match row.says {
-            [] => {
-                drag_the_dock(&mut app);
-                changed(&app)
-            }
-            [first @ .., last] => {
-                first.iter().all(|says| work(&mut app, row.place, says, |_, sends| sends))
-                    && work(&mut app, row.place, last, |app, _| changed(app))
-            }
-        };
-        if !worked {
+        if !changes_its_key(&mut app, row) {
             dead.push(format!("{}: {} by {:?}", row.file, row.key, row.says));
         }
         unnamed.extend(kept(&app).into_keys().filter(|key| !named.contains(key)));
@@ -500,12 +572,30 @@ const NOT_SETTINGS: [(&str, &str); 4] = [
 #[test]
 fn every_settings_file_has_its_keys_told() {
     let mut files = BTreeSet::new();
-    for (_, code) in crate::ui::tests::application_code() {
-        let strings = crate::ui::tests::strings_in(&code);
+    let all = crate::ui::tests::application_code();
+    // A name the code gives a file, here or in another module.
+    let called = |code: &str, name: &str| {
+        let after = format!("const {name}: &str = \"");
+        code.split_once(&after).and_then(|(_, rest)| rest.split('"').next()).map(String::from)
+    };
+    for (_, code) in &all {
+        let strings = crate::ui::tests::strings_in(code);
         files.extend(strings.iter().filter(|s| s.ends_with(".conf")).map(|s| s.to_string()));
-        // And one with another ending, where it is asked for by name.
-        let asked = code.split("config_file(\"").skip(1).filter_map(|rest| rest.split('"').next());
-        files.extend(asked.map(String::from));
+        // And one with another ending, where it is asked for by its name or by
+        // the constant that has it.
+        for asked in code.split("config_file(").skip(1) {
+            let asked = asked.split([',', ')']).next().unwrap_or("").trim();
+            if let Some(name) = asked.strip_prefix('"') {
+                files.insert(name.trim_end_matches('"').to_string());
+                continue;
+            }
+            let name = asked.rsplit("::").next().unwrap_or(asked);
+            if name.is_empty() || name.contains(|c: char| !c.is_ascii_uppercase() && c != '_') {
+                continue;
+            }
+            let here = called(code, name);
+            files.extend(here.or_else(|| all.iter().find_map(|(_, code)| called(code, name))));
+        }
     }
     let told: BTreeSet<String> = (CONTROLS.iter().map(|row| row.file))
         .chain(NOT_SETTINGS.map(|(file, _)| file))
