@@ -8920,6 +8920,14 @@ four cores at a load of 1.5 to 3.7, nothing else running:
 About 12 more at the largest, by the middle of the three. The others are within what they
 differ by from run to run, and at 24 and under it asks what it asked.
 
+Of 40 further strokes of twelve such dabs, on a flat slab, 38 differed from the same with
+nothing skipped before, by up to 2.68 voxels, and 4 do now: two by rounding, two by 0.06
+and 0.08. No brick is left out in those. How far round a dab the blur is made again goes
+by the bricks the dab gave more than any before it, more of them with nothing skipped, and
+where two dabs differ in size the last to blur a spot says how widely. With the same box
+blurred again both ways, none of the 40 differs. Nor does any of 400 strokes of one or two
+dabs of random size and pressure.
+
 ### A sweep of the airbrush in one pass (2026-12-31, issue 448)
 
 One move of the airbrush is up to sixteen sprays along its line. Each was a pass of its
