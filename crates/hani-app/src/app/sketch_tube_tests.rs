@@ -459,6 +459,8 @@ fn assert_is_what_was_added(
     before: &hani_core::Volume,
     case: &str,
 ) {
+    // One as soft as this may be long, and be laid beside the window.
+    test_support::land_what_was_begun(app);
     app.finish_placed();
     let after = app.doc.active_volume();
     let mut tried = 0;
@@ -526,6 +528,7 @@ fn every_radial_copy_is_drawn() {
         assert_eq!(tube[tube.len() - 1][2] == last, radius.is_some(), "drawn the other way");
         let before = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
         key(&mut app, Named::Enter);
+        test_support::land_what_was_begun(&mut app);
         let after = app.doc.active_volume();
         let shown: Vec<Vec3> =
             tube.iter().flatten().copied().filter(|at| before.sample_world(*at) > 0.0).collect();
@@ -620,6 +623,7 @@ fn the_most_copies_of_a_cable_are_not_too_much_to_draw() {
 fn tube_is_fresh(app: &mut Hani) -> bool {
     let held = app.inserts.preview.clone();
     app.inserts.sketched = None;
+    app.inserts.dropped = Default::default();
     app.tube_follows_the_sketch();
     held == app.inserts.preview
 }
@@ -1140,6 +1144,7 @@ fn what_a_long_freehand_cable_costs() {
                 all += took;
             }
             released(&mut app);
+            let new = std::mem::take(&mut app.inserts.dropped).into_inner().asked;
             let sketch = app.sketch.sketcher.picture().expect("a line").sketch;
             let triangles = app.inserts.preview.len();
             let started = web_time::Instant::now();
@@ -1164,11 +1169,257 @@ fn what_a_long_freehand_cable_costs() {
             let apply = started.elapsed().as_secs_f32() * 1000.0;
             eprintln!(
                 "{cable:?} {radius} mm: {line:.0} px, {} points, {triangles} triangles; a move \
-                 {:.1} ms mean, {worst:.1} worst; at the end the path {path_ms:.1} ms, the tube \
+                 {:.1} ms mean, {worst:.1} worst, {new} pixels dropped; at the end all of the path {path_ms:.1} ms, the tube \
                  {tube_ms:.1} ms{copied}; Apply {apply:.0} ms",
                 path.points.len(),
                 all / 300.0,
             );
         }
+    }
+}
+
+/// **A long cable laid beside the window is the one laid in the press**, to
+/// the byte: along a line that crosses itself, in a mirror and three radial
+/// copies, added and taken away, with a narrow join and the softest, joined and
+/// as a body of its own, under a mask. One undo takes it back. And past the
+/// memory ceiling it is refused at Apply, with the line left up in Edit.
+#[test]
+fn a_long_cable_is_the_one_laid_in_the_press() {
+    let bytes = |app: &Hani| {
+        let mut bytes = Vec::new();
+        hani_core::project::write(&mut bytes, &app.doc, &app.project_state()).expect("in memory");
+        bytes
+    };
+    for (place, blend, cuts) in [(false, 1.0, true), (false, 8.0, false), (true, 1.0, false)] {
+        let what = format!("Place {place}, join {blend}, cut {cuts}");
+        let left = [u64::MAX, 0].map(|long| {
+            let mut app = if place { placing(Insert::Laid) } else { cabling(Insert::Laid) };
+            app.inserts.blend = blend;
+            app.inserts.long_join = long;
+            update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
+            update(&mut app, Message::Radial(super::RadialMessage::Copies(3.0)));
+            update(&mut app, Message::Radial(super::RadialMessage::CopiesDone));
+            update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Polyline))));
+            update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
+            let line = [(-0.5, -0.4), (0.5, 0.4), (0.5, -0.4), (-0.5, 0.4)];
+            let line = line.map(|(x, y)| on_ball(&app, x, y));
+            draw_up(&mut app, Shape::Polyline, &line, false);
+            // Under a mask in grades the order of the pieces tells.
+            let (lo, hi) = (glam::IVec3::splat(-200), glam::IVec3::splat(200));
+            app.doc
+                .active_volume_mut()
+                .edit_mask(lo, hi, |voxel, _, _| (voxel.x * 3 + voxel.y * 2).clamp(0, 200) as u8);
+            let before = bytes(&app);
+            let body = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
+            let bodies = app.doc.body_count();
+            if cuts {
+                let down = PointerEvent::Modifiers { shift: false, control: true, alt: false };
+                update(&mut app, Message::Pointer(down));
+            }
+            if long == 0 {
+                let ceiling = std::mem::replace(&mut app.ceiling, 1);
+                key(&mut app, Named::Enter);
+                assert!(app.status.contains("ceiling"), "{what}: {}", app.status);
+                assert!(app.sketch.sketcher.editing(), "{what}: the line went");
+                app.ceiling = ceiling;
+            }
+            key(&mut app, Named::Enter);
+            assert_eq!(app.long_work.is_running(), long == 0, "{what}: {}", app.status);
+            test_support::land_what_was_begun(&mut app);
+            let after = bytes(&app);
+            assert!(after != before, "{what}: nothing was laid: {}", app.status);
+            update(&mut app, Message::Undo);
+            // The field, and not how each brick of it is kept.
+            let back = hani_core::testing::same_field(app.doc.active_volume(), &body);
+            assert!(back && app.doc.body_count() == bodies, "{what}: one undo leaves some of it");
+            after
+        });
+        assert!(left[0] == left[1], "{what}: another cable beside the window");
+    }
+}
+
+/// What of a line lies where it lay is not dropped onto the model again: a
+/// Freehand line drawn on drops its new end, and not the whole of it. A view
+/// turned drops all of it.
+#[test]
+fn a_line_that_grows_is_dropped_only_where_it_is_new() {
+    let mut app = sketching(Insert::Laid, Shape::Freehand);
+    let at = |app: &Hani, step: usize| {
+        let share = step as f32 / 150.0;
+        on_ball(app, 0.6 * (share * 44.0).sin(), 0.6 - 1.2 * share)
+    };
+    let start = at(&app, 0);
+    pressed(&mut app, start);
+    // Over all its moves, and not at each: now and then the path is fitted
+    // with other knots, and the line lies a little otherwise further back.
+    let mut all = 0;
+    for step in 1..=150 {
+        let to = at(&app, step);
+        moved(&mut app, to);
+        update(&mut app, Message::Frame);
+        all += stroke_pixels(&app.sketch.sketcher.picture().expect("a line").sketch.line(), false)
+            .len();
+    }
+    let new = app.inserts.dropped.borrow().asked;
+    assert!(all > 5000 && new * 4 < all, "{new} of {all} pixels were dropped again");
+    app.camera.yaw = 0.3;
+    app.publish_camera();
+    update(&mut app, Message::Frame);
+    assert!(tube_is_fresh(&mut app), "the tube of the view before");
+}
+
+/// Where the time of an Apply goes (issue 586): the scribble of
+/// `what_a_long_freehand_cable_costs`, laid and hung, at 0.25 and 1 mm, in
+/// Sculpt and on Place, and laid by a drag; and a laid line whose end is in
+/// the air four windows outside. Not a claim: run by hand,
+/// `cargo test --release -p hani-app -- --ignored what_an_apply_of_a_long_cable_costs --nocapture`.
+///
+/// The remesh, the measuring and the end of the stroke are the phase
+/// timer's. The join is run again on a copy of the body, with and without
+/// its wide part.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn what_an_apply_of_a_long_cable_costs() {
+    use super::phases::Phase;
+    use hani_core::solid::{self, How, Join, Solid, Step};
+    let at = |app: &Hani, step: usize| {
+        let share = step as f32 / 300.0;
+        on_ball(app, 0.75 * (share * 44.0).sin(), 0.7 - 1.4 * share)
+    };
+    let ms = |since: web_time::Instant| since.elapsed().as_secs_f32() * 1000.0;
+    // What is done while `with` runs, and the frame after it.
+    let timed = |app: &mut Hani, with: &dyn Fn(&mut Hani)| {
+        update(app, Message::Frame);
+        app.phases.begin_run();
+        let started = web_time::Instant::now();
+        with(app);
+        let took = ms(started);
+        // One that went beside the window: how long until it is there, and the
+        // longest frame meanwhile, its landing's most likely.
+        let mut beside = String::new();
+        let mut longest = 0.0_f32;
+        while app.long_work.is_running() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            let frame = web_time::Instant::now();
+            update(app, Message::Frame);
+            longest = longest.max(ms(frame));
+            beside = format!(", in place after {:.0}, frames to {longest:.0}", ms(started));
+        }
+        update(app, Message::Frame);
+        let of = |frames: &[super::phases::Frame], phase| -> f32 {
+            frames.iter().map(|frame| frame.of(phase)).sum()
+        };
+        let frames = app.phases.end_run();
+        let meshed: u32 = frames.iter().map(|frame| frame.meshed).sum();
+        let by = [Phase::Remesh, Phase::After, Phase::Finish].map(|phase| of(&frames, phase));
+        format!(
+            "{took:.0} ms{beside}, of it remesh {:.0} ({meshed} bricks), measuring {:.0}, finishing {:.0}",
+            by[0], by[1], by[2]
+        )
+    };
+    let shares = |app: &mut Hani, whole: String, what: String| {
+        let sketch = app.sketch.sketcher.picture().expect("a line").sketch;
+        let started = web_time::Instant::now();
+        let path = app.cable_line(&sketch).expect("a cable");
+        let path_ms = ms(started);
+        let radius = app.brush.radius;
+        let steps: Vec<Step> =
+            (path.points.windows(2)).map(|run| Step { from: run[0], to: run[1], radius }).collect();
+        let long: f32 = path.points.windows(2).map(|run| run[0].distance(run[1])).sum();
+        let blend = app.inserts.blend;
+        let join = if app.inserts.separate {
+            let solids: Vec<&dyn Solid> = steps.iter().map(|step| step as &dyn Solid).collect();
+            let started = web_time::Instant::now();
+            let made = solid::body(app.doc.voxel_size(), &solids);
+            format!("the body made {:.0} ms ({} bricks)", ms(started), made.brick_count())
+        } else {
+            let joined = |blend: f32| {
+                let mut volume = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
+                volume.begin_stroke();
+                let mut join = Join::new();
+                join.begin();
+                let started = web_time::Instant::now();
+                let solids: Vec<&dyn Solid> = steps.iter().map(|step| step as &dyn Solid).collect();
+                let how = How { cut: false, blend };
+                join.add_all(&mut volume, &solids, how);
+                let took = ms(started);
+                let work = Join::work_of(app.doc.active_volume(), &solids, how);
+                (took, work as f32 / 1.0e6)
+            };
+            let (narrow, both) = (joined(blend.min(2.0)), joined(blend));
+            format!(
+                "the join {:.0} ms ({:.1} million voxels), {:.0} ({:.1}) without its wide part",
+                both.0, both.1, narrow.0, narrow.1
+            )
+        };
+        let count = steps.len();
+        eprintln!("{what}: {count} pieces, {long:.0} mm; {whole}; path {path_ms:.1} ms; {join}");
+    };
+    // The softest join there is as well, whose wide part is each piece's own.
+    let softest = solid::MOST_BLEND;
+    for (place, cable, blend) in [
+        (false, Insert::Laid, None),
+        (false, Insert::Laid, Some(softest)),
+        (false, Insert::Hung, None),
+        (false, Insert::Hung, Some(softest)),
+        (true, Insert::Laid, None),
+        (true, Insert::Hung, None),
+    ] {
+        for radius in [0.25, 1.0] {
+            let mut app = if place { placing(cable) } else { cabling(cable) };
+            app.inserts.blend = blend.unwrap_or(app.inserts.blend);
+            update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Freehand))));
+            update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
+            update(&mut app, Message::BrushRadiusChanged(radius));
+            let from = at(&app, 0);
+            pressed(&mut app, from);
+            for step in 1..=300 {
+                let to = at(&app, step);
+                moved(&mut app, to);
+            }
+            released(&mut app);
+            let whole = timed(&mut app, &|app| key(app, Named::Enter));
+            update(&mut app, Message::Undo);
+            // The line again, for its shares: Apply puts it away.
+            pressed(&mut app, from);
+            for step in 1..=300 {
+                let to = at(&app, step);
+                moved(&mut app, to);
+            }
+            released(&mut app);
+            let where_ = if place { "Place" } else { "Sculpt" };
+            let what = format!("{where_}, {cable:?} {radius} mm, join {}", app.inserts.blend);
+            shares(&mut app, whole, what);
+        }
+    }
+    for radius in [0.25, 1.0] {
+        let mut app = cabling(Insert::Laid);
+        update(&mut app, Message::BrushRadiusChanged(radius));
+        let whole = timed(&mut app, &|app| {
+            let from = at(app, 0);
+            pressed(app, from);
+            for step in 1..=300 {
+                let to = at(app, step);
+                moved(app, to);
+                update(app, Message::Frame);
+            }
+            released(app);
+        });
+        eprintln!("a drag, laid {radius} mm, over 300 frames: {whole}");
+    }
+    for radius in [0.25, 3.0] {
+        let mut app = sketching(Insert::Laid, Shape::Line);
+        update(&mut app, Message::BrushRadiusChanged(radius));
+        let (from, wide) = (on_ball(&app, 0.0, 0.0), app.viewport_size.x);
+        let draw = |app: &mut Hani| {
+            pressed(app, from);
+            moved(app, from + v(wide * 4.0, 0.0));
+            released(app);
+        };
+        draw(&mut app);
+        let whole = timed(&mut app, &|app| key(app, Named::Enter));
+        update(&mut app, Message::Undo);
+        draw(&mut app);
+        shares(&mut app, whole, format!("ending four windows outside, laid {radius} mm"));
     }
 }

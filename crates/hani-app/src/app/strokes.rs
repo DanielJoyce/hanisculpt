@@ -818,7 +818,7 @@ impl Hani {
         match self.inserts.what {
             _ if field == 0 && mask > 0 => "a stroke of the mask",
             _ if field == 0 => "a stroke of paint",
-            Some(what) if what.is_cable() => "laid a cable",
+            Some(what) if what.is_cable() => super::set_down::LAID,
             Some(_) => "pressed a shape into the body",
             None => "a stroke",
         }
