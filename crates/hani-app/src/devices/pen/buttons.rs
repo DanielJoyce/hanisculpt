@@ -24,25 +24,23 @@
 //!
 //! # Where it is kept
 //!
-//! `pen.conf` in the settings directory, a line a button:
+//! On the settings store (`settings/registry.rs`), in `pen.conf` with the
+//! pen's other settings: a line for each of the pen's three, and one for all
+//! of the tablet's, in their order up to the last that is set to something:
 //!
 //! ```text
-//! lower_button = right
-//! upper_button = middle
-//! third_button = none
-//! pad_button_1 = undo
+//! button.lower = right
+//! button.upper = middle
+//! buttons.tablet = undo, none, smooth
 //! ```
 //!
-//! A line that is missing, or that says something this does not know, is the
-//! default for that button, so a file from before this, or one from a later
-//! build, reads as right and middle and nothing else is lost.
+//! One that says something this does not know is the button's default, and
+//! costs its neighbours in the list nothing.
 
 use iced::mouse;
 
+use crate::settings::{PAD_BUTTONS, PEN_LOWER, PEN_THIRD, PEN_UPPER, Settings, Value};
 use crate::spacemouse::ButtonAction;
-
-/// The settings file.
-const FILE: &str = "pen.conf";
 
 /// How many of a tablet's own buttons a setting is kept for. Wacom's
 /// ExpressKey Remote, the most buttons of any, has seventeen.
@@ -69,31 +67,6 @@ impl PenButton {
             PenButton::Upper => "Upper button".to_string(),
             PenButton::Third => "Third button".to_string(),
             PenButton::Pad(index) => format!("Tablet button {}", u64::from(index) + 1),
-        }
-    }
-
-    /// The key of its line in the file.
-    fn key(self) -> String {
-        match self {
-            PenButton::Lower => "lower_button".to_string(),
-            PenButton::Upper => "upper_button".to_string(),
-            PenButton::Third => "third_button".to_string(),
-            PenButton::Pad(index) => format!("pad_button_{}", u64::from(index) + 1),
-        }
-    }
-
-    /// The button a line of the file is about.
-    fn of_key(key: &str) -> Option<PenButton> {
-        match key {
-            "lower_button" => Some(PenButton::Lower),
-            "upper_button" => Some(PenButton::Upper),
-            "third_button" => Some(PenButton::Third),
-            _ => {
-                let number: u32 = key.strip_prefix("pad_button_")?.parse().ok()?;
-                // The file counts from one, the buttons from zero.
-                let index = number.checked_sub(1)?;
-                ((index as usize) < PAD_MOST).then_some(PenButton::Pad(index))
-            }
         }
     }
 }
@@ -160,10 +133,6 @@ impl PenAction {
         }
     }
 
-    fn parse(text: &str) -> Option<PenAction> {
-        PenAction::ALL.into_iter().find(|action| action.key() == text)
-    }
-
     /// The mouse button this is, if it is one.
     pub fn mouse(self) -> Option<mouse::Button> {
         match self {
@@ -180,13 +149,81 @@ impl std::fmt::Display for PenAction {
     }
 }
 
+impl Value for PenAction {
+    type Range = ();
+
+    fn parsed(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|action| action.key() == text)
+    }
+
+    fn written(&self) -> String {
+        self.key().to_string()
+    }
+
+    fn held(self, (): &Self::Range) -> Self {
+        self
+    }
+
+    #[cfg(test)]
+    fn ends((): &Self::Range) -> Option<(f32, f32)> {
+        None
+    }
+}
+
+/// What each of the tablet's own buttons is set to, in their order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PadActions([PenAction; PAD_MOST]);
+
+impl PadActions {
+    /// None of them anything.
+    pub const NOTHING: PadActions = PadActions([PenAction::NOTHING; PAD_MOST]);
+
+    /// How many are set to something: one past the last that is.
+    fn set(&self) -> usize {
+        self.0.iter().rposition(|action| *action != PenAction::NOTHING).map_or(0, |at| at + 1)
+    }
+}
+
+/// A list with commas between, which is a value if any of it is.
+impl Value for PadActions {
+    type Range = ();
+
+    fn parsed(text: &str) -> Option<Self> {
+        let said: Vec<Option<PenAction>> =
+            text.split(',').map(|one| PenAction::parsed(one.trim())).collect();
+        said.iter().any(Option::is_some).then(|| {
+            let mut pads = Self::NOTHING;
+            for (slot, action) in pads.0.iter_mut().zip(said) {
+                *slot = action.unwrap_or(PenAction::NOTHING);
+            }
+            pads
+        })
+    }
+
+    fn written(&self) -> String {
+        // The first at the least, so that a list of nothing is a value.
+        let said: Vec<&str> =
+            self.0[..self.set().max(1)].iter().map(|action| action.key()).collect();
+        said.join(", ")
+    }
+
+    fn held(self, (): &Self::Range) -> Self {
+        self
+    }
+
+    #[cfg(test)]
+    fn ends((): &Self::Range) -> Option<(f32, f32)> {
+        None
+    }
+}
+
 /// What every button is set to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PenButtons {
     pub lower: PenAction,
     pub upper: PenAction,
     pub third: PenAction,
-    pub pad: [PenAction; PAD_MOST],
+    pub pad: PadActions,
 }
 
 impl Default for PenButtons {
@@ -194,10 +231,10 @@ impl Default for PenButtons {
     /// upper the middle, and nothing else anything.
     fn default() -> Self {
         Self {
-            lower: PenAction::Right,
-            upper: PenAction::Middle,
-            third: PenAction::NOTHING,
-            pad: [PenAction::NOTHING; PAD_MOST],
+            lower: *PEN_LOWER.default(),
+            upper: *PEN_UPPER.default(),
+            third: *PEN_THIRD.default(),
+            pad: *PAD_BUTTONS.default(),
         }
     }
 }
@@ -209,7 +246,7 @@ impl PenButtons {
             PenButton::Upper => self.upper,
             PenButton::Third => self.third,
             PenButton::Pad(index) => {
-                self.pad.get(index as usize).copied().unwrap_or(PenAction::NOTHING)
+                self.pad.0.get(index as usize).copied().unwrap_or(PenAction::NOTHING)
             }
         }
     }
@@ -220,7 +257,7 @@ impl PenButtons {
             PenButton::Upper => self.upper = action,
             PenButton::Third => self.third = action,
             PenButton::Pad(index) => {
-                if let Some(slot) = self.pad.get_mut(index as usize) {
+                if let Some(slot) = self.pad.0.get_mut(index as usize) {
                     *slot = action;
                 }
             }
@@ -230,64 +267,29 @@ impl PenButtons {
     /// How many of the tablet's buttons are set to something: one past the
     /// last that is.
     pub fn pad_set(&self) -> u32 {
-        self.pad
-            .iter()
-            .rposition(|action| *action != PenAction::NOTHING)
-            .map_or(0, |at| at as u32 + 1)
+        self.pad.set() as u32
     }
 
-    /// The settings a file holds, each line that cannot be read left at its
-    /// default.
-    pub fn from_text(text: &str) -> Self {
-        let mut buttons = Self::default();
-        for (key, value) in crate::paths::entries(text) {
-            if let (Some(button), Some(action)) = (PenButton::of_key(key), PenAction::parse(value))
-            {
-                buttons.set(button, action);
-            }
+    /// The buttons as `settings` has them.
+    pub fn of(settings: &Settings) -> Self {
+        Self {
+            lower: settings.get(&PEN_LOWER),
+            upper: settings.get(&PEN_UPPER),
+            third: settings.get(&PEN_THIRD),
+            pad: settings.get(&PAD_BUTTONS),
         }
-        buttons
     }
 
-    pub fn to_text(self) -> String {
-        use std::fmt::Write;
-        let mut out = String::from("# HaniSculpt pen settings: what each button does.\n\n");
-        for button in [PenButton::Lower, PenButton::Upper, PenButton::Third] {
-            let _ = writeln!(out, "{} = {}", button.key(), self.get(button).key());
+    /// `button` set to `action`, here and in `settings`, which owe it a
+    /// write.
+    pub fn set_in(&mut self, settings: &mut Settings, button: PenButton, action: PenAction) {
+        self.set(button, action);
+        match button {
+            PenButton::Lower => settings.set(&PEN_LOWER, self.lower),
+            PenButton::Upper => settings.set(&PEN_UPPER, self.upper),
+            PenButton::Third => settings.set(&PEN_THIRD, self.third),
+            PenButton::Pad(_) => settings.set(&PAD_BUTTONS, self.pad),
         }
-        // The tablet's buttons that are set to something; the rest are
-        // nothing, as a line that is not there is.
-        for index in 0..self.pad_set() {
-            let button = PenButton::Pad(index);
-            let _ = writeln!(out, "{} = {}", button.key(), self.get(button).key());
-        }
-        out
-    }
-
-    /// The settings as kept, or the defaults. The defaults in a test, which
-    /// must not read the user's files.
-    pub fn kept() -> Self {
-        if cfg!(test) {
-            return Self::default();
-        }
-        Self::read_from(crate::paths::config_file(FILE).as_deref())
-    }
-
-    fn read_from(path: Option<&std::path::Path>) -> Self {
-        path.and_then(|path| std::fs::read_to_string(path).ok())
-            .map_or_else(Self::default, |text| Self::from_text(&text))
-    }
-
-    /// Write the settings out. Nothing in a test.
-    pub fn keep(&self) -> Result<(), String> {
-        if cfg!(test) {
-            return Ok(());
-        }
-        self.write_to(crate::paths::config_file(FILE).as_deref())
-    }
-
-    fn write_to(&self, path: Option<&std::path::Path>) -> Result<(), String> {
-        crate::files::keep(path, &self.to_text())
     }
 }
 
@@ -345,7 +347,6 @@ pub struct Routing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hani_core::testing::Scratch;
 
     #[test]
     fn the_buttons_start_as_the_right_and_the_middle_and_nothing_else() {
@@ -359,75 +360,31 @@ mod tests {
     }
 
     #[test]
-    fn the_buttons_survive_their_file() {
-        let folder = Scratch::new("pen-buttons");
-        let path = folder.join("pen.conf");
-        let mut buttons = PenButtons::default();
-        buttons.set(PenButton::Lower, PenAction::Run(ButtonAction::Undo));
-        buttons.set(PenButton::Upper, PenAction::Smooth);
-        buttons.set(PenButton::Third, PenAction::Invert);
-        buttons.set(PenButton::Pad(0), PenAction::Run(ButtonAction::Redo));
-        buttons.set(PenButton::Pad(5), PenAction::Middle);
-        buttons.write_to(Some(&path)).expect("the scratch file writes");
-        assert_eq!(PenButtons::read_from(Some(&path)), buttons);
-    }
-
-    #[test]
-    fn every_action_is_its_own_line_and_reads_back_as_itself() {
+    fn every_action_is_its_own_word_and_reads_back_as_itself() {
         for action in PenAction::ALL {
+            assert_eq!(PenAction::parsed(&action.written()), Some(action));
             let mut buttons = PenButtons::default();
             buttons.set(PenButton::Pad(PAD_MOST as u32 - 1), action);
-            buttons.set(PenButton::Upper, action);
-            assert_eq!(PenButtons::from_text(&buttons.to_text()), buttons, "{action:?}");
+            buttons.set(PenButton::Pad(3), action);
+            assert_eq!(PadActions::parsed(&buttons.pad.written()), Some(buttons.pad), "{action:?}");
         }
         let keys: std::collections::HashSet<&str> =
             PenAction::ALL.into_iter().map(PenAction::key).collect();
         assert_eq!(keys.len(), PenAction::ALL.len(), "two actions share a key");
     }
 
-    /// A file from before this had no buttons in it, and there was no file:
-    /// the right and the middle, as they were.
+    /// A word of the list that says nothing is nothing for that button and no
+    /// other; a list of them alone, and one with nothing in it, are none; and
+    /// the buttons past the most are not kept.
     #[test]
-    fn no_file_and_an_old_file_read_as_the_defaults() {
-        assert_eq!(PenButtons::read_from(None), PenButtons::default());
-        let folder = Scratch::new("pen-buttons-never");
-        assert_eq!(
-            PenButtons::read_from(Some(&folder.join("never-written.conf"))),
-            PenButtons::default()
-        );
-        assert_eq!(PenButtons::from_text("# a comment\n\n"), PenButtons::default());
-    }
-
-    #[test]
-    fn what_cannot_be_read_is_the_default_and_the_rest_is_read() {
-        let buttons = PenButtons::from_text(
-            "lower_button = undo\n\
-             upper_button = paint the town\n\
-             third_button\n\
-             pad_button_0 = redo\n\
-             pad_button_2 = smooth\n\
-             pad_button_999 = redo\n\
-             pad_button_x = redo\n\
-             elbow = undo\n",
-        );
-        let mut expected = PenButtons::default();
-        expected.set(PenButton::Lower, PenAction::Run(ButtonAction::Undo));
-        expected.set(PenButton::Pad(1), PenAction::Smooth);
-        assert_eq!(buttons, expected);
-    }
-
-    #[test]
-    fn only_the_tablets_buttons_that_are_set_are_written() {
-        let text = PenButtons::default().to_text();
-        assert!(text.contains("lower_button = right"), "{text}");
-        assert!(text.contains("upper_button = middle"), "{text}");
-        assert!(text.contains("third_button = none"), "{text}");
-        assert!(!text.contains("pad_button"), "{text}");
-        let mut buttons = PenButtons::default();
-        buttons.set(PenButton::Pad(2), PenAction::Run(ButtonAction::FrameModel));
-        let text = buttons.to_text();
-        assert!(text.contains("pad_button_1 = none"), "{text}");
-        assert!(text.contains("pad_button_3 = frame"), "{text}");
-        assert!(!text.contains("pad_button_4"), "{text}");
+    fn one_word_of_the_list_that_says_nothing_costs_its_neighbours_nothing() {
+        let pads = PadActions::parsed("undo, paint the town,smooth ,").expect("a list");
+        assert_eq!(pads.written(), "undo, none, smooth");
+        assert_eq!(PadActions::parsed("paint the town, "), None);
+        assert_eq!(PadActions::parsed(""), None);
+        assert_eq!(PadActions::NOTHING.written(), "none");
+        let long = vec!["redo"; PAD_MOST + 5].join(",");
+        let most = PadActions::parsed(&long).expect("a list");
+        assert_eq!(most.set(), PAD_MOST);
     }
 }

@@ -28,7 +28,7 @@ use super::sketch_cut_tests::v;
 use super::sketch_stroke::{STEP_PX, stroke_pixels};
 use super::test_support::{BodyBytes, app, body_bytes, tips_of, update};
 use super::*;
-use crate::message::{PaintTouch, SketchMessage, StudioMessage, Workspace};
+use crate::message::{PaintTouch, PenMessage, SketchMessage, StudioMessage, Workspace};
 use crate::sketch::Shape;
 use hani_core::MirrorAxis;
 use iced::Vector;
@@ -999,7 +999,7 @@ fn a_line_applied_with_the_pen_s_samples_waiting_is_laid_at_full_pressure() {
     };
     let laid = |pen: bool| {
         let mut app = stroking(Workspace::Sculpt, Shape::Line);
-        update(&mut app, Message::PressureToggled(true));
+        update(&mut app, Message::Pen(PenMessage::Pressure(true)));
         update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
         let (from, to) = across(&app);
         pressed(&mut app, from);

@@ -10,6 +10,7 @@
 
 use proptest::prelude::*;
 
+use hani_core::PatternKind;
 use hani_core::brush::compound::Actions;
 use hani_core::solid::Form;
 
@@ -32,6 +33,7 @@ enum Step {
     /// How far apart the stamps of a row are: none, and it is no row.
     Along(f32),
     Lead(f32),
+    Pattern(PatternKind),
     Part(Option<Insert>),
     Rail(Rail),
     Workspace(Workspace),
@@ -62,6 +64,7 @@ fn step() -> impl Strategy<Value = Step> {
         1 => any::<bool>().prop_map(Step::Stamp),
         2 => select(vec![0.0, 1.5]).prop_map(Step::Along),
         1 => select(vec![0.0, 9.0]).prop_map(Step::Lead),
+        1 => select(vec![PatternKind::None, PatternKind::Scales]).prop_map(Step::Pattern),
         2 => select(vec![None, Some(Insert::Shape(Form::Ball)), Some(Insert::Laid)])
             .prop_map(Step::Part),
         3 => select(vec![Rail::Move, Rail::Paint, Rail::Brush, Rail::Mask]).prop_map(Step::Rail),
@@ -108,6 +111,7 @@ fn take(app: &mut Hani, step: Step, file: &std::path::Path) {
         Step::Stamp(on) => studio(app, StudioMessage::StampToggled(on)),
         Step::Along(along) => studio(app, StudioMessage::StampAlongChanged(along)),
         Step::Lead(lead) => studio(app, StudioMessage::LazyChanged(lead)),
+        Step::Pattern(kind) => update(app, Message::PatternChanged(kind)),
         Step::Part(part) => update(app, Message::Add(AddMessage::Chosen(part))),
         Step::Rail(rail) => update(app, Message::RailChosen(rail)),
         Step::Workspace(workspace) => update(app, Message::WorkspaceChosen(workspace)),

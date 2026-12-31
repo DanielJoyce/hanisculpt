@@ -289,7 +289,7 @@ fn a_model_over_the_limit_is_refused_on_the_status_line() {
 #[test]
 fn a_brush_naming_a_shape_takes_up_the_five() {
     let mut app = app();
-    let old = Presets::parse("Post = brush:Draw, add:Cone, join:2, lift:1\n");
+    let old = Presets::of_lines("Post = brush:Draw, add:Cone, join:2, lift:1\n");
     for preset in old.list {
         assert!(app.studio.presets.put(preset));
     }
@@ -569,7 +569,7 @@ proptest! {
                 Some(model) => prop_assert!(preset.models.contains(&model)),
                 None => prop_assert!(preset.models.is_empty() && what == super::super::adding::Kind::Nothing),
             }
-            let back = Presets::parse(&preset.line());
+            let back = Presets::of_lines(&preset.line());
             prop_assert_eq!(&back.list, &vec![preset.clone()]);
             // Held in hand, the same.
             let setup = state.hold_group(&preset, preset.add.expect("adds"));

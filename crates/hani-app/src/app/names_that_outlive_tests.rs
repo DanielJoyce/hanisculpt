@@ -1610,9 +1610,9 @@ fn a_kept_brush_that_says_no_strength_or_is_deleted_starts_as_its_kind() {
             app.welcome = false;
             update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
             let line = if deleted {
-                "Finch = brush:Clay, strength:0.42\n"
+                "format = 1\nFinch = brush:Clay, strength:0.42\n"
             } else {
-                "Finch = brush:Clay\n"
+                "format = 1\nFinch = brush:Clay\n"
             };
             let file = ("finch.brush".to_string(), line.to_string());
             update(&mut app, Message::Studio(StudioMessage::BrushImported(Some(vec![Ok(file)]))));

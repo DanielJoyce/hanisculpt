@@ -377,7 +377,8 @@ fn a_brush_given_a_forgotten_ones_name_is_not_taken_for_it() {
             } else {
                 studio(&mut app, StudioMessage::PresetRemoved(gouge));
             }
-            let file = ("g.brush".to_string(), "Gouge = brush:Draw, size:2\n".to_string());
+            let file =
+                ("g.brush".to_string(), "format = 1\nGouge = brush:Draw, size:2\n".to_string());
             studio(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
             assert_eq!(app.status, "imported 1: Gouge");
             let came = app.studio.presets.clone();
@@ -524,7 +525,7 @@ fn a_part_kept_over_a_changed_brush_leaves_it_changed() {
     save_as(&mut app, "My other ball");
     let gouge = at(&app, "Gouge");
     studio(&mut app, StudioMessage::PresetRemoved(gouge));
-    let file = ("g.brush".to_string(), "Gouge = brush:Clay, size:2\n".to_string());
+    let file = ("g.brush".to_string(), "format = 1\nGouge = brush:Clay, size:2\n".to_string());
     studio(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
     update(&mut app, Message::Add(AddMessage::Chosen(None)));
     assert_eq!(save_over(&app).as_deref(), Some("Clay"), "the new Gouge is not in hand");
@@ -619,7 +620,8 @@ fn a_part_left_in_a_workspace_is_the_brush_it_was_kept_as() {
         if forgotten {
             let at = at(&app, "My ball");
             studio(&mut app, StudioMessage::PresetRemoved(at));
-            let file = ("b.brush".to_string(), "My ball = add:ball, size:2\n".to_string());
+            let file =
+                ("b.brush".to_string(), "format = 1\nMy ball = add:ball, size:2\n".to_string());
             studio(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
             assert_eq!(app.status, "imported 1: My ball");
         }
@@ -705,7 +707,7 @@ fn a_row_of_stamps_is_unchanged_under_transforms_tools() {
 #[test]
 fn a_size_held_down_by_the_document_is_not_written_over() {
     let mut app = app_of_its_own();
-    let file = ("big.brush".to_string(), "Big = brush:Clay, size:90\n".to_string());
+    let file = ("big.brush".to_string(), "format = 1\nBig = brush:Clay, size:90\n".to_string());
     studio(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
     choose(&mut app, "Big");
     assert!(app.brush.radius < 90.0, "the document allows it: {}", app.brush.radius);
@@ -781,7 +783,8 @@ fn the_heading_names_the_brush_save_goes_over() {
     assert_eq!(app.status, "brush saved: Draw");
     assert_eq!(app.live_brush_name(), "DRAW");
 
-    let file = ("mine.brush".to_string(), "Mine = add:Models, model:Ball\n".to_string());
+    let file =
+        ("mine.brush".to_string(), "format = 1\nMine = add:Models, model:Ball\n".to_string());
     studio(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
     choose(&mut app, "Mine");
     assert_eq!(app.live_brush_name(), "MINE");

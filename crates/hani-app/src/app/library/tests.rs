@@ -398,7 +398,7 @@ const BRUSHES: &str = "Bricks = stamp:Brick\n\
 
 /// Every name a brush file names, and the item it finds.
 fn what_the_brushes_find(library: &Library) -> Vec<(String, Option<Hash>)> {
-    Presets::parse(BRUSHES)
+    Presets::of_lines(BRUSHES)
         .list
         .iter()
         .map(|brush| {

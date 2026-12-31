@@ -397,7 +397,7 @@ fn stroked(preset: &Preset, asking: Asking, without: &mut Option<Without>) -> Vo
         return volume;
     }
 
-    let Some(actions) = preset.custom.or_else(|| Actions::of(preset.kind)) else {
+    let Some(actions) = preset.setup.custom.or_else(|| Actions::of(preset.kind)) else {
         // Move and Paint: no stroke on the field to draw.
         return slab(Ground::Flat);
     };
@@ -412,13 +412,14 @@ fn stroked(preset: &Preset, asking: Asking, without: &mut Option<Without>) -> Vo
         radius,
         strength: strength.max(LEAST_STRENGTH),
         profile: preset.profile,
-        pattern: hani_core::Pattern::default(),
+        pattern: preset.setup.pattern,
     };
     let tip = preset.tip.map(alpha_of);
     // Dabs big enough to be made out, each on the ground as it is there.
-    let radius = if preset.dabs > 0.0 { radius.max(5.0) } else { radius };
+    let radius = if preset.setup.dabs > 0.0 { radius.max(5.0) } else { radius };
     let compound = Compound { radius, ..compound };
-    let apart = if preset.dabs > 0.0 { radius * 2.0 * preset.dabs } else { radius * 0.25 };
+    let apart =
+        if preset.setup.dabs > 0.0 { radius * 2.0 * preset.setup.dabs } else { radius * 0.25 };
     let stamps: Vec<Stamp> = every(&line(), apart)
         .into_iter()
         .map(|(at, along)| {
@@ -428,7 +429,7 @@ fn stroked(preset: &Preset, asking: Asking, without: &mut Option<Without>) -> Vo
         .collect();
     let mut scratch = BrushScratch::new();
     volume.begin_stroke();
-    if preset.build_up {
+    if preset.setup.build_up {
         // More than once, as a hand goes over a stroke: a brush that
         // builds up is one that is gone over.
         for _ in 0..passes {
@@ -438,7 +439,7 @@ fn stroked(preset: &Preset, asking: Asking, without: &mut Option<Without>) -> Vo
         }
     } else {
         let mut layer = Layer::new();
-        layer.begin(preset.dabs <= 0.0);
+        layer.begin(preset.setup.dabs <= 0.0);
         for stamp in &stamps {
             compound.lay(&mut volume, stamp, tip.as_ref(), &mut layer, &mut scratch);
         }
@@ -711,8 +712,9 @@ mod tests {
 
         // Smooth is drawn on ripples and takes them out where it went.
         let smooth = named("Smooth");
-        let does =
-            |preset: &Preset| preset.custom.or_else(|| Actions::of(preset.kind)).expect("a brush");
+        let does = |preset: &Preset| {
+            preset.setup.custom.or_else(|| Actions::of(preset.kind)).expect("a brush")
+        };
         assert_eq!(ground_for(&does(&smooth)), Ground::Rippled);
         let (before, after) = (slab(Ground::Rippled), stroked(&smooth, ROOMY.into(), &mut None));
         let rough = |volume: &Volume, y: f32| {
@@ -770,7 +772,7 @@ mod tests {
     /// from the file, and draws only another's.
     #[test]
     fn a_palette_in_a_test_reads_the_pictures_kept() {
-        let changed = Presets::parse("Mine = brush:Draw, plateau:0.8").list.remove(0);
+        let changed = Presets::of_lines("Mine = brush:Draw, plateau:0.8").list.remove(0);
         assert!(kept(&changed.key()).is_none(), "a brush of the user's was kept");
         let _ = handle(&core()[0], ROOMY, HEIGHT, 1);
         assert!(SLABS.get().is_some(), "the palette ran a brush whose slab is kept");
@@ -795,7 +797,7 @@ mod tests {
         // The same brush under another name is the same picture.
         let renamed = Preset { name: "Mine".to_string(), ..draw.clone() };
         assert_eq!(handle(&renamed, ROOMY, HEIGHT, 2).id(), handle(&draw, ROOMY, HEIGHT, 2).id());
-        let changed = Presets::parse("Mine = brush:Draw, plateau:0.8").list.remove(0);
+        let changed = Presets::of_lines("Mine = brush:Draw, plateau:0.8").list.remove(0);
         assert_ne!(handle(&changed, ROOMY, HEIGHT, 2).id(), handle(&draw, ROOMY, HEIGHT, 2).id());
         assert!(apart(&pixels(&changed, ROOMY, HEIGHT), &pixels(&draw, ROOMY, HEIGHT)) > 20);
     }
@@ -827,7 +829,7 @@ mod tests {
                 ),
             ) {
                 let line = format!("A brush = {}", parts.join(", "));
-                let preset = Presets::parse(&line).list.remove(0);
+                let preset = Presets::of_lines(&line).list.remove(0);
                 let picture = pixels(&preset, ROOMY, HEIGHT);
                 prop_assert_eq!(picture.len(), WIDTH * HEIGHT * 4, "{}", line);
                 prop_assert!(picture.chunks(4).all(|pixel| pixel[3] == 255), "{}", line);

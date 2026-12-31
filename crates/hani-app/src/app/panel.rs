@@ -27,8 +27,10 @@ use glam::Vec2;
 use crate::app::MaskCard;
 use crate::icon;
 use crate::message::{
-    ConfirmChoice, ExportDetail, ExportFormat, MaskGenerator, Message, PanelSection, TopMenu,
+    ConfirmChoice, ExportDetail, ExportFormat, MaskGenerator, Message, PanelSection, PenMessage,
+    TopMenu,
 };
+use crate::settings::{Described, PEN_CURVE};
 use crate::spacemouse::{self, ButtonAction};
 use crate::tablet::Diagnosis;
 use crate::theme;
@@ -3363,16 +3365,17 @@ impl Hani {
             status,
             checkbox(self.pressure_enabled)
                 .label("Pressure")
-                .on_toggle(Message::PressureToggled)
+                .on_toggle(|on| Message::Pen(PenMessage::Pressure(on)))
                 .text_size(theme::LABEL_SIZE),
             crate::ui::number(
                 &self.drafts,
-                "pen.curve",
+                PEN_CURVE.key(),
                 "Curve",
                 self.pressure_curve,
-                0.30..=3.00,
-                Message::PressureCurveChanged
+                PEN_CURVE.range().clone(),
+                |curve| Message::Pen(PenMessage::Curve(curve))
             )
+            .on_release(Message::Pen(PenMessage::CurveKept))
             .step(0.05)
             .shown(format!("{:.2}", self.pressure_curve)),
             // What the curve does to a press, drawn: pressure along, the
@@ -3383,7 +3386,7 @@ impl Hani {
             ))),
             checkbox(self.tilt_enabled)
                 .label("Tilt steers stroke")
-                .on_toggle(Message::TiltToggled)
+                .on_toggle(|on| Message::Pen(PenMessage::Tilt(on)))
                 .text_size(theme::LABEL_SIZE),
             text(capabilities.unwrap_or_default()).size(theme::LABEL_SIZE).color(theme::TEXT_MUTE),
             row![

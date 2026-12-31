@@ -380,6 +380,7 @@ as it was. A number typed and not entered is not in use yet.
 - A brush changed from the one on the palette says so beside its name,
   which goes on being the name of the brush *Save* writes over: Draw with
   *Stamp* turned on is *Draw, changed*.
+  A brush's pattern is its own, and a brush with none is taken up with none.
   *Save* keeps the change in it, *Save as new…* keeps it under a new name,
   and *Revert* puts the brush back as it was kept. Most brushes that come
   with the application say nothing of their size or strength, and take up
@@ -399,7 +400,9 @@ as it was. A number typed and not entered is not in use yet.
   brush of yours. A brush you already have, the same in every setting, is
   passed over. One that has the name of another brush and differs from it
   comes in under the name with a number, *Clay 2*, and the status line says
-  how many were renamed.
+  how many were renamed. A file that is no brush file, or one from a newer
+  version, is named on the status line and not read; one among your own
+  brushes is named as the application starts, and is left as it is.
 - Brushes you keep under names of their own are under *Yours* on the
   palette. One saved over a brush that came with the application stays
   in that brush's place, its name marked `*`. In Transform *Yours* shows
