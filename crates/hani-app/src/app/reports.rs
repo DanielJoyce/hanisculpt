@@ -6,6 +6,7 @@
 
 use hani_core::export::decimate::DecimateReport;
 use hani_core::overhang::Overhangs;
+use hani_core::part::PartPlan;
 use hani_core::voxelise::VoxeliseReport;
 use hani_core::{MeshReport, NotExported};
 
@@ -48,6 +49,24 @@ pub(super) fn not_exported(why: &NotExported) -> String {
         NotExported::EveryBodyHidden => "nothing to export: every body is hidden".to_string(),
         NotExported::Unprintable { body, report } => format!("{body}: {}", mesh(report)),
     }
+}
+
+/// What a parting's plan found: its cut faces and keys, and the faces too
+/// small to have one.
+pub(super) fn parted(plan: &PartPlan) -> String {
+    let plural = |count: usize| if count == 1 { "" } else { "s" };
+    let (faces, keys) = (plan.islands.len(), plan.keys.len());
+    let mut line = format!("{faces} cut face{}, {keys} key{}", plural(faces), plural(keys));
+    let unkeyed = || plan.islands.iter().filter(|island| island.keys == 0);
+    let count = unkeyed().count();
+    if count > 0 {
+        let narrowest =
+            unkeyed().map(|island| island.inscribed_mm * 2.0).fold(f32::INFINITY, f32::min);
+        line += &format!(
+            "; {count} too small to key (the narrowest is {narrowest:.1} mm across): glue only"
+        );
+    }
+    line
 }
 
 /// What a decimation did.
@@ -131,6 +150,35 @@ pub(super) fn overhangs(found: &Overhangs, steepest_degrees: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_parting_says_its_faces_its_keys_and_what_got_none() {
+        use glam::Vec3;
+        use hani_core::ClipPlane;
+        use hani_core::part::{Island, KeySpec, NoKey};
+
+        let plane = ClipPlane { point: Vec3::ZERO, normal: Vec3::Y };
+        let island = |inscribed_mm: f32, keys: usize| Island {
+            widest: Vec3::ZERO,
+            inscribed_mm,
+            area_mm2: 1.0,
+            keys,
+            refused: (keys == 0).then_some(NoKey::TooNarrow { inscribed_mm }),
+        };
+        // A real key, and as many of it as a case wants.
+        let mut ball = hani_core::Volume::new(0.5);
+        ball.seed_sphere(Vec3::ZERO, 10.0);
+        let key = ball.part_plan(plane, KeySpec::peg()).keys[0];
+        let said = |islands: Vec<Island>, keys: usize| {
+            parted(&PartPlan { plane, islands, keys: vec![key; keys] })
+        };
+        assert_eq!(said(vec![island(9.0, 1)], 1), "1 cut face, 1 key");
+        assert_eq!(said(vec![island(9.0, 2), island(9.0, 1)], 3), "2 cut faces, 3 keys");
+        assert_eq!(
+            said(vec![island(9.0, 1), island(1.5, 0), island(1.2, 0)], 1),
+            "3 cut faces, 1 key; 2 too small to key (the narrowest is 2.4 mm across): glue only"
+        );
+    }
 
     /// An export says what it wrote, and of a mesh that is not fit to print
     /// which of the ways it is not.

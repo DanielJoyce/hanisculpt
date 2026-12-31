@@ -74,7 +74,7 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::body::{Gigabytes, GrowthGuard};
+use crate::body::GrowthGuard;
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, Voxels, brick_index};
 use crate::orientation::AxisRotation;
 use crate::progress::{Shared, Steps, Told};
@@ -149,6 +149,16 @@ pub(crate) const fn resolved(byte: u8, inverted: bool) -> u8 {
     if inverted { PROTECTED - byte } else { byte }
 }
 
+/// Why more mask would not fit under the memory ceiling: what the document
+/// would come to, the ceiling, and the finest voxel it would fit at. The
+/// application words it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MaskPastCeiling {
+    pub bytes: f64,
+    pub ceiling: f64,
+    pub coarser_mm: f32,
+}
+
 /// How much under an exact fit [`MaskField::would_fit`] suggests.
 ///
 /// Three percent, matching the resample guard and `GrowthGuard` and for the
@@ -211,29 +221,6 @@ impl MaskFilter {
             MaskFilter::Sharpen => "Sharpen",
             MaskFilter::Grow => "Grow",
             MaskFilter::Shrink => "Shrink",
-        }
-    }
-
-    /// The verb as it reads inside a refusal, which is a lower-case sentence.
-    pub fn verb(self) -> &'static str {
-        match self {
-            MaskFilter::Blur => "blur",
-            MaskFilter::Sharpen => "sharpen",
-            MaskFilter::Grow => "grow",
-            MaskFilter::Shrink => "shrink",
-        }
-    }
-
-    /// The verb in the past tense, for the status line after it has run.
-    ///
-    /// Spelled out rather than suffixed, because two of the four are irregular
-    /// and "growred the mask" is the kind of thing that ships.
-    pub fn done(self) -> &'static str {
-        match self {
-            MaskFilter::Blur => "blurred",
-            MaskFilter::Sharpen => "sharpened",
-            MaskFilter::Grow => "grew",
-            MaskFilter::Shrink => "shrank",
         }
     }
 }
@@ -796,9 +783,7 @@ impl MaskField {
     /// Why `extra` bytes of mask would not fit under the memory ceiling, and
     /// the coarser voxel size that would.
     ///
-    /// `None` is the answer that means "go ahead". The message is a fragment in
-    /// the same shape `too_fine_for_the_pool` and [`crate::GrowthGuard`] return,
-    /// so the caller supplies the verb and this supplies the numbers.
+    /// `None` is the answer that means "go ahead".
     ///
     /// # The two parameters the plan did not have
     ///
@@ -817,16 +802,13 @@ impl MaskField {
         extra: u64,
         room: &GrowthGuard,
         voxel_size: f32,
-    ) -> Option<(String, f32)> {
+    ) -> Option<MaskPastCeiling> {
         let (wanted, over) = room.over_the_ceiling(extra as f64)?;
-        let coarser = voxel_size * over.sqrt() as f32 * MARGIN;
-        let why = format!(
-            "it needs about {} of memory against a {:.0} ceiling. {coarser:.3} mm is the finest \
-             voxel that fits",
-            Gigabytes::rounded_up(wanted),
-            Gigabytes(room.ceiling()),
-        );
-        Some((why, coarser))
+        Some(MaskPastCeiling {
+            bytes: wanted,
+            ceiling: room.ceiling(),
+            coarser_mm: voxel_size * over.sqrt() as f32 * MARGIN,
+        })
     }
 
     // -------------------------------------------------- the whole-mask verbs
@@ -1532,12 +1514,11 @@ mod tests {
         let mask = MaskField::default();
         // Four times the ceiling, so the square law wants twice the voxel size.
         let charged = MAX_DOCUMENT_BYTES * 4;
-        let (why, coarser) = mask
+        let MaskPastCeiling { bytes, ceiling, coarser_mm } = mask
             .would_fit(0, &GrowthGuard::of(charged as f64, 0.0), 0.25)
             .expect("four times the ceiling has to refuse");
-        assert!(why.contains("24.0 GB"), "the message should name the cost: {why}");
-        assert!(why.contains("0.515 mm"), "the message should name a coarser voxel: {why}");
-        assert!((coarser - 0.515).abs() < 0.001, "the suggested size was {coarser}");
+        assert_eq!((bytes, ceiling), (charged as f64, MAX_DOCUMENT_BYTES as f64));
+        assert!((coarser_mm - 0.515).abs() < 0.001, "the suggested size was {coarser_mm}");
     }
 
     #[test]
@@ -2027,11 +2008,11 @@ mod tests {
             None,
             "1.5 x 4 GiB is exactly the ceiling, so it has to be allowed through"
         );
-        let (why, coarser) = mask
+        let MaskPastCeiling { bytes, coarser_mm, .. } = mask
             .would_fit(painted + 1, &held, 0.0565)
             .expect("one byte past the ceiling has to refuse");
-        assert!(why.contains("6.1 GB"), "the refusal should name the cost: {why}");
-        assert!(coarser > 0.0565, "the suggestion has to be COARSER: {coarser}");
+        assert_eq!(bytes, (field + 2 * painted + 1) as f64);
+        assert!(coarser_mm > 0.0565, "the suggestion has to be COARSER: {coarser_mm}");
     }
 
     /// What the guard is handed, and it has to be the mask's real size rather

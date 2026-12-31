@@ -18,7 +18,7 @@ use std::rc::Rc;
 use proptest::prelude::*;
 
 use super::backend::Memory;
-use super::registry::{ALL, SETTINGS};
+use super::registry::{SETTINGS, every};
 use super::*;
 
 /// A backend that counts its writes, and can be told to refuse them or to
@@ -94,7 +94,7 @@ const NOT_VALUES: [&str; 9] = ["", "garbage", "nan", "NaN", "inf", "-inf", "1e40
 #[test]
 fn every_setting_has_a_key_of_its_own() {
     let mut ids = std::collections::BTreeSet::new();
-    for setting in ALL {
+    for setting in every() {
         let (name, key) = (setting.file().name, setting.key());
         assert!(!name.is_empty() && !key.is_empty(), "{name} {key}");
         assert_ne!(key, FORMAT_KEY, "a setting has the key of the line that heads the file");
@@ -111,7 +111,7 @@ fn every_setting_has_a_key_of_its_own() {
 /// read as a file would have it, it is itself.
 #[test]
 fn every_default_is_a_value_within_its_range() {
-    for setting in ALL {
+    for setting in every() {
         let default = setting.default_text();
         assert_eq!(setting.read(&default), default, "{}", setting.key());
     }
@@ -121,7 +121,7 @@ fn every_default_is_a_value_within_its_range() {
 #[test]
 fn a_value_beyond_either_end_is_held_to_it() {
     let mut walked = 0;
-    for setting in ALL {
+    for setting in every() {
         let Some((least, most)) = setting.ends() else {
             continue;
         };
@@ -142,14 +142,13 @@ fn a_value_beyond_either_end_is_held_to_it() {
 /// and a number that is not finite.
 #[test]
 fn what_is_not_a_value_is_the_default() {
-    for setting in ALL {
+    for setting in every() {
         for text in NOT_VALUES {
             assert_eq!(setting.read(text), setting.default_text(), "{} = {text:?}", setting.key());
         }
     }
     // And through the store, from a file.
-    let lines: String =
-        ALL.iter().map(|setting| format!("{} = garbage\n", setting.key())).collect();
+    let lines: String = every().map(|setting| format!("{} = garbage\n", setting.key())).collect();
     let (_, read) = over(&format!("format = 1\n{lines}"));
     let (_, fresh) = over("");
     assert_eq!(read.values, fresh.values);
@@ -475,6 +474,47 @@ fn a_write_that_fails_says_so_once_and_is_still_owed() {
     settings.keep().expect("kept");
     assert!(!settings.owes());
     assert_eq!(Settings::over(backend).get(&DOCK_WIDTH), 400.0);
+}
+
+/// A value offered is written where the lines the file has by then ask for
+/// it, and is what the setting is from there on; where they do not, nothing is
+/// written at all and nothing is owed. One set after it goes before it, and a
+/// write that fails owes it still.
+#[test]
+fn a_value_offered_is_written_by_what_the_file_has_then() {
+    let backend = Rc::new(Fickle::default());
+    let offered = |settings: &mut Settings, width: f32| {
+        let here = |lines: &Lines<'_>| lines.has(&DOCK_WIDTH);
+        settings.offer(&DOCK_WIDTH, move |lines| (!here(lines)).then_some(width));
+    };
+    let mut one = Settings::over(backend.clone());
+    let mut two = Settings::over(backend.clone());
+    offered(&mut one, 400.0);
+    offered(&mut two, 500.0);
+    assert!(one.owes() && !one.is_owed(&DOCK_WIDTH));
+    assert_eq!(one.get(&DOCK_WIDTH), *DOCK_WIDTH.default(), "before it is taken");
+    backend.refuses.set(true);
+    one.keep().expect_err("a refused write was not said");
+    assert!(one.owes(), "a write that failed is no longer owed");
+    backend.refuses.set(false);
+    one.keep().expect("kept");
+    assert_eq!(one.get(&DOCK_WIDTH), 400.0);
+    let writes = backend.writes.get();
+    two.keep().expect("nothing to keep");
+    assert!(!two.owes());
+    assert_eq!(backend.writes.get(), writes, "written with nothing taken");
+    assert_eq!(Settings::over(backend.clone()).get(&DOCK_WIDTH), 400.0);
+    // With another of the file owed, that one alone is written.
+    offered(&mut two, 500.0);
+    two.set(&PERSPECTIVE, false);
+    two.keep().expect("kept");
+    let read = Settings::over(backend.clone());
+    assert_eq!((read.get(&DOCK_WIDTH), read.get(&PERSPECTIVE)), (400.0, false));
+    // What is set is written whatever is there.
+    offered(&mut two, 500.0);
+    two.set(&DOCK_WIDTH, 450.0);
+    two.keep().expect("kept");
+    assert_eq!(Settings::over(backend).get(&DOCK_WIDTH), 450.0);
 }
 
 /// Two copies of the application over the same file: each writes the lines
@@ -930,7 +970,7 @@ fn the_scan_finds_a_file_made_in_a_ported_module() {
 
 /// A line a settings file may hold, with its ending.
 fn a_line() -> impl Strategy<Value = String> {
-    let keys: Vec<&str> = ALL.iter().map(|setting| setting.key()).collect();
+    let keys: Vec<&str> = every().map(|setting| setting.key()).collect();
     let key = prop_oneof![
         proptest::sample::select(keys).prop_map(str::to_string),
         Just("brush.size".to_string()),
@@ -968,7 +1008,7 @@ proptest! {
         Just("auto".to_string()),
         "\\PC{0,12}",
     ]) {
-        for setting in ALL {
+        for setting in every() {
             let read = setting.read(&text);
             prop_assert_eq!(setting.read(&read), read.clone(), "{} = {:?}", setting.key(), text);
             if let (Some((least, most)), Ok(number)) = (setting.ends(), read.parse::<f32>()) {

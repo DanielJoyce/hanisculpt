@@ -107,7 +107,9 @@ pub(super) enum Heeds {
 
 /// Where a parameter's value is kept between runs. What is the brush's is
 /// kept in a preset (`app/presets.rs`), what is the body's in the project,
-/// and what is the pen's or the application's in the settings.
+/// and what is the pen's or the application's in the settings. The radius,
+/// the falloff and the strength are kept with the tool besides, as it was
+/// left (`app/tool_own/between_runs.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kept {
     /// In a brush preset.
@@ -115,7 +117,7 @@ pub(super) enum Kept {
     /// In the project, with the body it belongs to.
     Document,
     /// In a brush preset, and in the project's view as well, which sets it
-    /// again when the project is opened (`apply_view`).
+    /// again when the project is opened (`size_of_the_view`).
     PresetAndDocument,
     /// In the settings, whatever brush is in hand (`app/pen_settings.rs`,
     /// and *scale with model*).
@@ -591,7 +593,7 @@ impl Hani {
                 on: radius_on,
                 keys: keyed(radius_on, RADIUS_KEY),
                 spec: self.radius_spec(),
-                // A sculpt's view keeps the radius too (`apply_view`).
+                // A sculpt's view keeps the radius too (`size_of_the_view`).
                 kept: Kept::PresetAndDocument,
             },
             // Only where the bar shows it live (issue 442).

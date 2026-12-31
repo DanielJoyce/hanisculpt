@@ -137,12 +137,13 @@ impl Hani {
             pool.vertex_capacity.saturating_sub(pool.vertices_watermark)
         };
         let (bytes, vertices) = hani_core::primitive::cost(kind, self.doc.voxel_size(), half);
-        if let Some((why, workable)) = self.room_with(headroom).no_room_for(bytes, vertices) {
+        if let Some(refused) = self.room_with(headroom).no_room_for(bytes, vertices) {
             self.status = Status::refused(format!(
-                "could not add a {} {:.1} mm across: {why} ({:.1} mm)",
+                "could not add a {} {:.1} mm across: {} ({:.1} mm)",
                 kind.label().to_lowercase(),
                 half * 2.0,
-                half * 2.0 * workable,
+                refused_room::body(&refused),
+                half * 2.0 * refused.workable,
             ));
             return;
         }
@@ -309,7 +310,8 @@ impl Hani {
             let share = dense as f64 / self.doc_stats.dense_bricks.max(1) as f64;
             (headroom, pool.vertices_reserved as f64 * share)
         };
-        self.room_with(headroom).no_room_for_a_copy(charge as f64, vertices)
+        let refused = self.room_with(headroom).no_room_for(charge as f64, vertices)?;
+        Some(refused_room::copy(&refused.short))
     }
 
     /// Merge the active body down into the body directly below it, asking first
@@ -501,7 +503,10 @@ impl Hani {
         }
 
         if let Some(why) = self.doc.split_guard(source, &self.room()) {
-            self.status = Status::refused(format!("could not split {name}: {why}"));
+            self.status = Status::refused(format!(
+                "could not split {name}: {}",
+                refused_room::split(&why, &name)
+            ));
             return;
         }
 
@@ -1188,7 +1193,7 @@ impl Hani {
                 if said != Some(refusal) {
                     let line = {
                         let name = self.doc.node(id).map_or("that row", |node| node.name.as_str());
-                        format!("{name} {}", refusal.reason())
+                        format!("{name} {}", refused_tools::drop_of(refusal))
                     };
                     self.status = Status::refused(line);
                 }

@@ -87,16 +87,6 @@ impl Hani {
         self.brush.strength = self.strength_spec().held(strength);
     }
 
-    /// The highest strength the live tool allows. See [`MAX_MASK_STRENGTH`].
-    pub(crate) fn max_strength(&self) -> f32 {
-        match self.tool {
-            Tool::Mask => MAX_MASK_STRENGTH,
-            Tool::Sculpt | Tool::Cut | Tool::Part | Tool::Transform | Tool::Look => {
-                super::most_strength(self.brush.kind)
-            }
-        }
-    }
-
     /// What the tool menu's heading should read.
     ///
     /// The menu is contextual on the live tool, so in mask mode it has to say

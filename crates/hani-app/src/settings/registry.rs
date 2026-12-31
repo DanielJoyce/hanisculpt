@@ -8,15 +8,25 @@
 //! can ask a row for itself with another range, `Setting::ranged`), and
 //! the table makes the constant a feature asks by and its place in [`ALL`]
 //! in one go, so there is no second list to remember.
+//!
+//! One family of rows is not in the table: the falloff, the flat middle and
+//! the strength of each tool, a row to each a control sets ([`tool_rows`]),
+//! whose keys and ranges are the tools' own (`app/tool_own/written.rs`).
+//! [`every`] walks both.
 
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
+use hani_core::brush::compound::Shape;
+
+use crate::app::tool_own::{Owner, Sizes};
 use crate::app::window_place::WindowPlace;
 use crate::paths::Places;
 
 use super::backend::File;
 use super::value::{FreeLetter, Most, Value};
 use crate::pen::{PadActions, PenAction};
+use crate::ui::Spec;
 
 /// The settings a person chooses, in the configuration directory: one
 /// file, a line a setting, each key headed by what it belongs to.
@@ -35,6 +45,11 @@ pub const SETTINGS: File = File { path: Places::config_file, name: "settings.con
 /// button of the tablet is one of a list and the pen goes with the desk it
 /// is on, not with the rest of the settings.
 pub const PEN: File = File { path: Places::config_file, name: "pen.conf" };
+
+/// The numbers each tool was left at: a file of its own, since it is a table
+/// of tools, written each time one of them is changed, and would bury the
+/// lines a person chose once.
+pub const TOOLS: File = File { path: Places::config_file, name: "tools.conf" };
 
 /// One setting: everything that is said of it, said once.
 ///
@@ -123,11 +138,65 @@ impl<T: Value> Described for Setting<T> {
 /// advances at 11 (the arithmetic is in `docs/WORKSPACES.md`, "The tabs").
 const DOCK_COMES: f32 = 276.0;
 
+/// What one tool was left at, its size aside: a row a value, each `auto` for a
+/// tool never set, and none for a value no control of that tool sets.
+pub struct ToolRows {
+    pub owner: Owner,
+    pub falloff: Option<Setting<Option<Shape>>>,
+    pub plateau: Option<Setting<Option<f32>>>,
+    pub strength: Option<Setting<Option<f32>>>,
+}
+
+impl ToolRows {
+    fn of(owner: Owner) -> Self {
+        fn row<T: Value>(owner: Owner, value: &str, range: T::Range) -> Setting<Option<T>> {
+            // Once for each of the rows there are: `TOOL_ROWS`.
+            let key = format!("{}.{value}", owner.name()).leak();
+            Setting { file: TOOLS, key, default: None, range }
+        }
+        let plateau = || row(owner, "plateau", owner.plateau_spec().range());
+        let strength = || row(owner, "strength", owner.strength_spec().range());
+        Self {
+            owner,
+            falloff: owner.has_a_falloff().then(|| row(owner, "falloff", ())),
+            plateau: owner.has_a_flat_middle().then(plateau),
+            strength: owner.has_a_strength().then(strength),
+        }
+    }
+
+    /// Those it has.
+    pub fn every(&self) -> impl Iterator<Item = &dyn Described> {
+        let falloff = self.falloff.as_ref().map(|row| row as &dyn Described);
+        let plateau = self.plateau.as_ref().map(|row| row as &dyn Described);
+        let strength = self.strength.as_ref().map(|row| row as &dyn Described);
+        [falloff, plateau, strength].into_iter().flatten()
+    }
+
+    /// Whether `lines` have one of them.
+    pub fn are_in(&self, lines: &super::Lines<'_>) -> bool {
+        self.every().any(|row| lines.has(row))
+    }
+}
+
+static TOOL_ROWS: LazyLock<Vec<ToolRows>> =
+    LazyLock::new(|| Owner::every().map(ToolRows::of).collect());
+
+/// The rows of every tool.
+pub fn tool_rows() -> &'static [ToolRows] {
+    &TOOL_ROWS
+}
+
+/// Every setting on the store: the table's, and then the tools'.
+pub fn every() -> impl Iterator<Item = &'static dyn Described> {
+    let tools = tool_rows().iter().flat_map(ToolRows::every);
+    ALL.iter().copied().chain(tools)
+}
+
 /// The files the registry has settings in, each once, in the order they
 /// first come.
 pub(super) fn files() -> Vec<File> {
     let mut files: Vec<File> = Vec::new();
-    for setting in ALL {
+    for setting in every() {
         if files.iter().all(|file| file.name != setting.file().name) {
             files.push(setting.file());
         }
@@ -137,7 +206,7 @@ pub(super) fn files() -> Vec<File> {
 
 /// The settings kept in `file`, in the order it has them.
 pub(super) fn of(file: File) -> impl Iterator<Item = &'static dyn Described> {
-    ALL.iter().copied().filter(move |setting| setting.file().name == file.name)
+    every().filter(move |setting| setting.file().name == file.name)
 }
 
 /// The table: each row a constant of its name, and its place in [`ALL`].
@@ -161,8 +230,8 @@ macro_rules! registry {
             };
         )*
 
-        /// Every setting on the store, in the order its file has them.
-        pub const ALL: &[&dyn Described] = &[$(&$name),*];
+        /// Every setting of the table, in the order its file has them.
+        const ALL: &[&dyn Described] = &[$(&$name),*];
     };
 }
 
@@ -409,5 +478,14 @@ registry! {
         key: "buttons.tablet",
         default: PadActions::NOTHING,
         range: (),
+    }
+
+    /// The size each tool was left at, in millimetres, with the sculpt they
+    /// were set on. `app/tool_own/between_runs.rs`.
+    TOOL_SIZES: Sizes = {
+        file: TOOLS,
+        key: "sizes",
+        default: Sizes::NONE,
+        range: Spec::millimetres(crate::app::MIN_RADIUS_MM..=crate::app::MAX_RADIUS_MM),
     }
 }

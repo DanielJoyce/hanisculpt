@@ -1126,7 +1126,8 @@ impl Hani {
             self.studio.plateau,
             PLATEAU_SPEC,
             |share| Message::Studio(StudioMessage::PlateauChanged(share)),
-        );
+        )
+        .on_release(Message::ToolNumberReleased);
         let plateau = plateau.greyed(greyed);
         column![
             crate::ui::sub_label("Profile"),

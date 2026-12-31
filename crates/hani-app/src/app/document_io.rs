@@ -4,7 +4,9 @@
 //! keeps, open, import, save and its check, export and the slicer. Moved
 //! out of `app.rs` (issue 189).
 
+use super::gigabytes::Gigabytes;
 use super::read_room::ReadRoom;
+use super::tool_own::Comes;
 use super::*;
 use crate::settings::{AUTOSAVE_EVERY, AUTOSAVE_PAUSE};
 
@@ -89,7 +91,7 @@ impl Hani {
     /// issue 195).
     pub(super) fn reset_sculpt_to(&mut self, radius_mm: f32) {
         let ball = starting_ball::ball(self.doc.voxel_size(), radius_mm);
-        self.put_document(Document::from_volume(ball));
+        self.put_document(Document::from_volume(ball), Comes::Another);
         // History refers to bricks of the volume that just went away, so keeping
         // it would let undo splice pieces of the discarded model into this one.
         self.history.clear();
@@ -205,15 +207,11 @@ impl Hani {
         }
     }
 
-    /// Put the camera, the size in hand and the mirror planes back the way a
-    /// view records them, clamping every number to the range the interface
-    /// offers. The strength the file has a place for is not put back: it was
-    /// that of the tool in hand when it was saved (issue 517; `app/tool_own.rs`).
-    ///
-    /// Clamped rather than trusted for the same reason `open_project` clamps:
-    /// a view can come from a file, and the radius ceiling has already moved
-    /// once. A saved 12 mm brush is fine; a saved 40 mm one from some future
-    /// build must not put the slider somewhere it cannot be dragged back from.
+    /// Put the camera and the mirror planes back the way a view records them,
+    /// clamping every number to the range the interface offers. The size it
+    /// records is the tools' (`Hani::size_of_the_view`), and the strength the
+    /// file has a place for is not put back: it was that of the tool in hand
+    /// when it was saved (issue 517; `app/tool_own.rs`).
     ///
     /// The bodies' mirror planes, which the file keeps with each body, are
     /// **swept**, for the same reason choosing a body sweeps them: a file can
@@ -317,8 +315,6 @@ impl Hani {
 
         self.camera = camera;
         self.refresh_camera_lattice();
-        self.brush.radius = self.radius_spec().held(view.brush_radius);
-        self.size_set_by_a_file();
         // The planes are each body's own and kept with it. See
         // `app/symmetry_frame.rs`.
         self.refuse_mirrors_the_body_does_not_straddle("turned off");
@@ -392,7 +388,7 @@ impl Hani {
         };
         let path = offered.path().to_path_buf();
         match self.read_project(&path) {
-            Ok((doc, state)) => self.adopt_project(&path, doc, state),
+            Ok((doc, state)) => self.adopt_project(&path, doc, state, Comes::Another),
             Err(refused) => {
                 // One that did not open is looked at again: gone is not
                 // refused, and there is nothing then to keep.
@@ -514,7 +510,7 @@ impl Hani {
 
     pub(super) fn open_project(&mut self, path: &std::path::Path) {
         if let Ok((doc, state)) = self.read_project(path) {
-            self.adopt_project(path, doc, state);
+            self.adopt_project(path, doc, state, Comes::Opened(path));
             self.last_folder.used(path);
         }
     }
@@ -586,8 +582,11 @@ impl Hani {
         path: &std::path::Path,
         doc: Document,
         state: hani_core::ProjectState,
+        comes: Comes<'_>,
     ) {
-        self.put_document(doc);
+        if !self.put_document(doc, comes) {
+            self.size_of_the_view(&state.view);
+        }
         // Before `apply_view`, so that a mirror plane the loaded body does not
         // straddle wins the status line: which file was opened is visible in
         // the title and the recent list, and a mirror plane going off is not
@@ -595,6 +594,9 @@ impl Hani {
         // `select_body`.
         self.status = Status::told(format!("opened {}", crate::files::shown_path(path)));
         self.apply_view(&state.view);
+        // Those sizes are for this model, and are not made larger or smaller by
+        // Dynamic for the one that went (`Hani::rescale_radius`).
+        self.refresh_model_radius();
         // The pictures and the floor. See `app/references.rs`.
         self.adopt_references(state.references);
 
@@ -624,8 +626,8 @@ impl Hani {
                 "could not import {}: it comes to about {}, past the {:.0} memory ceiling, until \
                  it is smaller{}",
                 crate::files::shown_path(&imported.source),
-                hani_core::Gigabytes::rounded_up(bytes as f64),
-                hani_core::Gigabytes(self.ceiling as f64),
+                Gigabytes::rounded_up(bytes as f64),
+                Gigabytes(self.ceiling as f64),
                 super::ceiling::OR_RAISED,
             )
         })
@@ -649,7 +651,7 @@ impl Hani {
     /// bricks, so for a centred model it over-reports by up to about 1.7 times
     /// plus padding and the camera sits visibly too far back.
     pub(super) fn adopt_import(&mut self, imported: crate::message::Imported) {
-        self.put_document(Document::from_volume(imported.volume));
+        self.put_document(Document::from_volume(imported.volume), Comes::Another);
         self.camera = self.framed(Vec3::ZERO, MODEL_RADIUS_MM);
         // `framing` leaves the default lattice behind, and the floor is a
         // number of voxels, so it has to be told the real one.
@@ -664,10 +666,13 @@ impl Hani {
         let longest = imported.report.longest_mm;
         if longest.is_finite() && longest > 0.0 {
             // Every other tool starts from the size in hand, which is this
-            // one (`Hani::tools_start_afresh`).
+            // one (`Hani::tools_go_on`).
             self.brush.radius = self.radius_spec().held(longest / 20.0);
             // Nobody's hand set it: the kept brush in hand is not changed.
             self.sizes_kept(|_| longest / 20.0);
+            // Nor is it made larger or smaller by Dynamic for the model that
+            // went (`Hani::rescale_radius`).
+            self.refresh_model_radius();
         }
         self.history.clear();
         self.project_path = None;

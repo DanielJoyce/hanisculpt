@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What the status line says when a tool did nothing, or a picture is no map
-//! and no tip.
+//! What the status line says when a tool did nothing, a row cannot go where
+//! it is dragged, or a picture is no map and no tip.
 //!
 //! The engine refuses with a type and has no words for it
 //! (`docs/guidelines/core.md`); these are the words, a function for each
 //! type, after what the tool says was not done (issue 463).
 
+use hani_core::DropRefusal;
 use hani_core::brush::alpha::AlphaError;
 use hani_core::extract::ExtractError;
 use hani_core::form::FormError;
+use hani_core::part::coupon::CouponError;
 use hani_core::revolve::RevolveError;
 use hani_core::shell::ShellError;
 use hani_core::solid::MapError;
@@ -49,6 +51,27 @@ pub(super) fn form(why: FormError) -> String {
              a larger detail size"
         ),
         FormError::NotFinite => "that is not a number".into(),
+    }
+}
+
+/// Of a fit test for keys.
+pub(super) fn coupon(why: CouponError) -> String {
+    match why {
+        CouponError::TooNarrow { voxel_mm } => format!(
+            "that key is too narrow to cut at this detail: it needs a voxel of {voxel_mm:.2} mm \
+             or finer"
+        ),
+    }
+}
+
+/// Of a row dragged in the outliner, after its name.
+pub(super) fn drop_of(why: DropRefusal) -> &'static str {
+    match why {
+        DropRefusal::IntoItself => "cannot go inside itself",
+        DropRefusal::TooDeep => {
+            "would sit past the eighth level, which is as deep as the panel goes"
+        }
+        DropRefusal::Nowhere => "cannot go there",
     }
 }
 
@@ -106,6 +129,17 @@ mod tests {
                  larger detail size",
             ),
             (form(FormError::NotFinite), "that is not a number"),
+            (
+                coupon(CouponError::TooNarrow { voxel_mm: 0.333 }),
+                "that key is too narrow to cut at this detail: it needs a voxel of 0.33 mm or \
+                 finer",
+            ),
+            (drop_of(DropRefusal::IntoItself).into(), "cannot go inside itself"),
+            (
+                drop_of(DropRefusal::TooDeep).into(),
+                "would sit past the eighth level, which is as deep as the panel goes",
+            ),
+            (drop_of(DropRefusal::Nowhere).into(), "cannot go there"),
             (map(MapError::TooSmall), "a displacement map needs at least three pixels a side"),
             (
                 map(MapError::WrongCount { expected: 16, found: 12 }),

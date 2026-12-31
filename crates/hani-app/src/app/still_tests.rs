@@ -9,8 +9,10 @@ use super::super::pressing::{Screen, stands_down};
 use super::super::status::Status;
 use super::super::test_support::{app_of_its_own, app_over, update};
 use super::*;
-use crate::message::{LensMessage, MeasureMessage, Message, PenMessage};
-use crate::settings::{DOCK_WIDTH, FIELD_OF_VIEW, PERSPECTIVE, Settings};
+use crate::message::{
+    CeilingMessage, CoresMessage, LensMessage, MeasureMessage, Message, PenMessage, ScaleMessage,
+};
+use crate::settings::{DOCK_WIDTH, FIELD_OF_VIEW, PERSPECTIVE, Settings, WORKER_THREADS};
 
 /// What the field of view's slider sends for a step, held or by an arrow key
 /// (`ui.rs`): the step, and its release owed.
@@ -259,6 +261,90 @@ fn what_is_not_kept_is_drawn_beside_a_prompt() {
     when_due(&mut app);
     assert_eq!(app.status_shown(), prompt);
     assert!(!drawn(&app), "it is drawn still");
+}
+
+/// However many files are not kept, the line, or the prompt in its place, is
+/// there to be read in one row and so are the readings; all the files are on
+/// hover and in a bug report.
+#[test]
+fn what_is_not_kept_leaves_the_line_its_room() {
+    if stands_down("what_is_not_kept_leaves_the_line_its_room") {
+        return;
+    }
+    let mut app = app_of_its_own();
+    app.status = Status::told(OFFER);
+    let places = |app: &Hani, width: f32| {
+        Screen::sized(app.status_bar(), iced::Size::new(width, 700.0)).words()
+    };
+    let height = places(&app, 1000.0)[0].1.height;
+    for name in ["settings.conf", "pen.conf", "tools.conf", "lighting.conf"] {
+        let path = app.places.config_file(name).expect("a settings folder");
+        std::fs::create_dir_all(path).expect("a folder in the way");
+    }
+    update(&mut app, Message::Lighting(LightingMessage::Global(0.7)));
+    update(&mut app, Message::Lens(LensMessage::FieldOfView(51.0)));
+    update(&mut app, Message::Pen(PenMessage::Curve(1.7)));
+    update(&mut app, Message::BrushRadiusScaled(1.1));
+    let due = app.settings_due().max(app.lighting_due()).expect("nothing is to be written");
+    app.keep_what_is_still(due);
+    assert_eq!(app.status.words(), OFFER);
+    let all = beside(&app);
+    for name in ["settings.conf", "pen.conf", "lighting.conf"] {
+        assert!(all.contains(name), "{name} is not in {all:?}");
+    }
+    for width in [1000.0, 1280.0] {
+        let words = places(&app, width);
+        let (line, at) = &words[0];
+        assert_eq!(line, OFFER);
+        assert!(at.width > 250.0 && at.height <= height, "{width}: the line has {at:?}");
+        assert!(words[1].0.starts_with("1 of "), "{words:?}");
+        for (word, at) in &words[2..] {
+            assert!(at.width > 20.0 && at.height <= height, "{width}: {word} has {at:?}");
+            assert!(at.x + at.width <= width, "{width}: {word} is off the bar, {at:?}");
+        }
+    }
+    // A reason longer than the room there is for it is one row of it.
+    let long = "settings not kept: a reason that goes on. ".repeat(5);
+    let mut screen = Screen::of(bounded(long.clone(), long));
+    let (_, at) = &screen.words()[0];
+    assert!(at.width <= WIDEST && at.height <= height, "a long reason has {at:?}");
+    drop(screen);
+    let mut screen = Screen::of(app.status_bar());
+    assert!(screen.has_tip(&all), "not all of it is on hover");
+    drop(screen);
+    assert!(app.diagnostics().contains(&all), "it is not in a bug report");
+}
+
+/// What a control has to say that is so whether or not the file was kept is
+/// said, and what is only so if it was is not: nothing said before is left
+/// standing for it.
+#[test]
+fn a_control_says_what_is_so_when_it_is_not_kept() {
+    let mut app = app_of_its_own();
+    in_the_way(&app);
+    app.status = Status::told("interface size: 120%");
+    update(&mut app, Message::Scale(ScaleMessage::Previewed(1.5)));
+    update(&mut app, Message::Scale(ScaleMessage::Applied));
+    assert_eq!(app.status.words(), "interface size: 150%");
+
+    app.status = Status::told("measuring the worker threads");
+    let trials = [1, 2]
+        .map(|threads| hani_core::calibrate::Trial { threads, millis: 30.0 / threads as f32 });
+    update(&mut app, Message::Cores(CoresMessage::Measured(trials.to_vec())));
+    assert_eq!(app.status.words(), "measured 1: 30 ms, 2: 15 ms");
+    app.status = Status::told("8 worker threads from the next start");
+    let chosen = app.settings.get(&WORKER_THREADS);
+    update(
+        &mut app,
+        Message::Cores(CoresMessage::Chosen(crate::app::cores::ThreadsChoice(chosen))),
+    );
+    assert_eq!(app.status.words(), "");
+
+    app.ceiling = 1;
+    app.status = Status::told("Saved");
+    update(&mut app, Message::Ceiling(CeilingMessage::Kept));
+    assert!(app.status.contains("memory ceiling"), "{}", app.status);
+    assert!(beside(&app).contains("settings.conf"));
 }
 
 /// Where the window was left is on the disk once it has been still.

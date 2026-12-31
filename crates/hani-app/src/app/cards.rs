@@ -80,15 +80,13 @@ impl Hani {
                 format!("Stop {doing}"),
             )
         });
-        let not_kept =
-            self.not_kept().map(|words| text(words).size(theme::CAPTION_SIZE).color(theme::ERROR));
         container(
             row![
                 text(shown)
                     .size(theme::CAPTION_SIZE)
                     .color(if failed { theme::ERROR } else { theme::TEXT_DIM })
                     .width(Length::Fill),
-                not_kept,
+                self.not_kept_on_the_bar(),
                 stop,
                 reading(format!("voxel {:.2} mm", self.doc.voxel_size())),
                 reading(format!("{} triangles", self.shared.stats().triangles)),

@@ -111,6 +111,11 @@ BY_HAND = {
         'let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");',
     ): [],
     ("crates/hani-app/src/app/maps.rs", 'assert!(MapName::new(" ../ ").is_none());'): [],
+    # A folder of the test's own, by another road.
+    (
+        "crates/hani-app/src/app/tool_own/between_runs_tests.rs",
+        'let round = kept.folder.join("within").join("..").join("first.hani");',
+    ): [],
     # A path that a test is refused, and nothing reads.
     ("crates/hani-app/src/outside.rs", 'let climbing = folder.join("../program");'): [],
     (

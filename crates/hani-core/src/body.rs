@@ -1955,7 +1955,7 @@ pub struct DropTarget {
     pub depth: u8,
 }
 
-/// Why a drop cannot happen, in the words the status line uses.
+/// Why a drop cannot happen.
 ///
 /// Three reasons and not a bare `None`, because "nothing happened" is the
 /// failure this panel is written against: the drop indicator vanishes at the
@@ -1978,18 +1978,6 @@ pub enum DropRefusal {
     /// parent. Not reachable from the panel; it is what a stale message or a
     /// hand-built [`DropTarget`] gets.
     Nowhere,
-}
-
-impl DropRefusal {
-    /// The clause the status line puts a row's name in front of.
-    #[inline]
-    pub fn reason(self) -> &'static str {
-        match self {
-            Self::IntoItself => "cannot go inside itself",
-            Self::TooDeep => "would sit past the eighth level, which is as deep as the panel goes",
-            Self::Nowhere => "cannot go there",
-        }
-    }
 }
 
 /// The band of a row, as a fraction of its height, that means "before it" --
@@ -2268,44 +2256,6 @@ pub fn resolve_visibility(nodes: &[Node], solo: Option<NodeId>, out: &mut Vec<bo
     }
 }
 
-/// A count of bytes as the document's memory ceiling is worded wherever it
-/// is quoted: in gigabytes of 2^30 bytes, to a tenth ("3.4 GB"), or to the
-/// precision asked for (`{:.0}` gives "6 GB").
-///
-/// One home for it, so that a refusal to add a body ([`GrowthGuard`]), to
-/// resample, and to save or open a file over the ceiling quote the same
-/// ceiling in the same words.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Gigabytes(pub f64);
-
-impl Gigabytes {
-    /// `bytes` rounded UP to the next tenth of a gigabyte, for a size that
-    /// is past a ceiling: worded to a tenth, the default, it never reads as
-    /// the ceiling's own number. One byte over 6 GB is "6.1 GB"; a size
-    /// that is a whole tenth is itself. A size worded to the nearest tenth
-    /// read "6.0 GB, and a file holds at most 6 GB" for up to 0.05 GB over
-    /// (the re-check of pull request 555).
-    pub fn rounded_up(bytes: f64) -> Self {
-        const GIGABYTE: f64 = 1024.0 * 1024.0 * 1024.0;
-        Self((bytes / GIGABYTE * 10.0).ceil() / 10.0 * GIGABYTE)
-    }
-
-    /// `bytes` rounded DOWN to the tenth of a gigabyte, for a room that a
-    /// size [`Gigabytes::rounded_up`] is past: worded side by side the two
-    /// never read as one number.
-    pub fn rounded_down(bytes: f64) -> Self {
-        const GIGABYTE: f64 = 1024.0 * 1024.0 * 1024.0;
-        Self((bytes / GIGABYTE * 10.0).floor() / 10.0 * GIGABYTE)
-    }
-}
-
-impl std::fmt::Display for Gigabytes {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let places = f.precision().unwrap_or(1);
-        write!(f, "{:.*} GB", places, self.0 / (1024.0 * 1024.0 * 1024.0))
-    }
-}
-
 /// The ceilings a growing document is measured against, and the one place the
 /// arithmetic that predicts a refusal lives.
 ///
@@ -2332,6 +2282,26 @@ pub struct GrowthGuard {
     pool_headroom: f64,
     /// The most the document may be charged: the application's ceiling.
     ceiling: f64,
+}
+
+/// The ceiling a body does not fit under, the tighter of the two: what the
+/// body needs of it, and what is left. They send a reader to quite different
+/// remedies. The application words it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Shortfall {
+    /// Bytes of voxels, under the document's memory ceiling.
+    Memory { needs: f64, left: f64, ceiling: f64 },
+    /// Vertices of mesh, in the pool.
+    Vertices { needs: f64, left: f64 },
+}
+
+/// Why a body does not fit, and how much of it would.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NoRoom {
+    pub short: Shortfall,
+    /// The LINEAR fraction of the body that would fit: its size, or the voxel
+    /// size it is kept at the other way up.
+    pub workable: f32,
 }
 
 /// A growth refused for the memory ceiling: what the document would come
@@ -2423,15 +2393,18 @@ impl GrowthGuard {
     /// Why a body costing `bytes` of voxel data and `vertices` of mesh will not
     /// fit, and the fraction of its linear size that would.
     ///
-    /// `None` is the answer that means "go ahead". The `f32` in the refusal is
+    /// `None` is the answer that means "go ahead". [`NoRoom::workable`] is
     /// a **linear** scale factor, because both costs are a shell over a
     /// surface: a body at half the size has a quarter of the surface, a quarter
     /// of the bricks and a quarter of the vertices. That is the same square law
     /// the resample guard runs against voxel size, transposed onto the only
-    /// lever an add path has. A caller may offer it, shrink to it, or simply
-    /// print the message -- but it must not have to work the number out for
-    /// itself, because the established pattern in this codebase is that a
-    /// refusal names the size that WOULD work.
+    /// lever an add path has. A caller may offer it or shrink to it, but it must
+    /// not have to work the number out for itself, because the established
+    /// pattern in this codebase is that a refusal names the size that WOULD work.
+    ///
+    /// **A copy has no size to name.** Duplicate is the size of what it copies,
+    /// and no control in the interface makes one smaller, so what words that
+    /// refusal says the shortfall and leaves the fraction out.
     ///
     /// **Vertices and not indices.** The index buffer is provisioned at six
     /// times the vertex buffer and a closed surface produces about six -- the
@@ -2440,60 +2413,21 @@ impl GrowthGuard {
     /// preflight makes the same call for the same reason, and a second
     /// parameter every caller has to estimate would buy a ceiling nothing
     /// reaches first.
-    pub fn no_room_for(&self, bytes: f64, vertices: f64) -> Option<(String, f32)> {
-        let (why, fit) = self.shortfall(bytes, vertices)?;
-        let workable = (fit.sqrt() * Self::MARGIN) as f32;
-        Some((format!("{why}. {:.0}% of that size would fit", workable * 100.0), workable))
-    }
-
-    /// [`GrowthGuard::no_room_for`] for an add that has **no size lever**.
-    ///
-    /// Duplicate is the case, and merge will be the second: a copy is the size
-    /// of what it copies, and there is no control anywhere in the interface
-    /// that makes one smaller. Telling that user "45% of that size would fit"
-    /// names a size they cannot ask for, which is worse than saying nothing --
-    /// the established pattern is that a refusal names the size that WOULD
-    /// work, and the honest reading of it here is that no size would.
-    ///
-    /// Both ceilings, both numbers and the same arithmetic; only the suggestion
-    /// is dropped. Sharing [`GrowthGuard::shortfall`] rather than being written
-    /// out again is what keeps the two refusals from drifting into quoting
-    /// different headroom for the same document.
-    pub fn no_room_for_a_copy(&self, bytes: f64, vertices: f64) -> Option<String> {
-        self.shortfall(bytes, vertices).map(|(why, _)| why)
-    }
-
-    /// Why a body of this cost does not fit, and the fraction of it that would.
-    ///
-    /// The fraction is of the COST, not of the linear size; squaring it back
-    /// into a size belongs to the caller that has a size to offer.
-    fn shortfall(&self, bytes: f64, vertices: f64) -> Option<(String, f64)> {
-        let byte_headroom = (self.ceiling - self.charged).max(0.0);
-        let byte_fit = if bytes > 0.0 { byte_headroom / bytes } else { f64::INFINITY };
+    pub fn no_room_for(&self, bytes: f64, vertices: f64) -> Option<NoRoom> {
+        let left = (self.ceiling - self.charged).max(0.0);
+        let byte_fit = if bytes > 0.0 { left / bytes } else { f64::INFINITY };
         let vertex_fit = if vertices > 0.0 { self.pool_headroom / vertices } else { f64::INFINITY };
         let fit = byte_fit.min(vertex_fit);
         if fit >= 1.0 {
             return None;
         }
-
-        // Which ceiling is the tighter one decides what the message says,
-        // because "it needs 3.4 GB" and "it needs 40M vertices" send a reader
-        // to completely different remedies.
-        let why = if byte_fit <= vertex_fit {
-            format!(
-                "it needs about {} of memory and the document has {} left of a {:.0} ceiling",
-                Gigabytes(bytes),
-                Gigabytes(byte_headroom),
-                Gigabytes(self.ceiling),
-            )
+        let short = if byte_fit <= vertex_fit {
+            Shortfall::Memory { needs: bytes, left, ceiling: self.ceiling }
         } else {
-            format!(
-                "it needs about {:.1}M vertices and the mesh pool has {:.1}M left",
-                vertices / 1.0e6,
-                self.pool_headroom / 1.0e6,
-            )
+            Shortfall::Vertices { needs: vertices, left: self.pool_headroom }
         };
-        Some((why, fit))
+        // `fit` is of the cost, and a cost goes with the square of the size.
+        Some(NoRoom { short, workable: (fit.sqrt() * Self::MARGIN) as f32 })
     }
 }
 
@@ -3387,9 +3321,6 @@ mod tests {
             Some(DropRefusal::Nowhere),
             "a depth-3 row at the very top of the list has no parent"
         );
-        assert!(!DropRefusal::IntoItself.reason().is_empty());
-        assert!(!DropRefusal::TooDeep.reason().is_empty());
-        assert!(!DropRefusal::Nowhere.reason().is_empty());
     }
 
     /// A chain six folders deep with a body at the bottom, and beside it a
@@ -3915,7 +3846,7 @@ mod tests {
 
     /// The RAM ceiling, which is the one that fires first on a real document.
     ///
-    /// The message has to name the ceiling as well as the shortfall, because
+    /// The refusal has to hold the ceiling as well as the shortfall, because
     /// "it needs 4 GB" without "there is 1.5 GB left" is not something a user
     /// can act on -- and the fraction has to be one that actually fits, or the
     /// refusal has sent them somewhere that will refuse them again.
@@ -3929,11 +3860,11 @@ mod tests {
         assert!(held > 0.0, "the fixture body must cost something");
 
         let wanted = 4.0 * 1024.0 * 1024.0 * 1024.0;
-        let (why, workable) =
+        let NoRoom { short, workable } =
             guard.no_room_for(wanted, 1_000_000.0).expect("4 GB does not fit in 1 GB");
-        assert!(why.contains("GB of memory"), "the memory ceiling should be named: {why}");
-        assert!(why.contains("6 GB ceiling"), "the ceiling itself is not in the message: {why}");
-        assert!(why.contains('%'), "the message has to name a size that would work: {why}");
+        let left = 1024.0 * 1024.0 * 1024.0;
+        assert_eq!(short, Shortfall::Memory { needs: wanted, left, ceiling: MAX_VOLUME_BYTES });
+        assert!(workable > 0.0, "the refusal has to name a size that would work");
 
         // A shell scales with the square of its linear size, so the suggested
         // fraction has to be applied that way -- and once applied it must
@@ -3957,9 +3888,9 @@ mod tests {
         let doc = Document::new(0.5);
         // Plenty of RAM, almost no pool.
         let guard = doc.growth_guard(2_000_000, crate::project::MAX_DOCUMENT_BYTES);
-        let (why, workable) =
+        let NoRoom { short, workable } =
             guard.no_room_for(1024.0 * 1024.0, 8_000_000.0).expect("8M vertices do not fit in 2M");
-        assert!(why.contains("vertices"), "the pool ceiling should be named: {why}");
+        assert_eq!(short, Shortfall::Vertices { needs: 8_000_000.0, left: 2_000_000.0 });
         assert!(workable > 0.0 && workable < 1.0, "a fraction was expected, got {workable}");
 
         let shrunk = 8_000_000.0 * (workable * workable) as f64;
@@ -3974,7 +3905,7 @@ mod tests {
     #[test]
     fn a_document_already_over_the_ceiling_refuses_without_arithmetic_nonsense() {
         let guard = GrowthGuard::of(MAX_VOLUME_BYTES * 2.0, 0.0);
-        let (_, workable) = guard.no_room_for(1024.0, 1024.0).expect("there is no room at all");
+        let workable = guard.no_room_for(1024.0, 1024.0).expect("there is no room at all").workable;
         assert!(workable.is_finite(), "the refusal named {workable} as a size");
         assert_eq!(workable, 0.0, "nothing fits, so no fraction of it fits either");
     }
@@ -3999,46 +3930,6 @@ mod tests {
         assert_eq!(under.past_the_ceiling(10), None, "exactly at the ceiling was refused");
         assert!(under.past_the_ceiling(11).is_some(), "one byte past the ceiling went through");
         assert_eq!(under.already_past(), None);
-    }
-
-    /// **The duplicate refusal, which is the 4 GB case.** A second copy of a
-    /// 4 GB body against a 6 GB ceiling does not fit, and the message has to
-    /// carry BOTH numbers -- what it needs and what is left -- because a user
-    /// who is told only one of them cannot tell whether to delete a body,
-    /// resample coarser, or give up.
-    ///
-    /// It must NOT name a fraction. Duplicate has no size lever anywhere in the
-    /// interface: a copy is the size of what it copies, so "62% of that size
-    /// would fit" points at a control that does not exist.
-    #[test]
-    fn a_copy_that_does_not_fit_is_refused_with_both_numbers_and_no_size_to_try() {
-        let gigabyte = 1024.0 * 1024.0 * 1024.0;
-        let guard = GrowthGuard::of(4.0 * gigabyte, 80_000_000.0);
-
-        let why = guard
-            .no_room_for_a_copy(4.0 * gigabyte, 1_000_000.0)
-            .expect("a second 4 GB body does not fit under a 6 GB ceiling");
-        assert!(why.contains("4.0 GB of memory"), "what it needs is not in the message: {why}");
-        assert!(why.contains("2.0 GB left"), "what is left is not in the message: {why}");
-        assert!(why.contains("6 GB ceiling"), "the ceiling itself is not in the message: {why}");
-        assert!(!why.contains('%'), "a copy has no size lever, so no size may be offered: {why}");
-    }
-
-    /// The same arithmetic as [`GrowthGuard::no_room_for`] and only the
-    /// suggestion dropped, checked at the boundary in both directions so that
-    /// the two cannot drift into disagreeing about whether a body fits.
-    #[test]
-    fn the_two_refusals_admit_and_refuse_exactly_the_same_bodies() {
-        let guard = GrowthGuard::of(MAX_VOLUME_BYTES / 2.0, 4_000.0);
-        for bytes in [0.0, 1.0, MAX_VOLUME_BYTES / 2.0 - 1.0, MAX_VOLUME_BYTES] {
-            for vertices in [0.0, 1.0, 4_000.0, 4_001.0] {
-                assert_eq!(
-                    guard.no_room_for(bytes, vertices).is_none(),
-                    guard.no_room_for_a_copy(bytes, vertices).is_none(),
-                    "the two disagreed about {bytes} bytes and {vertices} vertices"
-                );
-            }
-        }
     }
 
     /// A copy goes directly below the row it came from, not at the bottom of a

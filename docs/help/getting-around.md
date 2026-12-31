@@ -216,14 +216,25 @@ as it was. A number typed and not entered is not in use yet.
   brush's alone. A brush of the palette sets the size and falloff of the
   tool it becomes, and no other's. Amounts in EFFECT that make the brush
   another family's (Clay's turned to Draw's) bring out that family's
-  size, falloff and strength, and change no tool's. None of these are kept
-  when the application closes, and opening, beginning or importing another
-  sculpt starts every tool but the one in hand afresh, as one not used yet:
-  at the size in hand, which for a sculpt opened is the one it was saved
-  with. The tool in hand keeps its strength and falloff. A brush of the
-  palette that you put down for the mask, **Move** or Paint keeps its own
-  falloff through that too, and has the strength it was kept with, if it
-  was kept with one.
+  size, falloff and strength, and change no tool's.
+- **The next start brings each tool back as you left it**, on the desktop:
+  its size, falloff and strength, though you only picked it and worked with
+  what it had. The falloff and the strength stay whichever sculpt you go on
+  to. A size is in millimetres and goes with the sculpt it was set on: open
+  that sculpt first after a start, and the sizes are there. The sizes of one
+  sculpt are kept, the last one you worked on: once you open another, or set
+  a size on the ball a start begins with, the first one's are gone. Opening
+  another, beginning one, importing a mesh or recovering one after a crash
+  starts the size of every tool afresh, as one not used yet: at the size in
+  hand, which for a sculpt opened or recovered is the one it was saved with.
+  Opening again the sculpt that is open leaves every size as it is.
+- **What you set with a brush of the palette in hand is for *Save* to keep**
+  with that brush. A start begins with Draw, not with the brush you had in
+  hand. If the brush is still in hand when you quit, the tool of its kind is
+  as it was before you took the brush up; if you went on to that tool, it is
+  as you left it. The palette's Draw, Clay and others with a tool's own name
+  are that tool. One is shown as changed where it is not at the numbers it
+  was kept with, and *Revert* puts them back.
 - **[** and **]** change the brush size, and dragging with **S** or **U** held
   changes the size or the weight the bar shows: the strength, the mask's
   strength with the mask in hand, or the opacity in Paint. Each works
@@ -770,12 +781,13 @@ maximised if it was; the file dialogs start in the folder you last opened
 from or saved to; and *scale with model* and LIGHTING are as you left them.
 On Wayland the system puts a window where it likes.
 
-What you set is kept as you set it, and a number you step with the arrow keys
-once you have let it rest for half a second, so a crash after that does not
+What you set is kept as you set it, and a number you step with the arrow keys,
+or a brush you size with **[** and **]**, once you have let it rest for half a
+second, so a crash after that does not
 lose it. *Pooling* and the SpaceMouse's numbers, stepped so, are kept at the
-next thing you do. While something you set cannot be kept, on a full disk say,
-the foot of the window says so and why; it is tried again, and the words go
-once it is kept. If the settings could not be read, the status
+next thing you do, and one of theirs that cannot be kept is said once. While
+anything else you set here cannot be kept, on a full disk say, the foot of the
+window says so and why; it is tried again, and the words go once it is kept. If the settings could not be read, the status
 line says so when HaniSculpt starts, and why, and the file is left as it is. A
 settings file with no `format` line is kept beside the new one under another
 name, which the status line gives.
