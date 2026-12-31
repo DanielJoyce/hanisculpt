@@ -215,8 +215,8 @@ mod tests {
             gain in float_in(0.01..1.0),
             radius in float_in(2.0..30.0),
             centre in (-8.0_f32..8.0, -8.0_f32..8.0, -8.0_f32..8.0),
-            step in prop::option::of((-6.0_f32..6.0, -6.0_f32..6.0, 0.1_f32..6.0)),
-            facing in (-1.0_f32..1.0, -1.0_f32..1.0, 0.1_f32..1.0),
+            step in prop::option::of((-6.0_f32..6.0, -6.0_f32..6.0, float_in(0.1..6.0))),
+            facing in (-1.0_f32..1.0, -1.0_f32..1.0, float_in(0.1..1.0)),
             first in (-30_i32..10, -20_i32..20, -20_i32..20),
             long in 1_usize..=BRICK_DIM,
         ) {
