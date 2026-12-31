@@ -20,12 +20,12 @@
 //! place (issue 346): the cube's card is gone once a face is chosen on it,
 //! and a second press would turn the model on from where the first left it
 //! and clear the undo again.
-
 use hani_core::Facing;
-use iced::widget::{pick_list, row, space, text};
+use iced::widget::{button, column, container, pick_list, row, space, text};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
+use super::cards::{answer_button, modal_layer};
 use crate::message::{FacingMessage, Message};
 use crate::theme;
 
@@ -122,6 +122,100 @@ impl Hani {
         .spacing(theme::S1)
         .align_y(Alignment::Center)
         .into()
+    }
+}
+
+impl Hani {
+    /// What a face of the navigation cube should become, at the cursor.
+    ///
+    /// Fusion's ViewCube right-click menu. The difference worth stating is that
+    /// this turns the MODEL, not the camera: a mesh that arrived lying down
+    /// would still export lying down if all this did was re-aim the view, and
+    /// landing upright on the plate is the whole reason it exists.
+    pub(super) fn cube_menu_card(&self, menu: super::CubeMenu) -> Element<'_, Message> {
+        const WIDTH: f32 = 190.0;
+
+        let choices = hani_core::Facing::ALL.into_iter().fold(
+            column![].spacing(theme::S1),
+            |assembled, facing| {
+                let current = facing == menu.facing;
+                assembled.push(crate::ui::tip(
+                    button(text(crate::navcube::facing_label(facing)).size(theme::CAPTION_SIZE))
+                        .width(Length::Fill)
+                        .style(if current { theme::tool_button_active } else { theme::tool_button })
+                        // The face is already there, so there is nothing to do
+                        // and a button that says so beats one that no-ops.
+                        .on_press_maybe((!current).then_some(Message::OrientFace(facing))),
+                    format!(
+                        "Turn the model so that this face looks {}",
+                        crate::navcube::facing_label(facing).to_lowercase()
+                    ),
+                ))
+            },
+        );
+
+        let body = column![
+            text(format!("{} FACE", crate::navcube::facing_label(menu.facing).to_uppercase()))
+                .size(theme::CAPTION_SIZE)
+                .color(theme::TEXT_MUTE),
+            choices,
+        ]
+        .spacing(theme::S3);
+
+        // Kept on screen by the size it comes out at. The cube lives in the
+        // top right corner, so this one opens against the right edge every
+        // time and is turned about the pointer.
+        super::at_pointer::card(
+            container(body).padding(theme::S4).width(Length::Fixed(WIDTH)).style(theme::menu_card),
+            iced::Point::new(menu.at.x, menu.at.y),
+            super::at_pointer::corner,
+            &self.press_kept,
+        )
+    }
+
+    /// Offer to stand an imported model up.
+    ///
+    /// Modal, and on the same `modal_layer` as the unsaved-work prompt, for
+    /// the reason documented there: a bare `stack!` layer in iced 0.14 lets
+    /// clicks through to the sliders underneath.
+    pub(super) fn orient_prompt_card(&self, up: hani_core::Facing) -> Element<'_, Message> {
+        let card = container(
+            column![
+                text("This model came in lying down").size(theme::TEXT_SIZE).color(theme::TEXT),
+                // Says what was observed, not just what it concluded. The
+                // reader can then judge the guess instead of trusting it.
+                text(format!(
+                    "It stands on a flat base, and that base is now facing {}. \
+                     Mesh files do not state which axis is up, and the model and \
+                     printing worlds disagree, so this is a guess.",
+                    crate::navcube::facing_label(up).to_lowercase()
+                ))
+                .size(theme::CAPTION_SIZE)
+                .color(theme::TEXT_MUTE),
+                row![
+                    crate::ui::tip(
+                        answer_button(
+                            "Stand it up",
+                            Some(Message::OrientPromptAnswered(true)),
+                            theme::tool_button_active
+                        ),
+                        "Nothing is resampled, and the cube turns it back",
+                    ),
+                    answer_button(
+                        "Leave it",
+                        Some(Message::OrientPromptAnswered(false)),
+                        theme::tool_button
+                    ),
+                ]
+                .spacing(theme::S3),
+            ]
+            .spacing(theme::S4),
+        )
+        .padding(theme::S5)
+        .width(Length::Fixed(420.0))
+        .style(theme::menu_card);
+
+        modal_layer(card)
     }
 }
 

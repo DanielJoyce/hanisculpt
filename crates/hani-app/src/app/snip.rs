@@ -542,7 +542,7 @@ impl Hani {
         ]
         .spacing(theme::S3);
         let card = container(body).padding(theme::S5).max_width(720.0).style(theme::menu_card);
-        Some(super::panel::modal_layer(card))
+        Some(super::cards::modal_layer(card))
     }
 }
 

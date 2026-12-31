@@ -128,7 +128,7 @@ impl Hani {
         .padding(theme::S5)
         .max_width(560.0)
         .style(theme::menu_card);
-        super::panel::modal_layer(card)
+        super::cards::modal_layer(card)
     }
 }
 

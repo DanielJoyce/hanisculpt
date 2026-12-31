@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The voxel size and the working size: resampling, scaling the model to a
-//! length, and what the resolution means for a print. Moved out of `app.rs`
+//! length, and what the resolution means for a print; and their panels.
+//! Moved out of `app.rs`
 //! (issue 189).
 
 use super::long_work::{Of, Words, made_then_meshed};
 use super::*;
+use crate::theme;
+use crate::ui::Spec;
+use iced::Element;
+use iced::widget::{button, column, row, text};
 
 /// Roughly what a consumer resin printer resolves in XY, in millimetres.
 ///
@@ -358,6 +363,97 @@ impl Hani {
             "coarse: a filament nozzle would not see the difference"
         };
         format!("{longest:.1} mm across, voxel {voxel_size:.3} mm, {across} voxels wide: {verdict}")
+    }
+}
+
+/// The working size's draft key.
+pub(super) const WORKING_SIZE_KEY: &str = "model.working_size";
+
+impl Hani {
+    /// RESOLUTION: the voxel, halved or doubled. The first half of what
+    /// DETAIL was until issue 270's piece 2; the print size is the other,
+    /// in SIZE AND FACING (`app/model_tab.rs`).
+    ///
+    /// Halving and doubling rather than a free slider: the voxel size sets
+    /// memory by its inverse cube, so a dragged slider would walk a model
+    /// straight past what the mesh pool holds. Two steps make the cost of each
+    /// one obvious.
+    pub(super) fn resolution_panel(&self) -> Element<'_, Message> {
+        let finer = self.doc.voxel_size() / 2.0;
+        let coarser = self.doc.voxel_size() * 2.0;
+
+        column![
+            text(format!("Voxel  {:.3} mm", self.doc.voxel_size()))
+                .size(theme::LABEL_SIZE)
+                .color(theme::TEXT_DIM),
+            row![
+                crate::ui::tip(
+                    button(text("finer").size(theme::LABEL_SIZE))
+                        .style(theme::tool_button)
+                        .on_press_maybe(
+                            (finer >= FINEST_VOXEL_MM).then_some(Message::Resample(finer))
+                        ),
+                    "Halve the voxel: more detail, more memory",
+                ),
+                crate::ui::tip(
+                    button(text("coarser").size(theme::LABEL_SIZE))
+                        .style(theme::tool_button)
+                        .on_press_maybe(
+                            (coarser <= COARSEST_VOXEL_MM).then_some(Message::Resample(coarser))
+                        ),
+                    "Double the voxel: less detail, less memory",
+                ),
+            ]
+            .spacing(theme::S2),
+        ]
+        .spacing(theme::S2)
+        .into()
+    }
+
+    /// The model's longest side, which entered scales the model to it.
+    pub(super) fn working_size(&self) -> crate::ui::Number<'_> {
+        let longest = self.longest_mm();
+        crate::ui::number(
+            &self.drafts,
+            WORKING_SIZE_KEY,
+            "Print size",
+            longest,
+            // What the voxel's range refuses is said, and not held to. It has
+            // no slider to take a step: a tenth is what it is shown to.
+            Spec::millimetres(0.0..=f32::MAX).step(0.1, 1),
+            Message::WorkingSize,
+        )
+        .tip("How long the model's longest side is")
+        .typed_only()
+        .greyed(self.nothing_to_size())
+    }
+
+    /// Why the print size is greyed, when it is.
+    fn nothing_to_size(&self) -> Option<&'static str> {
+        (self.longest_mm() <= 0.0).then_some("There is no model to size")
+    }
+
+    /// The print size, and what the voxel means at it: the second half of
+    /// DETAIL, now the head of SIZE AND FACING.
+    pub(super) fn print_size_panel(&self) -> Element<'_, Message> {
+        let size = self.working_size();
+        let greyed = self.nothing_to_size();
+        let set = crate::ui::tip_unless(
+            button(text("set").size(theme::LABEL_SIZE))
+                .style(theme::tool_button)
+                .on_press_maybe(greyed.is_none().then_some(Message::WorkingSizeSet)),
+            "Scale the model so its longest side is this long",
+            greyed,
+        );
+        column![
+            size.trailing(set),
+            // Scaling is free and changes no voxel, so the only honest thing to
+            // show beside it is what the current resolution MEANS at that size.
+            // Without this the field reads as a detail control, which it is not.
+            text(self.detail_advice()).size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
+        ]
+        .spacing(theme::S2)
+        .into()
     }
 }
 

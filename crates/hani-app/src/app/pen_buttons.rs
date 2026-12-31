@@ -30,8 +30,7 @@
 //!
 //! A release ends what its press began, whatever is up by then and whatever
 //! the button has been set to since.
-
-use iced::widget::{column, pick_list};
+use iced::widget::{column, pick_list, text};
 use iced::{Element, Length};
 use web_time::Instant;
 
@@ -245,7 +244,7 @@ impl Hani {
             .fold(column![].spacing(theme::S2), |rows, button| {
                 rows.push(
                     column![
-                        super::panel::button_row_label(button.label(), self.pen_button_lit(button)),
+                        button_row_label(button.label(), self.pen_button_lit(button)),
                         pick_list(
                             PenAction::ALL,
                             Some(self.pen_buttons.bindings.get(button)),
@@ -259,6 +258,13 @@ impl Hani {
             })
             .into()
     }
+}
+
+/// The label over a button's row in Preferences, in the accent colour while
+/// the button itself is pressed, so that which is which is seen: the
+/// SpaceMouse's, the pen's and the tablet's.
+pub(super) fn button_row_label<'a>(words: String, lit: bool) -> iced::widget::Text<'a> {
+    text(words).size(theme::LABEL_SIZE).color(if lit { theme::ACCENT } else { theme::TEXT_DIM })
 }
 
 #[cfg(test)]
