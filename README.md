@@ -1055,7 +1055,9 @@ rough as a mouse's, and let a stroke that builds up climb its own tipped work.
 
 The **PEN** panel names the tablet it found, shows its pressure range where
 the kernel is what it was read from, and gives a live reading: enough to
-confirm a tablet works in seconds. If it says no tablet was found:
+confirm a tablet works in seconds. Whether pressure is read, its curve and
+whether tilt steers a stroke are kept in `pen.conf`, whatever brush is in
+hand. If it says no tablet was found:
 
 ```fish
 cargo run --release -p hani-app -- --tablets

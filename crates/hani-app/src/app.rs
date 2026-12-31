@@ -208,6 +208,7 @@ mod pen;
 // What the pen's and the tablet's buttons are set to do, and their rows in
 // Preferences. See `app/pen_buttons.rs`.
 mod pen_buttons;
+mod pen_settings;
 // What a pen's stroke leaves, measured. See `app/pen_strokes.rs`.
 mod pen_strokes;
 // Where a frame's time goes. See `app/phases.rs`.
@@ -237,6 +238,7 @@ mod clock;
 mod picture_in_hand;
 // The brush a workspace was left with, whole. See `app/brush_in_hand.rs`.
 mod brush_in_hand;
+mod brush_setup;
 // What an action said, over the prompt of the tool in hand. See
 // `app/said.rs`.
 mod said;
@@ -2259,8 +2261,6 @@ impl Hani {
         app.sketch.look_budget = Some(rows::A_FRAMES_WORTH);
         // And the sketch's settings: `app/sketching.rs`.
         app.sketch.settings = sketching::SketchSettings::kept();
-        // And what the pen's buttons do: `app/pen_buttons.rs`.
-        app.pen_buttons.bindings = crate::pen::PenButtons::kept();
         // The library, and what is new in the folders pictures and maps
         // were kept in before: `app/library.rs`. Here and not in
         // `with_devices`, for the reason the presets are: the tests build
@@ -2646,6 +2646,7 @@ impl Hani {
         // Under the view's lens as kept, the starting ball framed through
         // it (`app/view_lens.rs`), which publishes the camera.
         app.open_under(view_lens::kept(&app.settings), ball_mm);
+        app.pen_as_kept();
         app.refresh_overlay();
         // Before the first message, so the renderer is never acting on an empty
         // hidden set it was never given.
@@ -3324,6 +3325,8 @@ impl Hani {
                 // rail takes up by this message too, are not classic
                 // brushes: each keeps the shape it was left with.
                 self.studio.put_away();
+                // Nor a pattern, which was the last brush's (issue 445).
+                self.brush.pattern = hani_core::Pattern::default();
                 if !matches!(kind, BrushKind::Paint | BrushKind::Move) {
                     self.set_own(self.brush_owners().falloff, |own| {
                         own.round = false;
@@ -4092,9 +4095,7 @@ impl Hani {
             Message::BrushRadiusScaled(factor) => self.radius_stepped(factor),
             Message::PenButton(button, press) => self.pen_button(button, press),
             Message::PenButtonSet(button, action) => self.pen_button_set(button, action),
-            Message::PressureToggled(on) => self.pressure_enabled = on,
-            Message::PressureCurveChanged(curve) => self.pressure_curve = curve,
-            Message::TiltToggled(on) => self.tilt_enabled = on,
+            Message::Pen(message) => self.pen_changed(message),
             Message::ResetPressurePeak => self.tablet.reset_peak(),
             // Taken at the top, past the guards. See `app/pen.rs`.
             Message::PenSample(state) => self.pen_sample(state),

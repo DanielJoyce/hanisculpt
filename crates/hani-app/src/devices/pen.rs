@@ -60,7 +60,7 @@ pub mod layer;
 #[cfg(target_os = "linux")]
 mod seat;
 
-pub use buttons::{DeviceButtons, PenAction, PenButton, PenButtons, PenPress, Routing};
+pub use buttons::{DeviceButtons, PadActions, PenAction, PenButton, PenButtons, PenPress, Routing};
 pub use layer::layer;
 
 /// How far a pen leans at the most this takes it to lean: the tilt at which
@@ -944,7 +944,7 @@ mod tests {
     #[test]
     fn the_third_button_and_the_tablets_are_what_they_are_set_to() {
         let mut buttons = PenButtons { third: PenAction::Middle, ..PenButtons::default() };
-        buttons.pad[1] = PenAction::Run(crate::spacemouse::ButtonAction::Redo);
+        buttons.set(PenButton::Pad(1), PenAction::Run(crate::spacemouse::ButtonAction::Redo));
         let out = routed_steps(
             Routing { buttons, does: DeviceButtons::Act },
             &[
@@ -1061,7 +1061,7 @@ mod tests {
         (any_action(), any_action(), any_action(), any_action(), any_does()).prop_map(
             |(lower, upper, third, pad, does)| {
                 let mut buttons = PenButtons { lower, upper, third, ..PenButtons::default() };
-                buttons.pad[0] = pad;
+                buttons.set(PenButton::Pad(0), pad);
                 Routing { buttons, does }
             },
         )

@@ -659,7 +659,15 @@ fn a_file_of_ours_with_a_setting_above_its_format_line_is_read_and_written_by_li
 /// reaches the write path. A module ported to the store is added here.
 #[test]
 fn the_store_and_what_is_ported_do_in_a_test_what_they_do_for_a_person() {
-    let ported = ["app/cores.rs", "app/ui_scale.rs", "app/dock_width.rs", "app/view_lens.rs"];
+    let ported = [
+        "app/cores.rs",
+        "app/ui_scale.rs",
+        "app/dock_width.rs",
+        "app/view_lens.rs",
+        "app/pen_buttons.rs",
+        "app/pen_settings.rs",
+        "devices/pen/buttons.rs",
+    ];
     let code = crate::ui::tests::application_code();
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut read = 0;

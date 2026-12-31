@@ -35,10 +35,12 @@
 //! between them.
 //!
 //! ```text
+//! format = 1
 //! Fine crease = brush:Draw, push:-0.6, pinch:1, size:1.5, strength:0.3, lazy:12
 //! Scrape = brush:Clay, plane:-0.15, side:Cut
 //! Rivet row = brush:Draw, size:1, stamp:Rivet, along:1.5
 //! Stitches = brush:Draw, tip:Bar, buildup:off, dabs:1, size:1.5, strength:0.6
+//! Hide = brush:Clay, pattern:Scales, feature:2, depth:0.7
 //! Pipe = brush:Draw, add:Cable, join:3, lift:1, start:Flange, end:Flange
 //! ```
 //!
@@ -56,15 +58,17 @@
 //! avoiding is a typo in one setting throwing away a brush, or a typed
 //! `size:900` costing a second a stamp.
 //!
+//! A file whose first line of settings is not `format = 1` is of another
+//! version, or no brush file: it is not read, the status line says so, and it
+//! is not written over.
+//!
 //! # What a brush does not hold
 //!
 //! * **A stamp picture's file.** A brush kept with one of the user's own
 //!   pictures names it, and the picture is kept beside the brushes, as a
 //!   map is (`app/brush_pictures.rs`). The pictures that come with the
-//!   application are held by name too. Only a brush written by hand, or
-//!   from before pictures were kept, says "the picture in hand".
-//! * **A surface pattern**, which is a dozen settings of its own with its
-//!   own panel.
+//!   application are held by name too. Only a brush written by hand says
+//!   "the picture in hand".
 //! * **The paint brush's colour and touch**, which belong to the paint
 //!   rack.
 
@@ -72,14 +76,17 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use contracts::debug_ensures;
-use hani_core::BrushKind;
 use hani_core::brush::alpha::BuiltIn;
 use hani_core::brush::compound::{Actions, MOST_PLATEAU, Profile, Shape, Side};
 use hani_core::solid::{BuiltInMap, End, Form, MOST_BLEND};
+use hani_core::{BrushKind, MAX_SCALE_MM, Pattern, PatternKind};
 
 use super::adding::{DEFAULT_BLEND, Kind, LIFT_RANGE, MAP, MODELS, SAG_RANGE, Setup};
+use super::brush_setup::{BrushSetup, settled_pattern};
 use super::maps::MapOf;
 use super::models::{MOST_MODELS, Model, SIMPLE_SHAPES, simple_shapes};
+use super::pattern_controls::DEPTH_RANGE;
+use super::status::Status;
 use super::studio::{ALONG_RANGE, HEIGHT_RANGE, LAZY_RANGE, SIZE_RANGE};
 use super::{MIN_RADIUS_MM, MIN_STRENGTH, most_strength};
 use crate::paths::Places;
@@ -125,8 +132,10 @@ pub(super) struct Preset {
     /// [`Actions::family`]. Whether Ctrl turns it round is what the amounts
     /// say ([`Actions::is_directional`]).
     pub kind: BrushKind,
-    /// What the brush does, where that is not what `kind` does.
-    pub custom: Option<Actions>,
+    /// What it does and how its stroke goes. A brush has amounts of its own
+    /// or the stamp and not both, and only a brush on the field lays one
+    /// layer or is set down in dabs: the stamp has `along`.
+    pub setup: BrushSetup,
     /// The cross-section of its stroke.
     pub profile: Profile,
     /// How big, or nothing for a brush that leaves the size in hand.
@@ -145,15 +154,6 @@ pub(super) struct Preset {
     /// stamp, which is a picture already, and for the two classic brushes
     /// that are not brushes on the field.
     pub tip: Option<StampOf>,
-    /// Whether every stamp works on what the last one left, so that a
-    /// stroke is taller where it dwelt or crossed itself, which is how a
-    /// brush has always worked; or, `false`, a stroke lays one layer. Only
-    /// a brush on the field can lay one.
-    pub build_up: bool,
-    /// How far apart the brush is set down along a stroke, in its own
-    /// widths, or nothing for a line. Nothing for the stamp, which has
-    /// `along`.
-    pub dabs: f32,
     /// A brush that adds (a shape, a cable) and does not move the surface
     /// that is there: `app/adding.rs`. With one of these the brush is
     /// nothing else: no amounts, no stamp, no tip, no lead.
@@ -164,8 +164,6 @@ pub(super) struct Preset {
     /// names one of the five shapes and no models holds those five, which
     /// is what *Simple shapes* is.
     pub models: Vec<Model>,
-    pub lazy_px: f32,
-    pub size_from_pressure: f32,
 }
 
 /// The amounts a line of the file may give, in the order
@@ -179,20 +177,22 @@ impl Preset {
         Self {
             name: name.to_string(),
             kind: BrushKind::Draw,
-            custom: None,
+            setup: BrushSetup::default(),
             profile: Profile::default(),
             size_mm: None,
             strength: None,
             stamp: None,
             along: 0.0,
             tip: None,
-            build_up: true,
-            dabs: 0.0,
             add: None,
             models: Vec::new(),
-            lazy_px: 0.0,
-            size_from_pressure: 0.0,
         }
+    }
+
+    /// `self` with `change` made to its setup.
+    fn with(mut self, change: impl FnOnce(&mut BrushSetup)) -> Self {
+        change(&mut self.setup);
+        self
     }
 
     /// A brush that adds, under `name`.
@@ -215,7 +215,7 @@ impl Preset {
 
     /// A brush that does `actions`, under `name`.
     fn doing(name: &str, actions: Actions) -> Self {
-        Self { custom: Some(actions), ..Self::plain(name) }.settled()
+        Self::plain(name).with(|setup| setup.custom = Some(actions)).settled()
     }
 
     /// This preset with the things a preset keeps true of itself made
@@ -239,22 +239,28 @@ impl Preset {
         }
         self.models.clear();
         if self.stamp.is_some() {
-            self.custom = None;
+            self.setup.custom = None;
             self.tip = None;
         } else {
             self.along = 0.0;
         }
-        if self.stamp.is_some() || (self.custom.is_none() && Actions::of(self.kind).is_none()) {
+        if self.stamp.is_some() || (self.setup.custom.is_none() && Actions::of(self.kind).is_none())
+        {
             self.tip = None;
-            self.build_up = true;
-            self.dabs = 0.0;
+            self.setup.build_up = true;
+            self.setup.dabs = 0.0;
         }
-        self.dabs = if self.dabs > 0.0 {
-            self.dabs.clamp(*ALONG_RANGE.start(), *ALONG_RANGE.end())
+        self.setup.pattern = if self.reads_a_pattern() {
+            settled_pattern(self.setup.pattern)
+        } else {
+            Pattern::default()
+        };
+        self.setup.dabs = if self.setup.dabs > 0.0 {
+            self.setup.dabs.clamp(*ALONG_RANGE.start(), *ALONG_RANGE.end())
         } else {
             0.0
         };
-        if let Some(actions) = self.custom {
+        if let Some(actions) = self.setup.custom {
             let mut actions = actions.legal();
             // A plane nothing is levelled to is no setting at all, and two
             // brushes that differ only in one are the same brush.
@@ -263,13 +269,20 @@ impl Preset {
                 actions.side = Side::Both;
             }
             self.kind = actions.family();
-            self.custom = (Actions::of(self.kind) != Some(actions)).then_some(actions);
+            self.setup.custom = (Actions::of(self.kind) != Some(actions)).then_some(actions);
         }
         self.strength = self.strength.map(|strength| strength.min(most_strength(self.kind)));
         let plateau = self.profile.plateau;
         self.profile.plateau =
             if plateau.is_finite() { plateau.clamp(0.0, MOST_PLATEAU) } else { 0.0 };
         self
+    }
+
+    /// Whether its strokes read a surface pattern, as `ToolInHand::reads`
+    /// has it: a brush on the field and the paint brush do, and Move, a
+    /// stamp and a brush that adds do not.
+    fn reads_a_pattern(&self) -> bool {
+        self.stamp.is_none() && self.add.is_none() && self.kind != BrushKind::Move
     }
 
     /// Whether the preset is one [`Preset::settled`] would leave alone:
@@ -279,23 +292,27 @@ impl Preset {
     /// * a stamp has no amounts of its own, and only a stamp is in a row;
     /// * only a brush on the field has a picture across its tip, lays one
     ///   layer, or is set down in dabs, and dabs are a width apart or so;
+    /// * only a brush that reads a pattern has one, its numbers within what
+    ///   one can have;
     /// * the plateau is within what a profile can have;
     /// * a brush that adds is nothing else, and its setup is settled.
     ///
     /// Two presets that are the same brush are then equal, which is what
     /// the palette lights its buttons by.
     pub fn is_settled(&self) -> bool {
-        let amounts = self.custom.is_none_or(|actions| {
+        let amounts = self.setup.custom.is_none_or(|actions| {
             actions.is_legal()
                 && actions.family() == self.kind
                 && Actions::of(self.kind) != Some(actions)
                 && (actions.level != 0.0 || (actions.plane == 0.0 && actions.side == Side::Both))
         });
-        let stamp = if self.stamp.is_some() { self.custom.is_none() } else { self.along == 0.0 };
-        let on_the_field =
-            self.stamp.is_none() && (self.custom.is_some() || Actions::of(self.kind).is_some());
-        let tip = on_the_field || (self.tip.is_none() && self.build_up && self.dabs == 0.0);
-        let dabs = self.dabs == 0.0 || ALONG_RANGE.contains(&self.dabs);
+        let stamp =
+            if self.stamp.is_some() { self.setup.custom.is_none() } else { self.along == 0.0 };
+        let on_the_field = self.stamp.is_none()
+            && (self.setup.custom.is_some() || Actions::of(self.kind).is_some());
+        let tip =
+            on_the_field || (self.tip.is_none() && self.setup.build_up && self.setup.dabs == 0.0);
+        let dabs = self.setup.dabs == 0.0 || ALONG_RANGE.contains(&self.setup.dabs);
         let adds = match self.add {
             None => self.models.is_empty(),
             Some(setup) => {
@@ -311,8 +328,15 @@ impl Preset {
                         }
             }
         };
+        let pattern = self.setup.pattern
+            == if self.reads_a_pattern() {
+                settled_pattern(self.setup.pattern)
+            } else {
+                Pattern::default()
+            };
         amounts
             && stamp
+            && pattern
             && tip
             && dabs
             && adds
@@ -324,18 +348,14 @@ impl Preset {
     /// only where this brush says what they are.
     pub fn is(&self, now: &Preset) -> bool {
         self.kind == now.kind
-            && self.custom == now.custom
+            && self.setup == now.setup
             && self.profile == now.profile
             && self.size_mm.is_none_or(|size| Some(size) == now.size_mm)
             && self.strength.is_none_or(|strength| Some(strength) == now.strength)
             && self.stamp == now.stamp
             && self.along == now.along
             && self.tip == now.tip
-            && self.build_up == now.build_up
-            && self.dabs == now.dabs
             && self.adds_as(now)
-            && self.lazy_px == now.lazy_px
-            && self.size_from_pressure == now.size_from_pressure
     }
 
     /// Whether this brush adds what `now` adds. **Which of an insert
@@ -385,7 +405,7 @@ impl Preset {
     /// The settings half of a line of the file.
     fn settings(&self) -> String {
         let mut fields = vec![format!("brush:{}", self.kind.label())];
-        if let (Some(actions), Some(classic)) = (self.custom, Actions::of(self.kind)) {
+        if let (Some(actions), Some(classic)) = (self.setup.custom, Actions::of(self.kind)) {
             // What differs from the classic brush the line names.
             let (mine, its) = (Self::amounts(&actions), Self::amounts(&classic));
             for (index, key) in AMOUNTS.into_iter().enumerate() {
@@ -459,11 +479,11 @@ impl Preset {
                 fields.push(format!("sag:{}", setup.sag));
             }
         }
-        if !self.build_up {
+        if !self.setup.build_up {
             fields.push(format!("buildup:{OFF}"));
         }
-        if self.dabs > 0.0 {
-            fields.push(format!("dabs:{}", self.dabs));
+        if self.setup.dabs > 0.0 {
+            fields.push(format!("dabs:{}", self.setup.dabs));
         }
         if let Some((stamp, height)) = self.stamp {
             let picture = pictured(stamp);
@@ -473,11 +493,17 @@ impl Preset {
                 fields.push(format!("along:{}", self.along));
             }
         }
-        if self.lazy_px > 0.0 {
-            fields.push(format!("lazy:{}", self.lazy_px));
+        if self.setup.lazy_px > 0.0 {
+            fields.push(format!("lazy:{}", self.setup.lazy_px));
         }
-        if self.size_from_pressure > 0.0 {
-            fields.push(format!("pressure:{}", self.size_from_pressure));
+        if self.setup.size_from_pressure > 0.0 {
+            fields.push(format!("pressure:{}", self.setup.size_from_pressure));
+        }
+        let Pattern { kind, scale_mm, depth } = self.setup.pattern;
+        if kind != PatternKind::None {
+            fields.push(format!("pattern:{}", kind.label()));
+            fields.push(format!("feature:{scale_mm}"));
+            fields.push(format!("depth:{depth}"));
         }
         fields.join(", ")
     }
@@ -494,7 +520,6 @@ impl Preset {
         let mut add = Adding::default();
         let mut amounts: [Option<f32>; 7] = [None; 7];
         let mut side = None;
-        let mut crease = false;
         for field in settings.split(',') {
             let Some((key, value)) = field.split_once(':') else {
                 continue;
@@ -528,8 +553,6 @@ impl Preset {
                     }
                 }
                 "side" => side = Side::ALL.into_iter().find(|side| named(side.label())).or(side),
-                // How a crease was said before a brush had amounts.
-                "studio" => crease |= named("Crease"),
                 "size" => self.size_mm = number(MIN_RADIUS_MM..=BIGGEST_MM).or(self.size_mm),
                 "strength" => {
                     self.strength = number(MIN_STRENGTH..=f32::MAX).or(self.strength);
@@ -612,14 +635,14 @@ impl Preset {
                 }
                 "buildup" => {
                     if named(OFF) {
-                        self.build_up = false;
+                        self.setup.build_up = false;
                     } else if named("on") {
-                        self.build_up = true;
+                        self.setup.build_up = true;
                     }
                 }
                 "dabs" => {
                     if let Some(widths) = number(ALONG_RANGE) {
-                        self.dabs = widths;
+                        self.setup.dabs = widths;
                     }
                 }
                 "height" => height = number(HEIGHT_RANGE).or(height),
@@ -630,12 +653,27 @@ impl Preset {
                 }
                 "lazy" => {
                     if let Some(pixels) = number(LAZY_RANGE) {
-                        self.lazy_px = pixels;
+                        self.setup.lazy_px = pixels;
                     }
                 }
                 "pressure" => {
                     if let Some(share) = number(SIZE_RANGE) {
-                        self.size_from_pressure = share;
+                        self.setup.size_from_pressure = share;
+                    }
+                }
+                "pattern" => {
+                    let kind = PatternKind::ALL.into_iter().find(|kind| named(kind.label()));
+                    let pattern = &mut self.setup.pattern;
+                    pattern.kind = kind.unwrap_or(pattern.kind);
+                }
+                "feature" => {
+                    if let Some(scale_mm) = number(MIN_RADIUS_MM..=MAX_SCALE_MM) {
+                        self.setup.pattern.scale_mm = scale_mm;
+                    }
+                }
+                "depth" => {
+                    if let Some(depth) = number(DEPTH_RANGE) {
+                        self.setup.pattern.depth = depth;
                     }
                 }
                 _ => {}
@@ -674,9 +712,8 @@ impl Preset {
         // The amounts, laid over what the brush the line names does. A
         // line that names one of the two that do nothing to the field and
         // then gives amounts is a brush of those amounts.
-        if crease || side.is_some() || amounts.iter().any(Option::is_some) {
-            let mut actions =
-                if crease { Actions::CREASE } else { Actions::of(self.kind).unwrap_or_default() };
+        if side.is_some() || amounts.iter().any(Option::is_some) {
+            let mut actions = Actions::of(self.kind).unwrap_or_default();
             let [push, inflate, pinch, smooth, level, plane, gather] = amounts;
             actions.gather = gather.unwrap_or(actions.gather);
             actions.push = push.unwrap_or(actions.push);
@@ -686,7 +723,7 @@ impl Preset {
             actions.level = level.unwrap_or(actions.level);
             actions.plane = plane.unwrap_or(actions.plane);
             actions.side = side.unwrap_or(actions.side);
-            self.custom = Some(actions);
+            self.setup.custom = Some(actions);
         }
         self.settled()
     }
@@ -701,7 +738,7 @@ impl Preset {
 /// amounts themselves where they are not just what that brush does.
 pub(super) fn held(actions: Actions) -> (BrushKind, Option<Actions>) {
     let preset = Preset::doing("", actions);
-    (preset.kind, preset.custom)
+    (preset.kind, preset.setup.custom)
 }
 
 /// How a preset's line says what is added is a body of its own:
@@ -866,33 +903,30 @@ pub(super) fn core() -> &'static [Preset] {
             Preset {
                 size_mm: Some(1.5),
                 strength: Some(0.3),
-                lazy_px: 12.0,
                 ..Preset::doing("Fine crease", Actions::CREASE)
-            },
-            Preset { size_mm: Some(2.0), lazy_px: 30.0, ..Preset::plain("Long line") },
+            }
+            .with(|setup| setup.lazy_px = 12.0),
+            Preset { size_mm: Some(2.0), ..Preset::plain("Long line") }
+                .with(|setup| setup.lazy_px = 30.0),
             stamp("Rivets", BuiltIn::Rivet),
             Preset { size_mm: Some(1.0), along: 1.5, ..stamp("Rivet row", BuiltIn::Rivet) },
             Preset { size_mm: Some(2.0), along: 0.5, ..stamp("Scales", BuiltIn::Scale) },
             // One layer a stroke, as tall as the strength says however
             // long the brush dwells.
-            Preset { build_up: false, ..Preset::plain("Layer") },
+            Preset::plain("Layer").with(|setup| setup.build_up = false),
             // Clay that does not build on itself: a strip of one
             // thickness, at a strength that reaches its plane.
-            Preset {
-                build_up: false,
-                strength: Some(0.3),
-                ..Preset::classic("Clay strips", BrushKind::Clay)
-            },
+            Preset { strength: Some(0.3), ..Preset::classic("Clay strips", BrushKind::Clay) }
+                .with(|setup| setup.build_up = false),
             // A picture across the tip, set down a width apart, a layer
             // each: a bar across the stroke every so often.
             Preset {
                 tip: Some(StampOf::BuiltIn(BuiltIn::Bar)),
-                build_up: false,
-                dabs: 1.0,
                 size_mm: Some(1.5),
                 strength: Some(0.6),
                 ..Preset::plain("Stitches")
-            },
+            }
+            .with(|setup| (setup.build_up, setup.dabs) = (false, 1.0)),
             // The brushes that add (`app/adding.rs`): a shape set down by
             // a drag, a cable laid or hung. Each joined softly.
             //
@@ -1005,6 +1039,9 @@ pub(super) enum Place {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct Presets {
     pub list: Vec<Preset>,
+    /// Why each file that could not be read was not, as the status line
+    /// says it. None of them is written over.
+    pub unread: Vec<String>,
 }
 
 impl Presets {
@@ -1027,27 +1064,47 @@ impl Presets {
         palette
     }
 
-    /// Read brushes out of the text of a file.
+    /// Read brushes out of the text of a file, or why it is not one:
+    /// [`brushes_of`].
     ///
     /// A name used twice is one brush, the later line's.
-    pub fn parse(text: &str) -> Self {
+    #[cfg(test)]
+    pub fn parse(text: &str) -> Result<Self, Unread> {
+        Ok(Self::of(brushes_of(text)?))
+    }
+
+    /// These brushes, as a file's: a name used twice is one brush, the
+    /// later line's.
+    #[cfg(test)]
+    fn of(brushes: Vec<Preset>) -> Self {
         let mut presets = Self::default();
-        for preset in lines_of(text) {
+        for preset in brushes {
             presets.put(preset);
         }
         presets
     }
 
+    /// The brushes of lines with no heading over them.
+    #[cfg(test)]
+    pub fn of_lines(text: &str) -> Self {
+        Self::of(lines_of(text).collect())
+    }
+
+    /// What there is to say of the files that were not read: a refusal, or
+    /// nothing.
+    pub fn unread_said(&self) -> Status {
+        let Some((first, more)) = self.unread.split_first() else {
+            return Status::default();
+        };
+        Status::refused(match more.len() {
+            0 => format!("brushes not read: {first}"),
+            count => format!("brushes not read: {first}, and {count} more"),
+        })
+    }
+
     /// The text of a file that holds these brushes.
     pub fn to_config(&self) -> String {
-        let mut text = String::from(
-            "# A HaniSculpt brush: its name, then its settings.\n\
-             # Safe to edit by hand, and to hand to somebody else.\n",
-        );
-        for preset in &self.list {
-            text.push_str(&preset.line());
-        }
-        text
+        config_of(&self.list)
     }
 
     /// Keep a brush: in place of the one with its name, or where its name
@@ -1117,11 +1174,16 @@ impl Presets {
             return presets;
         };
         for file in files_in(directory) {
-            let Ok(text) = std::fs::read_to_string(&file) else {
-                continue;
-            };
-            for preset in Self::parse(&text).list {
-                presets.put(preset);
+            match read(&file) {
+                Ok(held) => {
+                    for preset in held {
+                        presets.put(preset);
+                    }
+                }
+                Err(why) => {
+                    let called = file.file_name().unwrap_or_default().to_string_lossy();
+                    presets.unread.push(format!("{} {why}", crate::files::shown(&called)));
+                }
             }
         }
         presets
@@ -1144,11 +1206,79 @@ impl Presets {
     }
 }
 
-/// The brushes of the text of a file, one a line in the order they are
-/// written, two of one name both among them.
+/// The layout of a brush file: a `format` line, which is its first entry,
+/// then a brush a line. Changed when a line comes to mean something else,
+/// and then a file of the old number is not read (no reader of an old
+/// layout is kept).
+const FORMAT: u32 = 1;
+
+/// What the first entry of a brush file is called, as in the settings'
+/// files (`settings.rs`). A brush may have the name: it is not the first.
+const FORMAT_KEY: &str = "format";
+
+/// The text of a file that holds `brushes`, in that order.
+fn config_of(brushes: &[Preset]) -> String {
+    let mut text = format!(
+        "# A HaniSculpt brush: its name, then its settings.\n\
+         # Safe to edit by hand, and to hand to somebody else.\n\
+         {FORMAT_KEY} = {FORMAT}\n",
+    );
+    for preset in brushes {
+        text.push_str(&preset.line());
+    }
+    text
+}
+
+/// Why a brush file is not read, said after its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Unread {
+    /// Its `format` is a later build's.
+    Newer,
+    /// Its first entry is no `format` line, or one that is no number or an
+    /// older build's.
+    NotOurs,
+    /// It is not text, or could not be opened.
+    Failed(String),
+}
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unread::Newer => write!(out, "is from a newer version"),
+            Unread::NotOurs => write!(out, "does not begin with {FORMAT_KEY} = {FORMAT}"),
+            Unread::Failed(why) => write!(out, "could not be read: {why}"),
+        }
+    }
+}
+
+/// The brushes of the text of a file, in the order they are written, two of
+/// one name both among them; or why it is not a brush file of this build's.
+pub(super) fn brushes_of(text: &str) -> Result<Vec<Preset>, Unread> {
+    let mut entries = crate::paths::entries(text);
+    let (_, format) =
+        entries.next().filter(|(key, _)| *key == FORMAT_KEY).ok_or(Unread::NotOurs)?;
+    match format.parse::<u32>() {
+        Ok(FORMAT) => Ok(brushes(entries).collect()),
+        Ok(newer) if newer > FORMAT => Err(Unread::Newer),
+        _ => Err(Unread::NotOurs),
+    }
+}
+
+/// The brushes of the file at `path`, as [`brushes_of`] has them.
+fn read(path: &Path) -> Result<Vec<Preset>, Unread> {
+    let text = std::fs::read_to_string(path).map_err(|why| Unread::Failed(why.to_string()))?;
+    brushes_of(&text)
+}
+
+/// A brush for each entry that has a name one can have.
+fn brushes<'a>(entries: impl Iterator<Item = (&'a str, &'a str)>) -> impl Iterator<Item = Preset> {
+    entries.filter_map(|(key, value)| Some(Preset::plain(&named(key)?).take(value)))
+}
+
+/// The brushes of lines with no heading over them, for a test.
+#[cfg(test)]
 pub(super) fn lines_of(text: &str) -> impl Iterator<Item = Preset> + '_ {
-    crate::paths::entries(text)
-        .filter_map(|(key, value)| Some(Preset::plain(&named(key)?).take(value)))
+    brushes(crate::paths::entries(text))
 }
 
 /// Whether one name comes before another on the palette: by its letters
@@ -1206,20 +1336,24 @@ fn strike_but(directory: &Path, name: &str, kept: Option<&Path>) -> Result<(), S
         if Some(file.as_path()) == kept {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&file) else {
+        // One that is not read is not written over.
+        let Ok(mut held) = read(&file) else {
             continue;
         };
-        let mut held = Presets::parse(&text);
-        if held.remove(name).is_none() {
+        // Every other brush of the file, though it has more than the palette
+        // shows ([`MAX_PRESETS`]).
+        let all = held.len();
+        held.retain(|preset| preset.name != name);
+        if held.len() == all {
             continue;
         }
-        if held.list.is_empty() {
+        if held.is_empty() {
             std::fs::remove_file(&file).map_err(|why| {
                 let called = file.file_name().unwrap_or_default().to_string_lossy();
                 format!("could not take away {called}: {why}")
             })?;
         } else {
-            crate::files::write_replacing(&file, held.to_config().as_bytes())?;
+            crate::files::write_replacing(&file, config_of(&held).as_bytes())?;
         }
     }
     Ok(())
@@ -1238,10 +1372,7 @@ fn strike_but(directory: &Path, name: &str, kept: Option<&Path>) -> Result<(), S
 /// second is given a number after it and does not write over the first.
 fn write_in(directory: &Path, preset: &Preset) -> Result<(), String> {
     let alone = |file: &PathBuf| {
-        std::fs::read_to_string(file).is_ok_and(|text| {
-            let held = Presets::parse(&text);
-            held.list.len() == 1 && held.list[0].name == preset.name
-        })
+        read(file).is_ok_and(|held| matches!(&held[..], [one] if one.name == preset.name))
     };
     let stem = stem_of(&preset.name);
     let file = files_in(directory).into_iter().find(alone).unwrap_or_else(|| {
@@ -1253,7 +1384,7 @@ fn write_in(directory: &Path, preset: &Preset) -> Result<(), String> {
             .find(|file| !file.exists())
             .expect("a count that has no end")
     });
-    let text = Presets { list: vec![preset.clone()] }.to_config();
+    let text = Presets { list: vec![preset.clone()], unread: Vec::new() }.to_config();
     crate::files::write_replacing(&file, text.as_bytes())?;
     strike_but(directory, &preset.name, Some(&file))
 }
@@ -1271,13 +1402,17 @@ mod tests {
     #[test]
     fn a_brush_whose_write_fails_is_still_on_disk() {
         let directory = Scratch::new("brush-write-fails");
-        let pack = Presets { list: vec![full("Crease"), full("Other")] };
+        let pack = Presets { list: vec![full("Crease"), full("Other")], unread: Vec::new() };
         std::fs::write(directory.join("pack.brush"), pack.to_config()).unwrap();
         let _blocked = crate::files::InTheWay::of(&directory.join("crease.brush"));
         let why = write_in(&directory, &full("Crease")).expect_err("written through a folder");
         assert!(why.starts_with("crease.brush: "), "{why}");
         let back = Presets::load_from(Some(&*directory));
-        assert_eq!(back, Presets::parse(&pack.to_config()), "a write that failed changed the pack");
+        assert_eq!(
+            back,
+            Presets::parse(&pack.to_config()).unwrap(),
+            "a write that failed changed the pack"
+        );
         assert!(back.list.iter().any(|held| held.name == "Crease"), "the brush was lost");
     }
 
@@ -1293,7 +1428,7 @@ mod tests {
         let file = directory.join("crease.brush");
         let before = std::fs::read_to_string(&file).unwrap();
         let _blocked = crate::files::InTheWay::of(&directory.join("crease.brush"));
-        let changed = Preset { lazy_px: 40.0, ..crease.clone() };
+        let changed = crease.clone().with(|setup| setup.lazy_px = 40.0);
         let why = write_in(&directory, &changed).expect_err("written through a folder");
         assert!(why.starts_with("crease.brush: "), "{why}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
@@ -1305,28 +1440,30 @@ mod tests {
         Preset {
             name: name.to_string(),
             kind: BrushKind::Clay,
-            custom: None,
+            setup: BrushSetup { lazy_px: 17.5, size_from_pressure: 0.4, ..BrushSetup::default() },
             profile: Profile { shape: Shape::Sharp, plateau: 0.4 },
             size_mm: Some(4.25),
             strength: Some(0.33),
             stamp: Some((StampOf::BuiltIn(BuiltIn::Scale), 0.6)),
             along: 2.5,
             tip: None,
-            build_up: true,
-            dabs: 0.0,
             add: None,
             models: Vec::new(),
-            lazy_px: 17.5,
-            size_from_pressure: 0.4,
         }
     }
 
     /// The same, as a brush on the field with amounts of its own, a
-    /// picture across its tip, one layer a stroke, in dabs.
+    /// picture across its tip and a pattern, one layer a stroke, in dabs.
     fn made(name: &str, actions: Actions) -> Preset {
         let tip = Some(StampOf::BuiltIn(BuiltIn::Star));
-        let of_its_own = Preset { stamp: None, custom: Some(actions), tip, ..full(name) };
-        Preset { build_up: false, dabs: 1.5, ..of_its_own }.settled()
+        let setup = BrushSetup {
+            custom: Some(actions),
+            pattern: Pattern { kind: PatternKind::Weave, scale_mm: 3.25, depth: 0.45 },
+            build_up: false,
+            dabs: 1.5,
+            ..full(name).setup
+        };
+        Preset { stamp: None, setup, tip, ..full(name) }.settled()
     }
 
     /// Brushes written and read back are the brushes that were written:
@@ -1397,17 +1534,17 @@ mod tests {
             assert!(preset.is_settled(), "{preset:?}");
             assert!(presets.put(preset));
         }
-        let back = Presets::parse(&presets.to_config());
+        let back = Presets::parse(&presets.to_config()).unwrap();
         assert_eq!(back, presets);
         // Controls: the fixture is not all defaults, so "it came back" is
         // not "nothing was read and the defaults matched", and the amounts
         // really are amounts of their own.
         assert!(!Preset::plain("").is(&full("")));
-        assert!(presets.list.iter().filter(|preset| preset.custom.is_some()).count() >= 6);
+        assert!(presets.list.iter().filter(|preset| preset.setup.custom.is_some()).count() >= 6);
         // And the brushes that come with the application are themselves
         // lines that read back.
         for came in core() {
-            assert_eq!(Presets::parse(&came.line()).list, vec![came.clone()], "{}", came.name);
+            assert_eq!(Presets::of_lines(&came.line()).list, vec![came.clone()], "{}", came.name);
         }
     }
 
@@ -1427,10 +1564,10 @@ mod tests {
         ];
         for (index, kind) in plain {
             assert_eq!(came[index].kind, kind, "key {} is not {kind:?}", index + 1);
-            assert!(came[index].custom.is_none(), "key {} is not plain {kind:?}", index + 1);
+            assert!(came[index].setup.custom.is_none(), "key {} is not plain {kind:?}", index + 1);
         }
         assert_eq!(came[4].name, "Pinch");
-        assert_eq!(came[4].custom, Some(Actions::GATHER), "key 5 is the true pinch");
+        assert_eq!(came[4].setup.custom, Some(Actions::GATHER), "key 5 is the true pinch");
         assert!(crate::viewport::KEYED_BRUSHES <= came.len());
     }
 
@@ -1497,7 +1634,7 @@ mod tests {
         // And the ones that cost only their settings do what they say.
         let does = |name: &str| {
             let preset = came.iter().find(|preset| preset.name == name).expect(name);
-            preset.custom.or_else(|| Actions::of(preset.kind)).expect("a field brush")
+            preset.setup.custom.or_else(|| Actions::of(preset.kind)).expect("a field brush")
         };
         assert_eq!(does("Crease"), Actions::CREASE);
         assert_eq!(does("Fine crease"), Actions::CREASE);
@@ -1514,7 +1651,7 @@ mod tests {
     /// brush had amounts still reads as the brush it was.
     #[test]
     fn every_brush_shape_side_and_picture_can_be_named() {
-        let read = |line: &str| Presets::parse(line).list.remove(0);
+        let read = |line: &str| Presets::of_lines(line).list.remove(0);
         for kind in BrushKind::ALL {
             let line = format!("a = brush:{}", kind.label().to_uppercase());
             assert_eq!(read(&line), Preset::classic("a", kind), "{line}");
@@ -1525,7 +1662,7 @@ mod tests {
         }
         for side in Side::ALL {
             let line = format!("a = brush:Clay, side:{}", side.label().to_uppercase());
-            let actions = read(&line).custom.unwrap_or(Actions::CLAY);
+            let actions = read(&line).setup.custom.unwrap_or(Actions::CLAY);
             assert_eq!(actions, Actions { side, ..Actions::CLAY }, "{line}");
         }
         for kind in BuiltIn::ALL {
@@ -1551,13 +1688,16 @@ mod tests {
         assert_eq!(read("a = stamp:Sc\tale").stamp, None);
         // One layer a stroke, and dabs, are a brush on the field's too.
         let layered = read("a = buildup:OFF, dabs:2");
-        assert_eq!((layered.build_up, layered.dabs), (false, 2.0));
-        assert!(read("a = buildup:off, buildup:on").build_up);
-        assert!(read("a = buildup:sometimes").build_up, "a setting that made no sense was taken");
+        assert_eq!((layered.setup.build_up, layered.setup.dabs), (false, 2.0));
+        assert!(read("a = buildup:off, buildup:on").setup.build_up);
+        assert!(
+            read("a = buildup:sometimes").setup.build_up,
+            "a setting that made no sense was taken"
+        );
         let stamp = read("a = stamp:Dome, buildup:off, dabs:2");
-        assert_eq!((stamp.build_up, stamp.dabs), (true, 0.0));
-        assert_eq!(read("a = dabs:0.1").dabs, *ALONG_RANGE.start());
-        assert_eq!(read("a = dabs:99").dabs, *ALONG_RANGE.end());
+        assert_eq!((stamp.setup.build_up, stamp.setup.dabs), (true, 0.0));
+        assert_eq!(read("a = dabs:0.1").setup.dabs, *ALONG_RANGE.start());
+        assert_eq!(read("a = dabs:99").setup.dabs, *ALONG_RANGE.end());
         // A brush that adds: every kind a file can name, its settings in
         // any order, and nothing of an ordinary brush left on the line.
         for kind in Kind::kept() {
@@ -1586,7 +1726,7 @@ mod tests {
         let setup = pipe.add.expect("a brush that adds");
         assert_eq!((setup.start, setup.end, setup.separate), (End::Flange, End::Collar, true));
         assert_eq!(setup.sag, 0.0, "a cable that is laid does not sag");
-        assert_eq!((pipe.size_mm, pipe.lazy_px), (Some(2.0), 0.0));
+        assert_eq!((pipe.size_mm, pipe.setup.lazy_px), (Some(2.0), 0.0));
         assert_eq!(
             read("a = add:Ball, start:Flange").add,
             Some(Setup::plain(Kind::Shape(Form::Ball)))
@@ -1599,14 +1739,14 @@ mod tests {
         assert_eq!(read("a = add:Ball").add.map(|setup| setup.blend), Some(0.0));
         let fresh = Preset::insert_brush("New");
         assert!(fresh.line().contains(&format!("join:{DEFAULT_BLEND}")), "{}", fresh.line());
-        // As the five the application used to start with were written.
-        let crease = read("a = brush:Draw, size:1.5, strength:0.3, studio:Crease, lazy:12");
-        assert_eq!(crease.custom, Some(Actions::CREASE));
-        assert_eq!((crease.size_mm, crease.strength, crease.lazy_px), (Some(1.5), Some(0.3), 12.0));
+        let crease = read("a = brush:Draw, size:1.5, strength:0.3, push:-0.6, pinch:1, lazy:12");
+        assert_eq!(crease.setup.custom, Some(Actions::CREASE));
+        assert_eq!(
+            (crease.size_mm, crease.strength, crease.setup.lazy_px),
+            (Some(1.5), Some(0.3), 12.0)
+        );
         let clay = read("a = brush:Clay, size:6, strength:0.25, falloff:Smooth, pressure:0.5");
-        assert_eq!((clay.kind, clay.custom), (BrushKind::Clay, None));
-        // An operator that has a classic brush was never a studio one.
-        assert_eq!(read("a = studio:Draw").custom, None);
+        assert_eq!((clay.kind, clay.setup.custom), (BrushKind::Clay, None));
     }
 
     /// The amounts on a line are laid over what the brush it names does,
@@ -1614,15 +1754,15 @@ mod tests {
     /// amounts goes by is the one they make.
     #[test]
     fn amounts_are_laid_over_the_brush_the_line_names() {
-        let read = |settings: &str| Presets::parse(&format!("a = {settings}")).list.remove(0);
+        let read = |settings: &str| Presets::of_lines(&format!("a = {settings}")).list.remove(0);
         // Clay with its plane held further off is still a clay.
         let deep = read("brush:Clay, plane:0.8");
-        assert_eq!(deep.custom, Some(Actions { plane: 0.8, ..Actions::CLAY }));
+        assert_eq!(deep.setup.custom, Some(Actions { plane: 0.8, ..Actions::CLAY }));
         assert_eq!(deep.kind, BrushKind::Clay);
         assert_eq!(read("plane:0.8, brush:Clay"), deep, "the order on the line mattered");
         // A push in and a pinch is a crease, and goes by Draw.
         let crease = read("push:-0.6, pinch:1");
-        assert_eq!((crease.kind, crease.custom), (BrushKind::Draw, Some(Actions::CREASE)));
+        assert_eq!((crease.kind, crease.setup.custom), (BrushKind::Draw, Some(Actions::CREASE)));
         // Amounts that are just a classic brush's are that brush.
         assert_eq!(read("brush:Smooth, smooth:1"), Preset::classic("a", BrushKind::Smooth));
         assert_eq!(read("brush:Draw, push:0, smooth:1"), Preset::classic("a", BrushKind::Smooth));
@@ -1630,14 +1770,14 @@ mod tests {
         // those amounts.
         let from_paint = read("brush:Paint, inflate:0.5");
         assert_eq!(from_paint.kind, BrushKind::Inflate);
-        assert_eq!(from_paint.custom.map(|actions| actions.inflate), Some(0.5));
+        assert_eq!(from_paint.setup.custom.map(|actions| actions.inflate), Some(0.5));
         // A plane nothing is levelled to is no setting.
         assert_eq!(read("brush:Draw, plane:0.5, side:Cut"), Preset::plain("a"));
         // The push and the inflation share the voxel a stamp may move.
-        let both = read("push:1, inflate:1").custom.expect("amounts of its own");
+        let both = read("push:1, inflate:1").setup.custom.expect("amounts of its own");
         assert!(both.is_legal() && both.push > 0.0 && both.inflate > 0.0, "{both:?}");
         // A stamp has no amounts of its own.
-        assert_eq!(read("stamp:Dome, push:-0.5").custom, None);
+        assert_eq!(read("stamp:Dome, push:-0.5").setup.custom, None);
     }
 
     /// A setting that makes no sense is left at its default and the rest of
@@ -1645,20 +1785,20 @@ mod tests {
     #[test]
     fn a_bad_setting_costs_only_itself() {
         let plain = Preset::plain("a");
-        let read = |settings: &str| Presets::parse(&format!("a = {settings}")).list.remove(0);
+        let read = |settings: &str| Presets::of_lines(&format!("a = {settings}")).list.remove(0);
 
         let preset = read(
             "brush:Chisel, size:big, strength:, falloff:9, studio:Nothing, stamp:C?g, lazy:x, \
              pressure:NaN, height:inf, colour:red, , no colon here, :, push:hard, side:Left, \
              plateau:wide, lazy:20",
         );
-        assert_eq!(preset, Preset { lazy_px: 20.0, ..plain.clone() });
+        assert_eq!(preset, plain.clone().with(|setup| setup.lazy_px = 20.0));
 
         let preset = read("size:900, strength:7, lazy:-4, pressure:3, stamp:Dome, height:55");
         assert_eq!(preset.size_mm, Some(BIGGEST_MM));
         assert_eq!(preset.strength, Some(most_strength(BrushKind::Draw)));
-        assert_eq!(preset.lazy_px, *LAZY_RANGE.start());
-        assert_eq!(preset.size_from_pressure, *SIZE_RANGE.end());
+        assert_eq!(preset.setup.lazy_px, *LAZY_RANGE.start());
+        assert_eq!(preset.setup.size_from_pressure, *SIZE_RANGE.end());
         assert_eq!(preset.stamp, Some((StampOf::BuiltIn(BuiltIn::Dome), *HEIGHT_RANGE.end())));
 
         let preset = read("size:0, strength:0, height:0.5, plateau:7");
@@ -1667,7 +1807,7 @@ mod tests {
         assert_eq!(preset.profile.plateau, MOST_PLATEAU);
         assert_eq!(preset.stamp, None, "a height alone took up the stamp");
 
-        let amounts = read("push:-9, pinch:4, smooth:-2, level:3").custom.expect("amounts");
+        let amounts = read("push:-9, pinch:4, smooth:-2, level:3").setup.custom.expect("amounts");
         assert_eq!(
             (amounts.push, amounts.pinch, amounts.smooth, amounts.level),
             (-1.0, 1.0, 0.0, 1.0)
@@ -1675,18 +1815,18 @@ mod tests {
 
         // A height before its stamp on the line still counts, and a stamp
         // and amounts on one line is the stamp.
-        let preset = read("height:0.8, studio:Crease, stamp:Bar");
+        let preset = read("height:0.8, push:-0.6, pinch:1, stamp:Bar");
         assert_eq!(preset.stamp, Some((StampOf::BuiltIn(BuiltIn::Bar), 0.8)));
-        assert_eq!(preset.custom, None);
+        assert_eq!(preset.setup.custom, None);
         // Control: the crease on its own is taken.
-        assert_eq!(read("studio:Crease").custom, Some(Actions::CREASE));
+        assert_eq!(read("push:-0.6, pinch:1").setup.custom, Some(Actions::CREASE));
 
         // A row is a row of stamps: its spacing is brought into range,
         // and without a stamp it is nothing.
         assert_eq!(read("stamp:Dome, along:9").along, *ALONG_RANGE.end());
         assert_eq!(read("along:0.1, stamp:Dome").along, *ALONG_RANGE.start());
         assert_eq!(read("along:2").along, 0.0, "a row of no stamp");
-        assert_eq!(read("along:2, studio:Crease").along, 0.0);
+        assert_eq!(read("along:2, push:-0.6, pinch:1").along, 0.0);
         assert_eq!(read("stamp:Dome, along:x").along, 0.0);
         assert_eq!(read("stamp:Dome, along:2").along, 2.0);
     }
@@ -1712,8 +1852,8 @@ mod tests {
         // And a name made safe is a name that comes back from the file.
         for name in ["a = b", "# x", "  two  words  ", "Fine crease, small: 1.5"] {
             let name = named(name).expect("a name");
-            let presets = Presets { list: vec![Preset::plain(&name)] };
-            assert_eq!(Presets::parse(&presets.to_config()), presets, "{name:?}");
+            let presets = Presets { list: vec![Preset::plain(&name)], unread: Vec::new() };
+            assert_eq!(Presets::parse(&presets.to_config()).unwrap(), presets, "{name:?}");
         }
     }
 
@@ -1724,7 +1864,7 @@ mod tests {
     fn a_name_used_again_replaces_and_the_list_has_an_end() {
         let sized = |name: &str, size: f32| Preset { size_mm: Some(size), ..Preset::plain(name) };
         let mut presets =
-            Presets::parse("b = size:2\nA = size:1\nc = size:4\na = size:5\nb = size:3\n");
+            Presets::of_lines("b = size:2\nA = size:1\nc = size:4\na = size:5\nb = size:3\n");
         let names: Vec<&str> = presets.list.iter().map(|preset| preset.name.as_str()).collect();
         assert_eq!(names, ["A", "a", "b", "c"], "not in the order of their names");
         assert_eq!(presets.list[2], sized("b", 3.0), "the later line did not replace the earlier");
@@ -1746,7 +1886,7 @@ mod tests {
         // A file with more lines than that keeps the first of them.
         let many: String =
             (0..MAX_PRESETS + 9).map(|index| format!("n{index:02} = size:2\n")).collect();
-        let read = Presets::parse(&many);
+        let read = Presets::of_lines(&many);
         assert_eq!(read.list.len(), MAX_PRESETS);
         assert_eq!(read.list[MAX_PRESETS - 1].name, format!("n{}", MAX_PRESETS - 1));
     }
@@ -1795,11 +1935,71 @@ mod tests {
         assert!(Preset { size_mm: Some(3.0), ..Preset::plain("x") }.is(&now));
         assert!(!Preset { size_mm: Some(2.0), ..Preset::plain("x") }.is(&now));
         assert!(!Preset { strength: Some(0.3), ..Preset::plain("x") }.is(&now));
-        assert!(!Preset { lazy_px: 1.0, ..Preset::plain("x") }.is(&now));
+        assert!(!Preset::plain("x").with(|setup| setup.lazy_px = 1.0).is(&now));
         assert!(!Preset::classic("x", BrushKind::Clay).is(&now));
         assert!(!Preset::doing("x", Actions::CREASE).is(&now));
         let round = Profile { shape: Shape::Round, plateau: 0.0 };
         assert!(!Preset { profile: round, ..Preset::plain("x") }.is(&now));
+    }
+
+    /// A file of another version, or with no heading, or that is not text, is
+    /// said and not read, and neither keeping a brush nor forgetting one
+    /// changes a byte of it: a renamed key read as its default, and the next
+    /// *Save* wrote that over it (issue 445).
+    #[test]
+    fn a_brush_file_that_is_not_read_is_said_and_left_alone() {
+        let directory = Scratch::new("brush-not-read");
+        let foreign: [(&str, &[u8], &str); 5] = [
+            ("crease.brush", b"format = 2\nCrease = shape:Clay\n", "is from a newer version"),
+            ("b.brush", b"format = soon\nCrease = brush:Clay\n", "does not begin with format = 1"),
+            ("c.brush", b"Crease = brush:Clay\n", "does not begin with format = 1"),
+            ("d.brush", b"Crease = brush:Clay\nformat = 1\n", "does not begin with format = 1"),
+            ("e.brush", &[0xff, 0xfe, 0x00], "could not be read: "),
+        ];
+        for (name, bytes, why) in foreign {
+            std::fs::write(directory.join(name), bytes).expect("writing");
+            let read = Presets::load_from(Some(&*directory));
+            assert!(read.list.is_empty(), "{name} was read");
+            let said = read.unread_said();
+            assert!(said.is_a_refusal(), "{said}");
+            assert!(said.starts_with(&format!("brushes not read: {name} {why}")), "{said}");
+
+            let crease = made("Crease", Actions::CREASE);
+            write_in(&directory, &crease).expect("writing");
+            assert_eq!(Presets::load_from(Some(&*directory)).list, [crease]);
+            strike(&directory, "Crease").expect("forgetting");
+            assert_eq!(std::fs::read(directory.join(name)).expect("still there"), bytes);
+            std::fs::remove_file(directory.join(name)).expect("the fixture's own");
+        }
+        assert_eq!(Presets::load_from(Some(&*directory)), Presets::default());
+    }
+
+    /// A pack of more brushes than the palette shows loses the one that is
+    /// forgotten, or kept again in a file of its own, and no other. It was cut
+    /// to as many as the palette shows.
+    #[test]
+    fn a_long_pack_loses_one_brush_and_no_more() {
+        let directory = Scratch::new("brush-long-pack");
+        let file = directory.join("pack.brush");
+        let named = |at: usize| format!("Pack {at:02}");
+        let pack: Vec<Preset> =
+            (0..MAX_PRESETS + 6).map(|at| Preset::plain(&named(at)).settled()).collect();
+        std::fs::write(&file, config_of(&pack)).expect("writing");
+        strike(&directory, &named(3)).expect("forgetting");
+        write_in(&directory, &Preset::plain(&named(5))).expect("keeping");
+        let left = read(&file).expect("a pack");
+        let gone = [named(3), named(5)];
+        let expected: Vec<Preset> =
+            pack.into_iter().filter(|preset| !gone.contains(&preset.name)).collect();
+        assert_eq!(left, expected);
+    }
+
+    /// The heading is the first entry and no other, so a brush may be called
+    /// what it is.
+    #[test]
+    fn a_brush_may_be_called_format() {
+        let format = Presets::of(vec![Preset::plain("format"), Preset::plain("a")]);
+        assert_eq!(Presets::parse(&format.to_config()), Ok(format));
     }
 
     /// A brush is a file of its own, named after it, and comes back from
@@ -1830,7 +2030,7 @@ mod tests {
         assert_eq!(load(), kept);
 
         // Kept again, changed: one file still, and the change in it.
-        let changed = Preset { lazy_px: 40.0, ..crease.clone() };
+        let changed = crease.clone().with(|setup| setup.lazy_px = 40.0);
         write_in(&directory, &changed).expect("writing");
         assert_eq!(there().len(), 2);
         assert_eq!(load().list[0], changed);
@@ -1842,8 +2042,11 @@ mod tests {
         assert_eq!(load().list.len(), 3);
 
         // A pack from somebody else, and a file that is not a brush.
-        std::fs::write(directory.join("From a friend.BRUSH"), "One = brush:Clay\nTwo = size:2\n")
-            .expect("writing");
+        std::fs::write(
+            directory.join("From a friend.BRUSH"),
+            "format = 1\nOne = brush:Clay\nTwo = size:2\n",
+        )
+        .expect("writing");
         std::fs::write(directory.join("notes.txt"), "Three = brush:Clay\n").expect("writing");
         let names: Vec<String> = load().list.into_iter().map(|preset| preset.name).collect();
         // In the order of their names, which is the order of their
@@ -1928,7 +2131,7 @@ mod tests {
                 }
             }
             let text: String = text.into_iter().collect();
-            let read = Presets::parse(&text);
+            let read = Presets::of_lines(&text);
             assert!(read.list.len() <= MAX_PRESETS);
             assert!(read.is_in_order(), "{text:?}");
             for preset in &read.list {
@@ -1945,18 +2148,18 @@ mod tests {
                             .contains(&strength)),
                     "{text:?}"
                 );
-                assert!(LAZY_RANGE.contains(&preset.lazy_px), "{text:?}");
-                assert!(SIZE_RANGE.contains(&preset.size_from_pressure), "{text:?}");
+                assert!(LAZY_RANGE.contains(&preset.setup.lazy_px), "{text:?}");
+                assert!(SIZE_RANGE.contains(&preset.setup.size_from_pressure), "{text:?}");
                 if let Some((_, height)) = preset.stamp {
                     assert!(HEIGHT_RANGE.contains(&height), "{text:?}");
                     assert!(preset.along == 0.0 || ALONG_RANGE.contains(&preset.along), "{text:?}");
                 }
                 // And what was read is itself a file that reads back.
-                let alone = Presets { list: vec![preset.clone()] };
-                assert_eq!(Presets::parse(&alone.to_config()), alone, "{text:?}");
+                let alone = Presets { list: vec![preset.clone()], unread: Vec::new() };
+                assert_eq!(Presets::parse(&alone.to_config()).unwrap(), alone, "{text:?}");
             }
             kept += read.list.len();
-            changed += usize::from(read != Presets::parse(&good));
+            changed += usize::from(read != Presets::of_lines(&good));
         }
         // Controls: the damage was survivable often enough to have tested
         // the reader (most presets were still read), and was damage (most
@@ -1987,6 +2190,17 @@ mod tests {
                     side,
                 },
             )
+        }
+
+        prop_compose! {
+            /// A pattern, its numbers in and out of range.
+            fn pattern()(
+                kind in prop::sample::select(PatternKind::ALL.to_vec()),
+                scale_mm in -1.0_f32..20.0,
+                depth in -0.5_f32..1.5,
+            ) -> Pattern {
+                Pattern { kind, scale_mm, depth }
+            }
         }
 
         fn stamp() -> impl Strategy<Value = Option<(StampOf, f32)>> {
@@ -2040,6 +2254,7 @@ mod tests {
                 stamp in stamp(),
                 tip in stamp(),
                 build_up in any::<bool>(),
+                pattern in pattern(),
                 add in prop::option::weighted(0.3, setup()),
                 models in prop::collection::vec(model(), 0..6),
                 dabs in prop_oneof![Just(0.0_f32), -1.0_f32..=6.0],
@@ -2050,19 +2265,22 @@ mod tests {
                 Preset {
                     name: "A brush".to_string(),
                     kind,
-                    custom,
+                    setup: BrushSetup {
+                        custom,
+                        pattern,
+                        build_up,
+                        dabs,
+                        lazy_px,
+                        size_from_pressure,
+                    },
                     profile: Profile { shape, plateau },
                     size_mm,
                     strength,
                     stamp,
                     along,
                     tip: tip.map(|(picture, _)| picture),
-                    build_up,
-                    dabs,
                     add,
                     models,
-                    lazy_px,
-                    size_from_pressure,
                 }
             }
         }
@@ -2107,7 +2325,7 @@ mod tests {
             prop_assert!(settled.is_settled(), "{:?}", settled);
             prop_assert_eq!(settled.clone().settled(), settled.clone());
             prop_assert!(settled.is(&settled));
-            let back = Presets::parse(&settled.line());
+            let back = Presets::of_lines(&settled.line());
             prop_assert_eq!(back.list, vec![settled]);
             Ok(())
         }
@@ -2122,15 +2340,13 @@ mod tests {
             let preset = Preset {
                 name: "A brush".to_string(),
                 kind: BrushKind::Draw,
-                custom: None,
+                setup: BrushSetup { build_up: false, ..BrushSetup::default() },
                 profile: Profile { shape: Shape::Smooth, plateau: 0.0 },
                 size_mm: None,
                 strength: None,
                 stamp: None,
                 along: 0.0,
                 tip: None,
-                build_up: false,
-                dabs: 0.0,
                 add: Some(Setup {
                     what: Kind::Shape(Form::Box),
                     separate: false,
@@ -2145,8 +2361,6 @@ mod tests {
                     Model::Kept(crate::app::MapName::new("Aa").expect("a name")),
                     Model::BuiltIn(Form::Box),
                 ],
-                lazy_px: 0.0,
-                size_from_pressure: 0.0,
             };
             settles_and_comes_back(preset).unwrap();
         }

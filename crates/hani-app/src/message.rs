@@ -289,6 +289,20 @@ pub enum ScaleMessage {
     Reset,
 }
 
+/// How the pen is read, from PEN in Preferences. See `app/pen_settings.rs`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PenMessage {
+    /// Whether its pressure is read.
+    Pressure(bool),
+    /// The pressure's curve, as the number is dragged or typed: set, and
+    /// owed a write.
+    Curve(f32),
+    /// The curve's number let go, or entered: the setting written.
+    CurveKept,
+    /// Whether its lean steers a stroke.
+    Tilt(bool),
+}
+
 /// The view's lens, from the View menu. See `app/view_lens.rs`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LensMessage {
@@ -1817,9 +1831,8 @@ pub enum Message {
     /// What a button of the pen or the tablet is set to, from its row in
     /// Preferences.
     PenButtonSet(crate::pen::PenButton, crate::pen::PenAction),
-    PressureToggled(bool),
-    PressureCurveChanged(f32),
-    TiltToggled(bool),
+    /// How the pen is read. See `app/pen_settings.rs`.
+    Pen(PenMessage),
     ResetPressurePeak,
     Undo,
     Redo,

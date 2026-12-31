@@ -153,6 +153,7 @@ out there is in `app/in_browser.rs`, one function, and in
 
 | File | Setting | Control | Where |
 |---|---|---|---|
+| `pen.conf` | whether pressure is read (`pressure.on`), its curve (`pressure.curve`), whether the lean steers a stroke (`tilt.on`) | *Pressure*, *Curve*, *Tilt steers stroke* | PEN, Preferences |
 | `pen.conf` | what each of the pen's and the tablet's buttons does | a choice a button | TABLET BUTTONS, Preferences |
 | `update.conf` | whether to check for updates; the build skipped | *Check for updates*; *Offer it again* | THIS APPLICATION, Preferences; the tick is in the Help menu and on the welcome screen too |
 | `welcome.conf` | whether the welcome screen shows at startup | *Welcome screen on startup* | THIS APPLICATION, Preferences; *Show this screen on startup* on the welcome screen |
@@ -181,9 +182,8 @@ list of which files there are its own copies). The state directory
 holds what the application keeps for itself (the autosave, the update's
 record, a crash report), which is no setting.
 
-The pen's *Pressure*, *Curve* and *Tilt steers stroke* are not kept: they
-last until the application closes. Nor is which panels are open, in the
-dock or in Preferences.
+Which panels are open, in the dock or in Preferences, is not kept: it
+lasts until the application closes.
 
 ## What was found
 

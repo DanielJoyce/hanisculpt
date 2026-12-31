@@ -13,6 +13,7 @@ use crate::paths::Places;
 
 use super::backend::File;
 use super::value::{FreeLetter, Most, Value};
+use crate::pen::{PadActions, PenAction};
 
 /// The settings a person chooses, in the configuration directory: one
 /// file, a line a setting, each key headed by what it belongs to.
@@ -26,6 +27,11 @@ use super::value::{FreeLetter, Most, Value};
 /// the filament slots) would bury the lines and can be a file of its own
 /// on the same store: a setting names its file.
 pub const SETTINGS: File = File { path: Places::config_file, name: "settings.conf" };
+
+/// How the pen is read and what its buttons do: a file of its own, since a
+/// button of the tablet is one of a list and the pen goes with the desk it
+/// is on, not with the rest of the settings.
+pub const PEN: File = File { path: Places::config_file, name: "pen.conf" };
 
 /// One setting: everything that is said of it, said once.
 ///
@@ -240,6 +246,66 @@ registry! {
         file: SETTINGS,
         key: "view.perspective",
         default: true,
+        range: (),
+    }
+
+    /// Whether how hard the pen is pressed is read. `app/pen_settings.rs`.
+    PEN_PRESSURE: bool = {
+        file: PEN,
+        key: "pressure.on",
+        default: true,
+        range: (),
+    }
+
+    /// The curve a press is given up on: under one a light touch bites
+    /// harder. `app/pen_settings.rs`, and `tablet::shape`.
+    PEN_CURVE: f32 = {
+        file: PEN,
+        key: "pressure.curve",
+        default: 1.0,
+        range: 0.30..=3.00,
+    }
+
+    /// Whether a stroke is steered by how the pen leans.
+    /// `app/pen_settings.rs`.
+    PEN_TILT: bool = {
+        file: PEN,
+        key: "tilt.on",
+        default: true,
+        range: (),
+    }
+
+    /// What the lower button of the pen does: to start with the right mouse
+    /// button, as GTK and Qt read it. `app/pen_buttons.rs`, as the three
+    /// after it.
+    PEN_LOWER: PenAction = {
+        file: PEN,
+        key: "button.lower",
+        default: PenAction::Right,
+        range: (),
+    }
+
+    /// What its upper button does: the middle mouse button to start with.
+    PEN_UPPER: PenAction = {
+        file: PEN,
+        key: "button.upper",
+        default: PenAction::Middle,
+        range: (),
+    }
+
+    /// What its third button does, on a pen that has one.
+    PEN_THIRD: PenAction = {
+        file: PEN,
+        key: "button.third",
+        default: PenAction::NOTHING,
+        range: (),
+    }
+
+    /// What each of the tablet's own buttons does, in their order.
+    PAD_BUTTONS: PadActions = {
+        file: PEN,
+        key: "buttons.tablet",
+        default: PadActions::NOTHING,
         range: (),
     }
 }

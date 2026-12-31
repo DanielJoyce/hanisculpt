@@ -36,10 +36,10 @@ use crate::message::{
     ExportDetail, ExportFormat, FacingMessage, FormMessage, HelpMessage, HollowMessage,
     ImportPayload, KeepMessage, KeySetting, LayersMessage, LensMessage, MapsMessage, MaskGenerator,
     MeasureMessage, ModelsMessage, OverhangMessage, PaintTouch, PaintingMessage, PanelSection,
-    PointerButton, PointerEvent, RackMessage, Rail, ReferenceMessage, RevolveMessage, RingMessage,
-    ScaleMessage, ShelfMessage, SketchMessage, SmoothBodyMessage, SnipMessage, SpaceMouseSetting,
-    StudioMessage, TopMenu, TouchPhase, TouchSetting, TurnMessage, WaitChoice, WorkbenchMessage,
-    Workspace,
+    PenMessage, PointerButton, PointerEvent, RackMessage, Rail, ReferenceMessage, RevolveMessage,
+    RingMessage, ScaleMessage, ShelfMessage, SketchMessage, SmoothBodyMessage, SnipMessage,
+    SpaceMouseSetting, StudioMessage, TopMenu, TouchPhase, TouchSetting, TurnMessage, WaitChoice,
+    WorkbenchMessage, Workspace,
 };
 use iced::Vector;
 
@@ -235,9 +235,7 @@ walk! {
     Message::PenButton(..) => Message::PenButton(crate::pen::PenButton::Lower, crate::pen::PenPress::Down),
     Message::PenButtonSet(..) =>
         Message::PenButtonSet(crate::pen::PenButton::Lower, crate::pen::PenAction::Right),
-    Message::PressureToggled(_) => Message::PressureToggled(true),
-    Message::PressureCurveChanged(_) => Message::PressureCurveChanged(1.0),
-    Message::TiltToggled(_) => Message::TiltToggled(true),
+    Message::Pen(_) => Message::Pen(PenMessage::Tilt(true)),
     Message::ResetPressurePeak => Message::ResetPressurePeak,
     Message::Undo => Message::Undo,
     Message::Redo => Message::Redo,

@@ -67,7 +67,7 @@ use super::at_pointer::OpenMenu;
 use super::brush_in_hand::Held;
 use super::folds::Block;
 use super::picture_in_hand::Bench;
-use super::presets::{Arriving, Place, Preset, Presets, StampOf, lines_of};
+use super::presets::{Arriving, Place, Preset, Presets, StampOf, brushes_of};
 use super::status::Status;
 use super::takes::Greyable;
 use crate::message::{LoadedStamp, Message, ModelsMessage, StudioMessage};
@@ -534,10 +534,9 @@ impl Hani {
                 super::models::forget_made();
                 self.pictures.forget_the_library();
                 self.inserts.forget_the_shape();
-                self.status = Status::told(format!(
-                    "brushes read again: {} of your own",
-                    self.studio.presets.list.len()
-                ));
+                let read = &self.studio.presets;
+                let done = format!("brushes read again: {} of your own", read.list.len());
+                self.status = Status::joined([Status::told(done), read.unread_said()]);
                 self.take_the_model_up_again();
                 return Task::none();
             }
@@ -578,7 +577,13 @@ impl Hani {
                     continue;
                 }
             };
-            let brushes: Vec<Preset> = lines_of(&text).collect();
+            let brushes = match brushes_of(&text) {
+                Ok(brushes) => brushes,
+                Err(why) => {
+                    refused.push(format!("{} {why}", crate::files::shown(&name)));
+                    continue;
+                }
+            };
             if brushes.is_empty() {
                 refused.push(format!("{} holds no brush", crate::files::shown(&name)));
             }
@@ -679,21 +684,17 @@ impl Hani {
         Preset {
             name,
             kind: self.brush.kind,
-            custom: self.studio.custom,
+            setup: self.setup_in_hand(),
             profile: self.profile_of(owners.falloff),
             size_mm: Some(self.own(owners.radius).radius),
             strength: Some(brush.strength),
             stamp,
             along: if self.studio.stamp_on { self.studio.stamp_along } else { 0.0 },
             tip: self.studio.tip_on.then_some(picture),
-            build_up: self.studio.build_up,
-            dabs: self.studio.dabs,
             add: self.inserts.setup(),
             // The insert brush in hand's models. See
             // `app/insert_brushes.rs`.
             models: self.inserts.models_in_hand(),
-            lazy_px: self.studio.lazy_px,
-            size_from_pressure: self.studio.size_from_pressure,
         }
         .settled()
     }
@@ -735,11 +736,10 @@ impl Hani {
                 // falloff and strength are set last, when what it is in
                 // hand as is settled.
                 self.retool(|app| app.brush.kind = preset.kind);
-                // The rest through the studio block's own setters, which
-                // is what keeps "amounts of its own or the stamp, not
-                // both" in one place.
+                // The rest over a hand with nothing in it, so that no brush
+                // is left with what the one before it had.
                 self.studio.put_away();
-                self.studio.custom = preset.custom;
+                self.set_up_as(preset.setup);
                 // The picture, for the stamp or for the tip: one of the
                 // application's by name, or whichever is in hand.
                 let picture = preset.stamp.map(|(picture, _)| picture).or(preset.tip);
@@ -761,11 +761,7 @@ impl Hani {
                     self.studio.set(StudioMessage::StampToggled(true));
                 }
                 self.studio.set(StudioMessage::TipToggled(preset.tip.is_some()));
-                self.studio.set(StudioMessage::BuildUpToggled(preset.build_up));
-                self.studio.set(StudioMessage::DabsChanged(preset.dabs));
                 self.studio.set(StudioMessage::StampAlongChanged(preset.along));
-                self.studio.set(StudioMessage::LazyChanged(preset.lazy_px));
-                self.studio.set(StudioMessage::SizeFromPressureChanged(preset.size_from_pressure));
                 // A brush that adds is taken up last, over the plain brush
                 // the rest of it is. See `app/adding.rs`.
                 if let Some(setup) = preset.add {
@@ -3085,7 +3081,7 @@ mod tests {
         let scrape = super::super::presets::core()
             .iter()
             .find(|preset| preset.name == "Scrape")
-            .and_then(|preset| preset.custom)
+            .and_then(|preset| preset.setup.custom)
             .expect("Scrape comes with the application, with amounts of its own");
         assert!(scrape.plane < 0.0 && scrape.side == Side::Cut, "{scrape:?}");
         let worked = |actions: Actions| {
@@ -3536,7 +3532,7 @@ mod tests {
         assert_eq!(moved.taken, 2);
 
         let mut app = app();
-        let presets = Presets::parse(
+        let presets = Presets::of_lines(
             "Before = stamp:Kept before, height:0.6\nTwice = tip:Kept before twice\n",
         );
         for brush in presets.list {
@@ -3993,8 +3989,11 @@ mod tests {
         let mut app = app();
         let came = app.studio.presets.palette().len();
         let read = vec![
-            Ok(("one.brush".to_string(), "Gouge = push:-1, size:2\n".to_string())),
-            Ok(("pack.brush".to_string(), "Knurl = tip:Star, dabs:1\nStep = plateau:0.5\n".into())),
+            Ok(("one.brush".to_string(), "format = 1\nGouge = push:-1, size:2\n".to_string())),
+            Ok((
+                "pack.brush".to_string(),
+                "format = 1\nKnurl = tip:Star, dabs:1\nStep = plateau:0.5\n".into(),
+            )),
             Ok(("notes.brush".to_string(), "nothing to see\n".to_string())),
             Err("gone.brush: no such file".to_string()),
         ];
@@ -4002,6 +4001,11 @@ mod tests {
         assert_eq!(app.studio.presets.list.len(), 3);
         assert_eq!(app.studio.presets.palette().len(), came + 3);
         assert!(app.status.starts_with("imported 3: Gouge, Knurl, Step; but "), "{}", app.status);
+        assert!(
+            app.status.ends_with("notes.brush does not begin with format = 1"),
+            "{}",
+            app.status
+        );
         choose(&mut app, "Gouge");
         assert_eq!(app.studio.custom.map(|actions| actions.push), Some(-1.0));
         assert_eq!(app.brush.radius, 2.0);
