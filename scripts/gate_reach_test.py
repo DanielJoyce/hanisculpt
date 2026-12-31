@@ -43,8 +43,8 @@ import gate_reach  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 FREE, BUILD = gate_reach.steps_of_the_gate(ROOT)
 WHOLE = FREE + BUILD
-APP = FREE + ["clippy", "wasm", "docs", "app", "release"]
-APP_AND_GPU = FREE + ["clippy", "wasm", "docs", "gpu", "app", "release"]
+APP = FREE + ["clippy", "wasm", "platforms", "docs", "app", "release"]
+APP_AND_GPU = FREE + ["clippy", "wasm", "platforms", "docs", "gpu", "app", "release"]
 
 # The files that differ, and the steps that run.
 CASES = [
@@ -83,6 +83,7 @@ CASES = [
     (["scripts/gate_reach.py"], WHOLE),
     (["scripts/gate_names.py"], WHOLE),
     (["scripts/cargo-serial.sh"], WHOLE),
+    (["scripts/clippy-platforms.sh"], WHOLE),
     ([".config/nextest.toml"], WHOLE),
     # What no row names, beside something that one does.
     (["README.md", "scripts/trees.sh"], WHOLE),
@@ -779,7 +780,7 @@ class TheGate(ARepository):
 
     def setUp(self):
         super().setUp()
-        for script in ("gate.sh", "gate_names.py", "gate_reach.py", "cargo-serial.sh", "web-flags.sh"):
+        for script in ("gate.sh", "gate_names.py", "gate_reach.py", "cargo-serial.sh", "web-flags.sh", "clippy-platforms.sh"):
             os.makedirs(os.path.join(self.root, "scripts"), exist_ok=True)
             shutil.copy2(os.path.join(ROOT, "scripts", script), os.path.join(self.root, "scripts"))
         for free in ("scripts/no-dashes.sh", ".claude/hooks/guide-on-read.py"):
@@ -822,6 +823,10 @@ class TheGate(ARepository):
         with open(os.path.join(tools, "cargo"), "w", encoding="utf-8") as file:
             file.write(CARGO)
         os.chmod(os.path.join(tools, "cargo"), 0o755)
+        # Asked which targets it has, and never to fetch one.
+        with open(os.path.join(tools, "rustup"), "w", encoding="utf-8") as file:
+            file.write('#!/bin/sh\n[ "$2" = list ] && echo x86_64-pc-windows-msvc && echo aarch64-apple-darwin\n')
+        os.chmod(os.path.join(tools, "rustup"), 0o755)
         with open(os.path.join(self.top, "metadata"), "w", encoding="utf-8") as file:
             json.dump({"packages": packages}, file)
         self.environment |= {
