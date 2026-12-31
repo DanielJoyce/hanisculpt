@@ -770,7 +770,11 @@ impl Hani {
     /// is at the next start (issue 454): asked there alone, since the tabs,
     /// the headings and every change of workspace put it up or away.
     pub(super) fn keep_whether_lighting_is_shown(&mut self) {
-        self.settings.set(&LIGHTING_SHOWN, self.lighting_shown());
+        let shown = self.lighting_shown();
+        // One that is as it was kept is not a reason to write the file.
+        if shown != self.settings.get(&LIGHTING_SHOWN) {
+            self.settings.set(&LIGHTING_SHOWN, shown);
+        }
     }
 
     /// On the screen at the start, if it was at the last close.

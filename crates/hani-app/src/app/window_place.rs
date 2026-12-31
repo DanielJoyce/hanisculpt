@@ -129,13 +129,17 @@ pub(super) fn ask(id: window::Id, interface: f32) -> Task<Stands> {
     })
 }
 
+/// What iced multiplies the first window's size by: the interface's factor,
+/// before the monitor is measured.
+fn factor_at_the_start(kept: &Settings) -> f32 {
+    super::ui_scale::UiScale::of(kept.get(&crate::settings::INTERFACE_SCALE)).factor()
+}
+
 /// `settings` for the window the application starts in, over the size and
 /// the place kept, if any is.
 pub fn as_kept(kept: &Settings, settings: &mut window::Settings) {
     let Some(place) = kept.get(&WINDOW) else { return };
-    // iced multiplies it by the interface's factor, as that is at the start.
-    let factor = super::ui_scale::UiScale::of(kept.get(&crate::settings::INTERFACE_SCALE)).factor();
-    settings.size = place.size * (1.0 / factor);
+    settings.size = place.size * (1.0 / factor_at_the_start(kept));
     settings.maximized = place.maximized;
     if let Some(at) = place.at {
         settings.position = window::Position::Specific(at);
@@ -226,7 +230,7 @@ impl Hani {
 
     /// The size a new window is made at, in the system's logical pixels.
     fn a_new_ones_size(&self) -> Size {
-        crate::window_settings().size * self.interface_scale()
+        crate::window_settings().size * factor_at_the_start(&self.settings)
     }
 
     /// One off every screen is as a new one is: as large, and on the main
@@ -241,7 +245,8 @@ impl Hani {
         let Some(place) = self.settings.get(&WINDOW).filter(|_| stands.maximized) else {
             return match self.where_to_bring_it(stands, screens) {
                 Some(to) => {
-                    window::resize(id, crate::window_settings().size).chain(window::move_to(id, to))
+                    window::resize(id, self.a_new_ones_size() * (1.0 / self.interface_scale()))
+                        .chain(window::move_to(id, to))
                 }
                 None => Task::none(),
             };
@@ -362,7 +367,13 @@ mod tests {
     #[test]
     fn a_window_only_ever_maximised_goes_back_to_a_new_ones_size() {
         let mut app = app_of_its_own();
-        say(&mut app, Stands { maximized: true, ..stands(2560.0, 1440.0, (0.0, 0.0)) });
+        // A new one is made before *Auto* has measured the monitor.
+        update(
+            &mut app,
+            Message::Scale(crate::message::ScaleMessage::MonitorMeasured(Some(2160.0))),
+        );
+        let filled = stands(1280.0, 720.0, (0.0, 0.0));
+        say(&mut app, Stands { maximized: true, interface: 2.0, ..filled });
         let next = next_window(&mut app);
         assert!(next.maximized && matches!(next.position, window::Position::Default));
         assert_eq!(next.size, window::Settings::default().size);
