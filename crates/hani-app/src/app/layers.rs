@@ -1087,7 +1087,7 @@ mod tests {
             return;
         }
         let mut app = app();
-        app.welcome = false;
+        app.page = None;
         update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Paint));
         update(&mut app, Message::DockTabChosen(crate::message::DockTab::Model));
         layers(&mut app, LayersMessage::Added);

@@ -16,6 +16,7 @@ use iced::widget::{button, column, container, row, space, text};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
+use super::top_card::Page;
 use crate::message::Message;
 use crate::theme;
 
@@ -45,15 +46,13 @@ pub(super) fn compiled_with() -> Vec<(&'static str, bool)> {
 }
 
 impl Hani {
-    /// Escape: close About, and say whether it was open.
-    pub(super) fn about_escaped(&mut self) -> bool {
-        std::mem::replace(&mut self.about_open, false)
-    }
-
     /// About opened or closed. The first time it opens, iced is asked which
     /// adapter the window is drawn with (`app/adapter.rs`).
     pub(super) fn about_changed(&mut self, open: bool) -> iced::Task<Message> {
-        self.about_open = open;
+        match open {
+            true => self.open_page(Page::About),
+            false => self.close_page(Page::About),
+        }
         if open && self.graphics.is_none() {
             // Asked once: while the answer is on its way the line says so,
             // and a second opening does not ask again.
@@ -126,23 +125,22 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::test_support::update;
+    use crate::app::test_support::{escape, update};
 
     /// Opened from the Help menu's message and closed by its own; Escape
     /// closes it too; the card is drawn while it is open.
     #[test]
     fn about_opens_closes_and_escapes() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        app.welcome = false;
+        app.page = None;
         update(&mut app, Message::About(true));
-        assert!(app.about_open);
+        assert_eq!(app.page, Some(Page::About));
         drop(app.about_card());
         update(&mut app, Message::About(false));
-        assert!(!app.about_open);
+        assert_eq!(app.page, None);
         update(&mut app, Message::About(true));
-        assert!(app.about_escaped(), "Escape did not find it open");
-        assert!(!app.about_open);
-        assert!(!app.about_escaped(), "Escape found it open twice");
+        escape(&mut app);
+        assert_eq!(app.page, None);
     }
 
     /// With nothing on offer the Updates line says so and nothing more.

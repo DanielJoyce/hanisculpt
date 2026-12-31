@@ -18,7 +18,7 @@ use crate::message::{
 /// keeps a brush under one name in two of them.
 fn app() -> Hani {
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     app
 }
 

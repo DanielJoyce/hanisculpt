@@ -413,7 +413,7 @@ fn stroked(preset: &Preset, asking: &Asking, without: &mut Option<Without>) -> V
         return volume;
     }
 
-    let Some(actions) = preset.custom.or_else(|| Actions::of(preset.kind)) else {
+    let Some(actions) = preset.setup.custom.or_else(|| Actions::of(preset.kind)) else {
         // Move and Paint: no stroke on the field to draw.
         return slab(Ground::Flat);
     };
@@ -428,13 +428,14 @@ fn stroked(preset: &Preset, asking: &Asking, without: &mut Option<Without>) -> V
         radius,
         strength: strength.max(LEAST_STRENGTH),
         profile: preset.profile,
-        pattern: hani_core::Pattern::default(),
+        pattern: preset.setup.pattern,
     };
     let tip = preset.tip.map(alpha_of);
     // Dabs big enough to be made out, each on the ground as it is there.
-    let radius = if preset.dabs > 0.0 { radius.max(5.0) } else { radius };
+    let radius = if preset.setup.dabs > 0.0 { radius.max(5.0) } else { radius };
     let compound = Compound { radius, ..compound };
-    let apart = if preset.dabs > 0.0 { radius * 2.0 * preset.dabs } else { radius * 0.25 };
+    let apart =
+        if preset.setup.dabs > 0.0 { radius * 2.0 * preset.setup.dabs } else { radius * 0.25 };
     let stamps: Vec<Stamp> = every(&line(), apart)
         .into_iter()
         .map(|(at, along)| {
@@ -444,7 +445,7 @@ fn stroked(preset: &Preset, asking: &Asking, without: &mut Option<Without>) -> V
         .collect();
     let mut scratch = BrushScratch::new();
     volume.begin_stroke();
-    if preset.build_up {
+    if preset.setup.build_up {
         // More than once, as a hand goes over a stroke: a brush that
         // builds up is one that is gone over.
         for _ in 0..passes {
@@ -454,7 +455,7 @@ fn stroked(preset: &Preset, asking: &Asking, without: &mut Option<Without>) -> V
         }
     } else {
         let mut layer = Layer::new();
-        layer.begin(preset.dabs <= 0.0);
+        layer.begin(preset.setup.dabs <= 0.0);
         for stamp in &stamps {
             compound.lay(&mut volume, stamp, tip.as_ref(), &mut layer, &mut scratch);
         }
@@ -613,6 +614,7 @@ impl Tiles {
 mod tests {
     use std::sync::OnceLock;
 
+    use hani_core::brush::pattern::{Pattern, PatternKind};
     use hani_core::testing::{regions_read, regions_written};
 
     use super::super::kept_by_tests::Keeping;
@@ -750,8 +752,9 @@ mod tests {
 
         // Smooth is drawn on ripples and takes them out where it went.
         let smooth = named("Smooth");
-        let does =
-            |preset: &Preset| preset.custom.or_else(|| Actions::of(preset.kind)).expect("a brush");
+        let does = |preset: &Preset| {
+            preset.setup.custom.or_else(|| Actions::of(preset.kind)).expect("a brush")
+        };
         assert_eq!(ground_for(&does(&smooth)), Ground::Rippled);
         let (before, after) = (slab(Ground::Rippled), stroked(&smooth, &ROOMY.into(), &mut None));
         let rough = |volume: &Volume, y: f32| {
@@ -809,7 +812,7 @@ mod tests {
     /// from the file, and draws only another's.
     #[test]
     fn a_palette_in_a_test_reads_the_pictures_kept() {
-        let changed = Presets::parse("Mine = brush:Draw, plateau:0.8").list.remove(0);
+        let changed = Presets::of_lines("Mine = brush:Draw, plateau:0.8").list.remove(0);
         assert!(kept(&changed.key()).is_none(), "a brush of the user's was kept");
         let _ = handle(&Tiles::default(), &core()[0]);
         assert!(SLABS.get().is_some(), "the palette ran a brush whose slab is kept");
@@ -835,9 +838,42 @@ mod tests {
         // The same brush under another name is the same picture.
         let renamed = Preset { name: "Mine".to_string(), ..draw.clone() };
         assert_eq!(handle(&tiles, &renamed).id(), handle(&tiles, &draw).id());
-        let changed = Presets::parse("Mine = brush:Draw, plateau:0.8").list.remove(0);
+        let changed = Presets::of_lines("Mine = brush:Draw, plateau:0.8").list.remove(0);
         assert_ne!(handle(&tiles, &changed).id(), handle(&tiles, &draw).id());
         assert!(apart(&pixels(&changed, ROOMY, HEIGHT), &pixels(&draw, ROOMY, HEIGHT)) > 20);
+    }
+
+    /// A brush's picture has its pattern in it, and is made again when any of
+    /// the pattern changes: which it is, its size, its depth, or that there is
+    /// one. It is kept by what the brush is ([`Preset::key`]), and a pattern
+    /// left out of that would leave the tile of the one before it.
+    #[test]
+    fn a_picture_is_made_again_when_the_pattern_changes() {
+        let mut brush = core().iter().find(|preset| preset.name == "Draw").expect("Draw").clone();
+        let tiles = Tiles::default();
+        let scales = Pattern { kind: PatternKind::Scales, scale_mm: 2.0, depth: 0.9 };
+        let patterns = [
+            Pattern::default(),
+            scales,
+            Pattern { kind: PatternKind::Hair, ..scales },
+            Pattern { scale_mm: 4.0, ..scales },
+            Pattern { depth: 0.4, ..scales },
+        ];
+        // Each from every other, and three of them from the scales by one
+        // thing alone.
+        let shown = patterns.map(|pattern| {
+            brush.setup.pattern = pattern;
+            handle(&tiles, &brush)
+        });
+        for (at, one) in shown.iter().enumerate() {
+            for (before, other) in shown[..at].iter().enumerate() {
+                let which = (patterns[before], patterns[at]);
+                assert_ne!(one.id(), other.id(), "one tile for {which:?}");
+            }
+        }
+        brush.setup.pattern = scales;
+        let plain = pixels(&core()[0], ROOMY, HEIGHT);
+        assert!(apart(&pixels(&brush, ROOMY, HEIGHT), &plain) > 20, "no scales in the picture");
     }
 
     mod properties {
@@ -867,7 +903,7 @@ mod tests {
                 ),
             ) {
                 let line = format!("A brush = {}", parts.join(", "));
-                let preset = Presets::parse(&line).list.remove(0);
+                let preset = Presets::of_lines(&line).list.remove(0);
                 let picture = pixels(&preset, ROOMY, HEIGHT);
                 prop_assert_eq!(picture.len(), WIDTH * HEIGHT * 4, "{}", line);
                 prop_assert!(picture.chunks(4).all(|pixel| pixel[3] == 255), "{}", line);

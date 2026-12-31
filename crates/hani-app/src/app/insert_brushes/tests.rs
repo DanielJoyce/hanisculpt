@@ -227,11 +227,11 @@ fn the_model_in_hand_is_chosen_from_the_row_and_taken_out() {
     // Chosen from the row, in the palette at the pointer: it is in hand,
     // and the palette is put away.
     update(&mut app, Message::Studio(StudioMessage::PaletteToggled));
-    assert!(app.studio.popup.is_some());
+    assert!(app.menu.is_some());
     drop(app.palette_popup().expect("the palette at the pointer"));
     send(&mut app, ModelsMessage::Chosen(Model::Kept(bevel)));
     assert_eq!(app.inserts.what, Some(Insert::Model(bevel)));
-    assert!(app.studio.popup.is_none());
+    assert!(app.menu.is_none());
     assert_eq!(app.live_brush_name(), name.to_uppercase());
     drop(app.view());
 
@@ -289,7 +289,7 @@ fn a_model_over_the_limit_is_refused_on_the_status_line() {
 #[test]
 fn a_brush_naming_a_shape_takes_up_the_five() {
     let mut app = app();
-    let old = Presets::parse("Post = brush:Draw, add:Cone, join:2, lift:1\n");
+    let old = Presets::of_lines("Post = brush:Draw, add:Cone, join:2, lift:1\n");
     for preset in old.list {
         assert!(app.studio.presets.put(preset));
     }
@@ -573,7 +573,7 @@ proptest! {
                 Some(model) => prop_assert!(preset.models.contains(&model)),
                 None => prop_assert!(preset.models.is_empty() && what == super::super::adding::Kind::Nothing),
             }
-            let back = Presets::parse(&preset.line());
+            let back = Presets::of_lines(&preset.line());
             prop_assert_eq!(&back.list, &vec![preset.clone()]);
             // Held in hand, the same.
             let setup = state.hold_group(&preset, preset.add.expect("adds"));

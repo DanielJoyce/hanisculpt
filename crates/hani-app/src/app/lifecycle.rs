@@ -157,11 +157,9 @@ impl Hani {
     pub(super) fn guard(&mut self, action: PendingAction) -> Task<Message> {
         let flushed = if action.closes().is_some() { self.flush_settings() } else { Task::none() };
         if self.would_lose_work(&action) {
-            // The prompt is about to draw over the viewport, and a menu left
-            // open would sit on top of it. So would the welcome screen, which
-            // has the button that installs an update on it.
-            self.welcome = false;
-            self.top_menu = None;
+            // The welcome screen has answered what it asked, and a menu is done
+            // with: neither is there again once the question is answered.
+            self.close_page(Page::Welcome);
             self.menu = None;
             self.confirm = Some(action);
             return flushed;

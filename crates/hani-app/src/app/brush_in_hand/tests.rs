@@ -15,7 +15,7 @@ use hani_core::brush::alpha::{Alpha, BuiltIn};
 use hani_core::brush::compound::Actions;
 use hani_core::solid::Form;
 use hani_core::testing::Scratch;
-use hani_core::{BrushKind, FalloffCurve};
+use hani_core::{BrushKind, FalloffCurve, Pattern, PatternKind};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseResult;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -46,6 +46,7 @@ struct Whole {
     custom: Option<Actions>,
     round: bool,
     plateau: f32,
+    pattern: Pattern,
     build_up: bool,
     dabs: f32,
     lazy_px: f32,
@@ -80,6 +81,7 @@ fn whole(app: &Hani) -> Whole {
         custom: studio.custom,
         round,
         plateau,
+        pattern: app.brush.pattern,
         build_up: studio.build_up,
         dabs: studio.dabs,
         lazy_px: studio.lazy_px,
@@ -157,6 +159,9 @@ fn clay_changed(app: &mut Hani) {
     set(app, StudioMessage::LazyChanged(17.0));
     set(app, StudioMessage::SizeFromPressureChanged(0.4));
     set(app, StudioMessage::DabsChanged(0.3));
+    update(app, Message::PatternChanged(PatternKind::Hair));
+    update(app, Message::PatternScaleChanged(3.5));
+    update(app, Message::PatternDepthChanged(0.4));
     set(app, StudioMessage::TipToggled(true));
     set(app, StudioMessage::StampChosen(BuiltIn::Scale));
     assert_eq!(app.live_brush_name(), "CLAY, CHANGED");
@@ -233,6 +238,39 @@ fn every_change_of_a_brush_comes_back_and_paint_has_its_own() {
     assert_eq!(whole(&app), left);
 }
 
+/// A brush taken up has its own pattern, or none: it had the pattern of the
+/// brush before it (issue 445). By the palette, by a classic brush's message
+/// and by the rail, with the pattern kept with a brush its own again.
+#[test]
+fn a_brush_taken_up_has_its_own_pattern_or_none() {
+    let scales = Pattern { kind: PatternKind::Scales, scale_mm: 4.0, depth: 0.5 };
+    let patterned = |app: &mut Hani| {
+        choose(app, "Clay");
+        update(app, Message::PatternChanged(scales.kind));
+        update(app, Message::PatternScaleChanged(scales.scale_mm));
+        update(app, Message::PatternDepthChanged(scales.depth));
+        assert_eq!(app.live_brush_name(), "CLAY, CHANGED");
+    };
+    let mut app = app();
+    patterned(&mut app);
+    save_as(&mut app, "Hide");
+    for (road, taken_up) in [
+        ("the palette", (|app| choose(app, "Draw")) as fn(&mut Hani)),
+        ("the kind", |app| update(app, Message::BrushKindChanged(BrushKind::Inflate))),
+        ("Move", |app| update(app, Message::RailChosen(Rail::Move))),
+        ("Paint", |app| enter(app, Workspace::Paint)),
+    ] {
+        enter(&mut app, Workspace::Sculpt);
+        choose(&mut app, "Hide");
+        assert_eq!(app.brush.pattern, scales, "before {road}");
+        assert_eq!(app.live_brush_name(), "HIDE");
+        taken_up(&mut app);
+        assert_eq!(app.brush.pattern, Pattern::default(), "{road}");
+    }
+    enter(&mut app, Workspace::Sculpt);
+    assert_eq!(app.brush.pattern, scales, "Sculpt's own was lost in Paint");
+}
+
 /// Paint, Sculpt, Paint: the paint brush, changed, is found as it was.
 #[test]
 fn the_paint_brush_changed_is_found_as_it_was_left() {
@@ -266,6 +304,7 @@ fn paints_first_brush_is_the_shaping_brush_made_the_paint_brush() {
         update(app, Message::BrushRadiusChanged(7.25));
         update(app, Message::FalloffChanged(FalloffCurve::Wide));
         set(app, StudioMessage::LazyChanged(11.0));
+        update(app, Message::PatternChanged(PatternKind::Weave));
     };
     let mut app = app();
     changed(&mut app);
@@ -989,6 +1028,7 @@ fn the_round_the_stamps_height_and_the_strength_under_the_mask_come_back() {
 /// One step of a run of the proptest below.
 #[derive(Debug, Clone)]
 enum Step {
+    Pattern(PatternKind),
     Enter(Workspace),
     /// A brush of the palette, by its place modulo the palette's length.
     Choose(usize),
@@ -1015,6 +1055,7 @@ enum Step {
 
 fn a_step() -> impl Strategy<Value = Step> {
     prop_oneof![
+        1 => prop::sample::select(PatternKind::ALL.to_vec()).prop_map(Step::Pattern),
         3 => prop::sample::select(vec![
             Workspace::Sculpt,
             Workspace::Transform,
@@ -1098,6 +1139,7 @@ fn first_paint(shaping: &Whole, numbers: &Whole, fresh: &Whole) -> Whole {
         round: numbers.round,
         custom: None,
         plateau: 0.0,
+        pattern: Pattern::default(),
         build_up: true,
         dabs: 0.0,
         stamp_on: false,
@@ -1225,6 +1267,7 @@ fn finds_its_brush_as_it_was_left(steps: Vec<Step>) -> TestCaseResult {
             Step::Radius(mm) => update(&mut app, Message::BrushRadiusChanged(mm)),
             Step::Strength(of) => update(&mut app, Message::BrushStrengthChanged(of)),
             Step::Lazy(px) => set(&mut app, StudioMessage::LazyChanged(px)),
+            Step::Pattern(kind) => update(&mut app, Message::PatternChanged(kind)),
             Step::Falloff(curve) => update(&mut app, Message::FalloffChanged(curve)),
             Step::Tip(on) => set(&mut app, StudioMessage::TipToggled(on)),
             Step::Stamp(on) => set(&mut app, StudioMessage::StampToggled(on)),

@@ -227,7 +227,7 @@ fn an_undo_of_a_split_answered_with_another_body_in_hand_gives_that_one_back() {
     merge_down(&mut app);
     let source = app.doc.active();
     look_for_parts(&mut app);
-    assert!(app.pending_split.is_some(), "no card: {}", app.status);
+    assert!(app.question.is_some(), "no card: {}", app.status);
     let other = app.doc.nodes().iter().find(|row| row.id != source).expect("another body").id;
     update(&mut app, Message::BodySelected(other));
     update(&mut app, Message::BodySplitConfirmed);

@@ -289,6 +289,20 @@ pub enum ScaleMessage {
     Reset,
 }
 
+/// How the pen is read, from PEN in Preferences. See `app/pen_settings.rs`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PenMessage {
+    /// Whether its pressure is read.
+    Pressure(bool),
+    /// The pressure's curve, as the number is dragged or typed: set, and
+    /// owed a write.
+    Curve(f32),
+    /// The curve's number let go, or entered: the setting written.
+    CurveKept,
+    /// Whether its lean steers a stroke.
+    Tilt(bool),
+}
+
 /// The view's lens, from the View menu. See `app/view_lens.rs`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LensMessage {
@@ -1727,8 +1741,6 @@ pub enum Message {
     /// -- `key_event` drops captured events, and the field, a row's
     /// `mouse_area` and the viewport shader all capture their own.
     PressedNothing,
-    /// Close the tool's menu (Space opens it; see `app/at_pointer.rs`).
-    MenuClosed,
     /// Turn the model so the face the cube menu was opened on becomes this
     /// direction.
     OrientFace(hani_core::Facing),
@@ -1819,9 +1831,8 @@ pub enum Message {
     /// What a button of the pen or the tablet is set to, from its row in
     /// Preferences.
     PenButtonSet(crate::pen::PenButton, crate::pen::PenAction),
-    PressureToggled(bool),
-    PressureCurveChanged(f32),
-    TiltToggled(bool),
+    /// How the pen is read. See `app/pen_settings.rs`.
+    Pen(PenMessage),
     ResetPressurePeak,
     Undo,
     Redo,
@@ -2012,7 +2023,7 @@ pub enum Message {
     /// Add a primitive as a NEW body, placed clear of everything already there.
     PrimitiveAdded(hani_core::PrimitiveKind),
     /// Remove the active body. May raise a prompt first; see
-    /// `Hani::pending_delete`.
+    /// `Question::Delete` in `app/top_card.rs`.
     BodyDeleted,
     /// Go ahead with a delete the prompt asked about.
     BodyDeleteConfirmed,
@@ -2043,7 +2054,7 @@ pub enum Message {
     /// Merge the active body down into the body directly below it.
     ///
     /// No payload, for the reason `BodyDuplicated` gives. May raise a prompt
-    /// first; see `Hani::pending_merge`.
+    /// first; see `Question::Merge`.
     BodyMergedDown,
     /// Go ahead with a merge the prompt asked about.
     BodyMergeConfirmed,
@@ -2052,7 +2063,7 @@ pub enum Message {
     ///
     /// No payload, for the reason `BodyDuplicated` gives. Always raises the
     /// preview card first, because the number of parts is the whole of what
-    /// there is to decide about; see `Hani::pending_split`.
+    /// there is to decide about; see `Question::Split`.
     BodySplit,
     /// Go ahead with the split the preview card described.
     BodySplitConfirmed,

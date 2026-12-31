@@ -128,7 +128,7 @@ pub(super) fn off() -> bool {
 /// outside it, and for the brushes that only read the voxel they write,
 /// turning those voxels away was a third of the work.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Ball {
+pub(crate) struct Ball {
     centre: [f64; 3],
     /// The square of the radius and the margin, in voxels.
     reach_squared: f64,
@@ -153,7 +153,7 @@ impl Ball {
     /// of the brick at `coord` that is out of the ball.
     ///
     /// [`Volume::edit_voxels_leaving`]: crate::Volume::edit_voxels_leaving
-    pub(super) fn leave_outside(&self, coord: BrickCoord, lines: &mut Bits) {
+    pub(crate) fn leave_outside(&self, coord: BrickCoord, lines: &mut Bits) {
         let origin = coord.origin();
         let last = DIM as i32 - 1;
         // Which lines are worth asking about, along each axis: a small ball

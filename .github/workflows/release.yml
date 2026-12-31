@@ -280,7 +280,9 @@ jobs:
           exe=target/release/hanisculpt
           [ "${{ matrix.os }}" = "windows-latest" ] && exe=target/release/hanisculpt.exe
           "$exe" --version
-          "$exe" --version | grep -qx "build = ${HANI_BUILD:?}"
+          # Not `grep -q`, which ends at the match: `pipefail` would take the
+          # line after it, written to a closed pipe, for a failure.
+          "$exe" --version | grep -x "build = ${HANI_BUILD:?}" >/dev/null
 
       - name: Package (Linux)
         if: matrix.os == 'ubuntu-latest'

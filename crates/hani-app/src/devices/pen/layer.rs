@@ -1128,7 +1128,8 @@ mod tests {
         let mut cache = Cache::default();
         let mouse_at = Point::new(700.0, 500.0);
         let mouse = mouse::Cursor::Available(mouse_at);
-        let routing = routed(|buttons| buttons.pad[0] = PenAction::Run(ButtonAction::Undo));
+        let routing =
+            routed(|buttons| buttons.set(PenButton::Pad(0), PenAction::Run(ButtonAction::Undo)));
         say(Raw::Pad { index: 0, pressed: true });
         let probe = || Element::new(Probe);
         let said = frame_routed(probe(), 1.0, routing, &mut cache, &[], mouse, Instant::now());

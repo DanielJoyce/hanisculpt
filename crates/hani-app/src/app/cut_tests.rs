@@ -1032,7 +1032,7 @@ fn escape_mid_path_leaves_the_cut_armed() {
     });
     assert!(app.sketch.sketcher.is_up(), "the line was not drawn");
 
-    update(&mut app, Message::MenuClosed);
+    escape(&mut app);
 
     assert_eq!(app.tool, Tool::Cut, "escape mid-path disarmed the tool");
     assert!(!app.sketch.sketcher.is_up(), "escape left the line behind");
@@ -1130,7 +1130,7 @@ fn escape_disarms_the_cut() {
     let mut app = app();
     update(&mut app, Message::ToolChanged(Tool::Cut));
     assert_eq!(app.tool, Tool::Cut);
-    update(&mut app, Message::MenuClosed);
+    escape(&mut app);
     assert_ne!(app.tool, Tool::Cut, "escape left a destructive mode armed");
 }
 

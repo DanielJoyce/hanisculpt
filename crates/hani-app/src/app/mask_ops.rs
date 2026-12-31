@@ -685,7 +685,7 @@ impl Hani {
 #[cfg(test)]
 mod mask_tool_tests {
     use super::*;
-    use crate::app::test_support::digest;
+    use crate::app::test_support::{digest, escape};
     use crate::tablet::PenState;
     use iced::Vector;
 
@@ -943,11 +943,11 @@ mod mask_tool_tests {
     fn escape_clears_the_cut_and_leaves_mask_mode_on() {
         let mut app = app();
         update(&mut app, Message::ToolChanged(Tool::Cut));
-        update(&mut app, Message::MenuClosed);
+        escape(&mut app);
         assert_eq!(app.tool, Tool::Sculpt, "escape did not disarm the cut");
 
         update(&mut app, Message::ToolChanged(Tool::Mask));
-        update(&mut app, Message::MenuClosed);
+        escape(&mut app);
         assert_eq!(app.tool, Tool::Mask, "escape threw away the mask mode");
     }
 

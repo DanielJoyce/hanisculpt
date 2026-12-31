@@ -22,7 +22,7 @@ use crate::undo::{StrokeEdit, loose, unpacked};
 
 // The voxels of a brick with detail in it that an edit cannot change. See
 // `volume/settled.rs`.
-mod settled;
+pub(crate) mod settled;
 pub use settled::Settled;
 
 // Which bricks of a box an edit opens, for the field, the mask and the paint
@@ -48,6 +48,9 @@ pub(crate) mod kept;
 // See `volume/side_write.rs`.
 pub(crate) mod side_write;
 use side_write::{Lifted, Recorded, Writing};
+// The write of all three grids in one pass, for an edit that moves them by one
+// warp. See `volume/together.rs`.
+pub(crate) mod together;
 
 // How a vertex reads the mask, the paint and the finish round it. See
 // `volume/corners.rs`.
@@ -291,8 +294,8 @@ where
 const SHORTEST_RUN: i32 = 4;
 
 /// What an edit says of itself: see [`Volume::edit_voxels_leaving`].
-pub(crate) type Leave<'a, T = f32> =
-    dyn Fn(BrickCoord, Held<'_, T>, &mut [u32; BRICK_DIM * BRICK_DIM]) + Sync + 'a;
+pub(crate) type Leave<'a> =
+    dyn Fn(BrickCoord, Held<'_>, &mut [u32; BRICK_DIM * BRICK_DIM]) + Sync + 'a;
 
 /// Where the voxels of a brick that an edit is not to visit come from.
 #[derive(Clone, Copy)]

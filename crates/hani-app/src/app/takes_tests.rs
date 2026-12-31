@@ -21,6 +21,7 @@ use hani_core::brush::BrushKind;
 use iced::Point;
 
 use super::super::adding::Insert;
+use super::super::at_pointer::OpenMenu;
 use super::super::pressing::{Screen, stands_down};
 use super::super::test_support::{
     Scratch, app, app_of_its_own_over, app_over, drag_holding, key_down, update,
@@ -34,9 +35,10 @@ use hani_core::solid::Form;
 
 use crate::message::{
     AddMessage, DecalMessage, DockTab, MeasureMessage, Message, PaintTouch, PaintingMessage,
-    PanelSection, Rail, SketchMessage, StudioMessage, Workspace,
+    PanelSection, PenMessage, Rail, SketchMessage, StudioMessage, Workspace,
 };
 use crate::pen::{PenAction, PenButton};
+use crate::settings::{PEN_PRESSURE, PEN_TILT};
 use crate::spacemouse::ButtonAction;
 use crate::ui::{Drawn, Greyed, greyed_tips_drawn_by, numbers_drawn_by, tips_drawn_by};
 
@@ -241,7 +243,7 @@ fn set_up(row: Row) -> Hani {
 
 /// `app` with the row's tool in hand, by the messages its clicks send.
 pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
-    app.welcome = false;
+    app.page = None;
     let kind = |kind| vec![Message::BrushKindChanged(kind)];
     let painting =
         |touch| vec![Message::WorkspaceChosen(Workspace::Paint), Message::PaintTouchChosen(touch)];
@@ -769,7 +771,7 @@ fn drawn(app: &mut Hani) -> [Drew; 3] {
     app.expanded = [true; PanelSection::ALL.len()];
     let now = app.desk.now;
     if now == Workspace::Paint {
-        app.studio.popup = Some(CARD_AT);
+        app.menu = Some(OpenMenu::Palette(CARD_AT));
     }
     [
         drew(|| app.context_bar_items()),
@@ -1393,7 +1395,7 @@ fn each_surface_greys_what_the_description_greys() {
             // One screen at a time: each holds the one renderer. The card
             // with the PAINTS menu, as `drawn` draws it.
             if now == Workspace::Paint {
-                app.studio.popup = Some(CARD_AT);
+                app.menu = Some(OpenMenu::Palette(CARD_AT));
             }
             let mut screen = match surface {
                 0 => Screen::of(app.context_bar()),
@@ -1537,10 +1539,10 @@ fn probes() -> Vec<Probe> {
         probe("lazy", Row::Draw, vec![studio(StudioMessage::LazyChanged(12.0))], |app| {
             app.studio.lazy_px.to_string()
         }),
-        probe("pressure", Row::Draw, vec![Message::PressureToggled(false)], |app| {
+        probe("pressure", Row::Draw, vec![Message::Pen(PenMessage::Pressure(false))], |app| {
             app.pressure_enabled.to_string()
         }),
-        probe("tilt", Row::Draw, vec![Message::TiltToggled(false)], |app| {
+        probe("tilt", Row::Draw, vec![Message::Pen(PenMessage::Tilt(false))], |app| {
             app.tilt_enabled.to_string()
         }),
         probe("stamp", Row::Draw, vec![studio(StudioMessage::StampToggled(true))], |app| {
@@ -1618,7 +1620,8 @@ fn small_window() -> Hani {
 
 /// Where a parameter is kept, found by keeping it: set off its default, the
 /// brush kept as a preset and the sculpt saved; then a new window over the
-/// same folders, where it must not be back until the preset is taken up,
+/// same folders, where it is back if it is the settings' and must not be
+/// until the preset is taken up if it is not,
 /// and another new window of its own, where the sculpt is opened.
 fn kept_by_trial(probe: &Probe, folder: &std::path::Path) -> Kept {
     let name = probe.name;
@@ -1637,6 +1640,13 @@ fn kept_by_trial(probe: &Probe, folder: &std::path::Path) -> Kept {
     assert!(first.status.starts_with("saved"), "{name}: {}", first.status);
 
     let mut again = set_up_in(app_over(first.places.clone()), probe.row);
+    // The pen's is back whatever is in hand, and nothing else may be.
+    let is_the_pens = first.settings.get(&PEN_PRESSURE) != *PEN_PRESSURE.default()
+        || first.settings.get(&PEN_TILT) != *PEN_TILT.default();
+    if is_the_pens {
+        assert_eq!((probe.read)(&again), set, "{name}: not back in a new window");
+        return Kept::Settings;
+    }
     assert_ne!(
         (probe.read)(&again),
         set,

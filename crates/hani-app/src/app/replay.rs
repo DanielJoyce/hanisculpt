@@ -465,7 +465,7 @@ impl Hani {
                 Ok(recording) => {
                     // Nothing is in the way of a replay: not the welcome, and
                     // not a card over the model.
-                    self.welcome = false;
+                    self.page = None;
                     if let Some(project) = path("HANI_REPLAY_PROJECT") {
                         self.open_project(&project);
                     }

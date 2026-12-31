@@ -170,7 +170,7 @@ fn escape_cancels_the_prompt_rather_than_dropping_it() {
     let mut app = app_with_unsaved_work();
     update(&mut app, Message::NewSculpt);
 
-    update(&mut app, Message::MenuClosed);
+    escape(&mut app);
 
     assert!(app.confirm.is_none(), "escape left the prompt up");
     assert!(app.unsaved, "escape discarded the work it was asking about");
@@ -372,11 +372,11 @@ fn command() -> iced::keyboard::Modifiers {
 #[test]
 fn an_action_from_the_welcome_screen_dismisses_it_so_its_prompt_is_reachable() {
     let mut app = app_with_unsaved_work();
-    app.welcome = true;
+    app.page = Some(Page::Welcome);
 
     update(&mut app, Message::NewSculpt);
 
-    assert!(!app.welcome, "the welcome screen survived an action taken from it");
+    assert_eq!(app.page, None, "the welcome screen survived an action taken from it");
     assert!(
         app.confirm.is_some(),
         "the fixture raised no prompt, so this does not test what it names"
@@ -567,11 +567,11 @@ fn a_second_install_press_during_a_swap_does_not_wipe_what_the_card_is_saying() 
 #[test]
 fn a_file_menu_entry_chosen_closes_the_menu() {
     let mut app = app();
-    app.welcome = false;
+    app.page = None;
     update(&mut app, Message::TopMenuToggled(crate::message::TopMenu::File));
-    assert_eq!(app.top_menu, Some(crate::message::TopMenu::File));
+    assert_eq!(app.menu, Some(OpenMenu::Title(crate::message::TopMenu::File)));
     update(&mut app, Message::ExportRequested(ExportFormat::Stl));
-    assert_eq!(app.top_menu, None);
+    assert_eq!(app.menu, None);
     assert!(!closes_the_file_menu(&Message::TopMenuToggled(crate::message::TopMenu::File)));
 }
 
@@ -605,7 +605,7 @@ fn the_screens_own_controls_do_not_dismiss_it() {
 #[test]
 fn no_shortcut_fires_while_the_welcome_screen_is_up() {
     let mut app = app();
-    app.welcome = true;
+    app.page = Some(Page::Welcome);
     let before = app.brush.kind;
 
     key(&mut app, "3", bare());
@@ -616,14 +616,18 @@ fn no_shortcut_fires_while_the_welcome_screen_is_up() {
         !app.symmetry_settings().axis(MirrorAxis::X),
         "a mirror plane toggled behind the screen"
     );
-    assert!(app.welcome, "a shortcut dismissed the screen instead of being swallowed");
+    assert_eq!(
+        app.page,
+        Some(Page::Welcome),
+        "a shortcut dismissed the screen instead of being swallowed"
+    );
 }
 
 /// Escape closes it, unlike the bug report, which holds typed text.
 #[test]
 fn escape_closes_the_welcome_screen() {
     let mut app = app();
-    app.welcome = true;
+    app.page = Some(Page::Welcome);
     update(
         &mut app,
         Message::KeyPressed {
@@ -631,7 +635,7 @@ fn escape_closes_the_welcome_screen() {
             modifiers: bare(),
         },
     );
-    assert!(!app.welcome, "Escape left the screen up, so it has no keyboard exit");
+    assert_eq!(app.page, None, "Escape left the screen up, so it has no keyboard exit");
 }
 
 /// The undo that used to reach through the card.
@@ -736,7 +740,7 @@ fn escape_still_reaches_a_modal_through_the_key_path() {
 }
 
 /// The bug-report card was in neither guard: the pointer early return
-/// named `confirm` and `orient_prompt` only, so a press beside the card
+/// named two of the cards only, so a press beside the card
 /// carved the model the report was about while the user described it.
 #[test]
 fn a_press_beside_the_bug_report_card_does_not_sculpt() {

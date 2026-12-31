@@ -22,7 +22,7 @@ fn kept(name: &str, teeth: usize) -> MapName {
 /// A window that makes its models beside it, with a new insert brush of these.
 fn beside(brush: &str, models: &[MapName]) -> Hani {
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     update(&mut app, Message::Studio(StudioMessage::PresetNamed(brush.to_string())));
     update(&mut app, Message::Models(ModelsMessage::NewBrush));
     for model in models {

@@ -238,9 +238,9 @@ fn the_question_is_not_under_the_welcome_screen() {
     let scratch = Scratch::new("restart-welcome");
     let (mut app, _) = installing(&scratch);
     work(&mut app);
-    app.welcome = true;
+    app.page = Some(Page::Welcome);
     ends(&mut app);
-    assert!(asks(&app) && !app.welcome, "the question is under the welcome screen");
+    assert!(asks(&app) && app.page.is_none(), "the question is under the welcome screen");
 }
 
 /// A question that is up is not changed under the pointer: its Discard is of

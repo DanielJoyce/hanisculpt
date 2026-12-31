@@ -1789,7 +1789,7 @@ fn leaning_the_pen_produces_a_world_space_lean_along_the_camera_axes() {
     app.tablet.simulate(pen(glam::Vec2::new(0.0, 1.0), false));
     assert!(app.pen_lean().normalize().dot(app.camera.up()) < -0.999);
 
-    update(&mut app, Message::TiltToggled(false));
+    update(&mut app, Message::Pen(crate::message::PenMessage::Tilt(false)));
     assert_eq!(app.pen_lean(), Vec3::ZERO, "turning tilt off must disable it entirely");
 }
 

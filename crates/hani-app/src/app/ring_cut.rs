@@ -1073,7 +1073,7 @@ pub(super) mod tests {
     /// since issue 270, piece 3c. Until then these tests took up the cut
     /// in Sculpt, which proposed the same ring.
     pub(in crate::app) fn take_up_part(app: &mut Hani) {
-        app.welcome = false;
+        app.page = None;
         update(app, Message::WorkspaceChosen(crate::message::Workspace::Transform));
         update(app, Message::RailChosen(crate::message::Rail::Part));
         assert_eq!(app.tool, super::super::Tool::Part, "Part was not taken up: {}", app.status);
@@ -1722,7 +1722,7 @@ pub(super) mod tests {
                     continue;
                 }
                 let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-                app.welcome = false;
+                app.page = None;
                 update(&mut app, Message::WorkspaceChosen(workspace));
                 let voxel = app.doc.voxel_size();
                 let mut figure = hani_core::Volume::new(voxel);
@@ -1980,6 +1980,22 @@ pub(super) mod tests {
         }
     }
 
+    /// Escape is for the menu, then for the ring, and then for Part.
+    #[test]
+    fn escape_puts_the_ring_down_after_a_menu_and_before_part() {
+        let mut app = armed_with_a_cut();
+        app.menu = Some(crate::app::OpenMenu::Palette(glam::Vec2::new(300.0, 200.0)));
+        let state = |app: &Hani| (app.menu.is_some(), app.ring_cut.proposal.is_some(), app.tool);
+        assert_eq!(state(&app), (true, true, crate::app::Tool::Part));
+        for next in [(false, true, crate::app::Tool::Part), (false, false, crate::app::Tool::Part)]
+        {
+            crate::app::test_support::escape(&mut app);
+            assert_eq!(state(&app), next);
+        }
+        crate::app::test_support::escape(&mut app);
+        assert_ne!(app.tool, crate::app::Tool::Part);
+    }
+
     /// A new working size leaves the body elsewhere than under the ring,
     /// which is in millimetres (issue 769).
     #[test]
@@ -2094,7 +2110,7 @@ pub(super) mod tests {
     fn the_way_is_part_s_alone() {
         use crate::message::Workspace;
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        app.welcome = false;
+        app.page = None;
         update(&mut app, Message::ToolChanged(super::super::Tool::Cut));
         assert_eq!(app.tool, super::super::Tool::Cut);
         update(&mut app, Message::Ring(RingMessage::Way(CutWay::Line)));

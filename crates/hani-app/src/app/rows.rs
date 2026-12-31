@@ -133,9 +133,9 @@
 //! every copy, and is counted so, and with eight copies of a brush of 40
 //! voxels one lock is past the limit. The way is then as many locks as it has
 //! fifths of the radius, and is not cut short: the material ends where the hand
-//! was. A press, a tool or a save waits over a second for 18 mm of it over a
-//! mask, and up to four with a mirror besides (measured in the third review of
-//! pull request 848). A quicker lock is issue 860's.
+//! was. A press, a tool or a save waits 0.3 s for 18 mm of it over a mask, and
+//! 0.4 s with three mirrors (measured for issue 860 on all threads of the
+//! build machine; on one thread 0.7 and 1.2 s: `docs/PERFORMANCE.md`).
 //!
 //! Off unless set ([`Rows::budget`]): the application sets it for its
 //! window, and a test and a picture lay a move whole, as the relief is

@@ -36,10 +36,10 @@ use crate::message::{
     ExportDetail, ExportFormat, FacingMessage, FormMessage, HelpMessage, HollowMessage,
     ImportPayload, KeepMessage, KeySetting, LayersMessage, LensMessage, MapsMessage, MaskGenerator,
     MeasureMessage, ModelsMessage, OverhangMessage, PaintTouch, PaintingMessage, PanelSection,
-    PointerButton, PointerEvent, RackMessage, Rail, ReferenceMessage, RevolveMessage, RingMessage,
-    ScaleMessage, ShelfMessage, SketchMessage, SmoothBodyMessage, SnipMessage, SpaceMouseSetting,
-    StudioMessage, TopMenu, TouchPhase, TouchSetting, TurnMessage, WaitChoice, WorkbenchMessage,
-    Workspace,
+    PenMessage, PointerButton, PointerEvent, RackMessage, Rail, ReferenceMessage, RevolveMessage,
+    RingMessage, ScaleMessage, ShelfMessage, SketchMessage, SmoothBodyMessage, SnipMessage,
+    SpaceMouseSetting, StudioMessage, TopMenu, TouchPhase, TouchSetting, TurnMessage, WaitChoice,
+    WorkbenchMessage, Workspace,
 };
 use iced::Vector;
 
@@ -158,7 +158,6 @@ walk! {
         modifiers: iced::keyboard::Modifiers::empty(),
     },
     Message::PressedNothing => Message::PressedNothing,
-    Message::MenuClosed => Message::MenuClosed,
     Message::OrientFace(_) => Message::OrientFace(hani_core::Facing::Right),
     Message::Facing(_) => Message::Facing(FacingMessage::From(hani_core::Facing::Right)),
     Message::OrientPromptAnswered(_) => Message::OrientPromptAnswered(true),
@@ -236,9 +235,7 @@ walk! {
     Message::PenButton(..) => Message::PenButton(crate::pen::PenButton::Lower, crate::pen::PenPress::Down),
     Message::PenButtonSet(..) =>
         Message::PenButtonSet(crate::pen::PenButton::Lower, crate::pen::PenAction::Right),
-    Message::PressureToggled(_) => Message::PressureToggled(true),
-    Message::PressureCurveChanged(_) => Message::PressureCurveChanged(1.0),
-    Message::TiltToggled(_) => Message::TiltToggled(true),
+    Message::Pen(_) => Message::Pen(PenMessage::Tilt(true)),
     Message::ResetPressurePeak => Message::ResetPressurePeak,
     Message::Undo => Message::Undo,
     Message::Redo => Message::Redo,
@@ -436,7 +433,6 @@ fn what_keeps_the_gizmo_armed() {
             Message::Pointer(_)
                 | Message::Frame
                 | Message::KeyPressed { .. }
-                | Message::MenuClosed
                 | Message::ToolChanged(_)
                 | Message::SizingEnded(_)
                 | Message::MaskPeekEnded
@@ -491,7 +487,6 @@ fn what_keeps_the_rename_open() {
             message,
             Message::BodyRenameEdited(_)
                 | Message::KeyPressed { .. }
-                | Message::MenuClosed
                 | Message::SizingEnded(_)
                 | Message::MaskPeekEnded
                 | Message::SaveAnswered
@@ -821,7 +816,6 @@ fn what_a_stroke_goes_on_past() {
                 // These two end the stroke themselves.
                 | Message::Undo
                 | Message::Redo
-                | Message::MenuClosed
                 | Message::SizingStarted(_)
                 | Message::SizingEnded(_)
                 | Message::BrushRadiusScaled(_)

@@ -25,16 +25,16 @@ const ALL: [Up; 4] = [Up::ToolCard, Up::Palette, Up::CubeMenu, Up::FileMenu];
 
 fn with(up: Up) -> Hani {
     let mut app = app();
-    app.welcome = false;
+    app.page = None;
     app.viewport_size = Vec2::new(800.0, 600.0);
     let at = Vec2::new(300.0, 200.0);
     match up {
-        Up::ToolCard => app.menu = Some(at),
-        Up::Palette => app.studio.popup = Some(at),
+        Up::ToolCard => app.menu = Some(OpenMenu::Tool(at)),
+        Up::Palette => app.menu = Some(OpenMenu::Palette(at)),
         Up::CubeMenu => {
-            app.cube_menu = Some(CubeMenu { at, facing: hani_core::Facing::Front });
+            app.menu = Some(OpenMenu::Cube(CubeMenu { at, facing: hani_core::Facing::Front }));
         }
-        Up::FileMenu => app.top_menu = Some(TopMenu::File),
+        Up::FileMenu => app.menu = Some(OpenMenu::Title(TopMenu::File)),
     }
     app
 }
@@ -58,12 +58,12 @@ fn a_press_elsewhere_puts_a_card_away_and_acts() {
         let mut app = with(up);
         assert_ne!(tab_of(&app), DockTab::Model);
         press(&mut app, "Model");
-        assert!(!app.a_card_is_up(), "{up:?} is up after a press on the dock");
+        assert!(app.menu.is_none(), "{up:?} is up after a press on the dock");
         assert_eq!(tab_of(&app), DockTab::Model, "{up:?}: the tab pressed did nothing");
 
         let mut app = with(up);
         press(&mut app, "Transform");
-        assert!(!app.a_card_is_up(), "{up:?} is up after a press on the title bar");
+        assert!(app.menu.is_none(), "{up:?} is up after a press on the title bar");
         assert_eq!(app.desk.now, Workspace::Transform, "{up:?}: the workspace did not change");
     }
 }
@@ -80,10 +80,10 @@ fn a_press_on_nothing_puts_a_card_away() {
         // The foot of the rail, under its last tool.
         let at = Point::new(40.0, 700.0);
         super::pressing::Window::new(WINDOW).press_at(&mut app, |app| app.view(), update, at);
-        assert!(!app.a_card_is_up(), "{up:?}");
+        assert!(app.menu.is_none(), "{up:?}");
         let mut app = with(up);
         super::pressing::Window::new(WINDOW).touch_at(&mut app, |app| app.view(), update, at);
-        assert!(!app.a_card_is_up(), "{up:?} is up after a finger's press");
+        assert!(app.menu.is_none(), "{up:?} is up after a finger's press");
     }
 }
 
@@ -104,7 +104,7 @@ fn a_press_on_the_model_under_a_card_only_shuts_it() {
     {
         let mut app = with(up.unwrap_or(Up::Palette));
         if up.is_none() {
-            app.studio.popup = None;
+            app.menu = None;
         }
         let mut window = super::pressing::Window::new(WINDOW);
         match by {
@@ -122,7 +122,7 @@ fn a_press_on_the_model_under_a_card_only_shuts_it() {
         for _ in 0..4 {
             update(&mut app, Message::Frame);
         }
-        assert!(!app.a_card_is_up(), "{up:?} is up after {by:?}");
+        assert!(app.menu.is_none(), "{up:?} is up after {by:?}");
         assert_eq!(app.history.can_undo(), up.is_none(), "{up:?}, {by:?}: whether it sculpted");
     }
 }
@@ -145,23 +145,21 @@ fn a_card_and_the_menu_buttons_keep_their_presses() {
     }
     let mut app = with(Up::Palette);
     press(&mut app, "BRUSHES");
-    assert!(app.studio.popup.is_some(), "a press on the palette's heading put it away");
+    assert!(app.menu.is_some(), "a press on the palette's heading put it away");
     let mut app = with(Up::CubeMenu);
     press(&mut app, "FRONT FACE");
-    assert!(app.cube_menu.is_some(), "a press on the cube's menu put it away");
+    assert!(app.menu.is_some(), "a press on the cube's menu put it away");
 
     let mut app = with(Up::FileMenu);
     press(&mut app, "File");
-    assert_eq!(app.top_menu, None);
+    assert_eq!(app.menu, None);
     let mut app = with(Up::FileMenu);
     press(&mut app, "Edit");
-    assert_eq!(app.top_menu, Some(TopMenu::Edit));
+    assert_eq!(app.menu, Some(OpenMenu::Title(TopMenu::Edit)));
     for up in [Up::ToolCard, Up::Palette, Up::CubeMenu] {
         let mut app = with(up);
         press(&mut app, "Edit");
-        assert_eq!(app.top_menu, Some(TopMenu::Edit), "{up:?}");
-        app.top_menu = None;
-        assert!(!app.a_card_is_up(), "{up:?} is up under the menu");
+        assert_eq!(app.menu, Some(OpenMenu::Title(TopMenu::Edit)), "{up:?}");
     }
 }
 
@@ -181,7 +179,7 @@ fn the_palette_is_placed_by_the_size_it_is() {
         update(&mut app, Message::WorkspaceChosen(space));
         for (across, down) in edges.iter().flat_map(|x| edges.iter().map(move |y| (*x, *y))) {
             let at = Point::new(view.width * across, view.height * down);
-            app.studio.popup = Some(Vec2::new(at.x, at.y));
+            app.menu = Some(OpenMenu::Palette(Vec2::new(at.x, at.y)));
             let mut screen = Screen::sized(app.palette_popup().expect("a palette"), view);
             let words = screen.words();
             let all = words.iter().map(|(_, bounds)| *bounds);
@@ -206,7 +204,7 @@ fn the_palette_draws_what_is_offered() {
     for space in [Workspace::Sculpt, Workspace::Transform] {
         let mut app = app();
         update(&mut app, Message::WorkspaceChosen(space));
-        app.studio.popup = Some(Vec2::new(400.0, 300.0));
+        app.menu = Some(OpenMenu::Palette(Vec2::new(400.0, 300.0)));
         let palette = app.studio.presets.palette();
         let offered: Vec<usize> =
             app.offered().iter().flat_map(|group| group.places.clone()).collect();
