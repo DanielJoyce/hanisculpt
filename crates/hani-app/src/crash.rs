@@ -187,11 +187,7 @@ fn compose(of: Of, payload: &str, at: Option<(&str, u32)>) -> String {
     if redacted.len() > MAX_BYTES {
         // On a char boundary, because the result is written as UTF-8 and read
         // back as a String.
-        let mut cut = MAX_BYTES;
-        while cut > 0 && !redacted.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        redacted.truncate(cut);
+        redacted.truncate(hani_core::cut_text::cut_to(&redacted, MAX_BYTES).len());
         redacted.push_str("\n\n[truncated]\n");
     }
     redacted

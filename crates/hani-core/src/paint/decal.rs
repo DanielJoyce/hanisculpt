@@ -35,11 +35,11 @@ use contracts::debug_requires;
 
 use super::Finish;
 use super::decal_slots::{SlotInk, Slots};
-use super::field::{PaintField, Rgba, bricks_between};
+use super::field::{Rgba, bricks_between, can_hold_paint, each_paintable};
 use super::layers::Holds;
 use super::stroke::{Mode, Pigment, laid};
 
-use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
+use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::brush::facing::speaks;
 use crate::brush::{Flip, Twins};
 use crate::mask::free;
@@ -478,10 +478,7 @@ impl Volume {
         }
         near.into_par_iter()
             .filter_map(|(coord, near)| {
-                let values = match self.brick(coord)? {
-                    Brick::Uniform(value) if !PaintField::paintable(*value) => return None,
-                    brick => brick,
-                };
+                self.brick(coord).filter(|field| can_hold_paint(field))?;
                 let origin = coord.origin();
                 let (lo, hi) = near
                     .iter()
@@ -492,66 +489,42 @@ impl Volume {
                 }
                 let mut takes = vec![nothing; BRICK_VOXELS];
                 let mut any = false;
-                for z in from.z..=to.z {
-                    for y in from.y..=to.y {
-                        for x in from.x..=to.x {
-                            let voxel = IVec3::new(x, y, z);
-                            let local = voxel - origin;
-                            let index =
-                                brick_index(local.x as usize, local.y as usize, local.z as usize);
-                            let distance = match values {
-                                Brick::Uniform(value) => *value,
-                                Brick::Dense(data) => data[index],
-                            };
-                            if !PaintField::paintable(distance) {
-                                continue;
-                            }
-                            let at = voxel.as_vec3() * voxel_size;
-                            // The normal by central differences of the
-                            // stored field: six voxels, where the
-                            // trilinear gradient blends forty-eight. Asked
-                            // once, and only of a voxel a dab reaches.
-                            let normal = std::cell::LazyCell::new(|| {
-                                let sample = |step: IVec3| self.sample_voxel(voxel + step);
-                                Vec3::new(
-                                    sample(IVec3::X) - sample(-IVec3::X),
-                                    sample(IVec3::Y) - sample(-IVec3::Y),
-                                    sample(IVec3::Z) - sample(-IVec3::Z),
-                                )
-                                .normalize_or_zero()
-                            });
-                            let mut held: Option<(f32, &Dab, Vec2, f32)> = None;
-                            for Reaching { dab, along, .. } in &near {
-                                let offset = at - dab.at;
-                                if offset.dot(*along).abs() > dab.size * 0.5 {
-                                    continue;
-                                }
-                                let Some(uv) = dab.uv_of(aspect, offset) else {
-                                    continue;
-                                };
-                                let facing = speaks(*normal, -*along);
-                                if facing <= 0.0 {
-                                    continue;
-                                }
-                                // Alone, there is nothing to decide.
-                                let holds = if near.len() == 1 {
-                                    1.0
-                                } else {
-                                    Dab::holds(uv, amount(dab, uv) * facing)
-                                };
-                                if held.is_none_or(|(most, ..)| holds > most) {
-                                    held = Some((holds, dab, uv, facing));
-                                }
-                            }
-                            if let Some((_, dab, uv, facing)) = held
-                                && let Some(taken) = take(dab, uv, facing)
-                            {
-                                takes[index] = taken;
-                                any = true;
-                            }
+                each_paintable(self.bricks(), coord, from, to, |voxel, index, slope| {
+                    let at = voxel.as_vec3() * voxel_size;
+                    // Read once, and only of a voxel a dab reaches.
+                    let mut normal = None;
+                    let mut held: Option<(f32, &Dab, Vec2, f32)> = None;
+                    for Reaching { dab, along, .. } in &near {
+                        let offset = at - dab.at;
+                        if offset.dot(*along).abs() > dab.size * 0.5 {
+                            continue;
+                        }
+                        let Some(uv) = dab.uv_of(aspect, offset) else {
+                            continue;
+                        };
+                        let normal =
+                            *normal.get_or_insert_with(|| slope.read().normalize_or_zero());
+                        let facing = speaks(normal, -*along);
+                        if facing <= 0.0 {
+                            continue;
+                        }
+                        // Alone, there is nothing to decide.
+                        let holds = if near.len() == 1 {
+                            1.0
+                        } else {
+                            Dab::holds(uv, amount(dab, uv) * facing)
+                        };
+                        if held.is_none_or(|(most, ..)| holds > most) {
+                            held = Some((holds, dab, uv, facing));
                         }
                     }
-                }
+                    if let Some((_, dab, uv, facing)) = held
+                        && let Some(taken) = take(dab, uv, facing)
+                    {
+                        takes[index] = taken;
+                        any = true;
+                    }
+                });
                 any.then_some((coord, takes))
             })
             .collect()

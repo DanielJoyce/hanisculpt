@@ -235,7 +235,7 @@ impl Hani {
         hani_core::paint::fill::Fill {
             stop_at_creases: sharpness.filter(|_| self.catch.fill_stops_at_creases),
             stop_at_edges: sharpness.filter(|_| self.catch.fill_stops_at_edges),
-            crease_gain: super::CAVITY_FEATURE_MM / self.doc.voxel_size() / 4.0,
+            crease_gain: hani_core::signals::crease_gain(self.doc.voxel_size()),
             limit: FILL_LIMIT,
             into_the_line: hani_core::paint::fill::INTO_THE_LINE,
             // Asked for each pour, so a drag of the fill is held to what the

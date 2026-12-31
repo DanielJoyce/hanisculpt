@@ -329,12 +329,12 @@ impl Hani {
             Before::Whole(state) => Change::Layers { body, state },
             Before::Settings(metas, active) => Change::LayerSettings { body, metas, active },
             Before::Added(had, active) => {
-                let ids = self
-                    .doc
-                    .active_volume()
-                    .layers()
-                    .metas()
+                // Of `body`, which another may have been chosen over since a
+                // coat was begun on it (`app/coats.rs`).
+                let now = self.doc.volume(body).map(|volume| volume.layers().metas());
+                let ids = now
                     .into_iter()
+                    .flatten()
                     .filter(|meta| !had.iter().any(|was| was.id == meta.id))
                     .map(|meta| meta.id)
                     .collect();

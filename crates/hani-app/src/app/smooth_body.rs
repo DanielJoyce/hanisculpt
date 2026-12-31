@@ -23,11 +23,12 @@
 //! body and smooths the copy beside the window (`app/long_work.rs`, which
 //! began here), and the status line says so. When it is done it takes the
 //! body's place and its undo entry is pushed. A second click while one runs
-//! is refused, and the status line says why. If the body changed while it ran
-//! (a stroke, an undo, anything that went into the history), the smoothing
-//! is thrown away and the status line says that too: it was made from a body
-//! that is no longer there. In the web build, which has no threads to start,
-//! the click smooths on the window's thread and the window waits for it.
+//! is refused, and the status line says why. If the model changed while it ran
+//! (a stroke, an undo; not a name or an eye), the smoothing is thrown away and
+//! the status line says that too: it was made from a body that is no longer
+//! there. So is it if the body is hidden when it is done, as undo changes no
+//! hidden body. In the web build, which has no threads to start, the click
+//! smooths on the window's thread and the window waits for it.
 //!
 //! # In a combining folder
 //!
@@ -60,7 +61,6 @@ const SMOOTHING: u32 = 900;
 /// the status line says of it.
 struct Smoothed {
     body: NodeId,
-    name: String,
     strength: f32,
     written: Written,
     all_over: SmoothedAllOver,
@@ -121,21 +121,23 @@ impl Hani {
             doing: format!("smoothing {name}"),
             not_done: format!("{name} not smoothed"),
             stopped: "the smoothing stopped",
-            changed: "it changed while it was being smoothed",
+            changed: "the model changed while it was being smoothed",
         };
         self.smooth_body.running = self.begin_long_work(words, Of::Body(body), move |progress| {
             let (smoothing, meshing) = made_then_meshed(ahead, SMOOTHING);
             let all_over = copy.smooth_all_over_telling(strength, progress.stretch(smoothing))?;
             let written = Written::new(vec![(body, copy)]);
             let written = written.meshed(ahead, progress.stretch(meshing))?;
-            let smoothed = Smoothed { body, name, strength, written, all_over };
+            let smoothed = Smoothed { body, strength, written, all_over };
             Some(Box::new(move |app: &mut Hani, took| app.put_smoothed_in_place(smoothed, took)))
         });
     }
 
     /// Put a finished smoothing in place, as one undo entry.
     fn put_smoothed_in_place(&mut self, smoothed: Smoothed, took: std::time::Duration) {
-        let Smoothed { body, name, strength, written, all_over } = smoothed;
+        let Smoothed { body, strength, written, all_over } = smoothed;
+        // As it is called now.
+        let name = self.body_name(body);
         let Some(edit) = all_over.edit else {
             self.status = Status::refused(format!("{name} not smoothed: nothing there to smooth"));
             return;

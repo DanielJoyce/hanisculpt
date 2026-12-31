@@ -7,22 +7,24 @@
 //! of the narrow band, from what the field says of the surface there: which
 //! way it faces, how much of a crease or an edge it is, and how high it
 //! stands along the light. The mask holds each back as it holds a brush.
-//! None records strokes: the application keeps the stack as it was before
-//! as one undo entry ([`crate::undo::Change::Layers`]).
+//! None records strokes: the application keeps which layers it added as one
+//! undo entry ([`crate::undo::Change::LayersAdded`]).
 //!
 //! The light is a direction toward it, as the sun of a zenithal is: up is
 //! +y, the front of the model +z.
 
 use glam::{IVec3, Vec3};
 
-use super::catch::{Frame, Sponge};
-use super::field::PaintField;
+use super::catch::{Foam, Frame};
 #[cfg(test)]
 use super::field::Rgba;
-use super::layers::{Blend, LayerId, crease_from, voxel_of};
+use super::layers::{Blend, LayerId};
+use super::occlusion::crease_of;
 use super::stroke::{Pigment, laid};
-use crate::brick::{BRICK_VOXELS, BrickCoord};
+use crate::brush::facing::Slope;
 use crate::mask::free;
+use crate::progress::{Progress, Steps, Stretch};
+use crate::surface::foot_of;
 use crate::volume::Volume;
 use crate::volume::plan::Visit;
 
@@ -98,8 +100,12 @@ pub struct Spongechop {
     pub bright: [u8; 3],
     /// A contrast paint laid over the three, if any.
     pub contrast: Option<[u8; 3]>,
-    /// The sponge the middle and the light are dabbed with.
-    pub sponge: Sponge,
+    /// The sponge the middle and the light are dabbed with: how big one of
+    /// its specks is, in millimetres, and its texture. How much it covers
+    /// and what it prefers are the coat's own to say ([`Spongechop::weight`],
+    /// [`Spongechop::shares`]).
+    pub grain_mm: f32,
+    pub foam: Foam,
     pub seed: u32,
 }
 
@@ -111,7 +117,8 @@ impl Default for Spongechop {
             middle: [128, 128, 124],
             bright: [245, 245, 240],
             contrast: None,
-            sponge: Sponge { density: 0.6, grain_mm: 0.5, ..Sponge::default() },
+            grain_mm: 0.5,
+            foam: Foam::default(),
             seed: 1,
         }
     }
@@ -120,7 +127,7 @@ impl Default for Spongechop {
 impl Spongechop {
     /// How much of the light a point earns, 0..=1: a mix of how much it
     /// faces the light, how high it stands along it, and how far it is out
-    /// of a recess.
+    /// of a recess, of which a quarter of a full crease is all.
     pub fn weight(facing: f32, height: f32, crease: f32) -> f32 {
         let facing = (facing.clamp(-1.0, 1.0) + 1.0) * 0.5;
         let out_of_recess = (0.5 - 0.5 * crease.clamp(-1.0, 1.0) * 4.0).clamp(0.0, 1.0);
@@ -145,35 +152,15 @@ fn mix(one: [u8; 3], other: [u8; 3], t: f32) -> [u8; 3] {
     })
 }
 
-/// What the field says of the surface at a voxel of the band.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Surface {
-    position: Vec3,
-    pub(super) normal: Vec3,
-    crease: f32,
-}
+/// How many bricks a coat fills before it tells how far it is, and looks
+/// whether it is to go on.
+const BRICKS_AT_ONCE: usize = 64;
+
+/// How much of a spongechop, in thousandths, is reading the shape. By
+/// `examples/coat_costs.rs`.
+const READING: u32 = 700;
 
 impl Volume {
-    pub(super) fn surface_at(&self, voxel: IVec3) -> Surface {
-        let sample = |offset: IVec3| self.sample_voxel(voxel + offset);
-        let centre = sample(IVec3::ZERO);
-        let around = [
-            sample(IVec3::X),
-            sample(-IVec3::X),
-            sample(IVec3::Y),
-            sample(-IVec3::Y),
-            sample(IVec3::Z),
-            sample(-IVec3::Z),
-        ];
-        let normal = Vec3::new(around[0] - around[1], around[2] - around[3], around[4] - around[5])
-            .normalize_or_zero();
-        Surface {
-            position: voxel.as_vec3() * self.voxel_size(),
-            normal,
-            crease: crease_from(centre, around),
-        }
-    }
-
     /// Lay `pigment` over the whole of the active layer: its colour, or its
     /// finish on a Varnish layer. The mask holds it back.
     pub fn coat(&mut self, pigment: Pigment) {
@@ -188,38 +175,42 @@ impl Volume {
     }
 
     /// Fill the active layer, one of colour: `paint` says, for each voxel of
-    /// the band, what colour and how much of it. The mask holds it back.
-    fn fill_active(&mut self, paint: impl Fn(&Volume, IVec3, Surface) -> Option<([u8; 3], f32)>) {
-        let coords: Vec<BrickCoord> = self.paintable_bricks().collect();
-        let mut wanted: Vec<Option<([u8; 3], f32)>> = vec![None; BRICK_VOXELS];
-        for coord in coords {
-            let origin = coord.origin();
-            let mut any = false;
-            for (index, slot) in wanted.iter_mut().enumerate() {
-                let (x, y, z) = voxel_of(index);
-                let voxel = origin + IVec3::new(x, y, z);
-                *slot = if PaintField::paintable(self.sample_voxel(voxel)) {
-                    paint(self, voxel, self.surface_at(voxel))
-                } else {
-                    None
-                };
-                any |= slot.is_some();
+    /// the band, from where it is and how the field slopes there, what colour
+    /// and how much of it. The mask holds it back. `None` if it was stopped,
+    /// with some of it filled.
+    fn fill_active(
+        &mut self,
+        telling: Stretch<'_>,
+        paint: impl Fn(IVec3, Vec3, Slope<'_>) -> Option<([u8; 3], f32)> + Sync,
+    ) -> Option<()> {
+        let holds = self.layers().active_holds();
+        let mut visits: Vec<Visit> = self
+            .paintable_bricks()
+            .map(|coord| Visit { coord, lo: coord.origin(), hi: coord.max_voxel(), state: () })
+            .collect();
+        let steps = Steps::new(telling, visits.len());
+        for visits in visits.chunks_mut(BRICKS_AT_ONCE) {
+            if !steps.goes_on() {
+                return None;
             }
-            if !any {
-                continue;
-            }
-            let wanted = &wanted;
-            let holds = self.layers().active_holds();
-            let mut whole = [Visit { coord, lo: origin, hi: coord.max_voxel(), state: () }];
-            self.edit_paint_bricks(&mut whole, |(), _, index, _, held, _, protection| {
-                let Some((colour, amount)) = wanted[index] else {
-                    return held;
-                };
-                let free = free(protection);
-                let pigment = Pigment { colour, ..Pigment::PLAIN };
-                laid(held, pigment, holds, (amount * free).clamp(0.0, 1.0))
-            });
+            self.edit_paint_by_slope(
+                visits,
+                |(), voxel, _, position, held, _, protection, slope| {
+                    let Some((colour, amount)) = paint(voxel, position, slope) else {
+                        return held;
+                    };
+                    let pigment = Pigment { colour, ..Pigment::PLAIN };
+                    laid(held, pigment, holds, (amount * free(protection)).clamp(0.0, 1.0))
+                },
+            );
+            steps.step(visits.len());
         }
+        steps.goes_on().then_some(())
+    }
+
+    /// The whole of the active layer filled with `colour`.
+    fn fill_whole(&mut self, telling: Stretch<'_>, colour: [u8; 3]) -> Option<()> {
+        self.fill_active(telling, |_, _, _| Some((colour, 1.0)))
     }
 
     /// How far along `light` the body reaches, low and high, from its box.
@@ -268,8 +259,7 @@ impl Volume {
         }
         let at = self.layers().active();
         self.reorder_layer(at, 0);
-        self.fill_active(|_, _, _| Some((colour, 1.0)));
-        true
+        self.fill_whole(Progress::default().whole(), colour).is_some()
     }
 
     /// A varnish over all of the body, on a new layer of the Varnish blend
@@ -293,57 +283,80 @@ impl Volume {
         let light = zenithal.light.normalize_or(Vec3::Y);
         let (low, high) = self.reach_along(light);
         let length = (high - low).max(self.voxel_size()) * 1.5;
-        self.fill_active(|volume, _, surface| {
-            let mut value = zenithal.value(surface.normal.dot(light));
-            if zenithal.shadows && value > 0.0 && volume.shadowed(surface.position, light, length) {
+        // The field while the paint is held: its bricks are shared, not
+        // copied.
+        let shape = zenithal.shadows.then(|| self.shape_only());
+        self.fill_active(Progress::default().whole(), |_, position, slope| {
+            let mut value = zenithal.value(slope.read().normalize_or_zero().dot(light));
+            if value > 0.0 && shape.as_ref().is_some_and(|at| at.shadowed(position, light, length))
+            {
                 value *= 0.25;
             }
             Some((zenithal.colour(value), 1.0))
-        });
-        true
+        })
+        .is_some()
     }
 
     /// A spongechop: a layer each for the dark, the middle and the light,
     /// and one with the contrast blend for the contrast if there is one,
     /// over the active layer. `false` when the stack has no room for them.
     pub fn spongechop(&mut self, chop: &Spongechop) -> bool {
-        let wanted = 3 + usize::from(chop.contrast.is_some());
-        if self.layers().len() + wanted > super::layers::MAX_LAYERS {
-            return false;
+        self.spongechop_telling(chop, Progress::default().whole()).expect("nobody stopped it")
+    }
+
+    /// [`Volume::spongechop`], saying how far through it is in `telling` as
+    /// it goes. It keeps out of a crease as a wash pools in one: by the ball
+    /// rolled over the body ([`crate::paint::occlusion`]), whose relief is
+    /// worked out here and now over all of it, which is seconds on a large
+    /// body nobody has read. `None` if it was stopped, with some of its
+    /// layers on the stack: for a copy, to be thrown away.
+    pub fn spongechop_telling(&mut self, chop: &Spongechop, telling: Stretch<'_>) -> Option<bool> {
+        let coats = 3 + usize::from(chop.contrast.is_some());
+        if self.layers().len() + coats > super::layers::MAX_LAYERS {
+            return Some(false);
         }
+        let reading = READING as usize;
+        let relief = self.relief_telling(telling.share(0..reading, 1000))?;
+        let coat = |nth: usize| {
+            let at = |nth: usize| reading + (1000 - reading) * nth / coats;
+            telling.share(at(nth)..at(nth + 1), 1000)
+        };
+        let (reach, pooling) = (self.pooling_reach(), self.pooling());
         let light = chop.light.normalize_or(Vec3::Y);
         let (low, high) = self.reach_along(light);
         let span = (high - low).max(1e-3);
-        let weight = |surface: Surface| {
-            let height = (surface.position.dot(light) - low) / span;
-            Spongechop::weight(surface.normal.dot(light), height, surface.crease)
+        let weight = |voxel: IVec3, position: Vec3, slope: Slope<'_>| {
+            let foot = foot_of(voxel, slope.value(), slope.read());
+            let crease = crease_of(relief.rolled_under(foot, reach), pooling);
+            let facing = foot.map_or(0.0, |foot| foot.normal.dot(light));
+            Spongechop::weight(facing, (position.dot(light) - low) / span, crease)
         };
         // A speck's world position is on the surface, as a sponge stamp's
         // is, so the middle and the light share the sponge's pattern.
-        let speck = |surface: Surface, seed: u32| {
-            Frame::speck(surface.position, chop.sponge, chop.seed.wrapping_add(seed))
+        let speck = |position: Vec3, seed: u32| {
+            Frame::speck(position, chop.grain_mm, chop.foam, chop.seed.wrapping_add(seed))
         };
         let dabbed = |share: f32, value: f32| ((share * 1.2 - value) / 0.2).clamp(0.0, 1.0);
 
         self.coat_layer("Spongechop: dark", Blend::Normal);
-        self.fill_active(|_, _, _| Some((chop.dark, 1.0)));
+        self.fill_whole(coat(0), chop.dark)?;
         self.coat_layer("Spongechop: middle", Blend::Normal);
-        self.fill_active(|_, _, surface| {
-            let (middle, _) = Spongechop::shares(weight(surface));
-            let amount = dabbed(middle, speck(surface, 0));
+        self.fill_active(coat(1), |voxel, position, slope| {
+            let (middle, _) = Spongechop::shares(weight(voxel, position, slope));
+            let amount = dabbed(middle, speck(position, 0));
             (amount > 0.0).then_some((chop.middle, amount))
-        });
+        })?;
         self.coat_layer("Spongechop: light", Blend::Normal);
-        self.fill_active(|_, _, surface| {
-            let (_, bright) = Spongechop::shares(weight(surface));
-            let amount = dabbed(bright, speck(surface, 1));
+        self.fill_active(coat(2), |voxel, position, slope| {
+            let (_, bright) = Spongechop::shares(weight(voxel, position, slope));
+            let amount = dabbed(bright, speck(position, 1));
             (amount > 0.0).then_some((chop.bright, amount))
-        });
+        })?;
         if let Some(contrast) = chop.contrast {
             self.coat_layer("Spongechop: contrast", Blend::Contrast);
-            self.fill_active(|_, _, _| Some((contrast, 1.0)));
+            self.fill_whole(coat(3), contrast)?;
         }
-        true
+        Some(true)
     }
 }
 
@@ -502,6 +515,114 @@ mod tests {
             covered(3, false)
         );
         assert_eq!(layer_at(&volume, 1, BOTTOM)[3], 255, "the dark does not cover");
+    }
+
+    /// A plate with a groove 1 mm wide and 2 deep down the middle of its top.
+    fn grooved() -> Volume {
+        let mut volume = Volume::new(0.25);
+        let half = Vec3::new(8.0, 3.0, 6.0);
+        let around = half + Vec3::splat(2.0);
+        volume.edit_box(-around, around, |at, _| {
+            let plate = (at.abs() - half).max_element();
+            let groove = (at.x.abs() - 0.5).max(1.0 - at.y);
+            (plate.max(-groove) / 0.25).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
+        });
+        volume
+    }
+
+    /// The voxels nearest the surface that face up at `height`, millimetres,
+    /// where `across` holds of how far they are from the middle of the groove.
+    fn faces(volume: &Volume, height: f32, across: impl Fn(f32) -> bool) -> Vec<IVec3> {
+        let y = (height / volume.voxel_size()).round() as i32;
+        (-32..=32)
+            .flat_map(|x| (-16..=16).map(move |z| IVec3::new(x, y, z)))
+            .filter(|voxel| across(voxel.x.abs() as f32 * volume.voxel_size()))
+            .filter(|voxel| volume.sample_voxel(*voxel).abs() < 0.5)
+            .collect()
+    }
+
+    /// The light of a spongechop keeps out of what a wash pools in: the floor
+    /// of a groove 1 mm wide and 2 deep. By the field's own bend at a voxel,
+    /// which the coats went by until issue 449, the light covered 0.75 of that
+    /// floor and 0.91 of the flat beside it, where a wash is 420 darker of 765
+    /// in the groove (measured by this test). By the wash's own crease it
+    /// covers none.
+    #[test]
+    fn the_light_of_a_spongechop_keeps_out_of_what_a_wash_pools_in() {
+        let mean = |of: &[IVec3], read: &dyn Fn(IVec3) -> f32| {
+            of.iter().map(|voxel| read(*voxel)).sum::<f32>() / of.len() as f32
+        };
+        let mut washed = grooved();
+        let floor = faces(&washed, 1.0, |x| x < 0.3);
+        let flat = faces(&washed, 3.0, |x| (3.0..6.0).contains(&x));
+        assert!(floor.len() > 50 && flat.len() > 50, "{} and {}", floor.len(), flat.len());
+
+        assert!(washed.base_coat([230; 3]));
+        washed.add_layer("Wash", Blend::Wash).expect("room");
+        washed.coat(Pigment { colour: [20, 15, 10], ..Pigment::PLAIN });
+        washed.take_dirty(&mut Vec::new());
+        let seen = |voxel| {
+            washed.display_paint().at(voxel)[..3].iter().map(|c| f32::from(*c)).sum::<f32>()
+        };
+        let pooled = mean(&flat, &seen) - mean(&floor, &seen);
+        assert!(pooled > 100.0, "the wash is only {pooled} darker in the groove");
+
+        let mut chopped = grooved();
+        assert!(chopped.spongechop(&Spongechop { light: Vec3::Y, ..Spongechop::default() }));
+        let lit = |voxel| f32::from(layer_at(&chopped, 3, voxel)[3]) / 255.0;
+        let (in_it, beside) = (mean(&floor, &lit), mean(&flat, &lit));
+        assert!(beside > 0.9, "the light covers only {beside} of the flat");
+        assert!(in_it < 0.5 * beside, "the light covers {in_it} of the groove's floor");
+
+        // By the body's own pooling and reach, as the wash: with none, or with
+        // a ball that rolls into the groove, its floor is no crease, and with a
+        // greater one it is.
+        for (pooling, reach, is_lit) in [(0.0, 1.0, true), (2.25, 0.25, true), (2.25, 1.5, false)] {
+            let mut chopped = grooved();
+            chopped.set_pooling(pooling);
+            chopped.set_pooling_reach(reach);
+            assert!(chopped.spongechop(&Spongechop { light: Vec3::Y, ..Spongechop::default() }));
+            let lit = |voxel| f32::from(layer_at(&chopped, 3, voxel)[3]) / 255.0;
+            let in_it = mean(&floor, &lit);
+            assert_eq!(in_it > 0.5, is_lit, "{pooling}, {reach} mm: the light covers {in_it}");
+        }
+    }
+
+    /// A second spongechop reads the relief the first one left on the body, and
+    /// works none of it out again, though no layer of the body reads one.
+    #[test]
+    fn a_second_spongechop_reads_the_relief_of_the_first() {
+        use crate::testing::tally::counted_here;
+        let mut volume = Volume::new(0.25);
+        volume.seed_sphere(Vec3::ZERO, 6.0);
+        let mut coated = || {
+            let mut copy = volume.to_coat_aside();
+            let (laid, counts) = counted_here(|| copy.spongechop(&Spongechop::default()));
+            assert!(laid);
+            volume = copy;
+            counts.rolled
+        };
+        assert!(coated() > 0);
+        assert_eq!(coated(), 0);
+    }
+
+    /// A stop is heard while the shape is read and in each of the coats, and
+    /// one that is not stopped is told to its end.
+    #[test]
+    fn a_stop_of_a_spongechop_is_heard_in_every_part() {
+        let mut volume = Volume::new(0.25);
+        volume.seed_sphere(Vec3::ZERO, 6.0);
+        let chop = Spongechop { contrast: Some([150, 20, 20]), ..Spongechop::default() };
+        for at in [1, 350, READING + 40, READING + 110, READING + 180, READING + 260] {
+            let progress = Progress::that_stops_at(at);
+            let mut copy = volume.to_write_aside();
+            assert_eq!(copy.spongechop_telling(&chop, progress.whole()), None, "at {at}");
+            let on = progress.thousandths();
+            assert_eq!(on > READING, at > READING, "stopped at {at}, it went on to {on}");
+        }
+        let progress = Progress::default();
+        assert_eq!(volume.spongechop_telling(&chop, progress.whole()), Some(true));
+        assert_eq!(progress.thousandths(), 1000);
     }
 
     proptest! {

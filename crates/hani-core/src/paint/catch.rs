@@ -470,10 +470,10 @@ impl Frame {
     /// voxel two answers from two stamps of a curving stroke. It does not
     /// read the frame at all, and is here beside `bristle` so that the two
     /// gates are fed the same way.
-    pub(super) fn speck(world: Vec3, sponge: Sponge, seed: u32) -> f32 {
-        let grain = sponge.grain_mm.max(1e-3);
+    pub(super) fn speck(world: Vec3, grain_mm: f32, foam: Foam, seed: u32) -> f32 {
+        let grain = grain_mm.max(1e-3);
         let at = TURNED * (world / grain);
-        match sponge.foam {
+        match foam {
             Foam::Fine => evened(value_noise(at, seed)),
             Foam::Coarse => evened(value_noise(at * 0.5, seed)),
             // The same noise, read where a coarser noise pushes it: the
@@ -1676,7 +1676,7 @@ mod tests {
                 assert_eq!(smooth.amount(up, under, facing, speck), share.clamp(0.0, 1.0));
             }
         }
-        assert_eq!(Frame::speck(Vec3::new(1.0, 2.0, 3.0), smooth, 7), 0.0);
+        assert_eq!(Frame::speck(Vec3::new(1.0, 2.0, 3.0), smooth.grain_mm, smooth.foam, 7), 0.0);
 
         let even = Drybrush { streak: 0.0, ..Drybrush::default() };
         let at = |bristle: f32| even.amount(0.9, 1.0, bristle, 1.0);
@@ -1893,7 +1893,7 @@ mod timing {
                 let samples = 4000;
                 for at in 0..samples {
                     let world = Vec3::new((at % 80) as f32 * 0.9, 0.0, (at / 80) as f32 * 0.9);
-                    let speck = Frame::speck(world, sponge, seed);
+                    let speck = Frame::speck(world, sponge.grain_mm, sponge.foam, seed);
                     caught += if foam == Foam::Smooth {
                         // No specks: every point takes the share as a thinner
                         // coat, so the paint laid is what is counted.
