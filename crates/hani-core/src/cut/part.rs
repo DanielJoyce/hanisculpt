@@ -65,10 +65,11 @@ pub mod coupon;
 
 use glam::{IVec3, Vec2, Vec3};
 
+use super::crumbs::{Before, drop_crumbs};
 use crate::apart::{Division, TakingApart, Undivided};
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::clip::ClipPlane;
-use crate::progress::{Stretch, Told};
+use crate::progress::{Stretch, Told, goes_on};
 use crate::volume::Volume;
 
 /// The narrowest key the lattice can hold, in voxels across.
@@ -580,6 +581,12 @@ impl Key {
         both.max(Vec2::ZERO).length() + both.max_element().min(0.0) - round
     }
 
+    /// Whether a point is in the key, or no more than a voxel from the hole it
+    /// goes into: a solid voxel that is has the key on its own piece.
+    pub(super) fn is_beside(&self, at: Vec3, voxel: f32) -> bool {
+        self.solid(at, voxel) - self.clearance_mm <= voxel
+    }
+
     /// The box of world space the key and its clearance can reach.
     fn bounds(&self, voxel: f32) -> (Vec3, Vec3) {
         let reach = (self.radius_mm * self.shape.reach()).max(self.depth_mm)
@@ -817,6 +824,11 @@ impl Volume {
         let mut first = half(plan.plane);
         let mut second = half(reversed);
         put_keys(&mut first, &mut second, &plan.keys, voxel);
+        if goes_on(told) {
+            let before = Before::Body(self, &plan.keys);
+            drop_crumbs(&mut first, before, told);
+            drop_crumbs(&mut second, before, told);
+        }
         (first, second)
     }
 }

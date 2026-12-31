@@ -25,6 +25,9 @@ pub mod threemf;
 
 use std::path::Path;
 
+pub use self::obj::ObjFault;
+pub use self::stl::StlFault;
+pub use self::threemf::{Extension, ThreeMfFault, ZipFault};
 use crate::export::ExportMesh;
 
 /// An absolute ceiling on how much file will be read.
@@ -35,40 +38,79 @@ use crate::export::ExportMesh;
 /// which is already far more than the lattice can carry detail for.
 pub const MAX_INPUT_BYTES: u64 = 512 * 1024 * 1024;
 
-/// What went wrong reading a mesh.
+/// Why a mesh was not read, or not made into voxels. A type and no words: what
+/// a person reads of it is the application's.
 #[derive(Debug)]
 pub enum ImportError {
     Io(std::io::Error),
-    /// The bytes are not the format they claim to be.
-    Malformed(String),
-    /// A file type we recognise and deliberately do not read.
-    Unsupported(String),
-    /// Parsed, but there is no surface in it.
-    Empty,
+    /// A `.sindri` file, which holds a CAD feature tree and no mesh.
+    CadTree,
+    /// No reader for a file of this extension, or of none.
+    NoReader {
+        extension: String,
+    },
     /// Bigger than [`MAX_INPUT_BYTES`].
     TooLarge {
         bytes: u64,
     },
+    Stl(StlFault),
+    Obj(ObjFault),
+    ThreeMf(ThreeMfFault),
+    Zip(ZipFault),
+    /// A coordinate that cannot be put on a lattice.
+    NotANumber(Place),
+    /// Parsed, but there is no surface in it.
+    Empty,
+    /// The voxel size asked for is not a positive number.
+    VoxelSize,
+    /// No size in any direction.
+    NoSize,
+    /// An open surface, which encloses nothing.
+    NotEnclosed,
+    /// Closed, and thinner than a voxel everywhere.
+    TooThin,
+    /// Too many voxels: about `bytes` at `voxel_mm`, and room at
+    /// `workable_mm`.
+    TooFine {
+        extent: glam::Vec3,
+        voxel_mm: f32,
+        bytes: f64,
+        workable_mm: f32,
+    },
 }
 
-impl std::fmt::Display for ImportError {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ImportError::Io(error) => write!(out, "{error}"),
-            ImportError::Malformed(why) => write!(out, "{why}"),
-            ImportError::Unsupported(why) => write!(out, "{why}"),
-            ImportError::Empty => write!(out, "there are no triangles in it"),
-            ImportError::TooLarge { bytes } => write!(
-                out,
-                "it is {:.1} GB, over the {:.0} MB import limit",
-                *bytes as f64 / (1024.0 * 1024.0 * 1024.0),
-                MAX_INPUT_BYTES as f64 / (1024.0 * 1024.0),
-            ),
-        }
+/// Where in a file a coordinate is, as the format counts: lines from one,
+/// triangles and vertices from nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Line(usize),
+    Triangle(usize),
+    Vertex(usize),
+}
+
+impl From<StlFault> for ImportError {
+    fn from(fault: StlFault) -> Self {
+        ImportError::Stl(fault)
     }
 }
 
-impl std::error::Error for ImportError {}
+impl From<ObjFault> for ImportError {
+    fn from(fault: ObjFault) -> Self {
+        ImportError::Obj(fault)
+    }
+}
+
+impl From<ThreeMfFault> for ImportError {
+    fn from(fault: ThreeMfFault) -> Self {
+        ImportError::ThreeMf(fault)
+    }
+}
+
+impl From<ZipFault> for ImportError {
+    fn from(fault: ZipFault) -> Self {
+        ImportError::Zip(fault)
+    }
+}
 
 impl From<std::io::Error> for ImportError {
     fn from(error: std::io::Error) -> Self {
@@ -103,11 +145,7 @@ fn extension_of(name: &Path) -> String {
 /// Refuse a file by its name alone, before its bytes are read.
 fn refuse_by_name(name: &Path) -> Result<(), ImportError> {
     if extension_of(name) == "sindri" {
-        return Err(ImportError::Unsupported(
-            "a .sindri file holds a CAD feature tree, not a mesh: export STL from SindriCAD \
-             and import that"
-                .to_string(),
-        ));
+        return Err(ImportError::CadTree);
     }
     Ok(())
 }
@@ -127,9 +165,7 @@ pub fn read_named(name: &Path, bytes: &[u8]) -> Result<ExportMesh, ImportError> 
         "obj" => obj::read(bytes)?,
         "3mf" => threemf::read(bytes)?,
         other => {
-            return Err(ImportError::Unsupported(format!(
-                "there is no reader for a .{other} file"
-            )));
+            return Err(ImportError::NoReader { extension: other.to_string() });
         }
     };
 
@@ -214,12 +250,8 @@ impl SoupWelder {
 /// A NaN would propagate silently through every distance computation and come
 /// out as a field full of NaN, which meshes to nothing and looks like an empty
 /// import rather than a bad file.
-pub(crate) fn finite(position: glam::Vec3, what: &str) -> Result<glam::Vec3, ImportError> {
-    if position.is_finite() {
-        Ok(position)
-    } else {
-        Err(ImportError::Malformed(format!("{what} has a coordinate that is not a number")))
-    }
+pub(crate) fn finite(position: glam::Vec3, place: Place) -> Result<glam::Vec3, ImportError> {
+    if position.is_finite() { Ok(position) } else { Err(ImportError::NotANumber(place)) }
 }
 
 #[cfg(test)]
@@ -287,11 +319,11 @@ mod round_trip_tests {
             write(&original, &mut bytes).unwrap();
             std::fs::write(&path, &bytes).unwrap();
 
-            let back = read_path(&path).unwrap_or_else(|error| panic!("{name}: {error}"));
+            let back = read_path(&path).unwrap_or_else(|error| panic!("{name}: {error:?}"));
             // The same bytes handed over by name, as a browser hands a picked
             // file, come back as the same mesh.
             let named = read_named(Path::new(name), &bytes)
-                .unwrap_or_else(|error| panic!("{name} by name: {error}"));
+                .unwrap_or_else(|error| panic!("{name} by name: {error:?}"));
             assert_eq!(named.positions, back.positions, "{name}");
             assert_eq!(named.triangles, back.triangles, "{name}");
             let (back_low, back_high) = tallest(&back);
@@ -333,9 +365,9 @@ mod round_trip_tests {
     #[test]
     fn a_file_by_name_is_refused_by_its_extension() {
         let refused = |name: &str| read_named(Path::new(name), b"solid x\nendsolid x\n");
-        assert!(matches!(refused("part.sindri"), Err(ImportError::Unsupported(_))));
-        assert!(matches!(refused("part.step"), Err(ImportError::Unsupported(_))));
-        assert!(matches!(refused("part"), Err(ImportError::Unsupported(_))));
+        assert!(matches!(refused("part.sindri"), Err(ImportError::CadTree)));
+        assert!(matches!(refused("part.step"), Err(ImportError::NoReader { .. })));
+        assert!(matches!(refused("part"), Err(ImportError::NoReader { .. })));
     }
 
     /// And the file itself really is Z-up, so a slicer stands it upright. The

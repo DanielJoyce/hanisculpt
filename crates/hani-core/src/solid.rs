@@ -53,7 +53,7 @@ use crate::progress::{Progress, Steps, Stretch};
 use crate::volume::Volume;
 
 mod lifted;
-mod loose;
+pub(crate) mod loose;
 mod pass;
 mod relief;
 mod wide;
