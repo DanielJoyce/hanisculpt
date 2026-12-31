@@ -144,16 +144,15 @@ impl Hani {
     }
 
     fn say_threads_kept(&mut self, measured: Option<String>) {
-        if !self.keep_settings() {
-            return;
-        }
-        let threads = self.settings.get(&WORKER_THREADS).unwrap_or_else(available);
-        self.status = Status::told(match measured {
-            Some(times) => {
-                format!("measured {times}; {threads} worker threads from the next start")
-            }
-            None => format!("{threads} worker threads from the next start"),
+        // The number is for the next start, which has it only if it is kept.
+        let threads = self.keep_settings().then(|| {
+            let threads = self.settings.get(&WORKER_THREADS).unwrap_or_else(available);
+            format!("{threads} worker threads from the next start")
         });
+        let said: Vec<String> =
+            measured.map(|times| format!("measured {times}")).into_iter().chain(threads).collect();
+        self.status =
+            if said.is_empty() { Status::default() } else { Status::told(said.join("; ")) };
     }
 
     /// The row in Preferences.

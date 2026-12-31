@@ -4,9 +4,9 @@
 //! system says the place (Wayland does not), and maximised if it was (issue
 //! 454).
 //!
-//! It is one setting, [`WINDOW`], set at each move and resize and written at
-//! the close with whatever else is owed (`app/flush.rs`): a write at each
-//! step of a drag would be some hundred. A maximised window keeps the size
+//! It is one setting, [`WINDOW`], set at each move and resize and written once
+//! it has been still (`app/still.rs`): a write at each step of a drag would
+//! be some hundred. A maximised window keeps the size
 //! and the place it goes back to.
 //!
 //! **In what units.** The system's logical pixels: iced gives a window's

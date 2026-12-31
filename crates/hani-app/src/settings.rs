@@ -58,10 +58,14 @@
 //!   is read. One of a format this build cannot place, a later number or
 //!   what is no whole number, is taken for a newer build's. It is not
 //!   read, so the defaults stand, and is never written over: a write to it
-//!   is refused ([`Unkept::Newer`]) and what was set stays owed. A file
-//!   with no `format` line at all, or of an older format, is not read
-//!   either, and the next write replaces it whole. Nothing older is read
-//!   or moved over.
+//!   is refused ([`Unkept::Unplaced`]) and what was set stays owed. A file
+//!   with no `format` line at all is not read either, and is set aside under
+//!   another name before one is begun in its place (the maintainer,
+//!   2026-12-20). One of an older format is not read, and the next write
+//!   replaces it whole. Nothing older is read or moved over.
+//! - *What was not read is said at the start*, and so is a file set aside
+//!   ([`Settings::said_at_start`]), so that nobody meets the defaults
+//!   without a word of why.
 //! - *A file that is there and was not read is never written over.* The
 //!   backend says which of three it found ([`Found`]): nothing, which alone
 //!   may begin a file new; the text; or something it could not read as
@@ -72,10 +76,10 @@
 //!   and a file with one byte that is no text is left every byte it has.
 //! - *What is written reads back the same.* A value is written whole, by
 //!   [`Value::written`], and never rounded for the file.
-//! - *A write that fails* is one error, [`Unkept`], with one wording. The
-//!   application shows it on the status line (`Hani::keep_settings`), and
-//!   takes it off when a later write is kept. What
-//!   was owed stays owed, and the next write tries it again.
+//! - *A write that fails* is one error, [`Unkept`], with one wording. It
+//!   is so until a write of that file is kept ([`Settings::unkept`]), and the
+//!   status bar shows it as long as it is so (`Hani::not_kept`). What was
+//!   owed stays owed, and the next write tries it again.
 //! - *A value can be offered* ([`Settings::offer`]) where what is to be
 //!   written hangs on what the file has by then: what is made of the lines
 //!   found is written like one set, or nothing is. A file that is offered
@@ -86,13 +90,10 @@
 //!   and the rename of a write, so two copies that write in the same
 //!   instant can lose one's change.
 //!
-//! **When a setting is written is not decided here** (issue 451).
-//! [`Settings::set`] marks a setting as owed and [`Settings::keep`] writes
-//! what is owed; today each feature asks for the write at the moment it
-//! always did, through `Hani::keep_settings`. One rule for when (a
-//! debounce, the flush at close) belongs in that one function and in what
-//! calls it, and it needs nothing more of the store than the set of what
-//! is owed.
+//! **When a setting is written is not decided here** but in
+//! `app/still.rs`. [`Settings::set`] marks a setting as owed and
+//! [`Settings::keep`] writes what is owed; [`Settings::times_set`] tells the
+//! application that something was set.
 
 pub mod backend;
 mod registry;
@@ -139,7 +140,7 @@ pub enum Unkept {
     Refused(String),
     /// The file of this name has a `format` line that is not this build's
     /// or an older one's, and was left as it is.
-    Newer(&'static str),
+    Unplaced(&'static str),
     /// Something is at the file's name that the backend could not read as
     /// text, and it was left as it is: the backend's own words, which name
     /// it ([`Found::Unread`]).
@@ -152,12 +153,17 @@ impl std::fmt::Display for Unkept {
             Unkept::Refused(why) | Unkept::Unread(why) => {
                 f.write_str(&crate::files::not_kept("settings", why))
             }
-            Unkept::Newer(name) => {
-                let why = format!("{name} is from a newer version");
-                f.write_str(&crate::files::not_kept("settings", why))
+            Unkept::Unplaced(name) => {
+                f.write_str(&crate::files::not_kept("settings", unplaced(name)))
             }
         }
     }
+}
+
+/// Of the file `name`, whose `format` line this build cannot place: a later
+/// build's, or one that is no whole number.
+fn unplaced(name: &str) -> String {
+    format!("{name} is in a format this version does not know")
 }
 
 /// The lines of a file, as a write finds it: none where it is not one of
@@ -200,8 +206,15 @@ pub struct Settings {
     /// range, for every setting of the registry.
     values: BTreeMap<Id, String>,
     /// What has been set since its file was last written: what a write
-    /// owes. Issue 451's policy asks this.
+    /// owes.
     owed: BTreeSet<Id>,
+    /// How many times a setting has been set or offered.
+    times_set: u64,
+    /// What there is to say of the files that was not said, a line each: one
+    /// not read at the start, one set aside.
+    said: Vec<String>,
+    /// The files whose last write failed, and what is said of each.
+    unkept: BTreeMap<&'static str, String>,
     /// What has been offered, which a write owes too. What is set as well is
     /// written as it was set.
     offered: BTreeMap<Id, Offer>,
@@ -217,9 +230,19 @@ impl Settings {
     /// each setting by the rules at the top of this module.
     pub fn over(backend: Rc<dyn Backend>) -> Self {
         let mut values = BTreeMap::new();
+        let mut said = Vec::new();
         for file in registry::files() {
             let found = backend.read(&file);
             let kept = Lines::of(&found);
+            match &found {
+                Found::Text(text) if standing(text) == Standing::Newer => {
+                    said.push(format!("settings not read: {}", unplaced(file.name)));
+                }
+                Found::Unread(why) => {
+                    said.push(format!("settings not read: {why}"));
+                }
+                Found::Text(_) | Found::Nothing => {}
+            }
             for setting in registry::of(file) {
                 let value = match kept.0.get(setting.key()) {
                     Some(text) => setting.read(text),
@@ -228,7 +251,15 @@ impl Settings {
                 values.insert(id(setting), value);
             }
         }
-        Self { backend, values, owed: BTreeSet::new(), offered: BTreeMap::new() }
+        Self {
+            backend,
+            values,
+            owed: BTreeSet::new(),
+            times_set: 0,
+            said,
+            unkept: BTreeMap::new(),
+            offered: BTreeMap::new(),
+        }
     }
 
     /// What `setting` is: a value within its range, since what is read and
@@ -247,12 +278,54 @@ impl Settings {
         let text = setting.read(&value.written());
         self.values.insert(id(setting), text);
         self.owed.insert(id(setting));
+        self.times_set += 1;
+    }
+
+    /// How many times a setting has been set or offered: another number is a change
+    /// since.
+    pub fn times_set(&self) -> u64 {
+        self.times_set
+    }
+
+    /// What the start has to say of the files, once: each that was not read
+    /// and stays as it is, and each with no `format` line, which is set aside
+    /// here, so that the first write is to a file of its own.
+    pub fn said_at_start(&mut self) -> Vec<String> {
+        for file in registry::files() {
+            if let Found::Text(text) = self.backend.read(&file)
+                && standing(&text) == Standing::None
+                && let Err(why) = self.set_aside(file)
+            {
+                self.said.push(format!("settings not read: {why}"));
+            }
+        }
+        self.take_said()
+    }
+
+    /// What is so of each file that could not be kept, in words for the
+    /// status bar: from a write of it that fails to one that is kept.
+    pub fn unkept(&self) -> impl Iterator<Item = &str> {
+        self.unkept.values().map(String::as_str)
+    }
+
+    /// What there is to say of the files since this was last asked.
+    pub fn take_said(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.said)
+    }
+
+    fn set_aside(&mut self, file: File) -> Result<(), String> {
+        let aside = self.backend.set_aside(&file)?;
+        self.said.push(format!("{} had no format line and is kept as {aside}", file.name));
+        Ok(())
     }
 
     /// Have `setting` be what `value` makes of the lines its file has when it
     /// is written, or left as it is there for none: for a value that is to be
     /// kept only where the file has none, whoever wrote it.
-    #[contracts::debug_requires(!self.is_owed(setting), "what was set is written whatever is there")]
+    #[contracts::debug_requires(
+        !self.is_owed(setting),
+        "what was set is written whatever is there"
+    )]
     #[contracts::debug_ensures(self.owes())]
     pub fn offer<T: Value>(
         &mut self,
@@ -261,6 +334,7 @@ impl Settings {
     ) {
         let offer = move |lines: &Lines<'_>| Some(value(lines)?.written());
         self.offered.insert(id(setting), Rc::new(offer));
+        self.times_set += 1;
     }
 
     /// Whether `setting` was set and is not written yet.
@@ -291,10 +365,17 @@ impl Settings {
     pub fn keep(&mut self) -> Result<(), Unkept> {
         let mut failed = None;
         for file in registry::files() {
-            if self.owed.iter().chain(self.offered.keys()).any(|(name, _)| *name == file.name)
-                && let Err(unkept) = self.write(file)
-            {
-                failed.get_or_insert(unkept);
+            if !self.owed.iter().chain(self.offered.keys()).any(|(name, _)| *name == file.name) {
+                continue;
+            }
+            match self.write(file) {
+                Ok(()) => {
+                    self.unkept.remove(file.name);
+                }
+                Err(unkept) => {
+                    self.unkept.insert(file.name, unkept.to_string());
+                    failed.get_or_insert(unkept);
+                }
             }
         }
         failed.map_or(Ok(()), Err)
@@ -303,9 +384,10 @@ impl Settings {
     /// Write what this run owes `file`, by the one rule for a write: the
     /// file as it now is, with the lines of the keys owed changed and no
     /// other. A file that was not read, or that has a `format` line not
-    /// ours or older, is left as it is. Only where nothing is there, or the
-    /// file has no `format` line or an older one, is it begun again from
-    /// its `format` line. What was offered and not taken is no line of it.
+    /// ours or older, is left as it is, and one with no `format` line is set
+    /// aside first. Only where nothing is there then, or an older format, is
+    /// it begun again from its `format` line. What was offered and not taken
+    /// is no line of it.
     fn write(&mut self, file: File) -> Result<(), Unkept> {
         let found = self.backend.read(&file);
         let lines = Lines::of(&found);
@@ -324,9 +406,15 @@ impl Settings {
             Found::Unread(why) => return Err(Unkept::Unread(why.clone())),
             Found::Nothing => with(&begun, &owed_lines),
             Found::Text(found) => match standing(found) {
-                Standing::Newer => return Err(Unkept::Newer(file.name)),
+                Standing::Newer => return Err(Unkept::Unplaced(file.name)),
                 Standing::Ours => with(found, &owed_lines),
-                Standing::Other => with(&begun, &owed_lines),
+                Standing::Older => with(&begun, &owed_lines),
+                Standing::None => {
+                    if !owed.is_empty() {
+                        self.set_aside(file).map_err(Unkept::Refused)?;
+                    }
+                    with(&begun, &owed_lines)
+                }
             },
         };
         if !owed.is_empty() {
@@ -353,9 +441,12 @@ enum Standing {
     /// which is taken for a later build's: not read, and never written
     /// over.
     Newer,
-    /// With no `format` line at all, or of an older format: not read, and
-    /// replaced whole at the next write.
-    Other,
+    /// Of an older format, or with nothing in it: not read, and replaced
+    /// whole at the next write.
+    Older,
+    /// With no `format` line: not read, and set aside, since whose it is and
+    /// what it holds is not known.
+    None,
 }
 
 /// How `text` stands, by the first `format` entry it has, wherever that
@@ -364,12 +455,12 @@ enum Standing {
 /// entry says, the file is not ours to replace.
 fn standing(text: &str) -> Standing {
     let Some((_, format)) = crate::paths::entries(text).find(|(key, _)| *key == FORMAT_KEY) else {
-        return Standing::Other;
+        return if text.trim().is_empty() { Standing::Older } else { Standing::None };
     };
     let format = format.split('#').next().unwrap_or_default().trim_end();
     match format.parse::<u32>() {
         Ok(FORMAT) => Standing::Ours,
-        Ok(older) if older < FORMAT => Standing::Other,
+        Ok(older) if older < FORMAT => Standing::Older,
         _ => Standing::Newer,
     }
 }

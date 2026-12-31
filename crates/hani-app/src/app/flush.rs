@@ -6,15 +6,16 @@
 //! Some settings are written a while after they change: what a number's
 //! slider steps owe is written when the slider is let go (pooling, the
 //! puck's numbers; and the mask amount, Soft joins and Radial copies make
-//! their undo entry then), the lights once they have been still for half a
-//! second (`app/lighting.rs`), the dock's width when its handle is let
-//! go (`app/dock_width.rs`), and the field of view when its number is
-//! (`app/view_lens.rs`). A window closed in between lost the change.
+//! their undo entry then), the dock's width when its handle is let go
+//! (`app/dock_width.rs`), and what the settings store holds and the lights
+//! once they have been still for half a second (`app/still.rs`, the one rule
+//! for when a setting is written). A window closed in between lost the
+//! change.
 //!
 //! **The settings store.** What is on the store (`settings.rs`) is set
 //! there when it changes and written by [`Hani::keep_settings`], the one
-//! place that asks the store to write and the one that says a write
-//! failed. The store knows what it is owed, so the close asks it and no
+//! place that asks the store to write; that a write failed is on the status
+//! bar ([`Hani::not_kept`]). The store knows what it is owed, so the close asks it and no
 //! feature on it needs a line here.
 //!
 //! **The releases.** A slider's step is sent inside `Message::FieldSet` with
@@ -155,10 +156,9 @@ impl Hani {
         let paid = self.end_gestures();
         self.keep_lighting();
         self.keep_held_dock_width();
-        // What the bracket keys set, and a sculpt opened since: see
-        // `app/tool_own/between_runs.rs`.
+        // What the tools have that was not set, and a sculpt opened since:
+        // see `app/tool_own/between_runs.rs`.
         self.set_what_tools_have();
-        self.keep_whether_lighting_is_shown();
         // Nothing owed is nothing written: the store's rule, not this one's.
         self.keep_settings();
         if let Some(kept) = self.painting.rack.write_if_owed() {
@@ -187,32 +187,21 @@ impl Hani {
         paid
     }
 
-    /// Write what the settings store is owed (`settings.rs`), and say so on
-    /// the status line if it could not be: the one wording, for every
-    /// setting on the store. Whether it was kept. A write that is kept
-    /// after one that was not takes those words off the status line, if
-    /// they are still what it says: they are no longer so.
+    /// Write what the settings store is owed (`settings.rs`). Whether all of
+    /// it was kept. What was not is on the status bar for as long as that is
+    /// so ([`Hani::not_kept`]), and nothing is written on the line for it. A
+    /// file that the write set aside is said there, after what it says.
     ///
-    /// **Where the rule for when a setting is written goes** (issue 451).
-    /// Today each feature calls this at the moment it always wrote: a
-    /// choice, a release, a handle let go. The store knows what is owed
-    /// (`Settings::owes`), so a debounce is this function asked from the
-    /// frame in place of from each feature, and the flush above already
-    /// pays what is left at a close.
+    /// Asked where a change is finished, once one has been still, and at a
+    /// close: `app/still.rs` has the rule.
     pub(super) fn keep_settings(&mut self) -> bool {
-        match self.settings.keep() {
-            Ok(()) => {
-                if self.said.unkept.take().is_some_and(|said| said.is(&self.status)) {
-                    self.status = Status::default();
-                }
-                true
-            }
-            Err(unkept) => {
-                self.status = Status::refused(unkept.to_string());
-                self.said.unkept = Some(self.status.clone());
-                false
-            }
+        let kept = self.settings.keep().is_ok();
+        self.settings_tried(kept);
+        let aside = self.settings.take_said();
+        if !aside.is_empty() {
+            self.say(Status::joined([self.status.clone(), Status::refused(aside.join("; "))]));
         }
+        kept
     }
 
     /// Pay what the numbers other than `message`'s own owe, when `message`

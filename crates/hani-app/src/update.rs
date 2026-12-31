@@ -829,11 +829,24 @@ pub struct Settings {
     pub skip_build: Option<u64>,
 }
 
-/// The packager kill switch, Zed's pattern. Set it and the whole update surface
-/// is replaced by the packager's text -- and the **check does not run either**, a
-/// distro build that keeps polling GitHub to display nothing being a connection
-/// nobody asked for and nobody can see.
+/// The packager kill switch, Zed's pattern. Set it and *Check for updates* is
+/// replaced, wherever it is drawn, by the packager's text -- and the **check
+/// does not run either**, a distro build that keeps polling GitHub to display
+/// nothing being a connection nobody asked for and nobody can see.
 const EXPLANATION_VARIABLE: &str = "HANI_UPDATE_EXPLANATION";
+
+/// What the packager has to say of updates in place of the switch, if the kill
+/// switch is set. Set to nothing, it says that much itself.
+pub fn explanation() -> Option<String> {
+    std::env::var_os(EXPLANATION_VARIABLE).map(|text| explained(&text.to_string_lossy()))
+}
+
+fn explained(text: &str) -> String {
+    match text.trim() {
+        "" => "Updates come with the package".to_string(),
+        text => text.to_string(),
+    }
+}
 
 /// Parse `update.conf`. Lenient in the house style of `printer.rs` and
 /// `spacemouse.rs`: this is the user's own file, not attacker bytes, so an
@@ -859,9 +872,10 @@ pub fn settings_from(text: &str) -> Settings {
 /// The settings' file.
 const FILE: &str = "update.conf";
 
-/// Read `update.conf` in `places`, or the defaults if there is none.
-pub fn settings(places: &crate::paths::Places) -> Settings {
-    if std::env::var_os(EXPLANATION_VARIABLE).is_some() {
+/// Read `update.conf` in `places`, or the defaults if there is none; with the
+/// packager's `explanation`, no check whatever the file says.
+pub fn settings(places: &crate::paths::Places, explanation: Option<&str>) -> Settings {
+    if explanation.is_some() {
         return Settings { when: When::Never, skip_build: None };
     }
     places
@@ -2044,6 +2058,14 @@ mod tests {
         // contain the words `never`, `welcome` and `always`.
         let text = settings_text(&Settings { when: When::Never, skip_build: None });
         assert_eq!(settings_from(&text).when, When::Never, "a comment was read as a value");
+    }
+
+    /// The kill switch set to nothing still says why there is no tick, and
+    /// what it is set to is drawn as it is.
+    #[test]
+    fn the_kill_switch_always_has_words() {
+        assert_eq!(explained(" \n"), "Updates come with the package");
+        assert_eq!(explained(" Use the package manager "), "Use the package manager");
     }
 
     /// The packager kill switch has to stop the CHECK, not just hide the UI.

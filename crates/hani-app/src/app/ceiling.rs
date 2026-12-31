@@ -284,9 +284,7 @@ impl Hani {
                 self.ceiling = bytes(self.settings.get(&MEMORY_CEILING));
             }
             CeilingMessage::Kept => {
-                if !self.keep_settings() {
-                    return;
-                }
+                self.keep_settings();
                 if let Some(past) = self.room().already_past() {
                     // Save writes the bodies, and the pictures as the files
                     // they were: they are not what it is refused by.

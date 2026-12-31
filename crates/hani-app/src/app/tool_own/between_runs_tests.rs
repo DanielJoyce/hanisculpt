@@ -802,6 +802,8 @@ fn a_start_and_a_close_write_nothing() {
         work(&mut app, 0.0);
         let mut app = again(app);
         app.remesh_dirty();
+        update(&mut app, Message::Frame);
+        assert_eq!(app.settings_due(), None, "something is to be written");
         let files = ["tools.conf", "settings.conf"].map(|name| {
             let path = app.places.config_file(name).expect("a settings folder");
             std::fs::remove_file(&path).expect("kept by the run before");
@@ -1032,7 +1034,7 @@ fn step(key: &'static str, step: Message) -> Message {
 
 /// The file is written once a slider, a drag of S or a value entered is done,
 /// and not at a step of one, nor for a press on the canvas; what a bracket
-/// key held left is there after the next thing done.
+/// key held left is there after the next thing done, or once it is still.
 #[test]
 fn the_file_is_written_when_a_change_is_finished() {
     let mut app = started(Places::of_its_own("588-when"));
@@ -1050,6 +1052,7 @@ fn the_file_is_written_when_a_change_is_finished() {
         update(&mut app, Message::FieldReleased(key.into()));
         let now = written(&app);
         assert_ne!(now, last, "{key} let go was not written");
+        assert_eq!(app.settings_due(), None, "{key} is to be written twice");
         last = now;
     }
     // A stroke pays what a wheel over a slider owes, and waits for no disk.
@@ -1071,12 +1074,92 @@ fn the_file_is_written_when_a_change_is_finished() {
     update(&mut app, Message::RailChosen(Rail::Mask));
     assert_eq!(size(&app), app.own(Owner::Brush(BrushKind::Clay)).radius, "the bracket keys");
 
-    // And with nothing done after them, by a close.
+    // And with nothing done after them, once they are still, or by a close.
     brush(&mut app, BrushKind::Clay);
+    for bracket in ["[", "]"] {
+        key_down(&mut app, bracket);
+        key_down(&mut app, bracket);
+        assert_ne!(size(&app), app.brush.radius);
+        still(&mut app);
+        assert_eq!(size(&app), app.brush.radius, "{bracket}, once it is still");
+        assert_eq!(app.settings_due(), None);
+    }
     key_down(&mut app, "[");
     assert_ne!(size(&app), app.brush.radius);
     drop(app.flush_settings());
     assert_eq!(size(&app), app.brush.radius, "at a close");
+}
+
+/// The time it takes for what was changed to be still.
+fn still(app: &mut Hani) {
+    let due = app.settings_due().expect("nothing is to be written");
+    app.keep_what_is_still(due);
+}
+
+/// A tool only taken up, by what finishes no change (a click on one does), is
+/// on the disk once that has been still, and says nothing over what another
+/// copy set on it meanwhile.
+#[test]
+fn a_tool_only_taken_up_is_written_once_it_is_still() {
+    let numbers = |places: Places| started(places).own(Owner::Brush(BrushKind::Smooth));
+    for other_copy in [false, true] {
+        let mut app = started(Places::of_its_own("588-letter"));
+        brush(&mut app, BrushKind::Clay);
+        let before = written(&app);
+        app.brush.kind = BrushKind::Smooth;
+        update(&mut app, Message::Frame);
+        assert_eq!(written(&app), before, "a frame waited for the disk");
+        if other_copy {
+            let mut other = started(app.places.clone());
+            brush(&mut other, BrushKind::Smooth);
+            update(&mut other, Message::BrushStrengthChanged(0.15));
+        }
+        still(&mut app);
+        let own = numbers(app.places.clone());
+        let here = app.own(Owner::Brush(BrushKind::Smooth));
+        assert_eq!(own.radius, here.radius, "another copy: {other_copy}");
+        assert_eq!(own.strength, if other_copy { 0.15 } else { here.strength });
+    }
+}
+
+/// That the tools' file is not kept is on the status bar as the settings' is.
+#[test]
+fn a_tools_file_that_is_not_kept_is_on_the_status_bar() {
+    let mut app = started(Places::of_its_own("588-in-the-way"));
+    brush(&mut app, BrushKind::Clay);
+    let path = file(&app);
+    std::fs::remove_file(&path).expect("kept as it was taken up");
+    std::fs::create_dir(&path).expect("a folder in the way");
+    key_down(&mut app, "[");
+    let line = app.status.to_string();
+    still(&mut app);
+    // It is tried again by the clock, and not at every message that ends one.
+    let again = app.settings_due();
+    update(&mut app, Message::RailChosen(Rail::Brush));
+    assert_eq!(app.settings_due(), again, "a message with nothing changed tried it");
+    assert!(app.not_kept().is_some_and(|words| words.contains("tools.conf")));
+    assert_eq!(app.status.to_string(), line);
+    std::fs::remove_dir(&path).expect("the folder goes");
+    still(&mut app);
+    assert_eq!(app.not_kept(), None);
+    let size = started(app.places.clone()).own(Owner::Brush(BrushKind::Clay)).radius;
+    assert_eq!(size, app.brush.radius);
+}
+
+/// A sculpt saved under another name gives the sizes that name at a close,
+/// though nothing was done after it.
+#[test]
+fn a_close_gives_the_sizes_the_name_the_sculpt_was_saved_under() {
+    let kept = Sculpts::new("588-renamed");
+    let mut app = started(Places::of_its_own("588-renamed-own"));
+    open(&mut app, &kept.first());
+    work(&mut app, 0.0);
+    let renamed = kept.folder.join("renamed.hani");
+    app.save_project(&renamed);
+    drop(app.flush_settings());
+    let mut app = started(app.places.clone());
+    open(&mut app, &renamed);
+    assert_eq!(sizes(&mut app, "renamed"), LEFT);
 }
 
 /// The size, the strength and the flat middle, wherever they are drawn, owe a

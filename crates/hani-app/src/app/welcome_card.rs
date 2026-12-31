@@ -231,13 +231,7 @@ impl Hani {
         // this is the updater's. In a browser there is no outbound check to
         // switch (`update::check` is inert there), so no switch.
         if drawn(Control::CheckForUpdates, browser) {
-            ticks = ticks.push(crate::ui::tip(
-                checkbox(self.update_settings.when != crate::update::When::Never)
-                    .label("Check for updates")
-                    .on_toggle(Message::UpdateCheckSet)
-                    .text_size(theme::TEXT_SIZE_SMALL),
-                super::preferences::UPDATES_TIP,
-            ));
+            ticks = ticks.push(self.updates_tick(theme::TEXT_SIZE_SMALL));
         }
         // With neither tick, an empty row of no width: the spaces either
         // side of the update button still push Close to the right.

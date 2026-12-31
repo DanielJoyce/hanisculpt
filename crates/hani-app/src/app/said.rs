@@ -92,9 +92,6 @@ pub(super) struct Said {
     /// the same words said again by the press or its release are seen as
     /// said again.
     covered: Option<Status>,
-    /// The line that said that the settings could not be kept, for the write
-    /// that is kept to take it off (`Hani::keep_settings`).
-    pub(super) unkept: Option<Status>,
     /// How deep in `update` this is: a message one sends itself is part of
     /// the one that sent it, and only the outermost is judged.
     depth: u32,

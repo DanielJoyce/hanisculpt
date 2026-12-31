@@ -89,22 +89,24 @@ impl Hani {
     }
 
     /// Note what the brush in hand has, and the mask where it is, if each is in
-    /// hand as itself. At the end of a message, with nothing half changed.
-    pub(super) fn note_the_plain(&mut self) {
+    /// hand as itself, and say whether it is other than was noted. At the end
+    /// of a message, with nothing half changed.
+    pub(super) fn note_the_plain(&mut self) -> bool {
         if self.owned.held {
-            return;
+            return false;
         }
         let (brush, live) = (self.brush_owners(), self.owned.of.falloff);
-        self.note_plain(brush.falloff);
+        let mut other = self.note_plain(brush.falloff);
         if brush.radius != brush.falloff {
-            self.note_plain(brush.radius);
+            other |= self.note_plain(brush.radius);
         }
         if live != brush.falloff {
-            self.note_plain(live);
+            other |= self.note_plain(live);
         }
+        other
     }
 
-    fn note_plain(&mut self, owner: Owner) {
+    fn note_plain(&mut self, owner: Owner) -> bool {
         let (own, sized) = (self.own(owner), self.has_a_size(owner));
         let at = self.owned.plain.iter().position(|plain| plain.owner == owner);
         // Asked first, since it is so after nearly every message, and what is
@@ -115,7 +117,7 @@ impl Hani {
                 && has == Own { radius: if sized { own.radius } else { has.radius }, ..own }
         }) || !self.is_plain(owner)
         {
-            return;
+            return false;
         }
         let at = at.unwrap_or_else(|| {
             self.owned.plain.push(Plain {
@@ -135,6 +137,7 @@ impl Hani {
         } else if sized {
             plain.has.radius = own.radius;
         }
+        true
     }
 
     /// Whether `owner` has a size of its own over the document in place.

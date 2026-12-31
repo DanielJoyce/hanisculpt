@@ -93,6 +93,8 @@ pub(crate) mod ceiling;
 pub(crate) mod cores;
 // How fast the view is turned and zoomed by hand. See `app/navigation.rs`.
 mod navigation;
+// When a setting is written. See `app/still.rs`.
+mod still;
 // Where the window was left. See `app/window_place.rs`.
 pub(crate) mod window_place;
 pub use cores::ThreadsChoice;
@@ -661,6 +663,9 @@ pub struct Hani {
     /// change. Held rather than re-read so the two tick surfaces cannot
     /// disagree about what is currently set.
     update_settings: crate::update::Settings,
+    /// What a packager has to say of updates, where *Check for updates* is not
+    /// theirs to leave on. See `update::explanation`.
+    updates_explained: Option<String>,
     /// A download is in flight. Guarded rather than merely disabled in the
     /// view, for the reason `signing_in` is: a second press would start a
     /// second 33 MB transfer into the same file.
@@ -917,6 +922,8 @@ pub struct Hani {
     /// What an action said, which wins over a prompt until the next press.
     /// See `app/said.rs`.
     said: said::Said,
+    /// When the settings store is next to write. See `app/still.rs`.
+    store_still: still::StoreStill,
     /// The bug report dialog, open or not.
     bug_report: Option<BugReport>,
     /// Whether the once-per-session facts have been recorded yet.
@@ -2411,7 +2418,8 @@ impl Hani {
             app.crash_revert = crate::update::installed_build();
         }
 
-        let settings = crate::update::settings(&app.places);
+        app.updates_explained = crate::update::explanation();
+        let settings = crate::update::settings(&app.places, app.updates_explained.as_deref());
         app.update_settings = settings.clone();
         let running = build_number();
         if settings.when == crate::update::When::Always
@@ -2472,6 +2480,7 @@ impl Hani {
             // build through, and a suite that picked up the config of whoever
             // ran it would pass or fail by machine. `new` overwrites this.
             update_settings: crate::update::Settings::default(),
+            updates_explained: None,
             downloading_update: false,
             restart: restart::Restart::default(),
             update_failure: None,
@@ -2646,6 +2655,7 @@ impl Hani {
             ui_scale: ui_scale::UiScale::of(settings.get(&crate::settings::INTERFACE_SCALE)),
             dock_width: dock_width::DockWidth::of(settings.get(&crate::settings::DOCK_WIDTH)),
             settings,
+            store_still: still::StoreStill::default(),
             hollow: hollow::HollowState::default(),
             overhang: overhang::OverhangState::default(),
             painting: painting::PaintingState::default(),
@@ -2748,7 +2758,15 @@ impl Hani {
         // All of it, since none of it is said again: the racks first (issue
         // 478), whose file goes on being left out until it is mended.
         let unread = unread.map_or_else(Status::default, Status::refused);
-        app.status = Status::joined([unread, crash, net]);
+        // And the settings that were not read, or were set aside.
+        let settings = match app.settings.said_at_start() {
+            said if said.is_empty() => Status::default(),
+            said => Status::refused(said.join("; ")),
+        };
+        if !settings.is_none() {
+            log::warn!("{}", settings.words());
+        }
+        app.status = Status::joined([unread, settings, crash, net]);
         app
     }
 
@@ -2935,6 +2953,8 @@ impl Hani {
         // next run. See `app/tool_own.rs`.
         self.settle_own();
         self.keep_tools_after(finishes);
+        // What it set is written once it is still. See `app/still.rs`.
+        self.note_what_was_set(Instant::now());
         // The revolve's axis with another tool taken up goes, and its
         // profile with it. See `app/revolve.rs`.
         self.revolve_follows_the_tool();
@@ -3260,8 +3280,8 @@ impl Hani {
                 // place. See `app/long_work.rs`.
                 self.long_work_frame();
                 let exported = self.after_the_export();
-                // The lights, kept once still. See `app/lighting.rs`.
-                self.keep_lighting_when_still();
+                // What was set and is still, written. See `app/still.rs`.
+                self.keep_what_is_still(Instant::now());
                 // **The update took.** Cleared on the first drawn frame, which
                 // is the earliest honest evidence that this build starts. A
                 // build that dies before here leaves the marker behind, and the
@@ -3527,6 +3547,8 @@ impl Hani {
                     .and_then(|id| Task::done(Message::UpdateInstallRequested(id)));
             }
             Message::UpdateInstallRequested(id) => return self.install_requested(id),
+            // Not the user's to turn on where a packager has turned it off.
+            Message::UpdateCheckSet(_) if self.updates_explained.is_some() => {}
             Message::UpdateCheckSet(on) => {
                 self.update_settings.when =
                     if on { crate::update::When::Always } else { crate::update::When::Never };

@@ -205,6 +205,11 @@ pub(super) fn slicer_file(datadir: &str) -> Result<String, String> {
 impl Hani {
     /// Keep the updater's settings, and say so if they could not be.
     pub(super) fn keep_update_settings(&mut self) {
+        // What stands while a packager's words do is theirs, and not what the
+        // user chose.
+        if self.updates_explained.is_some() {
+            return;
+        }
         if let Err(why) = crate::update::store(&self.places, &self.update_settings) {
             self.status = Status::refused(crate::files::not_kept("the update settings", why));
         }
@@ -355,6 +360,22 @@ impl Hani {
         ]
         .spacing(theme::S2)
         .into()
+    }
+
+    /// *Check for updates*, in letters of `size`: the same tick wherever it is
+    /// drawn. Where a packager has turned the check off, their words are there
+    /// and no tick.
+    pub(super) fn updates_tick(&self, size: f32) -> Element<'_, Message> {
+        if let Some(explained) = &self.updates_explained {
+            return text(explained).size(size).color(theme::TEXT_DIM).into();
+        }
+        crate::ui::tip(
+            iced::widget::checkbox(self.update_settings.when != crate::update::When::Never)
+                .label("Check for updates")
+                .on_toggle(Message::UpdateCheckSet)
+                .text_size(size),
+            super::preferences::UPDATES_TIP,
+        )
     }
 
     /// While a build is skipped, a row that says which, with *Offer it

@@ -98,9 +98,6 @@ use crate::ui::Field;
 /// The settings file.
 const FILE: &str = "lighting.conf";
 
-/// How long after the last change the file is written.
-const STILL_FOR: f32 = 0.5;
-
 /// How strong the global light can be set.
 pub(super) const GLOBAL: Spec = Spec::share(0.0..=2.0);
 
@@ -742,8 +739,10 @@ pub(super) struct LightingState {
     pub typed: Option<(Tint, String)>,
     /// A light's Shape is unfolded.
     pub shaped: bool,
-    /// When the setting last changed and has not been kept since.
-    changed: Option<Instant>,
+    /// When it is to be written, if it has changed (`app/still.rs`).
+    still: super::still::Still,
+    /// Why its last write failed, if it did.
+    unkept: Option<String>,
 }
 
 impl LightingState {
@@ -766,8 +765,8 @@ impl Hani {
             && self.expanded[PanelSection::Lighting as usize]
     }
 
-    /// Whether it is on the screen as the application closes is whether it
-    /// is at the next start (issue 454): asked there alone, since the tabs,
+    /// Whether it is on the screen is whether it is at the next start (issue
+    /// 454): looked at as each message ends (`app/still.rs`), since the tabs,
     /// the headings and every change of workspace put it up or away.
     pub(super) fn keep_whether_lighting_is_shown(&mut self) {
         let shown = self.lighting_shown();
@@ -905,24 +904,25 @@ impl Hani {
         }
         // Whatever of the rig changed is the lit preset's, which stays lit
         // (issue 372; until then a change left no preset lit).
-        self.lighting.changed = Some(Instant::now());
+        self.lighting.still.changed(Instant::now());
         self.publish_lighting();
     }
 
-    /// When the setting will have been still for [`STILL_FOR`], if it has
-    /// changed and not been kept: when a window drawing nothing must look
-    /// again (`app/redraw.rs`).
+    /// When the setting is to be written, if it has changed and that has not
+    /// been tried: a change of it is still going on until then.
     pub(super) fn lighting_kept_at(&self) -> Option<Instant> {
-        self.lighting.changed.map(|changed| changed + std::time::Duration::from_secs_f32(STILL_FOR))
+        self.lighting.still.due().filter(|_| !self.lighting.still.has_failed())
     }
 
-    /// From the frame tick, or the timer when no frames come: keep the
-    /// setting once it has been still for [`STILL_FOR`].
-    pub(super) fn keep_lighting_when_still(&mut self) {
-        let Some(changed) = self.lighting.changed else {
-            return;
-        };
-        if changed.elapsed().as_secs_f32() < STILL_FOR {
+    /// When it is next to be written: when a window drawing nothing must look
+    /// again (`app/redraw.rs`).
+    pub(super) fn lighting_due(&self) -> Option<Instant> {
+        self.lighting.still.due()
+    }
+
+    /// Keep the setting once it has been still (`app/still.rs`).
+    pub(super) fn keep_lighting_when_still(&mut self, now: Instant) {
+        if !self.lighting.still.is_due(now) {
             return;
         }
         self.keep_lighting();
@@ -931,14 +931,20 @@ impl Hani {
     }
 
     /// Keep the setting now, if it has changed and not been kept: once it
-    /// is still, and at a close (`app/flush.rs`, issue 425).
+    /// is still, and at a close (`app/flush.rs`, issue 425). One that fails
+    /// is tried again.
     pub(super) fn keep_lighting(&mut self) {
-        if self.lighting.changed.take().is_none() {
+        if self.lighting.still.due().is_none() {
             return;
         }
-        if let Err(why) = self.lighting.setting.keep_in(self.places.config_file(FILE).as_deref()) {
-            self.status = Status::refused(crate::files::not_kept("the lighting", why));
-        }
+        let kept = self.lighting.setting.keep_in(self.places.config_file(FILE).as_deref());
+        self.lighting.still.tried(Instant::now(), kept.is_ok());
+        self.lighting.unkept = kept.err().map(|why| crate::files::not_kept("the lighting", why));
+    }
+
+    /// What is so of the lights if they could not be kept (`Hani::not_kept`).
+    pub(super) fn lighting_unkept(&self) -> Option<&str> {
+        self.lighting.unkept.as_deref()
     }
 
     /// LIGHTING, the dock's section.

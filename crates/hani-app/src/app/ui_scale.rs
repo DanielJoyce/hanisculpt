@@ -207,9 +207,7 @@ impl Hani {
     fn keep_scale(&mut self, chosen: Option<f32>) {
         self.settings.set(&INTERFACE_SCALE, chosen);
         self.ui_scale.follow(self.settings.get(&INTERFACE_SCALE));
-        if !self.keep_settings() {
-            return;
-        }
+        self.keep_settings();
         let factor = self.ui_scale.factor();
         self.status = Status::told(if self.ui_scale.auto {
             format!("interface size: auto, {:.0}%", factor * 100.0)

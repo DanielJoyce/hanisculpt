@@ -61,7 +61,7 @@ use hani_core::ProjectError;
 
 use super::refused_project::BY_AN_OLDER_BUILD;
 use super::status::Status;
-use crate::files::{Lock, NotLocked, SetAside};
+use crate::files::{ASIDE_NAMES, Became, Lock, NotLocked, SetAside};
 
 /// The first net's name, in the state folder.
 pub(super) const NET: &str = "autosave.hani";
@@ -78,11 +78,6 @@ pub(super) const NET_NAMES: u32 = 9;
 /// beside a copy that has work in its net takes longer.
 const LOOKS_AGAIN: u32 = 5;
 const LOOK_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_millis(20);
-
-/// How many `autosave-unreadable-N.hani` names are tried. A folder holding
-/// this many refused nets is a bigger problem than the naming, and spinning
-/// here would be worse than leaving the net at its name.
-const ASIDE_NAMES: u32 = 99;
 
 /// What the status line says while a net is offered.
 const OFFERED: &str = "an autosave from a previous session is in File > Recover";
@@ -458,24 +453,6 @@ pub(super) fn look(path: &Path) -> Found {
     }
 }
 
-/// What became of a refused net.
-#[derive(Debug, PartialEq, Eq)]
-enum Became {
-    /// Set aside here; its old name is free.
-    Moved(PathBuf),
-    /// A copy kept here; its old name could not be taken away, and holds it
-    /// still.
-    Linked(PathBuf),
-    /// Left at its name: a folder, every name taken, or a folder that took
-    /// neither a link nor a rename. Which of these does not say whether
-    /// the autosave can be written beside it: a folder that cannot be
-    /// written answers that a name is taken before it answers that it
-    /// cannot be written, and a file marked not to be moved refuses a
-    /// rename in a folder that takes a new file. So the folder is asked
-    /// ([`crate::files::takes_a_part`]).
-    Left,
-}
-
 #[derive(Debug)]
 struct Refusal {
     at: PathBuf,
@@ -636,7 +613,7 @@ fn place(
         log::warn!("left the folder at {} where it is", path.display());
         Became::Left
     } else {
-        kept(path, set_aside)
+        crate::files::set_aside_numbered(path, "autosave", set_aside)
     };
     let place = match became {
         Became::Moved(_) => Place::Free,
@@ -644,50 +621,6 @@ fn place(
     };
     refusals.push(Refusal { at: path.to_path_buf(), number, why, became });
     place
-}
-
-/// Set the refused net at `path` aside under the first free
-/// `autosave-unreadable-N.hani` beside it. Named by number rather than by
-/// time, so that a test can say the name it lands on. A name that already
-/// holds this very file (a copy kept by an earlier settle whose old name
-/// could not be taken away) is that copy, and no other is made: every name
-/// is looked at for it first, so that a copy at a later name is found
-/// though a sooner one is free.
-fn kept(path: &Path, set_aside: &impl Fn(&Path, &Path) -> std::io::Result<SetAside>) -> Became {
-    let aside = |number: u32| path.with_file_name(format!("autosave-unreadable-{number}.hani"));
-    if let Some(copy) =
-        (1..=ASIDE_NAMES).map(aside).find(|copy| crate::files::same_file(path, copy))
-    {
-        log::warn!("a refused autosave is kept already as {}", copy.display());
-        return Became::Linked(copy);
-    }
-    for number in 1..=ASIDE_NAMES {
-        let aside = aside(number);
-        match set_aside(path, &aside) {
-            Ok(SetAside::Moved) => {
-                log::warn!("kept a refused autosave as {}", aside.display());
-                return Became::Moved(aside);
-            }
-            Ok(SetAside::Linked(why)) => {
-                log::warn!(
-                    "kept a refused autosave as {}, and could not take away {}: {why}",
-                    aside.display(),
-                    path.display()
-                );
-                return Became::Linked(aside);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => {
-                log::error!("could not set {} aside: {error}", path.display());
-                return Became::Left;
-            }
-        }
-    }
-    log::error!(
-        "could not set {} aside: autosave-unreadable-1 to {ASIDE_NAMES} are taken",
-        path.display()
-    );
-    Became::Left
 }
 
 impl Settled {
@@ -699,7 +632,7 @@ impl Settled {
         let mut said = Vec::new();
         for refusal in &self.refusals {
             said.push(refusal.why.words());
-            said.push(refusal.became.words(&refusal.at));
+            said.push(where_it_went(&refusal.became, &refusal.at));
         }
         said.extend(self.after_refusals());
         let said = said.join("; ");
@@ -711,8 +644,11 @@ impl Settled {
     /// refused, and a restart's that did not start: where it went, and where
     /// the autosave writes.
     pub(super) fn said_after_refusal(&self) -> String {
-        let mut said: Vec<String> =
-            self.refusals.iter().map(|refusal| refusal.became.words(&refusal.at)).collect();
+        let mut said: Vec<String> = self
+            .refusals
+            .iter()
+            .map(|refusal| where_it_went(&refusal.became, &refusal.at))
+            .collect();
         said.extend(self.after_refusals());
         said.iter().map(|words| format!("; {words}")).collect()
     }
@@ -745,13 +681,12 @@ pub(super) fn offered(net: &Net) -> Option<String> {
     net.read().map(|_| OFFERED.to_string())
 }
 
-impl Became {
-    fn words(&self, at: &Path) -> String {
-        match self {
-            Self::Moved(aside) | Self::Linked(aside) => {
-                format!("kept as {}", crate::files::shown_path(aside))
-            }
-            Self::Left => format!("left as {}", crate::files::shown_path(at)),
+/// Where the net that was at `at` is now, in words.
+fn where_it_went(became: &Became, at: &Path) -> String {
+    match became {
+        Became::Moved(aside) | Became::Linked(aside) => {
+            format!("kept as {}", crate::files::shown_path(aside))
         }
+        Became::Left => format!("left as {}", crate::files::shown_path(at)),
     }
 }

@@ -55,8 +55,9 @@
 //!
 //! A slider owes its release while it is dragged, a drag of the size (S) or the
 //! strength (U) is moves of the pointer until its key is up, and the bracket
-//! keys repeat while they are held: none is written at each step, and what the
-//! brackets set is written at the next thing done.
+//! keys repeat while they are held: none is written at each step. What they
+//! set, and a tool only taken up, is on the disk once it has been still for
+//! half a second, by the store's one rule (`app/still.rs`).
 //!
 //! The sizes are written too as another document is put in place, so that the
 //! file never has one sculpt's name with another's sizes, whatever becomes of
@@ -112,8 +113,9 @@ pub(in crate::app) enum SizesFor {
 
 /// Whether what `message` changed of a tool's numbers may be written once it
 /// is done. Not a press, a release of the pointer or a letter: the first would
-/// have a stroke wait for the disk, and the others change none of them. Nor a
-/// step of the bracket keys, which a key held repeats.
+/// have a stroke wait for the disk at its press, and the others change none of
+/// them. Nor a step of the bracket keys, which a key held repeats. What was
+/// changed less than half a second before a stroke is written during it, once.
 pub(in crate::app) fn finishes_a_change(message: &Message) -> bool {
     message.class().keeps_the_tools() && !matches!(message, Message::BrushRadiusScaled(_))
 }
@@ -294,9 +296,10 @@ impl Hani {
     }
 
     /// Write the tools' numbers, where one is other than the file was last
-    /// given. See the module's heading for when.
+    /// given, or was set at a step and is not on the disk yet. See the
+    /// module's heading for when.
     pub(in crate::app) fn keep_tools(&mut self) {
-        if self.set_what_tools_have() {
+        if self.set_what_tools_have() || self.settings_wait() {
             self.keep_settings();
         }
     }
@@ -373,17 +376,21 @@ impl Hani {
         self.settings.set_if_other(&TOOL_SIZES, of)
     }
 
-    /// At the end of a message, with what the tools have noted:
-    /// [`Hani::keep_tools`] where it `finishes` a change or has put another
-    /// document in place, unless a drag of a slider is still under way.
+    /// At the end of a message, with what the tools have noted: what is other
+    /// is set on the store, which writes it once it is still
+    /// (`app/still.rs`), and [`Hani::keep_tools`] writes it now where the
+    /// message `finishes` a change or has put another document in place,
+    /// unless a drag of a slider is still under way.
     pub(in crate::app) fn keep_tools_after(&mut self, finishes: bool) {
         if matches!(self.owned.between, BetweenRuns::NotRead) {
             return;
         }
-        self.note_the_plain();
+        let other = self.note_the_plain();
         let another = matches!(self.owned.between, BetweenRuns::Here { to_write: true, .. });
         if (finishes || another) && self.owed.is_empty() {
             self.keep_tools();
+        } else if other {
+            self.set_what_tools_have();
         }
     }
 }
