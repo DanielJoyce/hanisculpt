@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use iced::widget::{
-    button, column, container, mouse_area, opaque, rich_text, row, space, span, stack, text,
+    button, column, container, mouse_area, rich_text, row, space, span, stack, text,
 };
 use iced::{Alignment, Element, Length, Padding};
 
@@ -372,72 +372,7 @@ impl Hani {
         }
 
         if pool.overflowed > 0 {
-            // What frees space is named, because the obvious remedy does not
-            // work: hiding a body is a draw-time skip and it keeps every slice
-            // it holds. A user reading "the pool is full" and reaching for the
-            // eye would see the count stay exactly where it is.
-            //
-            // **And there are two ways to be full, which need different
-            // sentences.** The allocator never splits or merges blocks and it
-            // is the bump watermark, not what is live, that fails a request --
-            // so an editing session that only ever SHRINKS meshes walks the
-            // watermark up while the live total falls. Thirty trims measures
-            // 1.45x on the render bench. In that state "delete a body or
-            // resample coarser" is advice about a problem the user does not
-            // have: there is room, it is just stranded, and only a full rebuild
-            // of the view gets it back.
-            let fragmented = pool.vertices_watermark > (pool.vertices as u64).saturating_mul(5) / 4;
-            let remedy = if fragmented {
-                "the pool is fragmented by editing, not full"
-            } else {
-                "delete a body or resample coarser (hiding one frees nothing)"
-            };
-            let warning = format!(
-                "MESH POOL FULL: {} bricks missing from the view\n{remedy}",
-                pool.overflowed
-            );
-            let card = column![
-                text(warning).size(theme::TEXT_SIZE_SMALL).font(theme::MONO).color(theme::ERROR)
-            ]
-            .spacing(theme::S2);
-            // **The remedy is a button, and only in the state it answers.**
-            // This used to say "reopen the file to recover it", which is advice
-            // to close a document with unsaved work in order to fix a display
-            // problem -- and the fix is three statements the application can do
-            // in place. Offered only when the pool is FRAGMENTED: on a pool
-            // that is genuinely full a rebuild is a multi-second freeze that
-            // refuses exactly the same bricks again, so there the sentence
-            // above is the whole answer and a button would be a trap.
-            //
-            // **`opaque`, but only in the state that has a button.** The
-            // button captures its own bounds; the card's PADDING does not, and
-            // a press that lands a few pixels off a button the banner is
-            // inviting you to hit would fall straight through to the shader and
-            // carve a divot out of the model behind it. That is this project's
-            // own recorded gotcha, and it is why `mask_card` is wrapped.
-            //
-            // Only when fragmented, so the warning-without-a-button keeps
-            // exactly the fall-through behaviour it has today: making a region
-            // of the viewport unsculptable is a real cost, and it is worth
-            // paying only where there is something to click.
-            let card: Element<'_, Message> = if fragmented {
-                opaque(
-                    container(
-                        card.push(crate::ui::tip(
-                            button(text("Rebuild view").size(theme::CAPTION_SIZE))
-                                .padding(theme::S1)
-                                .style(theme::tool_button)
-                                .on_press(Message::ViewRebuilt),
-                            "Mesh every body again from its voxels",
-                        )),
-                    )
-                    .padding(theme::S3)
-                    .style(theme::overlay_card),
-                )
-            } else {
-                container(card).padding(theme::S3).style(theme::overlay_card).into()
-            };
-            stacked = stacked.push(card);
+            stacked = stacked.push(super::stats_readout::pool_full_card(pool));
         }
 
         if let Some(card) = &self.mask_card {
@@ -455,8 +390,8 @@ impl Hani {
         // `mouse_interaction` is `None`, so `Stack` lets presses through to the
         // shader behind it and a drag started over empty viewport still
         // sculpts. The `Button` inside captures, and only inside its own
-        // bounds. That is the rule this file records for `mask_card`, applied
-        // the other way round -- see [`Self::mask_card`] and [`modal_layer`].
+        // bounds. That is the rule recorded for `mask_card` (`app/mask_panel.rs`),
+        // applied the other way round, and `app/cards.rs`'s `modal_layer`.
         let bug = container(
             crate::ui::icon_button(icon::IconName::Bug, "Report a bug")
                 .drawing(crate::ui::Drawing::Chrome)

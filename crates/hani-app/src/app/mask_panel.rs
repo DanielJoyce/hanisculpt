@@ -32,7 +32,8 @@ impl Hani {
     /// padding falls straight through to the shader and starts a stroke on the
     /// model behind it: this project's own recorded gotcha, walked back into.
     /// `opaque` captures presses only, only inside its bounds, which is legal
-    /// under the rule the viewport is written to; see [`modal_layer`].
+    /// under the rule the viewport is written to; see
+    /// [`super::cards::modal_layer`].
     ///
     /// # The three reflex verbs, and why only when the card names this body
     ///

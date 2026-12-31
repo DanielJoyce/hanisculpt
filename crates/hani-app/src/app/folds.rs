@@ -200,7 +200,7 @@ impl Hani {
         &'a self,
         which: PanelSection,
         body: impl FnOnce() -> Element<'a, Message>,
-    ) -> super::folds::Panel<'a> {
+    ) -> Panel<'a> {
         // The SOLO badge goes beside the heading and not inside it: inside,
         // a press on the word would fold the section away, which is not
         // what a status indicator should do. See `ui::heading`.
@@ -211,13 +211,13 @@ impl Hani {
     /// such as the name of the brush in hand.
     ///
     /// Every block of the dock is made here, which is how one of them is
-    /// told from another (`app/folds.rs`).
+    /// told from another.
     pub(super) fn section_with<'a>(
         &'a self,
         which: PanelSection,
         extra: Option<Element<'a, Message>>,
         body: impl FnOnce() -> Element<'a, Message>,
-    ) -> super::folds::Panel<'a> {
+    ) -> Panel<'a> {
         self.fold(which, extra, None, body)
     }
 
@@ -231,7 +231,7 @@ impl Hani {
         extra: Option<Element<'a, Message>>,
         buttons: Option<Element<'a, Message>>,
         body: impl FnOnce() -> Element<'a, Message>,
-    ) -> super::folds::Panel<'a> {
+    ) -> Panel<'a> {
         // The heading says what the section is for on hover, over the
         // heading and what is beside it, the brush's name or the folder's.
         // See `app/help.rs`.
@@ -245,7 +245,7 @@ impl Hani {
         }
         let element =
             if open { column![heading, body()].spacing(theme::S2).into() } else { heading };
-        super::folds::Panel { which, open, listed: None, element }
+        Panel { which, open, listed: None, element }
     }
 
     /// [`Self::section`] whose body is a column of `controls`, which says
@@ -255,7 +255,7 @@ impl Hani {
         which: PanelSection,
         spacing: f32,
         controls: impl FnOnce() -> Vec<Element<'a, Message>>,
-    ) -> super::folds::Panel<'a> {
+    ) -> Panel<'a> {
         let mut listed = None;
         let mut panel = self.section(which, || {
             let controls = controls();

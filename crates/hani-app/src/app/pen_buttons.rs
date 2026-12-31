@@ -2,7 +2,8 @@
 
 //! The pen's and the tablet's buttons, to the application: what a press of
 //! one set to something other than a mouse button does, and its row in
-//! Preferences, lit while it is held there. Issue 222.
+//! Preferences, lit while it is held there ([`button_row_label`], which the
+//! SpaceMouse's rows use as well). Issue 222.
 //!
 //! [`crate::pen`] makes a button set to the right or the middle the mouse
 //! button it is, and hands every other one here as itself

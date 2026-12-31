@@ -9,7 +9,8 @@
 //! control in the dock: the face the cube was right clicked on is chosen
 //! here from a list, and where it is to look from another, and *Turn* does
 //! what a choice on the cube's card does, `Hani::orient` with
-//! `AxisRotation::taking(from, to)`. The cube keeps its right click.
+//! `AxisRotation::taking(from, to)`. The cube keeps its right click, whose
+//! card is here too.
 //!
 //! The two choices are held for the session and **not kept in a file**.
 //! They start the same, Top to Top, so that *Turn* starts greyed: a turn

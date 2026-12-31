@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What a bug report carries: the status line's trail, the facts of the
-//! session, and the diagnostics; and the card it is written on. Moved out of `app.rs` (issue 189).
+//! session, and the diagnostics; and the card it is written on. Moved out of
+//! `app.rs` (issue 189).
 
 use super::cards::{answer_button, modal_layer};
 use super::*;
@@ -10,22 +11,6 @@ use iced::widget::{checkbox, column, container, row, scrollable, text, text_edit
 use iced::{Element, Length};
 
 impl Hani {
-    /// Where exported files go.
-    ///
-    /// A fixed directory rather than a file dialog: Iced has no file picker and
-    /// pulling one in is a dependency and a portal setup for something a first
-    /// version can do without. The path is shown in the interface so it is never
-    /// a guess.
-    /// Everything worth pasting into a bug report.
-    ///
-    /// Deliberately a string on the clipboard rather than an upload: there is no
-    /// server, no endpoint, no telemetry and no consent question. The user can
-    /// read exactly what they are sending before they send it.
-    ///
-    /// The session type is here because it is the single most likely cause of a
-    /// bad report: running on XWayland puts the window outside the X screen's
-    /// bounds and the compositor stops requesting frames, which reads as a 1 fps
-    /// bug and is not one.
     /// Note the status line in the trail if it has changed since last frame.
     ///
     /// Watching one line beat a `set_status` helper through two dozen call
@@ -89,6 +74,16 @@ impl Hani {
         ))
     }
 
+    /// Everything worth pasting into a bug report.
+    ///
+    /// Deliberately a string on the clipboard rather than an upload: there is no
+    /// server, no endpoint, no telemetry and no consent question. The user can
+    /// read exactly what they are sending before they send it.
+    ///
+    /// The session type is here because it is the single most likely cause of a
+    /// bad report: running on XWayland puts the window outside the X screen's
+    /// bounds and the compositor stops requesting frames, which reads as a 1 fps
+    /// bug and is not one.
     pub(crate) fn diagnostics(&self) -> String {
         use std::fmt::Write;
         let mut out = String::new();

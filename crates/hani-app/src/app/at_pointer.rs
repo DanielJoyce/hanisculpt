@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! A card that comes up at the pointer, and the key that raises the tool's.
+//! A card that comes up at the pointer; the tool's, `Hani::tool_menu`; and the
+//! key that raises it.
 //!
 //! Issue 240, the maintainer, 2026-11-30: "Right clicking brings up menu,
 //! icons inside don't respond to ui scale size. popup window always
@@ -370,11 +371,6 @@ impl Hani {
     }
 }
 
-// Four of these lay a widget out with iced's renderer of nothing, `()`, which
-// iced has only where debug assertions are on. They are marked so, or the
-// tests would not build with `--release`, which is how `what_a_stroke_costs`
-// is run.
-
 impl Hani {
     /// The current tool's own controls, at the cursor.
     ///
@@ -425,17 +421,21 @@ impl Hani {
         body = body.push(self.pattern_card());
 
         // At the pointer, turned about it where it would run out of the
-        // viewport, by the size it comes out at: `app/at_pointer.rs`, which
+        // viewport, by the size it comes out at: the head of this file
         // says why a guess of that size put it at the top every time.
-        super::at_pointer::card(
+        card(
             container(body).padding(theme::S4).width(Length::Fixed(WIDTH)).style(theme::menu_card),
             iced::Point::new(at.x, at.y),
-            super::at_pointer::corner,
+            corner,
             &self.press_kept,
         )
     }
 }
 
+// Four of these lay a widget out with iced's renderer of nothing, `()`, which
+// iced has only where debug assertions are on. They are marked so, or the
+// tests would not build with `--release`, which is how `what_a_stroke_costs`
+// is run.
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2,8 +2,7 @@
 
 //! The voxel size and the working size: resampling, scaling the model to a
 //! length, and what the resolution means for a print; and their panels.
-//! Moved out of `app.rs`
-//! (issue 189).
+//! Moved out of `app.rs` (issue 189).
 
 use super::long_work::{Of, Words, made_then_meshed};
 use super::*;
@@ -367,7 +366,7 @@ impl Hani {
 }
 
 /// The working size's draft key.
-pub(super) const WORKING_SIZE_KEY: &str = "model.working_size";
+const WORKING_SIZE_KEY: &str = "model.working_size";
 
 impl Hani {
     /// RESOLUTION: the voxel, halved or doubled. The first half of what

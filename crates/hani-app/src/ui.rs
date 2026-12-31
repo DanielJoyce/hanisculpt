@@ -1964,7 +1964,7 @@ pub(crate) mod tests {
         };
         let app = of("app.rs");
         assert!(app.contains("fn key_event("), "the end of app.rs was not read");
-        assert!(of("app/panel.rs").contains("fn build_view"));
+        assert!(of("panel.rs").contains("fn build_view"));
         assert!(!of("at_pointer.rs").contains("fn a_held_space_does_not_strobe_the_card"));
         for tests in ["camera_tests.rs", "test_support.rs", "prompt_tests.rs"] {
             assert!(

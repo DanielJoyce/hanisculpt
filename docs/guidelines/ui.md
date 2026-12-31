@@ -6,6 +6,15 @@ paths:
   - crates/hani-app/src/theme.rs
   - crates/hani-app/src/welcome.rs
   - crates/hani-app/src/app/panel.rs
+  - crates/hani-app/src/app/cards.rs
+  - crates/hani-app/src/app/folds.rs
+  - crates/hani-app/src/app/top_menu.rs
+  - crates/hani-app/src/app/welcome_card.rs
+  - crates/hani-app/src/app/bodies_panel.rs
+  - crates/hani-app/src/app/mask_panel.rs
+  - crates/hani-app/src/app/spacemouse_panel.rs
+  - crates/hani-app/src/app/export_panels.rs
+  - crates/hani-app/src/app/stats_readout.rs
   - crates/hani-app/src/app/tool_tab.rs
   - crates/hani-app/src/app/model_tab.rs
   - crates/hani-app/src/app/scene_tab.rs
