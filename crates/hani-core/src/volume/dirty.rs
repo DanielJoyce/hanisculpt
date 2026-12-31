@@ -41,6 +41,11 @@ impl Dirty {
         }
     }
 
+    /// Room for `count` bricks to be marked, taken at once.
+    pub(crate) fn expect(&mut self, count: usize) {
+        self.bricks.reserve(count.saturating_sub(self.bricks.len()));
+    }
+
     /// As [`Dirty::changed`], where nothing was written: what is there is only
     /// to be meshed again.
     pub(crate) fn unwritten(&mut self, lo: IVec3, hi: IVec3) {
@@ -99,6 +104,12 @@ impl Dirty {
             .iter()
             .filter(|(_, paint)| !paint.is_none())
             .map(|(coord, paint)| (*coord, *paint))
+    }
+
+    /// The marks of the paint that is still to be put together, for a copy that
+    /// was put together as far as the body it is of.
+    pub(crate) fn to_put_together(&self) -> Dirty {
+        Dirty { bricks: self.paint().collect(), over: None }
     }
 
     pub(crate) fn len(&self) -> usize {

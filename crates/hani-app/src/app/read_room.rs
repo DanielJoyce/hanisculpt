@@ -10,7 +10,8 @@
 //! Open and a recent file, the file opened again after an update, Recover
 //! and the browser's store (`Hani::read_project`), and a model of the
 //! library kept as a project, set down, taken up, pictured or taken in from
-//! a file (`app/models.rs`).
+//! a file (`app/models.rs`). A mesh imported is made as fine as the same
+//! room takes ([`ReadRoom::for_a_body_beside`], `app/document_io.rs`).
 //!
 //! What can be spared is asked afresh at each read (`web::spare_memory`).
 //! What this application holds already, the document in hand with it, is out
@@ -97,6 +98,14 @@ impl ReadRoom {
     /// again and again, which would else read the file at every drawing.
     pub(super) fn is_more_than(self, limit: u64) -> bool {
         self.now().0.saturating_sub(limit) >= limit / 8
+    }
+
+    /// The bytes a body made of a mesh may come to now, in a document that
+    /// holds `pictures` bytes of reference pictures besides: under the ceiling
+    /// with them, and within what the machine can spare, which they are out
+    /// of already.
+    pub(super) fn for_a_body_beside(self, pictures: u64) -> u64 {
+        self.limit().min(self.ceiling.saturating_sub(pictures))
     }
 
     /// Read a project whole, held to the ceiling and to what the machine can

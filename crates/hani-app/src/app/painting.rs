@@ -416,7 +416,7 @@ impl Hani {
         let lay = self.catch.lay(hand.pigment, stamp.centre, first);
         // Laid now, or kept until the shape under it is read. See
         // `app/shape_reading.rs`.
-        self.lay_or_keep(super::shape_reading::WaitingStamp {
+        self.lay_or_keep(hani_core::paint::stroke::WaitingStamp {
             brush: hand.brush,
             stamp: *stamp,
             lay,

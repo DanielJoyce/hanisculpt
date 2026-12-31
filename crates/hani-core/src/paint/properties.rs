@@ -32,7 +32,10 @@ use crate::volume::Volume;
 /// A section read under the document's ceiling, which none drawn here
 /// comes near.
 fn decode(bytes: &[u8], bodies: usize) -> Result<Vec<PaintField>, PaintFileError> {
-    super::file::decode(bytes, bodies, &mut crate::io::project::charge::Charge::document())
+    let length = bytes.len() as u64;
+    let mut rest = bytes;
+    let mut piece = crate::io::project::piece::Piece::new(&mut rest, length, true);
+    super::file::decode(&mut piece, bodies, &mut crate::io::project::charge::Charge::document())
 }
 
 /// Paint as a voxel may hold it.
