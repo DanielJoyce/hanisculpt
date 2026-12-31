@@ -209,7 +209,7 @@ impl Hani {
                     } else {
                         theme::tool_button
                     })
-                    .on_press(Message::TextureSizeChanged(size)),
+                    .on_press(Message::Export(ExportMessage::TextureSize(size))),
                 format!("A picture {size} pixels square for each body"),
             ))
         });
@@ -742,9 +742,9 @@ mod tests {
         stroke(&mut app);
 
         // The size is one of those on offer, or it is not taken.
-        update(&mut app, Message::TextureSizeChanged(1024));
+        update(&mut app, Message::Export(ExportMessage::TextureSize(1024)));
         assert_eq!(app.texture_size, 1024);
-        update(&mut app, Message::TextureSizeChanged(3000));
+        update(&mut app, Message::Export(ExportMessage::TextureSize(3000)));
         assert_eq!(app.texture_size, 1024, "a size not on offer was taken");
         drop(app.textured_exports());
 
@@ -839,7 +839,7 @@ mod tests {
         let directory = Scratch::new("glb-varnish");
         let path = directory.join("figure.glb");
         let mut app = app_on_a_small_ball();
-        update(&mut app, Message::TextureSizeChanged(512));
+        update(&mut app, Message::Export(ExportMessage::TextureSize(512)));
         update(
             &mut app,
             Message::Coats(crate::app::CoatsMessage::Varnish(hani_core::paint::Finish::Gloss)),
@@ -912,7 +912,7 @@ mod tests {
         // itself and not its soft edge.
         update(&mut app, Message::Brush(BrushMessage::Falloff(hani_core::FalloffCurve::Wide)));
         stroke(&mut app);
-        update(&mut app, Message::TextureSizeChanged(1024));
+        update(&mut app, Message::Export(ExportMessage::TextureSize(1024)));
 
         crate::app::test_support::export_to(&mut app, crate::app::ExportFormat::Glb, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);

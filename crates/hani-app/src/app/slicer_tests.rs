@@ -78,7 +78,7 @@ fn the_slicer_opened_is_one_of_the_applications_own_places() {
     let mut app = app_of_its_own_over(10.0);
     let staged = app.places.state_file("handoff.3mf").expect("a scratch folder");
 
-    update(&mut app, Message::OpenInSlicer);
+    update(&mut app, Message::Print(PrintMessage::SlicerOpened));
     assert_eq!(app.status, "could not find OrcaSlicer: install it and try again");
     assert!(!staged.exists(), "exported for a slicer that is not there");
 
@@ -91,18 +91,18 @@ fn the_slicer_opened_is_one_of_the_applications_own_places() {
         std::os::unix::fs::symlink("/usr/bin/true", &installed).expect("a link");
         // Stopped, it hands nothing over.
         let hold = app.long_work.hold_the_next();
-        update(&mut app, Message::OpenInSlicer);
+        update(&mut app, Message::Print(PrintMessage::SlicerOpened));
         update(&mut app, Message::LongWorkStopped);
         assert_eq!(app.status, "not opened in OrcaSlicer: stopped");
         drop(hold);
         assert!(!staged.exists(), "a stopped export was put in place");
         // Nor what could not be written.
         std::fs::create_dir_all(&staged).expect("a folder in the file's way");
-        update(&mut app, Message::OpenInSlicer);
+        update(&mut app, Message::Print(PrintMessage::SlicerOpened));
         settle_long_work(&mut app);
         assert!(app.status.starts_with("could not write"), "{}", app.status);
         std::fs::remove_dir(&staged).expect("an empty folder");
-        update(&mut app, Message::OpenInSlicer);
+        update(&mut app, Message::Print(PrintMessage::SlicerOpened));
         settle_long_work(&mut app);
         assert_eq!(
             app.status,

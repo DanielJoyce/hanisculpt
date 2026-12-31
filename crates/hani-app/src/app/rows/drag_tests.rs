@@ -14,11 +14,12 @@ use super::super::cross_section_tests::{DRAGGED, VOXEL, bump, pixels, pulled};
 use super::super::row_tests::{CENTRE, SIZE, line, moved, pressed, released};
 use super::super::test_support::{Scratch, digest, press_the_puck, resampled_to, update};
 use super::*;
+use crate::app::LensMessage;
 use crate::app::{
     ConfirmChoice, DocumentMessage, LayersMessage, RadialMessage, Rail, SaveMessage, StudioMessage,
     TitleBarMessage,
 };
-use crate::message::{LensMessage, PointerButton, PointerEvent};
+use crate::message::{PointerButton, PointerEvent};
 use crate::spacemouse::ButtonAction;
 
 /// No time at all: a frame lays the one lock every frame lays.

@@ -84,9 +84,9 @@ fn all_start_open_and_each_folds_alone() {
     for panel in PreferencesPanel::ALL {
         assert!(app.preference_folds.open(panel), "{panel:?} starts shut");
     }
-    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
     for panel in PreferencesPanel::ALL {
-        update(&mut app, Message::PreferencesFolded(panel));
+        update(&mut app, Message::Preferences(PreferencesMessage::Folded(panel)));
         for other in PreferencesPanel::ALL {
             assert_eq!(
                 app.preference_folds.open(other),
@@ -94,7 +94,7 @@ fn all_start_open_and_each_folds_alone() {
                 "{panel:?} shut {other:?}"
             );
         }
-        update(&mut app, Message::PreferencesFolded(panel));
+        update(&mut app, Message::Preferences(PreferencesMessage::Folded(panel)));
         assert!(app.preference_folds.open(panel), "{panel:?} did not open again");
     }
 }
@@ -103,10 +103,13 @@ fn all_start_open_and_each_folds_alone() {
 #[test]
 fn a_panel_shut_stays_shut_when_the_card_is_closed_and_opened() {
     let mut app = app();
-    update(&mut app, Message::PreferencesOpened);
-    update(&mut app, Message::PreferencesFolded(PreferencesPanel::SpaceMouse));
-    update(&mut app, Message::PreferencesClosed);
-    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
+    update(
+        &mut app,
+        Message::Preferences(PreferencesMessage::Folded(PreferencesPanel::SpaceMouse)),
+    );
+    update(&mut app, Message::Preferences(PreferencesMessage::Closed));
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
     assert!(!app.preference_folds.open(PreferencesPanel::SpaceMouse));
 }
 
@@ -118,7 +121,7 @@ fn the_card_draws_each_control_once_and_none_of_a_shut_panel() {
         return;
     }
     let mut app = app();
-    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
     let tips = said_by([app.preferences_card_in(false)]);
     for panel in PreferencesPanel::ALL {
         assert_eq!(count(&tips, panel.title()), 1, "{panel:?}'s heading: {tips:?}");
@@ -127,13 +130,13 @@ fn the_card_draws_each_control_once_and_none_of_a_shut_panel() {
         assert_eq!(count(&tips, tip), 1, "{tip:?} of {panel:?}: {tips:?}");
     }
     for panel in PreferencesPanel::ALL {
-        update(&mut app, Message::PreferencesFolded(panel));
+        update(&mut app, Message::Preferences(PreferencesMessage::Folded(panel)));
         let tips = said_by([app.preferences_card_in(false)]);
         assert_eq!(count(&tips, panel.title()), 1, "{panel:?}'s heading went with it");
         for (holder, tip) in ONE_OF_EACH {
             assert_eq!(count(&tips, tip), usize::from(holder != panel), "{tip:?}, {panel:?} shut");
         }
-        update(&mut app, Message::PreferencesFolded(panel));
+        update(&mut app, Message::Preferences(PreferencesMessage::Folded(panel)));
     }
 }
 
@@ -146,7 +149,7 @@ fn the_browser_s_card_has_what_does_something_there() {
         return;
     }
     let mut app = app();
-    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
     app.settings.set(&crate::settings::UPDATE_SKIP, Some(42));
     let in_a_browser = [
         PreferencesPanel::Navigation,
@@ -185,7 +188,7 @@ fn the_printer_and_the_slicer_are_on_the_export_tab_once() {
         return;
     }
     let mut app = app();
-    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
     let card = said_by([app.preferences_card_in(false)]);
     let docked = every_tab_tips(&mut app);
     update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
@@ -283,7 +286,7 @@ fn the_update_tick_says_when_it_checks() {
     let mut app = app();
     for check in [true, false] {
         app.settings.set(&crate::settings::UPDATE_CHECK, check);
-        update(&mut app, Message::PreferencesOpened);
+        update(&mut app, Message::Preferences(PreferencesMessage::Opened));
         for (place, tips) in [
             ("Preferences", said_by([app.preferences_card_in(false)])),
             ("the welcome screen", said_by([app.welcome_card_in(false)])),
@@ -309,7 +312,7 @@ fn a_packagers_words_stand_in_place_of_the_update_tick() {
     let words = "Use the package manager";
     app.updates_explained = Some(words.to_string());
     assert!(!app.update_settings().check, "the check is on");
-    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
     for (place, said) in [
         ("Preferences", said_by([app.preferences_card_in(false)])),
         ("the welcome screen", said_by([app.welcome_card_in(false)])),
@@ -381,8 +384,11 @@ fn a_host_typed_and_not_entered_is_kept_through_tabs_and_workspaces() {
 #[test]
 fn a_pen_button_with_its_panel_shut_does_nothing_and_sets_no_clock() {
     let mut app = app();
-    update(&mut app, Message::PreferencesOpened);
-    update(&mut app, Message::PreferencesFolded(PreferencesPanel::TabletButtons));
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
+    update(
+        &mut app,
+        Message::Preferences(PreferencesMessage::Folded(PreferencesPanel::TabletButtons)),
+    );
     let status = app.status.clone();
     // Asked at an instant before the press, at which its row is lit
     // whenever the press came: no clock decides it.
@@ -394,7 +400,10 @@ fn a_pen_button_with_its_panel_shut_does_nothing_and_sets_no_clock() {
     assert!(app.pen_button_lit(PenButton::Lower), "the press lit nothing");
     assert_eq!(app.status, status, "the press did something");
     assert_eq!(app.next_pen_row_out(now), None, "a row not drawn set the clock");
-    update(&mut app, Message::PreferencesFolded(PreferencesPanel::TabletButtons));
+    update(
+        &mut app,
+        Message::Preferences(PreferencesMessage::Folded(PreferencesPanel::TabletButtons)),
+    );
     assert!(app.next_pen_row_out(now).is_some(), "the row drawn again is not set to go out");
     update(
         &mut app,

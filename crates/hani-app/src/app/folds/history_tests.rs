@@ -13,11 +13,12 @@ use proptest::prelude::*;
 
 use super::super::BooleanMessage;
 use super::Hani;
+use crate::app::SpaceMouseSetting;
 use crate::app::{
     BrushMessage, CoatsMessage, LayersMessage, OutlinerMessage, PanelSection, PenButtonMessage,
     StudioMessage, TopMenu, Workspace, WorkspaceMessage,
 };
-use crate::message::{Message, PointerButton, PointerEvent, SpaceMouseSetting};
+use crate::message::{Message, PointerButton, PointerEvent};
 use crate::pen::{PenAction, PenButton};
 use crate::spacemouse::ButtonAction;
 

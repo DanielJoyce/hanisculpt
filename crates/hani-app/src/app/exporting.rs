@@ -63,6 +63,7 @@ use web_time::Instant;
 
 use super::Hani;
 use super::long_work::{Of, Ticket, Words};
+use super::paints;
 use super::reports;
 use super::status::Status;
 use super::writer::SyncedAsItGoes;
@@ -246,6 +247,9 @@ pub enum ExportMessage {
     /// not of the document: it changes no voxel and is not saved with a
     /// sculpt.
     DetailChanged(ExportDetail),
+    /// How many texels on a side a baked texture is: 1024, 2048 or 4096. A
+    /// setting of the application, like the export detail.
+    TextureSize(u32),
 }
 
 /// Ask where an export goes. In a browser the export is a download, and
@@ -263,6 +267,12 @@ impl Hani {
     /// What a message of an export does.
     pub(super) fn export_changed(&mut self, message: ExportMessage) -> Task<Message> {
         match message {
+            // One of the sizes on offer, or the setting stays as it is.
+            ExportMessage::TextureSize(size) => {
+                if paints::TEXTURE_SIZES.contains(&size) {
+                    self.texture_size = size;
+                }
+            }
             ExportMessage::DetailChanged(detail) => self.export_detail = detail,
             ExportMessage::Pressed(format) | ExportMessage::Requested(format) => {
                 // Before a file is asked for that would not be written.

@@ -736,7 +736,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::KeysMessage;
+    use crate::app::{KeysMessage, ShortcutsMessage};
     use hani_core::BrushKind;
     use proptest::prelude::*;
 
@@ -1012,7 +1012,7 @@ mod tests {
         assert_eq!(app.desk.now, Workspace::Sculpt);
         update(&mut app, tab.clone());
         assert_eq!(app.desk.now, Workspace::Paint);
-        update(&mut app, Message::ShortcutsOpened);
+        update(&mut app, Message::Shortcuts(ShortcutsMessage::Opened));
         update(&mut app, tab);
         assert_eq!(app.desk.now, Workspace::Paint, "Tab went past a card");
     }

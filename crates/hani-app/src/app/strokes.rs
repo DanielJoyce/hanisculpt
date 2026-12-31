@@ -983,7 +983,7 @@ mod paint_brush_tests {
             colour: "#123456".to_string(),
             present: true,
         }];
-        update(&mut app, Message::PaletteSynced(Ok(Some(reported))));
+        update(&mut app, Message::Print(PrintMessage::PaletteSynced(Ok(Some(reported)))));
         assert_eq!(app.palette.slots[0].colour.as_str(), "#123456", "nothing was synced");
         assert_eq!(app.thumbs.stale_count(), 0, "a sync draws the bodies again");
     }

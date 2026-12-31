@@ -9,10 +9,11 @@ use super::super::pressing::{Screen, stands_down};
 use super::super::status::Status;
 use super::super::test_support::{app_of_its_own, app_over, update};
 use super::*;
-use crate::app::{BrushMessage, FieldMessage, MeasureMessage};
-use crate::message::{
-    CeilingMessage, CoresMessage, LensMessage, Message, PenMessage, ScaleMessage,
+use crate::app::{
+    BrushMessage, CeilingMessage, CoresMessage, FieldMessage, LensMessage, MeasureMessage,
+    PenMessage, ScaleMessage,
 };
+use crate::message::Message;
 use crate::settings::{DOCK_WIDTH, FIELD_OF_VIEW, PERSPECTIVE, Settings, WORKER_THREADS};
 
 /// What the field of view's slider sends for a step, held or by an arrow key

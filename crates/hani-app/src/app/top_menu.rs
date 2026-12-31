@@ -7,7 +7,10 @@ use iced::widget::{button, checkbox, column, container, row, space, text};
 use iced::{Alignment, Element, Length, Padding};
 
 use super::Hani;
-use crate::app::{BugReportMessage, LinkMessage, UpdateMessage, ViewMessage};
+use crate::app::{
+    BugReportMessage, LinkMessage, PreferencesMessage, PrintMessage, ShortcutsMessage,
+    UpdateMessage, ViewMessage, WelcomeMessage,
+};
 use crate::app::{
     DocumentMessage, ExportFormat, ExportMessage, MaskMessage, OutlinerMessage, SaveMessage,
 };
@@ -239,13 +242,17 @@ impl Hani {
                 // browser, which can start no slicer and reach no printer
                 // (`app/in_browser.rs`, as SLICER AND PRINTER).
                 if drawn(Control::SlicerAndPrinter, browser) {
-                    items.push(entry("Open in OrcaSlicer", None, Message::OpenInSlicer)).push(
-                        entry(
+                    items
+                        .push(entry(
+                            "Open in OrcaSlicer",
+                            None,
+                            Message::Print(PrintMessage::SlicerOpened),
+                        ))
+                        .push(entry(
                             "Check the printer",
                             Some("The one set in Print's SLICER AND PRINTER"),
-                            Message::PrinterChecked,
-                        ),
-                    )
+                            Message::Print(PrintMessage::Checked),
+                        ))
                 } else {
                     items
                 }
@@ -266,7 +273,12 @@ impl Hani {
                 // document: the pen, the SpaceMouse, the update check. They
                 // left the panel for this card, where they are set once and
                 // not every stroke.
-                keyed("Preferences\u{2026}", "", None, Some(Message::PreferencesOpened)),
+                keyed(
+                    "Preferences\u{2026}",
+                    "",
+                    None,
+                    Some(Message::Preferences(PreferencesMessage::Opened))
+                ),
             ]
             .spacing(1),
             TopMenu::View => column![
@@ -306,7 +318,12 @@ impl Hani {
             TopMenu::Help => column![
                 // See `app/help.rs`.
                 keyed("Help", "?", None, Some(Message::Help(crate::app::HelpMessage::Opened))),
-                keyed("Keyboard shortcuts", "", None, Some(Message::ShortcutsOpened)),
+                keyed(
+                    "Keyboard shortcuts",
+                    "",
+                    None,
+                    Some(Message::Shortcuts(ShortcutsMessage::Opened))
+                ),
                 // See `app/snip.rs`. An empty line of no height where it is
                 // not drawn, as below.
                 if drawn(Control::Snip, browser) {
@@ -404,7 +421,7 @@ impl Hani {
                     };
                     revert
                 },
-                entry("Welcome screen", None, Message::WelcomeOpened),
+                entry("Welcome screen", None, Message::Welcome(WelcomeMessage::Opened)),
                 entry(
                     "Copy diagnostics",
                     Some("The build, the platform and the settings, for a report"),

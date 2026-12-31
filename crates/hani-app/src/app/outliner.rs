@@ -2874,7 +2874,7 @@ mod body_panel_tests {
     #[test]
     fn adding_a_primitive_dirties_only_the_new_body_and_leaves_the_brush_alone() {
         let mut app = app();
-        update(&mut app, Message::DynamicRadiusToggled(true));
+        update(&mut app, Message::Brush(BrushMessage::DynamicRadius(true)));
         let radius = app.brush.radius;
         // Drain whatever the fixture left behind, so what is measured is what
         // the add produced.

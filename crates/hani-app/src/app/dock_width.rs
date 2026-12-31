@@ -51,7 +51,7 @@ use iced::widget::{container, mouse_area, space};
 use iced::{Element, Length};
 
 use super::Hani;
-use crate::message::{DockWidthMessage, Message};
+use crate::message::Message;
 use crate::settings::{DOCK_WIDTH as SETTING, Value as _};
 use crate::theme;
 
@@ -105,6 +105,19 @@ impl DockWidth {
     pub(super) fn of(setting: f32) -> Self {
         Self { width: within(setting), drag: None }
     }
+}
+
+/// How wide the dock is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DockWidthMessage {
+    /// The handle between the viewport and the dock pressed.
+    Grabbed,
+    /// Where the pointer is across the window, with the handle held.
+    Dragged(f32),
+    /// The button up.
+    Dropped,
+    /// Back to the width the dock came at.
+    Reset,
 }
 
 impl Hani {

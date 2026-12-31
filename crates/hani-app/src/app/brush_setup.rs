@@ -104,6 +104,9 @@ pub enum BrushMessage {
     /// The radius, the strength or the flat middle was let go of, or entered:
     /// it is kept for the next run (`app/tool_own/between_runs.rs`).
     NumberReleased,
+    /// Whether the radius tracks the model's size (ZBrush calls it Dynamic)
+    /// rather than staying a fixed number of millimetres.
+    DynamicRadius(bool),
 }
 
 impl Hani {
@@ -165,6 +168,10 @@ impl Hani {
             // writes it: `Hani::keep_tools_after`.
             BrushMessage::NumberReleased => {}
 
+            BrushMessage::DynamicRadius(on) => {
+                self.settings.set(&crate::settings::DYNAMIC_RADIUS, on);
+                self.keep_settings();
+            }
             BrushMessage::RadiusScaled(factor) => self.radius_stepped(factor),
         }
     }

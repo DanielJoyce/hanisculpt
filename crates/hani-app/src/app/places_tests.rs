@@ -204,7 +204,7 @@ fn built_by_a_test_in_a_process_of_its_own() {
     update(&mut app, Message::Studio(StudioMessage::PresetNamed("Canary".into())));
     update(&mut app, Message::Studio(StudioMessage::PresetSaved));
     update(&mut app, Message::Studio(StudioMessage::LazyChanged(12.0)));
-    update(&mut app, Message::Keep(crate::message::KeepMessage::Save));
+    update(&mut app, Message::Keep(crate::app::KeepMessage::Save));
     assert_eq!(app.status, "brush saved: Canary");
     let file = ("finch.brush".to_string(), "format = 1\nFinch = brush:Clay\n".to_string());
     update(&mut app, Message::Studio(StudioMessage::BrushImported(Some(vec![Ok(file)]))));

@@ -20,8 +20,9 @@ use crate::app::{
     AddMessage, BrushMessage, ConfirmChoice, DocumentMessage, KeysMessage, PenButtonMessage,
     SaveMessage, StudioMessage, ViewMessage, Workspace, WorkspaceMessage,
 };
+use crate::app::{LensMessage, PreferencesMessage, ShortcutsMessage};
 use crate::devices::spacemouse::ButtonAction;
-use crate::message::{LensMessage, Message, PointerButton, PointerEvent};
+use crate::message::{Message, PointerButton, PointerEvent};
 use crate::pen::{PenAction, PenButton};
 use hani_core::BrushKind;
 use hani_core::solid::{BuiltInMap, Form};
@@ -132,8 +133,8 @@ impl Road {
                 let to = if painting { Workspace::Sculpt } else { Workspace::Paint };
                 update(app, Message::Workspace(WorkspaceMessage::Chosen(to)));
             }
-            Road::Shortcuts => update(app, Message::ShortcutsOpened),
-            Road::Preferences => update(app, Message::PreferencesOpened),
+            Road::Shortcuts => update(app, Message::Shortcuts(ShortcutsMessage::Opened)),
+            Road::Preferences => update(app, Message::Preferences(PreferencesMessage::Opened)),
             Road::PutAway => update(app, Message::Add(AddMessage::Chosen(None))),
         }
         update(app, moved([at[0] + 30.0, at[1] + 30.0]));
@@ -246,8 +247,8 @@ fn nothing_is_held(app: &Hani, case: &str) {
 /// The cards down, Draw in hand in Sculpt, no key held; then a stroke of
 /// it, which is one entry that one undo takes away and nothing more.
 fn the_next_stroke_is_its_own(app: &mut Hani, case: &str) {
-    update(app, Message::PreferencesClosed);
-    update(app, Message::ShortcutsClosed);
+    update(app, Message::Preferences(PreferencesMessage::Closed));
+    update(app, Message::Shortcuts(ShortcutsMessage::Closed));
     assert!(!app.modal_open(), "{case}: a card is still up");
     shift(app, false);
     update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
@@ -760,11 +761,11 @@ fn a_turn_of_the_view_ends_under_a_card() {
         update(&mut app, moved(end()));
         assert!(app.drag.is_some(), "{button:?}: no drag of the view");
         // A move waits for the next message, and is made before the card.
-        update(&mut app, Message::PreferencesOpened);
+        update(&mut app, Message::Preferences(PreferencesMessage::Opened));
         assert!(app.drag.is_none(), "{button:?}: still held under the card");
         let view = (app.camera.yaw, app.camera.pitch, app.camera.target);
         update(&mut app, Message::Pointer(PointerEvent::Released { button }));
-        update(&mut app, Message::PreferencesClosed);
+        update(&mut app, Message::Preferences(PreferencesMessage::Closed));
         update(&mut app, moved(CENTRE));
         assert_eq!((app.camera.yaw, app.camera.pitch, app.camera.target), view, "{button:?}");
         the_next_stroke_is_its_own(&mut app, &format!("{button:?}"));
@@ -794,7 +795,7 @@ fn the_autosave_does_not_wait_for_a_stroke_a_card_ended() {
     assert!(app.autosave_due().is_some(), "the fixture has nowhere to write its net");
     held(&mut app, &across(), 1);
     assert!(app.autosave_due().is_none(), "the net was due in the middle of a stroke");
-    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
     assert!(app.autosave_due().is_some(), "the net still waits for the stroke's release");
 }
 

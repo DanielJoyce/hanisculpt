@@ -9,8 +9,11 @@ use iced::Vector;
 use super::super::test_support::*;
 use super::*;
 use crate::app::lighting::LightingMessage;
-use crate::app::{DockTab, PanelSection, TitleBarMessage, Workspace, WorkspaceMessage};
-use crate::message::{AutosaveMessage, PointerButton, PointerEvent, TouchPhase};
+use crate::app::{
+    AutosaveMessage, BrushMessage, DockTab, PanelSection, TitleBarMessage, Workspace,
+    WorkspaceMessage,
+};
+use crate::message::{PointerButton, PointerEvent, TouchPhase};
 use crate::settings::{AUTOSAVE_EVERY, AUTOSAVE_PAUSE, DYNAMIC_RADIUS};
 
 fn set(app: &mut Hani, message: NavigationMessage) {
@@ -109,7 +112,7 @@ fn the_view_the_autosave_and_lighting_are_as_they_were_at_the_next_start() {
     update(&mut app, Message::Autosave(AutosaveMessage::Every(300.0)));
     update(&mut app, Message::Autosave(AutosaveMessage::Pause(5.0)));
     update(&mut app, Message::Autosave(AutosaveMessage::Kept));
-    update(&mut app, Message::DynamicRadiusToggled(true));
+    update(&mut app, Message::Brush(BrushMessage::DynamicRadius(true)));
     assert!(!app.lighting_shown());
     update(&mut app, Message::Lighting(LightingMessage::Shown(true)));
     update(

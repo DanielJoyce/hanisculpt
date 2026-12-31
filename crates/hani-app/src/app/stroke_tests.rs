@@ -1304,7 +1304,7 @@ fn a_button_pressed_in_preferences_lights_its_row_and_does_nothing() {
     app.spacemouse.config.buttons = [ButtonAction::ToggleSymmetry, ButtonAction::ToggleSymmetry];
     assert!(!app.symmetry_settings().axis(MirrorAxis::X));
 
-    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
     for button in [1, 0] {
         app.spacemouse.simulate_press(button);
         app.drive_from_spacemouse(16.0);
@@ -1316,7 +1316,7 @@ fn a_button_pressed_in_preferences_lights_its_row_and_does_nothing() {
     }
     // Only the one pressed: the other's row is lit by its own press alone.
     let mut app = self::app();
-    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
     app.spacemouse.simulate_press(1);
     app.drive_from_spacemouse(16.0);
     assert!(app.puck_button_lit(1) && !app.puck_button_lit(0));
@@ -1325,7 +1325,7 @@ fn a_button_pressed_in_preferences_lights_its_row_and_does_nothing() {
 
     // Closed, nothing is lit, the press made while it was up is not kept
     // to be done now, and a press does what it is set to again.
-    update(&mut app, Message::PreferencesClosed);
+    update(&mut app, Message::Preferences(PreferencesMessage::Closed));
     app.spacemouse.config.buttons[1] = ButtonAction::ToggleSymmetry;
     app.drive_from_spacemouse(16.0);
     assert!(!app.puck_button_lit(1));
@@ -1409,7 +1409,7 @@ fn a_dynamic_radius_keeps_its_proportion_to_the_model() {
 
     // On, and the model doubles: the brush should follow it.
     let mut dynamic = app();
-    update(&mut dynamic, Message::DynamicRadiusToggled(true));
+    update(&mut dynamic, Message::Brush(BrushMessage::DynamicRadius(true)));
     let before = proportion(&dynamic);
     dynamic.doc.active_volume_mut().seed_sphere(Vec3::ZERO, MODEL_RADIUS_MM * 2.0);
     dynamic.doc.active_volume_mut().mark_everything_dirty();
@@ -1442,7 +1442,7 @@ fn a_dynamic_radius_keeps_its_proportion_to_the_model() {
 #[test]
 fn a_body_far_from_the_origin_does_not_resize_the_dynamic_brush() {
     let mut app = app();
-    update(&mut app, Message::DynamicRadiusToggled(true));
+    update(&mut app, Message::Brush(BrushMessage::DynamicRadius(true)));
     let radius = app.brush.radius;
     let at_origin = app.model_radius;
 
@@ -1473,7 +1473,7 @@ fn a_body_far_from_the_origin_does_not_resize_the_dynamic_brush() {
 #[test]
 fn changing_the_active_body_does_not_resize_the_dynamic_brush() {
     let mut app = app();
-    update(&mut app, Message::DynamicRadiusToggled(true));
+    update(&mut app, Message::Brush(BrushMessage::DynamicRadius(true)));
     let radius = app.brush.radius;
 
     let mut rivet = hani_core::Volume::new(app.doc.voxel_size());
@@ -1797,7 +1797,7 @@ fn leaning_the_pen_produces_a_world_space_lean_along_the_camera_axes() {
     app.tablet.simulate(pen(glam::Vec2::new(0.0, 1.0), false));
     assert!(app.pen_lean().normalize().dot(app.camera.up()) < -0.999);
 
-    update(&mut app, Message::Pen(crate::message::PenMessage::Tilt(false)));
+    update(&mut app, Message::Pen(crate::app::PenMessage::Tilt(false)));
     assert_eq!(app.pen_lean(), Vec3::ZERO, "turning tilt off must disable it entirely");
 }
 

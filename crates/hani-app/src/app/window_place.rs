@@ -324,8 +324,8 @@ mod tests {
             let mut app = app_of_its_own();
             assert_eq!(next_window(&mut app).size, window::Settings::default().size);
             if let Some(scale) = scale {
-                update(&mut app, Message::Scale(crate::message::ScaleMessage::Previewed(scale)));
-                update(&mut app, Message::Scale(crate::message::ScaleMessage::Applied));
+                update(&mut app, Message::Scale(crate::app::ScaleMessage::Previewed(scale)));
+                update(&mut app, Message::Scale(crate::app::ScaleMessage::Applied));
             }
             let factor = app.interface_scale();
             let asked = |stands| Stands { interface: factor, ..stands };
@@ -363,10 +363,7 @@ mod tests {
         say(&mut app, stands(1200.0, 900.0, (-5000.0, 40.0)));
         let kept = app.settings.get(&WINDOW);
         let early = stands(1000.0, 800.0, (-5000.0, 40.0));
-        update(
-            &mut app,
-            Message::Scale(crate::message::ScaleMessage::MonitorMeasured(Some(2160.0))),
-        );
+        update(&mut app, Message::Scale(crate::app::ScaleMessage::MonitorMeasured(Some(2160.0))));
         assert_eq!(app.interface_scale(), 2.0);
         for early in [WindowMessage::Stands(id, early), WindowMessage::CameUp(id, early)] {
             assert_eq!(app.update(Message::Window(early.clone())).units(), 1, "{early:?}");
@@ -382,10 +379,7 @@ mod tests {
     fn a_window_only_ever_maximised_goes_back_to_a_new_ones_size() {
         let mut app = app_of_its_own();
         // A new one is made before *Auto* has measured the monitor.
-        update(
-            &mut app,
-            Message::Scale(crate::message::ScaleMessage::MonitorMeasured(Some(2160.0))),
-        );
+        update(&mut app, Message::Scale(crate::app::ScaleMessage::MonitorMeasured(Some(2160.0))));
         let filled = stands(1280.0, 720.0, (0.0, 0.0));
         say(&mut app, Stands { maximized: true, interface: 2.0, ..filled });
         let next = next_window(&mut app);
@@ -459,10 +453,10 @@ mod tests {
         for (chosen, at_the_start) in [(None, 1.0), (Some(1.5), 1.5)] {
             let mut app = app_of_its_own();
             if let Some(scale) = chosen {
-                update(&mut app, Message::Scale(crate::message::ScaleMessage::Previewed(scale)));
-                update(&mut app, Message::Scale(crate::message::ScaleMessage::Applied));
+                update(&mut app, Message::Scale(crate::app::ScaleMessage::Previewed(scale)));
+                update(&mut app, Message::Scale(crate::app::ScaleMessage::Applied));
             } else {
-                let measured = crate::message::ScaleMessage::MonitorMeasured(Some(2160.0));
+                let measured = crate::app::ScaleMessage::MonitorMeasured(Some(2160.0));
                 update(&mut app, Message::Scale(measured));
             }
             let interface = app.interface_scale();

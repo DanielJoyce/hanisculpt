@@ -9,7 +9,6 @@ use super::part_tool::CutDrag;
 use super::top_card::TopCard;
 use super::*;
 use crate::pen::DeviceButtons;
-use crate::spacemouse;
 use hani_core::mask_stroke::MaskStroke;
 
 /// How many pointer moves are kept for the next frame before they are handled
@@ -268,60 +267,6 @@ impl Hani {
         );
         if moved {
             self.publish_camera();
-        }
-    }
-
-    pub(super) fn configure_spacemouse(&mut self, setting: SpaceMouseSetting) {
-        let config = &mut self.spacemouse.config;
-        // Whether this change is finished as it is made (`app/still.rs`). A
-        // slider's step is not: `Save` follows on its release.
-        let mut persist = true;
-        let speed = |value| spacemouse::SPEED_SPEC.held(value);
-        match setting {
-            SpaceMouseSetting::Mode(mode) => config.mode = mode,
-            SpaceMouseSetting::Deadzone(value) => {
-                config.deadzone = spacemouse::DEADZONE_SPEC.held(value);
-                persist = false;
-            }
-            SpaceMouseSetting::PanSpeed(value) => {
-                config.pan_speed = speed(value);
-                persist = false;
-            }
-            SpaceMouseSetting::ZoomSpeed(value) => {
-                config.zoom_speed = speed(value);
-                persist = false;
-            }
-            SpaceMouseSetting::StaleMs(value) => {
-                config.stale_ms = spacemouse::STALE_SPEC.held(value) as u64;
-                persist = false;
-            }
-            SpaceMouseSetting::OrbitSpeed(value) => {
-                config.orbit_speed = speed(value);
-                persist = false;
-            }
-            SpaceMouseSetting::Binding(action, source) => {
-                let invert = config.binding(action).invert;
-                config.set_binding(action, AxisBinding { source, invert });
-            }
-            SpaceMouseSetting::Invert(action, invert) => {
-                let source = config.binding(action).source;
-                config.set_binding(action, AxisBinding { source, invert });
-            }
-            SpaceMouseSetting::Button(index, action) => {
-                if let Some(slot) = config.buttons.get_mut(index) {
-                    *slot = action;
-                }
-            }
-            SpaceMouseSetting::InvertAll => config.invert_all(),
-            SpaceMouseSetting::Reset => {
-                *config = SpaceMouseConfig::default();
-                self.settings.reset(crate::settings::SPACEMOUSE);
-            }
-            SpaceMouseSetting::Save => {}
-        }
-        self.spacemouse.config.set_in(&mut self.settings);
-        if persist {
-            self.keep_settings();
         }
     }
 

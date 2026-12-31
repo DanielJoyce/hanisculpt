@@ -165,7 +165,7 @@ fn parse_status(body: &str) -> Result<Status, String> {
 
 /// What is loaded in one of the printer's tool heads.
 #[derive(Debug, Clone, PartialEq, Eq)]
-// `pub` and not `pub(crate)`: `Message::PaletteSynced` carries it, and
+// `pub` and not `pub(crate)`: `PrintMessage::PaletteSynced` carries it, and
 // `Message` is `pub`, which `-D private-interfaces` refuses otherwise.
 pub struct Filament {
     pub vendor: String,

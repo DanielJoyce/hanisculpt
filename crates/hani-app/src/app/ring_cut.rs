@@ -1069,6 +1069,7 @@ fn contour(volume: &hani_core::Volume, disc: &Disc, width: f32) -> Vec<[Vec3; 4]
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::app::PreferencesMessage;
     use crate::app::test_support::land_what_was_begun;
     use crate::app::{
         DocumentMessage, ExplodeMessage, KeySetting, Rail, Workspace, WorkspaceMessage,
@@ -1900,7 +1901,7 @@ pub(super) mod tests {
         // What the renderer was last handed, and not what would be built.
         let drawn = |app: &Hani| app.shared.overlay_snapshot().lines.len();
         let under_a_card = |app: &mut Hani| {
-            update(app, Message::PreferencesOpened);
+            update(app, Message::Preferences(PreferencesMessage::Opened));
             assert!(app.drag.is_none(), "still held under the card");
             assert!(app.ring_cut.press.is_none(), "the press was kept");
             assert!(app.ring_cut.held.is_none(), "the point was kept in hand");

@@ -28,7 +28,6 @@ use super::preferences::PreferencesPanel;
 use super::pressing::{Screen, stands_down};
 use super::test_support::*;
 use super::*;
-use crate::message::DockWidthMessage;
 
 /// Keys with no control, which the application keeps for itself: the file,
 /// the key, and why.
@@ -99,13 +98,15 @@ impl Row {
     }
 }
 
-const PREFERENCES: Place =
-    Place { put_up: |app| update(app, Message::PreferencesOpened), view: every_preference };
+const PREFERENCES: Place = Place {
+    put_up: |app| update(app, Message::Preferences(PreferencesMessage::Opened)),
+    view: every_preference,
+};
 /// Preferences, with a build skipped.
 const SKIPPED: Place = Place {
     put_up: |app| {
         app.skip_build(Some(42));
-        update(app, Message::PreferencesOpened);
+        update(app, Message::Preferences(PreferencesMessage::Opened));
     },
     view: every_preference,
 };
@@ -128,7 +129,7 @@ const PADS: Place = Place {
                 )),
             );
         }
-        update(app, Message::PreferencesOpened);
+        update(app, Message::Preferences(PreferencesMessage::Opened));
     },
     view: every_preference,
 };
