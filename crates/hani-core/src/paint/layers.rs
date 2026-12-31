@@ -87,6 +87,10 @@ use crate::volume::side_write::GridBrick;
 /// undo entry names a layer by.
 pub type LayerId = u32;
 
+/// The most bytes of a layer's name that are kept: what the stack holds, a
+/// project file has and its reader takes.
+pub const MAX_LAYER_NAME_BYTES: usize = 255;
+
 /// The most layers a body may hold, to start (`docs/PAINT-RACK.md`).
 pub const MAX_LAYERS: usize = 16;
 
@@ -349,6 +353,13 @@ pub struct LayerMeta {
 }
 
 impl LayerMeta {
+    /// The same with no more of its name than is kept
+    /// ([`MAX_LAYER_NAME_BYTES`]), cut on a character.
+    pub(crate) fn named_to_fit(mut self) -> Self {
+        self.name.truncate(crate::cut_text::cut_to(&self.name, MAX_LAYER_NAME_BYTES).len());
+        self
+    }
+
     /// What its voxels hold.
     pub fn holds(&self) -> Holds {
         if self.blend == Blend::Varnish { Holds::Finish } else { Holds::Colour }
@@ -789,7 +800,7 @@ impl Layers {
         let id = self.next_id;
         self.next_id += 1;
         let at = self.active + 1;
-        self.metas.insert(at, LayerMeta { blend, ..LayerMeta::plain(id, name) });
+        self.metas.insert(at, LayerMeta { blend, ..LayerMeta::plain(id, name) }.named_to_fit());
         self.fields.insert(at, PaintField::default());
         self.recorders.insert(at, None);
         self.swap_active(at, active_paint);
@@ -838,7 +849,8 @@ impl Layers {
             id,
             name: format!("{} copy", self.metas[index].name),
             ..self.metas[index].clone()
-        };
+        }
+        .named_to_fit();
         let at = index + 1;
         self.metas.insert(at, meta);
         self.fields.insert(at, field);
@@ -972,7 +984,7 @@ impl Layers {
     pub(crate) fn set_meta(&mut self, index: usize, meta: LayerMeta) {
         self.realise();
         if let Some(held) = self.metas.get_mut(index) {
-            *held = LayerMeta { id: held.id, ..meta };
+            *held = LayerMeta { id: held.id, ..meta }.named_to_fit();
         }
     }
 
@@ -1576,22 +1588,6 @@ pub fn over_undercoat(under: [u8; 3], paint: [u8; 3], blend: Blend, crease: f32)
     [r, g, b]
 }
 
-/// How concave the surface is at a voxel, -1..=1, from the field's six
-/// neighbours: the field's Laplacian, which a distance field has positive
-/// over a convex form and negative in a crease, turned so a crease is
-/// positive.
-pub(crate) fn crease_from(centre: f32, neighbours: [f32; 6]) -> f32 {
-    let sum: f32 = neighbours.iter().sum();
-    let laplacian = sum - 6.0 * centre;
-    (-laplacian).clamp(-1.0, 1.0)
-}
-
-/// Every voxel of a brick, as (x, y, z) within it, for the crease.
-pub(crate) fn voxel_of(index: usize) -> (i32, i32, i32) {
-    let dim = BRICK_DIM;
-    ((index % dim) as i32, ((index / dim) % dim) as i32, (index / (dim * dim)) as i32)
-}
-
 const _: () = assert!(BRICK_VOXELS == BRICK_DIM * BRICK_DIM * BRICK_DIM);
 
 #[cfg(test)]
@@ -1882,17 +1878,6 @@ mod tests {
             let _ = hidden;
             prop_assert_eq!(composite_voxel([(&base, under), (&none, over)].into_iter(), 0.0), alone);
         }
-    }
-
-    /// The crease is positive in a crease and negative over a convex form.
-    #[test]
-    fn a_crease_is_positive_and_an_edge_negative() {
-        // A point just outside a ball: every neighbour further out than a
-        // straight line through it would put it, so the Laplacian is
-        // positive and the crease negative.
-        assert!(crease_from(0.0, [1.2, -0.8, 0.2, 0.2, 0.2, 0.2]) < 0.0);
-        // The inside of a groove: the neighbours across it are nearer.
-        assert!(crease_from(0.0, [-0.2, 0.0, -0.3, -0.3, 0.0, 0.0]) > 0.0);
     }
 
     /// Adding, reordering, merging and flattening keep the active layer's

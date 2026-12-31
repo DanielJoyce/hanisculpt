@@ -252,11 +252,7 @@ impl References {
 
 /// A name cut to [`MAX_NAME_BYTES`] on a character boundary.
 fn name_that_fits(name: &str) -> &str {
-    let mut end = name.len().min(MAX_NAME_BYTES);
-    while !name.is_char_boundary(end) {
-        end -= 1;
-    }
-    &name[..end]
+    crate::cut_text::cut_to(name, MAX_NAME_BYTES)
 }
 
 struct Cursor<'a> {

@@ -36,7 +36,7 @@
 
 use std::io::Read;
 
-use super::layers::{Blend, LayerMeta, LayerState, MAX_LAYERS};
+use super::layers::{Blend, LayerMeta, LayerState, MAX_LAYER_NAME_BYTES, MAX_LAYERS};
 use crate::io::project::ProjectError;
 use crate::io::project::charge::{BrickOf, Charge, Refused};
 use crate::io::project::piece::Piece;
@@ -77,15 +77,10 @@ pub(crate) fn encode_while(
         out.extend_from_slice(&(state.metas.len() as u32).to_le_bytes());
         for meta in &state.metas {
             out.extend_from_slice(&meta.id.to_le_bytes());
-            // Cut on a character, so that what is written is UTF-8 the
-            // reader takes.
-            let mut end = meta.name.len().min(u16::MAX as usize);
-            while !meta.name.is_char_boundary(end) {
-                end -= 1;
-            }
-            let name = &meta.name.as_bytes()[..end];
-            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-            out.extend_from_slice(name);
+            // Of a stack, which keeps no longer a name (`LayerMeta::named_to_fit`).
+            debug_assert!(meta.name.len() <= MAX_LAYER_NAME_BYTES);
+            out.extend_from_slice(&(meta.name.len() as u16).to_le_bytes());
+            out.extend_from_slice(meta.name.as_bytes());
             out.push(meta.blend.code());
             out.extend_from_slice(&meta.opacity.to_le_bytes());
             out.push(
@@ -138,7 +133,11 @@ pub(crate) fn decode(
         let mut metas = Vec::with_capacity(count);
         for _ in 0..count {
             let id = word(piece)?;
-            let mut name = vec![0; usize::from(u16::from_le_bytes(piece.array()?))];
+            let length = usize::from(u16::from_le_bytes(piece.array()?));
+            if length > MAX_LAYER_NAME_BYTES {
+                return Err(Refused::Unreadable);
+            }
+            let mut name = vec![0; length];
             piece.read_exact(&mut name)?;
             let name = String::from_utf8(name).map_err(|_| Refused::Unreadable)?;
             let [blend] = piece.array()?;
@@ -286,17 +285,40 @@ mod tests {
         assert!(decode(&other, 1).is_err(), "a bit past a decal's was read");
     }
 
-    /// A name longer than its length can say is cut on a character, so
-    /// that the section reads back.
+    /// However a layer comes by it, no more of a name is kept than its file
+    /// has, cut on a character; and one that says it is longer is refused.
     #[test]
-    fn a_name_too_long_for_its_length_is_cut_on_a_character() {
+    fn a_name_is_kept_as_far_as_its_file_has_it() {
         let mut volume = painted_ball();
         let long = "é".repeat(40_000);
         volume.add_layer(long.as_str(), Blend::Normal).expect("room");
-        let bytes = encode(&[Some(volume.layer_state())]).expect("a section");
+        volume.duplicate_layer(1).expect("room");
+        let meta = LayerMeta { name: long, ..volume.layers().metas()[0].clone() };
+        volume.set_layer_meta(0, meta);
+        let state = volume.layer_state();
+        for meta in &state.metas {
+            assert!(meta.name.starts_with(&"é".repeat(MAX_LAYER_NAME_BYTES / 2)));
+            assert!(meta.name.len() <= MAX_LAYER_NAME_BYTES, "{} bytes", meta.name.len());
+        }
+        let mut bytes = encode(&[Some(state.clone())]).expect("a section");
         let back = decode(&bytes, 1).expect("it reads");
-        let name = &back[0].as_ref().expect("a stack").metas[1].name;
-        assert!(name.len() <= u16::MAX as usize && name.chars().all(|c| c == 'é'));
+        assert_eq!(back[0].as_ref().expect("a stack").metas, state.metas);
+
+        // The first name's length follows the count of bodies, the byte that
+        // says there is a stack, the active layer, the count of layers and the
+        // layer's id. A letter more is put in, so that all else would read.
+        let at = 4 + 1 + 4 + 4 + 4;
+        let length = u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+        assert_eq!(usize::from(length), state.metas[0].name.len());
+        for more in 1..=2 {
+            bytes[at..at + 2].copy_from_slice(&(length + more).to_le_bytes());
+            bytes.insert(at + 2, b'a');
+            assert_eq!(
+                decode(&bytes, 1).is_ok(),
+                usize::from(length + more) <= MAX_LAYER_NAME_BYTES,
+                "{more} more"
+            );
+        }
     }
 
     /// Anything cut short or out of its bounds is refused, never a panic.

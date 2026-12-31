@@ -432,16 +432,6 @@ pub(crate) const DEFAULT_MASK_TINT: f32 = 1.0;
 /// and a flat is not visibly touched.
 pub(crate) const CAVITY_STRENGTH: f32 = 0.7;
 
-/// The feature size that draws as a full crease, in millimetres.
-///
-/// A size and not a curvature, for the reason the cavity MASK's slider is one:
-/// it means the same thing at every voxel size. Narrower features than this
-/// saturate; broader ones fade in proportion, so a fold four times as wide is
-/// drawn a quarter as dark. One millimetre is about the finest thing a
-/// filament printer resolves, which makes "drawn fully dark" and "will be a
-/// real crease in the print" roughly the same statement.
-pub(crate) const CAVITY_FEATURE_MM: f32 = 1.0;
-
 /// The feature size a cavity mask starts at, in millimetres.
 ///
 /// A millimetre and a half, which is the plan's own worked example and is about
