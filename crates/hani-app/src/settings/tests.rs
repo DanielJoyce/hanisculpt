@@ -18,7 +18,7 @@ use std::rc::Rc;
 use proptest::prelude::*;
 
 use super::backend::Memory;
-use super::registry::{ALL, SETTINGS};
+use super::registry::{SETTINGS, every};
 use super::*;
 
 /// A backend that counts its writes, and can be told to refuse them or to
@@ -87,7 +87,7 @@ const NOT_VALUES: [&str; 9] = ["", "garbage", "nan", "NaN", "inf", "-inf", "1e40
 #[test]
 fn every_setting_has_a_key_of_its_own() {
     let mut ids = std::collections::BTreeSet::new();
-    for setting in ALL {
+    for setting in every() {
         let (name, key) = (setting.file().name, setting.key());
         assert!(!name.is_empty() && !key.is_empty(), "{name} {key}");
         assert_ne!(key, FORMAT_KEY, "a setting has the key of the line that heads the file");
@@ -104,7 +104,7 @@ fn every_setting_has_a_key_of_its_own() {
 /// read as a file would have it, it is itself.
 #[test]
 fn every_default_is_a_value_within_its_range() {
-    for setting in ALL {
+    for setting in every() {
         let default = setting.default_text();
         assert_eq!(setting.read(&default), default, "{}", setting.key());
     }
@@ -114,7 +114,7 @@ fn every_default_is_a_value_within_its_range() {
 #[test]
 fn a_value_beyond_either_end_is_held_to_it() {
     let mut walked = 0;
-    for setting in ALL {
+    for setting in every() {
         let Some((least, most)) = setting.ends() else {
             continue;
         };
@@ -135,14 +135,13 @@ fn a_value_beyond_either_end_is_held_to_it() {
 /// and a number that is not finite.
 #[test]
 fn what_is_not_a_value_is_the_default() {
-    for setting in ALL {
+    for setting in every() {
         for text in NOT_VALUES {
             assert_eq!(setting.read(text), setting.default_text(), "{} = {text:?}", setting.key());
         }
     }
     // And through the store, from a file.
-    let lines: String =
-        ALL.iter().map(|setting| format!("{} = garbage\n", setting.key())).collect();
+    let lines: String = every().map(|setting| format!("{} = garbage\n", setting.key())).collect();
     let (_, read) = over(&format!("format = 1\n{lines}"));
     let (_, fresh) = over("");
     assert_eq!(read.values, fresh.values);
@@ -851,7 +850,7 @@ fn the_scan_finds_a_file_made_in_a_ported_module() {
 
 /// A line a settings file may hold, with its ending.
 fn a_line() -> impl Strategy<Value = String> {
-    let keys: Vec<&str> = ALL.iter().map(|setting| setting.key()).collect();
+    let keys: Vec<&str> = every().map(|setting| setting.key()).collect();
     let key = prop_oneof![
         proptest::sample::select(keys).prop_map(str::to_string),
         Just("brush.size".to_string()),
@@ -889,7 +888,7 @@ proptest! {
         Just("auto".to_string()),
         "\\PC{0,12}",
     ]) {
-        for setting in ALL {
+        for setting in every() {
             let read = setting.read(&text);
             prop_assert_eq!(setting.read(&read), read.clone(), "{} = {:?}", setting.key(), text);
             if let (Some((least, most)), Ok(number)) = (setting.ends(), read.parse::<f32>()) {

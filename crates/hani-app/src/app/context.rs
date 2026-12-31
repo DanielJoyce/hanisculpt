@@ -74,6 +74,7 @@ impl Hani {
         .step(0.05)
         .shown(format!("{:.2}", self.brush.radius))
         .unit(" mm")
+        .on_release(Message::ToolNumberReleased)
         // Live, the S drag moves it (issue 442).
         .tip(SIZE_DRAG_TIP)
         .greyed(self.greyed_why(greyed, Greyable::Radius));
@@ -108,6 +109,7 @@ impl Hani {
             )
             .step(0.01)
             .shown(format!("{:.2}", self.brush.strength))
+            .on_release(Message::ToolNumberReleased)
             .tip(WEIGHT_DRAG_TIP)
             .greyed(greyed),
         )

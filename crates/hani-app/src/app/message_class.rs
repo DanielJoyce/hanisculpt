@@ -241,6 +241,12 @@ impl Class {
         )
     }
 
+    /// Whether the tools' own numbers may be written after it, if it changed
+    /// one: `app/tool_own/between_runs.rs`.
+    pub(super) fn keeps_the_tools(self) -> bool {
+        self.done_by_a_person() && !self.is_a_press_or_release() && !matches!(self, Self::Letter)
+    }
+
     pub(super) fn lets_rows_wait(self) -> bool {
         matches!(
             self,
@@ -634,6 +640,7 @@ impl Message {
             | Message::MaskFilterChosen(..)
             | Message::MaskAmountChanged(..)
             | Message::MaskAmountReleased
+            | Message::ToolNumberReleased
             | Message::MaskGenerated(..)
             | Message::MaskFeatureChanged(..)
             | Message::MaskThicknessChanged(..)

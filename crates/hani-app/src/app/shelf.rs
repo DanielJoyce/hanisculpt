@@ -39,6 +39,7 @@ use iced::{Alignment, Element, Length, Task};
 use super::let_go::LetGoFor;
 use super::panel::{Reply, question_card};
 use super::saving::SaveTo;
+use super::tool_own::Comes;
 use super::top_card::Page;
 use super::{Hani, PROJECT_EXTENSION, PendingAction};
 use crate::message::{AfterFetch, Message, ShelfMessage};
@@ -368,7 +369,7 @@ impl Hani {
         let file = format!("{name}.{PROJECT_EXTENSION}");
         let path = crate::files::hold(&file, Arc::unwrap_or_clone(found.bytes));
         if let Ok((doc, state)) = self.read_project(&path) {
-            self.adopt_project(&path, doc, state);
+            self.adopt_project(&path, doc, state, Comes::Another);
             // It is no file, but a sculpt kept here.
             self.project_path = None;
             self.unsaved = self.shelf.changes(&name) != changes;

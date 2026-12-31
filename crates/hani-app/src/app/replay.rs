@@ -438,6 +438,15 @@ impl Replay {
     }
 }
 
+/// The recording to be played, if the environment asks for one.
+fn asked_for() -> Option<PathBuf> {
+    std::env::var_os("HANI_REPLAY").map(PathBuf::from)
+}
+
+pub(super) fn is_asked_for() -> bool {
+    asked_for().is_some()
+}
+
 impl Hani {
     /// What the environment asked for at launch. See the module's heading.
     pub(super) fn replay_from_environment(&mut self) {
@@ -457,7 +466,7 @@ impl Hani {
                 Err(why) => log::warn!("no recording at {}: {why}", to.display()),
             }
         }
-        if let Some(from) = path("HANI_REPLAY") {
+        if let Some(from) = asked_for() {
             let read = std::fs::read_to_string(&from)
                 .map_err(|why| why.to_string())
                 .and_then(|text| Recording::parse(&text));

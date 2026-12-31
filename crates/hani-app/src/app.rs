@@ -132,7 +132,7 @@ mod tool_tab;
 // What the tool in hand takes, on each surface (issue 441), which the
 // drags and the keys ask (issue 442).
 mod takes;
-mod tool_own;
+pub(crate) mod tool_own;
 // The S and U drags and the `[` and `]` keys (issue 442).
 mod sizing;
 // PLACE and MODELS, what was ADD, on the Tool tab while a part is in hand
@@ -2273,6 +2273,12 @@ impl Hani {
         // And the brush presets, for the reason the palette is, after the
         // pictures and maps one of them may name.
         app.palette_at_start();
+        // Each tool as the last run left it: `app/tool_own/between_runs.rs`.
+        // After the palette, whose Draw is in hand by now. A replay is laid
+        // with its own numbers on every machine, and leaves none.
+        if !replay::is_asked_for() {
+            app.tools_as_they_were_left();
+        }
         // A recording or a replay asked for by the environment, after the
         // welcome flag it overrides: `app/replay.rs`.
         app.replay_from_environment();
@@ -2921,11 +2927,13 @@ impl Hani {
         self.land_what_was_done_at_once();
         let message = self.a_release_unheard(message);
         let before = self.before_a_message(&message);
+        let finishes = tool_own::finishes_a_change(&message);
         let task = self.update_once(message);
         // Each live radius, falloff and strength is the tool's in hand, put
-        // away and brought out on whatever changed the tool. See
-        // `app/tool_own.rs`.
+        // away and brought out on whatever changed the tool, and kept for the
+        // next run. See `app/tool_own.rs`.
         self.settle_own();
+        self.keep_tools_after(finishes);
         // The revolve's axis with another tool taken up goes, and its
         // profile with it. See `app/revolve.rs`.
         self.revolve_follows_the_tool();
@@ -4033,6 +4041,9 @@ impl Hani {
             }
             Message::MaskAmountChanged(amount) => self.mask_amount_changed(amount),
             Message::MaskAmountReleased => self.mask_amount_released(),
+            // Nothing more is owed for it, and so the end of this update
+            // writes it: `Hani::keep_tools_after`.
+            Message::ToolNumberReleased => {}
             Message::MaskGenerated(which) => self.generate_mask(which),
             Message::MaskFeatureChanged(mm) => {
                 self.mask_feature_mm =

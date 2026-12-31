@@ -14,7 +14,7 @@
 //! - A setting is described once, in the registry: the file it is kept in,
 //!   its key, its type, its default and its range ([`Setting`]). The
 //!   reader, the writer, the clamp and the control all ask that
-//!   description. The registry can be walked (`registry::ALL`), which is
+//!   description. The registry can be walked (`registry::every`), which is
 //!   how the rules below are tested for every setting at once.
 //! - A type that can be kept says how it is written, how it is read back
 //!   and how it is held to a range ([`Value`], `settings/value.rs`).
@@ -104,7 +104,7 @@ pub use backend::{Backend, File, Found};
 pub use registry::{
     DOCK_WIDTH, Described, FIELD_OF_VIEW, INTERFACE_SCALE, MASK_FEATHER, MASK_THROUGH,
     MEMORY_CEILING, PAD_BUTTONS, PEN_CURVE, PEN_LOWER, PEN_PRESSURE, PEN_THIRD, PEN_TILT,
-    PEN_UPPER, PERSPECTIVE, PERSPECTIVE_KEY, Setting, WORKER_THREADS,
+    PEN_UPPER, PERSPECTIVE, PERSPECTIVE_KEY, Setting, TOOL_SIZES, WORKER_THREADS, shares_of,
 };
 pub use value::FreeLetter;
 #[cfg(test)]
@@ -213,6 +213,17 @@ impl Settings {
         let text = setting.read(&value.written());
         self.values.insert(id(setting), text);
         self.owed.insert(id(setting));
+    }
+
+    /// [`Settings::set`], unless `setting` is this `value` already: for what
+    /// is asked again and again whether it has changed, and is to owe a write
+    /// only when it has. True where it had.
+    pub fn set_if_other<T: Value>(&mut self, setting: &Setting<T>, value: T) -> bool {
+        let other = setting.read(&value.written()) != self.values[&id(setting)];
+        if other {
+            self.set(setting, value);
+        }
+        other
     }
 
     /// Whether anything set has not been written yet.

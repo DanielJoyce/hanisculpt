@@ -394,6 +394,7 @@ walk! {
     Message::MaskFilterChosen(_) => Message::MaskFilterChosen(hani_core::MaskFilter::Blur),
     Message::MaskAmountChanged(_) => Message::MaskAmountChanged(0.5),
     Message::MaskAmountReleased => Message::MaskAmountReleased,
+    Message::ToolNumberReleased => Message::ToolNumberReleased,
     Message::MaskGenerated(_) => Message::MaskGenerated(MaskGenerator::Cavity),
     Message::MaskFeatureChanged(_) => Message::MaskFeatureChanged(1.0),
     Message::MaskThicknessChanged(_) => Message::MaskThicknessChanged(1.0),

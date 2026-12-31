@@ -46,7 +46,7 @@ fn modifiers(app: &mut Hani, shift: bool, control: bool, alt: bool) {
 
 /// Back to Draw on the field in Sculpt, from wherever a row of the table
 /// left the window, by the messages a person's clicks send.
-fn back_to_draw(app: &mut Hani) {
+pub(super) fn back_to_draw(app: &mut Hani) {
     for message in [
         Message::WorkspaceChosen(Workspace::Sculpt),
         Message::Measure(MeasureMessage::Armed(false)),

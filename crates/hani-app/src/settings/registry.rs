@@ -8,7 +8,14 @@
 //! can ask a row for itself with another range, `Setting::ranged`), and
 //! the table makes the constant a feature asks by and its place in [`ALL`]
 //! in one go, so there is no second list to remember.
+//!
+//! One family of rows is not in the table: a tool's cross-section and
+//! strength, one row to each tool ([`shares_of`]), whose keys and ranges are
+//! the tools' own (`app/tool_own/written.rs`). [`every`] walks both.
 
+use std::sync::LazyLock;
+
+use crate::app::tool_own::{Owner, Shares, Sizes};
 use crate::paths::Places;
 
 use super::backend::File;
@@ -33,12 +40,17 @@ pub const SETTINGS: File = File { path: Places::config_file, name: "settings.con
 /// is on, not with the rest of the settings.
 pub const PEN: File = File { path: Places::config_file, name: "pen.conf" };
 
+/// The numbers each tool was left at: a file of its own, since it is a table
+/// of tools, written each time one of them is changed, and would bury the
+/// lines a person chose once.
+pub const TOOLS: File = File { path: Places::config_file, name: "tools.conf" };
+
 /// One setting: everything that is said of it, said once.
 ///
 /// Which control changes it is not said here. Only a number field is
 /// recorded as it is drawn today, so the id of a pick list, a slider or a
 /// handle would be a string nothing could check. Issue 452 records each
-/// control as it is drawn and asks that every setting of [`ALL`] had one;
+/// control as it is drawn and asks that every setting of [`every`] had one;
 /// the one that is recorded today, the field of view's number, is drawn
 /// under its row's key.
 pub struct Setting<T: Value> {
@@ -123,11 +135,34 @@ impl<T: Value> Described for Setting<T> {
 /// advances at 11 (the arithmetic is in `docs/WORKSPACES.md`, "The tabs").
 const DOCK_COMES: f32 = 276.0;
 
+/// The cross-section and the strength of each tool that has them, or `auto`
+/// for a tool never set.
+static SHARES: LazyLock<Vec<(Owner, Setting<Option<Shares>>)>> = LazyLock::new(|| {
+    let row = |owner: Owner| Setting {
+        file: TOOLS,
+        key: owner.name(),
+        default: None,
+        range: owner.strengths(),
+    };
+    Owner::every().filter(|owner| owner.has_shares()).map(|owner| (owner, row(owner))).collect()
+});
+
+/// The row of `owner`'s cross-section and strength, if it has them.
+pub fn shares_of(owner: Owner) -> Option<&'static Setting<Option<Shares>>> {
+    SHARES.iter().find(|(of, _)| *of == owner).map(|(_, setting)| setting)
+}
+
+/// Every setting on the store: the table's, and then the tools'.
+pub fn every() -> impl Iterator<Item = &'static dyn Described> {
+    let tools = SHARES.iter().map(|(_, setting)| setting as &dyn Described);
+    ALL.iter().copied().chain(tools)
+}
+
 /// The files the registry has settings in, each once, in the order they
 /// first come.
 pub(super) fn files() -> Vec<File> {
     let mut files: Vec<File> = Vec::new();
-    for setting in ALL {
+    for setting in every() {
         if files.iter().all(|file| file.name != setting.file().name) {
             files.push(setting.file());
         }
@@ -137,7 +172,7 @@ pub(super) fn files() -> Vec<File> {
 
 /// The settings kept in `file`, in the order it has them.
 pub(super) fn of(file: File) -> impl Iterator<Item = &'static dyn Described> {
-    ALL.iter().copied().filter(move |setting| setting.file().name == file.name)
+    every().filter(move |setting| setting.file().name == file.name)
 }
 
 /// The table: each row a constant of its name, and its place in [`ALL`].
@@ -161,8 +196,8 @@ macro_rules! registry {
             };
         )*
 
-        /// Every setting on the store, in the order its file has them.
-        pub const ALL: &[&dyn Described] = &[$(&$name),*];
+        /// Every setting of the table, in the order its file has them.
+        const ALL: &[&dyn Described] = &[$(&$name),*];
     };
 }
 
@@ -307,5 +342,14 @@ registry! {
         key: "buttons.tablet",
         default: PadActions::NOTHING,
         range: (),
+    }
+
+    /// The size each tool was left at, in millimetres, with the sculpt they
+    /// were set on. `app/tool_own/between_runs.rs`.
+    TOOL_SIZES: Sizes = {
+        file: TOOLS,
+        key: "sizes",
+        default: Sizes::NONE,
+        range: crate::app::MIN_RADIUS_MM..=crate::app::MAX_RADIUS_MM,
     }
 }

@@ -73,7 +73,7 @@ use crate::message::{LoadedStamp, StudioMessage, Workspace};
 /// Whose brushes a workspace's are: the ones that shape the model, or the
 /// ones that paint it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Bench {
+pub(crate) enum Bench {
     Shaping,
     Painting,
 }

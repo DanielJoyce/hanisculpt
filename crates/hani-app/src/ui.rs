@@ -1241,8 +1241,8 @@ fn entered(
 }
 
 /// A number as it was made an element: its draft key, the range its slider
-/// spans, whether it was greyed and what it says on hover. Only in a test
-/// build.
+/// spans, whether it was greyed, what it says on hover and whether a step of
+/// it owes a release. Only in a test build.
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Drawn {
@@ -1251,6 +1251,7 @@ pub(crate) struct Drawn {
     pub(crate) range: RangeInclusive<f32>,
     pub(crate) greyed: bool,
     pub(crate) said: Option<&'static str>,
+    pub(crate) owes: bool,
 }
 
 #[cfg(test)]
@@ -1281,6 +1282,7 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
                 range: number.range.clone(),
                 greyed: number.greyed.is_some(),
                 said: number.greyed.or(number.tip),
+                owes: number.on_release.is_some(),
             })
         });
         let Number {

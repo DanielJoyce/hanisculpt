@@ -2272,6 +2272,9 @@ pub enum Message {
     MaskAmountChanged(f32),
     /// The amount slider was let go, which commits the whole drag as ONE entry.
     MaskAmountReleased,
+    /// The radius, the strength or the flat middle was let go of, or entered:
+    /// it is kept for the next run (`app/tool_own/between_runs.rs`).
+    ToolNumberReleased,
     /// Build a whole mask out of the active body's geometry.
     ///
     /// The parameters are NOT carried here: they are the two sliders beside the
