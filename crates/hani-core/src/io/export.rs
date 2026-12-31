@@ -1126,7 +1126,7 @@ mod tests {
         }
     }
 
-    /// **The verdict is per body and the summary is over the union, and this is
+    /// **The verdict is per body and [`MeshReport::summed`] is of the union, and this is
     /// the case that tells them apart.**
     ///
     /// A document whose second body is empty sums to a report with triangles,
@@ -1148,9 +1148,10 @@ mod tests {
             "the union has to look fine, or this test is not about what it says it is"
         );
 
-        let refusal = document_verdict(&bodies).expect_err("an empty body must refuse the export");
-        let NotExported::Unprintable { body, report } = refusal else { panic!("{refusal:?}") };
-        assert_eq!((body.as_str(), report.triangles), ("Body 2", 0));
+        assert_eq!(
+            document_verdict(&bodies),
+            Err(NotExported::Unprintable { body: "Body 2".into(), report: MeshReport::default() })
+        );
     }
 
     #[test]

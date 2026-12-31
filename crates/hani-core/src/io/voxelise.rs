@@ -525,9 +525,7 @@ fn voxelise_once(
         // Note it still produces plenty of dense bricks, because a distance
         // field forms around the sheet; only the sign says it encloses nothing.
         // Refuse by name rather than swapping an empty model over the user's
-        // sculpt with a success message, and note that `is_printable` on the
-        // result would report "0 triangles, NOT watertight: 0 holes", which is
-        // actively misleading as an import failure.
+        // sculpt with a success message.
         return Err(ImportError::Malformed(
             if is_closed(&corners) {
                 "it is too thin at this size: nothing would be left of it"

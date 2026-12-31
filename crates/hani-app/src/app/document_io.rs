@@ -1322,7 +1322,11 @@ mod export_tests {
         crate::app::test_support::export_to(&mut app, ExportFormat::Obj, &path);
 
         assert!(app.status.starts_with("not exported"), "reported: {}", app.status);
-        assert!(app.status.contains("Body 2"), "the refusal must name the body: {}", app.status);
+        assert!(
+            app.status.contains("Body 2: nothing to export"),
+            "the refusal must name the body: {}",
+            app.status
+        );
         assert_eq!(
             std::fs::read(&path).unwrap(),
             b"the previous export, which must survive",

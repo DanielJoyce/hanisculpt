@@ -210,7 +210,32 @@ mod tests {
         };
         let said = "200 triangles, 60.0 mm across, 30 dense + 4 uniform bricks";
         assert_eq!(imported(&plain), said);
-        let much = VoxeliseReport {
+        // Each by itself, so that no clause is said for another's reason.
+        let each = [
+            (VoxeliseReport { rescaled_by: 25.4, ..plain }, ", rescaled 25.4000x"),
+            (
+                VoxeliseReport { lost_triangles: 3, ..plain },
+                ", 1.5% of the surface was thinner than a voxel and was lost",
+            ),
+            (VoxeliseReport { isolated_sign_flips: 7, ..plain }, ", 7 isolated sign flips"),
+            (
+                VoxeliseReport { filled_voxels: 11, ..plain },
+                ", filled a sealed cavity of 11 voxels",
+            ),
+            (
+                VoxeliseReport { refined_from_mm: 0.5, ..plain },
+                ", built at 0.400 mm instead of 0.500 to keep walls thinner than a voxel",
+            ),
+            (
+                VoxeliseReport { coarsened_from_mm: 0.2, ..plain },
+                ", voxel coarsened 0.200 -> 0.400 mm to fit",
+            ),
+        ];
+        for (report, clause) in &each {
+            assert_eq!(imported(report), format!("{said}{clause}"));
+        }
+        // And all of them together, in that order.
+        let all = VoxeliseReport {
             rescaled_by: 25.4,
             lost_triangles: 3,
             isolated_sign_flips: 7,
@@ -219,15 +244,7 @@ mod tests {
             coarsened_from_mm: 0.2,
             ..plain
         };
-        assert_eq!(
-            imported(&much),
-            format!(
-                "{said}, rescaled 25.4000x, 1.5% of the surface was thinner than a voxel and was \
-                 lost, 7 isolated sign flips, filled a sealed cavity of 11 voxels, built at \
-                 0.400 mm instead of 0.500 to keep walls thinner than a voxel, voxel coarsened \
-                 0.200 -> 0.400 mm to fit"
-            )
-        );
+        assert_eq!(imported(&all), format!("{said}{}", each.map(|(_, clause)| clause).concat()));
     }
 
     /// The overhangs are said in the units a person thinks of a print in,
