@@ -301,7 +301,7 @@ pub(super) fn reader<'a>(
     .max_width(980.0)
     .max_height(720.0)
     .style(theme::menu_card);
-    super::panel::modal_layer(card)
+    super::cards::modal_layer(card)
 }
 
 /// What a block of the dock is for, shown when the pointer rests on its

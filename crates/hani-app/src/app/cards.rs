@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The window's frame, beyond the panels: the status bar at its foot, and
-//! the card of Help, Keyboard shortcuts.
+//! The status bar at the window's foot; the card of Help, Keyboard shortcuts;
+//! and what every card over the window is made of ([`modal_layer`],
+//! [`question_card`]), with the one that asks about unsaved work.
 //!
 //! `docs/WORKSPACES.md` is the design (stage U2). What a panel says is a
 //! label, a placeholder and a status line after an action; the status line
@@ -11,12 +12,11 @@
 //! the controls it sets. The pen and the SpaceMouse are set once and not
 //! every stroke, so they left the panel for Preferences, whose card is
 //! `app/preferences.rs` since issue 270, piece 5.
-
-use iced::widget::{column, container, row, space, text};
-use iced::{Alignment, Element, Length};
+use iced::widget::{button, column, container, opaque, row, space, text};
+use iced::{Alignment, Element, Length, Padding};
 
 use super::Hani;
-use crate::message::Message;
+use crate::message::{ConfirmChoice, Message};
 use crate::theme;
 
 /// In place of the letter of the key that switches the projection, which is
@@ -149,8 +149,131 @@ impl Hani {
         .padding(theme::S5)
         .max_width(900.0)
         .style(theme::menu_card);
-        super::panel::modal_layer(card)
+        modal_layer(card)
     }
+}
+
+/// One answer to a [`question_card`]: its button, and what it sends.
+pub(super) struct Reply {
+    pub(super) label: &'static str,
+    /// What it says on hover, if its label and the question do not.
+    pub(super) what: Option<&'static str>,
+    /// Nothing while it is greyed.
+    pub(super) sends: Option<Message>,
+    pub(super) style: fn(&iced::Theme, button::Status) -> button::Style,
+}
+
+impl Hani {
+    /// The modal prompt shown when an action would discard unsaved work.
+    ///
+    /// Two layers, and both are load bearing. `modal_layer` is full size and
+    /// swallows presses, because iced 0.14 has no modal and a bare `stack!`
+    /// layer lets clicks through to the sliders and the Reset button
+    /// underneath. The card sits on it, centred, using `menu_card` rather than
+    /// `overlay_card`: at 0.82 alpha over the translucent debug overlay neither
+    /// was readable.
+    pub(super) fn confirm_card(&self, pending: &super::PendingAction) -> Element<'_, Message> {
+        question_card(
+            "Unsaved changes",
+            // Names the document and the action, because "are you sure?" on
+            // its own does not say what is about to be lost.
+            format!("{} will discard the changes to {}.", pending.describe(), self.document_name()),
+            [
+                Reply {
+                    label: "Save",
+                    what: None,
+                    sends: Some(Message::ConfirmAnswered(ConfirmChoice::Save)),
+                    style: theme::tool_button_active,
+                },
+                Reply {
+                    label: "Discard",
+                    what: None,
+                    sends: Some(Message::ConfirmAnswered(ConfirmChoice::Discard)),
+                    style: theme::danger_button,
+                },
+                Reply {
+                    label: "Cancel",
+                    what: None,
+                    sends: Some(Message::ConfirmAnswered(ConfirmChoice::Cancel)),
+                    style: theme::tool_button,
+                },
+            ],
+        )
+    }
+}
+
+/// A button of a card that asks something: an answer to it.
+pub(super) fn answer_button<'a>(
+    label: &'static str,
+    sends: Option<Message>,
+    style: fn(&iced::Theme, button::Status) -> button::Style,
+) -> iced::widget::Button<'a, Message> {
+    button(text(label).size(theme::TEXT_SIZE))
+        .padding(Padding { top: theme::S2, bottom: theme::S2, left: theme::S5, right: theme::S5 })
+        .style(style)
+        .on_press_maybe(sends)
+}
+
+/// A question about work that would be lost, over everything: the
+/// unsaved-work prompt, and a name another kept sculpt has.
+pub(super) fn question_card<'a, const REPLIES: usize>(
+    heading: &'static str,
+    asks: String,
+    replies: [Reply; REPLIES],
+) -> Element<'a, Message> {
+    let replies = replies.into_iter().map(|reply| {
+        crate::ui::tip_maybe(answer_button(reply.label, reply.sends, reply.style), reply.what)
+    });
+    let card = container(
+        column![
+            text(heading).size(theme::TEXT_SIZE).color(theme::TEXT),
+            // A name with no space in it can be wider than the window.
+            text(asks)
+                .size(theme::TEXT_SIZE_SMALL)
+                .color(theme::TEXT_DIM)
+                .wrapping(text::Wrapping::WordOrGlyph),
+            iced::widget::Row::with_children(replies).spacing(theme::S3),
+        ]
+        .spacing(theme::S4),
+    )
+    .padding(theme::S5)
+    .style(theme::menu_card);
+    modal_layer(card)
+}
+
+/// Centre a modal card on a layer that dims the application and swallows the
+/// presses that would otherwise reach it.
+///
+/// # The dimming was never the part that made it modal
+///
+/// Every one of the three cards used to build this shape itself, with a
+/// comment saying the scrim "swallows presses". It did not. `theme::scrim` is
+/// a `container` *style*, and `container::update`
+/// (`iced_widget-0.14.2/src/container.rs:298`) forwards the event to its child
+/// and returns: it never calls `shell.capture_event`, so a press over the
+/// dimmed area travelled straight on to the shader widget underneath and
+/// sculpted the model the card was asking about. `iced::widget::opaque` is the
+/// piece that was missing: it captures mouse presses inside its bounds
+/// (`helpers.rs:577`), and `Stack::update` walks its children topmost-first and
+/// stops at the first capture (`stack.rs:249-264`), so the layers below never
+/// see it.
+///
+/// This is a legal capture under the rule the viewport is written to: **only
+/// bounds-checked events may capture**. `opaque` captures presses only, only
+/// when the cursor is over it, never a move and never a release, so a drag
+/// that started before the card appeared still ends properly.
+///
+/// The window's resize strips are stacked *above* the card in `view`, so they
+/// keep working: reverse traversal reaches them first.
+pub(super) fn modal_layer<'a>(card: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    opaque(
+        container(card)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(theme::scrim),
+    )
 }
 
 #[cfg(test)]

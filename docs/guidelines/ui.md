@@ -6,6 +6,14 @@ paths:
   - crates/hani-app/src/theme.rs
   - crates/hani-app/src/welcome.rs
   - crates/hani-app/src/app/panel.rs
+  - crates/hani-app/src/app/folds.rs
+  - crates/hani-app/src/app/top_menu.rs
+  - crates/hani-app/src/app/welcome_card.rs
+  - crates/hani-app/src/app/bodies_panel.rs
+  - crates/hani-app/src/app/mask_panel.rs
+  - crates/hani-app/src/app/spacemouse_panel.rs
+  - crates/hani-app/src/app/export_panels.rs
+  - crates/hani-app/src/app/stats_readout.rs
   - crates/hani-app/src/app/tool_tab.rs
   - crates/hani-app/src/app/model_tab.rs
   - crates/hani-app/src/app/scene_tab.rs
@@ -36,6 +44,6 @@ paths:
 - **A number's draft is its field's** (`ui/drafts.rs`, issue 459). A field is the surface it is drawn on (`Surface`: said once, by `Drafts::drawing` round the bar and round a card at the pointer), its name, and which thing of several it is a number of (`Field::of`: a light, a row, a layer of a body, a reference picture; by what it is and never by its place in a list). A draft is let go by *Enter*, by *Escape* in the field, by its own number changing on any road, by its field leaving the screen, and by another document or another thing under the same name being put in place (`Drafts::drop_all`, `Drafts::drop_all_of`). What changes a value does not clear drafts. `no_two_numbers_on_the_screen_share_a_draft` holds the fields apart. What *Enter* sends is worked out when it is pressed, and not when the field was drawn (`ui/entry.rs`), and a button beside a field sends a message that reads the draft then (`Message::WorkingSizeSet`).
 - **Every setting kept in a file has a control,** in Preferences or beside its tool, in the same pull request as the setting.
 - **What a browser cannot do is not shown there:** `in_browser::drawn` (`app/in_browser.rs`) is the one place that says so, and a test asks it both ways.
-- **A feature's view lives with the feature.** `app/panel.rs` is being broken up (issue 457): do not add to it.
+- **A feature's view lives with the feature.** `app/panel.rs` is the window's frame alone.
 - **What a user needs beyond a label** is a page of `docs/help/`, with a ticket.
 - **Look at it on a screen** at two interface sizes and dock widths.

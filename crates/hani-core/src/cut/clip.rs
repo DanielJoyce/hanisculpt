@@ -1122,6 +1122,11 @@ pub struct CutAway {
 }
 
 impl CutAway {
+    /// The bodies it changed.
+    pub fn bodies(&self) -> impl Iterator<Item = NodeId> {
+        self.written.bodies().map(|(body, _)| body)
+    }
+
     /// How many loose pieces the cut left behind.
     ///
     /// **A cut that severs a body leaves two shells inside one `Volume` with

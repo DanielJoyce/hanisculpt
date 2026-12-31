@@ -90,8 +90,8 @@ fn nonsense_in_the_kept_file_is_the_default() {
     assert_eq!(read, SketchSettings { cut_shape: Shape::Curve, ..default });
 }
 
-/// Through is on by default since issue 388; a file that holds it off,
-/// kept before that or by choice, keeps it off.
+/// Through is on by default (issue 388); a file that holds it off keeps it
+/// off.
 #[test]
 fn a_kept_through_off_stays_off() {
     let default = SketchSettings::default();

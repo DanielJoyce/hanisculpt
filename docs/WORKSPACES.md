@@ -10,7 +10,7 @@ the running window under Xvfb and an inventory of `crates/hani-app/src`.
 
 What the window holds today, read from the functions that build it:
 `Hani::dock_blocks` (`app/workspace.rs`) and the four it calls,
-`Hani::library` with `Hani::export_panels_in` (`app/panel.rs`) for the
+`Hani::library` with `Hani::export_panels_in` (`app/export_panels.rs`) for the
 Pick tab, `Hani::tool_tab` (`app/tool_tab.rs`), `Hani::model_tab`
 (`app/model_tab.rs`) and `Hani::scene_tab` (`app/scene_tab.rs`);
 `Workspace::rail` for the rail; `Hani::preferences_card_in`
@@ -1183,7 +1183,7 @@ its own defaults; `each_workspace_has_its_model_panels_in_order`,
 
 ## The Tool tab in Sculpt and Paint (2026-12-11, issue 270, piece 3a)
 
-`app/tool_tab.rs`, with the mask's controls in `app/panel.rs`
+`app/tool_tab.rs`, with the mask's controls in `app/mask_panel.rs`
 (`Hani::mask_controls`), the cut's in `app/ring_cut.rs`
 (`Hani::ring_cut_controls`), and EFFECT, TIP and STROKE's half from BRUSH
 in `app/studio.rs`. BRUSH did five jobs in one panel. It is split, and
@@ -1623,7 +1623,7 @@ for later. Not seen on a screen.
 ## Print and Preferences (2026-12-11, issue 270, piece 5)
 
 `app/preferences.rs`, `app/in_browser.rs`, `app/kept_settings.rs`,
-`Hani::export_panels_in` in `app/panel.rs`. The last piece of the
+`Hani::export_panels_in` in `app/export_panels.rs`. The last piece of the
 proposal: Print's Export tab in five panels, Preferences in five that
 fold, and what a browser cannot do left out there. The tables at the
 head of this document, "Where everything is now", were made for it.

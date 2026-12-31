@@ -45,11 +45,11 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use super::Finish;
-use super::field::{PaintField, PaintSlab, Rgba, stored};
+use super::field::{PaintSlab, Rgba, can_hold_paint, each_paintable, stored};
 use super::layers::Holds;
 use super::mirror::Asks;
 use super::stroke::{PaintStroke, Pressed, dab_box, dab_bricks, encode, light};
-use crate::brick::{Brick, BrickCoord, brick_index};
+use crate::brick::BrickCoord;
 use crate::brush::facing::{on_its_side, speaks};
 use crate::brush::{Brush, Stamp, Symmetry, gain};
 use crate::mask::free;
@@ -185,50 +185,31 @@ impl Volume {
         let sums: Vec<Sums> = dab_bricks(self, brush, stamp, asks)
             .into_par_iter()
             .filter_map(|(coord, lo, hi)| {
-                let field = match self.brick(coord)? {
-                    Brick::Uniform(value) if !PaintField::paintable(*value) => return None,
-                    field => field,
-                };
+                self.brick(coord).filter(|field| can_hold_paint(field))?;
                 let paint = self.paint().slab(coord);
                 let mask = self.mask().slab(coord);
-                let origin = coord.origin();
                 let mut sums = Sums::default();
-                for z in lo.z..=hi.z {
-                    for y in lo.y..=hi.y {
-                        for x in lo.x..=hi.x {
-                            let voxel = IVec3::new(x, y, z);
-                            let local = voxel - origin;
-                            let index =
-                                brick_index(local.x as usize, local.y as usize, local.z as usize);
-                            let distance = match field {
-                                Brick::Uniform(value) => *value,
-                                Brick::Dense(values) => values[index],
-                            };
-                            if !PaintField::paintable(distance) {
-                                continue;
-                            }
-                            let position = voxel.as_vec3() * voxel_size;
-                            let weight = pressed.reach(asks.position(voxel, position, voxel_size))
-                                * free(self.mask().resolve(mask.byte_at(index)));
-                            if weight <= 0.0 {
-                                continue;
-                            }
-                            // The dearest of the three, so asked last.
-                            let weight = weight
-                                * speaks(self.surface_at(voxel).normal, towards)
-                                * pressed.before(voxel);
-                            if weight <= 0.0 {
-                                continue;
-                            }
-                            let held = match &paint {
-                                PaintSlab::Bare => super::field::BARE,
-                                PaintSlab::Uniform(rgba) => *rgba,
-                                PaintSlab::Dense(data) => data[index],
-                            };
-                            sums.add(&Film::of(held, varnish), weight);
-                        }
+                each_paintable(self.bricks(), coord, lo, hi, |voxel, index, slope| {
+                    let position = voxel.as_vec3() * voxel_size;
+                    let weight = pressed.reach(asks.position(voxel, position, voxel_size))
+                        * free(self.mask().resolve(mask.byte_at(index)));
+                    if weight <= 0.0 {
+                        return;
                     }
-                }
+                    // The dearest of the three, so asked last.
+                    let weight = weight
+                        * speaks(slope.read().normalize_or_zero(), towards)
+                        * pressed.before(voxel);
+                    if weight <= 0.0 {
+                        return;
+                    }
+                    let held = match &paint {
+                        PaintSlab::Bare => super::field::BARE,
+                        PaintSlab::Uniform(rgba) => *rgba,
+                        PaintSlab::Dense(data) => data[index],
+                    };
+                    sums.add(&Film::of(held, varnish), weight);
+                });
                 Some(sums)
             })
             .collect();

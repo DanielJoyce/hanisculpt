@@ -1124,8 +1124,8 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
         // initial is free. Pressed while the cut is armed it goes back to
         // sculpting, which `Message::ToolChanged` does for every tool.
         //
-        // A key rather than a second strip button, deliberately: `panel.rs`
-        // records the tool strip as already over what fits a 768-high window
+        // A key rather than a second strip button, deliberately: the
+        // tool strip was already over what fits a 768-high window
         // without scrolling, so a tool that already HAS a button does not get
         // to add another one.
         "c" => Some(Message::ToolChanged(Tool::Cut)),

@@ -232,9 +232,7 @@ impl OrbitCamera {
 
     /// The distance the reference lens would stand at for the view this one
     /// has of its target: what a project file keeps, so that it opens the
-    /// same size under any field of view. Every file written before the
-    /// field of view could be chosen was written at the reference lens, so
-    /// the number means what it always meant.
+    /// same size under any field of view.
     pub fn reference_distance(&self) -> f32 {
         self.distance / self.lens_scale()
     }
@@ -279,10 +277,8 @@ impl OrbitCamera {
     /// **A hundredth of the distance, so the target is a hundred near planes
     /// away at every zoom level and cannot be clipped however close the camera
     /// gets.** A stored near plane cannot promise that: it is a fixed number,
-    /// the distance is not, and the pair went wrong in both directions at once
-    /// -- too coarse to let the camera approach a detail, and, on a file
-    /// written by an older build, a floor computed from a body that was not
-    /// the one being restored.
+    /// the distance is not, and the pair was too coarse to let the camera
+    /// approach a detail.
     ///
     /// # The floor under it is a depth buffer's, not a geometry one
     ///

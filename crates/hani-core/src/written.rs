@@ -57,7 +57,16 @@ impl Volume {
     /// measured, for a ball of 30 mm at 0.1 mm with two layers.)
     #[contracts::debug_ensures(ret.dirty_count() == 0 || self.dirty_count() > 0 || self.films_wait_for_relief())]
     pub fn to_write_aside(&self) -> Volume {
-        self.duplicated_to_go_on()
+        self.duplicated_to_go_on(self.layers_read_the_shape())
+    }
+
+    /// [`Volume::to_write_aside`] to be given a coat that reads the shape
+    /// ([`Volume::spongechop_telling`]): with the relief this body has, though
+    /// no layer of it reads one, so that the next coat does not work it out
+    /// again.
+    #[contracts::debug_ensures(ret.dirty_count() == 0 || self.dirty_count() > 0 || self.films_wait_for_relief())]
+    pub fn to_coat_aside(&self) -> Volume {
+        self.duplicated_to_go_on(true)
     }
 }
 

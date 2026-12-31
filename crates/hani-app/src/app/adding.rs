@@ -83,9 +83,8 @@ pub(super) const SAG_SPEC: Spec = Spec::share(0.0..=1.0).word(0.0, "none");
 /// one field is nought and the other a voxel or more, so the two are a
 /// voxel apart and the join is hard there) and bridges only gaps under
 /// half a voxel. For the brush, the insert brushes that come with the
-/// application and a new insert brush. A brush file that names no join
-/// still reads as none, as it always has; a brush kept with one says so
-/// (`join:3`) and keeps it.
+/// application and a new insert brush. A brush file says a join
+/// that is not none (`join:3`), so one that names none has none, and not this.
 pub(super) const DEFAULT_BLEND: f32 = 1.0;
 
 /// What the Soft join number says when it is hovered, in PLACE. It was on the

@@ -151,10 +151,7 @@ impl Volume {
     /// ([`crate::surface::foot`], as the stamps take it), as every voxel of
     /// the band through one point answers alike.
     pub fn rolled_at(&self, relief: &Relief, voxel: IVec3, radius_mm: f32) -> Rolled {
-        let Some(foot) = crate::surface::foot(|at| self.sample_voxel(at), voxel) else {
-            return Rolled::default();
-        };
-        relief.rolled(foot.at * self.voxel_size(), radius_mm)
+        relief.rolled_under(crate::surface::foot(|at| self.sample_voxel(at), voxel), radius_mm)
     }
 
     /// How much of a crease the surface is at `voxel`, -1 for a full edge

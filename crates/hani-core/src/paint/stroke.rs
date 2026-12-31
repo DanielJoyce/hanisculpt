@@ -1014,7 +1014,7 @@ impl PaintStroke {
                             raised(rolled),
                             shut(rolled),
                             asks.in_room(normal).dot(sponge.light),
-                            Frame::speck(in_source, sponge, lay.seed),
+                            Frame::speck(in_source, sponge.grain_mm, sponge.foam, lay.seed),
                         ),
                     };
                 }

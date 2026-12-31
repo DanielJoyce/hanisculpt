@@ -187,8 +187,12 @@ mod revolve;
 mod hollow;
 // Help: Markdown pages in a card. See `app/help.rs`.
 mod help;
+// Views, each of the feature it is named for (issue 457).
+mod bodies_panel;
+mod export_panels;
 // The licence, read from the About card. See `app/licence.rs`.
 mod licence;
+mod mask_panel;
 mod measure;
 mod moving;
 mod overhang;
@@ -199,6 +203,10 @@ mod panel;
 mod pattern_controls;
 mod shape_reading;
 mod shelf;
+mod spacemouse_panel;
+mod stats_readout;
+mod top_menu;
+mod welcome_card;
 // Shift smooths over an insert and the stamp in Sculpt (issue 570). See
 // `app/shift_smooths.rs`.
 mod shift_smooths;
@@ -431,16 +439,6 @@ pub(crate) const DEFAULT_MASK_TINT: f32 = 1.0;
 /// strength at which a fold is plainly darker than the matcap alone makes it
 /// and a flat is not visibly touched.
 pub(crate) const CAVITY_STRENGTH: f32 = 0.7;
-
-/// The feature size that draws as a full crease, in millimetres.
-///
-/// A size and not a curvature, for the reason the cavity MASK's slider is one:
-/// it means the same thing at every voxel size. Narrower features than this
-/// saturate; broader ones fade in proportion, so a fold four times as wide is
-/// drawn a quarter as dark. One millimetre is about the finest thing a
-/// filament printer resolves, which makes "drawn fully dark" and "will be a
-/// real crease in the print" roughly the same statement.
-pub(crate) const CAVITY_FEATURE_MM: f32 = 1.0;
 
 /// The feature size a cavity mask starts at, in millimetres.
 ///

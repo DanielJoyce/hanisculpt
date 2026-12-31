@@ -17,10 +17,7 @@
 //! piece 4 took out: Preferences has no PAINT since.
 //!
 //! *Pooling reach* is, since the rolling ball (`hani_core::paint::ball`),
-//! the radius of the ball films pool under, in millimetres. It was a scale
-//! on the rays' steps, a quarter to four with one the usual; the same
-//! numbers are read as millimetres, so a `paint.conf` kept before reads as
-//! a ball about the size of the reach it had, and the usual is unchanged.
+//! the radius of the ball films pool under, in millimetres.
 //!
 //! Beside them in the same file, since 2026-11-28, *Sparkle*: how big a
 //! metallic paint's flakes are drawn, in millimetres, one size for every
@@ -49,8 +46,8 @@ const SPARKLE_SPEC: Spec = Spec::millimetres(FLAKE_SIZE_RANGE).step(0.01, 2);
 /// The setting's file.
 const FILE: &str = "paint.conf";
 
-/// One number out of the file's text, or `usual` where the file has none
-/// (a file kept before the number was), held to `spec`.
+/// One number out of the file's text, or `usual` where the file has none,
+/// held to `spec`.
 fn read(text: &str, key: &str, usual: f32, spec: Spec) -> f32 {
     crate::paths::entries(text)
         .find(|(each, _)| *each == key)
@@ -351,7 +348,7 @@ mod tests {
     }
 
     /// The file keeps all three numbers and reads them back as they were;
-    /// one kept before *Sparkle* was reads the usual size; a number out of
+    /// one that says no *Sparkle* reads the usual size; a number out of
     /// range is brought into it.
     #[test]
     fn the_file_round_trips() {
@@ -361,9 +358,9 @@ mod tests {
         assert_eq!(read(&text, "pooling", POOLING, POOLING_SPEC), 2.5);
         assert_eq!(read(&text, "reach", 1.0, POOLING_REACH_SPEC), 1.75);
         assert_eq!(read(&text, "sparkle", FLAKE_SIZE, SPARKLE_SPEC), 0.35);
-        let older = "pooling = 2.5\nreach = 1.75\n";
-        assert_eq!(read(older, "sparkle", FLAKE_SIZE, SPARKLE_SPEC), FLAKE_SIZE);
-        assert_eq!(read(older, "pooling", POOLING, POOLING_SPEC), 2.5);
+        let without = "pooling = 2.5\nreach = 1.75\n";
+        assert_eq!(read(without, "sparkle", FLAKE_SIZE, SPARKLE_SPEC), FLAKE_SIZE);
+        assert_eq!(read(without, "pooling", POOLING, POOLING_SPEC), 2.5);
         let wild = written(2.5, 1.75, 40.0);
         assert_eq!(read(&wild, "sparkle", FLAKE_SIZE, SPARKLE_SPEC), SPARKLE_SPEC.most());
         assert_eq!(read("sparkle = nan\n", "sparkle", FLAKE_SIZE, SPARKLE_SPEC), FLAKE_SIZE);

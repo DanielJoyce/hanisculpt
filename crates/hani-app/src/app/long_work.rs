@@ -6,8 +6,8 @@
 //! It is what the whole-body Smooth had of its own (`app/smooth_body.rs`),
 //! taken out of it for whatever else holds the window: the rebuild at another
 //! voxel size (`app/working_size.rs`), the merge (`app/outliner.rs`), the cuts
-//! (`app/cutting.rs`), the revolve (`app/revolve.rs`) and what takes a body
-//! apart (`app/apart.rs`).
+//! (`app/cutting.rs`), the revolve (`app/revolve.rs`), what takes a body
+//! apart (`app/apart.rs`) and the coat that reads the shape (`app/coats.rs`).
 //!
 //! # What a user of it does
 //!
@@ -34,6 +34,11 @@
 //! - **A person stopped it** ([`Hani::stop_long_work`]).
 //! - **The worker died** without an answer, which a panic in it is: the
 //!   status line says so, and the document is as it was.
+//! - **A body it changed is hidden** ([`Hani::the_hidden_of`]): an entry of a
+//!   hidden body cannot be undone, and showing it is an entry on top, whose
+//!   undo hides it again, so none before it could be either. It is asked when
+//!   the work is done, as it may be shown again before then, and for one body
+//!   ([`Of::Body`]) at the press too. A cut asks it of those it cut.
 //! - **What it made has to wait** ([`Hani::long_work_is_held`]), and is judged
 //!   when that is over: while a body is in the hand
 //!   ([`Hani::has_a_body_in_hand`]), so that no stroke is ended under the pen;
@@ -201,7 +206,7 @@ impl Witness {
     pub(super) fn of(app: &Hani, of: Of) -> Self {
         let (history, bodies) = match of {
             Of::Body(body) => (
-                app.history.revision(),
+                app.history.content_revision(),
                 app.doc.volume(body).map(|volume| Content::of(body, volume)).into_iter().collect(),
             ),
             Of::Document => (
@@ -352,6 +357,18 @@ impl Hani {
         (!self.doc.has_booleans()).then_some(self.show_cavity)
     }
 
+    /// Why nothing is put in place of `bodies`, if one of them is hidden, by its
+    /// own eye or a folder's: which undo refuses to change (solo it does not).
+    /// See the module.
+    pub(super) fn the_hidden_of(&self, bodies: impl IntoIterator<Item = NodeId>) -> Option<String> {
+        let shown = self.saved_nodes();
+        let is_hidden = |body: &NodeId| {
+            self.doc.index_of(*body).and_then(|at| shown.get(at)).is_some_and(|shown| !shown)
+        };
+        let hidden = bodies.into_iter().find(is_hidden)?;
+        Some(format!("{} is hidden", self.body_name(hidden)))
+    }
+
     /// See to what was taken into the document in place of bodies of it: hand
     /// their meshes on, and let those they replace go beside the window. The
     /// remesh after it is the caller's, as after any edit.
@@ -364,7 +381,7 @@ impl Hani {
 
     /// Do `work` beside the window, on what is copied into it from `of` as it
     /// is now, and say so on the status line. `None` if its threads could not
-    /// be started, which the status line says too.
+    /// be started or its one body is hidden, which the status line says too.
     #[contracts::debug_requires(!self.long_work.is_running(), "one long work at a time")]
     pub(super) fn begin_long_work(
         &mut self,
@@ -372,6 +389,12 @@ impl Hani {
         of: Of,
         work: impl FnOnce(&Progress) -> Option<Landing> + Send + 'static,
     ) -> Option<Ticket> {
+        if let Of::Body(body) = of
+            && let Some(why) = self.the_hidden_of([body])
+        {
+            self.status = Status::refused(format!("{}: {why}", words.not_done));
+            return None;
+        }
         let began_with = Witness::of(self, of);
         let progress = Arc::new(Progress::default());
         let answer = if self.long_work.threads {
@@ -568,6 +591,14 @@ impl Hani {
                     self.status = running.said.clone();
                 }
             }
+            return;
+        }
+        if let Of::Body(body) = running.of
+            && let Some(why) = self.the_hidden_of([body])
+            && let Some(running) = self.long_work.running.take()
+        {
+            let why = format!("{}: {why}", running.words.not_done);
+            self.end_long_work(running, Status::refused(why));
             return;
         }
         let Some(Running { answer: Answer::Here(Some(done)), ticket, of, .. }) =
