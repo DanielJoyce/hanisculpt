@@ -48,7 +48,7 @@
 //!
 //! # The closing, on the same lattice
 //!
-//! What the rolling ball asks ([`FarField::closing`]) is a second flood of
+//! What the rolling ball asks ([`Closing`]) is a second flood of
 //! the same kind: the points where the distance crosses the ball's radius,
 //! outside and in, flooded over the lattice, and each node's distance to
 //! the nearest of them is how far it is from where the ball's centre can

@@ -849,7 +849,7 @@ pub struct Hani {
     /// number of millimetres.
     dynamic_radius: bool,
     /// How big the active body is, refreshed on remesh.
-    /// [`Volume::content_radius`] walks the brick map, so it is not something
+    /// [`hani_core::Volume::content_radius`] walks the brick map, so it is not something
     /// to call per frame.
     model_radius: f32,
     /// Which body `model_radius` was last measured on.
@@ -1933,7 +1933,7 @@ pub enum Tool {
     Mask,
     /// Sculpt's cut: the next left drag is a line, curve or loop, and what
     /// it cuts off goes (with Ctrl it is masked). It never parts. One shot:
-    /// [`Hani::finish_cut`] puts the tool back to [`Tool::Sculpt`].
+    /// `Hani::put_cut_down` puts the tool back to [`Tool::Sculpt`].
     Cut,
     /// Transform's Part (issue 270, piece 3c): the next left drag is a ring
     /// round a part, or a straight line, and the body becomes two, with

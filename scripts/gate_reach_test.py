@@ -43,8 +43,8 @@ import gate_reach  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 FREE, BUILD = gate_reach.steps_of_the_gate(ROOT)
 WHOLE = FREE + BUILD
-APP = FREE + ["clippy", "wasm", "app", "release"]
-APP_AND_GPU = FREE + ["clippy", "wasm", "gpu", "app", "release"]
+APP = FREE + ["clippy", "wasm", "docs", "app", "release"]
+APP_AND_GPU = FREE + ["clippy", "wasm", "docs", "gpu", "app", "release"]
 
 # The files that differ, and the steps that run.
 CASES = [
@@ -54,6 +54,7 @@ CASES = [
     ([".claude/skills/land/SKILL.md", ".claude/hooks/guard-bash.py", "LICENSE"], FREE),
     (["scripts/test_cost.py", "scripts/test_cost_test.py", "scripts/yardstick.rs"], FREE),
     (["scripts/float_ranges.py", "scripts/float_ranges_test.py"], FREE),
+    (["scripts/instruments_test.py"], FREE),
     (["changelog.d/720.md", "scripts/changelog.py", "scripts/changelog_test.py"], FREE),
     (["scripts/draft_release.py", "scripts/draft_release_test.py"], FREE),
     # Read by the application from outside its crate.
@@ -786,6 +787,7 @@ class TheGate(ARepository):
             os.chmod(os.path.join(self.root, free), 0o755)
         self.write("scripts/gate_reach_test.py", "")
         self.write("scripts/float_ranges_test.py", "")
+        self.write("scripts/instruments_test.py", "")
         self.write("scripts/test_cost_test.py", "")
         self.write("scripts/changelog_test.py", "")
         self.write("scripts/draft_release_test.py", "")

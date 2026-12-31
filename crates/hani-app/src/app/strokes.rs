@@ -349,7 +349,7 @@ impl Hani {
     /// brush looks broken. The mask was very possibly painted minutes ago, or on
     /// another body, so there is nothing under the cursor for the user to
     /// connect it to. The cut has the same line for the same reason; see
-    /// `finish_cut`.
+    /// `put_cut_in_place`.
     ///
     /// Answered at the press only, from the ONE voxel under the cursor, and
     /// both halves are the point: a per-stamp check would be a map probe in the

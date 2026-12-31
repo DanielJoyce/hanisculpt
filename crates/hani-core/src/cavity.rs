@@ -102,7 +102,7 @@ const MASK_WORDS: usize = BRICK_VOXELS / 64;
 
 /// Bricks past which the box is refused rather than allocated for.
 ///
-/// Well above anything [`crate::voxelise::preflight`] admits; this is a
+/// Well above anything `preflight` in `io/voxelise.rs` admits; this is a
 /// backstop against arithmetic, not a policy.
 const MAX_BRICKS: i64 = 8_000_000;
 
