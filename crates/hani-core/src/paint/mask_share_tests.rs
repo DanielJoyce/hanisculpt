@@ -20,7 +20,7 @@ use crate::mask::{PROTECTED, UNMASKED, free};
 use crate::paint::decal::{Dab, DabPaint, Picture};
 use crate::paint::field::Rgba;
 use crate::paint::fill::{Fill, INTO_THE_LINE};
-use crate::paint::spray::Spray;
+use crate::paint::spray::{Puff, Spray};
 use crate::paint::stroke::{Lay, PaintStroke, Pigment};
 use crate::volume::Volume;
 
@@ -104,7 +104,8 @@ fn lay(volume: &mut Volume, tool: Tool) {
         }
         Tool::Airbrush => {
             let spray = Spray { pigment, radius: 3.0, overspray: false };
-            volume.spray(FRONT, -Vec3::Z, &spray, 1.0, Symmetry::OFF, Vec3::ZERO);
+            let puff = Puff { at: FRONT, direction: -Vec3::Z, spread: 1.0, amount: 1.0 };
+            volume.spray(&[puff], &spray, Symmetry::OFF, Vec3::ZERO);
         }
         Tool::Decal => {
             let picture = Picture::from_fn(8, 8, |_, _| [200, 20, 20, 255]);

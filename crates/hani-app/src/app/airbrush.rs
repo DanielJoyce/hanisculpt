@@ -16,7 +16,7 @@
 //! The sizes are radii in millimetres a painter knows by their brush:
 //! five for a brush, and the drybrush's own three.
 
-use hani_core::paint::spray::Spray;
+use hani_core::paint::spray::{Puff, Spray};
 use hani_core::{Brush, BrushDirection};
 use web_time::Instant;
 
@@ -60,11 +60,13 @@ pub(super) struct AirbrushState {
     held: Option<(Vec2, BrushDirection)>,
     /// When it last sprayed.
     last: Option<Instant>,
+    /// A move has sprayed since the last frame.
+    moved: bool,
 }
 
 impl Default for AirbrushState {
     fn default() -> Self {
-        Self { flow: FIRST_FLOW, overspray: true, held: None, last: None }
+        Self { flow: FIRST_FLOW, overspray: true, held: None, last: None, moved: false }
     }
 }
 
@@ -102,6 +104,7 @@ impl Hani {
     /// left a row of dots. Seen on a screen.
     pub(super) fn airbrush_to(&mut self, pixel: Vec2, direction: BrushDirection, start: bool) {
         self.arm_recorder();
+        self.painting.airbrush.moved = true;
         let was = self.painting.airbrush.held.map(|(at, _)| at).filter(|_| !start);
         if start {
             self.painting.airbrush.held = Some((pixel, direction));
@@ -124,11 +127,9 @@ impl Hani {
             }
         };
         let steps = (spots.ceil() as usize).clamp(1, MOST_STEPS);
-        for step in 1..=steps {
-            let along = step as f32 / steps as f32;
-            self.painting.airbrush.held = Some((from.lerp(pixel, along), direction));
-            self.spray_for(seconds / steps as f32);
-        }
+        self.painting.airbrush.held = Some((pixel, direction));
+        let way = (0..steps).map(|step| from.lerp(pixel, (step + 1) as f32 / steps as f32));
+        self.spray_along(way, direction, seconds);
     }
 
     /// A frame while the airbrush is held: spray for the time since it last
@@ -140,6 +141,11 @@ impl Hani {
         if self.drag.is_none() || !self.airbrushing() {
             self.painting.airbrush.held = None;
             self.painting.airbrush.last = None;
+            return;
+        }
+        // A move has sprayed in this frame: what little time has gone since
+        // is the next spray's, and not a whole pass for next to no paint.
+        if std::mem::take(&mut self.painting.airbrush.moved) {
             return;
         }
         let seconds = self.since_the_last_spray();
@@ -161,23 +167,35 @@ impl Hani {
         if self.painting.airbrush.last.is_none() {
             self.painting.airbrush.last = Some(Instant::now());
         }
-        let Some((pixel, direction)) = self.painting.airbrush.held else {
-            return;
-        };
-        let Some(at) = self.surface_under(pixel) else {
-            return;
-        };
-        let (_, ray) = self.ray_through(pixel);
+        if let Some((pixel, direction)) = self.painting.airbrush.held {
+            self.spray_along(std::iter::once(pixel), direction, seconds);
+        }
+    }
+
+    /// Spray for `seconds`, shared out over the points of `way`, in one pass
+    /// and with one remesh. A point off the model takes its share with it.
+    fn spray_along(
+        &mut self,
+        way: impl ExactSizeIterator<Item = Vec2>,
+        direction: BrushDirection,
+        seconds: f32,
+    ) {
         let pressure = self.pen_pressure();
         let PaintHand { brush, pigment, symmetry } = self.paint_hand(direction, pressure);
-        let spray = Spray {
-            pigment,
-            radius: self.spot_at(&brush, at).radius,
-            overspray: self.painting.airbrush.overspray,
-        };
-        let amount = self.painting.airbrush.flow * seconds * pressure;
-        let volume = self.doc.active_volume_mut();
-        volume.spray(at, ray, &spray, amount, symmetry, MIRROR_CENTRE);
+        let spray =
+            Spray { pigment, radius: brush.radius, overspray: self.painting.airbrush.overspray };
+        let amount = self.painting.airbrush.flow * pressure * seconds / way.len() as f32;
+        let puffs: Vec<Puff> = way
+            .filter_map(|pixel| {
+                let at = self.surface_under(pixel)?;
+                let (_, direction) = self.ray_through(pixel);
+                Some(Puff { at, direction, spread: self.spray_spread(at), amount })
+            })
+            .collect();
+        if puffs.is_empty() {
+            return;
+        }
+        self.doc.active_volume_mut().spray(&puffs, &spray, symmetry, MIRROR_CENTRE);
         self.remesh_dirty();
     }
 
@@ -327,6 +345,23 @@ mod tests {
     fn move_to(app: &mut Hani, position: Vector) {
         update(app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));
         update(app, Message::Frame);
+    }
+
+    /// A frame that a move has sprayed in sprays no second time, and leaves
+    /// the time gone since to the frame after it.
+    #[test]
+    fn a_move_and_its_frame_spray_once() {
+        let mut app = app();
+        press(&mut app);
+        app.airbrush_to(Vec2::new(420.0, 300.0), BrushDirection::Add, false);
+        let earlier = Instant::now().checked_sub(std::time::Duration::from_millis(50));
+        app.painting.airbrush.last = earlier;
+        let laid = coverage(&app);
+        app.airbrush_frame();
+        assert_eq!(laid, coverage(&app), "the move's own frame sprayed");
+        assert_eq!(app.painting.airbrush.last, earlier, "and its time is lost");
+        app.airbrush_frame();
+        assert!(coverage(&app) > laid, "held still, it stopped");
     }
 
     /// A move that begins or ends off the model, or both, lays its line over

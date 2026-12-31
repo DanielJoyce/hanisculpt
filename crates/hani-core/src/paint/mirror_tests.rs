@@ -12,7 +12,7 @@ use crate::brush::{Brush, BrushDirection, BrushKind, Flip, MirrorAxis, Stamp, Sy
 use crate::paint::Finish;
 use crate::paint::ball::field_read_within;
 use crate::paint::catch::{Drybrush, Foam, Sponge};
-use crate::paint::spray::Spray;
+use crate::paint::spray::{Puff, Spray};
 use crate::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
 use crate::testing::painted_cells;
 use crate::volume::Volume;
@@ -221,7 +221,8 @@ fn both_sides_take_the_same_spray() {
         for beside in [0.3, 4.0] {
             let from = centre + Vec3::new(beside, beside, 0.0) - along * 14.0;
             let at = crate::raycast(&volume, from, along, 30.0).expect("the block").position;
-            volume.spray(at, along, &spray, 0.7, symmetry, centre);
+            let puff = Puff { at, direction: along, spread: 1.0, amount: 0.7 };
+            volume.spray(&[puff], &spray, symmetry, centre);
         }
         let mut changed = 0;
         for (at, paint) in painted_cells(&volume, volume.paint()) {
@@ -244,7 +245,8 @@ fn a_spray_and_its_twins_lay_the_strongest_and_not_the_sum() {
         volume.seed_sphere(Vec3::ZERO, 10.0);
         let red = Pigment { colour: [200, 30, 20], ..Pigment::PLAIN };
         let spray = Spray { pigment: red, radius: 3.0, overspray: true };
-        volume.spray(at * 10.0, -at, &spray, 0.5, symmetry, Vec3::ZERO);
+        let puff = Puff { at: at * 10.0, direction: -at, spread: 1.0, amount: 0.5 };
+        volume.spray(&[puff], &spray, symmetry, Vec3::ZERO);
         volume
     };
     let (alone, mirrored) = (sprayed(Vec3::Z, Symmetry::OFF), sprayed(Vec3::Z, Symmetry::X));
@@ -255,6 +257,40 @@ fn a_spray_and_its_twins_lay_the_strongest_and_not_the_sum() {
     let round = sprayed(Vec3::Z, Symmetry::OFF.with_radial(4, MirrorAxis::Y));
     let four = [IVec3::Z, IVec3::X, IVec3::NEG_Z, IVec3::NEG_X].map(|at| round.paint().at(at * 20));
     assert!(four[0][3] > 0 && four.iter().all(|paint| *paint == four[0]), "{four:?}");
+}
+
+/// The puffs of a line laid together lay what they lay one after another, to
+/// the rounding of each: over one another, over the plane, and of two sizes.
+#[test]
+fn a_line_of_puffs_lays_what_they_lay_one_by_one() {
+    let xy = Symmetry::X.with_axis(MirrorAxis::Y, true);
+    for (symmetry, opacity) in [(Symmetry::OFF, 1.0), (Symmetry::X, 1.0), (xy, 0.4)] {
+        let puffs: Vec<Puff> = (0..8)
+            .map(|step| {
+                let at = Vec3::new(step as f32 - 2.0, 1.0, 10.0).normalize() * 10.0;
+                let spread = 1.0 + 0.05 * step as f32;
+                Puff { at, direction: -Vec3::Z, spread, amount: 0.3 }
+            })
+            .collect();
+        let red = Pigment { colour: [200, 30, 20], opacity, ..Pigment::PLAIN };
+        let spray = Spray { pigment: red, radius: 2.0, overspray: true };
+        let laid = |at_once: usize| {
+            let mut volume = Volume::new(0.5);
+            volume.seed_sphere(Vec3::ZERO, 10.0);
+            for some in puffs.chunks(at_once) {
+                volume.spray(some, &spray, symmetry, Vec3::ZERO);
+            }
+            volume
+        };
+        let (line, singly) = (laid(puffs.len()), laid(1));
+        let cells = painted_cells(&line, line.paint());
+        assert!(cells.iter().any(|(_, paint)| paint[3] > 100), "next to nothing laid");
+        for (at, paint) in cells {
+            let alone = singly.paint().at(at);
+            // Each of the eight rounds to a 255th.
+            assert!(paint[3].abs_diff(alone[3]) <= 4, "{at}: {paint:?} and {alone:?}");
+        }
+    }
 }
 
 /// Across two planes at once.
