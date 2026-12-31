@@ -380,10 +380,15 @@ pub(super) struct AddState {
     /// What the preview of a cable along a sketch was made from, while one
     /// is drawn. See `app/sketch_tube.rs`.
     pub(super) sketched: Option<super::sketch_tube::Sketched>,
+    /// The line of it that was last dropped onto the model.
+    pub(super) dropped: std::cell::RefCell<super::sketch_tube::Dropped>,
     /// Which way up a shape or a body goes on, and its picture. See
     /// `app/insert_turn.rs`.
     pub turn: glam::Quat,
     pub(super) view: super::insert_turn::TurnView,
+    /// From how much work a cable is joined beside the window: [`LONG_JOIN`],
+    /// or a test's.
+    pub(super) long_join: u64,
     /// The shapes set down in Sculpt by the insert in hand, the last one
     /// last, kept once they are joined or undone, for an undo or a redo to
     /// have them wait again: `Hani::waiting_shape` says which waits. See
@@ -420,6 +425,8 @@ impl Default for AddState {
             beside: false,
             preview: Vec::new(),
             sketched: None,
+            dropped: Default::default(),
+            long_join: LONG_JOIN,
             placed: Vec::new(),
             turn: glam::Quat::IDENTITY,
             view: super::insert_turn::TurnView::default(),
@@ -539,7 +546,7 @@ impl AddState {
         asked && !self.separate
     }
 
-    fn how(&self) -> How {
+    pub(super) fn how(&self) -> How {
         How { cut: self.takes_away(self.cut), blend: self.blend }
     }
 }
@@ -550,11 +557,29 @@ pub(super) fn too_small(held: bool) -> &'static str {
     if held { TOO_SLIGHT } else { DRAG_FURTHER }
 }
 
-/// The pieces of a gesture, and their mirrors, as solids.
+/// From how much work ([`Join::work_of`]) a cable is joined beside the window
+/// and not in the press: about 80 ms of it at the 8 ns a voxel measured
+/// on 4 threads (`docs/PERFORMANCE.md`, issue 586), which with the remesh and
+/// the entry after it is the 100 ms a press may take.
+const LONG_JOIN: u64 = 10_000_000;
+
+/// Where the mirrors of the pieces come in their order, which under a mask in
+/// grades tells in what is laid.
+#[derive(Clone, Copy)]
+pub(super) enum Mirrors {
+    /// After all the pieces: a body of its own.
+    Last,
+    /// Each piece's after it: joined to the body in hand, as a drag does.
+    WithEach,
+}
+
+/// The pieces of a gesture, and their mirrors where `mirrors` has them, as
+/// solids.
 pub(super) fn with_solids<R>(
     pieces: &[Piece],
     source: Option<&Ready>,
     flips: &[hani_core::Flip],
+    mirrors: Mirrors,
     then: impl FnOnce(&[&dyn Solid]) -> R,
 ) -> R {
     let lent: Vec<Lent<'_>> = pieces
@@ -572,7 +597,7 @@ pub(super) fn with_solids<R>(
             _ => None,
         })
         .collect();
-    let mut solids: Vec<&dyn Solid> = Vec::new();
+    let mut solids: Vec<&dyn Solid> = Vec::with_capacity(pieces.len());
     for piece in pieces {
         match piece {
             Piece::Placed(placed) => solids.push(placed),
@@ -585,8 +610,17 @@ pub(super) fn with_solids<R>(
         .iter()
         .flat_map(|solid| flips.iter().map(|flip| Mirrored::new(*solid, *flip)))
         .collect();
-    solids.extend(twins.iter().map(|twin| twin as &dyn Solid));
-    then(&solids)
+    let twin = |twin| twin as &dyn Solid;
+    let all: Vec<&dyn Solid> = match mirrors {
+        Mirrors::Last => solids.iter().copied().chain(twins.iter().map(twin)).collect(),
+        Mirrors::WithEach => (solids.iter().enumerate())
+            .flat_map(|(at, solid)| {
+                let its = &twins[at * flips.len()..(at + 1) * flips.len()];
+                std::iter::once(*solid).chain(its.iter().map(twin))
+            })
+            .collect(),
+    };
+    then(&all)
 }
 
 impl Hani {
@@ -888,10 +922,10 @@ impl Hani {
                 let first = self.inserts.pieces.is_empty();
                 let run = Piece::Step(Step { from: last, to: here, radius });
                 self.inserts.pieces.push(run);
-                self.add_piece(run);
+                self.add_pieces(&[run]);
                 if first && let Some(end) = self.inserts.start.piece(last, last - here, radius) {
                     self.inserts.pieces.push(Piece::Placed(end));
-                    self.add_piece(Piece::Placed(end));
+                    self.add_pieces(&[Piece::Placed(end)]);
                 }
                 self.inserts.last = Some(here);
                 self.remesh_dirty();
@@ -901,45 +935,17 @@ impl Hani {
         }
     }
 
-    /// Join one more piece, and its mirrors, to the body in hand.
-    fn add_piece(&mut self, piece: Piece) {
+    /// Join `pieces`, each and then its mirrors, to the body in hand.
+    fn add_pieces(&mut self, pieces: &[Piece]) {
         let how = self.inserts.how();
         let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
-        let state = &mut self.inserts;
+        let join = &mut self.inserts.join;
         // Through the door: a Smooth held over the field is finished first.
         // See `hani_core::brush::door`.
         let mut field = self.brush_scratch.settle(self.doc.active_volume_mut());
-        let volume: &mut Volume = &mut field;
-        let mut join = |solid: &dyn Solid| {
-            state.join.add(volume, solid, how);
-            for flip in twins.copies() {
-                let twin = Mirrored::new(solid, *flip);
-                state.join.add(volume, &twin, how);
-            }
-        };
-        match piece {
-            Piece::Placed(placed) => join(&placed),
-            Piece::Step(step) => join(&step),
-            // Set down all at once, by `set_map`.
-            Piece::Map { .. } => {}
-            Piece::Lent(seat) => {
-                let Some(source) = &state.lent else {
-                    return;
-                };
-                let lent = Lent::on(
-                    &source.volume,
-                    source.extent,
-                    seat.centre,
-                    seat.frame.z_axis,
-                    seat.frame.y_axis,
-                    seat.half,
-                    0.0,
-                );
-                if let Some(lent) = lent {
-                    join(&lent);
-                }
-            }
-        }
+        with_solids(pieces, None, twins.copies(), Mirrors::WithEach, |solids| {
+            join.add_all(&mut field, solids, how)
+        });
     }
 
     /// Draw what the gesture holds, coarse, without touching the body. See
@@ -947,7 +953,7 @@ impl Hani {
     fn preview_pieces(&mut self) {
         let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
         let AddState { lent, pieces, preview, .. } = &mut self.inserts;
-        *preview = with_solids(pieces, lent.as_deref(), twins.copies(), |solids| {
+        *preview = with_solids(pieces, lent.as_deref(), twins.copies(), Mirrors::Last, |solids| {
             super::insert_preview::coarse_mesh(solids)
         });
         self.refresh_overlay();
@@ -1011,7 +1017,9 @@ impl Hani {
         let onto =
             joins.then(|| Onto { body: self.doc.active_volume(), blend: self.inserts.blend });
         let drawn = |flips: &[hani_core::brush::Flip]| {
-            with_solids(&pieces, None, flips, |solids| surface_of(solids, cell, onto))
+            with_solids(&pieces, None, flips, Mirrors::Last, |solids| {
+                surface_of(solids, cell, onto)
+            })
         };
         self.inserts.preview =
             if repeated { copied(drawn(&[]), twins.copies()) } else { drawn(twins.copies()) };
@@ -1028,43 +1036,79 @@ impl Hani {
         })
     }
 
+    /// Whether joining `pieces` and their mirrors is too long to wait for in
+    /// the press.
+    fn is_long_to_join(&self, pieces: &[Piece]) -> bool {
+        let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
+        // A body of its own is joined to nothing, and a hung cable is one
+        // until it is done (`app/placed.rs`).
+        let alone = self.inserts.separate || self.inserts.what == Some(Insert::Hung);
+        let how = if alone { How::ADD } else { self.inserts.how() };
+        let work = with_solids(pieces, None, twins.copies(), Mirrors::WithEach, |solids| {
+            Join::work_of(self.doc.active_volume(), solids, how)
+        });
+        work >= self.inserts.long_join
+    }
+
     /// A cable in hand set down along `points` at once, as a drag that
     /// passed through them would set it down, and as one undo entry: laid,
-    /// joined into the body in hand step by step and its stroke finished;
-    /// hung, placed (`app/placed.rs`); as a body of its own, made one.
-    /// `direction` is the invert key's, as at a press. See
+    /// joined into the body in hand and its stroke finished; hung, placed
+    /// (`app/placed.rs`); as a body of its own, made one. A long one is made
+    /// beside the window (`app/set_down.rs`), and its tube drawn until it is
+    /// there. `direction` is the invert key's, as at a press. See
     /// `app/sketch_tube.rs`.
-    pub(super) fn lay_cable(&mut self, points: &[Vec3], closed: bool, direction: BrushDirection) {
+    ///
+    /// Whether it was taken: a long one is refused while another long work
+    /// runs, and nothing is changed.
+    pub(super) fn lay_cable(
+        &mut self,
+        points: &[Vec3],
+        closed: bool,
+        direction: BrushDirection,
+    ) -> bool {
         let Some(what) = self.inserts.what.filter(|what| what.is_cable()) else {
-            return;
+            return true;
         };
+        let cuts = direction == BrushDirection::Subtract;
+        let cut = std::mem::replace(&mut self.inserts.cut, cuts);
+        let pieces = self.cable_pieces(points, closed);
+        let long = self.is_long_to_join(&pieces);
+        if long && self.still_at_long_work() {
+            self.inserts.cut = cut;
+            return false;
+        }
         // The shape placed by the last drag is done: joined now, as at a
         // press.
         self.finish_placed();
-        let pieces = self.cable_pieces(points, closed);
         let state = &mut self.inserts;
         state.press = None;
         state.last = None;
         state.pieces.clear();
         state.held = false;
-        state.preview.clear();
-        state.cut = direction == BrushDirection::Subtract;
-        self.arm_recorder();
-        self.inserts.join.begin();
+        // Made again, for the last that was drawn may be of the move before.
+        self.inserts.preview.clear();
+        if long {
+            self.preview_cable(points, closed);
+        }
+        let shown = std::mem::take(&mut self.inserts.preview);
         // A body of its own is made from the pieces, and nothing shows them in
         // the body in hand meanwhile, as a drag does.
-        if what == Insert::Laid && !self.inserts.separate {
-            for piece in pieces {
-                self.inserts.pieces.push(piece);
-                self.add_piece(piece);
-            }
-            self.remesh_dirty();
-        } else {
-            self.inserts.pieces = pieces;
+        let joined = what == Insert::Laid && !self.inserts.separate;
+        if joined && long {
+            self.lay_beside(pieces, shown);
+            return true;
         }
-        self.set_down(what, Vec::new());
+        self.arm_recorder();
+        self.inserts.join.begin();
+        if joined {
+            self.add_pieces(&pieces);
+            self.remesh_dirty();
+        }
+        self.inserts.pieces = pieces;
+        self.set_down(what, shown);
         self.finish_stroke();
         self.refresh_overlay();
+        true
     }
 
     /// The preview over the model, translucent: the accent to add, red to
@@ -1132,7 +1176,7 @@ impl Hani {
         let voxel_size = self.doc.voxel_size();
         let turned = self.inserts.cut;
         let join = &mut self.inserts.join;
-        // Through the door, as `add_piece` is.
+        // Through the door, as `add_pieces` is.
         let mut field = self.brush_scratch.settle(self.doc.active_volume_mut());
         let volume: &mut Volume = &mut field;
         join.clear(volume);
@@ -1225,7 +1269,7 @@ impl Hani {
             && let Some(end) = self.inserts.end.piece(last.to, last.to - last.from, last.radius)
         {
             self.inserts.pieces.push(Piece::Placed(end));
-            self.add_piece(Piece::Placed(end));
+            self.add_pieces(&[Piece::Placed(end)]);
             self.remesh_dirty();
         }
         self.set_down(what, shown);
@@ -1303,8 +1347,16 @@ impl Hani {
             cut: self.inserts.takes_away(self.inserts.cut),
             blend: self.inserts.blend,
         };
-        // A model takes longer than a frame. See `app/set_down.rs`.
-        if let Insert::Model(model) = what {
+        // A model takes longer than a frame, and a long cable may. See
+        // `app/set_down.rs`. A drag's cable is not refused for a work that
+        // runs, which its press could not know: it is made now.
+        let model = match what {
+            Insert::Model(model) => Some(model),
+            _ => None,
+        };
+        let long_cable =
+            what.is_cable() && !self.long_work.is_running() && self.is_long_to_join(&pieces);
+        if model.is_some() || long_cable {
             self.set_down_beside(model, pieces, shown, goes);
             return;
         }
@@ -1312,7 +1364,9 @@ impl Hani {
         let voxel_size = self.doc.voxel_size();
         let source = self.inserts.lent.as_deref();
         let made = stamped.unwrap_or_else(|| {
-            with_solids(&pieces, source, twins.copies(), |solids| solid::body(voxel_size, solids))
+            with_solids(&pieces, source, twins.copies(), Mirrors::Last, |solids| {
+                solid::body(voxel_size, solids)
+            })
         });
         if made.world_bounds().is_none() {
             self.status = match (only_lowers, self.inserts.cut) {
@@ -1461,6 +1515,10 @@ impl Hani {
             if self.on_its_way().is_some() {
                 return Some(SETTING_DOWN);
             }
+        }
+        // While a cable is laid, how far it is, which the frame writes.
+        if what.is_cable() && self.on_its_way().is_some() {
+            return None;
         }
         // A shape placed and not yet joined. See `app/placed.rs`.
         if self.waiting_shape().is_some() && self.inserts.press.is_none() {
@@ -2993,7 +3051,7 @@ mod tests {
     /// An insert set down while a frame of Smooth holds stamps back
     /// finishes the frame before it writes, through the door
     /// (`hani_core::brush::door`, issue 430): the same field as with the
-    /// frame ended by hand first. A laid cable writes by `add_piece`, dragged
+    /// frame ended by hand first. A laid cable writes by `add_pieces`, dragged
     /// or along a sketch at Apply (`lay_cable`), and a map by `set_map`.
     /// Before, the first write went over the field the kept stamps were made
     /// against, and the frame's end stopped a debug build; a release build
@@ -3023,7 +3081,9 @@ mod tests {
         // The cable at a sketch's Apply, along the same line on the model.
         let line: Vec<Vec3> =
             (0..=6).map(|step| on_the_ball(from.lerp(to, step as f32 / 6.0)).0).collect();
-        let applied = |app: &mut Hani| app.lay_cable(&line, false, BrushDirection::Add);
+        let applied = |app: &mut Hani| {
+            app.lay_cable(&line, false, BrushDirection::Add);
+        };
         type Lay<'a> = &'a dyn Fn(&mut Hani);
         let cases: [(&str, Insert, Lay); 3] = [
             ("a laid cable dragged", Insert::Laid, &dragged),
