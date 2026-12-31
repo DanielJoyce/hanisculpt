@@ -727,7 +727,7 @@ mod tests {
             Vec3::new(3.0, -2.0, 1.0),
         );
         let (_, report) = volume.warped(placement).export_mesh();
-        assert!(report.is_printable(), "{}", report.summary());
+        assert!(report.is_printable(), "{:?}", report);
     }
 
     #[test]

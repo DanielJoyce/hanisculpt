@@ -498,7 +498,7 @@ fn a_dragged_model_still_exports_watertight() {
     }
 
     let (_, report) = volume.export_mesh();
-    assert!(report.is_printable(), "a dragged model must still print: {}", report.summary());
+    assert!(report.is_printable(), "a dragged model must still print: {:?}", report);
 }
 
 #[test]

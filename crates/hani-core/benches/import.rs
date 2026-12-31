@@ -184,8 +184,8 @@ fn main() {
     );
     assert!(
         again_report.is_printable(),
-        "an imported model did not re-export cleanly: {}",
-        again_report.summary()
+        "an imported model did not re-export cleanly: {:?}",
+        again_report
     );
 
     if passed {

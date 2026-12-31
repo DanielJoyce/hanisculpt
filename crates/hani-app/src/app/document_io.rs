@@ -698,7 +698,7 @@ impl Hani {
         self.status = Status::told(format!(
             "imported {}: {}, {:.0} ms",
             crate::files::shown_path(&imported.source),
-            imported.report.summary(),
+            super::reports::imported(&imported.report),
             imported.elapsed_ms,
         ));
         log::info!("{}", self.status);
@@ -856,8 +856,8 @@ mod export_tests {
         let (_, report) = app.doc.active_volume().export_mesh();
         assert!(
             report.is_printable(),
-            "the model the application starts with does not print: {}",
-            report.summary()
+            "the model the application starts with does not print: {:?}",
+            report
         );
     }
 
@@ -876,7 +876,7 @@ mod export_tests {
         }
 
         let (_, report) = app.doc.active_volume().export_mesh();
-        assert!(report.is_printable(), "{}", report.summary());
+        assert!(report.is_printable(), "{:?}", report);
     }
 
     #[test]
@@ -895,7 +895,7 @@ mod export_tests {
             after.triangles,
             before.triangles
         );
-        assert!(after.is_printable(), "{}", after.summary());
+        assert!(after.is_printable(), "{:?}", after);
         assert!(app.status.contains("resampled"), "the interface should say what happened");
     }
 

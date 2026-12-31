@@ -140,42 +140,10 @@ impl MeshReport {
     /// rejects the file rather than guessing. That this code has never produced
     /// one is not a reason to let it out unchecked.
     ///
-    /// The counts are still gathered and still shown by [`MeshReport::summary`],
+    /// The counts are still gathered and the application still says them,
     /// so a model that is genuinely coming apart is visible rather than silent.
     pub fn is_printable(&self) -> bool {
         self.boundary_edges == 0 && self.inconsistent_edges == 0 && self.triangles > 0
-    }
-
-    /// A one line summary for an interface or a log.
-    pub fn summary(&self) -> String {
-        if self.boundary_edges > 0 {
-            return format!(
-                "{} triangles, {} vertices, NOT watertight: {} holes",
-                self.triangles, self.vertices, self.boundary_edges
-            );
-        }
-        // Closed, but the two sides disagree about which is out. Named
-        // separately because "NOT watertight: 0 holes" is the sort of message
-        // that sends the next person looking for a hole that is not there.
-        if self.inconsistent_edges > 0 {
-            return format!(
-                "{} triangles, {} vertices, closed but wound inconsistently: \
-                 {} edges where neighbouring triangles disagree which side is out",
-                self.triangles, self.vertices, self.inconsistent_edges
-            );
-        }
-        if self.triangles == 0 {
-            return "nothing to export".to_string();
-        }
-        if self.non_manifold_edges > 0 {
-            // Worth saying out loud even though it does not stop an export, so
-            // a model that really is coming apart is not silent.
-            return format!(
-                "{} triangles, {} vertices, watertight ({} non manifold edges)",
-                self.triangles, self.vertices, self.non_manifold_edges
-            );
-        }
-        format!("{} triangles, {} vertices, watertight", self.triangles, self.vertices)
     }
 
     /// Every body's report added together, for a line that says what the whole
@@ -227,15 +195,25 @@ pub type ExportedBody = (NodeMeta, ExportMesh, MeshReport);
 /// a file that quietly holds fewer parts than the panel shows, which is the
 /// failure the omitted count exists to make impossible, arriving through
 /// another door.
-pub fn document_verdict(bodies: &[ExportedBody]) -> Result<(), String> {
-    let Some((meta, _, report)) = bodies.iter().find(|(_, _, report)| !report.is_printable())
-    else {
-        if bodies.is_empty() {
-            return Err("nothing to export: every body is hidden".to_string());
+pub fn document_verdict(bodies: &[ExportedBody]) -> Result<(), NotExported> {
+    if bodies.is_empty() {
+        return Err(NotExported::EveryBodyHidden);
+    }
+    match bodies.iter().find(|(_, _, report)| !report.is_printable()) {
+        Some((meta, _, report)) => {
+            Err(NotExported::Unprintable { body: meta.name.clone(), report: *report })
         }
-        return Ok(());
-    };
-    Err(format!("{}: {}", meta.name, report.summary()))
+        None => Ok(()),
+    }
+}
+
+/// Why a document is not written, by [`document_verdict`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotExported {
+    /// There is no body to write.
+    EveryBodyHidden,
+    /// The first body that is not fit to print: its name, and what it is.
+    Unprintable { body: String, report: MeshReport },
 }
 
 impl Document {
@@ -755,10 +733,10 @@ pub(crate) mod golden {
         let report = mesh.validate();
         assert!(
             report.is_printable(),
-            "the golden cube would be refused by the exporter: {}",
-            report.summary()
+            "the golden cube would be refused by the exporter: {:?}",
+            report
         );
-        assert_eq!(report.boundary_edges, 0, "the golden cube has holes: {}", report.summary());
+        assert_eq!(report.boundary_edges, 0, "the golden cube has holes: {:?}", report);
     }
 }
 
@@ -781,8 +759,8 @@ mod tests {
         let (mesh, report) = volume.export_mesh();
 
         assert!(report.triangles > 5_000, "expected a substantial mesh: {report:?}");
-        assert_eq!(report.boundary_edges, 0, "the mesh has holes: {}", report.summary());
-        assert_eq!(report.non_manifold_edges, 0, "the mesh is not manifold: {}", report.summary());
+        assert_eq!(report.boundary_edges, 0, "the mesh has holes: {:?}", report);
+        assert_eq!(report.non_manifold_edges, 0, "the mesh is not manifold: {:?}", report);
         assert!(report.is_printable());
         assert_eq!(mesh.positions.len(), report.vertices);
         assert_eq!(mesh.normals.len(), mesh.positions.len());
@@ -844,8 +822,8 @@ mod tests {
             let (_, report) = volume.export_mesh();
             assert!(
                 report.is_printable(),
-                "a model patterned with {kind} must still print: {}",
-                report.summary()
+                "a model patterned with {kind} must still print: {:?}",
+                report
             );
         }
     }
@@ -875,7 +853,7 @@ mod tests {
         }
 
         let (_, report) = volume.export_mesh();
-        assert!(report.is_printable(), "a sculpted model must still print: {}", report.summary());
+        assert!(report.is_printable(), "a sculpted model must still print: {:?}", report);
     }
 
     #[test]
@@ -898,7 +876,7 @@ mod tests {
         }
 
         let (_, report) = volume.export_mesh();
-        assert!(report.is_printable(), "a carved model must still print: {}", report.summary());
+        assert!(report.is_printable(), "a carved model must still print: {:?}", report);
     }
 
     /// Where a flat cap meets a round wall askew through the lattice, some
@@ -921,8 +899,8 @@ mod tests {
             distance.clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
         });
         let (mesh, report) = volume.export_mesh();
-        assert!(report.is_printable(), "{}", report.summary());
-        assert!(report.non_manifold_edges > 0, "the fixture has none: {}", report.summary());
+        assert!(report.is_printable(), "{:?}", report);
+        assert!(report.non_manifold_edges > 0, "the fixture has none: {:?}", report);
         let holds = std::f32::consts::PI * radius * radius * half * 2.0;
         let encloses: f32 = mesh
             .triangles
@@ -1035,11 +1013,6 @@ mod tests {
         let doubled = mesh.validate();
         assert_eq!(doubled.non_manifold_edges, 3, "the doubled face was not detected");
         assert!(
-            doubled.summary().contains("non manifold"),
-            "it is detected but not reported, so nobody would ever see it: {}",
-            doubled.summary()
-        );
-        assert!(
             doubled.is_printable(),
             "a non manifold edge blocked an export again -- see is_printable's doc comment \
              before changing this back"
@@ -1055,8 +1028,8 @@ mod tests {
             let (_, report) = volume.export_mesh();
             assert!(
                 report.is_printable(),
-                "voxel {voxel_size} did not export cleanly: {}",
-                report.summary()
+                "voxel {voxel_size} did not export cleanly: {:?}",
+                report
             );
         }
     }
@@ -1113,7 +1086,7 @@ mod tests {
         let names: Vec<&str> = bodies.iter().map(|(meta, _, _)| meta.name.as_str()).collect();
         assert_eq!(names, vec!["Body 1", "Body 2", "Body 4"], "display order was not kept");
         for (_, mesh, report) in &bodies {
-            assert!(report.is_printable(), "{}", report.summary());
+            assert!(report.is_printable(), "{:?}", report);
             assert!(!mesh.is_empty());
         }
         // The caller's arithmetic for the omitted count, which is the line the
@@ -1176,8 +1149,8 @@ mod tests {
         );
 
         let refusal = document_verdict(&bodies).expect_err("an empty body must refuse the export");
-        assert!(refusal.starts_with("Body 2"), "the refusal must name the body: {refusal}");
-        assert!(refusal.contains("nothing to export"), "{refusal}");
+        let NotExported::Unprintable { body, report } = refusal else { panic!("{refusal:?}") };
+        assert_eq!((body.as_str(), report.triangles), ("Body 2", 0));
     }
 
     #[test]
@@ -1189,12 +1162,12 @@ mod tests {
 
     /// Hiding everything is refused rather than silently writing an empty file.
     #[test]
-    fn a_document_with_every_body_hidden_is_refused_and_says_why() {
+    fn a_document_with_every_body_hidden_is_refused() {
         let doc = document_of(2);
         let bodies = doc.export_bodies(&vec![false; doc.node_count()]);
         assert!(bodies.is_empty());
         let refusal = document_verdict(&bodies).expect_err("there is nothing to write");
-        assert!(refusal.contains("every body is hidden"), "{refusal}");
+        assert_eq!(refusal, NotExported::EveryBodyHidden);
     }
 
     /// A folder row is not a body, so it is neither exported nor counted as

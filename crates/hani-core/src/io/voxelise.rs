@@ -335,43 +335,6 @@ pub struct VoxeliseReport {
     pub refined_from_mm: f32,
 }
 
-impl VoxeliseReport {
-    pub fn summary(&self) -> String {
-        let mut out = format!(
-            "{} triangles, {:.1} mm across, {} dense + {} uniform bricks",
-            self.triangles, self.longest_mm, self.dense_bricks, self.uniform_bricks
-        );
-        if (self.rescaled_by - 1.0).abs() > 1.0e-6 {
-            out.push_str(&format!(", rescaled {:.4}x", self.rescaled_by));
-        }
-        if self.lost_triangles > 0 {
-            let percent = 100.0 * self.lost_triangles as f64 / self.triangles.max(1) as f64;
-            out.push_str(&format!(
-                ", {percent:.1}% of the surface was thinner than a voxel and was lost"
-            ));
-        }
-        if self.isolated_sign_flips > 0 {
-            out.push_str(&format!(", {} isolated sign flips", self.isolated_sign_flips));
-        }
-        if self.filled_voxels > 0 {
-            out.push_str(&format!(", filled a sealed cavity of {} voxels", self.filled_voxels));
-        }
-        if self.refined_from_mm > 0.0 {
-            out.push_str(&format!(
-                ", built at {:.3} mm instead of {:.3} to keep walls thinner than a voxel",
-                self.voxel_mm, self.refined_from_mm
-            ));
-        }
-        if self.coarsened_from_mm > 0.0 {
-            out.push_str(&format!(
-                ", voxel coarsened {:.3} -> {:.3} mm to fit",
-                self.coarsened_from_mm, self.voxel_mm
-            ));
-        }
-        out
-    }
-}
-
 /// Build a volume from a mesh.
 ///
 /// Returns a volume with every brick already marked dirty, exactly as
@@ -2493,8 +2456,8 @@ mod tests {
         let (exported, report) = volume.export_mesh();
         assert!(
             report.is_printable(),
-            "the union is not printable: {} ({} triangles)",
-            report.summary(),
+            "the union is not printable: {:?} ({} triangles)",
+            report,
             exported.triangles.len()
         );
     }
@@ -2539,7 +2502,7 @@ mod tests {
         original.seed_sphere(Vec3::ZERO, 30.0);
         original.mark_everything_dirty();
         let (mesh, report) = original.export_mesh();
-        assert!(report.is_printable(), "the fixture is not printable: {}", report.summary());
+        assert!(report.is_printable(), "the fixture is not printable: {:?}", report);
 
         let (rebuilt, rebuilt_report) = voxelise(
             &mesh,
@@ -2607,11 +2570,7 @@ mod tests {
         for mesh in [unit_cube(), cube(Vec3::new(-3.0, -7.0, -2.0), Vec3::new(9.0, 1.0, 6.0))] {
             let (volume, _) = build(&mesh);
             let (_, report) = volume.export_mesh();
-            assert!(
-                report.is_printable(),
-                "an imported cube is not printable: {}",
-                report.summary()
-            );
+            assert!(report.is_printable(), "an imported cube is not printable: {:?}", report);
         }
     }
 

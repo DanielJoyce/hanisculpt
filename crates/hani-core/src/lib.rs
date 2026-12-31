@@ -115,7 +115,7 @@ pub use brush::{
     MoveStroke, Stamp, Symmetry, SymmetryFrame, lean_normal,
 };
 pub use clip::{ClipCounts, ClipPlane, CutAway, CutOutcome, Cutting};
-pub use export::{ExportMesh, ExportedBody, MeshReport, document_verdict};
+pub use export::{ExportMesh, ExportedBody, MeshReport, NotExported, document_verdict};
 pub use generate::{MAX_THICKNESS_VOXELS, MaskRecipe};
 pub use import::{ImportError, MESH_EXTENSIONS};
 pub use mask::{MaskBrick, MaskField, MaskFilter, MaskSlab, PROTECTED, UNMASKED};

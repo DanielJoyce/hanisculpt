@@ -1621,8 +1621,8 @@ mod tests {
             assert!(!mesh.triangles.is_empty(), "a part came out with no surface");
             assert!(
                 report.is_printable(),
-                "a part that shared its bricks with another did not come out closed: {}",
-                report.summary()
+                "a part that shared its bricks with another did not come out closed: {:?}",
+                report
             );
         }
     }

@@ -281,7 +281,7 @@ mod tests {
         // the fixture is drawn out along Y first.
         let volume = tall_model();
         let (mesh, report) = volume.export_mesh();
-        assert!(report.is_printable(), "{}", report.summary());
+        assert!(report.is_printable(), "{:?}", report);
 
         // Measured off the mesh rather than `world_bounds`, which is brick
         // quantised: these are the very points the file is written from, so the

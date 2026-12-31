@@ -810,8 +810,8 @@ fn a_rectangle_a_little_off_the_axis_meshes_whole() {
         assert_eq!(
             (report.non_manifold_edges, report.boundary_edges),
             (0, 0),
-            "{near_mm} mm: {}",
-            report.summary()
+            "{near_mm} mm: {:?}",
+            report
         );
     }
 }
