@@ -20,8 +20,8 @@ use super::super::test_support::{
 use super::super::{Hani, Tool};
 use super::{Heeds, State};
 use crate::message::{
-    MeasureMessage, Message, PaintTouch, PaintingMessage, PointerButton, PointerEvent,
-    StudioMessage, Workspace,
+    LayersMessage, MeasureMessage, Message, PaintTouch, PaintingMessage, PointerButton,
+    PointerEvent, StudioMessage, Workspace,
 };
 use crate::tablet::PenState;
 
@@ -193,33 +193,45 @@ fn move_reads_no_pattern() {
     assert!(!same_field(&drawn, &drawn_scales), "the fixture cannot see a pattern");
 }
 
-/// The airbrush with the X mirror on and off: the mirror planes are greyed
-/// on the bar, X is refused, and a press lays the same paint, to the bit.
-/// The loaded brush's stroke with the same mirror does not.
+/// The airbrush reads the mirrors (issue 448): they are live on the bar, X
+/// is heeded, and a press on one side lays on both, each the other's image to
+/// the bit.
 #[test]
-fn the_airbrush_reads_no_mirror() {
-    let sprayed = |touch: PaintTouch, mirrored: bool| {
-        let mut app = painting(PaintTouch::Loaded);
-        if mirrored {
-            update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
-            assert!(app.symmetry_settings().axis(MirrorAxis::X), "X did not go on");
+fn the_airbrush_is_mirrored() {
+    let mut app = painting(PaintTouch::Airbrush);
+    assert_eq!(app.takes().symmetry.on.bar, State::Live, "the airbrush's mirrors");
+    key_down(&mut app, "x");
+    assert!(app.symmetry_settings().axis(MirrorAxis::X), "X was refused");
+    press_once(&mut app, 60.0);
+    let laid = painted_cells(&app);
+    assert!(laid.iter().any(|(at, _)| at.x > 0), "nothing was sprayed");
+    let paint = app.doc.active_volume().paint();
+    for (at, rgba) in laid {
+        assert_eq!(paint.at(at * glam::IVec3::new(-1, 1, 1)), rgba, "the image of {at}");
+    }
+}
+
+/// A layer that is locked or hidden takes no paint of any touch, and each is
+/// told so in the same words (issue 448).
+#[test]
+fn every_touch_is_refused_by_a_locked_or_hidden_layer() {
+    for touch in PaintTouch::ALL {
+        for (hidden, said) in [(false, "is locked"), (true, "is hidden")] {
+            let mut app = painting(PaintTouch::Loaded);
+            stroke(&mut app, 0.0);
+            update(&mut app, Message::PaintTouchChosen(touch));
+            // A wash has a layer of its own, and it is the active one.
+            let layers = app.doc.active_volume().layers();
+            let (active, many) = (layers.active(), layers.len());
+            let refuse = if hidden { LayersMessage::Shown } else { LayersMessage::Locked };
+            update(&mut app, Message::Layers(refuse(active)));
+            let before = painted_cells(&app);
+            stroke(&mut app, 10.0);
+            assert!(app.status.contains(said), "{touch:?} said {}", app.status);
+            assert_eq!(app.doc.active_volume().layers().len(), many, "{touch:?} made a layer");
+            assert!(painted_cells(&app) == before, "{touch:?} painted a layer that {said}");
         }
-        update(&mut app, Message::PaintTouchChosen(touch));
-        if touch == PaintTouch::Airbrush {
-            assert_eq!(app.takes().symmetry.on.bar, State::Greyed, "the airbrush's mirrors");
-            key_down(&mut app, "x");
-            assert_eq!(app.symmetry_settings().axis(MirrorAxis::X), mirrored, "X was heeded");
-            press_once(&mut app, 60.0);
-        } else {
-            stroke(&mut app, 60.0);
-        }
-        painted_cells(&app)
-    };
-    let alone = sprayed(PaintTouch::Airbrush, false);
-    assert!(!alone.is_empty(), "the airbrush laid nothing");
-    assert_eq!(alone, sprayed(PaintTouch::Airbrush, true), "the airbrush was mirrored");
-    let loaded = sprayed(PaintTouch::Loaded, false);
-    assert_ne!(loaded, sprayed(PaintTouch::Loaded, true), "the fixture cannot see a mirror");
+    }
 }
 
 /// A Fill at two radii: the radius is greyed on every surface, `]` is
