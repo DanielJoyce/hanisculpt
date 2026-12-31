@@ -12,6 +12,7 @@ use crate::brush::{Brush, BrushDirection, BrushKind, Flip, MirrorAxis, Stamp, Sy
 use crate::paint::Finish;
 use crate::paint::ball::field_read_within;
 use crate::paint::catch::{Drybrush, Foam, Sponge};
+use crate::paint::spray::Spray;
 use crate::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
 use crate::testing::painted_cells;
 use crate::volume::Volume;
@@ -190,6 +191,70 @@ fn both_sides_of_a_plane_between_nodes_take_the_same_paint() {
 fn both_sides_of_a_plane_between_voxels_take_the_same_paint() {
     let y = Symmetry::OFF.with_axis(MirrorAxis::Y, true);
     both_sides_are_the_same(VOXEL, Vec3::Y * 3.5, Vec3::Y, y, 3.0);
+}
+
+/// The airbrush across each of those planes, beside it and over it (issue
+/// 448). On a block and not a ball, whose own symmetries would hide a spray
+/// that went the wrong way about.
+#[test]
+fn both_sides_take_the_same_spray() {
+    let y = Symmetry::OFF.with_axis(MirrorAxis::Y, true);
+    let xz = Symmetry::X.with_axis(MirrorAxis::Z, true);
+    for (voxel, about, mirrored, symmetry) in [
+        (VOXEL, Vec3::ZERO, Vec3::X, Symmetry::X),
+        (0.3, Vec3::X * 3.0, Vec3::X, Symmetry::X),
+        (VOXEL, Vec3::Y * 3.5, Vec3::Y, y),
+        (VOXEL, Vec3::Z, Vec3::new(1.0, 0.0, 1.0), xz),
+    ] {
+        let mut volume = rough(voxel, about, mirrored);
+        let bare = volume.paint().clone();
+        let centre = about * voxel;
+        let flips: Vec<VoxelFlip> = symmetry
+            .twins(centre)
+            .copies()
+            .iter()
+            .map(|flip| VoxelFlip::of(*flip, voxel).expect("voxels to voxels"))
+            .collect();
+        let red = Pigment { colour: [200, 30, 20], opacity: 0.8, ..Pigment::PLAIN };
+        let spray = Spray { pigment: red, radius: 2.0, overspray: true };
+        let along = Vec3::new(0.2, -0.1, -1.0).normalize();
+        for beside in [0.3, 4.0] {
+            let from = centre + Vec3::new(beside, beside, 0.0) - along * 14.0;
+            let at = crate::raycast(&volume, from, along, 30.0).expect("the block").position;
+            volume.spray(at, along, &spray, 0.7, symmetry, centre);
+        }
+        let mut changed = 0;
+        for (at, paint) in painted_cells(&volume, volume.paint()) {
+            for flip in &flips {
+                let image = flip.image(at);
+                assert_eq!(paint, volume.paint().at(image), "about {about}: {at} and {image}");
+            }
+            changed += usize::from(bare.at(at) != paint);
+        }
+        assert!(changed > 500, "about {about}: {changed} voxels changed");
+    }
+}
+
+/// A spray held on the plane is one spray and not two: it lays what it lays
+/// with no mirror. And radial copies are sprayed as well, each like the first.
+#[test]
+fn a_spray_and_its_twins_lay_the_strongest_and_not_the_sum() {
+    let sprayed = |at: Vec3, symmetry: Symmetry| {
+        let mut volume = Volume::new(0.5);
+        volume.seed_sphere(Vec3::ZERO, 10.0);
+        let red = Pigment { colour: [200, 30, 20], ..Pigment::PLAIN };
+        let spray = Spray { pigment: red, radius: 3.0, overspray: true };
+        volume.spray(at * 10.0, -at, &spray, 0.5, symmetry, Vec3::ZERO);
+        volume
+    };
+    let (alone, mirrored) = (sprayed(Vec3::Z, Symmetry::OFF), sprayed(Vec3::Z, Symmetry::X));
+    let cells = painted_cells(&alone, alone.paint());
+    assert!(!cells.is_empty());
+    assert_eq!(cells, painted_cells(&mirrored, mirrored.paint()));
+
+    let round = sprayed(Vec3::Z, Symmetry::OFF.with_radial(4, MirrorAxis::Y));
+    let four = [IVec3::Z, IVec3::X, IVec3::NEG_Z, IVec3::NEG_X].map(|at| round.paint().at(at * 20));
+    assert!(four[0][3] > 0 && four.iter().all(|paint| *paint == four[0]), "{four:?}");
 }
 
 /// Across two planes at once.

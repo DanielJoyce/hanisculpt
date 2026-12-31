@@ -181,7 +181,7 @@ impl Hani {
     fn move_to(&mut self, pixel: Vec2, start: bool) {
         let brush = self.effective_brush();
         let profile = self.profile_for(brush);
-        let pressure = self.tablet.stamp_pressure(self.pressure_enabled, self.pressure_curve);
+        let pressure = self.pen_pressure();
         let started = Instant::now();
 
         // The anchor is the one thing that needs the surface, and it is taken
@@ -416,7 +416,7 @@ impl Hani {
             self.stroke.advance(point, spacing, &mut self.stamp_centres);
         }
 
-        let pressure = self.tablet.stamp_pressure(self.pressure_enabled, self.pressure_curve);
+        let pressure = self.pen_pressure();
         // `self.brush` and not `effective_brush`: shift means Blur here, and
         // asking for the effective brush would hand the mask painter Smooth's
         // kind, which it does not read, and Smooth's strength, which it must
@@ -468,6 +468,12 @@ impl Hani {
     /// the paint that is there (`hani_core::paint::stroke`, `Mode::Erase`).
     fn paint_to(&mut self, pixel: Vec2, direction: BrushDirection, start: bool) {
         let Some(point) = self.surface_under(pixel) else {
+            // The airbrush goes with the pointer, and sprays nothing there:
+            // left where it was, it went on spraying the edge it had gone
+            // over (issue 448).
+            if !start && self.painting.airbrush.is_held() {
+                self.airbrush_to(pixel, direction, start);
+            }
             return;
         };
         // The eyedropper, before anything is armed: taking a colour is not
@@ -496,6 +502,13 @@ impl Hani {
             return;
         }
         self.arm_recorder();
+        // A fill is not a stroke: the paint is poured where the pointer is.
+        // See `app/painting.rs`.
+        if touch == PaintTouch::Fill {
+            self.pour_colour(point, direction);
+            self.remesh_dirty();
+            return;
+        }
 
         let started = Instant::now();
         self.stamp_centres.clear();
@@ -506,19 +519,12 @@ impl Hani {
             self.stroke.advance(point, spacing, &mut self.stamp_centres);
         }
 
-        // A fill is not a stroke: the paint is poured where the pointer is.
-        // See `app/painting.rs`.
-        if touch == PaintTouch::Fill {
-            self.pour_colour(point, direction);
-            self.remesh_dirty();
-            return;
-        }
         let lean = self.pen_lean();
         let tangent = self.stroke.direction().unwrap_or(Vec3::ZERO);
         // Pressure scales what a stamp lays (`hani_core::paint::stroke`),
-        // and it can size the brush: see `app/studio.rs`.
-        let pressure = self.tablet.stamp_pressure(self.pressure_enabled, self.pressure_curve);
-        let brush = self.studio.sized(self.effective_brush(), pressure);
+        // and it can size the brush: see `app/paint_hand.rs`.
+        let pressure = self.pen_pressure();
+        let hand = self.paint_hand(direction, pressure);
 
         for index in 0..self.stamp_centres.len() {
             let centre = self.stamp_centres[index];
@@ -529,14 +535,14 @@ impl Hani {
                 .with_tangent(tangent);
             // Smooth lays no colour, so none of what a colour is laid by.
             if touch == PaintTouch::Smooth {
-                let symmetry = self.framed_symmetry();
                 let volume = self.doc.active_volume_mut();
                 let stroke = &mut self.painting.stroke;
+                let super::paint_hand::PaintHand { brush, symmetry, .. } = hand;
                 stroke.smooth_symmetric(volume, &brush, &stamp, symmetry, MIRROR_CENTRE);
                 continue;
             }
             // A stamp of the colour brush. See `app/painting.rs`.
-            self.lay_colour(&brush, &stamp, direction, start && index == 0);
+            self.lay_colour(&hand, &stamp, start && index == 0);
         }
 
         self.perf.stamps = self.stamp_centres.len();
@@ -621,7 +627,7 @@ impl Hani {
         // Sampled once for the whole event rather than per stamp: the pen has
         // not moved between the stamps that one pointer event interpolates, so
         // re-reading it would only add jitter.
-        let pressure = self.tablet.stamp_pressure(self.pressure_enabled, self.pressure_curve);
+        let pressure = self.pen_pressure();
         let brush = self.effective_brush();
 
         {

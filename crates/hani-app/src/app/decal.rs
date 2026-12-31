@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 use glam::Vec2;
-use hani_core::paint::decal::{BuiltInPicture, Dab, Picture};
+use hani_core::paint::decal::{BuiltInPicture, Dab, DabPaint, Picture};
 use hani_core::{Change, Entry, NodeId};
 use iced::widget::{button, column, row, text, text_input};
 use iced::{Element, Length, Task};
@@ -539,11 +539,13 @@ impl Hani {
             // on a new decal layer: a near-black stamp.
             let finish = self.stamps_a_finish();
             let add = hani_core::BrushDirection::Add;
-            let stamp = self
-                .painting
-                .decal
-                .as_stamp
-                .then(|| if finish { self.pigment(add) } else { self.painting.pigment(add) });
+            let paint = if !self.painting.decal.as_stamp {
+                DabPaint::Own { opacity: self.painting.opacity }
+            } else if finish {
+                DabPaint::Stamp(self.pigment(add))
+            } else {
+                DabPaint::Stamp(self.painting.pigment(add))
+            };
             let dab = Dab {
                 at,
                 along,
@@ -552,7 +554,7 @@ impl Hani {
                 size: self.brush.radius * 2.0,
                 turn: 0.0,
                 soft: self.painting.decal.soft,
-                stamp,
+                paint,
             };
             let (dabs, preview) = self.decal_and_twins(&dab);
             self.painting.decal.gesture =
@@ -654,8 +656,8 @@ impl Hani {
         let held = self.painting.decal.held();
         let picture = &held.picture;
         // In the slots' colours as they are set, as the dab lays it.
-        let slotted = match (&held.slots, dab.stamp) {
-            (Some(slots), None) => Some((slots, held.inks_on(0))),
+        let slotted = match (&held.slots, dab.paint) {
+            (Some(slots), DabPaint::Own { .. }) => Some((slots, held.inks_on(0))),
             _ => None,
         };
         let finish = self.stamps_a_finish();
@@ -946,6 +948,49 @@ mod tests {
         );
         dab(&mut app, Vector { x: CENTRE.x + 2.0, y: CENTRE.y });
         assert_eq!(app.doc.active_volume().layers().len(), 2, "a second dab made another layer");
+    }
+
+    /// A picture in its own colours is laid, and drawn before it is, by the
+    /// opacity, in slots and out of them (issue 448).
+    #[test]
+    fn a_decal_in_its_own_colours_is_as_opaque_as_is_set() {
+        for slotted in [true, false] {
+            let laid = |opacity: f32| {
+                let mut app = app();
+                if !slotted {
+                    app.painting.decal.held_mut().expect("a picture").slots = None;
+                }
+                update(
+                    &mut app,
+                    Message::Painting(crate::message::PaintingMessage::Opacity(opacity)),
+                );
+                let button = PointerButton::Left;
+                let press = PointerEvent::Pressed { button, position: CENTRE, size: SIZE };
+                update(&mut app, Message::Pointer(press));
+                let to = CENTRE + Vector::new(40.0, 0.0);
+                update(
+                    &mut app,
+                    Message::Pointer(PointerEvent::Moved { position: to, size: SIZE }),
+                );
+                update(&mut app, Message::Frame);
+                let drawn = &app.painting.decal.gesture.as_ref().expect("a decal").preview;
+                let drawn = drawn.iter().map(|(_, colour)| colour[3]).fold(0.0, f32::max);
+                update(&mut app, Message::Pointer(PointerEvent::Released { button }));
+                (
+                    drawn,
+                    crate::app::test_support::most_covered(&crate::app::test_support::painted(
+                        &app,
+                    )),
+                )
+            };
+            let ((whole_drawn, whole), (half_drawn, half)) = (laid(1.0), laid(0.5));
+            assert_eq!(whole, 255, "slotted {slotted}");
+            assert!(half.abs_diff(128) <= 2, "slotted {slotted}: half laid {half}");
+            assert!(
+                (half_drawn * 2.0 - whole_drawn).abs() < 0.02,
+                "slotted {slotted}: {half_drawn}"
+            );
+        }
     }
 
     /// Dragged out in either view, from any side and any way, the picture's

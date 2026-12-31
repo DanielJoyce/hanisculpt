@@ -3,10 +3,10 @@
 //! Tests of a decal read as slots of flat colour, and dabbed in them:
 //! `paint/decal_slots.rs`, and [`Volume::dab_slots`] in `paint/decal.rs`.
 
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 use proptest::prelude::*;
 
-use super::decal::{BuiltInPicture, Dab, Picture};
+use super::decal::{BuiltInPicture, Dab, DabPaint, Picture};
 use super::decal_slots::{
     FLAT, FLAT_OFF, MAX_SLOTS, MOST_OFF, OFF, SlotInk, Slots, candidates_of, oklab, steady_weights,
 };
@@ -151,7 +151,7 @@ fn front(size: f32) -> Dab {
         size,
         turn: 0.0,
         soft: 0.0,
-        stamp: None,
+        paint: DabPaint::OWN,
     }
 }
 
@@ -337,6 +337,31 @@ fn a_metallic_slot_lays_metal_there_and_not_elsewhere() {
     volume.drain_dirty(|_| {});
     assert_eq!(volume.display_paint().at(left), BARE);
     assert_eq!(volume.display_paint().at(right), BARE);
+}
+
+/// At half opacity, half of the picture is on the model, on whichever layer
+/// each slot is and across the soft edge between two, and it is drawn so
+/// before it is laid (issue 448).
+#[test]
+fn slots_at_half_opacity_are_half_the_picture_on_every_layer() {
+    let picture = bands(&[PALETTE[2], PALETTE[0], PALETTE[3]], 0.4, 2.0, false);
+    let slots = Slots::read(&picture).expect("slotted");
+    let mut volume = ball();
+    let own = volume.add_layer("Decal: test", Blend::Normal).expect("a layer");
+    let over = volume.add_layer("Decal: test, over", Blend::Normal).expect("a layer");
+    let mut inks = as_filed(&slots, own);
+    inks[0].layer = over;
+    volume.begin_stroke();
+    let dab = Dab { paint: DabPaint::Own { opacity: 0.5 }, ..front(8.0) };
+    volume.dab_slots(&slots, &inks, &[dab]);
+    let _ = volume.end_stroke();
+    volume.drain_dirty(|_| {});
+    for x in -6..=6 {
+        let laid = volume.display_paint().at(IVec3::new(x, 0, 19))[3];
+        assert!(laid.abs_diff(128) <= 2, "{x}: {laid}");
+    }
+    let (_, shown) = dab.shows_slots(&slots, &inks, Vec2::splat(0.5));
+    assert!((shown - 0.5).abs() < 0.01, "drawn at {shown}");
 }
 
 /// The palette's colours `chosen`, each channel moved by its own three of

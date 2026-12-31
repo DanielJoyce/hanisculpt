@@ -9,20 +9,23 @@
 //! flow, times the pen's pressure. The spot is the brush's radius where
 //! the surface is as far from the camera as what the camera turns about,
 //! and wider further away, as an airbrush held back sprays wider; in an
-//! orthographic view it is the brush's radius everywhere.
+//! orthographic view it is the brush's radius everywhere. *Size from
+//! pressure* sizes it as it sizes every brush, the ring is as big as the spot
+//! at full pressure, and it is mirrored as they are (issue 448).
 //!
 //! The sizes are radii in millimetres a painter knows by their brush:
 //! five for a brush, and the drybrush's own three.
 
-use hani_core::BrushDirection;
 use hani_core::paint::spray::Spray;
+use hani_core::{Brush, BrushDirection};
 use web_time::Instant;
 
 use glam::{Vec2, Vec3};
 use iced::Element;
 use iced::widget::{checkbox, column};
 
-use super::Hani;
+use super::paint_hand::PaintHand;
+use super::{Hani, MIRROR_CENTRE};
 use crate::message::{AirbrushMessage, Message, PaintTouch};
 use crate::theme;
 
@@ -106,14 +109,19 @@ impl Hani {
             return;
         }
         let seconds = self.since_the_last_spray();
-        let steps = match (was.and_then(|at| self.surface_under(at)), self.surface_under(pixel)) {
-            (Some(from), Some(to)) => {
-                let half_spot = (self.brush.radius * 0.5).max(1e-3);
-                ((from.distance(to) / half_spot).ceil() as usize).clamp(1, MOST_STEPS)
-            }
-            _ => 1,
-        };
         let from = was.unwrap_or(pixel);
+        let brush = self.studio.sized(self.effective_brush(), self.pen_pressure());
+        let half_spot = |at: Vec3| (self.spot_at(&brush, at).radius * 0.5).max(1e-3);
+        // Where one end is off the body, by what a pixel is at the other.
+        let spots = match (self.surface_under(from), self.surface_under(pixel)) {
+            (Some(from), Some(to)) => from.distance(to) / half_spot(from).min(half_spot(to)),
+            (Some(at), None) | (None, Some(at)) => {
+                let moved = from.distance(pixel);
+                moved * self.camera.world_per_pixel(at, self.viewport_size.y) / half_spot(at)
+            }
+            (None, None) => 1.0,
+        };
+        let steps = (spots.ceil() as usize).clamp(1, MOST_STEPS);
         for step in 1..=steps {
             let along = step as f32 / steps as f32;
             self.painting.airbrush.held = Some((from.lerp(pixel, along), direction));
@@ -154,25 +162,26 @@ impl Hani {
         let Some((pixel, direction)) = self.painting.airbrush.held else {
             return;
         };
-        let (origin, ray) = self.ray_through(pixel);
-        let Some(at) = self
-            .doc
-            .pick_body(self.doc.active(), origin, ray, self.camera.reach())
-            .map(|hit| hit.position)
-        else {
+        let Some(at) = self.surface_under(pixel) else {
             return;
         };
-        let spread = self.spray_spread(at);
-        let pressure = self.tablet.stamp_pressure(self.pressure_enabled, self.pressure_curve);
+        let (_, ray) = self.ray_through(pixel);
+        let pressure = self.pen_pressure();
+        let PaintHand { brush, pigment, symmetry } = self.paint_hand(direction, pressure);
         let spray = Spray {
-            pigment: self.pigment(direction),
-            radius: self.brush.radius * spread,
+            pigment,
+            radius: self.spot_at(&brush, at).radius,
             overspray: self.painting.airbrush.overspray,
         };
         let amount = self.painting.airbrush.flow * seconds * pressure;
-        let ray: Vec3 = ray;
-        self.doc.active_volume_mut().spray(at, ray, &spray, amount);
+        let volume = self.doc.active_volume_mut();
+        volume.spray(at, ray, &spray, amount, symmetry, MIRROR_CENTRE);
         self.remesh_dirty();
+    }
+
+    /// `brush` as big as the airbrush sprays with it at `at`.
+    pub(super) fn spot_at(&self, brush: &Brush, at: Vec3) -> Brush {
+        Brush { radius: brush.radius * self.spray_spread(at), ..*brush }
     }
 
     /// How much wider the spray is at `at` than at the view's target: as
@@ -310,6 +319,77 @@ mod tests {
             .max()
             .unwrap_or(0);
         assert!(around > 0, "the middle of the sweep took no paint");
+    }
+
+    fn move_to(app: &mut Hani, position: Vector) {
+        update(app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));
+        update(app, Message::Frame);
+    }
+
+    /// The pointer gone off the model, the airbrush sprays nothing, and come
+    /// back it sprays again. It went on spraying where the pointer had last
+    /// been on the model (issue 448).
+    #[test]
+    fn off_the_model_the_airbrush_sprays_nothing() {
+        let mut app = app();
+        press(&mut app);
+        let off = Vector { x: 2.0, y: 2.0 };
+        assert!(app.surface_under(Vec2::new(off.x, off.y)).is_none(), "the fixture");
+        move_to(&mut app, off);
+        let left = coverage(&app);
+        app.spray_for(0.2);
+        assert_eq!(coverage(&app), left, "it sprayed with the pointer off the model");
+        move_to(&mut app, CENTRE);
+        app.spray_for(0.2);
+        assert!(coverage(&app) > left, "it did not spray again");
+    }
+
+    /// *Size from pressure* sizes the spot, and pressure is its flow as well
+    /// (issue 448).
+    #[test]
+    fn pressure_sizes_the_spot_where_it_sizes_the_brush() {
+        let sprayed = |share: f32, pressure: f32| {
+            let mut app = app();
+            app.studio.size_from_pressure = share;
+            app.painting.airbrush.overspray = false;
+            let pen = crate::tablet::PenState {
+                in_proximity: true,
+                pressure,
+                ..crate::tablet::PenState::NONE
+            };
+            update(&mut app, Message::PenSample(pen));
+            press(&mut app);
+            update(&mut app, Message::PenSample(pen));
+            app.spray_for(0.2);
+            app
+        };
+        let cells = |app: &Hani| crate::app::test_support::covered_voxels(app);
+        let (whole, sized) = (sprayed(0.0, 0.5), sprayed(1.0, 0.5));
+        assert!(cells(&sized) > 0 && cells(&sized) * 2 < cells(&whole), "the spot was not sized");
+        assert!(coverage(&sprayed(0.0, 1.0)) > coverage(&whole), "pressure is not the flow");
+    }
+
+    /// The ring is as big as the spot, which is narrower nearer than what the
+    /// view turns about (issue 448).
+    #[test]
+    fn the_ring_is_the_size_of_the_spot() {
+        let mut app = app();
+        let ringed = |app: &mut Hani, touch: PaintTouch| {
+            update(app, Message::PaintTouchChosen(touch));
+            move_to(app, CENTRE);
+            let at = app.hover.expect("the pointer is over the ball");
+            app.refresh_overlay();
+            // Drawn into the buffer that is out, and taken back.
+            let mut ring = hani_gpu::OverlayBatch::default();
+            app.shared.swap_overlay(&mut ring);
+            let across = |vertex: &hani_gpu::OverlayVertex| at.distance(vertex.position.into());
+            (at, ring.lines.iter().map(across).fold(0.0, f32::max))
+        };
+        let (_, brush) = ringed(&mut app, PaintTouch::Loaded);
+        let (at, spot) = ringed(&mut app, PaintTouch::Airbrush);
+        let spread = app.spray_spread(at);
+        assert!(spread < 0.95, "the fixture: {spread}");
+        assert!((spot / brush - spread).abs() < 0.03, "{spot} of {brush}, at {spread}");
     }
 
     /// What a frame of the airbrush and a move of a loaded brush cost, by
