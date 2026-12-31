@@ -67,6 +67,7 @@ use std::sync::Arc;
 use hani_core::brush::alpha::{Alpha, BuiltIn};
 
 use super::Hani;
+use super::status::Status;
 use super::studio::StudioState;
 use crate::message::{LoadedStamp, StudioMessage, Workspace};
 
@@ -204,7 +205,8 @@ impl Hani {
                 let asked = self.studio.asked.take().unwrap_or(open);
                 match read {
                     Some(Ok(loaded)) if asked != open => {
-                        self.status = self.studio.loaded_for_the_other(loaded.clone());
+                        self.status =
+                            Status::told(self.studio.loaded_for_the_other(loaded.clone()));
                         true
                     }
                     // For the open bench, or dismissed, or not a picture:

@@ -75,6 +75,7 @@ use hani_core::combine::{BoolOp, BoolState, MOST_BLEND_HALVES};
 use hani_core::{Change, Entry, NodeId, Volume};
 
 use super::set_down::Goes;
+use super::status::Status;
 use super::{BodyInHand, Hani};
 use crate::message::Workspace;
 
@@ -124,7 +125,7 @@ impl Hani {
         let no_next_press = self.placing_in().is_none();
         if self.doc.node_count() + 2 > hani_core::MAX_NODES {
             self.status =
-                "could not place it: the document holds as many rows as it can".to_string();
+                Status::refused("could not place it: the document holds as many rows as it can");
             return;
         }
         // The folder takes the body's own name, which the bake gives the
@@ -133,10 +134,10 @@ impl Hani {
         let folder_name =
             self.doc.node(target).map_or_else(|| self.next_group_name(), |node| node.name.clone());
         let Some((folder, mut changes)) = self.doc.group(target, folder_name) else {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "could not place it: {} folders deep is as far as the panel goes",
                 hani_core::MAX_DEPTH
-            );
+            ));
             return;
         };
         let (Some(at), Some(depth)) =
@@ -186,7 +187,7 @@ impl Hani {
         };
         let why = refused.then(|| self.status.clone());
         self.commit(Entry::new(changes), BodyInHand::Was(active), done);
-        self.status = why.unwrap_or(says);
+        self.status = why.unwrap_or_else(|| Status::told(says));
         self.remesh_dirty();
         // The rows changed: see `finish_placed`.
         self.publish_visibility();

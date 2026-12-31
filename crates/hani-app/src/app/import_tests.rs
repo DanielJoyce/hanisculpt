@@ -78,8 +78,8 @@ fn a_mesh_that_cannot_be_read_reports_and_changes_nothing() {
     update(&mut app, Message::ImportLoaded(payload));
 
     assert!(
-        app.status.contains("could not"),
-        "the failure does not contain the substring the header colours as an error: {}",
+        app.status.is_a_refusal() && app.status.contains("could not import"),
+        "the failure is not said as one: {}",
         app.status
     );
     assert_eq!(

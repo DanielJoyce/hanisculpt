@@ -33,12 +33,12 @@ fn a_refused_picture_is_said_one_way_wherever_it_was_picked() {
     update(&mut app, Message::Reference(ReferenceMessage::Loaded(onto, Some(taken))));
     assert_eq!(app.status, format!("could not read the picture: {said}"));
 
-    app.status.clear();
+    app.status = Status::default();
     let taken = super::decal::taken_from(Err(refused()), None);
     update(&mut app, Message::Decal(DecalMessage::TakenIn(Some(taken))));
     assert_eq!(app.status, format!("could not read the picture: {said}"));
 
-    app.status.clear();
+    app.status = Status::default();
     let why = super::brush_pictures::taken_from(Err(refused())).expect_err("refused");
     update(&mut app, Message::Studio(StudioMessage::StampImageLoaded(Some(Err(why)))));
     assert_eq!(app.status, format!("that picture cannot be a stamp: {said}"));
@@ -54,12 +54,12 @@ fn said_by_each(picked: impl Fn() -> Result<Picked, Refused>) -> String {
     update(&mut app, Message::Reference(ReferenceMessage::Loaded(onto, Some(taken))));
     let reference = app.status.strip_prefix("could not read the picture: ").map(str::to_string);
 
-    app.status.clear();
+    app.status = Status::default();
     let taken = super::decal::taken_from(picked(), None);
     update(&mut app, Message::Decal(DecalMessage::TakenIn(Some(taken))));
     let decal = app.status.strip_prefix("could not read the picture: ").map(str::to_string);
 
-    app.status.clear();
+    app.status = Status::default();
     let why = super::brush_pictures::taken_from(picked()).expect_err("refused");
     update(&mut app, Message::Studio(StudioMessage::StampImageLoaded(Some(Err(why)))));
     let stamp = app.status.strip_prefix("that picture cannot be a stamp: ").map(str::to_string);
@@ -133,7 +133,7 @@ fn a_picture_taken_in_is_named_clean_on_the_status_line() {
     assert_eq!(app.status, format!("{} on the front plane", crate::files::shown(&name)));
     clean(&app.status);
 
-    app.status.clear();
+    app.status = Status::default();
     let taken = super::decal::taken_from(picked(), None);
     update(&mut app, Message::Decal(DecalMessage::TakenIn(Some(taken))));
     assert!(

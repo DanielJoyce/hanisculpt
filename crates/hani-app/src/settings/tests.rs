@@ -566,28 +566,22 @@ fn a_file_that_may_not_be_read_at_the_write_is_not_written_over() {
 }
 
 /// A backend that finds its file unreadable is never asked to write it,
-/// and the store remembers why its last keep left something owed until a
-/// keep leaves nothing.
+/// and one that refuses a write says so.
 #[test]
-fn what_was_not_read_is_never_written_and_the_last_refusal_is_remembered() {
+fn what_was_not_read_is_never_written_and_a_refused_write_is_said() {
     let backend = Rc::new(Fickle::default());
     let ours = "format = 1\ndock.width = 400\n";
     backend.files.write(&SETTINGS, ours).expect("memory refuses nothing");
     backend.unread.set(true);
     let mut settings = Settings::over(backend.clone());
     assert_eq!(settings.get(&DOCK_WIDTH), *DOCK_WIDTH.default(), "what was not read was read");
-    assert_eq!(settings.unkept(), None);
     settings.set(&PERSPECTIVE, false);
     let unread = Unkept::Unread("settings.conf could not be read: a fault".to_string());
     assert_eq!(settings.keep(), Err(unread.clone()));
     assert_eq!(unread.to_string(), "settings not kept: settings.conf could not be read: a fault");
     assert_eq!(backend.writes.get(), 0, "the backend was asked to write over what it did not read");
-    assert_eq!(settings.unkept(), Some(&unread));
-    // A copy made while something is owed remembers the same.
-    assert_eq!(settings.clone().unkept(), Some(&unread));
     backend.unread.set(false);
     settings.keep().expect("kept");
-    assert_eq!(settings.unkept(), None, "a refusal was remembered past the keep that mended it");
     assert_eq!(
         file(&backend.files),
         "format = 1\ndock.width = 400\nview.perspective = false\n",
@@ -595,8 +589,7 @@ fn what_was_not_read_is_never_written_and_the_last_refusal_is_remembered() {
     );
     backend.refuses.set(true);
     settings.set(&PERSPECTIVE, true);
-    let refused = settings.keep().expect_err("a refused write was not said");
-    assert_eq!(settings.unkept(), Some(&refused));
+    settings.keep().expect_err("a refused write was not said");
 }
 
 /// A file that begins with a byte-order mark is ours all the same: it is

@@ -39,6 +39,7 @@ use hani_core::BrushKind;
 use iced::{Task, Vector};
 
 use super::phases::{self, Frame};
+use super::status::Status;
 use super::{DragKind, Hani};
 use crate::camera::Lens;
 use crate::message::{Message, PointerButton, PointerEvent, StudioMessage};
@@ -596,7 +597,7 @@ impl Hani {
         }
         self.phases.flush();
         self.replay.finished = frames;
-        self.status = "the replay is over: its table is on the terminal".to_string();
+        self.status = Status::told("the replay is over: its table is on the terminal");
         if !player.then_quit {
             return Task::none();
         }

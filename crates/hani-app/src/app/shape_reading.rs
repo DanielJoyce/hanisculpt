@@ -37,6 +37,7 @@ use hani_core::paint::ball::relief_in_background;
 use hani_core::paint::stroke::WaitingStamp;
 
 use super::Hani;
+use super::status::Status;
 use crate::message::Message;
 
 /// What the status line says while a stamp or a film waits for the shape.
@@ -60,7 +61,7 @@ pub(super) struct Waiting {
     /// The status line has said [`READING`] for this wait, and what it
     /// said before. Kept until nothing waits, though the line may say
     /// something else by then: one wait says it once.
-    said: Option<String>,
+    said: Option<(Status, Status)>,
 }
 
 impl Waiting {
@@ -179,7 +180,7 @@ impl Hani {
         if films_wait {
             // Films elsewhere go on waiting, and that has been said: what the
             // message that ended this stroke is about to say stays.
-            self.painting.waiting.said = Some(self.status.clone());
+            self.painting.waiting.said = Some((self.status.clone(), self.status.clone()));
         }
     }
 
@@ -233,15 +234,17 @@ impl Hani {
     }
 
     fn say_the_shape_is_read(&mut self) {
-        if self.status != READING {
-            let before = std::mem::replace(&mut self.status, READING.to_string());
-            self.painting.waiting.said = Some(before);
+        let says_so = |(reading, _): &(Status, Status)| self.status.is(reading);
+        if !self.painting.waiting.said.as_ref().is_some_and(says_so) {
+            let reading = Status::told(READING);
+            let before = std::mem::replace(&mut self.status, reading.clone());
+            self.painting.waiting.said = Some((reading, before));
         }
     }
 
     fn done_reading_the_shape(&mut self) {
-        if let Some(before) = self.painting.waiting.said.take()
-            && self.status == READING
+        if let Some((reading, before)) = self.painting.waiting.said.take()
+            && self.status.is(&reading)
         {
             self.status = before;
         }

@@ -81,6 +81,7 @@ use iced::Task;
 
 use super::dropped_drag::Ending;
 use super::lost_card::Lendable;
+use super::status::Status;
 use super::tool_own::Comes;
 use super::{Document, DragKind, Hani, PendingAction};
 use crate::message::Message;
@@ -172,16 +173,16 @@ impl Hani {
     /// frame in place of from each feature, and the flush above already
     /// pays what is left at a close.
     pub(super) fn keep_settings(&mut self) -> bool {
-        let said = self.settings.unkept().map(ToString::to_string);
         match self.settings.keep() {
             Ok(()) => {
-                if said.is_some_and(|said| said == self.status) {
-                    self.status.clear();
+                if self.said.unkept.take().is_some_and(|said| said.is(&self.status)) {
+                    self.status = Status::default();
                 }
                 true
             }
             Err(unkept) => {
-                self.status = unkept.to_string();
+                self.status = Status::refused(unkept.to_string());
+                self.said.unkept = Some(self.status.clone());
                 false
             }
         }

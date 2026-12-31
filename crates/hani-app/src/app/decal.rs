@@ -37,6 +37,7 @@ use iced::{Element, Length, Task};
 use super::Hani;
 use super::decal_slots::{Held, KeptAt};
 use super::layers::Before;
+use super::status::Status;
 use crate::message::{DecalMessage, DecalPick, Message, PaintTouch, TakenPicture};
 use crate::theme;
 
@@ -371,7 +372,7 @@ impl Hani {
             }
             DecalMessage::TakenIn(None) => {}
             DecalMessage::TakenIn(Some(Err(why))) => {
-                self.status = format!("could not read the picture: {why}");
+                self.status = Status::refused(format!("could not read the picture: {why}"));
             }
             DecalMessage::NameTyped(name) => decal.typed = Some(name),
             DecalMessage::Renamed => self.rename_the_decal(),
@@ -390,10 +391,10 @@ impl Hani {
                 decal.chosen = DecalPick::Own(decal.own.len() - 1);
                 let name = crate::files::shown(&name);
                 self.status = match (kept, slots) {
-                    (Err(why), _) => crate::files::not_kept(name, why),
-                    (Ok(()), 0) => format!("took in {name}, in its own colours"),
-                    (Ok(()), 1) => format!("took in {name}, one slot"),
-                    (Ok(()), n) => format!("took in {name}, {n} slots"),
+                    (Err(why), _) => Status::refused(crate::files::not_kept(name, why)),
+                    (Ok(()), 0) => Status::told(format!("took in {name}, in its own colours")),
+                    (Ok(()), 1) => Status::told(format!("took in {name}, one slot")),
+                    (Ok(()), n) => Status::told(format!("took in {name}, {n} slots")),
                 };
             }
             DecalMessage::SlotGiven(_) | DecalMessage::SlotsReset => {
@@ -416,7 +417,7 @@ impl Hani {
         if let Some(directory) = &decal.directory
             && let Err(why) = own_pictures::remove(directory, &name)
         {
-            self.status = format!("{shown} not removed: {why}");
+            self.status = Status::refused(format!("{shown} not removed: {why}"));
             return;
         }
         decal.own.remove(at);
@@ -425,7 +426,7 @@ impl Hani {
             0 => DecalPick::BuiltIn(BuiltInPicture::Star),
             left => DecalPick::Own(at.min(left - 1)),
         };
-        self.status = format!("{shown} removed");
+        self.status = Status::told(format!("{shown} removed"));
     }
 
     /// The picture chosen called what was typed, its file and its slots'
@@ -460,9 +461,9 @@ impl Hani {
                 let held = &mut decal.own[at];
                 held.name = to.clone();
                 held.kept = KeptAt::Own(to.clone());
-                format!("{from} is called {to} now")
+                Status::told(format!("{from} is called {to} now"))
             }
-            Err(why) => format!("{from} not renamed: {why}"),
+            Err(why) => Status::refused(format!("{from} not renamed: {why}")),
         };
     }
 

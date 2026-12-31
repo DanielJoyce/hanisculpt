@@ -191,7 +191,7 @@ fn a_settings_file_not_ours_to_write_is_left_as_it_is_and_the_status_line_says_w
         assert_eq!(app.settings.get(&FIELD_OF_VIEW), *FIELD_OF_VIEW.default());
         let mut said = Vec::new();
         for change in changes() {
-            app.status.clear();
+            app.status = Status::default();
             for message in change {
                 update(&mut app, message);
             }
@@ -244,7 +244,7 @@ fn a_keep_that_succeeds_takes_the_refusal_off_the_status_line() {
         update(&mut app, message);
     }
     assert_eq!(app.status, refusal);
-    app.status = "Saved".to_string();
+    app.status = Status::told("Saved");
     std::fs::write(&file, "format = 1\n").expect("the file, mended");
     for message in lens {
         update(&mut app, message);
@@ -273,7 +273,7 @@ fn a_write_that_fails_is_said_on_the_status_line_and_is_still_owed() {
     }
     let mut said = Vec::new();
     for change in changes() {
-        app.status.clear();
+        app.status = Status::default();
         for message in change {
             update(&mut app, message);
         }
@@ -305,7 +305,7 @@ fn a_folder_where_the_file_goes_is_said_on_the_status_line_and_is_still_owed() {
     let mut app = app_over(places.clone());
     let mut said = Vec::new();
     for change in changes() {
-        app.status.clear();
+        app.status = Status::default();
         for message in change {
             update(&mut app, message);
         }

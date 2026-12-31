@@ -186,6 +186,7 @@ walk! {
     Message::LongWorkStopped => Message::LongWorkStopped,
     Message::Help(_) => Message::Help(HelpMessage::Opened),
     Message::About(_) => Message::About(true),
+    Message::Licence(_) => Message::Licence(true),
     Message::Boolean(_) => Message::Boolean(BooleanMessage::SoftDone),
     Message::GraphicsNamed(_) => Message::GraphicsNamed(String::new()),
     Message::Kept(_) => Message::Kept(KeptMessage::Host(String::new())),

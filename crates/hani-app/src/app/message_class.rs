@@ -537,6 +537,7 @@ impl Message {
             | Message::LongWorkStopped
             | Message::Help(..)
             | Message::About(..)
+            | Message::Licence(..)
             | Message::Boolean(..)
             | Message::Kept(..)
             | Message::Lighting(..)

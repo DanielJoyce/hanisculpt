@@ -37,6 +37,7 @@ use iced::widget::{button, column, container, image, pick_list, row, text, text_
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
+use super::status::Status;
 use crate::icon;
 use crate::message::{DesignerMessage, Message, PaintMode, PaintTouch, RackMessage, SearchBy};
 use crate::paint_index::{self, Filter, Kind};
@@ -257,7 +258,7 @@ pub(crate) struct RackState {
     owes_in_hand: bool,
     /// What the status line was given when the racks were last not saved,
     /// until they are.
-    unkept: Option<String>,
+    unkept: Option<Status>,
 }
 
 /// What a rack's file is still to be given.
@@ -687,7 +688,7 @@ impl Hani {
                 state.chosen = None;
                 state.searching = true;
                 state.typed = None;
-                self.status = format!("made the rack {name}");
+                self.status = Status::told(format!("made the rack {name}"));
                 Keep::Made
             }
             RackMessage::Duplicated => {
@@ -713,7 +714,7 @@ impl Hani {
                 state.in_hand = state.in_hand.min(state.racks.len() - 1);
                 state.chosen = None;
                 state.typed = None;
-                self.status = format!("deleted the rack {}", gone.name);
+                self.status = Status::told(format!("deleted the rack {}", gone.name));
                 Keep::Deleted(gone.file)
             }
             RackMessage::Renamed(name) => {
@@ -726,7 +727,7 @@ impl Hani {
                     .enumerate()
                     .any(|(at, rack)| at != state.in_hand && rack.name == name);
                 if taken {
-                    self.status = format!("another rack is called {name}");
+                    self.status = Status::refused(format!("another rack is called {name}"));
                 }
                 if taken || name.trim().is_empty() {
                     state.typed = Some(name);
@@ -771,7 +772,7 @@ impl Hani {
                 }
                 let gone = paints.remove(at);
                 state.chosen = None;
-                self.status = format!("took {} off the rack", gone.name);
+                self.status = Status::told(format!("took {} off the rack", gone.name));
                 Keep::Rack
             }
             RackMessage::Searching => {
@@ -805,10 +806,10 @@ impl Hani {
                 let Some(paint) = RackPaint::of(at) else { return };
                 let rack = state.rack_mut();
                 if rack.paints.contains(&paint) {
-                    self.status = format!("{} is on the rack already", paint.name);
+                    self.status = Status::told(format!("{} is on the rack already", paint.name));
                     return;
                 }
-                self.status = format!("put {} on the rack", paint.name);
+                self.status = Status::told(format!("put {} on the rack", paint.name));
                 rack.paints.push(paint);
                 Keep::Rack
             }
@@ -825,10 +826,12 @@ impl Hani {
         let said = self.painting.rack.unkept.take();
         match kept {
             Err(why) => {
-                self.status = crate::files::not_kept("the racks", why);
+                self.status = Status::refused(crate::files::not_kept("the racks", why));
                 self.painting.rack.unkept = Some(self.status.clone());
             }
-            Ok(()) if said.is_some_and(|said| said == self.status) => self.status.clear(),
+            Ok(()) if said.is_some_and(|said| said.is(&self.status)) => {
+                self.status = Status::default();
+            }
             Ok(()) => {}
         }
     }
@@ -846,7 +849,7 @@ impl Hani {
         self.painting.colour = paint.rgb;
         self.painting.varnish = false;
         self.close_palette();
-        self.status = format!("paint: {}", paint.name);
+        self.status = Status::told(format!("paint: {}", paint.name));
         // The way this kind of paint is put on, already chosen: a wash as a
         // wash, a contrast as a contrast, an air paint by the airbrush. Any
         // other touch is the user's to choose after, and its layer follows
@@ -899,7 +902,7 @@ impl Hani {
     /// colour, and is not taken up. Whether it was, as for a paint.
     fn take_up_varnish(&mut self, paint: &RackPaint) -> bool {
         if self.catch.kind == PaintTouch::Decal {
-            self.status = format!("{} has no colour to give a decal", paint.name);
+            self.status = Status::refused(format!("{} has no colour to give a decal", paint.name));
             return false;
         }
         let was = self.on_the_brush();
@@ -911,7 +914,7 @@ impl Hani {
             self.catch.kind = PaintTouch::Loaded;
         }
         // Said first, so that what the layer did is said over it.
-        self.status = format!("varnish: {}, {}", paint.name, paint.varnish().label());
+        self.status = Status::told(format!("varnish: {}, {}", paint.name, paint.varnish().label()));
         // Erasing, a paint taken up changes no layer, and the eraser goes on
         // taking paint off the layer it was on; so does a varnish, which is
         // in hand when Paint is chosen (`PaintingState::varnish`).

@@ -126,7 +126,9 @@ as it was. A number typed and not entered is not in use yet.
   has something to say, which is then shown in its place.
 - **Help, About HaniSculpt** says which version and build this is, where it
   runs, which graphics adapter it draws with and what it was built with:
-  what to give in a bug report.
+  what to give in a bug report. The licence is read from it, and
+  **Third-party notices** opens the page of the repository that says what
+  else is in the program and under which licences.
 
 ## Moving round the model
 

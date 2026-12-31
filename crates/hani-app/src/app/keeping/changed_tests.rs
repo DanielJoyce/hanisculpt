@@ -428,14 +428,15 @@ fn an_unread_brush_file_is_said_beside_the_rest() {
     std::fs::write(kept.join("old.brush"), "Old = brush:Clay\n").expect("writing");
     let unread = "brushes not read: old.brush does not begin with format = 1";
     let mut app = app_over(app.places.clone());
-    app.status = "the last session crashed".to_string();
+    app.status = Status::refused("the last session crashed");
     app.palette_at_start();
     assert_eq!(app.status, format!("the last session crashed; {unread}"));
-    app.status.clear();
+    app.status = Status::default();
     app.palette_at_start();
     assert_eq!(app.status, unread);
     studio(&mut app, StudioMessage::BrushesReloaded);
     assert_eq!(app.status, format!("brushes read again: 1 of your own; {unread}"));
+    assert!(app.status.is_a_refusal(), "a file not read is a refusal");
 }
 
 /// A brush whose file says another size since, read again, and one whose
