@@ -7,6 +7,7 @@ use crate::brick::BRICK_DIM;
 use crate::brush::FalloffCurve;
 use crate::brush::alpha::Alpha;
 use crate::brush::compound::{Actions, Compound, Layer, Profile};
+use crate::region::FieldRegion;
 use crate::tally::{Grid, counted};
 
 /// A brush that reports it does not read the field must genuinely not read
@@ -132,16 +133,31 @@ fn wide(actions: Actions) -> (Compound, Volume, Stamp) {
 #[test]
 fn a_stamp_copies_what_it_can_read_and_not_its_box() {
     const BOX: u64 = 81 * 81 * 81 * 4;
-    for actions in [Actions::DRAW, Actions::GATHER, Actions { smooth: 0.5, ..Actions::DRAW }] {
+    for actions in [Actions::DRAW, Actions::PINCH, Actions::GATHER] {
         let (compound, mut volume, stamp) = wide(actions);
         let mut scratch = BrushScratch::new();
         // With no stroke open, so that nothing is copied for its record.
         let ((), tally) = counted(|| compound.apply(&mut volume, &stamp, None, &mut scratch));
-        let smooths = actions.smooth != 0.0;
-        if !smooths {
-            assert!(tally.copied_bytes * 5 < BOX * 4, "{actions:?}: {tally:?} of {BOX}");
-        }
+        assert!(tally.copied_bytes * 5 < BOX * 4, "{actions:?}: {tally:?} of {BOX}");
         assert!(tally.copied_bytes > 0, "{actions:?} read nothing");
+
+        // And a layer of it, whose copy is of the field before the stroke.
+        // The stroke's record is a copy too, of each brick once.
+        let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
+        let (_, mut volume, _) = wide(actions);
+        volume.begin_stroke();
+        layer.begin(true);
+        let ((), tally) =
+            counted(|| compound.lay(&mut volume, &stamp, None, &mut layer, &mut scratch));
+        let record = volume.stroke_bricks().len() as u64 * (BRICK_DIM as u64).pow(3) * 4;
+        let read = tally.copied_bytes - record;
+        let mut whole = FieldRegion::new();
+        let ((), all) = counted(|| {
+            let far = Vec3::splat(40.0 * std::f32::consts::SQRT_2);
+            let (lo, hi) = volume.voxel_bounds(stamp.centre - far, stamp.centre + far);
+            volume.snapshot(lo, hi, &mut whole);
+        });
+        assert!(read > 0 && read * 20 < all.copied_bytes * 19, "{actions:?}: {read} of {all:?}");
     }
 }
 

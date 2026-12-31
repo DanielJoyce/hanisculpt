@@ -112,6 +112,9 @@ impl Volume {
         leave: Option<&Leave<'_, u8>>,
         edit: impl Fn(&mut T, IVec3, usize, Vec3, u8) -> u8 + Sync,
     ) {
+        // What a test compares it against: the same edit, asked about all.
+        #[cfg(test)]
+        let leave = leave.filter(|_| !super::settled::off());
         let _visiting = tally::during(Part::Visiting(Grid::Mask));
         let voxel_size = self.voxel_size;
         let recorder = &mut self.mask_recorder;

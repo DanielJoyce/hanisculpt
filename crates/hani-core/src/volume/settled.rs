@@ -156,8 +156,21 @@ impl Ball {
     pub(super) fn leave_outside(&self, coord: BrickCoord, lines: &mut Bits) {
         let origin = coord.origin();
         let last = DIM as i32 - 1;
+        // Which lines are worth asking about, along each axis: a small ball
+        // meets few of a brick's thousand.
+        let reach = self.reach_squared.sqrt();
+        let near = |axis: usize, origin: i32| {
+            let middle = self.centre[axis] - f64::from(origin);
+            // Casts, which keep to what an `i32` holds.
+            ((middle - reach) as i32 - 1, (middle + reach) as i32 + 1)
+        };
+        let (ys, zs) = (near(1, origin.y), near(2, origin.z));
         for (index, line) in lines.iter_mut().enumerate() {
             let (y, z) = ((index % DIM) as i32, (index / DIM) as i32);
+            if y < ys.0 || y > ys.1 || z < zs.0 || z > zs.1 {
+                *line = u32::MAX;
+                continue;
+            }
             let within = self
                 .span(origin.y + y, origin.z + z)
                 .map(|(from, to)| ((from - origin.x).max(0), (to - origin.x).min(last)))

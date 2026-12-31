@@ -158,8 +158,9 @@ use crate::volume::{BrickPreview, BrickVerdict, Volume};
 pub const MAX_STAMP_SIDE: i32 = 320;
 
 /// How much bigger than it needs a copy is taken, so that a drag growing a
-/// pixel at a time does not copy the field again at every pixel. A stamp set
-/// down once ([`StampGesture::press_once`]) grows no more than this: 1.
+/// pixel at a time does not copy the field again at every pixel. The box a
+/// press writes grows with it, so a stamp set down once has it too: over the
+/// image, the box is all that says how far up a surface facing it is moved.
 const GROWTH: f32 = 1.25;
 
 /// Where a stamp goes and how big it is.
@@ -608,7 +609,7 @@ impl StampGesture {
 
     /// A whole gesture of one press: a stamp of a row, which is set down as it
     /// is and never dragged. What it presses is what [`StampGesture::apply`]
-    /// does, and it copies no more of the field than it reads.
+    /// does, in the same box, and it copies no more of the field than it reads.
     pub fn press_once(
         &mut self,
         volume: Writable<'_>,
@@ -617,6 +618,7 @@ impl StampGesture {
         symmetry: Symmetry,
         mirror_centre: Vec3,
     ) -> Result<(), StampError> {
+        debug_assert!(!self.active, "a stamp set down once in the middle of a gesture");
         self.begin();
         self.once = true;
         let pressed = self.apply(volume, alpha, placement, symmetry, mirror_centre);
@@ -711,7 +713,6 @@ impl StampGesture {
         let volume: &mut Volume = &mut volume;
         debug_assert!(self.active, "a stamp applied outside a gesture");
         debug_assert!(!self.once || self.count == 0, "a second press of a gesture of one");
-        let growth = if self.once { 1.0 } else { GROWTH };
         let voxel_size = volume.voxel_size();
         let Some(frame) = Frame::of(placement) else {
             self.put_back(volume, skipping);
@@ -776,7 +777,7 @@ impl StampGesture {
             self.put_back(volume, skipping);
             self.count = 0;
             let centres: Vec<Vec3> = frames.iter().map(|frame| frame.centre).collect();
-            let locks = Locks::of(volume, &centres, &boxes, reach, lift, growth)?;
+            let locks = Locks::of(volume, &centres, &boxes, reach, lift)?;
             while self.twins.len() < frames.len() {
                 self.twins.push(Twin::default());
             }
@@ -789,7 +790,7 @@ impl StampGesture {
                 twin.lo = *lo;
                 twin.hi = *hi;
                 let (least, most) = if self.narrow {
-                    swept(&prism_of(frame, growth), *lo, *hi, voxel_size)
+                    swept(&prism_of(frame, GROWTH), *lo, *hi, voxel_size)
                 } else {
                     (*lo, *hi)
                 };
@@ -833,7 +834,8 @@ impl StampGesture {
         if self.once {
             // The copies, now that it is known what will be visited. A voxel
             // in two twins' boxes may be moved by either, whichever's edit it
-            // is, so each copy has what of its box any of them visits.
+            // is, so each copy has what of its own stamp any of them visits.
+            // Past the stamps nothing is read: it is as it was already.
             let visited: Vec<BrickCoord> = self.twins[..self.count]
                 .iter()
                 .flat_map(|twin| {
@@ -842,8 +844,8 @@ impl StampGesture {
                     bricks.filter(|coord| twin.reaching[twin.slot(*coord)])
                 })
                 .collect();
-            for twin in &mut self.twins[..self.count] {
-                let (lo, hi) = (twin.lo, twin.hi);
+            for (twin, stamp) in self.twins[..self.count].iter_mut().zip(&self.stamps) {
+                let (lo, hi) = swept(stamp, twin.lo, twin.hi, voxel_size);
                 let parts = visited
                     .iter()
                     .map(|coord| (lo.max(coord.origin()), hi.min(coord.max_voxel())))
@@ -853,6 +855,7 @@ impl StampGesture {
             }
         }
 
+        let once = self.once;
         let twins = &self.twins[..self.count];
         let stamps = self.stamps.as_slice();
         let (radius, height) = (placement.radius, placement.height);
@@ -891,11 +894,12 @@ impl StampGesture {
         };
         for twin in twins {
             let own = &twin.locked;
-            let edit = |voxel: IVec3, position: Vec3, _: f32, free: f32| {
-                let was = own.get(voxel);
+            let edit = |voxel: IVec3, position: Vec3, value: f32, free: f32| {
                 let Some((by, shift)) = moved_by(voxel, position, free) else {
-                    return was;
+                    // Where the last press may have moved it, put back.
+                    return if once { value } else { own.get(voxel) };
                 };
+                let was = by.locked.get(voxel);
                 let from = position - by.normal * shift;
                 let target = by.locked.sample(from / voxel_size);
                 if free >= 1.0 { target } else { was + (target - was) * free }
@@ -986,7 +990,7 @@ impl Locks {
     /// would do is the one judged**: the box no wider than the stamp needs
     /// and the copy padded for this height and no taller. The room to grow
     /// is a convenience, taken where there is room for it, and must not be
-    /// what makes a stamp too big. `growth` is how much of it: [`GROWTH`].
+    /// what makes a stamp too big. How much of it is [`GROWTH`].
     ///
     /// A copy is judged whole, its padding with it. The box alone was
     /// judged, against [`MAX_STAMP_SIDE`], and the padding is a stamp's
@@ -1003,7 +1007,6 @@ impl Locks {
         needed: &[(IVec3, IVec3)],
         reach: f32,
         lift: f32,
-        growth: f32,
     ) -> Result<Self, StampError> {
         let voxel_size = volume.voxel_size();
         // A read lands up to the height away along the normal, and the
@@ -1019,11 +1022,11 @@ impl Locks {
         }
         // Padded for a taller stamp than this one where that fits, for the
         // reason the box is grown: a drag growing a pixel at a time.
-        let taller = lift * growth;
+        let taller = lift * GROWTH;
         let lift_covered =
             if needed.iter().all(|needed| holds(*needed, pad_for(taller))) { taller } else { lift };
         let pad = pad_for(lift_covered);
-        let grown = Vec3::splat(reach * growth);
+        let grown = Vec3::splat(reach * GROWTH);
         let boxes = centres
             .iter()
             .zip(needed)
@@ -2353,11 +2356,54 @@ mod tests {
                 let what = format!("{named}, out {out}");
                 crate::testing::assert_same_bits(&once, &visiting, &what);
                 assert!(
-                    copied.copied_bytes * 3 < all.copied_bytes * 2,
+                    copied.copied_bytes * 4 < all.copied_bytes * 3,
                     "{what}: {copied:?} once and {all:?} of a drag"
                 );
             }
         }
+    }
+
+    /// With a wall across from it, which only the press's box says how much of
+    /// is moved: what is set down once moves as much of it as a press does.
+    #[test]
+    fn a_stamp_set_down_once_by_a_facing_wall_is_a_press() {
+        let rivet = Alpha::built_in(BuiltIn::Rivet);
+        let mut moved = 0;
+        for gap in [8.0, 12.0, 14.0] {
+            let slot = || {
+                let mut volume = Volume::new(0.5);
+                let reach = Vec3::splat(24.0);
+                volume.edit_box(-reach, reach, move |position, _| {
+                    let wall = |middle: f32| {
+                        let off = (position - Vec3::X * middle).abs() - Vec3::new(4.0, 12.0, 12.0);
+                        off.max(Vec3::ZERO).length() + off.max_element().min(0.0)
+                    };
+                    (wall(-4.0).min(wall(gap + 4.0)) / 0.5).clamp(INSIDE, OUTSIDE)
+                });
+                volume
+            };
+            for height in [1.4, -1.4] {
+                let placement = Placement {
+                    centre: Vec3::ZERO,
+                    normal: Vec3::X,
+                    up: Vec3::Y,
+                    radius: 4.0,
+                    height,
+                };
+                let (mut once, mut scratch) = (slot(), BrushScratch::new());
+                let field = scratch.settle(&mut once);
+                StampGesture::new()
+                    .press_once(field, &rivet, &placement, Symmetry::OFF, Vec3::ZERO)
+                    .expect("a stamp");
+                let pressed = pressed_on(&slot, &rivet, placement);
+                let what = format!("a slot of {gap}, height {height}");
+                crate::testing::assert_same_bits(&once, &pressed, &what);
+                // The far wall's face, on the stamp's axis.
+                let face = (Vec3::X * gap / 0.5).as_ivec3();
+                moved += u32::from(pressed.sample_voxel(face) != slot().sample_voxel(face));
+            }
+        }
+        assert!(moved > 0, "no press reached the far wall");
     }
 
     /// And it copies the bricks it visits, not the box round them: a stamp
@@ -3089,7 +3135,7 @@ mod tests {
                     volume.voxel_bounds(*centre - Vec3::splat(reach), *centre + Vec3::splat(reach))
                 })
                 .collect();
-            Locks::of(&volume, &centres, &needed, reach, lift, GROWTH).map(|locks| {
+            Locks::of(&volume, &centres, &needed, reach, lift).map(|locks| {
                 locks
                     .boxes
                     .iter()

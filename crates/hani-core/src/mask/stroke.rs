@@ -241,7 +241,8 @@ impl MaskStroke {
             .filter(|(_, share)| *share != Share::All(0))
             .map(|(visit, share)| {
                 let held = self.held.remove(&visit.coord);
-                visit.with((held, share, RowAtHand::new()))
+                let row = RowAtHand::new(visit.hi);
+                visit.with((held, share, row))
             })
             .collect();
         let ball = (middle, brush.radius);
@@ -395,8 +396,8 @@ impl Brush {
         // shape every field brush that reads its neighbours runs: copy the box
         // out, then write back using only the copy. Without it a voxel would
         // average a mixture of old and new values and the result would depend
-        // on visiting order.
-        // The copy is made below, of what the plan says will be read.
+        // on visiting order. The copy is of what the plan visits, and so is
+        // made after it.
 
         let pattern = self.pattern.prepare(voxel_size, stamp);
 

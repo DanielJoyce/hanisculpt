@@ -367,8 +367,8 @@ pub(crate) struct Planned {
     scratch: EditScratch,
     reach: i32,
     use_mask: bool,
-    /// The field that it was planned on ([`Volume::field_generation`]).
-    generation: u64,
+    /// The field and the mask that it was planned on: [`Volume::written`].
+    written: (u64, u64),
 }
 
 impl Planned {
@@ -2583,7 +2583,12 @@ impl Volume {
         let mut scratch = std::mem::take(&mut self.scratch);
         let mask = use_mask.then_some(&self.mask);
         self.plan_visits(v_min, v_max, reach, mask, decide, &mut scratch.plan);
-        Planned { scratch, reach, use_mask, generation: self.field_generation }
+        Planned { scratch, reach, use_mask, written: self.written() }
+    }
+
+    /// What a write of the field or the mask moves on.
+    fn written(&self) -> (u64, u64) {
+        (self.field_generation, self.mask.revision())
     }
 
     /// Write the edit that [`Volume::plan_edit`] planned. `settled` is
@@ -2604,8 +2609,8 @@ impl Volume {
         given: Option<&Leave<'_>>,
         edit: impl VoxelEdit,
     ) {
-        let Planned { mut scratch, reach, use_mask, generation } = planned;
-        debug_assert_eq!(generation, self.field_generation, "written since it was planned");
+        let Planned { mut scratch, reach, use_mask, written } = planned;
+        debug_assert_eq!(written, self.written(), "written since it was planned");
         // What a test compares a skip against: the same edit, every voxel
         // visited.
         #[cfg(test)]

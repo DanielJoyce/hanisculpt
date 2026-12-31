@@ -17,8 +17,9 @@ use glam::{IVec3, Vec3};
 use super::compound::{Shape, Slope};
 use crate::brick::BRICK_DIM;
 
-/// What a stamp covers. A mask's is a ball ([`Footprint::ball`]). A layer's is a cylinder about its axis, cut off by a
-/// ball, or for a stamp that carries a line on, that swept along its step.
+/// What a stamp covers. A mask's is a ball ([`Footprint::ball`]). A layer's is
+/// a cylinder about its axis, cut off by a ball, or for a stamp that carries a
+/// line on, that swept along its step.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Footprint {
     pub centre: Vec3,
@@ -97,6 +98,8 @@ impl Footprint {
         }
     }
 
+    /// A copy of itself with what is matched on written into it, so that the
+    /// loop is compiled for that and does not ask at every voxel.
     #[inline(always)]
     fn line_or_dab(self, first: IVec3, voxel_size: f32, out: &mut [f32]) {
         match self.came_from {
@@ -120,22 +123,40 @@ impl Footprint {
 pub(crate) struct RowAtHand {
     /// Which row of its brick, and none before the first.
     row: usize,
+    /// The last voxel of a row that the edit is asked about.
+    last: usize,
+    /// The last whose weight is worked out, of this row.
+    upto: usize,
     weights: [f32; BRICK_DIM],
 }
 
 impl RowAtHand {
-    pub fn new() -> Self {
-        RowAtHand { row: usize::MAX, weights: [0.0; BRICK_DIM] }
+    /// For an edit whose last voxel, of the box it visits, is `hi`.
+    pub fn new(hi: IVec3) -> Self {
+        let last = hi.x.rem_euclid(BRICK_DIM as i32) as usize;
+        RowAtHand { row: usize::MAX, last, upto: 0, weights: [0.0; BRICK_DIM] }
     }
 
     /// The weight `print` gives `voxel`, which is at `index` in its brick.
+    ///
+    /// At the first of a row, all from there to where the row leaves the box
+    /// or the ball `print` ends in: at a brick's corner that is a few, and a
+    /// small brush never has more. Where the ball ends is near enough here,
+    /// for a voxel past it is worked out by itself.
     #[inline(always)]
     pub fn at(&mut self, print: &Footprint, voxel: IVec3, index: usize, voxel_size: f32) -> f32 {
         let (row, along) = (index / BRICK_DIM, index % BRICK_DIM);
         if row != self.row {
-            let first = IVec3::new(voxel.x - along as i32, voxel.y, voxel.z);
-            print.weights(first, voxel_size, &mut self.weights);
+            let from = voxel.as_vec3() * voxel_size - print.centre;
+            let half = (print.within_squared - from.y * from.y - from.z * from.z).max(0.0).sqrt();
+            // A cast, which gives nought for what is less.
+            let more = ((half - from.x) / voxel_size) as usize;
+            self.upto = self.last.min(along.saturating_add(more));
+            print.weights(voxel, voxel_size, &mut self.weights[along..=self.upto]);
             self.row = row;
+        }
+        if along > self.upto {
+            return print.weight(voxel.as_vec3() * voxel_size);
         }
         self.weights[along]
     }
@@ -190,7 +211,7 @@ mod tests {
         for plateau in [0.0, 0.4] {
             let slope = Slope { shape: Shape::Smooth, plateau, steepness: 1.0 / (1.0 - plateau) };
             let print = Footprint::ball(centre, radius, slope, gain);
-            let mut row = RowAtHand::new();
+            let mut row = RowAtHand::new(IVec3::splat(29));
             for index in 0..BRICK_DIM.pow(3) {
                 let [x, y, z] = [1, BRICK_DIM, BRICK_DIM.pow(2)].map(|by| index / by % BRICK_DIM);
                 let voxel = IVec3::new(x as i32, y as i32, z as i32);
