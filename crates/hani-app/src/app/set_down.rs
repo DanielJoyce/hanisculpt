@@ -157,7 +157,7 @@ impl Hani {
             doing: "laying the cable".to_string(),
             not_done: "cable not laid".to_string(),
             stopped: "its laying stopped",
-            changed: "the body changed while it was being laid",
+            changed: "the model changed while it was being laid",
         };
         let begun = self.begin_long_work(words, Of::Body(body), move |progress| {
             let (joining, meshing) = made_then_meshed(ahead, TO_THE_BODY);

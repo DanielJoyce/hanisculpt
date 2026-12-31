@@ -200,7 +200,7 @@ impl Witness {
     pub(super) fn of(app: &Hani, of: Of) -> Self {
         let (history, bodies) = match of {
             Of::Body(body) => (
-                app.history.revision(),
+                app.history.content_revision(),
                 app.doc.volume(body).map(|volume| Content::of(body, volume)).into_iter().collect(),
             ),
             Of::Document => (

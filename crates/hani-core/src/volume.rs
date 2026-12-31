@@ -1554,11 +1554,12 @@ impl Volume {
     /// the relief its films are put together from is shared with it, and
     /// marked is only what is still to be put together here. Nothing is put
     /// together for it, and so nothing kept that this body does not keep too.
-    pub(crate) fn duplicated_to_go_on(&self) -> Volume {
+    /// With no layer that reads the shape there is no such film, and the
+    /// relief comes along only for one that is to read it: `reads`.
+    pub(crate) fn duplicated_to_go_on(&self, reads: bool) -> Volume {
         let mut copy = self.duplicated_as_seen();
         copy.dirty = self.dirty.to_put_together();
-        // Unless a layer reads the shape there is no film to put together.
-        if self.layers_read_the_shape() {
+        if reads {
             copy.field_generation = self.field_generation;
             copy.field_touched = self.field_touched.clone();
             copy.relief = self.relief.for_a_copy(self.pooling_reach);

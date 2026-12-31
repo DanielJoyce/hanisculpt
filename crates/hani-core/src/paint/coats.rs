@@ -7,8 +7,8 @@
 //! of the narrow band, from what the field says of the surface there: which
 //! way it faces, how much of a crease or an edge it is, and how high it
 //! stands along the light. The mask holds each back as it holds a brush.
-//! None records strokes: the application keeps the stack as it was before
-//! as one undo entry ([`crate::undo::Change::Layers`]).
+//! None records strokes: the application keeps which layers it added as one
+//! undo entry ([`crate::undo::Change::LayersAdded`]).
 //!
 //! The light is a direction toward it, as the sun of a zenithal is: up is
 //! +y, the front of the model +z.
@@ -573,6 +573,41 @@ mod tests {
         let (in_it, beside) = (mean(&floor, &lit), mean(&flat, &lit));
         assert!(beside > 0.9, "the light covers only {beside} of the flat");
         assert!(in_it < 0.5 * beside, "the light covers {in_it} of the groove's floor");
+
+        // By the body's own pooling and reach, as the wash: with none, or with
+        // a ball that rolls into the groove, its floor is no crease, and with a
+        // greater one it is.
+        let set: [(fn(&mut Volume), bool); 3] = [
+            (|volume| volume.set_pooling(0.0), true),
+            (|volume| volume.set_pooling_reach(0.25), true),
+            (|volume| volume.set_pooling_reach(1.5), false),
+        ];
+        for (which, (set, is_lit)) in set.into_iter().enumerate() {
+            let mut chopped = grooved();
+            set(&mut chopped);
+            assert!(chopped.spongechop(&Spongechop { light: Vec3::Y, ..Spongechop::default() }));
+            let lit = |voxel| f32::from(layer_at(&chopped, 3, voxel)[3]) / 255.0;
+            let in_it = mean(&floor, &lit);
+            assert_eq!(in_it > 0.5, is_lit, "setting {which}: the light covers {in_it}");
+        }
+    }
+
+    /// A second spongechop reads the relief the first one left on the body, and
+    /// works none of it out again, though no layer of the body reads one.
+    #[test]
+    fn a_second_spongechop_reads_the_relief_of_the_first() {
+        use crate::testing::tally::counted_here;
+        let mut volume = Volume::new(0.25);
+        volume.seed_sphere(Vec3::ZERO, 6.0);
+        let mut coated = || {
+            let mut copy = volume.to_coat_aside();
+            let (laid, counts) = counted_here(|| copy.spongechop(&Spongechop::default()));
+            assert!(laid);
+            volume = copy;
+            counts.rolled
+        };
+        assert!(coated() > 0);
+        assert_eq!(coated(), 0);
     }
 
     /// A stop is heard while the shape is read and in each of the coats, and

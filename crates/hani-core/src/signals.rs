@@ -438,17 +438,6 @@ mod tests {
             .collect()
     }
 
-    /// A ridge as broad as a crease is a full one at any voxel size, and one
-    /// twice as broad half of one: what a crease's size in millimetres means.
-    #[test]
-    fn a_crease_of_the_size_is_a_full_one_at_any_voxel_size() {
-        for voxel_size in [0.05, 0.25, 1.0] {
-            let of_width = |mm: f32| 4.0 / (mm / voxel_size) * crease_gain(voxel_size);
-            assert!((of_width(CREASE_MM) - 1.0).abs() < 1e-5, "at {voxel_size}");
-            assert!((of_width(CREASE_MM * 2.0) - 0.5).abs() < 1e-5, "at {voxel_size}");
-        }
-    }
-
     /// Mean decoded cavity over the vertices within `reach` of the fixtures'
     /// centre. The reach is what keeps [`void`]'s outer faces, where the
     /// block simply stops, out of a mean that is about its inner one.
@@ -465,6 +454,19 @@ mod tests {
             }
         }
         (sum / count as f32, count)
+    }
+
+    /// A hollow a millimetre across, meshed, is a full crease at the voxel size
+    /// it is that wide at, and one twice as broad half of one.
+    #[test]
+    fn a_hollow_a_millimetre_across_is_a_full_crease() {
+        for radius in [6.0, 12.0] {
+            let (bend, count) = mean_cavity(&meshed(&void(radius)), radius + 3.0);
+            assert!(count > 100, "{count} vertices");
+            let drawn = |mm: f32| bend * crease_gain(mm / (2.0 * radius));
+            assert!((drawn(1.0) - 1.0).abs() < 0.15, "{radius}: {}", drawn(1.0));
+            assert!((drawn(2.0) - 0.5).abs() < 0.08, "{radius}: {}", drawn(2.0));
+        }
     }
 
     #[test]

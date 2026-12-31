@@ -7954,7 +7954,9 @@ the range is of three runs:
 | Spongechop, the shape not read | 659 to 699 | 1388 to 2063 | 3979 to 4297 | 6696 to 6725 |
 
 All of a row's "before" held the window. After, the first two still do and the
-spongechop does not. What the frame that puts the coated body in place takes was not
+spongechop does not, except in the browser, which has no thread to lay it beside.
+"Read" is a relief the body has already, from a film or from a spongechop before:
+the copy it is laid on is given it. What the frame that puts the coated body in place takes was not
 measured.
 
 **One walk over the voxels that hold paint** (`each_paintable`, `paint/field.rs`) in

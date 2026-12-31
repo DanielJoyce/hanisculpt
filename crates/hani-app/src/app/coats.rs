@@ -223,13 +223,13 @@ impl Hani {
             }
             Lay::Beside(lay) => {
                 let on = self.active_body_name();
-                let mut copy = self.doc.active_volume().to_write_aside();
+                let mut copy = self.doc.active_volume().to_coat_aside();
                 let ahead = self.meshing_ahead();
                 let words = Words {
                     doing: format!("laying a {name} on {on}"),
                     not_done: format!("no {name} on {on}"),
                     stopped: "the coat stopped",
-                    changed: "it changed while the coat was being laid",
+                    changed: "the model changed while it was being laid",
                 };
                 self.begin_long_work(words, Of::Body(body), move |progress| {
                     let (laying, meshing) = made_then_meshed(ahead, LAYING);
@@ -574,7 +574,7 @@ mod tests {
         for (meanwhile, comes_to, in_hand) in [
             (None, "laid a spongechop", 5),
             (Some(LayersMessage::Chosen(0)), "laid a spongechop", 0),
-            (Some(LayersMessage::Added), "it changed while the coat was being laid", 2),
+            (Some(LayersMessage::Added), "the model changed while it was being laid", 2),
         ] {
             let mut app = app_on_a_small_ball();
             update(&mut app, Message::Layers(LayersMessage::Added));
@@ -592,6 +592,41 @@ mod tests {
             assert_eq!(landed.rolled, 0, "{meanwhile:?}: the window's thread read the shape");
             assert!(app.status.ends_with(comes_to), "{meanwhile:?}: {}", app.status);
             assert_eq!(app.doc.active_volume().layers().active(), in_hand, "{meanwhile:?}");
+        }
+    }
+
+    /// A spongechop is of the body it was pressed on, whichever is in hand when
+    /// it lands, and undoing it takes its layers off that one: with as many
+    /// layers on the other body as make their ids the same ones, and with
+    /// fewer. A row named and hidden meanwhile is no change to the body.
+    #[test]
+    fn a_spongechop_that_lands_behind_another_body_is_undone_whole() {
+        for more in 0..4 {
+            let mut app = app_on_a_small_ball();
+            let body = app.doc.active();
+            update(&mut app, Message::BodyDuplicated);
+            let other = app.doc.active();
+            for _ in 0..more {
+                update(&mut app, Message::Layers(LayersMessage::Added));
+            }
+            update(&mut app, Message::BodySelected(body));
+            let hold = app.long_work.hold_the_next();
+            coats(&mut app, CoatsMessage::Spongechop);
+            update(&mut app, Message::BodySelected(other));
+            update(&mut app, Message::BodyRenameBegan(body));
+            update(&mut app, Message::BodyRenameEdited("Head".into()));
+            update(&mut app, Message::BodyRenameSubmitted);
+            for _ in 0..2 {
+                update(&mut app, Message::BodyVisibilityToggled(body));
+            }
+            drop(hold);
+            settle_long_work(&mut app);
+            assert_eq!(app.status, "laid a spongechop", "{more} more layers");
+            let of = |app: &Hani, body| app.doc.volume(body).expect("a body").layers().metas();
+            assert_eq!((of(&app, body).len(), of(&app, other).len()), (4, 1 + more));
+            update(&mut app, Message::Undo);
+            let left = (of(&app, body).len(), of(&app, other).len());
+            assert_eq!(left, (1, 1 + more), "{more} more layers: {}", app.status);
         }
     }
 

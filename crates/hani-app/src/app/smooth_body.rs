@@ -23,7 +23,7 @@
 //! body and smooths the copy beside the window (`app/long_work.rs`, which
 //! began here), and the status line says so. When it is done it takes the
 //! body's place and its undo entry is pushed. A second click while one runs
-//! is refused, and the status line says why. If the body changed while it ran
+//! is refused, and the status line says why. If the model changed while it ran
 //! (a stroke, an undo, anything that went into the history), the smoothing
 //! is thrown away and the status line says that too: it was made from a body
 //! that is no longer there. In the web build, which has no threads to start,
@@ -122,7 +122,7 @@ impl Hani {
             doing: format!("smoothing {name}"),
             not_done: format!("{name} not smoothed"),
             stopped: "the smoothing stopped",
-            changed: "it changed while it was being smoothed",
+            changed: "the model changed while it was being smoothed",
         };
         self.smooth_body.running = self.begin_long_work(words, Of::Body(body), move |progress| {
             let (smoothing, meshing) = made_then_meshed(ahead, SMOOTHING);

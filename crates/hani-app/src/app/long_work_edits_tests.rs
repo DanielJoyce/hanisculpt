@@ -187,7 +187,7 @@ impl Work {
             }
             Work::Part => " not parted: the model changed while it was being parted",
             Work::Revolve => "nothing revolved: the whole model was replaced, turned or scaled",
-            Work::Cable => "cable not laid: the body changed while it was being laid",
+            Work::Cable => "cable not laid: the model changed while it was being laid",
             Work::CableOnPlace => {
                 "Cable not set down: the whole model was replaced, turned or scaled"
             }
