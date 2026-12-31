@@ -440,9 +440,9 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::BrushMessage;
     use crate::app::test_support::*;
     use crate::app::top_card::Page;
-    use crate::app::{BrushMessage, FieldMessage};
     use crate::message::{PointerButton, PointerEvent};
     use proptest::prelude::*;
 
@@ -729,7 +729,7 @@ mod tests {
         assert_eq!(statuses, [iced::event::Status::Captured], "the field did not take Space");
         assert!(
             said.iter().any(
-                |message| matches!(message, Message::Field(FieldMessage::Edited(_, draft)) if draft.typed.contains(' '))
+                |message| matches!(message, Message::Field(crate::app::FieldMessage::Edited(_, draft)) if draft.typed.contains(' '))
             ),
             "the field did not type a space: {said:?}"
         );

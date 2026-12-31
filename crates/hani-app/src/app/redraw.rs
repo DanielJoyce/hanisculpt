@@ -259,14 +259,13 @@ impl Hani {
         // `app/ui_scale.rs`.
         // And the compositor for the pen, as that is asked: once.
         // See `app/pen.rs`.
-        let tasks = Task::batch([
+        Task::batch([
             autosaved,
             exported,
             self.ask_the_monitor(),
             self.ask_for_the_pen(),
             self.replay_frame(),
-        ]);
-        return tasks;
+        ])
     }
 
     /// Whether `why` is a reason for frames now.

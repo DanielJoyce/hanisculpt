@@ -393,6 +393,7 @@ fn a_close_waits_for_the_export() {
         let mut app = app_of_its_own_over(6.0);
         let hold = held_export(&mut app, ExportFormat::Stl, &folder);
         let what = format!("{asked:?}");
+        let closing = matches!(asked, Message::TitleBar(_));
         update(&mut app, asked);
         assert!(!app.is_leaving(), "{what} did not wait");
         assert!(app.status.starts_with("waiting for "), "{what}: {}", app.status);
@@ -402,7 +403,7 @@ fn a_close_waits_for_the_export() {
         let_go(&mut app, hold);
         assert!(target(&folder, ExportFormat::Stl).is_file(), "{what}: no file");
         assert_eq!(app.window_waiting_to_close(), None, "{what}");
-        if what.starts_with("Close") {
+        if closing {
             assert!(app.is_leaving(), "the close did not go on: {}", app.status);
         } else {
             // Nothing is downloaded here, which it is told now.
