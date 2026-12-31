@@ -1952,7 +1952,7 @@ mod tests {
                 1..6,
             ),
             radius in 9.0_f32..30.0,
-            height in 0.05_f32..0.95,
+            height in crate::testing::float_in(0.05..0.95),
             tilt in (-0.12_f32..0.12, -0.12_f32..0.12),
             heights in proptest::collection::vec(-1.5_f32..1.5, 0..5),
         ) {
