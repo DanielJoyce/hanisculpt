@@ -88,8 +88,8 @@
 //! On a plane every node reads the plane's distance and every level of it
 //! is a plane, whatever its tilt and phase against the lattice, so a flat
 //! face is neither shut in nor convex at any radius. What is left over is a
-//! few thousandths of a millimetre, and [`FLAT_SLACK`] of the voxel is taken
-//! off both answers so that it reads as nothing.
+//! few thousandths of a millimetre, and [`slack`] is taken off the depth and
+//! [`FLAT_CONVEX`] off the convexity so that it reads as nothing.
 //!
 //! # Kept, and how fresh
 //!
@@ -136,6 +136,18 @@ use crate::volume::Volume;
 /// the few thousandths of a millimetre a flat reads read as nothing.
 pub const FLAT_SLACK: f32 = 0.05;
 
+/// The same for a round form, as a share of the lattice's spacing: a dome of
+/// 6 mm under a ball of 4 read 0.021 mm deep on a lattice of 0.8 and 0.034 on
+/// one of 1 mm, measured, where nought is true.
+const ROUND_SLACK: f32 = 0.04;
+
+/// What is taken off the depth a ball of `radius_mm` finds, over a field of
+/// `voxel` mm.
+fn slack(voxel: f32, radius_mm: f32) -> f32 {
+    let spacing = spacing_of(voxel, lattice_for(voxel, quantised(radius_mm)));
+    (FLAT_SLACK * voxel).max(ROUND_SLACK * spacing)
+}
+
 /// The radius of a ball over its lattice's spacing is at least this (where
 /// the voxel allows), so a lattice is as coarse as it can be and still find
 /// the ball's centres finely enough. Tried and dropped, both measured: at a
@@ -167,6 +179,11 @@ pub struct Rolled {
     /// on a flat or in a hollow, about the ball's radius over the crest's
     /// on a crest broader than the ball, one on a sharper one.
     pub convex: f32,
+    /// How far it stands up into something pressed on it, 0 to 1, and never
+    /// less than `convex`: the crests of forms closer together than the ball
+    /// and the lips of lines finer than it are ones as well. What a drybrush
+    /// and a sponge catch by; a film thins by `convex`.
+    pub crest: f32,
 }
 
 /// The closings of one volume's solid by each ball in use, worked out only
@@ -430,22 +447,22 @@ impl Relief {
     /// What a ball of `radius_mm` finds at `at_mm`, a point of the surface.
     /// See the module documentation. A relief not worked out there for a
     /// ball this size finds nothing: a flat, which a film lies on flat.
-    #[debug_ensures(ret.shut_mm >= 0.0 && (0.0..=1.0).contains(&ret.convex), "a depth and a share")]
+    #[debug_ensures(ret.shut_mm >= 0.0 && (0.0..=1.0).contains(&ret.convex) && ret.crest >= ret.convex, "a depth and shares")]
     #[debug_ensures(ret.shut_mm.is_finite(), "a depth is a number")]
     pub fn rolled(&self, at_mm: Vec3, radius_mm: f32) -> Rolled {
-        let Some((shut, convex)) =
+        let Some((shut, convex, crest)) =
             self.closing_for(radius_mm).and_then(|closing| closing.depths(at_mm))
         else {
             return Rolled::default();
         };
-        let slack = FLAT_SLACK * self.voxel;
-        let shut_mm = (shut - slack).max(0.0);
+        let shut_mm = (shut - slack(self.voxel, radius_mm)).max(0.0);
         // The convexity is the closed surface's, and a point is on it only
         // where the ball touches: under it (a trench's floor under a ball
         // that rests on the lips) the stencil reads the closed solid's
         // inside, which read whole convex there.
         let touched = (-shut_mm / CONVEX_DEPTH_MM).exp();
-        Rolled { shut_mm, convex: ((convex - FLAT_CONVEX) * touched).clamp(0.0, 1.0) }
+        let share = |of: f32| ((of - FLAT_CONVEX) * touched).clamp(0.0, 1.0);
+        Rolled { shut_mm, convex: share(convex), crest: share(crest) }
     }
 }
 
@@ -1487,6 +1504,7 @@ fn region_of(coord: BrickCoord, voxel: f32) -> Region {
 mod tests {
     use super::*;
     use crate::brick::{INSIDE, OUTSIDE};
+    use crate::paint::catch::raised;
     use crate::testing::relief_round;
     use proptest::prelude::*;
     use proptest::test_runner::TestCaseResult;
@@ -1616,7 +1634,7 @@ mod tests {
                 let relief = relief_round(&volume, radius, &places, 0.0);
                 for at in &places {
                     let found = relief.rolled(*at, radius);
-                    worst = worst.max(found.shut_mm).max(found.convex);
+                    worst = worst.max(found.shut_mm).max(found.crest);
                 }
             }
         }
@@ -1708,49 +1726,127 @@ mod tests {
         for x in [-0.65_f32, -0.5, 0.65, 0.5] {
             let (at, _) = on_surface(&volume, Vec3::new(x, 0.05, 0.3));
             let found = rolled_at(&volume, 1.0, at);
-            assert!(found.convex < 0.1, "the flat at {x} reads {}", found.convex);
+            assert!(found.crest < 0.1, "the flat at {x} reads {}", found.crest);
         }
     }
 
-    /// The crest of every tube in a close row is convex under a ball wider
-    /// than the gaps between them, and the gaps are not: what a 4 mm
-    /// drybrush catches and keeps out of. Tubes 1.2 mm thick, 0.2 mm apart,
-    /// under a ball of 2 mm. (Read by the ball's own closing, which bridges
-    /// the gaps, the crests read near flat, round two's charts.)
-    ///
-    /// Not done: the inner crests read 0.06, measured. The tubes are 1.5
-    /// nodes of the 0.4 mm lattice a 2 mm ball is read on, and the stencil
-    /// of half the radius lands on the next crest. Tried and dropped: a
-    /// crest where the fill under the ball deepens on both sides, read on
-    /// the nodes, which the same aliasing left unchanged. The chart's
-    /// tubes, a little further apart, are caught along most of their length.
+    /// The crest of every tube in a close row stands up into a ball wider
+    /// than the gaps between them, and the gaps do not: what a 4 mm drybrush
+    /// catches and keeps out of. Tubes 1.2 mm thick, 0.2 mm apart, under a
+    /// ball of 2 mm, wherever the row falls on the ball's lattice. (By the
+    /// stencil a film reads, 1.2 mm on the 0.4 mm lattice, which lands on the
+    /// next crest, the inner ones read 0.06: issue 239.)
     #[test]
-    #[ignore = "not done: a row of tubes finer than the lattice of a 4 mm drybrush's ball"]
     fn every_crest_of_a_close_row_is_convex_and_no_gap() {
         let voxel = 0.1;
-        let mut volume = Volume::new(voxel);
         let (lo, hi) = (Vec3::new(-4.0, -2.0, -5.0), Vec3::new(4.0, 2.5, 5.0));
-        let tubes = [-2.8_f32, -1.4, 0.0, 1.4, 2.8];
-        volume.edit_box(lo, hi, move |p, _| {
-            let mut d = p.y;
+        for off in [0.0_f32, 0.13, 0.2] {
+            let tubes = [-2.8_f32, -1.4, 0.0, 1.4, 2.8].map(|z| z + off);
+            let mut volume = Volume::new(voxel);
+            volume.edit_box(lo, hi, move |p, _| {
+                let mut d = p.y;
+                for z in tubes {
+                    d = d.min(Vec3::new(0.0, p.y - 0.27, p.z - z).length() - 0.6);
+                }
+                (d / voxel).clamp(INSIDE, OUTSIDE)
+            });
+            volume.take_dirty(&mut Vec::new());
+            let relief = volume.relief(2.0);
             for z in tubes {
-                d = d.min(Vec3::new(0.0, p.y - 0.27, p.z - z).length() - 0.6);
+                let (at, _) = on_surface(&volume, Vec3::new(0.3, 0.9, z));
+                let crest = relief.rolled(at, 2.0);
+                assert!(raised(crest) > 0.9, "the crest at {z} reads {crest:?}");
             }
-            (d / voxel).clamp(INSIDE, OUTSIDE)
+            for z in &tubes[..4] {
+                let (at, _) = on_surface(&volume, Vec3::new(0.3, 0.05, z + 0.7));
+                let gap = relief.rolled(at, 2.0);
+                assert!(raised(gap) < 0.01, "the gap past {z} reads {gap:?}");
+            }
+        }
+    }
+
+    /// A ball rolled over a dome touches all of it, and a row of nodes is no
+    /// nearer than another: nowhere on it is out of a sponge's reach, however
+    /// coarse the lattice, and a drybrush finds it as convex all over. Read
+    /// up to 0.079 mm deep, a sponge of 8 mm left holes in it (issues 239 and
+    /// 240).
+    #[test]
+    fn a_dome_is_touched_all_over_by_a_large_ball() {
+        let dome = 6.0;
+        for (voxel, ball) in [(0.1_f32, 2.0_f32), (0.1, 4.0), (0.25, 2.0), (0.25, 4.0)] {
+            let mut volume = Volume::new(voxel);
+            volume.seed_sphere(Vec3::ZERO, dome);
+            let relief = volume.relief(ball);
+            for step in 0..1500 {
+                // Evenly over the sphere, by the golden angle.
+                let y = 1.0 - (step as f32 + 0.5) / 750.0;
+                let (sin, cos) = (step as f32 * 2.399_963).sin_cos();
+                let round = (1.0 - y * y).sqrt();
+                let at = Vec3::new(round * cos, y, round * sin) * dome;
+                let found = relief.rolled(at, ball);
+                assert!(found.shut_mm < 0.002, "a ball of {ball} at {voxel}: {found:?} at {at}");
+                assert!(found.convex > 0.5, "a ball of {ball} at {voxel}: {found:?} at {at}");
+            }
+        }
+    }
+
+    /// The lips of a line finer than the ball's small one stand up into a
+    /// brush pressed on them, wherever the line falls on the lattice, and the
+    /// flat a little way off does not (issue 239: 1 mm and 2 mm drybrushes
+    /// skipped the edges of a line 0.15 mm wide).
+    #[test]
+    fn the_lips_of_a_fine_line_are_crests() {
+        let voxel = 0.05;
+        let (lo, hi) = (Vec3::new(-2.5, -2.0, -1.5), Vec3::new(2.5, 0.5, 1.5));
+        for off in [0.0_f32, 0.03, 0.05] {
+            let mut volume = Volume::new(voxel);
+            volume.edit_box(lo, hi, move |p, _| {
+                let cut = ((p.x - off).abs() - 0.075).max(-0.3 - p.y);
+                (p.y.max(-cut) / voxel).clamp(INSIDE, OUTSIDE)
+            });
+            volume.take_dirty(&mut Vec::new());
+            for ball in [0.5_f32, 1.0] {
+                for side in [1.0_f32, -1.0] {
+                    let read = |back: f32| {
+                        let near = Vec3::new(off + side * (0.075 + back), 0.02, 0.3);
+                        let (at, _) = on_surface(&volume, near);
+                        raised(rolled_at(&volume, ball, at))
+                    };
+                    let (lip, flat) = (read(0.05), read(ball));
+                    assert!(lip > 0.6, "a ball of {ball}, the line at {off}: the lip reads {lip}");
+                    assert!(flat < 0.05, "a ball of {ball}, the line at {off}: the flat {flat}");
+                }
+            }
+        }
+    }
+
+    /// The flat beside fine lines that wave is a flat to a 4 mm drybrush, as
+    /// it is beside straight ones: the lines cross the ball's lattice at every
+    /// place there is, and a reading that finds crests between close tubes
+    /// must not find them here.
+    #[test]
+    fn the_flat_beside_wavy_lines_is_no_crest() {
+        let voxel = 0.1;
+        let line = |x: f32, i: i32| i as f32 * 1.3 + 0.2 * (x * 1.3).sin();
+        let mut volume = Volume::new(voxel);
+        volume.edit_box(Vec3::new(-7.0, -4.0, -6.0), Vec3::new(7.0, 0.5, 6.0), move |p, _| {
+            let cut = |i| ((p.z - line(p.x, i)).abs() - 0.075).max(-p.y - 0.3);
+            let lines = (-1..=1).map(cut).fold(f32::INFINITY, f32::min);
+            (p.y.max(-lines) / voxel).clamp(INSIDE, OUTSIDE)
         });
         volume.take_dirty(&mut Vec::new());
         let relief = volume.relief(2.0);
-        for z in tubes {
-            let (at, _) = on_surface(&volume, Vec3::new(0.3, 0.9, z));
-            let crest = relief.rolled(at, 2.0);
-            assert!(crest.convex > 0.6, "the crest at {z} reads {crest:?}");
-            assert!(crest.shut_mm < 0.02, "the crest at {z} reads {crest:?}");
+        let (mut read, mut caught) = (0, 0);
+        for i in -60..60 {
+            for k in -36..36 {
+                let at = Vec3::new(i as f32 * 0.05, 0.0, k as f32 * 0.05);
+                if (-1..=1).all(|i| (at.z - line(at.x, i)).abs() > 0.2) {
+                    read += 1;
+                    caught += usize::from(raised(relief.rolled(at, 2.0)) > 0.4);
+                }
+            }
         }
-        for z in [-2.1_f32, -0.7, 0.7, 2.1] {
-            let (at, _) = on_surface(&volume, Vec3::new(0.3, 0.05, z));
-            let gap = relief.rolled(at, 2.0);
-            assert!(gap.convex < 0.05, "the gap at {z} reads {gap:?}");
-        }
+        assert!(read > 4000 && caught * 100 < read, "{caught} of {read} are crests");
     }
 
     /// A form thinner than the ball has crests: a rod 2 mm thick standing
@@ -2068,7 +2164,7 @@ mod tests {
                 (Vec3::new(x, lowest(x), 0.0) - Vec3::new(across, -depth, 0.0)).length()
             })
             .fold(f32::INFINITY, f32::min);
-        ((nearest - radius).clamp(0.0, radius) - FLAT_SLACK * voxel).max(0.0)
+        ((nearest - radius).clamp(0.0, radius) - slack(voxel, radius)).max(0.0)
     }
 
     #[test]

@@ -242,6 +242,7 @@ pass and draw nothing. With another crate's test, that crate for `-p`.
 | `pictures_of_a_blend` | `hani-app` | `HANI_DUMP_PREVIEW` | the Smooth touch over two colours, before, after one pass and after five |
 | `charts_of_the_paints_on_folds` | `hani-app` | `HANI_PAINT_CHART` | the films and the touches on a panel of folds and tentacles |
 | `charts_of_the_paints_on_thin_forms` | `hani-app` | `HANI_PAINT_CHART` | the same on thin forms |
+| `charts_of_the_paints_on_what_was_missed` | `hani-app` | `HANI_PAINT_CHART` | the same on a dome, close tubes and fine lines |
 | `the_contact_sheet_of_the_lights` | `hani-gpu` | `HANI_DUMP_FRAMES` | a bumpy ball in every surface under every rig, a frame a cell; ImageMagick's `montage` puts them together |
 | `a_hani_file_to_look_at` | `hani-gpu` | `HANI_DUMP_FRAMES`, and `HANI_LOOK_AT` for the file | the active body of any `.hani` file, from three sides |
 | `rough_ground_to_look_at` | `hani-core` | `HANI_DUMP_BODIES` | no picture: rough ground before and after Smooth, as `.hani` files for the one above |

@@ -1870,6 +1870,48 @@ of nearest surface points (`paint/far_field.rs`), not from the form
 pyramid, which was measured and does not answer the question.
 `PERFORMANCE.md` has the costs.
 
+### After use: what a drybrush and a sponge missed (2026-12-31, issues 239 and 240)
+
+![Before and after, by turns: the drybrush at 1, 4 and 8 mm and the sponge at 8](images/paint-what-was-missed.jpg)
+
+Two rows of a dome, close tubes and fine lines, before and after, then two of
+folds; `charts_of_the_paints_on_what_was_missed` and `_on_folds` make them.
+
+* **A round form was read as a hollow.** Between the lattice's nodes a depth
+  is blended, each node's carried to the point along its centre's normal,
+  which on a curve is too much by as much as not carrying it is too little.
+  It is carried half way: right to the second order, and still exact on a
+  plane. A dome of 6 mm under an 8 mm brush read up to 0.079 mm deep, in
+  squares, where nought is true, and at most 0.034 after; `ROUND_SLACK`, 0.04
+  of the lattice's spacing, takes the rest. A wash reads the same depth, so it
+  is a little lighter on round forms.
+* **Crests closer than the brush, and the lips of fine lines.** The convexity
+  is read over half the ball's radius, which lands on the next crest of a
+  close row, and of the surface closed by a small ball, which closes a fine
+  line, lips and all. A drybrush and a sponge read it over a quarter as well
+  (`Rolled::crest`). A film does not: it was tried, and a contrast went from
+  pale to dark on a rod with nothing between.
+* Tried and dropped: that second reading of the surface as it is at every
+  size, by which a 4 mm drybrush painted the flat between fine lines in blocks;
+  and the balls' centres moved onto the curve, which changed nothing.
+
+On `shape_costs`' figure, 30 mm tall at 0.1 mm, painted all over (105,005
+voxels at the surface, by how much of 255 each moved, measured):
+
+| Laid | By more than 4 | By more than 32 |
+|---|---:|---:|
+| A wash, 1 mm and 2 mm of reach | 2.1 %, 19.3 % | none, 0.3 % |
+| A contrast, 1 mm | 0.1 % | none |
+| A drybrush of 1, 2 and 4 mm | 1.1, 6.7, 12.2 % | 0.8, 4.8, 8.8 % |
+| A sponge of 2, 4 and 8 mm | none, 2.0, 12.8 % | none, none, 0.4 % |
+
+Not done: the middle of a flat top is nowhere near an edge to a brush narrower
+than it, and a drybrush leaves it, where a real one would touch it; that wants
+another reading of what a top is (issue 256). A 4 mm drybrush leaves a few
+specks beside a wavy line, and misses tubes 0.8 mm thick and 0.2 mm apart
+where they fall just so on the lattice. A corner of a plate still reads
+0.12 mm deep under an 8 mm brush, half of what it did.
+
 ### After use: the paint designer, and a picture of each paint (2026-11-25)
 
 Asked for by the maintainer: a paint should be shown as a brush is, on a

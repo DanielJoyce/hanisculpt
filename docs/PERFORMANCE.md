@@ -8496,3 +8496,21 @@ does anything else asks in full. Smooth by itself is left as it was, at a brick:
 it was 129.9 to 134.7 ms at 100 and 0.8, and 105.0 to 105.5 as it is. It is out by up to
 0.96 of a voxel in those 400, by up to 2.17 in 16 of 40 strokes of twelve dabs whose size
 and pressure rise and fall together, and by 0.00001 where one dab is all there is.
+
+### What a drybrush and a sponge missed (2026-12-31, issues 239 and 240)
+
+A second, shorter reading of how convex the surface is, and for a ball wide enough a
+third flood for it. `shape_costs`, the figure at 0.1 mm, four threads, the build machine
+(4 cores, nothing beside it), two runs of each:
+
+| | Before | After |
+|---|---:|---:|
+| The relief of a ball of 0.5 mm | 654, 660 ms | 674, 677 ms |
+| Of 1 mm | 155, 148 ms | 153, 157 ms |
+| Of 2 mm | 51, 51 ms | 61, 64 ms |
+| What each holds | 13.3, 3.3, 0.8 MB | the same |
+| A drybrush stamp, 5 mm | 22.7, 23.3 ms | 24.2, 25.6 ms |
+| A sponge stamp, 5 mm | 22.8, 23.4 ms | 23.4, 25.2 ms |
+
+The two readings are kept as two halves of the word one had. **Not done:** the flood is
+made for a wash's ball too, which does not read it.

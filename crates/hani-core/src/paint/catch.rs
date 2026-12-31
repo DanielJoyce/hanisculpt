@@ -56,7 +56,8 @@
 //! [`BALL_FLOOR_VOXELS`]. A drybrush catches what is convex at that ball's
 //! size where the ball can reach it ([`raised`]), so a small brush catches
 //! the fine edges and a large one the crests of broad forms as well, on a
-//! form of any thickness. A sponge is that ball pressed on: what lies
+//! form of any thickness; and the crests of forms that lie closer together
+//! than the ball, and the lips of lines finer than it (`Rolled::crest`). A sponge is that ball pressed on: what lies
 //! under it, out of its reach ([`shut`]), is spared by as much as its foam
 //! does not give, so the larger the sponge the less it gets into crevices,
 //! as the maintainer asked on 2026-11-28.
@@ -113,7 +114,7 @@ pub fn ball_for(voxel: f32, radius: f32) -> f32 {
 /// round two, a form thinner than the ball had none).
 #[debug_ensures((0.0..=1.0).contains(&ret))]
 pub fn raised(rolled: Rolled) -> f32 {
-    rolled.convex.clamp(0.0, 1.0) * (1.0 - shut(rolled))
+    rolled.crest.clamp(0.0, 1.0) * (1.0 - shut(rolled))
 }
 
 /// How far out of a ball's reach a point lies, 0 where the ball touches it
