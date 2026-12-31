@@ -1937,8 +1937,8 @@ mod tests {
     fn a_split_with_no_rows_names_the_ceiling_that_has_run_out() {
         let rows = NotSplit::NoRowsLeft { held: MAX_NODES - 1, most: MAX_NODES };
         assert_eq!(no_room_for_a_split(2, MAX_NODES - 1), rows);
-        let bodies = NotSplit::NoBodiesLeft { held: MAX_BODIES, most: MAX_BODIES };
-        assert_eq!(no_room_for_a_split(MAX_BODIES, MAX_BODIES), bodies);
+        let bodies = NotSplit::NoBodiesLeft { held: MAX_BODIES - 1, most: MAX_BODIES };
+        assert_eq!(no_room_for_a_split(MAX_BODIES - 1, MAX_BODIES + 3), bodies);
     }
 
     #[test]

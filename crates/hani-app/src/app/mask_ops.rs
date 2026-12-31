@@ -2301,14 +2301,6 @@ mod mask_verb_tests {
     }
 }
 
-/// The GENERATED masks: cavity, smoothness, thickness, the half-space that
-/// rides the cut's own drag, and the split that ends the arc.
-///
-/// Its own module rather than more of `mask_verb_tests`, because what these
-/// have to answer for is different: a verb is O(1) and a generator is a pass
-/// over the whole body, so the questions are whether it refuses before it runs,
-/// whether it pushes an entry when it found nothing, and whether the one
-/// gesture it borrows still does what it did.
 #[cfg(test)]
 mod mask_words_tests {
     use super::*;
@@ -2340,6 +2332,14 @@ mod mask_words_tests {
     }
 }
 
+/// The GENERATED masks: cavity, smoothness, thickness, the half-space that
+/// rides the cut's own drag, and the split that ends the arc.
+///
+/// Its own module rather than more of `mask_verb_tests`, because what these
+/// have to answer for is different: a verb is O(1) and a generator is a pass
+/// over the whole body, so the questions are whether it refuses before it runs,
+/// whether it pushes an entry when it found nothing, and whether the one
+/// gesture it borrows still does what it did.
 #[cfg(test)]
 mod mask_generator_tests {
     use super::*;
@@ -2577,6 +2577,26 @@ mod mask_generator_tests {
     }
 
     // --------------------------------------------------- splitting the mask off
+
+    /// A split with no mask, or with all of it masked, names the body.
+    #[test]
+    fn a_split_along_a_mask_that_does_not_divide_names_the_body() {
+        let mut app = app();
+        let id = app.doc.active();
+        let meta = hani_core::NodeMeta { name: "Head".into(), ..app.doc.meta(id).unwrap() };
+        app.doc.set_meta(&meta);
+        update(&mut app, Message::BodySplitMasked);
+        assert_eq!(app.status, "could not split Head: Head carries no mask to split along");
+
+        let all = app.doc.active_volume().mask().cleared(true);
+        app.doc.active_volume_mut().replace_mask(all);
+        update(&mut app, Message::BodySplitMasked);
+        assert_eq!(
+            app.status,
+            "could not split Head: the mask covers all of Head, so there is nothing on the other \
+             side of it"
+        );
+    }
 
     #[test]
     fn splitting_off_the_mask_makes_two_bodies_and_one_undo_puts_the_source_back() {
