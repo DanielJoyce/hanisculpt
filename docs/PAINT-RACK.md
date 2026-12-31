@@ -1881,58 +1881,45 @@ pyramid, which was measured and does not answer the question.
 
 ### After use: what a drybrush and a sponge missed (2026-12-31, issues 239 and 240)
 
-![Before and after, by turns: the drybrush at 1, 4 and 8 mm and the sponge at 8](images/paint-what-was-missed.jpg)
+![Before and after: the drybrush at 4 and 8 mm and the sponge at 8](images/paint-what-was-missed.jpg)
 
-Two rows of a dome, close tubes and fine lines, before and after, then two of
-folds; `charts_of_the_paints_on_what_was_missed` and `_on_folds` make them.
+A dome, close tubes and fine lines, before above and after below;
+`charts_of_the_paints_on_what_was_missed` makes them.
 
 * **A round form was read as a hollow.** Between the lattice's nodes a depth
   is blended, each node's carried to the point along its centre's normal,
   which on a curve is too much by as much as not carrying it is too little.
   It is carried half way: right to the second order, and still exact on a
   plane. A dome of 6 mm under an 8 mm brush read up to 0.079 mm deep, in
-  squares, where nought is true, and at most 0.034 after; `ROUND_SLACK`, 0.04
-  of the lattice's spacing, takes the rest. A wash reads the same depth, so it
-  is a little lighter on round forms.
-* **Crests closer than the brush, and the lips of fine lines.** The convexity
-  is read over half the ball's radius, which lands on the next crest of a
-  close row, and of the surface closed by a small ball, which closes a fine
-  line, lips and all. A drybrush and a sponge read it over a quarter as well
-  (`Rolled::crest`). A film does not: it was tried, and a contrast went from
-  pale to dark on a rod with nothing between.
-* **By size.** The second reading is of the surface as it is for brushes up to
-  2 mm, closed by a ball half the small one's size from 2.8, and between the
-  two from one to the other. It goes out between brushes of 5 and 6.4 mm, and
-  between voxels of 0.15 and 0.2 mm: past those the lattice, or the field,
-  cannot hold a fine line, and its broken floor read as crests on the flat
-  beside it. So it is a small drybrush that finds the lips of a line 0.15 mm
-  wide, one up to about 2.5 mm; a larger one does or does not by where the
-  line falls on the lattice.
-* Tried and dropped: that second reading of the surface as it is at every
-  size, by which a 4 mm drybrush painted the flat between fine lines in blocks;
-  the balls' centres moved onto the curve, which changed nothing; and the
-  second reading by a brush of 8 mm, which painted the flat up to a
-  millimetre off a line.
+  squares, where nought is true, and at most 0.034 after.
+* **What is left is taken off for a film and a sponge alone.** `ROUND_SLACK`,
+  0.04 of the lattice's spacing, comes off the depth they read. A drybrush
+  reads it with the slack left in (`Rolled::touch_mm`), and so does what says
+  whether a convexity counts: with it off, a drybrush of 8 mm painted the flat
+  beside a line. A wash is a little lighter on round forms for both.
+* Tried and dropped: crests read by a stencil half as long, for forms closer
+  together than the brush and the lips of fine lines. It painted the flat
+  beside a line at some size of voxel whatever its limits; issue 239 has what
+  was measured, and a version that did not. And the balls' centres moved onto
+  the curve, which changed nothing.
 
 On `shape_costs`' figure, 30 mm tall at 0.1 mm, painted all over (105,005
 voxels at the surface, by how much of 255 each moved, measured):
 
 | Laid | By more than 4 | By more than 32 |
 |---|---:|---:|
-| A wash, 1 mm and 2 mm of reach | 2.1 %, 19.3 % | none, 0.3 % |
+| A wash, 1 mm and 2 mm of reach | 1.8 %, 17.2 % | none, 0.1 % |
 | A contrast, 1 mm | 0.1 % | none |
-| A drybrush of 1, 2 and 4 mm | 1.0, 6.4, 10.1 % | 0.7, 4.5, 6.7 % |
+| A drybrush of 1, 2 and 4 mm | 0.1, 1.4, 3.8 % | none, 0.2, 1.1 % |
 | A sponge of 2, 4 and 8 mm | none, 2.0, 12.8 % | none, none, 0.4 % |
 
-Not done: the middle of a flat top is nowhere near an edge to a brush narrower
-than it, and a drybrush leaves it, where a real one would touch it; that wants
-another reading of what a top is (issue 256). A drybrush of about 3 mm finds
-no lips on a fine line, and one of 3.4 to 5 misses tubes 0.8 mm thick and
-0.2 mm apart where they fall just so on the lattice. Over a voxel of 0.2 mm
-and up, and by a brush over 6.4, close forms and lips are caught as they
-were. A small brush catches fine roughness more than it did. On a slab tilted
-to the lattice a drybrush can leave a speck beside a close row of lines. A corner of a plate still reads
-0.12 mm deep under an 8 mm brush, half of what it did.
+Not done: a drybrush of 4 mm still leaves a faint pattern on a dome, and one
+of 8 mm a few dark spots. The tops of forms that lie closer together than a
+large brush, and the lips of fine lines, are caught as they were (issue 239).
+The middle of a flat top is nowhere near an edge to a brush narrower than it,
+and a drybrush leaves it, where a real one would touch it; that wants another
+reading of what a top is (issue 256). A corner of a plate still reads 0.12 mm
+deep under an 8 mm brush, half of what it did.
 
 ### After use: the paint designer, and a picture of each paint (2026-11-25)
 

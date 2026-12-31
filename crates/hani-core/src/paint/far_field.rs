@@ -902,56 +902,7 @@ fn flood_chunks(
             distance_to(smoothed[held as usize], here, across) - small
         })
     };
-    // The same for the shorter stencil, which reads crests: of the surface as
-    // it is by a small ball, closed by one half the small one's size by a
-    // larger, and between the two over a band of sizes, so that a brush
-    // resized by a hair catches what it did. Closed always, and over two
-    // nodes, on a lattice coarser than a lip: over one, what the lattice
-    // cannot place of so small a ball is a crest beside a line. And no crests at all by a ball whose lattice is
-    // coarser still, or over a voxel too coarse to hold a line.
-    let fade = |at: f32, (from, to): (f32, f32)| ((at - from) / (to - from)).clamp(0.0, 1.0);
-    let half = (k / 2).max(1);
-    let is_coarse = spacing > A_LIP_MM;
-    let closed = if is_coarse { 1.0 } else { fade(radius_mm, CLOSED_FROM_MM) };
-    let half = if is_coarse { half.max(2).min(k) } else { half };
-    let crests = (1.0 - fade(radius_mm, NO_CRESTS_FROM_MM))
-        * (1.0 - fade(volume.voxel_size(), NO_CRESTS_FROM_A_VOXEL_OF));
-    let crest_over = CREST_OVER + closed * (CREST_OVER_CLOSED - CREST_OVER);
-    let finer_mm = 0.5 * small;
-    let (finer, finer_nearest) = if closed == 0.0 || crests == 0.0 {
-        (Vec::new(), Vec::new())
-    } else {
-        let finer = level(finer_mm);
-        let band = small_band_of(lattice, radius_mm);
-        let nearest = flood(&thin, &finer, spacing, band, part.map(|part| (part, k)));
-        (finer, nearest)
-    };
-    let finer_gap = |node: IVec3| -> Option<f32> {
-        let (whole, place) = far.blocks.find(node)?;
-        let d = far.signed[whole][place];
-        if closed == 0.0 || d >= finer_mm {
-            return (!d.is_nan()).then_some(-d);
-        }
-        let (at, index) = thin.find(node)?;
-        let held = finer_nearest[at][index];
-        (held != NONE).then(|| {
-            let shut = distance_to(finer[held as usize], node.as_vec3() * spacing, across);
-            (1.0 - closed) * -d + closed * (shut - finer_mm)
-        })
-    };
-    // The sum of the curvatures at a node, over a radius: a gap grows inward,
-    // so round a crest its sum is negative.
-    let bend = |gap: &dyn Fn(IVec3) -> Option<f32>, node: IVec3, k: i32| -> Option<f32> {
-        let here = gap(node)?;
-        let mut sum = 0.0;
-        for axis in [IVec3::X, IVec3::Y, IVec3::Z] {
-            for sign in [1, -1] {
-                sum += gap(node + axis * (k * sign))? - here;
-            }
-        }
-        let h = k as f32 * spacing;
-        Some(-radius_mm * sum / (h * h))
-    };
+    let h = k as f32 * spacing;
     chunks
         .par_iter()
         .map(|&chunk| {
@@ -968,7 +919,7 @@ fn flood_chunks(
                 };
                 let (from, at) = (from as usize, at as usize);
                 let mut shut = [NO_CENTRE; BLOCK_NODES];
-                let mut bent = [Bent::NONE; BLOCK_NODES];
+                let mut bent = [f32::NAN; BLOCK_NODES];
                 for (index, &held) in nearest[from].iter().enumerate() {
                     let node = block * BLOCK + unlocal(index);
                     if held != NONE {
@@ -990,30 +941,31 @@ fn flood_chunks(
                     // and read their crests no more convex than a flat: a
                     // 4 mm drybrush caught them in blotches (round two's
                     // charts).
-                    //
-                    // That stencil lands on the next crest of a row closer
-                    // than itself, and reads neither as one: a row of tubes
-                    // 1.2 mm thick and 0.2 apart read 0.06 under a 4 mm
-                    // drybrush. And the lips of a line finer than the small
-                    // ball are closed over with it. What a brush pressed on
-                    // the surface catches is read by a stencil half as long
-                    // as well (`finer_gap`). Not a film's: by it the flank of
-                    // a rod is an edge from crest to foot, and a contrast
-                    // went from pale to dark with nothing between.
                     let d = far.signed[at][index];
                     if d.abs() <= 2.0 * spacing
-                        && let Some(convex) = bend(&gap, node, k)
+                        && let Some(here) = gap(node)
                     {
-                        let crest = if crests == 0.0 { None } else { bend(&finer_gap, node, half) };
-                        let crest = crest.map_or(convex, |crest| {
-                            convex + crests * (crest - crest_over - convex).max(0.0)
-                        });
-                        bent[index] = Bent::of(convex, crest);
+                        let mut sum = 0.0;
+                        let mut whole = true;
+                        for axis in [IVec3::X, IVec3::Y, IVec3::Z] {
+                            for sign in [1, -1] {
+                                match gap(node + axis * (k * sign)) {
+                                    Some(there) => sum += there - here,
+                                    None => whole = false,
+                                }
+                            }
+                        }
+                        if whole {
+                            // The closed solid's gap grows inward, so a
+                            // convex surface's is a crest: the sum is
+                            // negative there.
+                            bent[index] = -radius_mm * sum / (h * h);
+                        }
                     }
                 }
                 out.slots[slot] = out.shut.len() as u8;
                 out.shut.push(shut);
-                if bent.iter().any(|bent| *bent != Bent::NONE) {
+                if bent.iter().any(|bent| !bent.is_nan()) {
                     out.bent[slot] = out.convex.len() as u8;
                     out.convex.push(bent);
                 }
@@ -1058,35 +1010,8 @@ pub(crate) struct ClosingChunk {
     /// By node, the place of its ball's centre in `outside`, or
     /// [`NO_CENTRE`].
     shut: Vec<[u16; BLOCK_NODES]>,
-    convex: Vec<[Bent; BLOCK_NODES]>,
+    convex: Vec<[f32; BLOCK_NODES]>,
     outside: Vec<Seed>,
-}
-
-/// How convex the surface is at a node, two ways: at the ball's size, and as
-/// something pressed on it finds it. Two halves of a word, so that a relief
-/// takes no more memory for the second: in steps of 1/4096, up to 8 either
-/// way, where one is all a reader tells from more.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Bent {
-    convex: i16,
-    crest: i16,
-}
-
-impl Bent {
-    /// Nothing says how convex it is here.
-    const NONE: Self = Self { convex: i16::MIN, crest: i16::MIN };
-    const STEPS: f32 = 4096.0;
-
-    fn of(convex: f32, crest: f32) -> Self {
-        let most = f32::from(i16::MAX);
-        let steps = |of: f32| (of * Self::STEPS).round().clamp(-most, most) as i16;
-        Self { convex: steps(convex), crest: steps(crest) }
-    }
-
-    fn read(self) -> Option<(f32, f32)> {
-        let of = |steps: i16| f32::from(steps) / Self::STEPS;
-        (self != Self::NONE).then(|| (of(self.convex), of(self.crest)))
-    }
 }
 
 /// No such block is held.
@@ -1240,10 +1165,10 @@ impl Closing {
         out
     }
 
-    /// The depth under the ball at `at_mm`, millimetres, nought or more, and
-    /// unclamped the convexity there and how much of a crest it is ([`Bent`]);
-    /// `None` where no chunk round it is held.
-    pub(crate) fn depths(&self, at_mm: Vec3) -> Option<(f32, f32, f32)> {
+    /// The depth under the ball at `at_mm`, millimetres, nought or more,
+    /// and the convexity there, unclamped; `None` where no chunk round it
+    /// is held.
+    pub(crate) fn depths(&self, at_mm: Vec3) -> Option<(f32, f32)> {
         let spacing = self.lattice.spacing;
         let grid = at_mm / spacing;
         let base = grid.floor();
@@ -1253,7 +1178,7 @@ impl Closing {
         let mut home_chunk: Option<Option<&ClosingChunk>> = None;
         let mut any = false;
         let (mut gap, mut gap_weight) = (0.0_f32, 0.0_f32);
-        let (mut convex, mut crest, mut convex_weight) = (0.0_f32, 0.0_f32, 0.0_f32);
+        let (mut convex, mut convex_weight) = (0.0_f32, 0.0_f32);
         for corner in 0..8 {
             let offset = IVec3::new(corner & 1, corner >> 1 & 1, corner >> 2);
             let node = b + offset;
@@ -1302,12 +1227,12 @@ impl Closing {
                 gap_weight += weight;
             }
             let bent = data.bent[slot];
-            if bent != NO_BLOCK
-                && let Some((at_its_size, pressed)) = data.convex[bent as usize][index].read()
-            {
-                convex += weight * at_its_size;
-                crest += weight * pressed;
-                convex_weight += weight;
+            if bent != NO_BLOCK {
+                let bent = data.convex[bent as usize][index];
+                if !bent.is_nan() {
+                    convex += weight * bent;
+                    convex_weight += weight;
+                }
             }
         }
         if !any {
@@ -1325,12 +1250,8 @@ impl Closing {
         } else {
             self.radius
         };
-        let (convex, crest) = if convex_weight > 1e-6 {
-            (convex / convex_weight, crest / convex_weight)
-        } else {
-            (0.0, 0.0)
-        };
-        Some((shut, convex, crest))
+        let convex = if convex_weight > 1e-6 { convex / convex_weight } else { 0.0 };
+        Some((shut, convex))
     }
 
     /// Bytes its nodes and points hold.
@@ -1343,36 +1264,6 @@ impl Closing {
 /// over (fine lines, the gaps between close forms) is not read as convex or
 /// as a hollow.
 const SMOOTHING: f32 = 0.25;
-
-/// How coarse a lattice may be, millimetres, and still read crests of the
-/// surface as it is: the lip of a line stands up at least a node off it.
-const A_LIP_MM: f32 = 0.25;
-
-/// The balls between which the surface goes from read as it is to read closed,
-/// millimetres.
-const CLOSED_FROM_MM: (f32, f32) = (1.0, 1.4);
-
-/// The balls between which the crests' own reading goes, millimetres. By a
-/// larger one the closing ball is lost between the nodes and a line's floor
-/// comes through: a drybrush of 8 mm painted the flat up to a millimetre off
-/// a line (the review of pull request 897).
-const NO_CRESTS_FROM_MM: (f32, f32) = (2.5, 3.2);
-
-/// The voxels between which it goes too, millimetres. A line 0.15 mm wide is
-/// no whole line in a coarser field, and its broken floor reads as crests: up
-/// to 1.00 on the flat 0.4 mm off it at a voxel of 0.25, where the convexity
-/// reads 0.35 and less by balls of 1.1 to 1.7 mm (measured).
-const NO_CRESTS_FROM_A_VOXEL_OF: (f32, f32) = (0.15, 0.2);
-
-/// How much more convex a crest has to read by the short stencil than by the
-/// long one to count: on a form broad enough for the long one they say the
-/// same, and the short one's reading is the rougher: at a half, the flat off a
-/// close row on a tilted slab read 0.46 by a ball of 1 mm, and at this 0.40.
-const CREST_OVER: f32 = 0.8;
-
-/// The same where the short stencil reads the surface closed: less, as it is
-/// then longer and what it reads the smoother.
-const CREST_OVER_CLOSED: f32 = 0.5;
 
 /// The convexity's stencil, in nodes: half the radius, and at least one.
 fn stencil(radius_mm: f32, spacing: f32) -> i32 {
@@ -2156,7 +2047,7 @@ mod tests {
                             .map(|n| (*n != NO_CENTRE).then(|| bits(&of.outside[*n as usize])))
                             .collect();
                         let convex = (of.bent[slot] != NO_BLOCK)
-                            .then(|| of.convex[of.bent[slot] as usize].to_vec());
+                            .then(|| of.convex[of.bent[slot] as usize].map(f32::to_bits).to_vec());
                         (centres, convex)
                     })
                 };
@@ -2269,7 +2160,7 @@ mod tests {
                     continue;
                 };
                 shut = shut.max((a.0 - b.0).abs());
-                convex = convex.max((a.1 - b.1).abs()).max((a.2 - b.2).abs());
+                convex = convex.max((a.1 - b.1).abs());
                 seen += 1;
             }
         }
