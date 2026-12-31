@@ -33,6 +33,10 @@ pub struct Spec {
     signed: bool,
     /// The value that is written as a word, and the word.
     word: Option<(f32, &'static str)>,
+    /// Whether [`Spec::step`] set its step, for the test that holds each such
+    /// number to its list.
+    #[cfg(test)]
+    by_another: bool,
 }
 
 impl Spec {
@@ -46,6 +50,8 @@ impl Spec {
             places: 2,
             signed: false,
             word: None,
+            #[cfg(test)]
+            by_another: false,
         }
     }
 
@@ -80,7 +86,13 @@ impl Spec {
     /// With another step than its quantity's, and `places` to show it in.
     /// Typing is not held to a step.
     pub const fn step(self, step: f32, places: usize) -> Self {
-        Self { step, places, ..self }
+        Self {
+            step,
+            places,
+            #[cfg(test)]
+            by_another: true,
+            ..self
+        }
     }
 
     /// With the unit its field shows after the number and reads after one
@@ -158,6 +170,8 @@ pub(super) mod tests {
     /// the reason said where its spec is.
     const BY_ANOTHER_STEP: &[&str] = &[
         "add.blend",
+        "boolean.soft",
+        "mask.feather",
         "mask.amount",
         "paint.sparkle",
         "paints.runs_out",
@@ -165,6 +179,9 @@ pub(super) mod tests {
         "reference.depth",
         "reference.up",
         "reference.width",
+        "spacemouse.stale_ms",
+        "studio.dabs",
+        "studio.stamp_along",
         "model.working_size",
     ];
 
@@ -178,12 +195,13 @@ pub(super) mod tests {
             ("", " mm") | ("x ", "") => 0.05,
             ("", "%") => 0.01,
             ("", "°") => 1.0,
-            // A share, or a count of something, which each has its own step.
-            _ => return,
+            // A share, or a count of something: its maker's own step.
+            _ => spec.step,
         };
+        let its_own = spec.step == step && !spec.by_another;
         assert!(
-            spec.step == step || BY_ANOTHER_STEP.contains(&key),
-            "{key} goes by {}, and what is like it by {step}",
+            its_own || BY_ANOTHER_STEP.contains(&key),
+            "{key} goes by {}, and not by its quantity's step: {spec:?}",
             spec.step
         );
     }

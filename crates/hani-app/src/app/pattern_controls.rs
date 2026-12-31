@@ -27,12 +27,12 @@ pub(super) const FEATURE_KEY: &str = "pattern.feature";
 /// The depth's draft key, on the card and the dock.
 pub(super) const DEPTH_KEY: &str = "pattern.depth";
 
-/// How deep a pattern goes, a share of what it can.
 /// The feature size a kept brush can have, whatever voxel it is used at: in
 /// hand it is held to [`Hani::pattern_feature_spec`] besides.
 pub(super) const KEPT_FEATURE_SPEC: Spec =
     Spec::millimetres(super::MIN_RADIUS_MM..=hani_core::MAX_SCALE_MM);
 
+/// How deep a pattern goes, a share of what it can.
 pub(super) const DEPTH_SPEC: Spec = Spec::share(0.0..=1.0);
 
 impl Hani {

@@ -29,8 +29,8 @@ const DEFAULT_LOAD_MM: f32 = 40.0;
 pub(super) const CATCH_SPEC: Spec = Spec::share(0.05..=1.0);
 pub(super) const STREAK_SPEC: Spec = Spec::share(0.0..=1.0);
 pub(super) const BRISTLE_SPEC: Spec = Spec::millimetres(0.1..=2.0);
-pub(super) const LOAD_SPEC: Spec =
-    Spec::whole(0.0..=200.0).step(5.0, 0).unit(" mm").word(0.0, "never");
+/// By fives: how long a stroke is, and not a size on the model.
+pub(super) const LOAD_SPEC: Spec = Spec::millimetres(0.0..=200.0).step(5.0, 0).word(0.0, "never");
 pub(super) const DENSITY_SPEC: Spec = Spec::percent(0.02..=1.0);
 pub(super) const GRAIN_SPEC: Spec = Spec::millimetres(0.1..=4.0);
 pub(super) const EDGES_SPEC: Spec = Spec::share(0.0..=1.0);

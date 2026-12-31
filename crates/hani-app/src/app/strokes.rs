@@ -81,17 +81,6 @@ impl Hani {
         }
     }
 
-    /// Apply the brush along the stroke path up to the point under the cursor.
-    ///
-    /// The stroke walks from its previous stamp to the new one at a fixed
-    /// spacing, so a fast drag lays a continuous cut instead of a dotted trail.
-    /// The stamps are applied one after another rather than batched, because
-    /// each one has to see the field the previous one left behind.
-    ///
-    /// Move is the exception, and takes none of that path. It locked the field
-    /// when the button went down and re-warps that same copy by the whole drag
-    /// so far, so it wants the raw pointer position and one pass, not a trail
-    /// of stamps that each build on the last. See `MoveStroke`.
     /// Set the live tool's strength. See `app/tool_own.rs`.
     pub(super) fn strength_set(&mut self, strength: f32) {
         self.brush.strength = self.strength_spec().held(strength);
@@ -551,6 +540,17 @@ impl Hani {
         self.remesh_dirty();
     }
 
+    /// Apply the brush along the stroke path up to the point under the cursor.
+    ///
+    /// The stroke walks from its previous stamp to the new one at a fixed
+    /// spacing, so a fast drag lays a continuous cut instead of a dotted trail.
+    /// The stamps are applied one after another rather than batched, because
+    /// each one has to see the field the previous one left behind.
+    ///
+    /// Move is the exception, and takes none of that path. It locked the field
+    /// when the button went down and re-warps that same copy by the whole drag
+    /// so far, so it wants the raw pointer position and one pass, not a trail
+    /// of stamps that each build on the last. See `MoveStroke`.
     pub(super) fn sculpt_to(&mut self, pixel: Vec2, direction: BrushDirection, start: bool) {
         // Every drag's end takes the press of an insert with it. See
         // `app/dropped_drag.rs`.

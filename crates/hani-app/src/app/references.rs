@@ -504,6 +504,32 @@ mod tests {
         assert!(app.shared.reference_quads().is_empty());
     }
 
+    /// Each of a picture's numbers is held to its spec, whoever sends it
+    /// (issue 444).
+    #[test]
+    fn a_pictures_numbers_are_held_to_their_specs() {
+        let mut app = app();
+        let loaded = ReferenceMessage::Loaded(Plane::Front, Some(Ok(taken(16, 12))));
+        update(&mut app, Message::Reference(loaded));
+        type Sent = (Spec, fn(f32) -> ReferenceMessage, fn(&Reference) -> f32);
+        let sent: [Sent; 5] = [
+            (OPACITY_SPEC, ReferenceMessage::Opacity, |of| of.opacity),
+            (WIDTH_SPEC, ReferenceMessage::Width, |of| of.width),
+            (PLACE_SPEC, ReferenceMessage::Across, |of| of.centre[0]),
+            (PLACE_SPEC, ReferenceMessage::Up, |of| of.centre[1]),
+            (PLACE_SPEC, ReferenceMessage::Depth, |of| of.depth),
+        ];
+        for (spec, message, now) in sent {
+            for (value, held) in
+                [(1.0e6, spec.most()), (-1.0e6, spec.least()), (f32::NAN, spec.held(0.0))]
+            {
+                update(&mut app, Message::Reference(message(value)));
+                let picture = app.references.on(Plane::Front).expect("the picture");
+                assert_eq!(now(picture), held, "{:?}", message(value));
+            }
+        }
+    }
+
     #[test]
     fn references_are_saved_with_the_sculpt_and_come_back_on_open() {
         let directory = hani_core::testing::Scratch::new("references");

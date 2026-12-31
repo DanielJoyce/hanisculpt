@@ -90,11 +90,7 @@ impl Hani {
     pub(super) fn smooth_body_changed(&mut self, message: SmoothBodyMessage) {
         match message {
             SmoothBodyMessage::Strength(strength) => {
-                self.smooth_body.strength = if strength.is_nan() {
-                    STRENGTH_SPEC.least()
-                } else {
-                    STRENGTH_SPEC.held(strength)
-                };
+                self.smooth_body.strength = STRENGTH_SPEC.held(strength);
             }
             SmoothBodyMessage::Applied => self.smooth_active_body(),
         }

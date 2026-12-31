@@ -1210,8 +1210,8 @@ fn entered(
     Message::FieldSet(field, Box::new(carried), release)
 }
 
-/// A number as it was made an element: its draft key, its spec, whether it was greyed and what it says on hover. Only in a test
-/// build.
+/// A number as it was made an element: its draft key, its spec, whether it
+/// was greyed and what it says on hover. Only in a test build.
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Drawn {

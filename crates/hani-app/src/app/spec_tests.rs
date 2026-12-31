@@ -2,8 +2,8 @@
 
 //! That `update` holds a number to its spec whoever sends it (issue 444).
 //! The brush's own numbers are asked for every tool in `takes_tests.rs`;
-//! these are the rest that were kept as they came, or held to a range
-//! written a second time.
+//! a reference picture's in `references.rs`; these are the rest that were kept
+//! as they came, or held to a range written a second time.
 
 use super::Hani;
 use super::test_support::{app, update};

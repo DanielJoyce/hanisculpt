@@ -42,6 +42,11 @@ use crate::{icon, theme};
 /// engine keeps it in.
 const SOFT_SPEC: Spec = Spec::whole(0.0..=MOST_BLEND_HALVES as f32 * 0.5).step(0.5, 1).unit(" vx");
 
+/// `voxels` of rounding as the engine keeps it, held to what a join can have.
+pub(super) fn in_halves(voxels: f32) -> u8 {
+    (SOFT_SPEC.held(voxels) * 2.0).round() as u8
+}
+
 /// What the boolean controls ask for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BooleanMessage {
@@ -153,7 +158,7 @@ impl Hani {
             }
             BooleanMessage::Soft(id, voxels) => {
                 let state = self.doc.bool_state(id);
-                let blend = (SOFT_SPEC.held(voxels) * 2.0).round() as u8;
+                let blend = in_halves(voxels);
                 if let Some(hani_core::Change::Boolean { state: before, .. }) =
                     self.doc.set_bool_state(id, BoolState { blend, ..state })
                     && self.soft_drag.before.is_none()

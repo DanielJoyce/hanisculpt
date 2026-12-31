@@ -1186,7 +1186,8 @@ fn each_number_is_held_to_its_spec_by_update() {
             Weighs::Opacity => |value| Message::Painting(PaintingMessage::Opacity(value)),
             Weighs::Strength | Weighs::MaskStrength => Message::BrushStrengthChanged,
         };
-        let sent: [(&Number, fn(f32) -> Message, fn(&Hani) -> f32); 6] = [
+        type Sent<'a> = (&'a Number, fn(f32) -> Message, fn(&Hani) -> f32);
+        let sent: [Sent; 6] = [
             (&said.radius.number, Message::BrushRadiusChanged, |app| app.brush.radius),
             (&said.pattern.feature, Message::PatternScaleChanged, |app| app.brush.pattern.scale_mm),
             (&said.pattern.depth, Message::PatternDepthChanged, |app| app.brush.pattern.depth),

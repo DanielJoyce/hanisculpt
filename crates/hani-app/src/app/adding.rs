@@ -138,6 +138,7 @@ pub(super) const MODELS: &str = "Models";
 /// is the narrow band. A shape set down in Sculpt is placed and joined as a
 /// boolean row (`app/placed.rs`); the 8 voxels the solid's own join allows
 /// (`hani_core::solid::MOST_BLEND`) would be clipped by the band there.
+/// By quarters of a voxel, since it is the voxel it is counted in.
 pub(super) const BLEND_SPEC: Spec =
     Spec::share(0.0..=hani_core::combine::MOST_BLEND_HALVES as f32 * 0.5)
         .step(0.25, 2)

@@ -25,7 +25,6 @@
 //! that size, and is shown as changed though no hand moved it.
 
 use super::{Hani, Owner};
-use crate::app::MIN_RADIUS_MM;
 use crate::app::picture_in_hand::Bench;
 
 /// A tool's size and strength as they were when it came to hand.
@@ -148,9 +147,9 @@ impl Hani {
     /// then on, and so what it is compared with is held down with it: a
     /// coarser lattice later gives neither back.
     pub(super) fn first_is_fitted(&mut self, owner: Owner) {
-        let (least, most) = (MIN_RADIUS_MM, self.max_radius());
+        let spec = self.radius_spec();
         for first in self.owned.first.iter_mut().filter(|first| first.owner == owner) {
-            first.radius = first.radius.map(|radius| radius.clamp(least, most));
+            first.radius = first.radius.map(|radius| spec.held(radius));
         }
     }
 

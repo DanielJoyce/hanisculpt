@@ -948,9 +948,9 @@ impl Takes {
     pub(super) fn drags(&self, what: SizingTarget) -> Option<(Moved, Spec)> {
         match what {
             SizingTarget::Radius => (self.radius.drag == Heeds::Heeded)
-                .then(|| (Moved::Radius, self.radius.number.spec)),
+                .then_some((Moved::Radius, self.radius.number.spec)),
             SizingTarget::Weight => (self.weight.drag == Heeds::Heeded)
-                .then(|| (Moved::Weight(self.weight.shown), self.weight.number.spec)),
+                .then_some((Moved::Weight(self.weight.shown), self.weight.number.spec)),
         }
     }
 

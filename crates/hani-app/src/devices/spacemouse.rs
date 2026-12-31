@@ -807,7 +807,9 @@ impl Config {
                     _ => {}
                 },
                 "deadzone" => {
-                    if let Ok(parsed) = value.parse::<f32>() {
+                    if let Ok(parsed) = value.parse::<f32>()
+                        && parsed.is_finite()
+                    {
                         self.deadzone = DEADZONE_SPEC.held(parsed);
                     }
                 }
@@ -1808,6 +1810,8 @@ mod tests {
     #[test]
     fn a_number_in_the_file_is_held_to_its_spec() {
         let (usual, mut config) = (Config::default(), Config::default());
+        config.merge("deadzone = nan\n");
+        assert_eq!(config.deadzone, usual.deadzone);
         config.merge("deadzone = 9000\npan_sens = 1\nzoom_sens = 1e-30\nstale_ms = 90000\n");
         assert_eq!(config.deadzone, DEADZONE_SPEC.most());
         assert_eq!(config.pan_sens, SPEED_SPEC.scaled(usual.pan_sens).most());

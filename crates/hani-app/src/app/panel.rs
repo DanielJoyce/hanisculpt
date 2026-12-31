@@ -3067,7 +3067,8 @@ impl Hani {
             WORKING_SIZE_KEY,
             "Print size",
             longest,
-            // What the voxel's range refuses is said, and not held to.
+            // What the voxel's range refuses is said, and not held to. It has
+            // no slider to take a step: a tenth is what it is shown to.
             Spec::millimetres(0.0..=f32::MAX).step(0.1, 1),
             Message::WorkingSize,
         )

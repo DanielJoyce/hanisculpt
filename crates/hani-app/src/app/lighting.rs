@@ -605,7 +605,8 @@ impl Setting {
             entries
                 .get(key)
                 .and_then(|value| value.parse::<f32>().ok())
-                .filter(|value| value.is_finite() && spec.range().contains(value))
+                .filter(|value| value.is_finite())
+                .map(|value| spec.held(value))
         };
         let colour = |key: &str| {
             let parts: Vec<f32> = entries
@@ -1526,7 +1527,7 @@ mod tests {
     /// a preset nobody knows is Studio as shipped, and a preset named is
     /// that preset as shipped. A preset's lights that cannot be read are
     /// that preset's as shipped, and a value that cannot be read is the
-    /// shipped light's.
+    /// shipped light's, one out of range the nearest in it (issue 444).
     #[test]
     fn lights_are_read_under_a_presets_name_only() {
         let own = "preset = own\nmaterial = pewter\nglobal = 0.5\nsky = 0.1 0.2 0.3\n\
@@ -1554,7 +1555,7 @@ mod tests {
         let shipped = Lights::shipped(Preset::Lightbox);
         assert_eq!(lightbox.lamps.len(), 1);
         assert_eq!(lightbox.lamps[0], Lamp { up: 12.0, ..shipped.lamps[0] });
-        assert_eq!(lightbox.global, shipped.global);
+        assert_eq!(lightbox.global, GLOBAL.least());
     }
 
     /// A light's two angles give the direction they should, with the
