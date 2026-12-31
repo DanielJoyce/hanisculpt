@@ -19,6 +19,17 @@ const RECORD_BYTES: usize = 50;
 /// Eighty bytes of free-form header, then a `u32` triangle count.
 const HEADER_BYTES: usize = 84;
 
+/// What is wrong with an STL file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StlFault {
+    /// Not binary, by its declared count of triangles, and not text.
+    NeitherKind,
+    /// A `vertex` of a text file without three numbers, on this line.
+    BadVertex { line: usize },
+    /// A text file whose last triangle has fewer than three corners.
+    EndsInATriangle { corners: usize },
+}
+
 /// Read either flavour, deciding which by shape rather than by the leading
 /// word.
 ///
@@ -30,21 +41,11 @@ const HEADER_BYTES: usize = 84;
 /// for a plausible count. Our own writer sidesteps the question entirely by
 /// starting its header with something else, and this reader does not rely on
 /// that.
-/// What is wrong with an STL file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StlFault {
-    /// A binary file that ends inside its header.
-    HeaderCutShort,
-    /// Not binary, by its declared count of triangles, and not text.
-    NeitherKind,
-    /// A `vertex` of a text file without three numbers, on this line.
-    BadVertex { line: usize },
-    /// A text file whose last triangle has fewer than three corners.
-    EndsInATriangle { corners: usize },
-}
-
 pub fn read(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
-    if looks_binary(bytes) { read_binary(bytes) } else { read_ascii(bytes) }
+    match binary_count(bytes) {
+        Some(count) => read_binary(bytes, count),
+        None => read_ascii(bytes),
+    }
 }
 
 fn declared_count(bytes: &[u8]) -> Option<usize> {
@@ -52,21 +53,16 @@ fn declared_count(bytes: &[u8]) -> Option<usize> {
     Some(u32::from_le_bytes(field) as usize)
 }
 
-fn looks_binary(bytes: &[u8]) -> bool {
-    if bytes.len() < HEADER_BYTES {
-        return false;
-    }
-    let Some(count) = declared_count(bytes) else {
-        return false;
-    };
-    // Checked in `usize` after the length guard above, so the multiply cannot
-    // wrap on a 64 bit target for any count a `u32` can hold.
-    bytes.len() == HEADER_BYTES + count * RECORD_BYTES
+/// How many triangles a binary file holds, or `None` of one that is not
+/// binary.
+fn binary_count(bytes: &[u8]) -> Option<usize> {
+    let count = declared_count(bytes)?;
+    // In `usize`, so the multiply cannot wrap on a 64 bit target for any count
+    // a `u32` can hold.
+    (bytes.len() == HEADER_BYTES + count * RECORD_BYTES).then_some(count)
 }
 
-fn read_binary(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
-    let count = declared_count(bytes).ok_or(StlFault::HeaderCutShort)?;
-
+fn read_binary(bytes: &[u8], count: usize) -> Result<ExportMesh, ImportError> {
     let mut welder = SoupWelder::new();
     for index in 0..count {
         let start = HEADER_BYTES + index * RECORD_BYTES;

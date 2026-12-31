@@ -1334,6 +1334,96 @@ mod tests {
         assert!(matches!(&error, ImportError::ThreeMf(ThreeMfFault::NothingToBuild)), "{error:?}");
     }
 
+    /// What a part lacks is what the refusal names, each for its own.
+    #[test]
+    fn a_model_part_that_lacks_something_is_refused_for_that() {
+        let mesh = |vertex: &str, triangle: &str| {
+            format!(
+                "<object id=\"1\"><mesh><vertices><vertex {vertex}/></vertices>\
+                 <triangles><triangle {triangle}/></triangles></mesh></object>"
+            )
+        };
+        let item = "<item objectid=\"1\"/>";
+        for (resources, build, fault) in [
+            ("<object/>".to_string(), item, ThreeMfFault::ObjectWithoutId),
+            (String::new(), "<item/>", ThreeMfFault::ItemWithoutObject),
+            (
+                "<object id=\"1\"><components><component/></components></object>".to_string(),
+                item,
+                ThreeMfFault::ComponentWithoutObject,
+            ),
+            (
+                mesh("x=\"0\" y=\"up\" z=\"0\"", ""),
+                item,
+                ThreeMfFault::BadCoordinate { vertex: 0, axis: "y" },
+            ),
+            (
+                mesh("x=\"0\" y=\"0\" z=\"0\"", "v1=\"0\" v3=\"0\""),
+                item,
+                ThreeMfFault::BadCorner { corner: "v2" },
+            ),
+        ] {
+            let found = read(&packaged(&model("", &resources, build))).err();
+            assert!(
+                matches!(&found, Some(ImportError::ThreeMf(found)) if *found == fault),
+                "{fault:?} was {found:?}"
+            );
+        }
+        let found = read(&packaged("<model><build/></model>")).err();
+        assert!(
+            matches!(found, Some(ImportError::ThreeMf(ThreeMfFault::NoResources))),
+            "{found:?}"
+        );
+    }
+
+    /// A package may be in as many parts as the limit and no more.
+    #[test]
+    fn a_package_of_too_many_parts_is_refused_for_that() {
+        let of = |others: usize| {
+            let names: Vec<String> = (0..others).map(|part| format!("3D/{part}.model")).collect();
+            let build: String = names
+                .iter()
+                .map(|name| format!("<item objectid=\"1\" p:path=\"/{name}\"/>"))
+                .collect();
+            let root = model("xmlns:p=\"urn:production\"", "", &build);
+            let part = one_tetrahedron("", "");
+            let relationships = rels("/3D/3dmodel.model");
+            let mut entries = vec![
+                ("_rels/.rels", relationships.as_bytes(), How::Deflated),
+                ("3D/3dmodel.model", root.as_bytes(), How::Deflated),
+            ];
+            entries
+                .extend(names.iter().map(|name| (name.as_str(), part.as_bytes(), How::Deflated)));
+            read(&package(&entries))
+        };
+        assert!(of(MAX_MODEL_PARTS - 1).is_ok(), "the most there may be was refused");
+        let found = of(MAX_MODEL_PARTS).err();
+        assert!(
+            matches!(
+                found,
+                Some(ImportError::ThreeMf(ThreeMfFault::TooManyParts { limit: MAX_MODEL_PARTS }))
+            ),
+            "{found:?}"
+        );
+    }
+
+    /// A container that says its sizes are in a ZIP64 record, and has no way
+    /// to one, or a way to something else.
+    #[test]
+    fn a_container_without_the_zip64_record_it_names_is_refused_for_that() {
+        let mut bytes = packaged(&one_tetrahedron("", ""));
+        let end = bytes.len() - 22;
+        bytes[end + 10..end + 12].copy_from_slice(&u16::MAX.to_le_bytes());
+        let found = read(&bytes).err();
+        assert!(matches!(found, Some(ImportError::Zip(ZipFault::NoZip64Locator))), "{found:?}");
+
+        // The locator, which points at the first local header.
+        bytes[end - 20..end].fill(0);
+        bytes[end - 20..end - 16].copy_from_slice(&0x0706_4b50_u32.to_le_bytes());
+        let found = read(&bytes).err();
+        assert!(matches!(found, Some(ImportError::Zip(ZipFault::NoZip64Directory))), "{found:?}");
+    }
+
     #[test]
     fn a_package_with_no_model_relationship_is_refused() {
         let bytes = package(&[("_rels/.rels", b"<Relationships/>", How::Deflated)]);

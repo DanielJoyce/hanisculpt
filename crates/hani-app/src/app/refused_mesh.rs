@@ -61,7 +61,6 @@ pub(crate) fn words(error: &ImportError) -> String {
 
 fn stl(fault: &StlFault) -> String {
     match fault {
-        StlFault::HeaderCutShort => "the STL header is truncated".into(),
         StlFault::NeitherKind => {
             "it is neither a binary STL of the declared size nor valid text".into()
         }
@@ -236,7 +235,6 @@ mod tests {
             (ImportError::NotEnclosed, "there is no enclosed volume in it, only an open surface".into()),
             (ImportError::TooThin, "it is too thin at this size: nothing would be left of it".into()),
             (ImportError::TooFine { extent: glam::Vec3::new(10.0, 20.0, 30.0), voxel_mm: 0.05, bytes: 2.5 * GIB, workable_mm: 0.125 }, "it is 10 x 20 x 30 mm, which at 0.050 mm would need about 2.5 GB: resample to 0.125 mm or coarser first".into()),
-            (StlFault::HeaderCutShort.into(), "the STL header is truncated".into()),
             (StlFault::NeitherKind.into(), "it is neither a binary STL of the declared size nor valid text".into()),
             (StlFault::BadVertex { line: 7 }.into(), "line 7: bad vertex".into()),
             (StlFault::EndsInATriangle { corners: 2 }.into(), "it ends part way through a triangle, with 2 of 3 corners".into()),
