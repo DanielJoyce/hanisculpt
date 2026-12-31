@@ -23,8 +23,6 @@
 //! * **What comes with the application** (the six pictures, the three
 //!   maps) is in the library too, under names that cannot be taken in,
 //!   given, or taken away ([`built_in`]). It is worked out, not kept.
-//! * **The folders used before** are taken in at the start, and left as
-//!   they are ([`moving`]).
 //! * **In a browser** there is no directory, and the library is held for
 //!   the session: the bytes of what is taken in are held, as the two
 //!   stores held what they read. The tests use one of those too, so that
@@ -36,7 +34,6 @@
 //! ```text
 //! library/
 //!   index.conf         what each item is called and its kind
-//!   taken-in.conf      which files of the folders used before were taken in
 //!   items/
 //!     9f86d081...0a08.png
 //!     5ba93c9d...ae03.exr
@@ -52,10 +49,9 @@
 
 mod doubts;
 mod index;
-mod moving;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use contracts::debug_ensures;
@@ -242,13 +238,6 @@ pub struct Shown {
     times_put_right: u64,
 }
 
-/// Where an item's bytes come from as it is taken in.
-#[derive(Debug, Clone, Copy)]
-enum Source<'a> {
-    Bytes(&'a [u8]),
-    File(&'a Path),
-}
-
 /// The library: what is kept, where, and under which names.
 pub struct Library {
     /// The directory it is kept in. `None`: held for the session.
@@ -259,11 +248,6 @@ pub struct Library {
     /// Why nothing may be written, when something forbids it: an index
     /// that could not be read, or one a later build wrote.
     frozen: Option<String>,
-    /// What has been taken in from the folders used before.
-    note: moving::Note,
-    /// The folders used before, taken in at the start and when brushes
-    /// are read again. Only [`open_at_start`] names any.
-    old: Vec<moving::OldFolder>,
     /// The items whose files may have been changed.
     doubts: Arc<Doubts>,
 }
@@ -276,16 +260,13 @@ impl Library {
             index: Index::default(),
             held: HashMap::new(),
             frozen: None,
-            note: moving::Note::default(),
-            old: Vec::new(),
             doubts: Arc::default(),
         }
     }
 
     /// The library kept in `root`, read, and swept of files nothing names.
     pub fn open(root: PathBuf) -> Self {
-        let note = moving::Note::read_from(&root);
-        let mut library = Self { root: Some(root), note, ..Self::session() };
+        let mut library = Self { root: Some(root), ..Self::session() };
         library.reload();
         library.sweep();
         library
@@ -355,25 +336,23 @@ impl Library {
             .map_err(|refused| refused.to_string())?;
         self.reload();
         self.writable()?;
-        let (taken, gone) =
-            self.keep(kind, name, Hash::of(bytes), extension, Source::Bytes(bytes))?;
+        let (taken, gone) = self.keep(kind, name, bytes, extension)?;
         self.save()?;
         self.forget_files(gone);
         Ok(taken)
     }
 
-    /// The change [`take_in`](Self::take_in) makes, for bytes already
-    /// hashed, with the item's file written but the index not: what was
-    /// left with no name is handed back, for its file to go once the index
-    /// no longer names it.
+    /// The change [`take_in`](Self::take_in) makes, with
+    /// the item's file written but the index not: what was left with no name
+    /// is handed back, for its file to go once the index no longer names it.
     fn keep(
         &mut self,
         kind: Kind,
         name: MapName,
-        hash: Hash,
+        bytes: &[u8],
         extension: &str,
-        source: Source<'_>,
     ) -> Result<(Taken, Vec<Item>), String> {
+        let hash = Hash::of(bytes);
         let extension = extension.to_ascii_lowercase();
         if !index::is_extension(&extension) {
             return Err(format!("{extension} is not what a file the library keeps can end in"));
@@ -389,11 +368,11 @@ impl Library {
                 }
                 // The index may name a file somebody took away.
                 let file = item.file_name();
-                self.write_file(hash, &file, source)?;
+                self.write_file(hash, &file, bytes)?;
                 (at, false)
             }
             None => {
-                self.write_file(hash, &index::file_name(hash, &extension), source)?;
+                self.write_file(hash, &index::file_name(hash, &extension), bytes)?;
                 self.index.items.push(Item {
                     hash,
                     kind,
@@ -414,64 +393,20 @@ impl Library {
     /// Keep an item's bytes: its file written by the one writer
     /// (`files/replacing.rs`), unless it is there;
     /// or, held for the session, held.
-    fn write_file(
-        &mut self,
-        hash: Hash,
-        file_name: &str,
-        source: Source<'_>,
-    ) -> Result<(), String> {
+    fn write_file(&mut self, hash: Hash, file_name: &str, bytes: &[u8]) -> Result<(), String> {
         let Some(items) = self.items_directory() else {
-            if let std::collections::hash_map::Entry::Vacant(slot) = self.held.entry(hash) {
-                slot.insert(match source {
-                    Source::Bytes(bytes) => Arc::from(bytes),
-                    Source::File(path) => {
-                        let bytes = Where::File(path.to_path_buf()).bytes()?;
-                        if Hash::of(&bytes) != hash {
-                            let path = path.display();
-                            return Err(format!("{path} changed while it was being read"));
-                        }
-                        bytes
-                    }
-                });
-            }
+            self.held.entry(hash).or_insert_with(|| Arc::from(bytes));
             return Ok(());
         };
         let path = items.join(file_name);
-        let length = match source {
-            Source::Bytes(bytes) => bytes.len() as u64,
-            Source::File(from) => {
-                std::fs::metadata(from).map_err(|why| format!("{}: {why}", from.display()))?.len()
-            }
-        };
-        if std::fs::metadata(&path).is_ok_and(|kept| kept.is_file() && kept.len() == length) {
-            // Changed on the disk to as many bytes, it is written again.
-            let same = std::fs::read(&path).is_ok_and(|kept| match source {
-                Source::Bytes(bytes) => kept == bytes,
-                Source::File(_) => Hash::of(&kept) == hash,
-            });
-            if same {
-                return Ok(());
-            }
+        let long =
+            std::fs::metadata(&path).ok().filter(|kept| kept.is_file()).map(|kept| kept.len());
+        // Changed on the disk to as many bytes, it is written again.
+        if long == Some(bytes.len() as u64) && std::fs::read(&path).is_ok_and(|kept| kept == bytes)
+        {
+            return Ok(());
         }
-        moving::interruption()?;
-        std::fs::create_dir_all(&items).map_err(|why| format!("{}: {why}", items.display()))?;
-        let written = (|| {
-            use std::io::Write;
-            let mut part = crate::files::Replacement::begin(&path, crate::files::Links::Follow)
-                .map_err(|why| why.to_string())?;
-            match source {
-                Source::Bytes(bytes) => part.write_all(bytes).map_err(|why| why.to_string())?,
-                Source::File(from) => {
-                    let copied = moving::copy_hashing(from, &mut part)?;
-                    if copied != hash {
-                        return Err(format!("{} changed while it was being read", from.display()));
-                    }
-                }
-            }
-            // Given up on any error above, the part is removed as it drops.
-            part.finish().map_err(|why| why.to_string())
-        })();
-        written.map_err(|why| format!("{}: {why}", path.display()))
+        crate::files::write_replacing(&path, bytes)
     }
 
     /// Let the bytes of items the index has stopped naming go.
@@ -663,54 +598,30 @@ pub(super) fn library() -> MutexGuard<'static, Library> {
     LIBRARY.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Open the library in the data directory, and take in what is new in the
-/// folders used before. Called by `Hani::new` and by nothing the tests
-/// build through, so that no test reads or writes the user's own files.
-/// With no data directory, as in a browser, the library stays held for
-/// the session.
+/// Open the library in the data directory. Called by `Hani::new` and by
+/// nothing the tests build through, so that no test reads or writes the
+/// user's own files. With no data directory, as in a browser, the library
+/// stays held for the session.
 pub(super) fn open_at_start() {
     let Some(root) = crate::paths::data_file(DIRECTORY) else {
         return;
     };
     let started = web_time::Instant::now();
-    let mut opened = Library::open(root);
-    opened.old = moving::OldFolder::in_the_data_directory();
-    let moved = opened.take_in_old();
+    let opened = Library::open(root);
     log::info!(
-        "library: {} items, {} taken in from the folders used before, {} files there as before, in {:.1} ms",
+        "library: {} items, in {:.1} ms",
         opened.index.items.len(),
-        moved.taken,
-        moved.as_before,
         started.elapsed().as_secs_f64() * 1000.0,
     );
     *library() = opened;
 }
 
 /// Read the library again, as brushes are read again: its index may have
-/// been mended by hand, and a file put in a folder used before.
+/// been mended by hand.
 pub(super) fn read_again() {
     let mut library = library();
     library.reload();
     library.doubts = Arc::default();
-    library.take_in_old();
-}
-
-/// Take in what these folders hold, as the folders used before, into the
-/// application's library: what a start does with the real ones, for a
-/// test that drives the application.
-#[cfg(test)]
-pub(super) fn take_in_from_folders(pictures: &Path, maps: &Path) -> moving::Moved {
-    let mut library = library();
-    let old = std::mem::replace(
-        &mut library.old,
-        vec![
-            moving::OldFolder::pictures(pictures.to_path_buf()),
-            moving::OldFolder::maps(maps.to_path_buf()),
-        ],
-    );
-    let moved = library.take_in_old();
-    library.old = old;
-    moved
 }
 
 #[cfg(test)]

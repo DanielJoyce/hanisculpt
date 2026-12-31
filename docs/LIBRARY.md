@@ -24,7 +24,7 @@ which holds the design and the order of the stages.
 
 ## Stage 1: the library
 
-`crates/hani-app/src/app/library.rs`, with `library/index.rs`, `library/moving.rs` and `library/tests.rs`.
+`crates/hani-app/src/app/library.rs`, with `library/index.rs`, `library/doubts.rs` and `library/tests.rs`.
 
 **An item is its bytes.** Each is one file, called by the SHA-256 of its
 bytes, with a line in an index giving it a name, its kind and its tags.
@@ -53,7 +53,6 @@ Under the data directory (`~/.local/share/hanisculpt` on Linux):
 ```text
 library/
   index.conf       what each item is called, its kind and its tags
-  taken-in.conf    which files of the folders used before were taken in
   items/
     9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png
     5ba93c9db0cff93f52b521d7420e43f6eda2784f6c9a2d0bd1e8f9b25b1bc2ae.exr
@@ -94,17 +93,6 @@ extension = exr
   and its file is left alone. A format higher than this build's means a
   later build wrote it: it is read and not written over.
 
-`taken-in.conf` has a line for each file of the folders used before that
-has been looked at: its folder, its size, when it was changed in
-nanoseconds, the item it became (`-` for one passed over) and its name:
-
-```text
-format = 1
-brush-pictures = 2048 1764331200123456789 9f86d081...0a08 Brick copy.png
-brush-pictures = 2048 1764331200123456789 9f86d081...0a08 Brick.png
-maps = 12987 1764331200987654321 - Horn.exr
-```
-
 ### Taking in and renaming
 
 - **Taking in** bytes under a name: refused if the name is a built-in's.
@@ -141,38 +129,6 @@ application, which the updater's check of a payload uses as well. It is
 the empty input, of FIPS 180-2's two examples and of a million `a`, and
 hold hashing in pieces to hashing whole on any bytes.
 
-### The move from the folders used before
-
-On each start, and when brushes are read again, what is new in
-`brush-pictures/` and `maps/` of the data directory is taken into the
-library (`library/moving.rs`):
-
-- **Nothing of the user's is deleted or moved.** The folders are only
-  read, and left as they are.
-- Each file is taken in under the name a brush file found it by: its
-  file's name without the extension. Two files of the same bytes are one
-  item, and both names find it, so every `stamp:<name>`, `tip:<name>` and
-  `map:<name>` a brush already says goes on finding its item.
-- Of two files with one name the one the store read is taken: of
-  `Brick.png` and `Brick.jpg` the PNG; for a map, `<name>.exr` exactly. A
-  file no brush could have found by its name (one beaten to it, one with
-  the name of a picture that comes with the application, one too big) is
-  passed over and noted with a `-`.
-- A file the note has, its size and time unchanged, is not read again: a
-  start after the first costs a look at each file and nothing more. A file
-  new or changed is taken in then, so a picture somebody was handed with a
-  brush and put in the old folder the old way is still picked up.
-- A name taken in by hand since is not taken back by an old file of that
-  name that has not changed.
-- Safe to run twice (nothing to do the second time) and safe to be
-  interrupted: the index is written once at the end, then the note; the
-  files kept before an interruption are found and kept as they are the
-  next time, which ends where one move would have
-  (`a_move_interrupted_between_two_files_ends_as_one_would`).
-
-Nothing is decoded during the move: a picture or a map is read when it is
-first wanted, as it was, so a broken file is said then, as it was.
-
 ### In a browser, and in the tests
 
 There is no directory: the library is held for the session, the bytes of
@@ -187,42 +143,29 @@ wants a directory opens a library in a scratch one of its own (issue 194).
 
 ### What a user sees
 
-Nothing new but this: the same picture or map taken in twice, or in the
-old folder twice under two names, is listed once. A file of `brush-pictures`
-with the name of a picture that comes with the application (`Rivet.png`),
-which the picker listed and a brush file could not name, is no longer
-listed.
+Nothing new but this: the same picture or map taken in twice is listed once.
 
 ### What it costs
 
 Measured with `what_the_library_costs_a_start` (`library/tests.rs`,
 `cargo test --release -p hani-app -- --ignored --nocapture
-what_the_library_costs_a_start`), on the build machine, with 300 pictures
-of 256 pixels a side (a tenth of them the same as another) and 100 maps of
-65 pixels a side:
+what_the_library_costs_a_start`) on the build machine, with 330 items, before
+the folders used before the library stopped being read (issue 436):
 
 | | Milliseconds |
 |---|---|
-| The first start: 400 files (20.9 MB) hashed and copied in as 330 items | 154.7 to 898.6 over six runs, 189.9 to 344.1 in four of them |
-| A start after, nothing new (median of 9) | 1.99 to 3.88 over six runs; 2.06 in the last, of which opening the library 0.91 |
-| Of that, reading the index from its text (41,177 bytes, 330 items) | 0.43 |
-| Of that, reading the note (400 lines) | 0.24 |
-| The two folders listed, as the stores did at the start before (median of 9) | 0.16 to 0.31 |
+| Opening the library (median of 9) | 0.91 |
+| Of that, reading the index from its text (41,177 bytes) | 0.43 |
 | Opening a library that is not there | 0.02 to 0.11 |
 | A file hashed as it is read, 1 MiB of it (median of 9) | 4.4 |
 | The same, 128 MiB | 558 |
 
 The build machine is an Intel i7-10850H, 12 threads, with the scratch
-directory on tmpfs, and it was shared with other builds while these ran
-(load average 27 to 32): the spread is that. The two rows of hashing are from
-a later run that had the machine to itself (load average 6). So a start with nothing new
-costs about 2 ms more than before with 400 files: a look at each file's
-size and time, the index and the note read, and the `items` directory
-listed for the sweep. That is more than the hashing of what is new, which
-is nothing then; it was not brought lower. The first start is a one-time
-cost of hashing and copying every file once; nothing is decoded. Not
-measured: a disk that is not tmpfs, where the first start's copy would
-cost more, and Windows and macOS.
+directory on tmpfs, shared with other builds while the first three rows ran
+(load average 27 to 32) and to itself for the hashing (load average 6). The
+look at each file of the two old folders, and the note of them, were the rest
+of a start's 2.06 ms and are gone. Not measured: a disk that is not tmpfs, and
+Windows and macOS.
 
 ### Tested
 
@@ -233,14 +176,10 @@ cost more, and Windows and macOS.
   the index and the files agreeing and matches a plain model of names and
   bytes; a name of a built-in, in any capitals, is refused and changes
   nothing; the browser's SHA-256 is the desktop's on any bytes.
-- Worked fixtures: the known SHA-256 values; a mended index; the move from
-  the two folders with duplicates, a brush file naming each, run twice, a
-  file put in later, a file changed, interrupted between two files, and
-  with the note lost; a name taken in since not taken back; the sweep; a
+- Worked fixtures: the known SHA-256 values; a mended index; the sweep; a
   later format left alone; two windows at once.
-- Through the application's messages: a brush kept with a picture before
-  the move takes that picture up after it, by either of two names of one
-  picture; a picture taken in twice shows once.
+- Through the application's messages: a brush takes its picture up by
+  either of two names of one picture; a picture taken in twice shows once.
 
 ### Not done
 
@@ -252,8 +191,6 @@ cost more, and Windows and macOS.
   taken in again under a new name lists under its first name, and a brush
   saved with it then says that name.
 - Tags are kept and written back but nothing sets or shows them.
-- The old folders are left in place, so on disk a moved picture is there
-  twice until a later release removes them.
 - The hash is checked against the published vectors on the desktop only:
   the browser build's tests are not run (none of the application's are, in
   a browser). It is the same source in both builds.
