@@ -802,20 +802,15 @@ impl Compound {
         // harder reads from further only where it weighs more than this one
         // can anywhere, and there it has the voxel either way.
         //
-        // Smooth by itself asks no further than a brick away, though its blur
-        // is made over more from about 45 voxels up: at 100, asking in full
-        // made a stamp 130 ms and not 105. That is right to 0.00001 of a voxel
-        // for one dab, and not for a stroke whose size a pen changes, where it
-        // was seen to be out by up to 0.96 over two or three dabs and 2.17 over
-        // twelve (issue 874). What does anything else as well asks in full: its
-        // push takes the surface to bricks further off, and held to a brick it
-        // was out by up to 3.2 voxels.
+        // A blur is made over more than a brick from about 45 voxels up, and it
+        // is asked about in full whatever else the brush does. Held to a brick,
+        // a push and a blur were out by up to 3.2 voxels where a pen changes the
+        // size within a stroke (issue 874), and Smooth by itself by up to 2.17
+        // (issue 887).
         let widest = radius.max(layer.widest);
         let read_voxels = reads_to(widest).ceil() as i32 + 1;
         let near = if smooths {
-            let blurred = read_voxels + laid_margin(widest / voxel_size) + OUTSIDE as i32;
-            let nothing_else = super::Actions { smooth: 0.0, ..actions }.is_nothing();
-            if nothing_else { blurred.min(BRICK_DIM as i32) } else { blurred }
+            read_voxels + laid_margin(widest / voxel_size) + OUTSIDE as i32
         } else {
             read_voxels
         };
@@ -2055,8 +2050,15 @@ mod timing {
     #[test]
     #[ignore = "a measurement, not a claim: run by hand, in release"]
     fn what_a_layer_costs() {
-        const CENTRE: Vec3 = Vec3::splat(96.0);
-        const RADIUS: f32 = 60.0;
+        // Each size with its strength, the ball it is laid on and how many of
+        // it: the last is the largest and strongest the application has.
+        const SIZES: [(f32, f32, f32, i32); 5] = [
+            (8.0, 0.3, 60.0, 40),
+            (12.0, 0.3, 60.0, 40),
+            (24.0, 0.3, 60.0, 40),
+            (48.0, 0.3, 60.0, 40),
+            (100.0, 0.8, 150.0, 12),
+        ];
         let brushes = [
             ("Draw", Actions::DRAW),
             ("Clay", Actions::CLAY),
@@ -2066,26 +2068,27 @@ mod timing {
             ("Clay that smooths", Actions { smooth: 0.5, ..Actions::CLAY }),
         ];
         for (name, actions) in brushes {
-            for radius in [8.0_f32, 12.0, 24.0, 48.0] {
+            for (radius, strength, ball, count) in SIZES {
+                let centre = Vec3::splat(ball * 1.6);
                 let compound = Compound {
                     actions,
                     radius,
-                    strength: 0.3,
+                    strength,
                     profile: Profile::default(),
                     pattern: Pattern::default(),
                 };
-                let stamps: Vec<Stamp> = (0..40)
+                let stamps: Vec<Stamp> = (0..count)
                     .map(|index| {
-                        let angle = (index as f32 - 20.0) * radius * 0.25 / RADIUS;
+                        let angle = (index - count / 2) as f32 * radius * 0.25 / ball;
                         let towards = Vec3::new(angle.sin(), angle.cos(), 0.0);
-                        Stamp::new(CENTRE + towards * RADIUS, towards, BrushDirection::Add)
+                        Stamp::new(centre + towards * ball, towards, BrushDirection::Add)
                     })
                     .collect();
                 let timed = |layered: bool| {
                     let mut best = f64::MAX;
                     for _ in 0..5 {
                         let mut volume = Volume::new(1.0);
-                        volume.seed_sphere(CENTRE, RADIUS);
+                        volume.seed_sphere(centre, ball);
                         let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
                         volume.begin_stroke();
                         let started = Instant::now();
@@ -2096,7 +2099,8 @@ mod timing {
                                 compound.apply(&mut volume, stamp, None, &mut scratch);
                             }
                         }
-                        best = best.min(started.elapsed().as_secs_f64() * 1000.0 / 40.0);
+                        best =
+                            best.min(started.elapsed().as_secs_f64() * 1000.0 / f64::from(count));
                         volume.end_stroke();
                     }
                     best

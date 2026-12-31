@@ -442,6 +442,25 @@ fn the_largest_dab_leaves_the_field_its_oracle_leaves() {
     assert_eq!(voxels_that_differ(&lay(Skipping::On), &lay(Skipping::Off)), (0, 0.0));
 }
 
+/// Smooth by itself, by a pen that presses harder and then lets go, its size
+/// going with the pressure: nothing is left out inside the circle of any of
+/// its dabs. Asked about a brick away and no more, as it was, half a voxel of
+/// the surface was (issue 887).
+#[test]
+fn a_smooth_a_pen_swells_leaves_the_field_its_oracle_leaves() {
+    let compound = Compound {
+        actions: Actions::SMOOTH,
+        radius: 100.0,
+        strength: 0.8,
+        profile: Profile::default(),
+        pattern: Pattern::default(),
+    };
+    let (add, surface) = (BrushDirection::Add, SLAB + 4.0);
+    let dabs = [0.35, 0.7, 1.0, 0.7, 0.35].map(|share| (share, share, 0.4));
+    let lay = |skipping| dabbed(Road::Layer, surface, &compound, add, &dabs, skipping);
+    assert_eq!(voxels_that_differ(&lay(Skipping::On), &lay(Skipping::Off)), (0, 0.0));
+}
+
 proptest! {
     // Each is dabs of up to a hundred voxels, made twice, and the second time
     // over all of the box: a second or two each on CI. `PROPTEST_CASES` asks
@@ -449,9 +468,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(2))]
 
     /// The same of any brush of a size and strength the application allows,
-    /// wherever the surface is in its brick, and of dabs a pen sizes. But for
-    /// Smooth by itself as a layer, which asks no further than a brick away and
-    /// is not held to this (`compound/layer.rs`).
+    /// wherever the surface is in its brick, and of dabs a pen sizes.
     #[test]
     fn dabs_of_any_size_leave_the_field_their_oracle_leaves(
         layered in prop::bool::weighted(0.9),
@@ -463,7 +480,6 @@ proptest! {
         surface in float_in(0.0..32.0),
         dabs in prop::collection::vec((float_in(0.4..=1.0), float_in(0.3..=1.0), float_in(-0.5..0.5)), 1..3),
     ) {
-        let layered = layered && actions != Actions::SMOOTH;
         let road = if layered { Road::Layer } else { Road::Compound };
         let direction = if subtract { BrushDirection::Subtract } else { BrushDirection::Add };
         let profile = Profile { plateau, ..Profile::default() };
