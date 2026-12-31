@@ -560,9 +560,8 @@ fn every_kept_key_has_a_control_that_changes_it() {
 
 /// Files called as a settings file is that are not one of the settings
 /// folder: the file, and what it is.
-const NOT_SETTINGS: [(&str, &str); 4] = [
+const NOT_SETTINGS: [(&str, &str); 3] = [
     ("index.conf", "the library's own list, in the data folder"),
-    ("taken-in.conf", "what the library has taken in, in the data folder"),
     ("latest.conf", "the updater's, read off the network"),
     ("{name}.conf", "a slicer's own"),
 ];
