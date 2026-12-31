@@ -84,8 +84,8 @@ use crate::tally::{self, Grid};
 use crate::volume::corners::{corner_weights, corners_at_cells};
 use crate::volume::kept::KeptBricks;
 use crate::volume::plan::Visit;
-use crate::volume::side_write::{Bricks, Recorded, write_bricks};
-use crate::volume::{Altered, Leave, VolumeStats};
+use crate::volume::side_write::{Bricks, Lifted, Recorded, write_bricks};
+use crate::volume::{Altered, VolumeStats};
 
 // Masks made from the geometry and not painted. See `mask/generate.rs`.
 pub mod generate;
@@ -658,13 +658,9 @@ impl MaskField {
         // A record of its own for the one brick, which is what it was.
         let mut recorded = Some(Recorded::default());
         let mut visit = [Visit { coord, lo, hi, state: () }];
-        self.edit_bricks(
-            &mut recorded,
-            &mut visit,
-            voxel_size,
-            None,
-            |(), voxel, _, position, held| edit(voxel, position, held),
-        );
+        self.edit_bricks(&mut recorded, &mut visit, voxel_size, |(), voxel, _, position, held| {
+            edit(voxel, position, held)
+        });
         match recorded.and_then(|mut recorded| recorded.remove(&coord)) {
             Some(prior) => MaskEdit::Changed(prior),
             None => MaskEdit::Unchanged,
@@ -680,14 +676,12 @@ impl MaskField {
         recorder: &mut Option<Recorded<MaskBrick>>,
         visits: &mut [Visit<T>],
         voxel_size: f32,
-        leave: Option<&Leave<'_, u8>>,
         edit: impl Fn(&mut T, IVec3, usize, Vec3, u8) -> u8 + Sync,
     ) -> Vec<Altered> {
         let inverted = self.inverted;
         let altered = write_bricks(&mut self.bricks, recorder, visits, |visit, brick| {
             let Visit { coord, lo, hi, state } = visit;
-            let left = brick.left(*coord, leave);
-            brick.each_voxel_but(&left, *coord, *lo, *hi, |brick, voxel, index| {
+            brick.each_voxel(*coord, *lo, *hi, |brick, voxel, index| {
                 let protection = resolved(brick.held(index), inverted);
                 let position = voxel.as_vec3() * voxel_size;
                 let next = edit(state, voxel, index, position, protection);
@@ -698,6 +692,29 @@ impl MaskField {
             self.touch();
         }
         altered
+    }
+
+    /// Lift the brick at `coord` out, for an edit that writes it beside the
+    /// other grids' (`volume/together.rs`) and hands it to
+    /// [`MaskField::put_back`].
+    pub(crate) fn lift(
+        &mut self,
+        recorder: Option<&Recorded<MaskBrick>>,
+        coord: BrickCoord,
+    ) -> Lifted<MaskBrick> {
+        Lifted::out_of(&mut self.bricks, recorder, coord)
+    }
+
+    pub(crate) fn put_back(
+        &mut self,
+        recorder: Option<&mut Recorded<MaskBrick>>,
+        coord: BrickCoord,
+        lifted: Lifted<MaskBrick>,
+    ) {
+        if lifted.changed() {
+            self.touch();
+        }
+        lifted.put_back(&mut self.bricks, recorder, coord);
     }
 
     /// For the tests: whether what the grid keeps of itself is what reading

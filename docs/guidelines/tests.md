@@ -30,5 +30,5 @@ paths:
 - **Doc examples in `hani-core`, `hani-gpu` and `hani-evdev` are not compiled or run** (`doctest = false` in their `Cargo.toml`, issues 427 and 483). A fenced block there is `text`; an example that must run is a unit test.
 - **Ignored tests are instruments,** each named under `docs/` with how it is run: `scripts/instruments_test.py`.
 - **A new test module starts in a file of its own** (`*_tests.rs`, issue 464).
-- **A test is a process of its own** (cargo-nextest, `.config/nextest.toml`): what is kept in memory is made by each.
+- **A test is a process of its own** (cargo-nextest, `.config/nextest.toml`): what is kept in memory is made by each. By `cargo-serial.sh` each has one rayon thread.
 - **Run narrow, then the gate once.** `scripts/cargo-serial.sh check`, a test by name (`nextest run NAME`), `scripts/gate.sh --tests` with the modules touched; CI runs all.
