@@ -3,7 +3,7 @@
 //! The list of recently opened sculpts.
 //!
 //! Deliberately the same shape as [`crate::spacemouse::Config`]: a flat text
-//! file in [`crate::paths::config_file`]'s directory, hand parsed, where
+//! file in [`crate::paths::Places::config_file`]'s directory, hand parsed, where
 //! anything missing or unreadable falls back to a working default rather than
 //! being an error. A recent files list is a convenience, and no convenience may
 //! stop the application starting or interrupt what the user was doing.

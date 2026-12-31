@@ -109,13 +109,9 @@ impl Default for SketchSettings {
 const BRUSH_KEY: &str = "brush";
 
 impl SketchSettings {
-    /// The settings as kept, or the defaults.
-    pub(super) fn kept() -> Self {
-        if cfg!(test) {
-            return Self::default();
-        }
-        let text =
-            crate::paths::config_file(FILE).and_then(|path| std::fs::read_to_string(path).ok());
+    /// The settings as kept in `places`, or the defaults.
+    pub(super) fn kept(places: &crate::paths::Places) -> Self {
+        let text = places.config_file(FILE).and_then(|path| std::fs::read_to_string(path).ok());
         Self::from_setting(text.as_deref().unwrap_or(""))
     }
 
@@ -174,11 +170,13 @@ impl SketchSettings {
         )
     }
 
-    fn keep(&self) -> Result<(), String> {
-        if cfg!(test) || cfg!(target_arch = "wasm32") {
+    /// Write the settings out to `places`. In a browser nothing is kept, and
+    /// a switch of the bar does not say so at each press.
+    fn keep(&self, places: &crate::paths::Places) -> Result<(), String> {
+        if cfg!(target_arch = "wasm32") {
             return Ok(());
         }
-        crate::files::keep(crate::paths::config_file(FILE).as_deref(), &self.setting())
+        crate::files::keep(places.config_file(FILE).as_deref(), &self.setting())
     }
 }
 
@@ -705,7 +703,7 @@ impl Hani {
             }
         }
         if self.sketch.settings != before
-            && let Err(why) = self.sketch.settings.keep()
+            && let Err(why) = self.sketch.settings.keep(&self.places)
         {
             self.status = Status::refused(crate::files::not_kept("the sketch's settings", why));
         }

@@ -39,6 +39,8 @@ mod cards;
 mod context;
 pub(crate) use context::FALLOFF_WIDTH;
 mod group_gizmo;
+#[cfg(test)]
+mod kept_controls_tests;
 mod kept_settings;
 mod keys;
 pub(crate) use kept_settings::KeptMessage;
@@ -2234,7 +2236,7 @@ impl Hani {
         );
         // The keys a user set, from the settings directory. Not in
         // `with_devices`, which the tests build through.
-        app.keys = keys::Keys::load();
+        app.keys = keys::Keys::load(&app.places);
         // **Read here and not in `with_devices`, which is what the tests
         // build through.** The welcome screen is modal, so an application
         // constructed with it up has every keyboard and pointer path blocked by
@@ -2246,7 +2248,7 @@ impl Hani {
         // Set last, so it opens over a document that is already whole: it ranks
         // above every other card, and anything raised during construction would
         // be drawn underneath it and be unreachable.
-        app.welcome_on_startup = crate::welcome::on_startup();
+        app.welcome_on_startup = crate::welcome::on_startup(&app.places);
         // Not over the one start that says where the work is.
         let welcomed = app.welcome_on_startup && !app.lost_card.ended_the_last_session;
         app.page = welcomed.then_some(Page::Welcome);
@@ -2262,7 +2264,7 @@ impl Hani {
         // frame's worth to a frame, for the same reason: `app/sketch_shade.rs`.
         app.sketch.look_budget = Some(rows::A_FRAMES_WORTH);
         // And the sketch's settings: `app/sketching.rs`.
-        app.sketch.settings = sketching::SketchSettings::kept();
+        app.sketch.settings = sketching::SketchSettings::kept(&app.places);
         // The library, and what is new in the folders pictures and maps
         // were kept in before: `app/library.rs`. Here and not in
         // `with_devices`, for the reason the presets are: the tests build
@@ -2384,7 +2386,7 @@ impl Hani {
             app.crash_revert = crate::update::installed_build();
         }
 
-        let settings = crate::update::settings();
+        let settings = crate::update::settings(&app.places);
         app.update_settings = settings.clone();
         let running = build_number();
         if settings.when == crate::update::When::Always
@@ -2544,7 +2546,7 @@ impl Hani {
             graphics: None,
             touches: touch::Touches::default(),
             out_of_sight: false,
-            kept: kept_settings::KeptSettings::read(),
+            kept: kept_settings::KeptSettings::read(&places),
             lighting: lighting::LightingState::default(),
             shelf: shelf::ShelfState::default(),
             snip: snip::SnipState::default(),
@@ -3538,7 +3540,7 @@ impl Hani {
             }
             Message::WelcomeOnStartupSet(show) => {
                 self.welcome_on_startup = show;
-                if let Err(why) = crate::welcome::set_on_startup(show) {
+                if let Err(why) = crate::welcome::set_on_startup(&self.places, show) {
                     self.status = Status::refused(crate::files::not_kept(
                         "the welcome screen's setting",
                         why,
@@ -3580,16 +3582,17 @@ impl Hani {
             }
             Message::PrinterChecked => {
                 self.menu = None;
-                let Some(printer) =
-                    crate::printer::configured(crate::printer::config_path().as_deref())
-                else {
+                let Some(printer) = crate::printer::configured(
+                    crate::printer::config_path(&self.places).as_deref(),
+                ) else {
                     // Says where it is set rather than only that it is
                     // missing. It named the file while the setting had no
                     // control; it names the panel since issue 270, piece 5.
-                    self.status = Status::refused(match crate::printer::config_path() {
-                        Some(_) => kept_settings::NO_PRINTER.to_string(),
-                        None => "could not work out where the printer config lives".to_string(),
-                    });
+                    self.status =
+                        Status::refused(match crate::printer::config_path(&self.places) {
+                            Some(_) => kept_settings::NO_PRINTER.to_string(),
+                            None => "could not work out where the printer config lives".to_string(),
+                        });
                     return Task::none();
                 };
                 self.status = Status::told(format!("asking {}…", printer.host));
@@ -3609,15 +3612,16 @@ impl Hani {
             }
             Message::PaletteSyncRequested => {
                 self.menu = None;
-                let Some(printer) =
-                    crate::printer::configured(crate::printer::config_path().as_deref())
-                else {
+                let Some(printer) = crate::printer::configured(
+                    crate::printer::config_path(&self.places).as_deref(),
+                ) else {
                     // Same wording as `PrinterChecked`, and for the same
                     // reason.
-                    self.status = Status::refused(match crate::printer::config_path() {
-                        Some(_) => kept_settings::NO_PRINTER.to_string(),
-                        None => "could not work out where the printer config lives".to_string(),
-                    });
+                    self.status =
+                        Status::refused(match crate::printer::config_path(&self.places) {
+                            Some(_) => kept_settings::NO_PRINTER.to_string(),
+                            None => "could not work out where the printer config lives".to_string(),
+                        });
                     return Task::none();
                 };
                 self.status = Status::told(format!("asking {} what is loaded…", printer.host));
