@@ -57,9 +57,10 @@ fn declared_count(bytes: &[u8]) -> Option<usize> {
 /// binary.
 fn binary_count(bytes: &[u8]) -> Option<usize> {
     let count = declared_count(bytes)?;
-    // In `usize`, so the multiply cannot wrap on a 64 bit target for any count
-    // a `u32` can hold.
-    (bytes.len() == HEADER_BYTES + count * RECORD_BYTES).then_some(count)
+    // In `u64`, where no count a `u32` holds can wrap: in `usize` one could in
+    // a browser, and a short file be taken for billions of triangles.
+    let size = HEADER_BYTES as u64 + count as u64 * RECORD_BYTES as u64;
+    (bytes.len() as u64 == size).then_some(count)
 }
 
 fn read_binary(bytes: &[u8], count: usize) -> Result<ExportMesh, ImportError> {
