@@ -5,7 +5,7 @@ paths:
 ---
 # The application: `hani-app`
 
-- **The shape today.** One `Hani` struct of about 170 fields; one `Message` enum of about 210 (`message.rs`); one `dispatch` in `app.rs`, guards before its match, repairs after. Aim: sub-states, sub-enums (189, 456).
+- **The shape today.** One `Hani` of about 170 fields; one `Message` (`message.rs`), a feature's in an enum beside its handler (456); one `dispatch` in `app.rs`, guards before it, repairs after. Aim: sub-states (189).
 - **Modules that share an idea live in one module named for it.** `app/` is a flat list (470).
 - **A new feature is a module of its own under `app/`**, with a struct for its state and an enum for its messages: one field on `Hani`, one variant of `Message`.
 - **A new message is classified.** What it does to the rest is its `Class`, given once in `Message::class()` (`app/message_class.rs`): one `match` with no wildcard. A new variant needs a kind there and a line in the walk of `app/message_class_tests.rs` to compile, as does one of an inner enum matched one by one. Copy no neighbour's kind. A guard `update` asks of every message is a method of `Class`; ask each of a new kind.
