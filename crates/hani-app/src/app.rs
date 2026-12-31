@@ -4515,6 +4515,8 @@ mod prompt_tests;
 #[cfg(test)]
 mod recent_tests;
 #[cfg(test)]
+mod tips_tests;
+#[cfg(test)]
 mod top_card_tests;
 // A row of stamps as a hand lays one. See `app/row_tests.rs`.
 #[cfg(test)]

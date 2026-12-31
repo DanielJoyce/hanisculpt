@@ -2,13 +2,12 @@
 
 //! Issue 270, piece 5: Preferences in five panels that fold, and Print's
 //! Export tab with CHECK and SLICER AND PRINTER. Where a control is drawn
-//! is read from what each [`crate::ui::tip`] made said
-//! ([`crate::ui::DRAWN_TIPS`]), and a number by its draft key
-//! ([`crate::ui::numbers_drawn_by`]): every control here has a tip of its own.
+//! is read from the words and the tips on the screen ([`Screen::says`]), and
+//! a number by its draft key ([`crate::ui::numbers_drawn_by`]).
 
 use super::super::panel::SNIP_TIP;
 use super::super::pressing::{Screen, stands_down};
-use super::super::test_support::{Scratch, tips_of, with_an_update};
+use super::super::test_support::{Scratch, with_an_update};
 use super::*;
 use crate::message::{DockTab, OverhangMessage, PanelSection, TopMenu, Workspace};
 use crate::pen::buttons::PenButton;
@@ -33,34 +32,28 @@ fn count(tips: &[String], tip: &str) -> usize {
     tips.iter().filter(|said| *said == tip).count()
 }
 
-/// One control of each panel, by its tip, and its panel.
+/// Every word and every tip `views` draw.
+fn said_by<'a, V: Into<Element<'a, Message>>>(views: impl IntoIterator<Item = V>) -> Vec<String> {
+    views.into_iter().flat_map(|view| Screen::of(view).says()).collect()
+}
+
+/// One control of each panel, by its label or its tip, and its panel.
 const ONE_OF_EACH: [(PreferencesPanel, &str); 7] = [
-    (PreferencesPanel::Pen, "Forget the hardest press seen so far"),
-    (
-        PreferencesPanel::TabletButtons,
-        "What the lower button on the pen does; pressed here, it lights",
-    ),
-    (PreferencesPanel::SpaceMouse, "Turn every axis the other way"),
-    (PreferencesPanel::InterfaceSize, "Size the interface from the screen again"),
-    (
-        PreferencesPanel::ThisApplication,
-        "Ask whether there is a newer build each time the application starts",
-    ),
-    (PreferencesPanel::ThisApplication, "Show the welcome screen each time the application starts"),
+    (PreferencesPanel::Pen, "The hardest press seen so far"),
+    (PreferencesPanel::TabletButtons, "Lower button"),
+    (PreferencesPanel::SpaceMouse, "Invert all"),
+    (PreferencesPanel::InterfaceSize, "Reset to auto"),
+    (PreferencesPanel::ThisApplication, "Check for updates"),
+    (PreferencesPanel::ThisApplication, "Welcome screen on startup"),
     (
         PreferencesPanel::ThisApplication,
         "Time a stroke on each number of threads and choose the fastest",
     ),
 ];
 
-/// SLICER AND PRINTER's five controls, by their tips.
-const SLICER_AND_PRINTER: [&str; 5] = [
-    "The printer's Moonraker address; Enter keeps it",
-    "Moonraker's port, 7125 unless it was changed; Enter keeps it",
-    "The slicer's settings folder, when it is not found by itself; Enter keeps it",
-    "Ask the printer kept above whether it answers",
-    "Export the bodies and open them in OrcaSlicer",
-];
+/// SLICER AND PRINTER's five controls, by their labels.
+const SLICER_AND_PRINTER: [&str; 5] =
+    ["Host", "Port", "Presets", "Check the printer", "Open in OrcaSlicer"];
 
 /// Every block of every tab of every workspace, each open.
 fn every_tab_tips(app: &mut Hani) -> Vec<String> {
@@ -70,7 +63,7 @@ fn every_tab_tips(app: &mut Hani) -> Vec<String> {
         update(app, Message::WorkspaceChosen(now));
         app.expanded = [true; PanelSection::ALL.len()];
         for tab in DockTab::of(now) {
-            tips.extend(tips_of(|| app.dock_blocks(now, *tab)));
+            tips.extend(said_by(app.dock_blocks(now, *tab)));
         }
     }
     tips
@@ -114,19 +107,22 @@ fn a_panel_shut_stays_shut_when_the_card_is_closed_and_opened() {
 /// and none of the controls of a panel that is shut. On the desktop.
 #[test]
 fn the_card_draws_each_control_once_and_none_of_a_shut_panel() {
+    if stands_down("the_card_draws_each_control_once_and_none_of_a_shut_panel") {
+        return;
+    }
     let mut app = app();
     update(&mut app, Message::PreferencesOpened);
-    let tips = tips_of(|| app.preferences_card_in(false));
+    let tips = said_by([app.preferences_card_in(false)]);
     for panel in PreferencesPanel::ALL {
-        assert_eq!(count(&tips, panel.tip()), 1, "{panel:?}'s heading: {tips:?}");
+        assert_eq!(count(&tips, panel.title()), 1, "{panel:?}'s heading: {tips:?}");
     }
     for (panel, tip) in ONE_OF_EACH {
         assert_eq!(count(&tips, tip), 1, "{tip:?} of {panel:?}: {tips:?}");
     }
     for panel in PreferencesPanel::ALL {
         update(&mut app, Message::PreferencesFolded(panel));
-        let tips = tips_of(|| app.preferences_card_in(false));
-        assert_eq!(count(&tips, panel.tip()), 1, "{panel:?}'s heading went with it");
+        let tips = said_by([app.preferences_card_in(false)]);
+        assert_eq!(count(&tips, panel.title()), 1, "{panel:?}'s heading went with it");
         for (holder, tip) in ONE_OF_EACH {
             assert_eq!(count(&tips, tip), usize::from(holder != panel), "{tip:?}, {panel:?} shut");
         }
@@ -138,13 +134,16 @@ fn the_card_draws_each_control_once_and_none_of_a_shut_panel() {
 /// does anything there (`app/in_browser.rs`).
 #[test]
 fn the_browser_s_card_is_the_interface_size_alone() {
+    if stands_down("the_browser_s_card_is_the_interface_size_alone") {
+        return;
+    }
     let mut app = app();
     update(&mut app, Message::PreferencesOpened);
     app.update_settings.skip_build = Some(42);
-    let tips = tips_of(|| app.preferences_card_in(true));
+    let tips = said_by([app.preferences_card_in(true)]);
     for panel in PreferencesPanel::ALL {
         let wanted = usize::from(panel == PreferencesPanel::InterfaceSize);
-        assert_eq!(count(&tips, panel.tip()), wanted, "{panel:?}'s heading in the browser");
+        assert_eq!(count(&tips, panel.title()), wanted, "{panel:?}'s heading in the browser");
         assert_eq!(panel.listed(true), wanted == 1, "{panel:?}");
         assert!(panel.listed(false), "{panel:?} is not drawn on the desktop");
     }
@@ -152,9 +151,9 @@ fn the_browser_s_card_is_the_interface_size_alone() {
         let wanted = usize::from(panel == PreferencesPanel::InterfaceSize);
         assert_eq!(count(&tips, tip), wanted, "{tip:?} in the browser");
     }
-    let offer = "Stop skipping this build: the update check offers it again";
+    let offer = "Offer it again";
     assert_eq!(count(&tips, offer), 0, "Offer it again in the browser");
-    assert_eq!(count(&tips_of(|| app.preferences_card_in(false)), offer), 1);
+    assert_eq!(count(&said_by([app.preferences_card_in(false)]), offer), 1);
 }
 
 /// The printer and the slicer are on Print's Export tab, in SLICER AND
@@ -162,13 +161,16 @@ fn the_browser_s_card_is_the_interface_size_alone() {
 /// or in another workspace. In the browser they are nowhere.
 #[test]
 fn the_printer_and_the_slicer_are_on_the_export_tab_once() {
+    if stands_down("the_printer_and_the_slicer_are_on_the_export_tab_once") {
+        return;
+    }
     let mut app = app();
     update(&mut app, Message::PreferencesOpened);
-    let card = tips_of(|| app.preferences_card_in(false));
+    let card = said_by([app.preferences_card_in(false)]);
     let docked = every_tab_tips(&mut app);
     update(&mut app, Message::WorkspaceChosen(Workspace::Print));
     app.expanded = [true; PanelSection::ALL.len()];
-    let browser = tips_of(|| app.export_panels_in(true));
+    let browser = said_by(app.export_panels_in(true));
     for tip in SLICER_AND_PRINTER {
         assert_eq!(count(&card, tip), 0, "{tip:?} is still in Preferences");
         assert_eq!(count(&docked, tip), 1, "{tip:?} in the dock");
@@ -181,8 +183,8 @@ fn the_printer_and_the_slicer_are_on_the_export_tab_once() {
     let order: Vec<PanelSection> =
         app.export_panels_in(true).iter().map(|panel| panel.which).collect();
     assert_eq!(order, [S::Files, S::WithThePaint, S::Check, S::Filament]);
-    let sync = "Read the loaded filaments' colours from the printer";
-    assert_eq!(count(&tips_of(|| app.export_panels_in(false)), sync), 1);
+    let sync = "Sync filaments from printer";
+    assert_eq!(count(&said_by(app.export_panels_in(false)), sync), 1);
     assert_eq!(count(&browser, sync), 0, "Sync filaments from printer in the browser");
 }
 
@@ -191,40 +193,43 @@ fn the_printer_and_the_slicer_are_on_the_export_tab_once() {
 /// in the browser, where they do nothing (`app/in_browser.rs`).
 #[test]
 fn the_welcome_screen_and_the_menus_draw_nothing_inert_in_the_browser() {
+    if stands_down("the_welcome_screen_and_the_menus_draw_nothing_inert_in_the_browser") {
+        return;
+    }
     let folder = Scratch::new("browser-menus");
     let mut app = app();
     // A build on offer, which the menu shows under the tick.
     with_an_update(&mut app, &folder);
-    let file = ["Export the bodies and open them in OrcaSlicer", CHECK_THE_PRINTER_ITEM];
+    let file = ["Open in OrcaSlicer", "Check the printer"];
     for (browser, wanted) in [(false, 1), (true, 0)] {
-        let welcome = tips_of(|| app.welcome_card_in(browser));
-        assert_eq!(count(&welcome, WELCOME_TIP), wanted, "welcome's own tick, browser {browser}");
+        let welcome = said_by([app.welcome_card_in(browser)]);
+        assert_eq!(
+            count(&welcome, "Show this screen on startup"),
+            wanted,
+            "welcome's own tick, browser {browser}"
+        );
         assert_eq!(
             count(&welcome, UPDATES_TIP),
             wanted,
             "welcome's update tick, browser {browser}"
         );
         assert!(
-            welcome.iter().any(|tip| tip.starts_with("To the sculpt")),
+            welcome.iter().any(|said| said == "Close"),
             "Close is on the welcome screen, browser {browser}"
         );
-        let help = tips_of(|| app.top_menu_panel_in(TopMenu::Help, browser));
+        let help = said_by([app.top_menu_panel_in(TopMenu::Help, browser)]);
         assert_eq!(count(&help, UPDATES_TIP), wanted, "Help's update tick, browser {browser}");
         assert_eq!(count(&help, SNIP_TIP), wanted, "Help's snip, browser {browser}");
-        let offer = "Put the downloaded build in place and start it";
+        let offer = "Install the update and restart";
         assert_eq!(count(&help, offer), wanted, "Help's offer, browser {browser}");
         let keyed = app.shortcuts_in(browser).iter().filter(|(key, _)| key == "Ctrl ?").count();
         assert_eq!(keyed, wanted, "the snip's key on the shortcuts card, browser {browser}");
-        assert_eq!(count(&help, "Every key and what it does"), 1, "Help itself, browser {browser}");
-        let menu = tips_of(|| app.top_menu_panel_in(TopMenu::File, browser));
+        assert_eq!(count(&help, "Keyboard shortcuts"), 1, "Help itself, browser {browser}");
+        let menu = said_by([app.top_menu_panel_in(TopMenu::File, browser)]);
         for item in file {
             assert_eq!(count(&menu, item), wanted, "File's {item:?}, browser {browser}");
         }
-        assert_eq!(
-            count(&menu, "Write the sculpt to its file"),
-            1,
-            "File's Save, browser {browser}"
-        );
+        assert_eq!(count(&menu, "Save"), 1, "File's Save, browser {browser}");
     }
 }
 
@@ -251,23 +256,22 @@ fn the_help_menu_s_line_goes_with_the_update_tick() {
 /// wherever the tick is drawn, on or off.
 #[test]
 fn the_update_tick_says_when_it_checks() {
+    if stands_down("the_update_tick_says_when_it_checks") {
+        return;
+    }
     let mut app = app();
     for when in [When::Always, When::Never] {
         app.update_settings.when = when;
         update(&mut app, Message::PreferencesOpened);
         for (place, tips) in [
-            ("Preferences", tips_of(|| app.preferences_card_in(false))),
-            ("the welcome screen", tips_of(|| app.welcome_card_in(false))),
-            ("Help", tips_of(|| app.top_menu_panel_in(TopMenu::Help, false))),
+            ("Preferences", said_by([app.preferences_card_in(false)])),
+            ("the welcome screen", said_by([app.welcome_card_in(false)])),
+            ("Help", said_by([app.top_menu_panel_in(TopMenu::Help, false)])),
         ] {
             assert_eq!(count(&tips, UPDATES_TIP), 1, "{when:?} in {place}");
         }
     }
 }
-
-/// The File menu's *Check the printer*, by its tip.
-const CHECK_THE_PRINTER_ITEM: &str =
-    "Ask the printer set in Print's SLICER AND PRINTER whether it answers";
 
 /// CHECK holds the overhang view's setting and FILES does not: with FILES
 /// shut it is drawn, and with CHECK shut it is not.

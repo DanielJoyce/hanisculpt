@@ -33,38 +33,13 @@ use crate::message::{HelpMessage, Message, PanelSection};
 use crate::theme;
 
 /// The pages, in the order of their tabs: the name a link uses, the tab's
-/// title, the line its tab shows on hover, and the Markdown.
-const PAGES: [(&str, &str, &str, &str); 5] = [
-    (
-        "what-it-is",
-        "What it is",
-        "What HaniSculpt is for and what it can do",
-        include_str!("../../../../docs/help/what-it-is.md"),
-    ),
-    (
-        "getting-around",
-        "Getting around",
-        "The workspaces, the window, the view, the keys and the bodies",
-        include_str!("../../../../docs/help/getting-around.md"),
-    ),
-    (
-        "how-it-works",
-        "How it works",
-        "The field, the brushes, the mesh, the paint and the files, in broad terms",
-        include_str!("../../../../docs/help/how-it-works.md"),
-    ),
-    (
-        "paints",
-        "Paints",
-        "The kinds of paint and what each does, varnish, and flattening layers",
-        include_str!("../../../../docs/help/paints.md"),
-    ),
-    (
-        "lighting",
-        "Lighting",
-        "The presets, a light with the camera or fixed, and the unpainted materials",
-        include_str!("../../../../docs/help/lighting.md"),
-    ),
+/// title, and the Markdown.
+const PAGES: [(&str, &str, &str); 5] = [
+    ("what-it-is", "What it is", include_str!("../../../../docs/help/what-it-is.md")),
+    ("getting-around", "Getting around", include_str!("../../../../docs/help/getting-around.md")),
+    ("how-it-works", "How it works", include_str!("../../../../docs/help/how-it-works.md")),
+    ("paints", "Paints", include_str!("../../../../docs/help/paints.md")),
+    ("lighting", "Lighting", include_str!("../../../../docs/help/lighting.md")),
 ];
 
 /// The most search results shown.
@@ -101,7 +76,7 @@ fn search(query: &str) -> Vec<Found> {
         return Vec::new();
     }
     let mut found = Vec::new();
-    for (page, (_, title, _, source)) in PAGES.iter().enumerate() {
+    for (page, (_, title, source)) in PAGES.iter().enumerate() {
         let text = body(source);
         let mut heading = title.to_string();
         let mut section = String::new();
@@ -150,7 +125,7 @@ fn body(source: &str) -> String {
 /// The page a `help:` link names.
 fn page_named(link: &str) -> Option<usize> {
     let name = link.strip_prefix(PAGE_LINK)?;
-    PAGES.iter().position(|(slug, _, _, _)| *slug == name)
+    PAGES.iter().position(|(slug, _, _)| *slug == name)
 }
 
 impl Hani {
@@ -161,7 +136,7 @@ impl Hani {
                 if self.help.pages.is_empty() {
                     self.help.pages = PAGES
                         .iter()
-                        .map(|(_, _, _, source)| markdown::Content::parse(&body(source)))
+                        .map(|(_, _, source)| markdown::Content::parse(&body(source)))
                         .collect();
                 }
                 self.help.open = true;
@@ -223,14 +198,11 @@ impl Hani {
         let searching = !self.help.query.trim().is_empty();
         let tabs = PAGES.iter().enumerate().fold(
             row![].spacing(theme::S1).width(Length::Fill),
-            |tabs, (index, (_, title, tip, _))| {
-                tabs.push(crate::ui::tip(
-                    crate::ui::toggle(
-                        *title,
-                        index == self.help.page && !searching,
-                        Message::Help(HelpMessage::Page(index)),
-                    ),
-                    *tip,
+            |tabs, (index, (_, title, _))| {
+                tabs.push(crate::ui::toggle(
+                    *title,
+                    index == self.help.page && !searching,
+                    Message::Help(HelpMessage::Page(index)),
                 ))
             },
         );
@@ -280,7 +252,7 @@ impl Hani {
             .into_iter()
             .fold(column![].spacing(theme::S2), |list, each| {
                 let title = PAGES[each.page].1;
-                list.push(crate::ui::tip(
+                list.push(
                     button(
                         column![
                             text(format!("{title}: {}", each.heading))
@@ -294,8 +266,7 @@ impl Hani {
                     .padding(theme::S2)
                     .style(theme::tool_button)
                     .on_press(Message::Help(HelpMessage::Page(each.page))),
-                    "Open the page this was found on",
-                ))
+                )
             })
             .into()
     }
@@ -328,62 +299,56 @@ impl Hani {
 
 /// What a block of the dock is for, shown when the pointer rests on its
 /// heading. A few words each, as the names of the icon buttons are.
-pub(super) fn section_tip(which: PanelSection) -> &'static str {
-    match which {
-        PanelSection::Bodies => "Every body in the document: pick, hide, group and arrange them",
+pub(super) fn section_tip(which: PanelSection) -> Option<&'static str> {
+    Some(match which {
         PanelSection::Workbench => "Try a brush on a ball or a copy, away from the model",
-        PanelSection::Place => "The part in hand: keep or revert its changes, and how it goes on",
-        PanelSection::Models => "The models of the brush in hand, to set down one of",
-        PanelSection::Size => "How big the tool in hand is, and how strongly it works",
-        PanelSection::Falloff => "How the tool's edge falls away from its middle",
-        PanelSection::Effect => "What the brush does to the surface, amount by amount",
-        PanelSection::Tip => "A picture across the tip: where it is bright the brush works",
-        PanelSection::Stroke => "How a stroke is laid down",
-        PanelSection::Reshape => "Thicken, thin or sharpen the whole body; twist, bend or taper it",
         PanelSection::HollowAndExtract => {
             "Hollow the body to a wall, or the masked area as a plate of its own"
         }
-        PanelSection::Symmetry => "Every stroke mirrored across planes and copied round an axis",
         PanelSection::Revolve => "Draw a line beside an axis and spin it into a new body",
-        PanelSection::References => "Pictures to model against, and a floor, kept in the file",
         PanelSection::Pattern => "A texture pressed in by whatever brush is in hand",
-        PanelSection::Resolution => "How fine the voxels are, and what that costs",
         PanelSection::Filament => "The filaments loaded in the printer, for a 3MF in colour",
-        PanelSection::Lighting => "The lights on the model",
-        PanelSection::Structure => {
-            "Add, delete, copy, merge, split and group bodies, and show them all"
-        }
         PanelSection::Combine => "Add, cut or keep the body with the one below it",
-        PanelSection::SizeAndFacing => "How big the model prints, and which way it faces",
-        PanelSection::UnpaintedMaterial => "What a body with no paint on it is made of",
-        PanelSection::Display => "What the view draws: paint, creases, overhangs, the mask",
-        PanelSection::Layers => {
-            "The paint layers: where a stroke goes, how each blends, and its metal"
-        }
         PanelSection::Film => "How films pool in recesses, and how big metal flakes are",
         PanelSection::Coats => "Whole coats in one press: base coat, zenithal, sponging",
-        PanelSection::Varnish => "A varnish over the whole body, and the finish it lays",
         PanelSection::Joins => "How softly each row of the folder joins the rows above it",
-        PanelSection::SculptBrushes => "The brushes that push, pull and smooth the surface",
-        PanelSection::LinesAndStamps => "Brushes that draw a line or press a stamp",
         PanelSection::AddBakedIn => "Shapes and cables set down by a drag, joined into the body",
-        PanelSection::Yours => "The brushes you have kept",
         PanelSection::ShapesAndCables => "Shapes and cables set down by a drag, a body each",
         PanelSection::BodyCopies => "A body of the document, set down again as a new one",
         PanelSection::Maps => "A picture whose brightness is height, pressed into the surface",
-        PanelSection::Rack => "The paints in hand to choose from, and the index to add more",
-        PanelSection::PaintInHand => "What the brush does, and the colour it lays",
-        PanelSection::Touch => "How the brush touches the surface, and that touch's settings",
-        PanelSection::Files => "How fine the mesh is, and a file in each format",
-        PanelSection::WithThePaint => "Files that carry the paint as a picture",
-        PanelSection::Mask => "Clear, invert, blur, grow and make the mask, and split it off",
-        PanelSection::Part => "Ring or line, and what is done with the ring proposed",
-        PanelSection::PartingKey => "The keys Part makes, and a plate to try their fit",
         PanelSection::Check => "The faces that lean too far to print without support, on the model",
-        PanelSection::SlicerAndPrinter => {
-            "The printer's address and the slicer's folder; ask the printer, open the slicer"
-        }
-    }
+        PanelSection::Bodies
+        | PanelSection::Place
+        | PanelSection::Models
+        | PanelSection::Size
+        | PanelSection::Falloff
+        | PanelSection::Effect
+        | PanelSection::Tip
+        | PanelSection::Stroke
+        | PanelSection::Reshape
+        | PanelSection::Symmetry
+        | PanelSection::References
+        | PanelSection::Resolution
+        | PanelSection::Lighting
+        | PanelSection::Structure
+        | PanelSection::SizeAndFacing
+        | PanelSection::UnpaintedMaterial
+        | PanelSection::Display
+        | PanelSection::Layers
+        | PanelSection::Varnish
+        | PanelSection::SculptBrushes
+        | PanelSection::LinesAndStamps
+        | PanelSection::Yours
+        | PanelSection::Rack
+        | PanelSection::PaintInHand
+        | PanelSection::Touch
+        | PanelSection::Files
+        | PanelSection::WithThePaint
+        | PanelSection::Mask
+        | PanelSection::Part
+        | PanelSection::PartingKey
+        | PanelSection::SlicerAndPrinter => return None,
+    })
 }
 
 #[cfg(test)]
@@ -402,7 +367,7 @@ mod tests {
 
     #[test]
     fn every_page_has_a_title_and_something_on_it() {
-        for (slug, title, _, source) in PAGES {
+        for (slug, title, source) in PAGES {
             let content = markdown::Content::parse(&body(source));
             assert!(content.items().len() > 3, "{slug} is nearly empty");
             assert!(!title.is_empty());
@@ -412,7 +377,7 @@ mod tests {
 
     #[test]
     fn every_page_link_names_a_page() {
-        for (slug, _, _, source) in PAGES {
+        for (slug, _, source) in PAGES {
             for (at, _) in source.match_indices("(help:") {
                 let name: String = source[at + 1..].chars().take_while(|c| *c != ')').collect();
                 assert!(page_named(&name).is_some(), "{slug} links to {name}, which is no page");
@@ -462,12 +427,5 @@ mod tests {
         update(&mut app, Message::Help(HelpMessage::Page(page)));
         assert_eq!(app.help.page, page);
         assert!(app.help.query.is_empty(), "choosing a result shows its page");
-    }
-
-    #[test]
-    fn every_section_of_the_panel_has_a_tip() {
-        for which in PanelSection::ALL {
-            assert!(!section_tip(which).is_empty(), "{which:?}");
-        }
     }
 }

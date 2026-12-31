@@ -486,6 +486,12 @@ impl Hani {
         block: iced::widget::Column<'a, Message>,
     ) -> iced::widget::Column<'a, Message> {
         let like = self.painting.fill_like;
+        // The whole of it is in Help, Paints.
+        let tip = if self.on_a_varnish_layer() {
+            "How near in coverage, over one finish; at 255, over every finish"
+        } else {
+            "How near in colour and coverage to where the fill began"
+        };
         block.push(
             crate::ui::number(
                 &self.drafts,
@@ -496,7 +502,7 @@ impl Hani {
                 |levels| Message::Painting(PaintingMessage::FillLike(levels.round() as u8)),
             )
             .step(1.0)
-            .tip("How near in colour and in coverage the paint must be to where the fill began. On a Varnish layer, near in coverage and the same finish; at 255, every finish")
+            .tip(tip)
             .shown(like.to_string()),
         )
     }

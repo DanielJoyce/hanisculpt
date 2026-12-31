@@ -80,7 +80,7 @@ use iced::{Element, Event, Point, Rectangle, Size, Vector, mouse};
 use iced_runtime::user_interface::{Cache, UserInterface};
 
 use crate::message::Message;
-use crate::ui::named::Tip;
+use crate::ui::named::{Tip, TipEnds};
 
 /// How wide a screen is: the dock's width and the room either side.
 pub(super) const WIDTH: f32 = 1600.0;
@@ -226,6 +226,19 @@ impl<'a> Screen<'a> {
     /// tip of.
     pub(super) fn tips(&mut self) -> Vec<(String, Rectangle)> {
         self.walk().tips
+    }
+
+    /// Every control that has a tip, with the words in it, and every word
+    /// that is in none.
+    pub(super) fn controls(&mut self) -> Vec<Control> {
+        self.walk().controls
+    }
+
+    /// Every word and every tip drawn: what a control is found by, whether it
+    /// has the one, the other or both.
+    pub(super) fn says(&mut self) -> Vec<String> {
+        let Words { words, tips, .. } = self.walk();
+        words.into_iter().chain(tips).map(|(said, _)| said).collect()
     }
 
     /// Whether a control whose tip is `tip` is drawn.
@@ -478,6 +491,21 @@ struct Words {
     /// A pane that scrolls, met and not yet gone into: iced's scrollable
     /// tells an operation of itself and then traverses its content.
     entering: Option<Rectangle>,
+    /// What each tip is over, and what is under none, in the order met.
+    controls: Vec<Control>,
+    /// The tips being gone through, by their place in `controls`, outermost
+    /// first.
+    under: Vec<usize>,
+}
+
+/// The words of a control and its tip.
+#[derive(Debug, Clone)]
+pub(super) struct Control {
+    /// Every word in it, or a word that is in no control with a tip.
+    pub(super) words: Vec<String>,
+    pub(super) tip: Option<String>,
+    /// As much of it as is seen.
+    pub(super) at: Rectangle,
 }
 
 impl Words {
@@ -519,12 +547,24 @@ impl Operation for Words {
     }
 
     fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
-        self.words.push((text.to_string(), self.seen(bounds)));
+        let at = self.seen(bounds);
+        self.words.push((text.to_string(), at));
+        for control in &self.under {
+            self.controls[*control].words.push(text.to_string());
+        }
+        if self.under.is_empty() {
+            self.controls.push(Control { words: vec![text.to_string()], tip: None, at });
+        }
     }
 
     fn custom(&mut self, _id: Option<&Id>, bounds: Rectangle, state: &mut dyn Any) {
         if let Some(Tip(said)) = state.downcast_ref::<Tip>() {
-            self.tips.push((said.clone(), self.seen(bounds)));
+            let at = self.seen(bounds);
+            self.tips.push((said.clone(), at));
+            self.under.push(self.controls.len());
+            self.controls.push(Control { words: Vec::new(), tip: Some(said.clone()), at });
+        } else if state.is::<TipEnds>() {
+            self.under.pop();
         }
     }
 }

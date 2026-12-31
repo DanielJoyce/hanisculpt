@@ -9,6 +9,7 @@ use proptest::prelude::*;
 use super::super::BooleanMessage;
 use super::super::Insert;
 use super::super::maps::MapName;
+use super::super::studio::TILES_BUILT;
 use super::{Block, Hani};
 use crate::message::{
     AddMessage, DockTab, KeepMessage, LayersMessage, MapsMessage, Message, ModelsMessage,
@@ -878,8 +879,9 @@ fn deleting_the_rack_in_hand_opens_nothing() {
 #[test]
 fn a_shut_group_of_brushes_builds_no_tile() {
     let tiles = |app: &Hani| {
-        let tips = crate::ui::tips_drawn_by(|| drop(app.dock_blocks(app.desk.now, DockTab::Pick)));
-        tips.iter().filter(|tip| tip.starts_with("Take this brush")).count()
+        let before = TILES_BUILT.get();
+        drop(app.dock_blocks(app.desk.now, DockTab::Pick));
+        TILES_BUILT.get() - before
     };
     for space in [Workspace::Sculpt, Workspace::Transform] {
         let mut app = app();

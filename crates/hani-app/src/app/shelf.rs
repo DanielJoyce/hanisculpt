@@ -429,13 +429,13 @@ impl Hani {
             [
                 Reply {
                     label: "Replace",
-                    what: "Save, and lose the sculpt that has the name",
+                    what: None,
                     sends: Some(Message::Shelf(ShelfMessage::ReplaceTaken)),
                     style: theme::danger_button,
                 },
                 Reply {
                     label: "Cancel",
-                    what: "Back to the name",
+                    what: None,
                     sends: Some(Message::Shelf(ShelfMessage::NameAgain)),
                     style: theme::tool_button,
                 },
@@ -446,14 +446,11 @@ impl Hani {
     /// The card, over everything below it.
     pub(super) fn shelf_card(&self) -> Element<'_, Message> {
         let send = |message: ShelfMessage| Message::Shelf(message);
-        let small = |label: &'static str, what: &'static str, message: Option<Message>| {
-            crate::ui::tip(
-                button(text(label).size(theme::LABEL_SIZE))
-                    .padding(theme::PAD_BUTTON)
-                    .style(theme::tool_button)
-                    .on_press_maybe(message),
-                what,
-            )
+        let small = |label: &'static str, message: Option<Message>| {
+            button(text(label).size(theme::LABEL_SIZE))
+                .padding(theme::PAD_BUTTON)
+                .style(theme::tool_button)
+                .on_press_maybe(message)
         };
         let saving = row![
             text_input("Name", &self.shelf.name)
@@ -462,11 +459,7 @@ impl Hani {
                 .size(theme::LABEL_SIZE)
                 .padding(theme::S2)
                 .width(Length::Fill),
-            small(
-                "Save",
-                "Keep the sculpt in this browser under this name",
-                fit_name(&self.shelf.name).map(|_| send(ShelfMessage::SaveHere))
-            ),
+            small("Save", fit_name(&self.shelf.name).map(|_| send(ShelfMessage::SaveHere))),
         ]
         .spacing(theme::S2)
         .align_y(Alignment::Center);
@@ -493,19 +486,13 @@ impl Hani {
                             ]
                             .spacing(2)
                             .width(Length::Fill),
-                            small(
-                                "Open",
-                                "Open this sculpt",
-                                Some(send(ShelfMessage::Open(each.name.clone())))
-                            ),
+                            small("Open", Some(send(ShelfMessage::Open(each.name.clone())))),
                             small(
                                 "Download",
-                                "Download this sculpt as a .hani file",
                                 Some(send(ShelfMessage::Download(each.name.clone())))
                             ),
                             small(
                                 if armed { "Delete it" } else { "Delete" },
-                                "Delete it from this browser: press twice",
                                 Some(send(ShelfMessage::Delete(each.name.clone())))
                             ),
                         ]
@@ -532,16 +519,8 @@ impl Hani {
                 .height(Length::Fill)
                 .width(Length::Fill),
                 row![
-                    small(
-                        "Open from computer…",
-                        "Open a .hani file from the computer",
-                        Some(Message::OpenRequested)
-                    ),
-                    small(
-                        "Save to computer",
-                        "Download the sculpt as a .hani file",
-                        Some(send(ShelfMessage::ToComputer))
-                    ),
+                    small("Open from computer…", Some(Message::OpenRequested)),
+                    small("Save to computer", Some(send(ShelfMessage::ToComputer))),
                 ]
                 .spacing(theme::S2),
             ]

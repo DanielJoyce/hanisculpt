@@ -386,7 +386,7 @@ impl Hani {
                 .padding(theme::S2)
                 .style(if armed { theme::tool_button_active } else { theme::tool_button })
                 .on_press(Message::Measure(MeasureMessage::Armed(!armed))),
-            "Click two points on the model for the distance between them",
+            "The distance between two points you click",
         ),]
         .spacing(theme::S2)
         .align_y(Alignment::Center);
@@ -398,13 +398,12 @@ impl Hani {
                         .font(theme::MONO)
                         .color(theme::TEXT),
                 )
-                .push(crate::ui::tip(
+                .push(
                     button(text("Clear").size(theme::CAPTION_SIZE))
                         .padding(theme::S2)
                         .style(theme::tool_button)
                         .on_press(Message::Measure(MeasureMessage::Cleared)),
-                    "Take the measurement away",
-                ));
+                );
         }
         // On a card, so that the words read over a pale model. Neither it
         // nor the `Fill` container round it takes presses, as the one that

@@ -830,7 +830,8 @@ const STAMP_TIP: &str = "Press the brush in once, sized and turned by the drag";
 const ALONG_TIP: &str = "A row of stamps along the stroke, at the brush's size";
 /// TIP's toggle's tip (`tip_controls`).
 const TIP_TIP: &str = "Where the picture is bright the brush works, its top along the stroke";
-/// A picture of the picker under TIP and Stamp (`picture_picker`).
+/// A picture of the picker under TIP and Stamp, greyed (`picture_picker`):
+/// live, it says nothing but its name.
 const PICTURE_TIP: &str = "This picture across the tip";
 /// The same under Stamp.
 const PRESSED_TIP: &str = "Press this picture";
@@ -838,13 +839,13 @@ const PRESSED_TIP: &str = "Press this picture";
 const AXIS_TIP: &str = "The axis the radial copies turn about";
 /// The largest of a painter's sizes, and of a drybrush's
 /// (`paint_sizes`).
-const SIZES_TIPS: [&str; 2] = ["A brush of radius 5 mm", "A brush of radius 6 mm"];
+const SIZES_TIPS: [&str; 2] = ["5 mm radius", "6 mm radius"];
 /// The stroke strip's first choice (`stroke_sketch_bar`).
-const STRIP_TIP: &str = "The brush as the pointer draws it";
+const STRIP_TIP: &str = super::super::sketch_stroke::DRAWN_TIP;
 /// The bar's mirror across X (`mirror_toggles`).
 const MIRROR_TIP: &str = "Mirror across X  X";
-/// The mask's Clear (`mask_controls`).
-const CLEAR_TIP: &str = "Unmask everything";
+/// The mask's four filters' (`mask_controls`).
+const FILTER_TIP: &str = super::super::tips::MASK_FILTER;
 /// Builds up's own tip (`building_controls`).
 const BUILDS_UP_TIP: &str = "Each pass over a place adds to the last";
 /// The Size panel's "scale with model" (`size_section`).
@@ -968,7 +969,7 @@ fn sought(takes: &Takes) -> Vec<Sought> {
         Sought {
             name: "mask",
             on: takes.mask.on,
-            find: same(Finder::Tip(CLEAR_TIP)),
+            find: same(Finder::Tip(FILTER_TIP)),
             not: none(),
             why: None,
         },
@@ -1795,6 +1796,9 @@ fn the_stroke_strips_edit_says_the_strips_reason() {
 /// it is not drawn (issue 443).
 #[test]
 fn the_picker_under_a_greyed_tip_that_is_on_is_drawn_greyed() {
+    if super::super::pressing::stands_down("TIP's picker") {
+        return;
+    }
     for (row, greyed) in [(Row::Measure, true), (Row::Draw, false)] {
         for on in [true, false] {
             let mut app = set_up(row);
@@ -1804,8 +1808,12 @@ fn the_picker_under_a_greyed_tip_that_is_on_is_drawn_greyed() {
             assert_eq!(app.takes().effect.on.dock, said, "{row:?}: TIP in the dock");
             let why = app.why_greyed(Greyable::Effect);
             let [_, _, dock] = drawn(&mut app);
-            let drawn = dock.tips.iter().any(|tip| tip == PICTURE_TIP);
-            assert_eq!(drawn, on, "{row:?} with TIP {on}: the picker drawn");
+            let name = hani_core::brush::alpha::BuiltIn::ALL[0].label();
+            let picker = app.dock_blocks(app.desk.now, DockTab::Tool);
+            let shown = picker
+                .into_iter()
+                .any(|block| super::super::pressing::Screen::of(block).shows(name));
+            assert_eq!(shown, on, "{row:?} with TIP {on}: the picker drawn");
             let found = greyed_under(&dock, PICTURE_TIP).map(|greyed| greyed.why);
             assert_eq!(found, (on && greyed).then_some(why), "{row:?} with TIP {on}");
         }

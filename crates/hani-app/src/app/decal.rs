@@ -489,7 +489,7 @@ impl Hani {
         Some(
             row![
                 crate::ui::tip_unless(name, "The picture's name; Enter gives it", greyed),
-                crate::ui::tip_unless(
+                crate::ui::tip_if_greyed(
                     crate::ui::button_secondary("Remove", remove),
                     "Delete this picture",
                     greyed,
@@ -823,14 +823,11 @@ impl Hani {
         let send = Message::Decal;
         let tile = |label: String, pick: DecalPick| {
             let (style, _) = theme::tool_toggle(decal.chosen == pick);
-            crate::ui::tip(
-                button(text(label).size(theme::LABEL_SIZE).width(Length::Fill))
-                    .width(Length::Fill)
-                    .padding(theme::PAD_CHOICE)
-                    .style(style)
-                    .on_press(Message::Decal(DecalMessage::Chosen(pick))),
-                "Dab this picture on where you click",
-            )
+            button(text(label).size(theme::LABEL_SIZE).width(Length::Fill))
+                .width(Length::Fill)
+                .padding(theme::PAD_CHOICE)
+                .style(style)
+                .on_press(Message::Decal(DecalMessage::Chosen(pick)))
         };
         let mut picks: Vec<(String, DecalPick)> = BuiltInPicture::ALL
             .into_iter()
@@ -849,10 +846,7 @@ impl Hani {
         }
         let mut settings = column![
             grid,
-            crate::ui::tip(
-                crate::ui::button_secondary("Picture\u{2026}", Some(send(DecalMessage::TakeIn))),
-                "Take in a picture of your own"
-            ),
+            crate::ui::button_secondary("Picture\u{2026}", Some(send(DecalMessage::TakeIn))),
         ]
         .push(self.own_picture_controls())
         .push(crate::ui::segmented_tips(

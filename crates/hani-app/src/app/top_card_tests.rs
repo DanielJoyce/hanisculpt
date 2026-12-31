@@ -27,7 +27,7 @@ fn drawn(app: &Hani) -> Option<TopCard> {
 
 /// Open `card`, if a person may have it open when the window is closed or an
 /// install ends.
-fn open(app: &mut Hani, card: TopCard) -> bool {
+pub(super) fn open(app: &mut Hani, card: TopCard) -> bool {
     match card {
         // Over the question by design, and the question itself.
         TopCard::StillSaving | TopCard::NameTaken | TopCard::Confirm => return false,
