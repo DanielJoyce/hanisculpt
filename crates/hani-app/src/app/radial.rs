@@ -17,6 +17,7 @@ use iced::Element;
 use iced::widget::{button, column, row, text};
 
 use super::Hani;
+use super::status::Status;
 use super::takes::{Greyable, State};
 use crate::message::Message;
 use crate::theme;
@@ -54,7 +55,7 @@ impl Hani {
             RadialMessage::Copies(_) => self.set_symmetry_dragged(next),
             _ => self.set_symmetry_recorded(next),
         }
-        self.status = format!("symmetry: {}", next.label());
+        self.status = Status::told(format!("symmetry: {}", next.label()));
         // Not round an axis that misses the body. See `app/symmetry_frame.rs`.
         self.refuse_radial_off_axis("refused");
         self.refresh_overlay();

@@ -45,6 +45,7 @@ use web_time::Instant;
 use super::Hani;
 use super::autosave::net_part;
 use super::save_waits::PATIENCE;
+use super::status::Status;
 use super::writer::{Copied, Unsaved, Writing};
 use crate::files::Lock;
 use crate::message::Message;
@@ -252,7 +253,7 @@ impl Hani {
     pub(super) fn card_back(&mut self) -> Task<Message> {
         self.rebuild_view();
         self.send_the_references();
-        self.status = "the graphics card stopped and was started again".to_string();
+        self.status = Status::told("the graphics card stopped and was started again");
         self.ask_for_the_pen_again()
     }
 }

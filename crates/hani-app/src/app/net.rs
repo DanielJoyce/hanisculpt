@@ -60,6 +60,7 @@ use std::sync::{Arc, Once};
 use hani_core::ProjectError;
 
 use super::refused_project::BY_AN_OLDER_BUILD;
+use super::status::Status;
 use crate::files::{Lock, NotLocked, SetAside};
 
 /// The first net's name, in the state folder.
@@ -694,14 +695,16 @@ impl Settled {
     /// it went, where the autosave writes if a refused net holds a name
     /// before it or another copy has come to its own, that it is off, and that
     /// a net is offered.
-    pub(super) fn said_at_start(&self) -> Option<String> {
+    pub(super) fn said_at_start(&self) -> Status {
         let mut said = Vec::new();
         for refusal in &self.refusals {
             said.push(refusal.why.words());
             said.push(refusal.became.words(&refusal.at));
         }
         said.extend(self.after_refusals());
-        (!said.is_empty()).then(|| said.join("; "))
+        let said = said.join("; ");
+        let refused = !self.refusals.is_empty() || self.net.written().is_none();
+        if refused { Status::refused(said) } else { Status::told(said) }
     }
 
     /// What follows Recover's or Discard's refusal, which has said what was

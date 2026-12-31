@@ -257,8 +257,12 @@ impl Hani {
             }
             let started = Instant::now();
             self.restore_base(body);
-            self.status =
-                Self::bake_summary(&gizmo.placement, route, voxel_size, started.elapsed());
+            self.status = Status::told(Self::bake_summary(
+                &gizmo.placement,
+                route,
+                voxel_size,
+                started.elapsed(),
+            ));
             self.gizmo_baked = None;
             return;
         }
@@ -317,7 +321,12 @@ impl Hani {
         self.remesh_dirty();
         self.unsaved = true;
         self.thumbs.geometry_changed(body);
-        self.status = Self::bake_summary(&gizmo.placement, route, voxel_size, started.elapsed());
+        self.status = Status::told(Self::bake_summary(
+            &gizmo.placement,
+            route,
+            voxel_size,
+            started.elapsed(),
+        ));
     }
 
     /// What just happened to the field, in the words that matter.
@@ -422,7 +431,7 @@ impl Hani {
         }
 
         if self.restore_base(body) {
-            self.status = "put the body back where it was".to_string();
+            self.status = Status::told("put the body back where it was");
         }
     }
 
@@ -505,17 +514,17 @@ impl Hani {
             && placement.scale.max_element() >= gizmo.max_scale - 1.0e-3
             && gizmo.max_scale < gizmo::MAX_SCALE;
         if capped {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "scale: {:.0}% is as large as this body fits in memory",
                 gizmo.max_scale * 100.0
-            );
+            ));
             return;
         }
-        self.status = format!(
+        self.status = Status::told(format!(
             "{}: {}",
             handle.verb(),
             if route.is_lossy() { "will resample" } else { "exact" }
-        );
+        ));
     }
 }
 

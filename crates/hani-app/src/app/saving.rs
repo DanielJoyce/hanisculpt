@@ -255,7 +255,7 @@ pub(super) struct Saves {
     failed: Vec<(SaveTo, String)>,
     /// The status line as it was left by a save that failed. While it still
     /// reads so, nobody has been told anything since.
-    failure_said: Option<String>,
+    pub(super) failure_said: Option<Status>,
     /// How long what waits has waited. See `app/save_waits.rs`.
     pub(super) waits: super::save_waits::SaveWaits,
     /// The saves left to themselves.
@@ -263,9 +263,10 @@ pub(super) struct Saves {
     /// The files that the saves of this run have put down, for one left to
     /// itself that comes after a later one to find there.
     down: PutDown,
-    /// The words of the status line that something waits for a save, for them
-    /// to be taken back when it does no longer ([`Hani::take_what_waits`]).
-    waits_said: Option<String>,
+    /// The status line that says that something waits for a save, and the line
+    /// without that, for it to be taken back when it waits no longer
+    /// ([`Hani::take_what_waits`]).
+    waits_said: Option<(Status, Status)>,
     /// Up while what waited goes on without them, and so asks nothing about
     /// the work in them.
     told_to_go_on: bool,
@@ -453,8 +454,8 @@ impl Saves {
     }
 
     /// Whether `status` is the line that says that a save failed.
-    pub(super) fn say_a_failure_in(&self, status: &str) -> bool {
-        self.failure_said.as_deref() == Some(status)
+    pub(super) fn say_a_failure_in(&self, status: &Status) -> bool {
+        self.failure_said.as_ref().is_some_and(|said| said.is(status))
     }
 
     /// How many saves have not begun, for a test to count.
@@ -541,7 +542,7 @@ impl Hani {
                 *if_taken = IfTaken::Replace;
             }
         }
-        self.status = save.to.saving_words();
+        self.status = Status::told(save.to.saving_words());
         self.saves.waiting.push_back(save);
         self.start_the_next_save()
     }
@@ -743,8 +744,8 @@ impl Hani {
             } else if let Err(why) = saved {
                 let why = to.failed_words(why);
                 log::error!("{why}");
-                self.status.clone_from(&why);
-                self.saves.failure_said = Some(why.clone());
+                self.status = Status::refused(why.clone());
+                self.saves.failure_said = Some(self.status.clone());
                 if closing {
                     self.saves.failed.push((to, why));
                 } else if let Some(reads) = &self.saves.reads
@@ -754,7 +755,7 @@ impl Hani {
                     self.saves.not_reached = Some((reads.asked().to_path_buf(), why));
                 }
             } else if let Some(saved) = self.a_save_is_down(save.asked, &to) {
-                self.status = saved;
+                self.status = Status::told(saved);
             }
         }
     }
@@ -790,7 +791,7 @@ impl Hani {
     /// that is said beside it: what is there is what was there before.
     pub(super) fn say_what_did_not_reach(&mut self, path: &Path) {
         if let Some((_, why)) = self.saves.not_reached.take_if(|(opened, _)| opened == path) {
-            self.status = format!("{}; {why}", self.status);
+            self.status = Status::joined([self.status.clone(), Status::refused(why)]);
             self.saves.failure_said = Some(self.status.clone());
         }
     }
@@ -971,7 +972,7 @@ impl Hani {
 
     /// What a save came to: the document's file, its marker, and what the
     /// status line says. On a failure the file that was there is untouched,
-    /// and the words are "could not", which `panel.rs` colours red.
+    /// and what is said is a refusal.
     fn save_answered(
         &mut self,
         asked: Asked,
@@ -981,6 +982,7 @@ impl Hani {
     ) {
         self.saves.failed.retain(|(failed, _)| failed != to);
         let mut said = Vec::new();
+        let mut waits = None;
         if let Err(why) = saved {
             let why = to.failed_words(why);
             log::error!("{why}");
@@ -992,16 +994,21 @@ impl Hani {
             }
             self.saves.failed.push((to.clone(), why));
         } else {
-            said.extend(self.a_save_is_down(asked, to));
+            said.extend(self.a_save_is_down(asked, to).map(Status::told));
         }
         if let Some(next) = self.saves.waiting.front() {
-            let waits = !self.saves.held.is_empty();
-            let words = if waits { next.to.waiting_words() } else { next.to.saving_words() };
-            self.saves.waits_said = waits.then(|| words.clone());
-            said.push(words);
+            if self.saves.held.is_empty() {
+                said.push(Status::told(next.to.saving_words()));
+            } else {
+                waits = Some(next.to.waiting_words());
+            }
         }
-        said.extend(self.saves.failed.iter().map(|(_, why)| why.clone()));
-        self.status = said.join("; ");
+        said.extend(self.saves.failed.iter().map(|(_, why)| Status::refused(why.as_str())));
+        self.status = Status::joined(said);
+        self.saves.waits_said = None;
+        if let Some(waits) = waits {
+            self.say_that_it_waits(&waits);
+        }
         self.saves.failure_said = (!self.saves.failed.is_empty()).then(|| self.status.clone());
     }
 
@@ -1037,10 +1044,7 @@ impl Hani {
         {
             // It may have waited for its disk before, and now for a save.
             self.take_back_that_it_waits();
-            let before = std::mem::take(&mut self.status);
-            self.status =
-                if before.is_empty() { waits.clone() } else { format!("{before}; {waits}") };
-            self.saves.waits_said = Some(waits);
+            self.say_that_it_waits(&waits);
             return Task::none();
         }
         let (go_on, held) = self.take_what_waits();
@@ -1050,8 +1054,8 @@ impl Hani {
             // A change that waited for the save may have said its own words
             // since, and nobody has read these.
             if !self.saves.say_a_failure_in(&self.status) {
-                let whys: Vec<String> = failed.into_iter().map(|(_, why)| why).collect();
-                self.status = whys.join("; ");
+                let whys = failed.into_iter().map(|(_, why)| Status::refused(why));
+                self.status = Status::joined(whys);
                 self.saves.failure_said = Some(self.status.clone());
             }
             // All but the end of an update, which comes once: the new build is
@@ -1097,13 +1101,24 @@ impl Hani {
         self.saves.take_what_waits()
     }
 
+    /// Say `waits` after what the status line says, to be taken back by itself.
+    pub(super) fn say_that_it_waits(&mut self, waits: &str) {
+        let before = std::mem::take(&mut self.status);
+        self.status = Status::joined([before.clone(), Status::told(waits)]);
+        self.saves.waits_said = Some((self.status.clone(), before));
+    }
+
     /// Take the words that something waits off the status line, if they are the
     /// last of it still.
-    fn take_back_that_it_waits(&mut self) {
+    pub(super) fn take_back_that_it_waits(&mut self) {
         if let Some(waits) = self.saves.waits_said.take()
-            && let Some(before) = self.status.strip_suffix(&waits)
+            && waits.0.is(&self.status)
         {
-            self.status = before.trim_end_matches("; ").to_string();
+            // What is left may be the failure it was said after.
+            if self.saves.failure_said.as_ref().is_some_and(|said| said.is(&waits.0)) {
+                self.saves.failure_said = Some(waits.1.clone());
+            }
+            self.status = waits.1;
         }
     }
 
@@ -1167,8 +1182,8 @@ impl Hani {
         let last_left =
             || self.saves.left.last().map(|save| WaitedFor::ASave(save.place.asked()).words());
         if let Some(words) = its_file.or_else(last).or_else(last_left).or(exporting) {
-            self.status.clone_from(&words);
-            self.saves.waits_said = Some(words);
+            self.status = Status::default();
+            self.say_that_it_waits(&words);
         }
         self.saves.held.push(message);
         self.note_what_waits(closes);

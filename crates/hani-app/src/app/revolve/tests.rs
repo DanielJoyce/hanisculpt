@@ -625,7 +625,7 @@ fn spun(app: &mut Hani, edit: bool, bodies: usize) -> Result<(), String> {
     if edit {
         key(app, Named::Enter);
     }
-    if app.doc.body_count() == bodies + 1 { Ok(()) } else { Err(app.status.clone()) }
+    if app.doc.body_count() == bodies + 1 { Ok(()) } else { Err(app.status.to_string()) }
 }
 
 /// **A ball drawn from the axis round and back to it is solid.** Its ends

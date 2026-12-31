@@ -293,13 +293,13 @@ fn the_racks_not_saved_are_saved_with_the_next_and_the_words_go() {
     assert_eq!(files().iter().filter(|file| is_rack_file(file)).count(), 2);
     drop(blocked);
     rack(&mut app, RackMessage::Chosen(1));
-    assert_eq!((app.status.as_str(), files()), ("", vec!["Bones.rack".into(), "Skin.rack".into()]));
+    assert_eq!((app.status.words(), files()), ("", vec!["Bones.rack".into(), "Skin.rack".into()]));
 
     // Another's words are not taken away.
     let blocked = in_the_way("Skin.rack");
     rack(&mut app, RackMessage::Added(black()));
     drop(blocked);
-    app.status = "saved".to_string();
+    app.status = Status::told("saved");
     rack(&mut app, RackMessage::Chosen(0));
     assert_eq!(app.status, "saved");
 }
@@ -312,7 +312,7 @@ fn a_close_saves_the_racks_an_earlier_write_could_not() {
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
     let blocked = in_the_way("Inks.rack");
     rack(&mut app, RackMessage::Added(black()));
-    app.status = "diagnostics copied".to_string();
+    app.status = Status::told("diagnostics copied");
     drop(app.flush_settings());
     assert!(app.status.starts_with("the racks not kept: Inks.rack"), "{}", app.status);
     drop(blocked);

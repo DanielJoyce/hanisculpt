@@ -63,6 +63,7 @@ use web_time::Instant;
 
 use super::Hani;
 use super::long_work::{Of, Ticket, Words};
+use super::status::Status;
 use super::writer::SyncedAsItGoes;
 use crate::files::{Links, Ready, Replacement, shown, shown_path};
 use crate::message::{ExportFormat, Message};
@@ -122,7 +123,7 @@ impl Hani {
     pub(super) fn export(&mut self, format: ExportFormat, path: &Path) {
         let name = shown(path.file_name().unwrap_or(path.as_os_str()).to_string_lossy());
         let words = words_for(format!("exporting {name}"), format!("{name} not written"));
-        self.begin_an_export(words, format, path, Hani::say);
+        self.begin_an_export(words, format, path, |app, said| app.say(Status::told(said)));
     }
 
     /// Export the sculpt to a staging file and open it in OrcaSlicer.
@@ -140,17 +141,18 @@ impl Hani {
     /// written: the status line then says why.
     pub(super) fn hand_to_slicer(&mut self) {
         let Some(slicer) = crate::slicer::find(&self.places) else {
-            self.status = "could not find OrcaSlicer: install it and try again".to_string();
+            self.status = Status::refused("could not find OrcaSlicer: install it and try again");
             return;
         };
         let Some(staged) = self.places.state_file("handoff.3mf") else {
-            self.status = "could not work out where to put the file".to_string();
+            self.status = Status::refused("could not work out where to put the file");
             return;
         };
         if let Some(parent) = staged.parent()
             && let Err(error) = std::fs::create_dir_all(parent)
         {
-            self.status = format!("could not make {}: {error}", shown_path(parent));
+            self.status =
+                Status::refused(format!("could not make {}: {error}", shown_path(parent)));
             return;
         }
         let words = words_for(
@@ -160,8 +162,8 @@ impl Hani {
         let file = staged.clone();
         self.begin_an_export(words, ExportFormat::ThreeMf, &staged, move |app, _| {
             app.say(match crate::slicer::open(&slicer, &file) {
-                Ok(()) => format!("opened in {}", shown_path(&slicer)),
-                Err(why) => format!("could not open the slicer: {why}"),
+                Ok(()) => Status::told(format!("opened in {}", shown_path(&slicer))),
+                Err(why) => Status::refused(format!("could not open the slicer: {why}")),
             });
         });
     }
@@ -238,7 +240,7 @@ impl Hani {
             }
             Err(why) => {
                 log::error!("{why}");
-                self.say(why.clone());
+                self.say(Status::refused(why.clone()));
                 Err(why)
             }
         };
@@ -264,7 +266,7 @@ impl Hani {
         let Some(export) = self.exports.under_way.take_if(over) else {
             return Task::none();
         };
-        let came_to = export.came_to.unwrap_or_else(|| Err(self.status.clone()));
+        let came_to = export.came_to.unwrap_or_else(|| Err(self.status.to_string()));
         let failed = came_to.err().filter(|_| closing).map(|why| (export.to, why));
         self.after_an_export_waited_for(failed)
     }

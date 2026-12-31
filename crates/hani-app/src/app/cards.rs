@@ -60,11 +60,11 @@ const SHORTCUTS: [(&str, &str); 28] = [
 ];
 
 impl Hani {
-    /// What the status bar's line says, and whether it says that something
-    /// failed: what [`Hani::status_bar`] draws.
+    /// What the status bar's line says, and whether it is a refusal: what
+    /// [`Hani::status_bar`] draws.
     pub(super) fn status_line(&self) -> (&str, bool) {
         let (shown, status) = self.status_shown();
-        (shown, status && (shown.contains("not exported") || shown.contains("could not")))
+        (shown, status && self.status.is_a_refusal())
     }
 
     /// The foot of the window: what the last action did, and three readings.

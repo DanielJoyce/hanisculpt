@@ -23,6 +23,7 @@ use iced::widget::{button, pick_list, row, text};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
+use super::status::Status;
 use crate::message::{CoresMessage, Message};
 use crate::settings::{Setting, WORKER_THREADS};
 use crate::theme;
@@ -119,7 +120,7 @@ impl Hani {
                     return Task::none();
                 }
                 self.cores.measuring = true;
-                self.status = "measuring the worker threads".to_string();
+                self.status = Status::told("measuring the worker threads");
                 return Task::perform(measured(), |trials| {
                     Message::Cores(CoresMessage::Measured(trials))
                 });
@@ -127,7 +128,7 @@ impl Hani {
             CoresMessage::Measured(trials) => {
                 self.cores.measuring = false;
                 let Some(best) = calibrate::recommend(&trials) else {
-                    self.status = "the worker threads could not be measured".to_string();
+                    self.status = Status::refused("the worker threads could not be measured");
                     return Task::none();
                 };
                 // Every thread is "All", so the setting follows the machine.
@@ -147,12 +148,12 @@ impl Hani {
             return;
         }
         let threads = self.settings.get(&WORKER_THREADS).unwrap_or_else(available);
-        self.status = match measured {
+        self.status = Status::told(match measured {
             Some(times) => {
                 format!("measured {times}; {threads} worker threads from the next start")
             }
             None => format!("{threads} worker threads from the next start"),
-        };
+        });
     }
 
     /// The row in Preferences.

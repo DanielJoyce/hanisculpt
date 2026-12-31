@@ -284,7 +284,7 @@ fn what_a_start_settles_by_what_the_first_two_names_hold() {
         assert_eq!(settled.net.written(), written.map(name).as_deref(), "{case}");
         let standing: Vec<PathBuf> = offered.iter().copied().map(name).collect();
         assert_eq!(settled.net.standing(), standing.as_slice(), "{case}");
-        let said = settled.said_at_start().unwrap_or_default();
+        let said = settled.said_at_start();
         assert_eq!(said.contains("autosaving to"), said_where, "{case}: {said}");
         assert_eq!(said.contains("File > Recover"), !offered.is_empty(), "{case}: {said}");
     }
@@ -294,7 +294,7 @@ fn what_a_start_settles_by_what_the_first_two_names_hold() {
         let settled =
             settle(&folder, Net::off(), |_| every, |_, _| Err(std::io::Error::other("refused")));
         assert_eq!(settled.net.written(), None, "{every:?}");
-        let said = settled.said_at_start().expect("something is said");
+        let said = settled.said_at_start();
         assert!(said.contains("autosave is off"), "{every:?}: {said}");
     }
 }

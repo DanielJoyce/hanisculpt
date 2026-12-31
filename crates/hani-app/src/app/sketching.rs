@@ -44,6 +44,7 @@ use web_time::Instant;
 use super::part_tool::CutDrag;
 use super::shift_smooths::Begun;
 use super::sketch_twin::SketchTwin;
+use super::status::Status;
 use super::takes::Greyable;
 use super::{CLICK_SLOP_PX, Hani, Tool};
 use crate::message::{Message, SketchMessage};
@@ -508,14 +509,14 @@ impl Hani {
         }
         let what = self.sketch.purpose.take().unwrap_or(CutDrag::Carve);
         self.abandon_a_line_in_hand();
-        self.status = match what {
+        self.status = Status::told(match what {
             CutDrag::Line => "cancelled the line".to_string(),
             CutDrag::Carve | CutDrag::Ring => "cancelled the cut".to_string(),
             CutDrag::Mask => "cancelled the mask".to_string(),
             CutDrag::Revolve => "cancelled the profile".to_string(),
             CutDrag::Stroke if self.cable_in_hand() => "cancelled the cable".to_string(),
             CutDrag::Stroke => "cancelled the stroke".to_string(),
-        };
+        });
         true
     }
 
@@ -614,7 +615,7 @@ impl Hani {
                 {
                     return;
                 }
-                self.status = self.undrawn_says(what, why);
+                self.status = Status::refused(self.undrawn_says(what, why));
             }
             Event::Dropped => {
                 self.sketch.purpose = None;
@@ -706,7 +707,7 @@ impl Hani {
         if self.sketch.settings != before
             && let Err(why) = self.sketch.settings.keep()
         {
-            self.status = crate::files::not_kept("the sketch's settings", why);
+            self.status = Status::refused(crate::files::not_kept("the sketch's settings", why));
         }
     }
 
