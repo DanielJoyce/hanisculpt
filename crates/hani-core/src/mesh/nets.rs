@@ -27,7 +27,7 @@
 
 use glam::Vec3;
 
-use crate::brick::{APRON_DIM, APRON_VOXELS};
+use crate::brick::{APRON_DIM, APRON_VOXELS, BRICK_DIM};
 
 /// One line of the apron, a bit a sample: set where the sample is negative.
 type Row = u64;
@@ -126,10 +126,7 @@ pub(crate) fn surface_nets_within(
             let row = y + z * DIM;
             let (a, b, c, d) =
                 (out.rows[row], out.rows[row + 1], out.rows[row + DIM], out.rows[row + DIM + 1]);
-            let some = a | b | c | d;
-            let every = a & b & c & d;
-            // A cell's corners are at x and x + 1 of each of the four lines.
-            let mut mixed = (some | (some >> 1)) & !(every & (every >> 1)) & cells;
+            let mut mixed = crossed([a, b, c, d]) & cells;
             while mixed != 0 {
                 let x = mixed.trailing_zeros() as usize;
                 mixed &= mixed - 1;
@@ -140,6 +137,48 @@ pub(crate) fn surface_nets_within(
     }
 
     quads(sdf, low.map(|at| at as u32), out);
+}
+
+/// The cells of a line that the surface is in, a bit each, from which samples
+/// of the four lines along the cells' edges are negative. A cell's corners are
+/// at x and x + 1 of each of the four.
+#[inline]
+fn crossed([a, b, c, d]: [Row; 4]) -> Row {
+    let (some, every) = (a | b | c | d, a & b & c & d);
+    (some | (some >> 1)) & !(every & (every >> 1))
+}
+
+/// Which voxels of a brick are a corner of a cell the surface is in, a bit
+/// each, a line along X to a number: the voxels whose paint and mask a mesh
+/// reads, this brick's or the one's beside it.
+pub(crate) type ReadLines = [u32; BRICK_DIM * BRICK_DIM];
+
+/// The [`ReadLines`] of the voxels from `lo` to `hi` of a brick (each 0 to 31),
+/// from its apron. Of the samples only those from `lo` to two past `hi` along Y
+/// and Z are read, and the lines along X whole; what is outside the box is
+/// left at nought.
+pub(crate) fn lines_read(sdf: &[f32; APRON_VOXELS], lo: [usize; 2], hi: [usize; 2]) -> ReadLines {
+    let (lines, _) = sdf.as_chunks::<DIM>();
+    let mut negative = [0 as Row; DIM * DIM];
+    for z in lo[1]..=hi[1] + 2 {
+        for y in lo[0]..=hi[0] + 2 {
+            negative[y + z * DIM] = negatives(&lines[y + z * DIM]);
+        }
+    }
+    let cells = |y: usize, z: usize| {
+        let at = y + z * DIM;
+        crossed([negative[at], negative[at + 1], negative[at + DIM], negative[at + DIM + 1]])
+    };
+    let mut out = [0; BRICK_DIM * BRICK_DIM];
+    for z in lo[1]..=hi[1] {
+        for y in lo[0]..=hi[0] {
+            // A voxel is one along from its place in the apron, and is a
+            // corner of the cell there and of the cell before it, each way.
+            let round = cells(y, z) | cells(y + 1, z) | cells(y, z + 1) | cells(y + 1, z + 1);
+            out[y + z * BRICK_DIM] = (round | (round >> 1)) as u32;
+        }
+    }
+    out
 }
 
 /// Which samples of a line are negative, a bit each, the first sample lowest.
@@ -419,7 +458,7 @@ mod tests {
         ours.positions.len()
     }
 
-    fn apron(of: impl Fn(f32, f32, f32) -> f32) -> Box<[f32; APRON_VOXELS]> {
+    fn apron(mut of: impl FnMut(f32, f32, f32) -> f32) -> Box<[f32; APRON_VOXELS]> {
         let mut samples = vec![0.0f32; APRON_VOXELS];
         for (index, sample) in samples.iter_mut().enumerate() {
             let (x, y, z) = (index % DIM, index / DIM % DIM, index / (DIM * DIM));
@@ -466,6 +505,37 @@ mod tests {
                 .enumerate()
                 .fold(0 as Row, |bits, (x, value)| bits | (Row::from(*value < 0.0) << x));
             assert_eq!(negatives(&line), expected, "{line:?}");
+        }
+    }
+
+    /// The lines of voxels a mesh reads are the corners of the cells it has a
+    /// vertex in, over the lines asked for, and none past them.
+    #[test]
+    fn the_voxels_a_mesh_reads_are_the_corners_of_its_cells() {
+        let mut random = Noise::seeded(238);
+        for round in 0..60 {
+            // Rough enough to be crossed anywhere, on the seams too.
+            let rough = apron(|_, _, _| random.below(2001) as f32 / 1000.0 - 0.02 * round as f32);
+            let mut nets = NetsBuffer::default();
+            surface_nets(&rough, &mut nets);
+            let mut read = [0u32; BRICK_DIM * BRICK_DIM];
+            for cell in &nets.surface_points {
+                for corner in 0..8 {
+                    let at = [0, 1, 2].map(|axis| cell[axis] + (corner >> axis & 1));
+                    // The brick's own voxels are 1 to 32 of its apron.
+                    if at.iter().all(|at| (1..=BRICK_DIM as u32).contains(at)) {
+                        let [x, y, z] = at.map(|at| at as usize - 1);
+                        read[y + z * BRICK_DIM] |= 1 << x;
+                    }
+                }
+            }
+            let (lo, hi) = ([random.below(16), random.below(16)], [31, 16 + random.below(16)]);
+            let found = lines_read(&rough, lo, hi);
+            for (line, (found, read)) in found.iter().zip(&read).enumerate() {
+                let (y, z) = (line % BRICK_DIM, line / BRICK_DIM);
+                let asked = (lo[0]..=hi[0]).contains(&y) && (lo[1]..=hi[1]).contains(&z);
+                assert_eq!(*found, if asked { *read } else { 0 }, "round {round}, {y} {z}");
+            }
         }
     }
 

@@ -30,6 +30,7 @@ use crate::volume::Volume;
 
 mod census;
 mod changes;
+mod figure;
 mod kept_meshes;
 mod kept_regions;
 mod readings;
@@ -39,6 +40,7 @@ pub use census::Census;
 #[cfg(test)]
 pub(crate) use census::voxels_of;
 pub use changes::{Boxes, Changed, Kept};
+pub use figure::{figure, painted_figure};
 pub use kept_meshes::{meshes_read, meshes_written};
 pub use kept_regions::{regions_read, regions_written};
 #[cfg(test)]

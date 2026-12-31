@@ -982,41 +982,6 @@ mod tests {
         }
     }
 
-    /// A figure 30 mm tall at `voxel` mm, as `shape_costs` and
-    /// `sample_costs` in the core build it: legs, a body ringed with folds,
-    /// arms, and a head with fine grooves.
-    fn figure(voxel: f32) -> Volume {
-        fn capsule(p: Vec3, a: Vec3, b: Vec3, r: f32) -> f32 {
-            let ab = b - a;
-            let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
-            (p - (a + ab * t)).length() - r
-        }
-        let mut volume = Volume::new(voxel);
-        let (lo, hi) = (Vec3::new(-11.0, -1.5, -6.5), Vec3::new(11.0, 31.0, 6.5));
-        volume.edit_box(lo, hi, move |p, _| {
-            let legs = capsule(p, Vec3::new(-2.5, 1.5, 0.0), Vec3::new(-2.0, 11.0, 0.0), 2.0)
-                .min(capsule(p, Vec3::new(2.5, 1.5, 0.0), Vec3::new(2.0, 11.0, 0.0), 2.0));
-            let body = capsule(p, Vec3::new(0.0, 11.0, 0.0), Vec3::new(0.0, 19.0, 0.0), 4.5);
-            let arms = capsule(p, Vec3::new(-4.0, 19.0, 0.0), Vec3::new(-9.0, 12.0, 1.5), 1.4)
-                .min(capsule(p, Vec3::new(4.0, 19.0, 0.0), Vec3::new(9.0, 12.0, 1.5), 1.4));
-            let head = (p - Vec3::new(0.0, 25.0, 0.0)).length() - 4.0;
-            let mut d = legs.min(body).min(arms).min(head);
-            for ring in 0..5 {
-                let q = Vec3::new(p.x, p.y - (12.0 + ring as f32 * 1.6), p.z);
-                d = d.max(-((Vec3::new(q.x, 0.0, q.z).length() - 4.6).hypot(q.y) - 0.45));
-            }
-            for groove in 0..4 {
-                let turn = groove as f32 * 0.8;
-                let n = Vec3::new(turn.cos(), 0.3, turn.sin()).normalize();
-                let q = p - Vec3::new(0.0, 25.0, 0.0);
-                d = d.max(-(((q - n * q.dot(n)).length() - 4.0).hypot(q.dot(n)) - 0.15));
-            }
-            (d / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
-        });
-        volume.take_dirty(&mut Vec::new());
-        volume
-    }
-
     /// What the ring costs a pointer move on the figure at 0.1 mm and on
     /// the ball the application opens with (issue 54): the ring built at
     /// each of the points a grid of rays over the model lands on, both
@@ -1027,7 +992,7 @@ mod tests {
     #[test]
     #[ignore = "a measurement, run by hand"]
     fn what_a_ring_costs_on_a_figure() {
-        let fine = figure(0.1);
+        let fine = hani_core::testing::figure(30.0, 0.1);
         let mut ball = Volume::new(0.25);
         ball.seed_sphere(Vec3::ZERO, crate::app::MODEL_RADIUS_MM);
         for (what, volume) in [("the figure at 0.1 mm", &fine), ("the opening ball", &ball)] {

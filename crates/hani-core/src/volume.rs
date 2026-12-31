@@ -1053,25 +1053,84 @@ impl Volume {
         });
         let mut bricks: Vec<_> = changed
             .into_iter()
-            .map(|(coord, voxels)| (coord, voxels, self.layers.take_composed(coord)))
+            .map(|(coord, voxels)| {
+                let left = self.film_is_left_to_the_strokes_end(coord);
+                (coord, voxels, left, self.layers.take_composed(coord))
+            })
             .collect();
         // Across every core, the bricks and the rows of each: a stamp's few
         // bricks are fewer than the cores, and a film come back a brick a
         // frame (`paint/ball.rs`) is one.
         {
             let this = &*self;
-            bricks.par_iter_mut().for_each(|(coord, voxels, composed)| {
+            bricks.par_iter_mut().for_each(|(coord, voxels, left, composed)| {
                 // How much of a crease each voxel is, by the rolling ball.
                 // See `paint/ball.rs`.
                 let crease = |voxel: IVec3| {
                     relief.as_ref().map_or(0.0, |relief| this.crease_with(relief, voxel))
                 };
-                this.layers.put_together(*coord, &this.paint, *voxels, composed, this.bare, crease);
+                let read = left.then(|| this.lines_read(*coord, *voxels)).flatten();
+                let (paint, read) = (&this.paint, read.as_ref());
+                this.layers.put_together(*coord, paint, *voxels, composed, this.bare, crease, read);
             });
         }
-        for (coord, _, composed) in bricks {
+        for (coord, .., composed) in bricks {
             self.layers.store_composed(coord, composed);
         }
+    }
+
+    /// Whether of brick `coord` only the film that a mesh reads is put together
+    /// while the open stroke goes on, and the rest after it.
+    ///
+    /// So it is in and beside the bricks whose field the stroke has written:
+    /// its end ([`Volume::refresh_relief`]) has the whole film of those put
+    /// together again as it is ([`Volume::films_near_touched`]), the relief
+    /// under them being worked out anew; and one whose film has gone by then
+    /// is put together there and then ([`Volume::restack_where_a_film_went`]). A film is the dear part of a stack, and
+    /// of the voxels one lay in under a stroke of *Draw* a mesh read 36 in a
+    /// hundred (counted, issue 238). Not where the relief is worked out at once,
+    /// in a test or an example, which may read any voxel of it. Asked on the
+    /// thread the stroke is on: which of the two it is, each thread has its own.
+    fn film_is_left_to_the_strokes_end(&self, coord: BrickCoord) -> bool {
+        let beside = || (0..27).map(|at| IVec3::new(at % 3, at / 3 % 3, at / 9) - 1);
+        self.is_recording()
+            && crate::paint::ball::relief_in_background()
+            && beside().any(|by| self.field_touched.contains_key(&BrickCoord(coord.0 + by)))
+            && self.layers.pools_in(coord, &self.paint)
+    }
+
+    /// Put together again each brick of `recorded`, the layers and bricks whose
+    /// paint a stroke changed, that a film was in and none is any more: a Move
+    /// that carries the last of a wash out of a brick. What the stroke left
+    /// there ([`Volume::film_is_left_to_the_strokes_end`]) waits for no relief,
+    /// and so nothing else would come back for it.
+    fn restack_where_a_film_went(
+        &mut self,
+        recorded: impl Iterator<Item = (crate::paint::layers::LayerId, BrickCoord)>,
+    ) {
+        let films: FxHashSet<_> =
+            self.layers.metas().iter().filter(|meta| meta.pools()).map(|meta| meta.id).collect();
+        let went: FxHashSet<BrickCoord> = recorded
+            .filter(|(layer, _)| films.contains(layer))
+            .map(|(_, coord)| coord)
+            .filter(|coord| !self.layers.pools_in(*coord, &self.paint))
+            .collect();
+        for coord in went {
+            self.restack_brick(coord);
+        }
+    }
+
+    /// Which voxels of brick `coord` a mesh reads the paint of, over the lines
+    /// that `voxels` crosses.
+    fn lines_read(&self, coord: BrickCoord, voxels: Altered) -> Option<crate::mesh::ReadLines> {
+        let (lo, hi) = voxels.within(coord.origin(), coord.max_voxel()).span()?;
+        let (lo, hi) = (lo - coord.origin(), hi - coord.origin());
+        let mut scratch = crate::mesh::KeptScratch::take();
+        let last = APRON_DIM as i32 - 1;
+        let (from, to) = (IVec3::new(0, lo.y, lo.z), IVec3::new(last, hi.y + 2, hi.z + 2));
+        self.gather_apron_within(coord, from, to, &mut scratch.apron);
+        let lines = |at: IVec3| [at.y as usize, at.z as usize];
+        Some(crate::mesh::lines_read(scratch.apron.samples(), lines(lo), lines(hi)))
     }
 
     /// Whether a shown layer pools by the shape of the surface.
@@ -3039,6 +3098,7 @@ impl Volume {
         // The stroke is over: what reads the relief reads it fresh again.
         // See `paint/ball.rs`.
         self.refresh_relief();
+        self.restack_where_a_film_went(paints.iter().map(|(at, _)| *at));
         let _copying = tally::during(Part::Copying);
         let edit = StrokeEdit::from_recording(recorder, masks, self.mask_polarity.take());
         let (paints, drifts) = (loose(paints), loose(drifts));

@@ -8,8 +8,11 @@
 
 use glam::{IVec3, Vec3};
 
-use crate::brick::{INSIDE, OUTSIDE};
-use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, Stamp, Symmetry};
+use crate::brick::{BrickCoord, INSIDE, OUTSIDE};
+use crate::brush::{
+    Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, MoveStroke, Stamp, Symmetry,
+};
+use crate::mesh::{BrickMesh, MeshScratch};
 use crate::paint::ball::{MOST_BALLS, Relief, relief_in_background, set_relief_in_background};
 use crate::paint::catch::{Drybrush, Sponge};
 use crate::paint::field::Rgba;
@@ -234,6 +237,155 @@ fn the_end_of_a_sculpt_stroke_sends_its_relief_off_and_it_comes_back_fresh() {
         }
     }
     assert_eq!(worst, 0.0, "sent off and worked out whole differ by {worst}");
+}
+
+/// Every colour and finish drawn of `volume`, a brick at a time.
+fn drawn(volume: &Volume) -> Vec<(BrickCoord, Vec<Rgba>, Vec<Rgba>)> {
+    let (mut scratch, mut mesh) = (MeshScratch::new(), BrickMesh::default());
+    let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
+    coords.sort_unstable();
+    let of = |coord: BrickCoord| {
+        volume.mesh_brick(coord, &mut scratch, &mut mesh);
+        (coord, mesh.paint.clone(), mesh.finish.clone())
+    };
+    coords.into_iter().map(of).collect()
+}
+
+/// While a sculpt stroke is down a film is put together where a mesh reads it
+/// and no further, and what is drawn after every stamp is what is drawn of the
+/// whole of it; and once the stroke has ended and its relief is back, the whole
+/// of it is what it would have been at once (issue 238).
+#[test]
+fn a_film_under_a_stroke_is_drawn_as_the_whole_of_it_is_and_ends_so() {
+    let brush = |kind| Brush {
+        kind,
+        radius: 0.9,
+        strength: 0.7,
+        falloff: FalloffCurve::Smooth,
+        ..Brush::default()
+    };
+    // Each stamp's drawing and what is kept after it, the stack put together
+    // whole before each or left as the stroke has it; then what it ends as.
+    let sculpt = |whole: bool| {
+        let mut volume = rods();
+        wash(&mut volume);
+        let (lo, hi) = volume.voxel_bounds(LOW, HIGH);
+        volume.add_layer("Gloss", Blend::Varnish).expect("room");
+        let gloss = [crate::paint::Finish::Gloss.code(), 0, 0, 255];
+        volume.edit_paint(lo, hi, |at, _, _, _| if at.x > 0 { gloss } else { [0; 4] });
+        in_background(|| {
+            volume.restack();
+            volume.take_dirty(&mut Vec::new());
+            settle(&mut volume);
+            let mut seen = Vec::new();
+            let mut scratch = BrushScratch::new();
+            for (stroke, kind) in [BrushKind::Draw, BrushKind::Smooth].into_iter().enumerate() {
+                volume.begin_stroke();
+                for step in 0..6 {
+                    let at = Vec3::new(-2.4 + step as f32 * 0.8, 0.6, 0.3 * stroke as f32);
+                    let way =
+                        if step % 3 == 2 { BrushDirection::Subtract } else { BrushDirection::Add };
+                    brush(kind).apply(&mut volume, &Stamp::new(at, Vec3::Y, way), &mut scratch);
+                    scratch.finish_frame(&mut volume);
+                    if whole {
+                        volume.restack();
+                    }
+                    volume.take_dirty(&mut Vec::new());
+                    seen.push((drawn(&volume), shown(&volume)));
+                }
+                drop(volume.end_stroke());
+                volume.take_dirty(&mut Vec::new());
+                settle(&mut volume);
+            }
+            let ended = (shown(&volume), volume.layers().finish().bricks().clone());
+            volume.restack();
+            volume.take_dirty(&mut Vec::new());
+            let afresh = (shown(&volume), volume.layers().finish().bricks().clone());
+            assert!(ended == afresh, "what a stroke ends as is not the stack put together");
+            (seen, ended)
+        })
+    };
+    let ((left, left_end), (whole, whole_end)) = (sculpt(false), sculpt(true));
+    for (at, (left, whole)) in left.iter().zip(&whole).enumerate() {
+        assert!(left.0 == whole.0, "stamp {at} is drawn as another film");
+        let bare = left.1.iter().zip(&whole.1).filter(|(left, whole)| left[3] != whole[3]);
+        assert_eq!(bare.count(), 0, "stamp {at} leaves a voxel bare, or paint where there is none");
+    }
+    assert!(left.iter().zip(&whole).any(|(left, whole)| left.1 != whole.1), "nothing was left");
+    assert!(left_end == whole_end, "the two strokes end as two films");
+}
+
+/// A film whose relief comes back while a stroke is down elsewhere is put
+/// together whole, there and then: the end of the stroke has nothing to do
+/// with it (issue 238).
+#[test]
+fn a_film_away_from_a_stroke_is_put_together_whole_while_it_is_down() {
+    let mut volume = rods();
+    // The bricks from x nought up, which are not beside the one written.
+    let away = |volume: &Volume| {
+        let (_, hi) = volume.voxel_bounds(LOW, HIGH);
+        let within = |coord: &BrickCoord| coord.0.x >= 0 && coord.origin().x <= hi.x;
+        let mut bricks: Vec<_> = volume.layers().composite().bricks().iter().collect();
+        bricks.retain(|(coord, _)| within(coord));
+        bricks.sort_unstable_by_key(|(coord, _)| **coord);
+        bricks.into_iter().map(|(coord, brick)| (*coord, brick.clone())).collect::<Vec<_>>()
+    };
+    in_background(|| {
+        // Flat, and waiting.
+        wash(&mut volume);
+        let flat = away(&volume);
+        volume.begin_stroke();
+        let at = Vec3::new(-4.4, 0.0, 0.0);
+        volume.edit_box(at - 0.3, at + 0.3, |_, was| was + 0.5);
+        volume.take_dirty(&mut Vec::new());
+        settle(&mut volume);
+        let pooled = away(&volume);
+        assert!(flat != pooled, "the fixture: the film away from the stroke did not wait");
+        drop(volume.end_stroke());
+        settle(&mut volume);
+        volume.restack();
+        volume.take_dirty(&mut Vec::new());
+        assert!(pooled == away(&volume), "the film away from the stroke was left");
+    });
+}
+
+/// A stroke of Move that carries the last of a film out of a brick leaves
+/// nothing of it there, where no mesh reads it either: nothing waits for a
+/// relief in a brick with no film (issue 238).
+#[test]
+fn a_film_carried_out_of_a_brick_is_gone_from_it() {
+    let mut volume = rods();
+    let (lo, hi) = volume.voxel_bounds(LOW, HIGH);
+    volume.edit_paint(lo, hi, |_, _, _, _| [230, 225, 215, 255]);
+    volume.add_layer("Wash", Blend::Wash).expect("room");
+    // A patch just over the border of a brick, which is at 32.
+    let (lo, hi) = (IVec3::new(32, -4, -5), IVec3::new(34, 4, 5));
+    volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
+    let brush = Brush { kind: BrushKind::Move, radius: 2.0, strength: 1.0, ..Brush::default() };
+    let from = Vec3::new(3.4, 0.0, 0.0);
+    let (mut scratch, mut stroke) = (BrushScratch::new(), MoveStroke::new());
+    in_background(|| {
+        volume.take_dirty(&mut Vec::new());
+        settle(&mut volume);
+        volume.begin_stroke();
+        stroke.begin(scratch.settle(&mut volume), &brush, from, Symmetry::OFF, Vec3::ZERO);
+        for step in 1..=6 {
+            let to = from - Vec3::X * 0.1 * step as f32;
+            stroke.drag_to(scratch.settle(&mut volume), to, 1.0);
+            volume.take_dirty(&mut Vec::new());
+        }
+        stroke.carry_paint(scratch.settle(&mut volume));
+        stroke.end(&mut volume);
+        drop(volume.end_stroke());
+        volume.take_dirty(&mut Vec::new());
+        settle(&mut volume);
+        let films = volume.layers().pooled_bricks(volume.paint());
+        assert!(films.iter().all(|coord| coord.0.x < 1), "the fixture: some of it stayed");
+        let ended = shown(&volume);
+        volume.restack();
+        volume.take_dirty(&mut Vec::new());
+        assert!(ended == shown(&volume), "the brick the film left shows some of it still");
+    });
 }
 
 /// Twelve brush sizes, one a tenth larger than the last, and the fixture's

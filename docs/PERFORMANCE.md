@@ -8471,9 +8471,79 @@ read a row at a time and the blend was inlined.
 paint, and together they took nothing off that shows: 1161 ms on paint over the
 stroke against 1127.
 
-**The aim of issue 238, 5 ms a frame, is not met.** What is left is the films'
-own arithmetic, about half of it the crease of a voxel and half its blend. The
-browser has one thread and was not measured.
+What was left then of a frame of Draw was the films' own arithmetic, about half
+of it the crease of a voxel and half its blend. The browser has one thread and
+was not measured.
+
+**Taken again on 2026-12-31**, at 3cfc4407, release, 4 cores and no graphics
+card. The aim of issue 238 is 5 ms a frame at the most on the relief, or on
+putting a film together again. `shape_costs` with `HANI_SHAPE_ROUND_THREE=1`, on
+its figure of 30 mm at 0.1 mm a voxel, three runs, load 2 to 3, after a local
+sculpt stroke over a wash:
+
+| | When the ticket was opened, 12 threads | 2026-12-31, 4 cores |
+|---|---:|---:|
+| On the relief, the longest frame | not kept | 0.16 to 0.21 ms |
+| Putting the wash together again, the longest frame | 17.5 ms | 3.5 to 4.6 ms |
+| The wash is whole again, after the stroke's end | 1010 ms | 703 to 733 ms |
+
+So the aim is met on that figure, and that says nothing of a larger model with more
+films over it.
+
+A frame of a stroke, by `what_a_stroke_on_paint_costs`. With no project named it
+now strokes a figure of its own (`testing::painted_figure`): 75 mm at 0.25 mm a
+voxel, 145 dense bricks, a light coat, two washes and a glaze. It is a smaller
+model than the project of the table above, so that the two tables are not a
+before and an after. The middle of five runs, and their span, load 1.7 to 3.4, a 3 mm
+brush, ms a frame:
+
+| | Frame, median | On paint, median | Longest frame |
+|---|---:|---:|---:|
+| Draw, as it is | 5.1 (5.0 to 7.4) | 3.0 (3.0 to 4.5) | 31 (30 to 42) |
+| Draw, films hidden | 3.3 (3.0 to 4.3) | 1.4 (1.3 to 1.7) | 18 (17 to 22) |
+| Draw, no paint | 1.4 (1.2 to 1.7) | 0 | 12 (11 to 16) |
+| Smooth, as it is | 13.0 (12.9 to 15.4) | 3.8 (3.4 to 4.2) | 135 (118 to 144) |
+| Smooth, films hidden | 11.1 (10.9 to 12.3) | 1.6 (1.6 to 1.8) | 114 (105 to 123) |
+
+**While the stroke is down, only what a mesh reads.** A mesh reads the paint of the
+eight corners of each cell the surface is in, and of the voxels a stroke of Draw put
+together with a film in them those were 36 in a hundred (counted, on the figure). So
+in and beside the bricks a stroke has written, a film is put together there alone
+until the stroke ends (`mesh::lines_read`); its end has the whole of it put together
+again as before, since the relief under it is worked out anew. What is drawn of the
+body is the same to the bit. A combining folder's result, whose surface is not the
+body's own at a joint, may show the film there late until the stroke has ended.
+
+The large project of #807, by the lead: release, 12 threads, load 8 to 12, a 3 mm
+brush, three runs of each by turns, ms, each run:
+
+| | Before | After |
+|---|---:|---:|
+| Draw, a frame, median | 21.5, 18.6, 20.8 | 11.6, 13.1, 10.1 |
+| Draw, on paint, median | 10.6, 8.5, 10.7 | 3.6, 4.1, 3.2 |
+| Draw, the longest frame | 106 to 112 | 89 to 94 |
+| Smooth, a frame, median | 39.6, 39.4, 43.3 | 30.4, 32.5, 32.6 |
+| Smooth, on paint, median | 9.8, 8.1, 9.9 | 3.0, 3.3, 3.3 |
+| Smooth, the longest frame | 265 to 266 | 247 to 255 |
+| Smooth, the stroke's end, its undo entry | 4.4, 4.6, 2.2 | 7.0, 7.2, 7.7 |
+
+The figure, on the 4 cores and by the five runs above, the middle and the span:
+
+| | Before | After |
+|---|---:|---:|
+| Draw, a frame, median | 5.1 (5.0 to 7.4) | 4.4 (4.1 to 5.5) |
+| Draw, on paint, median | 3.0 (3.0 to 4.5) | 2.3 (2.1 to 2.7) |
+| Smooth, a frame, median | 13.0 (12.9 to 15.4) | 12.3 (11.6 to 12.8) |
+| Smooth, on paint, median | 3.8 (3.4 to 4.2) | 2.6 (2.5 to 2.8) |
+| Smooth, the stroke's end, its undo entry | 5.6 (5.1 to 7.3) | 5.5 (4.9 to 6.7) |
+
+**The end of a stroke of Smooth is 3 to 5 ms longer on the large project, and why is
+not known:** nothing in it was changed, and on the figure it is what it was.
+
+**Issue 238 stays open.** On the large project what a frame spends on paint is within
+5 ms at the median and not at the 95th percentile, which is 7 to 11. After the stroke
+nothing changed: 224 to 229 frames until all is right, a median 8.2 to 8.8 ms and 21
+to 31 at the worst. The browser was not measured.
 
 ### What is behind the side a stamp is on (issues 706 and 773, 2026-12-29)
 
