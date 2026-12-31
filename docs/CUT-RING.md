@@ -73,9 +73,12 @@ if it goes all the way round the piece. So:
   line says so. Otherwise the walk that finishes first is the piece, which
   is the smaller side: the arm, not the figure.
 - **The two bodies.** Each is the source with the other's solid raised to
-  outside, as `split.rs` makes its parts, and within a few voxels of the
-  disc `max(field, ±plane)`, so that each has a flat closed face exactly on
-  the plane and nothing else of the body is touched.
+  outside, as `split.rs` makes its parts. Within the rim and 3 voxels of the
+  disc it is `max(field, ±plane)`, so that each has a flat closed face
+  exactly on the plane. What a body has of its own past that face, a loose
+  part or what comes back round the rim, is not clipped: its solid keeps its
+  values, and so does an empty voxel there whose nearest solid is such a
+  part.
 - **Pegs** (stage 3) are `part.rs`'s keys, planned on the disc's face only:
   a peg is `min` into one side and its socket, the same solid grown by the
   clearance, `max` out of the other.

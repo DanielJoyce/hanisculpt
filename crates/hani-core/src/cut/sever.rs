@@ -27,9 +27,11 @@
 //! paint and the layers) with the other side's solid raised to outside, as
 //! `split.rs` makes its parts, and within a few voxels of the disc
 //! `max(field, ±plane)`, so that each has a flat closed face exactly on the
-//! plane. Solid the walk did not reach (a loose part of the body nowhere near
-//! the disc) stays with the rest. A brick with nothing of a body's own near
-//! it is dropped from that body.
+//! plane. Solid the walk did not reach (a loose part of the body that the disc
+//! does not touch) stays with the rest, whole: the face is not made of it,
+//! though it lies past the plane within those few voxels, nor of what comes
+//! back past the plane round the rim. A brick with nothing of a body's own
+//! near it is dropped from that body.
 
 use std::collections::VecDeque;
 
@@ -973,6 +975,7 @@ impl Volume {
 
         let coords: Vec<BrickCoord> = self.brick_coords().collect();
         let telling = Shared::of(told, 2 * coords.len());
+        let nearest_first = nearest_first();
         // Whether a brick holds solid of this body's own, and solid of the
         // other's.
         let holds: FxHashMap<BrickCoord, (bool, bool)> = coords
@@ -1004,6 +1007,27 @@ impl Volume {
             })
             .collect();
         let near_disc = |coord: BrickCoord| near_disc(disc, coord, voxel);
+        // How far a voxel is past this body's face, in voxels: on the other
+        // body's side of the cut.
+        let past = |at: IVec3| -keep * disc.side(at.as_vec3() * voxel) / voxel;
+        // Whether the solid nearest a voxel, of those round it, is
+        // this body's own past its face.
+        let beside_own_past = |at: IVec3| {
+            let mut nearest = None;
+            for (far, step) in &nearest_first {
+                if nearest.is_some_and(|nearest| nearest < *far) {
+                    return false;
+                }
+                let beside = at + *step;
+                if self.sample_voxel(beside) < 0.0 {
+                    if (labels.get(beside) == piece) == own && past(beside) > 0.0 {
+                        return true;
+                    }
+                    nearest = Some(*far);
+                }
+            }
+            false
+        };
         let holds_own = |coord: BrickCoord| holds.get(&coord).is_some_and(|found| found.0);
         let kept = |coord: BrickCoord| {
             near_disc(coord)
@@ -1044,23 +1068,29 @@ impl Volume {
                         ((index / BRICK_DIM) % BRICK_DIM) as i32,
                         (index / (BRICK_DIM * BRICK_DIM)) as i32,
                     );
-                    let at = (origin + local).as_vec3() * voxel;
+                    let at = origin + local;
                     let original = *value;
                     let is_others = original < 0.0 && (labels.at(index) == piece) != own;
-                    let side = disc.side(at) / voxel;
+                    let past = past(at);
                     // Within a few voxels of the disc, the face: exactly on the
                     // plane, and what is past it outside. Elsewhere the other
                     // body's solid is outside.
-                    let out = if side.abs() <= FACE_BAND && disc.within(at) {
+                    let out = if past.abs() <= FACE_BAND && disc.within(at.as_vec3() * voxel) {
                         if is_others {
                             // The other's solid: past the face, at its distance
                             // from the plane; on this side, a sliver of something
                             // the walk did not reach, which kept was a loose speck
                             // (seen as a fragments body on the screen).
-                            let past = -keep * side;
                             if past > 0.0 { past.min(OUTSIDE) } else { OUTSIDE }
+                        } else if past > original.max(0.0)
+                            && (original < 0.0 || beside_own_past(at))
+                        {
+                            // This body's own past its face, and what is round
+                            // it: a loose part, or what came round the rim. The
+                            // other body has none of it.
+                            original
                         } else {
-                            original.max(-keep * side).min(OUTSIDE)
+                            original.max(past).min(OUTSIDE)
                         }
                     } else if is_others {
                         OUTSIDE
@@ -1166,6 +1196,21 @@ const NEAR: [IVec3; 27] = {
     near
 };
 
+/// The voxels round one within a voxel more than the band, nearest first, and
+/// the square of how far each is.
+fn nearest_first() -> Vec<(i32, IVec3)> {
+    let most = FACE_BAND as i32 + 1;
+    let along = -most..=most;
+    let mut steps: Vec<(i32, IVec3)> = (along.clone())
+        .flat_map(|z| along.clone().map(move |y| (y, z)))
+        .flat_map(|(y, z)| along.clone().map(move |x| IVec3::new(x, y, z)))
+        .map(|step| (step.length_squared(), step))
+        .filter(|(far, _)| (1..=most * most).contains(far))
+        .collect();
+    steps.sort_by_key(|(far, _)| *far);
+    steps
+}
+
 /// Which walk reached each voxel: a brick walked whole by one label, the
 /// rest a voxel at a time.
 #[derive(Default)]
@@ -1264,6 +1309,8 @@ impl Labels {
 mod tests {
     use super::*;
     use crate::body::Document;
+    use crate::clip::ClipPlane;
+    use crate::testing::{Block, body_of};
 
     /// A body and an arm: a big ball, and a rod standing out of it along X
     /// with a smaller ball on its end.
@@ -1740,6 +1787,219 @@ mod tests {
             proptest::prop_assert!(arm < body);
             let face = (std::f32::consts::PI * 2.0 * 2.0 / 0.0625) as usize;
             proptest::prop_assert!((arm + body).abs_diff(whole) <= face, "{} + {} against {}", arm, body, whole);
+        }
+    }
+
+    /// Two blocks a voxel to a millimetre, and a pillar between them that
+    /// [`across_the_pillar`] severs, away from both.
+    const PILLAR: [Block; 3] =
+        [([0, -24, 0], [40, -8, 40]), ([0, 8, 0], [40, 24, 40]), ([16, -24, 16], [24, 24, 24])];
+
+    fn across_the_pillar(radius: f32) -> Disc {
+        Disc::round(Vec3::new(20.0, 0.5, 20.0), Vec3::Y, radius)
+    }
+
+    /// What is wrong with two bodies made of `whole`, the first of them in
+    /// front of the cut and the other behind it. Every solid voxel is in exactly
+    /// one, at its own value but for the face the cut gave it, and what is empty
+    /// beside it on its side of the cut is as it was, so that its surface has
+    /// not moved. What is empty across the cut from it is as far out as the cut
+    /// is, so that the face is flat, unless solid of the same body touches it
+    /// there. Neither has solid that was not there. `cut` is how far in front of
+    /// the cut a voxel is, and whether it is within the rim. Only the stretch
+    /// round the cut is looked at, not the whole of the two blocks.
+    fn what_is_wrong(
+        whole: &Volume,
+        halves: [&Volume; 2],
+        cut: impl Fn(IVec3) -> (f32, bool),
+    ) -> Option<String> {
+        voxels_of([-12; 3], [56, 12, 56]).find_map(|at| {
+            let was = whole.sample_voxel(at);
+            let is = halves.map(|half| half.sample_voxel(at));
+            let (side, within) = cut(at);
+            // On the face itself: the face of both goes through it.
+            if within && side.abs() < 1e-3 {
+                return None;
+            }
+            let wrong = || Some(format!("{at}, {side} in front: {was} is {is:?}"));
+            let held = match is.map(|value| value < 0.0) {
+                [false, false] if was >= 0.0 => return None,
+                [true, false] if was < 0.0 => 0,
+                [false, true] if was < 0.0 => 1,
+                _ => return wrong(),
+            };
+            // The face is as far from a voxel as the cut is, on its own side of
+            // it. One that came round the rim, or lay loose, has none.
+            let past = if held == 0 { -side } else { side };
+            let faced = if within && past < 0.0 { was.max(past) } else { was };
+            if (is[held] - faced).abs() > 1e-3 {
+                return wrong();
+            }
+            STEPS.iter().map(|step| at + *step).find_map(|beside| {
+                let was = whole.sample_voxel(beside);
+                let is = halves[held].sample_voxel(beside);
+                let (there, within) = cut(beside);
+                if was < 0.0 || (side * there < 0.0 && !within) {
+                    return None;
+                }
+                // How far past this body's face, and whether some of the body
+                // is there too: a loose part, or what came round the rim.
+                let past = |front: f32| if held == 0 { -front } else { front };
+                let its_own = STEPS
+                    .iter()
+                    .map(|step| beside + *step)
+                    .any(|next| halves[held].sample_voxel(next) < 0.0 && past(cut(next).0) > 0.0);
+                let faced = if side * there < 0.0 && !its_own {
+                    was.max(past(there)).min(OUTSIDE)
+                } else {
+                    was
+                };
+                ((is - faced).abs() > 1e-3).then(|| {
+                    format!(
+                        "{beside}, empty beside {at}, {side} in front: {was} is {is}, not {faced}"
+                    )
+                })
+            })
+        })
+    }
+
+    /// The two bodies `disc` makes of `volume`, the one in front first.
+    fn severed(volume: &Volume, disc: &Disc) -> Option<[Volume; 2]> {
+        match volume.sever(disc) {
+            Severed::Apart { piece, rest, piece_in_front: true } => Some([*piece, *rest]),
+            Severed::Apart { piece, rest, .. } => Some([*rest, *piece]),
+            _ => None,
+        }
+    }
+
+    /// The same body turned over, the cut's plane staying where it is.
+    fn turned_over(blocks: &[Block]) -> Vec<Block> {
+        let over = |([x, y, z], [past_x, past_y, past_z]): Block| {
+            ([x, 2 - past_y, z], [past_x, 2 - y, past_z])
+        };
+        blocks.iter().copied().map(over).collect()
+    }
+
+    /// **A loose part beside a ring cut is whole in one of the two bodies**, at
+    /// its own values and with its own surface round it, however near the disc
+    /// it lies, on whichever side. At 2 and 3 voxels from it, on the side of
+    /// the piece, it had lost its lowest layers.
+    #[test]
+    fn a_loose_part_beside_a_ring_cut_is_not_bitten() {
+        for y in [1, 2, 3, 4, 5] {
+            let blocks = [&PILLAR[..], &[([2, y, 2], [10, y + 3, 10])]].concat();
+            for blocks in [turned_over(&blocks), blocks] {
+                let (first, past) = *blocks.last().expect("the block");
+                let volume = body_of(&blocks);
+                let halves = severed(&volume, &across_the_pillar(30.0)).expect("severed");
+                let held = halves.each_ref().map(|half| solid_in(half, first, past));
+                assert!(held == [192, 0] || held == [0, 192], "from {first:?}: {held:?}");
+                let loose = usize::from(held[0] == 0);
+                let (holds, other) = (&halves[loose], &halves[1 - loose]);
+                // It, and the whole band round it on its side of the cut, but
+                // for what is solid there of the other body.
+                let over = first[1] > 0;
+                for at in voxels_of(first.map(|at| at - 3), past.map(|at| at + 3))
+                    .filter(|at| (at.y > 0) == over && other.sample_voxel(*at) >= 0.0)
+                {
+                    assert_eq!(holds.sample_voxel(at), volume.sample_voxel(at), "{first:?}, {at}");
+                }
+            }
+        }
+    }
+
+    /// **Nor one with the other body a voxel from it**: the empty voxel between
+    /// is as near to the one as to the other, and is the loose part's.
+    #[test]
+    fn a_loose_part_a_voxel_from_the_other_body_keeps_its_surface() {
+        // On either hand of the pillar, along two axes.
+        for (first, past) in [
+            ([8, 3, 18], [15, 5, 22]),
+            ([25, 3, 18], [32, 5, 22]),
+            ([18, 3, 8], [22, 5, 15]),
+            ([18, 3, 25], [22, 5, 32]),
+        ] {
+            let blocks = [&PILLAR[..], &[(first, past)]].concat();
+            for blocks in [turned_over(&blocks), blocks] {
+                let volume = body_of(&blocks);
+                let disc = across_the_pillar(30.0);
+                let halves = severed(&volume, &disc).expect("severed");
+                let cut = |at: IVec3| (disc.side(at.as_vec3()), disc.within(at.as_vec3()));
+                assert_eq!(what_is_wrong(&volume, halves.each_ref(), cut), None, "{first:?}");
+            }
+        }
+    }
+
+    fn voxels_of(first: [i32; 3], past: [i32; 3]) -> impl Iterator<Item = IVec3> {
+        (first[2]..past[2]).flat_map(move |z| {
+            (first[1]..past[1])
+                .flat_map(move |y| (first[0]..past[0]).map(move |x| IVec3::new(x, y, z)))
+        })
+    }
+
+    fn solid_in(volume: &Volume, first: [i32; 3], past: [i32; 3]) -> usize {
+        voxels_of(first, past).filter(|at| volume.sample_voxel(*at) < 0.0).count()
+    }
+
+    /// **What comes back round the rim is not bitten either**: a hook of one
+    /// side that ends under the disc, 2 voxels past it, is of the side it hangs
+    /// from, whether that is the piece or the rest.
+    #[test]
+    fn a_hook_round_the_rim_is_whole() {
+        let hook = [([37, -7, 16], [40, 8, 24]), ([28, -7, 16], [40, -1, 24])];
+        let blocks = [&PILLAR[..], &hook[..]].concat();
+        let disc = across_the_pillar(14.0);
+        for blocks in [turned_over(&blocks), blocks] {
+            let volume = body_of(&blocks);
+            let halves = severed(&volume, &disc).expect("severed");
+            let cut = |at: IVec3| (disc.side(at.as_vec3()), disc.within(at.as_vec3()));
+            assert_eq!(what_is_wrong(&volume, halves.each_ref(), cut), None);
+            let (first, past) = *blocks.last().expect("the foot");
+            let held = halves.each_ref().map(|half| solid_in(half, first, past));
+            assert!(held.contains(&0), "the foot is in both: {held:?}");
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(32))]
+
+        /// **A ring cut and a parting lose nothing** but the crumbs, taken
+        /// after: of a body with loose blocks of any size on either side of the
+        /// cut, across it and across its rim, every solid voxel is in exactly
+        /// one of the two, at its own value but for the face, its surface unmoved.
+        #[test]
+        fn nothing_is_lost_beside_a_disc(
+            blocks in proptest::collection::vec(
+                ((-10_i32..46, -8_i32..8, -10_i32..46), (1_i32..10, 1_i32..7, 1_i32..10)),
+                1..6,
+            ),
+            radius in 9.0_f32..30.0,
+            height in crate::testing::float_in(0.05..0.95),
+            tilt in (-0.12_f32..0.12, -0.12_f32..0.12),
+            heights in proptest::collection::vec(-1.5_f32..1.5, 0..5),
+        ) {
+            let loose = blocks.iter().map(|((x, y, z), (wide, high, deep))| {
+                ([*x, *y, *z], [x + wide, y + high, z + deep])
+            });
+            let volume = body_of(&PILLAR.into_iter().chain(loose).collect::<Vec<_>>());
+            let disc = Disc {
+                centre: Vec3::new(20.0, height, 20.0),
+                normal: Vec3::new(tilt.0, 1.0, tilt.1).normalize(),
+                ..across_the_pillar(radius)
+            };
+            let (u, v) = disc.axes();
+            let bend = Bend { u, v, heights, reach: radius };
+            let plane = ClipPlane { point: disc.centre, normal: disc.normal };
+            let flat = disc.clone();
+            let disc = disc.bent((!bend.heights.is_empty()).then_some(bend));
+            // Joined past the rim, it is not severed, and nothing is cut.
+            if let Some(halves) = severed(&volume, &disc) {
+                let cut = |at: IVec3| (disc.side(at.as_vec3()), disc.within(at.as_vec3()));
+                proptest::prop_assert_eq!(what_is_wrong(&volume, halves.each_ref(), cut), None);
+            }
+            let (behind, before) = volume.halved(plane, None);
+            let cut = |at: IVec3| (flat.side(at.as_vec3()), true);
+            proptest::prop_assert_eq!(what_is_wrong(&volume, [&before, &behind], cut), None);
         }
     }
 }
