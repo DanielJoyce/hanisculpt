@@ -236,10 +236,11 @@ impl std::fmt::Display for ExportDetail {
 /// An export asked for, where it goes, and how finely it is meshed.
 #[derive(Debug, Clone)]
 pub enum ExportMessage {
-    /// Write the sculpt out. Opens a dialog first.
+    /// A panel's button for a format: asks where the file goes.
     Pressed(ExportFormat),
-    /// Export, in two halves for the same reason: ask, then write.
+    /// The File menu's entry for a format, which asks the same.
     Requested(ExportFormat),
+    /// Where it goes, or nowhere: the dialog was dismissed.
     Chosen(ExportFormat, Option<std::path::PathBuf>),
     /// How finely the next export is meshed. A setting of the application and
     /// not of the document: it changes no voxel and is not saved with a

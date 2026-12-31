@@ -31,11 +31,9 @@
 //! STRUCTURE is in Sculpt too, every verb with it, and shut there until it
 //! is opened (issue 345). A body added in Sculpt keeps the tool in hand,
 //! whose rail has no Transform; the body is moved in Transform.
-//! `PrimitiveAdded` (`app/outliner.rs`) arms the gizmo only outside Sculpt. Its arm
-//! is refused with no folder in hand (its note says why) and goes through
-//! onto the folder with one, so in Sculpt with a folder in hand that
-//! condition is what keeps the brush in hand. In Transform with the gizmo
-//! up, the new body comes under it by the re-arm after every message.
+//! `OutlinerMessage::PrimitiveAdded` takes the Transform tool up in
+//! Transform alone, and arms nothing itself: the new body comes under the
+//! gizmo by the re-arm after every message.
 //!
 //! While a combining folder's chip asks for them, SOFT JOINS stands first,
 //! on this tab in every workspace (Layers in Paint).

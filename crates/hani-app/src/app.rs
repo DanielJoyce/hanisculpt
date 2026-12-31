@@ -3990,7 +3990,7 @@ impl Hani {
             Message::ViewRebuilt => self.rebuild_view(),
             Message::Document(message) => return self.document_changed(message),
 
-            // --- the unsaved-work prompt -------------------------------------
+            // --- the window --------------------------------------------------
             // The window is undecorated, so these four are the title bar the
             // compositor is no longer drawing. Each needs the window's id and
             // none of them has it, so each asks for it first.

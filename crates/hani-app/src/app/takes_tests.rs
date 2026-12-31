@@ -1183,7 +1183,7 @@ fn each_number_is_held_to_its_spec_by_update() {
         let mut app = set_up(row);
         let said = app.takes();
         let weight: fn(f32) -> Message = match said.weight.shown {
-            Weighs::Opacity => |filter| Message::Painting(PaintingMessage::Opacity(filter)),
+            Weighs::Opacity => |value| Message::Painting(PaintingMessage::Opacity(value)),
             Weighs::Strength | Weighs::MaskStrength => Message::BrushStrengthChanged,
         };
         type Sent<'a> = (&'a Number, fn(f32) -> Message, fn(&Hani) -> f32);

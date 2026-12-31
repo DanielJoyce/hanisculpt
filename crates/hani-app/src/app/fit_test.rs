@@ -30,12 +30,12 @@ async fn pick_fit_test_target(near: crate::last_folder::LastFolder) -> Option<st
     crate::files::pick_save(near, title, "STL", "stl", "fit-test.stl".to_string()).await
 }
 
-/// The fit test for the parting keys, in two halves: ask where it goes, then write it.
+/// The fit test for the parting keys, in two halves.
 #[derive(Debug, Clone)]
 pub enum FitTestMessage {
-    /// The fit test for the parting keys, in the same two halves: ask where
-    /// it goes, then write it. See `app/fit_test.rs`.
+    /// Ask where it goes.
     Requested,
+    /// Write it there, or nowhere: the dialog was dismissed.
     Chosen(Option<std::path::PathBuf>),
 }
 

@@ -33,16 +33,17 @@
 //!
 //! A message that carries a message of its own is matched inside where
 //! the answers differ there (the pointer's events, a finger's phases, the
-//! shelf's messages, the document's, its saves' and its exports', an answer
-//! that comes back among a feature's messages): there every message inside
-//! is named, so that a new one is asked. The others are matched whole, for these reasons:
+//! shelf's messages, the outliner's, the mask's, the document's, its saves'
+//! and its exports', the fit test's, an answer that comes back among a
+//! feature's messages): there every message inside is named, so that a new
+//! one is asked. The others are matched whole, for these reasons:
 //!
 //! * `Lens`: every one is [`Class::Framing`], a change of the view.
-//! * `Explode`, `Size`, `Radial`, `Facing`, `Boolean`, `Kept`, `Lighting`, `Form`, `Hollow`,
-//!   `Deform`, `SmoothBody`, `Keep`, `DockWidth`, `Revolve`, `Add`,
+//! * `Explode`, `Size`, `Radial`, `Facing`, `Boolean`, `Kept`, `Lighting`,
+//!   `Form`, `Hollow`, `Deform`, `SmoothBody`, `Keep`, `DockWidth`, `Revolve`, `Add`,
 //!   `Workbench`, `Measure`, `Overhang`, `Painting`, `Layers`, `Rack`,
-//!   `Designer`, `Ceiling`, `Navigation`, `Autosave`, `Ring`, `Sketch`, `Airbrush`, `Coats`: every one
-//!   is a control of one panel or bar, used by a person now.
+//!   `Designer`, `Ceiling`, `Navigation`, `Autosave`, `Ring`, `Sketch`,
+//!   `Airbrush`, `Coats`: every one is a control of one panel or bar, used by a person now.
 //! * `Help` and `CloseAnswered`: the same, of a card.
 //!
 //! An answer that comes back later, put inside one of them, is what splits
