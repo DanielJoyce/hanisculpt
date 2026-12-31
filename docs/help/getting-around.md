@@ -27,23 +27,22 @@ Transform and Print, below; Print leaves out Bulk, Detail gain, Deform and
 Smooth.
 
 Smoothing a whole body, laying a spongechop, making the voxels finer or coarser,
-merging two bodies, splitting one into its loose parts or along the mask, a cut, a part, a ring's
-cut, a revolve and a very long or very softly joined cable are worked out while
-you go on, one at a time: the status line says how far it is, and **Stop**
-beside it gives it up and leaves the model as it was. Changing the model before
-it is done, or while *Split* asks whether to go on, gives it up too, and the
-status line says so. A name or an eye is no change. But a body that is hidden
-when it is done is not smoothed, sponged, cut or given its cable. A revolve, and a cable that hangs or is a body
-of its own, are given up only if the whole model is replaced, turned or scaled:
-the new body comes beside whatever else you did meanwhile. An export, the fit
-test's and *Open in OrcaSlicer* among them, is written while you go on too, one
-at a time with the others. The file is of the model as it was when you asked for
-it, whatever you change, open or begin meanwhile. Nothing is put in place of an
-older file until every file of the export is written, its pictures too: stopped
-before that, or with the disk full, it leaves the older ones as they were. A
-line drawn for a cut, a revolve or a cable that is given up is gone; one kept up
-by *Edit* stays while another work has to end first. In the browser each is done
-at once, and there is no Stop.
+merging two bodies, splitting one into its loose parts or along the mask, a cut,
+a part, a ring's cut, a revolve and a very long or very softly joined cable are
+worked out while you go on, one at a time: the status line says how far it is,
+and **Stop** beside it gives it up and leaves the model as it was. Changing the
+model before it is done, or while *Split* asks whether to go on, gives it up
+too, and the status line says so. A name or an eye is no change. A revolve, and
+a cable that hangs or is a body of its own, are given up only if the whole model
+is replaced, turned or scaled: the new body comes beside whatever else you did
+meanwhile. An export, the fit test's and *Open in OrcaSlicer* among them, is
+written while you go on too, one at a time with the others. The file is of the
+model as it was when you asked for it, whatever you change, open or begin
+meanwhile. Nothing is put in place of an older file until every file of the
+export is written, its pictures too: stopped before that, or with the disk full,
+it leaves the older ones as they were. A line drawn for a cut, a revolve or a
+cable that is given up is gone; one kept up by *Edit* stays while another work
+has to end first. In the browser each is done at once, and there is no Stop.
 
 Rest the pointer on a button to see what it does.
 
@@ -783,6 +782,9 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   another body in hand, as a *Delete* or a *Merge down* does, the undo puts
   the one from before it back in hand, and the status line names it. A folder
   in hand is then put down, as when you pick a body.
+- An undo that changes a body you have hidden shows it, with the folders it is
+  in, and the status line says so. The redo hides them again. Solo stays on, and
+  the status line says if it still hides the body.
 - A sculpt is saved as one `.hani` file holding everything: the bodies, the
   mask, the paint and its layers, and the reference pictures. A file made
   by an older build does not open, and nor does a file damaged in any part:

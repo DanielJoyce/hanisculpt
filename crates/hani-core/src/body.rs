@@ -883,6 +883,31 @@ impl Document {
         self.assert_invariants();
     }
 
+    /// The closed eyes that hide this row: its own, and those of the folders it is
+    /// in, the outermost last. None if it is shown, or is not here.
+    pub(crate) fn closed_eyes_over(&self, id: NodeId) -> Vec<NodeId> {
+        let Some(at) = self.index_of(id) else {
+            return Vec::new();
+        };
+        // The nearest row above that is less deep is the folder a row is in.
+        let mut depth = u8::MAX;
+        let mut closed = Vec::new();
+        for node in self.nodes[..=at].iter().rev() {
+            if node.depth < depth {
+                depth = node.depth;
+                closed.extend((!node.visible).then_some(node.id));
+            }
+        }
+        closed
+    }
+
+    /// Open or close the eyes of `rows`, those that are here.
+    pub(crate) fn set_eyes(&mut self, rows: &[NodeId], open: bool) {
+        for node in self.nodes.iter_mut().filter(|node| rows.contains(&node.id)) {
+            node.visible = open;
+        }
+    }
+
     /// Put a node back at a position, and mark every brick it brought with it.
     ///
     /// **The dirty marking is the whole reason this is not `nodes.insert`.**
@@ -2907,12 +2932,10 @@ mod tests {
         let mut history = crate::undo::History::new(1 << 20);
         history.push(crate::undo::Entry::new(changes));
 
-        let shown = all_shown(&doc);
-        history.undo(&mut doc, &shown);
+        history.undo(&mut doc);
         assert_eq!(doc.outline(), was, "one undo did not take the group apart");
 
-        let shown = all_shown(&doc);
-        history.redo(&mut doc, &shown);
+        history.redo(&mut doc);
         assert_eq!(doc.outline(), grouped, "one redo did not put the group back");
     }
 
@@ -3000,8 +3023,7 @@ mod tests {
         let mut history = crate::undo::History::new(1 << 20);
         history.push(crate::undo::Entry::new(changes));
         assert_eq!(history.stats().undo_entries, 1, "the move and the dissolve are two gestures");
-        let shown = all_shown(&doc);
-        history.undo(&mut doc, &shown);
+        history.undo(&mut doc);
         assert_eq!(doc.outline(), was, "one undo did not restore the folder and the row together");
     }
 
@@ -3032,8 +3054,7 @@ mod tests {
         history.push(entry);
         assert_eq!(history.stats().undo_entries, 1, "four removals became four gestures");
 
-        let shown = all_shown(&doc);
-        history.undo(&mut doc, &shown);
+        history.undo(&mut doc);
         assert_eq!(doc.outline(), was, "one undo did not put the whole folder back");
     }
 
