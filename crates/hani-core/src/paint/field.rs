@@ -640,6 +640,40 @@ pub(crate) fn can_hold_paint(field: &Brick) -> bool {
     }
 }
 
+/// Every voxel of the box `lo..=hi` that can hold paint, its index in its
+/// brick and the field's slope there, not read until it is asked: the box is
+/// inside the brick at `coord`. The one walk of the tools that work out what
+/// they lay before they lay it (the airbrush, a decal, the mean a Smooth
+/// reads); what is laid walks as it writes ([`Volume::edit_paint_by_slope`]).
+#[inline(always)]
+pub(crate) fn each_paintable<'a>(
+    bricks: &'a FxHashMap<BrickCoord, Brick>,
+    coord: BrickCoord,
+    lo: IVec3,
+    hi: IVec3,
+    mut each: impl FnMut(IVec3, usize, Slope<'a>),
+) {
+    let Some(field) = bricks.get(&coord).filter(|field| can_hold_paint(field)) else {
+        return;
+    };
+    let origin = coord.origin();
+    for z in lo.z..=hi.z {
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let voxel = IVec3::new(x, y, z);
+                let local = voxel - origin;
+                let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
+                if let Brick::Dense(values) = field
+                    && !PaintField::paintable(values[index])
+                {
+                    continue;
+                }
+                each(voxel, index, Slope::new(bricks, field, voxel, index));
+            }
+        }
+    }
+}
+
 /// Where voxel `index` of a brick is inside it.
 pub(crate) fn local_of(index: usize) -> IVec3 {
     IVec3::new(

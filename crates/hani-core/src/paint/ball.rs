@@ -128,8 +128,11 @@ use web_time::{Duration, Instant};
 
 use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::paint::far_field::{
-    Closing, ClosingChunk, Lattice, Region, bricks_read, build_chunks, chunks_meeting, volume_box,
+    Closing, ClosingChunk, Lattice, Region, bricks_read, build_chunks, build_chunks_telling,
+    chunks_meeting, volume_box,
 };
+use crate::progress::{Steps, Stretch, Told};
+use crate::surface::Foot;
 use crate::volume::Volume;
 
 /// How much of the field's voxel is taken off what a ball finds, so that
@@ -331,15 +334,28 @@ impl Relief {
         radius_mm: f32,
         regions: &[Region],
     ) -> Vec<IVec3> {
+        self.cover_regions_telling(volume, radius_mm, regions, None).expect("nobody stops it")
+    }
+
+    /// The same, told as it is done: `None`, and nothing kept of it, if it was
+    /// stopped.
+    fn cover_regions_telling(
+        &mut self,
+        volume: &Volume,
+        radius_mm: f32,
+        regions: &[Region],
+        told: Told<'_>,
+    ) -> Option<Vec<IVec3>> {
         let missing = self.missing(radius_mm, regions);
         if missing.is_empty() {
-            return missing;
+            return Some(missing);
         }
         let since = self.changes;
         let closing = self.closing_mut(radius_mm);
-        let built = build_chunks(volume, closing.lattice(), closing.radius(), &missing);
+        let (lattice, radius) = (closing.lattice(), closing.radius());
+        let built = build_chunks_telling(volume, lattice, radius, &missing, told)?;
         closing.file(built, since);
-        missing
+        Some(missing)
     }
 
     /// The same, as much of it as is done by `until`: whether that was all.
@@ -425,6 +441,12 @@ impl Relief {
     /// Bytes its closings hold between them.
     pub fn resident_bytes(&self) -> usize {
         self.closings.iter().map(|(_, closing)| closing.resident_bytes()).sum::<usize>()
+    }
+
+    /// What a ball of `radius_mm` finds at `foot`, the point of the surface a
+    /// voxel is for ([`crate::surface::foot`]); a flat where it has none.
+    pub(crate) fn rolled_under(&self, foot: Option<Foot>, radius_mm: f32) -> Rolled {
+        foot.map_or_else(Rolled::default, |foot| self.rolled(foot.at * self.voxel, radius_mm))
     }
 
     /// What a ball of `radius_mm` finds at `at_mm`, a point of the surface.
@@ -761,6 +783,9 @@ impl ReliefCache {
 /// are kept: the pooling's ball and the brushes' last few.
 pub(super) const MOST_BALLS: usize = 4;
 
+/// The steps a relief read for a coat is told in ([`Volume::relief_telling`]).
+const TOLD: usize = 1000;
+
 /// How many chunks are worked out first where there is a time to be done
 /// by, to tell the pace from ([`Relief::cover_until`]).
 const FIRST_BATCH: usize = 64;
@@ -943,6 +968,25 @@ impl Volume {
         let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let relief = Arc::make_mut(self.kept_relief(&mut kept));
         relief.cover_until(self, self.pooling_reach(), &regions, until)
+    }
+
+    /// The relief of the pooling's ball over the whole body, worked out here
+    /// and now where it is not yet, saying how far through it is in
+    /// `telling`: what a coat that keeps out of the creases reads. `None` if
+    /// it was stopped.
+    pub(crate) fn relief_telling(&self, telling: Stretch<'_>) -> Option<Arc<Relief>> {
+        let cache = self.relief_cache();
+        let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let relief = self.kept_relief(&mut kept);
+        let Some(all) = volume_box(self) else {
+            return Some(relief.clone());
+        };
+        let steps = Steps::new(telling, TOLD);
+        let told = Some((&steps, TOLD));
+        Arc::make_mut(relief).cover_regions_telling(self, self.pooling_reach(), &[all], told)?;
+        // All of it, where there was nothing to work out.
+        steps.step(TOLD);
+        steps.goes_on().then(|| relief.clone())
     }
 
     /// Whether a film was put together before the relief under it was

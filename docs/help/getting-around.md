@@ -26,14 +26,14 @@ Extract, the voxel size, the print size) is on the Model tab of Sculpt,
 Transform and Print, below; Print leaves out Bulk, Detail gain, Deform and
 Smooth.
 
-Smoothing a whole body, making the voxels finer or coarser, merging two bodies,
-splitting one into its loose parts or along the mask, a cut, a part, a ring's
+Smoothing a whole body, laying a spongechop, making the voxels finer or coarser,
+merging two bodies, splitting one into its loose parts or along the mask, a cut, a part, a ring's
 cut, a revolve and a very long or very softly joined cable are worked out while
 you go on, one at a time: the status line says how far it is, and **Stop**
 beside it gives it up and leaves the model as it was. Changing the model before
 it is done, or while *Split* asks whether to go on, gives it up too, and the
-status line says so. A cable laid into a model is given up when that model, or
-anything undo knows of, changes. A revolve, and a cable that hangs or is a body
+status line says so. A name or an eye is no change. But a body that is hidden
+when it is done is not smoothed, sponged, cut or given its cable. A revolve, and a cable that hangs or is a body
 of its own, are given up only if the whole model is replaced, turned or scaled:
 the new body comes beside whatever else you did meanwhile. An export, the fit
 test's and *Open in OrcaSlicer* among them, is written while you go on too, one

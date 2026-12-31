@@ -533,9 +533,7 @@ impl Hani {
                 self.studio.presets = Presets::load(&self.places);
                 self.forget_the_gone();
                 // And the library, whose index may have been mended by
-                // hand, and the folders pictures and maps were kept in
-                // before, which may have had a file put in them:
-                // `app/library.rs`.
+                // hand: `app/library.rs`.
                 super::library::read_again();
                 super::brush_pictures::forget_kept();
                 self.studio.own = super::brush_pictures::kept();
@@ -3502,31 +3500,24 @@ mod tests {
         bytes
     }
 
-    /// A brush kept with a picture before the library, which named the
-    /// picture's file in `brush-pictures`, takes that picture up after the
-    /// move, by either name of two files that were the same picture. See
-    /// `app/library.rs`.
+    /// A brush file that names a picture takes it up by either of two names
+    /// the one picture was taken in under. See `app/library.rs`.
     #[test]
-    fn a_brush_kept_before_the_library_takes_its_picture_up_after_it() {
-        let scratch = super::super::test_support::Scratch::new("brush-before-the-library");
-        let (pictures, maps) = (scratch.join("brush-pictures"), scratch.join("maps"));
-        std::fs::create_dir_all(&pictures).unwrap();
+    fn a_brush_takes_its_picture_up_by_either_of_its_names() {
         let bytes = picture_of(0x5a);
-        std::fs::write(pictures.join("Kept before.png"), &bytes).unwrap();
-        std::fs::write(pictures.join("Kept before twice.png"), &bytes).unwrap();
-        let moved = super::super::library::take_in_from_folders(&pictures, &maps);
-        assert_eq!(moved.taken, 2);
+        for file in ["Kept once.png", "Kept twice.png"] {
+            super::super::brush_pictures::take_in(file, &bytes).expect("a PNG is a picture");
+        }
 
         let mut app = app();
-        let presets = Presets::of_lines(
-            "Before = stamp:Kept before, height:0.6\nTwice = tip:Kept before twice\n",
-        );
+        let presets =
+            Presets::of_lines("Once = stamp:Kept once, height:0.6\nTwice = tip:Kept twice\n");
         for brush in presets.list {
             assert!(app.studio.presets.put(brush));
         }
-        let name = super::super::maps::MapName::new("Kept before").unwrap();
+        let name = super::super::maps::MapName::new("Kept once").unwrap();
         set(&mut app, StudioMessage::StampChosen(BuiltIn::Bar));
-        choose(&mut app, "Before");
+        choose(&mut app, "Once");
         assert_eq!(app.studio.own_in_hand, Some(name), "the brush did not take its picture up");
         assert_eq!(app.studio.built_in, None);
         assert_eq!(
@@ -3534,12 +3525,12 @@ mod tests {
             super::super::brush_pictures::decode("p.png", &bytes).unwrap()
         );
 
-        // The second file's name finds the one picture, in hand under the
+        // The second name finds the one picture, in hand under the
         // name it is listed under.
         set(&mut app, StudioMessage::StampChosen(BuiltIn::Bar));
         choose(&mut app, "Twice");
         assert_eq!(app.studio.own_in_hand, Some(name));
-        assert_eq!(app.studio.alpha_name, "Kept before");
+        assert_eq!(app.studio.alpha_name, "Kept once");
     }
 
     /// The same picture taken in twice, under two names, is one picture

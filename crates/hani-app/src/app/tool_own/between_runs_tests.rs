@@ -400,17 +400,19 @@ fn a_run_that_sets_no_size_leaves_the_sculpt_its_sizes() {
 }
 
 /// The workbench is no other document: a size set on it, and the application
-/// closed there, is the sculpt's behind it.
+/// killed there, is the sculpt's behind it.
 #[test]
 fn a_size_set_on_the_workbench_is_the_sculpts_behind_it() {
     let kept = Sculpts::new("588-bench");
     let mut app = started(Places::of_its_own("588-bench-own"));
     open(&mut app, &kept.first());
     update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
-    work(&mut app, 0.0);
-    let mut app = again(app);
+    update(&mut app, Message::BrushRadiusChanged(1.5));
+    assert!(app.on_the_bench());
+    // Not closed, which leaves the bench first.
+    let mut app = started(app.places.clone());
     open(&mut app, &kept.first());
-    assert_eq!(sizes(&mut app, "set on the bench"), LEFT);
+    assert_eq!(app.brush.radius, 1.5);
 }
 
 /// A file named from the folder the application was started in, as on a

@@ -42,6 +42,7 @@ pub mod combine;
 // Cutting a body: by a plane, a drawn cutter, a disc, into loose parts, into
 // two that fit. See `cut.rs`.
 pub mod cut;
+pub mod cut_text;
 // A boolean result drawn in its rows' paint. See `result_paint.rs`.
 pub mod deform;
 pub mod extract;
