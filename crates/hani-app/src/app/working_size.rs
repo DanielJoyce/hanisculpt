@@ -120,7 +120,7 @@ impl Hani {
         // their coordinates mean something different, so they are marked in the
         // new volume to remesh to nothing. The pool is emptied below, which
         // does the same for bodies already meshed.
-        self.make_room_to_change(resampled.charged().saturating_sub(self.charged()));
+        self.make_room_to_change(resampled.charged().saturating_sub(self.bodies_charged()));
         let hani_core::Taken { drawn, replaced } = self.doc.take_resampled(resampled);
         super::cores::drop_beside(replaced);
         self.unsaved = true;
@@ -153,16 +153,15 @@ impl Hani {
     /// ceiling takes, and the finest size that would not be. A document past
     /// the ceiling already may still be made smaller.
     fn past_what_is_held(&self, resampled: &hani_core::Resampled) -> Option<(String, f32)> {
-        let bytes = resampled.charged();
-        if bytes <= self.ceiling || bytes <= self.charged() {
-            return None;
-        }
-        let over = bytes as f64 / self.ceiling.max(1) as f64;
-        Some(self.no_memory_for(resampled.voxel_size(), bytes as f64, over))
+        let bodies = resampled.charged();
+        let growth = bodies.saturating_sub(self.bodies_charged());
+        let past = self.room().past_the_ceiling(growth)?;
+        let over = self.room().times_over(bodies as f64);
+        Some(self.no_memory_for(resampled.voxel_size(), past.bytes as f64, over))
     }
 
-    /// The words for a voxel size that comes to `bytes`, `over` times what the
-    /// ceiling holds, and the finest size that would fit: by the square law
+    /// The words for a voxel size that comes to `bytes`, its bodies `over` times
+    /// what the ceiling has for them, and the finest size that would fit: by the square law
     /// from `wanted`, and three percent on top. That size is not said of a
     /// coarser voxel, to someone who did not ask for a fine one.
     pub(super) fn no_memory_for(&self, wanted: f32, bytes: f64, over: f64) -> (String, f32) {
@@ -205,10 +204,10 @@ impl Hani {
         // machine into swap or the OOM killer. Same square law -- a surface
         // has fixed area, so halving the voxel quadruples the shell.
         let growth = (self.doc.voxel_size() / wanted).powi(2) as f64;
-        let bytes = self.charged() as f64 * growth;
-        let ceiling = self.ceiling as f64;
-        if bytes > ceiling {
-            return Some(self.no_memory_for(wanted, bytes, bytes / ceiling.max(1.0)));
+        let bodies = self.bodies_charged() as f64 * growth;
+        let bytes = bodies + self.pictures_held() as f64;
+        if bytes > self.ceiling as f64 {
+            return Some(self.no_memory_for(wanted, bytes, self.room().times_over(bodies)));
         }
         self.past_the_pool(wanted)
     }

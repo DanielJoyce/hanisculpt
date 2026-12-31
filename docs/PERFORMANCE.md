@@ -8339,6 +8339,128 @@ over. Twenty of them, milliseconds a stamp, by a probe of the review of pull req
 Draw at 100, 33 and 77; Draw with half a smooth at 100, 45 and 103. In a row of spaced
 dabs at 100: Draw 61.8 and 62.8, Clay 61.9 and 67.8.
 
+### What the memory ceiling missed (issues 557, 661 and 679, 2026-12-30)
+
+Changes made for the memory, and one of them costs time. A release build with a
+counting allocator, 12 threads, load (`uptime`) 6 to 13, MB of 2^20 bytes. A ball in a
+coat with a wash over the whole of it.
+
+**A wash's relief** (`examples/what_a_relief_takes.rs -- VOXEL REACH RADIUS`), worked out
+in the background as entering Paint asks for it:
+
+| Ball, voxel, rolling ball (mm) | Most held, before | After | Kept, before | After | Until it is there, before | After | Longest frame, before | After |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 30, 0.1, 0.5 | 1,317 | 519 | 278 | 157 | 8.8 s | 13.1 to 13.6 s | 15.3 ms | 13.6 to 22.4 ms |
+| 30, 0.1, 1.0 | 369 | 293 | 69 | 40 | 2.3 s | 2.8 s | 6.2 ms | 5.0 ms |
+| 30, 0.05, 0.25 | 5,321 | 1,069 | 1,125 | 625 | 40 s | 58 s | 105.6 ms | 121.8 ms |
+
+The surface was flooded at once. It is flooded 2,048 chunks at a time, each part with
+the margin that its result depends on, stage by stage, so the relief is one flood's to
+the bit. What is held beyond what is kept is then 253 to 444 MB in the three rows,
+where it was 300 to 4,196; what is kept grows with the surface that pools, and is
+counted in `most_composed` as one dense brick of paint for each brick that pools. How
+many at a time, on the first row, worked out here and now:
+
+| Chunks at a time | Most held | Time |
+|---:|---:|---:|
+| 512 | 362 | 20.9 to 21.4 s |
+| 1,024 | 439 | 15.9 s |
+| **2,048** | 517 | 13.1 to 13.7 s |
+| 4,096 | 715 | 11.5 to 12.1 s |
+| all of them | 1,319 | 8.6 to 9.0 s |
+
+Several balls are worked out one after another and not at once. With those of three
+touches (0.63, 0.75 and 1 mm) besides the pooling's, the first row is 890 MB at the
+most, 528 kept, in 44.6 and 45.5 s, where it was 25.3 s.
+
+**A press while a drybrush's stamp waits.** A press, an undo or another brush chosen
+has the stamps that wait laid first, and that worked out everything asked for of every
+ball, all over the body, on the window's thread. It works out what those stamps and the
+films under them read (`PaintStroke::lay_waiting`), and the rest goes on in the
+background. The first row's ball, half a second after Paint is entered, stamps of a
+2 mm brush (a ball of 1 mm) on its far side; before, the engine's call alone; after,
+with the stamps laid and the films put together, two runs, load 7 to 18:
+
+| The brush's ball | Before issue 557 | With the relief in parts | After, one stamp | After, 20 stamps of one size over 19 mm |
+|---|---:|---:|---:|---:|
+| Never used on the body | 15.4 s | 21.0, 21.2 s | 0.43, 0.57 s | 0.98, 1.1 s |
+| Used before, asked for all over it | 19.2 s | 25.6 s | 0.52, 0.62 s | 1.4, 1.8 s |
+
+The pen's pressure changes the brush's size, and so the ball. Each ball the waiting
+stamps read is worked out once (`Tally::times_rolled`), so a pen that wavers costs
+little more than one that does not, and one pressed on steadily a flood for each of the
+balls it goes through. Twenty stamps, the first line of the table, after issue 557, six
+runs each, load 14 to 18, on a machine that others built on:
+
+| Brush | Size along the stroke | Least to most | Median |
+|---|---|---:|---:|
+| 2 mm | one | 0.71 to 1.45 s | 0.85 s |
+| 2 mm | pressed on, from half to all of it | 1.78 to 5.57 s | 1.89 s |
+| 4 mm | one | 1.41 to 2.27 s | 1.98 s |
+| 4 mm | to and fro between two balls | 1.46 to 3.05 s | 1.53 s |
+| 4 mm | within a hundredth | 1.10 to 2.04 s | 1.85 s |
+| 4 mm | pressed on, from half to all of it | 2.16 to 5.76 s | 2.91 s |
+
+A stamp asks for its ball a band (three voxels) past its own box, since the foot of a
+voxel at its edge lies out there. On ground whose shape nobody has read, 200 strokes of
+40 stamps with it and 200 without, turn about: 12.97 ms a stamp against 12.91 for a
+2 mm brush, 17.74 against 17.50 for a 4 mm one (medians).
+
+One stamp of a 10 mm brush holds the window 2.1 and 2.5 s. What is left is the flood: of one
+stamp 0.17 to 0.21 s for its ball and 0.33 to 0.47 for the 144 chunks under four bricks
+of film, beside a background that has every thread at work; finding the bricks is
+0.3 ms. A brick finished so is taken out of what is asked for and out of a copy being
+made; one already being worked out is worked out twice, and is the same.
+
+Who needs all of it: nobody. An export needs every film and no brush's ball
+(`Volume::finish_films`). A press, an undo, a save, a flatten, another brush, what a row
+owes and the end of a gesture need what waits, and no more.
+
+A wash's stroke is not slower. `shape_costs` with `HANI_SHAPE_ROUND_THREE=1`, the best
+of five, the worst frame:
+
+| | Before | After, two runs |
+|---|---:|---:|
+| A sculpt stamp while the whole wash waits for the relief | 6.91 ms | 7.06, 7.29 ms |
+| A frame on the relief meanwhile, the mean and the worst | 0.06, 0.20 ms | 0.06, 1.44 and 0.06, 0.37 ms |
+| The end of a stroke over a wash | 1.7 ms | 1.5, 1.7 ms |
+| The chunks under it ready | 137 ms | 137, 137 ms |
+| The worst frame that puts the wash together again | 10.9 ms | 6.7, 6.6 ms |
+| A drybrush of 1 mm and of 5 mm, never used, ready to lay | 50, 67 ms | 51, 69 and 67, 84 ms |
+
+**The copy a long work holds** (`Volume::to_write_aside`), of the 30 mm ball at 0.1 mm
+with two layers and a mask, charged 1,209 MB (these of 10^6 bytes): 239.2 MB of its own
+before, for it put the layers together anew in the press, and 2.7 after, for it shares
+what the body composed.
+
+**A file read** (`tests/what_a_read_takes.rs`, the test profile, 229,377 bricks of one
+value each), as multiples of what the file is charged:
+
+| | Most held, before | After | Kept, before | After |
+|---|---:|---:|---:|---:|
+| A body | 7.22 | 5.72 | 5.71 | 5.72 |
+| Eight bodies | 5.91 | 5.72 | 5.72 | 5.72 |
+| A mask | 9.35 | 7.76 | 7.84 | 7.76 |
+| Paint, a colour a brick | 6.82 | 3.27 | 3.76 | 2.69 |
+| Paint, a colour a voxel | 2.28 | 1.00 | 1.00 | 1.00 |
+
+Such a file is the worst there is: a brick of one value is charged little, and what is
+left is the maps' own room and the marks for the remesh, which the opened document
+holds.
+
+**Tried and dropped:** plain parts with the margin a stroke's few chunks have, of which
+up to 21 blocks in 278 differed from one flood; that margin made wider for every flood,
+which a wash's stroke would pay on each stamp; a job for each region, filed as it is
+done, with which the film arrives in patches; and two dense bricks charged for each
+that pools, which brings the 0.05 mm ball to 5,557 of the 6,144 MB there are where one
+brings it to 4,602 (arithmetic).
+
+**Not done:** the balls that a drybrush and a sponge ask for are at most four, and not in
+the charge: 371 MB for the three above. A body hollowed all over keeps up to 162 KB of
+relief a brick, against the 131 counted. Neither was looked at on a screen. Four balls
+share nothing: each has a reach of its own, and most a lattice of their own, so one
+part's flood does not serve another's. A press with 20 stamps waiting still holds the window past a second.
+
 ### An edit that reads from more than a brick away (2026-12-30, issue 874)
 
 Not a change made for speed. A brick of one value was asked about the 26 bricks beside

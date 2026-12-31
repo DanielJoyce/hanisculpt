@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 2beba49c013eff312f0a9f83c3c0e9404721be9e3a8ad2c109b88a5ee566fb1a # shrinks to touches = [(Push(0.11734258), [0, 1, -6], 2)]
+cc 7dacea495bb1ddcce82ddb71931432fd7fbde4c89aca83284385ad8d9dfbeaf7 # shrinks to layers = [(Varnish, false, false, 129, [1, 0, 0, 148]), (Normal, false, false, 2, [0, 0, 0, 64])]

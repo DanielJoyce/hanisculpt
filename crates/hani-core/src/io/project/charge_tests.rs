@@ -203,7 +203,14 @@ fn painted_and_stacked() -> Document {
     metal.metal = true;
     volume.set_layer_meta(2, metal);
     paint(volume, &[[2, 0, 0], [3, 0, 0]], false);
-    assert_eq!(volume.most_composed(), 4 + 3, "colour over 0..=3, finish over 1..=3");
+    volume.add_layer("Wash", Blend::Wash).expect("room for a layer");
+    let mut wash = volume.layers().metas()[3].clone();
+    // Hidden, and charged as shown: it may be at any moment.
+    wash.visible = false;
+    volume.set_layer_meta(3, wash);
+    paint(volume, &[[3, 0, 0], [4, 0, 0]], false);
+    let why = "colour over 0..=4, finish over 1..=3, relief over 3..=4";
+    assert_eq!(volume.most_composed(), 5 + 3 + 2, "{why}");
     doc
 }
 
@@ -570,8 +577,8 @@ fn a_document_is_charged_the_sum_of_its_bodies() {
     let [painted, stacked] = of[..] else { panic!("two bodies, not {}", of.len()) };
     let mask = BrickOf::Mask.bytes(true) + BrickOf::Mask.bytes(false);
     assert_eq!((painted.mask, stacked.mask), (mask, 0));
-    let paint = 2 * BrickOf::Paint.bytes(true) + 4 * BrickOf::Paint.bytes(false);
-    let composed = (4 + 3) * BrickOf::Paint.bytes(true);
+    let paint = 2 * BrickOf::Paint.bytes(true) + 6 * BrickOf::Paint.bytes(false);
+    let composed = (5 + 3 + 2) * BrickOf::Paint.bytes(true);
     assert_eq!(stacked.paint, paint + composed, "the layers, and what they are put together into");
     for body in of {
         assert!(body.field > 0);
