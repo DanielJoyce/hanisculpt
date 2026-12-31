@@ -14,9 +14,7 @@
 //!   (`app/library.rs`) under a name of no more than [`LONGEST_NAME`]
 //!   bytes ([`take_in`]). A brush names its map by that name, so a brush
 //!   file and its map can both be handed to somebody else. The same map
-//!   taken in again is the one it was. Before the library a map was a file
-//!   of `maps` in the data directory, called by its name; that folder is
-//!   taken in at the start and left as it is (`app/library/moving.rs`).
+//!   taken in again is the one it was.
 //! * **Making them shapes.** A map is made a shape once, when it is first
 //!   wanted ([`relief`]), its finer sizes built when it is taken up
 //!   ([`take_up`]). The shapes last asked for are kept, up to a bound

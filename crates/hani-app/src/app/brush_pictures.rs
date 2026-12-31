@@ -21,10 +21,6 @@
 //! again is the one item it was, listed under the name it had, and the
 //! name it was taken in under finds it too.
 //!
-//! Before the library each picture was a file of `brush-pictures` in the
-//! data directory, called by its name. That folder is taken into the
-//! library at the start and left as it is (`app/library/moving.rs`).
-//!
 //! In a browser there is no directory: a picture taken in is held for the
 //! session, and a brush that names it finds it until the page is left.
 
