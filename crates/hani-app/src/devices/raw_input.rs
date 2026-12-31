@@ -23,16 +23,17 @@
 //!
 //! HID reports are vendor specific and the descriptor that explains them is a
 //! small language. Windows has already parsed it. Asking by usage --
-//! [`Preparsed::value`], [`Preparsed::button`] -- means a tablet and a puck are read by the same few
-//! functions, and a device with an unusual report layout is the OS's problem
-//! rather than ours.
+//! [`Preparsed::value`], [`Preparsed::button`] -- means a tablet and a puck are
+//! read by the same few functions, and a device with an unusual report layout
+//! is the OS's problem rather than ours.
 
 use std::mem::offset_of;
 
-use super::hid;
+use super::hid::{self, Reading};
 use windows_sys::Win32::Devices::HumanInterfaceDevice::{
-    HIDP_BUTTON_CAPS, HIDP_STATUS_SUCCESS, HIDP_VALUE_CAPS, HidP_GetButtonCaps, HidP_GetUsageValue,
-    HidP_GetUsages, HidP_GetValueCaps, HidP_Input, PHIDP_PREPARSED_DATA,
+    HIDP_BUTTON_CAPS, HIDP_CAPS, HIDP_STATUS_SUCCESS, HIDP_VALUE_CAPS, HidP_GetButtonCaps,
+    HidP_GetCaps, HidP_GetUsageValue, HidP_GetUsages, HidP_GetValueCaps, HidP_Input,
+    PHIDP_PREPARSED_DATA,
 };
 use windows_sys::Win32::Foundation::{GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Input::{
@@ -313,15 +314,16 @@ impl Preparsed {
         self.0.as_ptr() as PHIDP_PREPARSED_DATA
     }
 
-    /// The value of a usage in this report, if the device carries it, with its
-    /// sign where the device declares a range that goes below nothing.
+    /// The value of a usage in this report, if the device carries it, and the
+    /// range the device declares for it.
     ///
-    /// **`HidP_GetUsageValue` does not sign extend**: see [`hid::signed`].
-    pub fn value(&self, report: &[u8], usage_page: u16, usage: u16) -> Option<i32> {
+    /// **`HidP_GetUsageValue` does not sign extend**: see [`hid::Field::read`].
+    pub fn value(&self, report: &[u8], usage_page: u16, usage: u16) -> Option<Reading> {
         let mut out = 0u32;
         // SAFETY: the data is what `RIDI_PREPARSEDDATA` gave, alive in `self`.
-        // The report is read and not written, and is as long as it is said to
-        // be: one of another length than the device's is refused by its status.
+        // The report is an input of the call, by a pointer to what is not
+        // written, and is as long as it is said to be: one of another length
+        // than the device's is refused by its status.
         let status = unsafe {
             HidP_GetUsageValue(
                 HidP_Input,
@@ -330,17 +332,16 @@ impl Preparsed {
                 usage,
                 &mut out,
                 self.data(),
-                report.as_ptr().cast_mut(),
+                report.as_ptr(),
                 report.len() as u32,
             )
         };
         if status != HIDP_STATUS_SUCCESS {
             return None;
         }
-        Some(match self.caps(usage_page, usage) {
-            Some(caps) if caps.LogicalMin < 0 => hid::signed(out, caps.BitSize),
-            _ => out as i32,
-        })
+        // The first byte of a report is its id, there or nought.
+        let fields = self.fields();
+        Some(hid::Field::of(&fields, usage_page, usage, report.first().copied())?.read(out))
     }
 
     /// Whether a button usage is asserted in this report.
@@ -359,7 +360,11 @@ impl Preparsed {
         // down at once the call fails, and overflows nothing.
         let mut list = [0u16; 32];
         let mut length = list.len() as u32;
-        // SAFETY: as in `value`; and the list has the room `length` says.
+        // A copy, of a few dozen bytes: this call takes its report by a pointer
+        // that may be written through, and does not say that it is not.
+        let mut report = report.to_vec();
+        // SAFETY: the data as in `value`. The report is ours to write, and it
+        // and the list are as long as they are said to be.
         let status = unsafe {
             HidP_GetUsages(
                 HidP_Input,
@@ -368,53 +373,71 @@ impl Preparsed {
                 list.as_mut_ptr(),
                 &mut length,
                 self.data(),
-                report.as_ptr().cast_mut(),
+                report.as_mut_ptr(),
                 report.len() as u32,
             )
         };
         (status == HIDP_STATUS_SUCCESS).then(|| list[..length as usize].to_vec())
     }
 
-    /// The logical range the device declares for a usage.
+    /// The logical range the device declares for a usage, in whichever report.
     ///
     /// Read rather than assumed: a tablet reporting 0..8191 and one reporting
     /// 0..1023 are both ordinary, and assuming either would give the other eight
     /// times the pressure or an eighth of it.
     pub fn range(&self, usage_page: u16, usage: u16) -> Option<(i32, i32)> {
-        self.caps(usage_page, usage).map(|caps| (caps.LogicalMin, caps.LogicalMax))
+        let fields = self.fields();
+        hid::Field::of(&fields, usage_page, usage, None).map(|at| (at.minimum, at.maximum))
     }
 
-    /// What the device declares of a value usage.
-    fn caps(&self, usage_page: u16, usage: u16) -> Option<HIDP_VALUE_CAPS> {
-        let mut count = 0u16;
-        // The count first, from a null buffer: the caps array is per device, and
-        // a fixed guess would either truncate a rich device or waste a page on a
-        // plain one.
-        // SAFETY: the data is what `RIDI_PREPARSEDDATA` gave, alive in `self`.
-        // An array said to have no room is not written to, null or not.
-        unsafe { HidP_GetValueCaps(HidP_Input, std::ptr::null_mut(), &mut count, self.data()) };
+    /// How many value fields, and how many buttons, the device declares: the
+    /// arrays are per device, and a fixed guess would either truncate a rich
+    /// device or waste a page on a plain one.
+    fn counts(&self) -> Option<HIDP_CAPS> {
+        // SAFETY: a plain C struct of integers.
+        let mut caps: HIDP_CAPS = unsafe { std::mem::zeroed() };
+        // SAFETY: the data is what `RIDI_PREPARSEDDATA` gave, alive in `self`,
+        // and the pointer is to a live local.
+        let status = unsafe { HidP_GetCaps(self.data(), &mut caps) };
+        (status == HIDP_STATUS_SUCCESS).then_some(caps)
+    }
+
+    /// The number fields the device declares; none where it will not say.
+    fn fields(&self) -> Vec<hid::Field> {
+        let mut count = self.counts().map_or(0, |counts| counts.NumberInputValueCaps);
         if count == 0 {
-            return None;
+            return Vec::new();
         }
         // SAFETY: a plain C struct of integers and booleans; zero is each one's
         // nought or `false`.
         let mut caps: Vec<HIDP_VALUE_CAPS> = vec![unsafe { std::mem::zeroed() }; count as usize];
-        // SAFETY: as above, with an array of the `count` it is said to have.
+        // SAFETY: the data as in `counts`, with an array of the `count` it is
+        // said to have.
         let status =
             unsafe { HidP_GetValueCaps(HidP_Input, caps.as_mut_ptr(), &mut count, self.data()) };
         if status != HIDP_STATUS_SUCCESS {
-            return None;
+            return Vec::new();
         }
-        caps[..count as usize]
-            .iter()
-            .find(|cap| {
-                cap.UsagePage == usage_page
-                    && !cap.IsRange
-                    // SAFETY: both fields of the union are integers alone, so
+        let written = caps.iter().take(count as usize);
+        written
+            .map(|cap| hid::Field {
+                report: cap.ReportID,
+                page: cap.UsagePage,
+                usages: if cap.IsRange {
+                    // SAFETY: integers alone in either field of the union, so
                     // any bits are a value; `IsRange` says it is this one.
-                    && unsafe { cap.Anonymous.NotRange.Usage } == usage
+                    let range = unsafe { cap.Anonymous.Range };
+                    range.UsageMin..=range.UsageMax
+                } else {
+                    // SAFETY: the same, and it is the other.
+                    let single = unsafe { cap.Anonymous.NotRange.Usage };
+                    single..=single
+                },
+                bits: cap.BitSize,
+                minimum: cap.LogicalMin,
+                maximum: cap.LogicalMax,
             })
-            .copied()
+            .collect()
     }
 
     /// Whether the device declares a button usage at all, whatever its state.
@@ -423,21 +446,19 @@ impl Preparsed {
     /// which is what a panel that says "eraser" before the pen has been turned
     /// over needs.
     pub fn has_button(&self, usage_page: u16, usage: u16) -> bool {
-        let mut count = 0u16;
-        // SAFETY: as the first call of `caps`.
-        unsafe { HidP_GetButtonCaps(HidP_Input, std::ptr::null_mut(), &mut count, self.data()) };
+        let mut count = self.counts().map_or(0, |counts| counts.NumberInputButtonCaps);
         if count == 0 {
             return false;
         }
-        // SAFETY: as in `caps`: integers and booleans.
+        // SAFETY: as in `fields`: integers and booleans.
         let mut caps: Vec<HIDP_BUTTON_CAPS> = vec![unsafe { std::mem::zeroed() }; count as usize];
-        // SAFETY: as the second call of `caps`.
+        // SAFETY: as in `fields`.
         let status =
             unsafe { HidP_GetButtonCaps(HidP_Input, caps.as_mut_ptr(), &mut count, self.data()) };
         if status != HIDP_STATUS_SUCCESS {
             return false;
         }
-        caps[..count as usize].iter().any(|cap| {
+        caps.iter().take(count as usize).any(|cap| {
             cap.UsagePage == usage_page
                 && if cap.IsRange {
                     // SAFETY: integers alone in either field of the union, and

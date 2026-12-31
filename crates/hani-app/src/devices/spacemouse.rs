@@ -1209,8 +1209,8 @@ mod backend {
         // would make every translation cancel the rotation before it.
         let mut saw_an_axis = false;
         for (axis, usage) in USAGE_AXES {
-            if let Some(value) = data.value(report, PAGE_GENERIC, usage) {
-                shared.set_axis(axis as usize, value);
+            if let Some(read) = data.value(report, PAGE_GENERIC, usage) {
+                shared.set_axis(axis as usize, read.value);
                 saw_an_axis = true;
             }
         }

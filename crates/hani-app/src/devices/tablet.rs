@@ -1233,16 +1233,14 @@ mod backend {
 
     /// A usage normalised to 0..1 against the range the device declares.
     fn scaled(data: &Preparsed, report: &[u8], usage: u16) -> Option<f32> {
-        let raw = data.value(report, PAGE_DIGITIZER, usage)?;
-        let (minimum, maximum) = data.range(PAGE_DIGITIZER, usage)?;
-        Some(super::normalise(raw, minimum, maximum))
+        let read = data.value(report, PAGE_DIGITIZER, usage)?;
+        Some(super::normalise(read.value, read.minimum, read.maximum))
     }
 
     /// The same, for a usage that swings both ways, like tilt.
     fn signed(data: &Preparsed, report: &[u8], usage: u16) -> Option<f32> {
-        let raw = data.value(report, PAGE_DIGITIZER, usage)?;
-        let (minimum, maximum) = data.range(PAGE_DIGITIZER, usage)?;
-        Some(super::normalise_signed(raw, minimum, maximum))
+        let read = data.value(report, PAGE_DIGITIZER, usage)?;
+        Some(super::normalise_signed(read.value, read.minimum, read.maximum))
     }
 }
 

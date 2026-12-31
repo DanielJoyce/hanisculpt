@@ -164,8 +164,8 @@ jobs:
 
       # The gate's `platforms` step is the same script. The two platforms' own
       # jobs run at a release branch alone (below), and what this finds before
-      # then is what a compiler can: a type, a lint, an unsafe block that does
-      # not say why it is sound (issue 192).
+      # then is what a compiler can, the tests with the rest: a type, a lint, an
+      # unsafe block that does not say why it is sound (issue 192).
       - name: Clippy for Windows and macOS
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: scripts/clippy-platforms.sh
