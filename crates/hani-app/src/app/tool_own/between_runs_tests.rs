@@ -397,6 +397,47 @@ fn a_run_that_sets_no_size_leaves_the_sculpt_its_sizes() {
     }
 }
 
+/// A tool whose size went with its sculpt has its falloff and its strength in
+/// the next run, and starts at the size in hand as it is taken up there.
+#[test]
+fn a_tool_whose_size_is_gone_starts_at_the_size_in_hand_a_run_later() {
+    let mut app = started(Places::of_its_own("588-gone"));
+    work(&mut app, 0.0);
+    app.unsaved = false;
+    update(&mut app, Message::NewSculpt);
+    let mut app = again(app);
+    update(&mut app, Message::BrushRadiusChanged(7.0));
+    assert_eq!(sizes(&mut app, "a run later"), [7.0; 3]);
+}
+
+/// The size a tool was left at on a sculpt, there again as it is opened, is
+/// set by no hand: the kept brush in hand is not changed by it, as it is not
+/// by the size of a file's view.
+#[test]
+fn a_size_that_comes_back_with_its_sculpt_is_no_change_of_the_brush() {
+    let kept = Sculpts::new("588-no-change");
+    let mut app = started(Places::of_its_own("588-no-hand"));
+    brush(&mut app, BrushKind::Clay);
+    update(&mut app, Message::BrushRadiusChanged(5.0));
+    for message in [
+        KeepMessage::SaveAsOpened,
+        KeepMessage::SaveAsNamed("My clay".to_string()),
+        KeepMessage::SaveAsKept,
+    ] {
+        update(&mut app, Message::Keep(message));
+    }
+    open(&mut app, &kept.first());
+    update(&mut app, Message::BrushRadiusChanged(1.0));
+    let mut app = again(app);
+    let palette = app.studio.presets.palette();
+    let at = palette.iter().position(|(brush, _)| brush.name == "My clay").expect("the brush");
+    update(&mut app, Message::Studio(StudioMessage::PresetChosen(at)));
+    let in_hand = |app: &Hani| (app.brush.radius, app.taken_up().expect("My clay").changed);
+    assert_eq!(in_hand(&app), (5.0, false));
+    open(&mut app, &kept.first());
+    assert_eq!(in_hand(&app), (1.0, false));
+}
+
 /// A size a file brings, or a mesh sets, is for the model that comes, and
 /// *Scale with model* does not make it another by the model that went.
 #[test]
@@ -473,6 +514,11 @@ fn a_file_with_nonsense_in_it() {
         assert!(text.contains(kept), "{kept} is gone:\n{text}");
     }
     assert!(text.contains("brush.clay:1.5"), "{text}");
+    // And with the sculpt back in place, the sizes of it go on being all.
+    recover(&mut app, Sculpts::new("588-of-nonsense").first());
+    update(&mut app, Message::BrushRadiusChanged(1.25));
+    let text = written(&app);
+    assert!(text.contains("brush.clay:1.25") && text.contains("brush.twist:3"), "{text}");
 }
 
 /// A file of a later format is neither read nor written over.
