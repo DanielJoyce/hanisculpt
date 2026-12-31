@@ -26,6 +26,7 @@
 //! so the mask's Line is not held to steps of 15 degrees as the cut's is.
 //! Ctrl unmasks, where with the cut it masks.
 
+use crate::ui::Spec;
 use hani_core::mask_stroke::MaskReach;
 use hani_core::volume::RegionOp;
 use hani_core::{Change, Entry, MaskOp, NodeId};
@@ -41,6 +42,11 @@ use super::{BodyInHand, Hani, Tool};
 use crate::message::{Message, SketchMessage};
 use crate::settings::{Described, MASK_FEATHER, MASK_THROUGH};
 use crate::sketch::Shape;
+
+/// What the feather can be: its setting's range.
+fn feather_spec() -> Spec {
+    Spec::whole(MASK_FEATHER.range().clone()).step(0.5, 1).unit(" voxels")
+}
 
 /// How wide the mask's strip is on the bar: Brush besides the cut's four.
 const MASK_STRIP_WIDTH: f32 = STRIP_WIDTH * 5.0 / 4.0;
@@ -199,13 +205,10 @@ impl Hani {
                 MASK_FEATHER.key(),
                 "Feather",
                 feather,
-                MASK_FEATHER.range().clone(),
+                feather_spec(),
                 |voxels| Message::Sketch(SketchMessage::MaskFeather(voxels)),
             )
             .on_release(Message::Sketch(SketchMessage::MaskFeatherKept))
-            .step(0.5)
-            .shown(format!("{feather:.1}"))
-            .unit(" voxels")
             .tip("How far the mask fades, either side of the line")
             .inline()
             .into(),

@@ -44,6 +44,7 @@
 //! drawn and keyed as the flat one is. The handles move a bent cut whole.
 //! *Flat* puts the points back on the plane.
 
+use crate::ui::Spec;
 use glam::{Vec2, Vec3};
 use hani_core::sever::{Bend, Disc};
 use hani_core::{NodeId, Undivided};
@@ -56,6 +57,9 @@ use super::part_tool::CutDrag;
 use super::{DragKind, Hani};
 use crate::message::{Message, RingMessage};
 use crate::theme;
+
+/// How much of the body shows through while a ring is placed.
+const SEE_THROUGH_SPEC: Spec = Spec::percent(0.0..=1.0);
 
 /// Which way the cut tool reads a drag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -620,7 +624,9 @@ impl Hani {
                 self.ring_cut.proposal = None;
                 self.ring_cut.press = None;
             }
-            RingMessage::SeeThrough(amount) => self.ring_cut.see_through = amount.clamp(0.0, 1.0),
+            RingMessage::SeeThrough(amount) => {
+                self.ring_cut.see_through = SEE_THROUGH_SPEC.held(amount)
+            }
             RingMessage::Flat => {
                 if let Some(proposal) = self.ring_cut.proposal.as_mut() {
                     proposal.lifts = [0.0; POINTS];
@@ -863,10 +869,9 @@ impl Hani {
             SEE_THROUGH_KEY,
             "See-through",
             self.ring_cut.see_through,
-            0.0..=1.0,
+            SEE_THROUGH_SPEC,
             |amount| Message::Ring(RingMessage::SeeThrough(amount)),
-        )
-        .percent();
+        );
         controls.push(if inline { see_through.inline().into() } else { see_through.into() });
         controls.push(crate::ui::tip(
             button(text("Split in two").size(theme::LABEL_SIZE))

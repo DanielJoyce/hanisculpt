@@ -95,6 +95,7 @@
 //! gibibytes a 32-bit address space holds, where nothing is kept and the
 //! control is not drawn.
 
+use crate::ui::Spec;
 use hani_core::paint::growth::PaintChange;
 use hani_core::{Gigabytes, GrowthGuard, PastCeiling};
 use iced::Element;
@@ -312,13 +313,10 @@ impl Hani {
             MEMORY_CEILING.key(),
             "Memory ceiling",
             gibibytes as f32,
-            *counts.start() as f32..=*counts.end() as f32,
+            Spec::whole(*counts.start() as f32..=*counts.end() as f32).unit(" GB"),
             |gibibytes| Message::Ceiling(CeilingMessage::Set(gibibytes)),
         )
         .on_release(Message::Ceiling(CeilingMessage::Kept))
-        .step(1.0)
-        .shown(format!("{gibibytes}"))
-        .unit(" GB")
         .tip("For bodies and paint together; what would take it past is refused")
         .into()
     }

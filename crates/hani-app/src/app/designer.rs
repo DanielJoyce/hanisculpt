@@ -29,6 +29,7 @@
 //! it (issue 240). Each kind says what it does to the paint engine on
 //! hover over the Kind list; `docs/help/paints.md` says it at length.
 
+use crate::ui::Spec;
 use iced::widget::{
     button, checkbox, column, container, image, pick_list, row, scrollable, space, text, text_input,
 };
@@ -41,6 +42,9 @@ use super::rack::RackPaint;
 use crate::message::{DesignerMessage, Message};
 use crate::paint_index::{Kind, hex};
 use crate::theme;
+
+/// How much of the second colour is mixed in.
+const MIX_SPEC: Spec = Spec::percent(0.0..=1.0);
 
 /// How big the designer's picture of the paint is, in pixels.
 pub(super) const PICTURE: usize = 160;
@@ -153,7 +157,7 @@ impl Hani {
                         designer.hex = typed;
                     }
                     DesignerMessage::MixWith(with) => designer.mix_with = with,
-                    DesignerMessage::Mix(amount) => designer.mix = amount.clamp(0.0, 1.0),
+                    DesignerMessage::Mix(amount) => designer.mix = MIX_SPEC.held(amount),
                     DesignerMessage::New
                     | DesignerMessage::Edit(_)
                     | DesignerMessage::Close
@@ -282,17 +286,14 @@ impl Hani {
         }
         let mut mixer = column![label("Mix with"), with].spacing(theme::S1);
         if designer.mix_with.is_some() {
-            mixer = mixer.push(
-                crate::ui::number(
-                    &self.drafts,
-                    "designer.mix",
-                    "How much",
-                    designer.mix,
-                    0.0..=1.0,
-                    |v| Message::Designer(DesignerMessage::Mix(v)),
-                )
-                .percent(),
-            );
+            mixer = mixer.push(crate::ui::number(
+                &self.drafts,
+                "designer.mix",
+                "How much",
+                designer.mix,
+                MIX_SPEC,
+                |v| Message::Designer(DesignerMessage::Mix(v)),
+            ));
         }
 
         let right = column![

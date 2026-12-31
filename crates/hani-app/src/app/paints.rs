@@ -4,6 +4,7 @@
 //! sponge, a fill), the brush's settings for each, and the exports that
 //! carry colour.
 
+use crate::ui::Spec;
 use glam::Vec3;
 use hani_core::paint::catch::{Drybrush, Sponge};
 use hani_core::paint::stroke::{Catch, Lay, Pigment};
@@ -25,14 +26,17 @@ const DEFAULT_LOAD_MM: f32 = 40.0;
 
 /// The ranges of the touch sliders, which are also what a setting is clamped
 /// to on arrival.
-pub(super) const CATCH_RANGE: std::ops::RangeInclusive<f32> = 0.05..=1.0;
-pub(super) const STREAK_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
-pub(super) const BRISTLE_RANGE: std::ops::RangeInclusive<f32> = 0.1..=2.0;
-pub(super) const LOAD_RANGE: std::ops::RangeInclusive<f32> = 0.0..=200.0;
-pub(super) const DENSITY_RANGE: std::ops::RangeInclusive<f32> = 0.02..=1.0;
-pub(super) const GRAIN_RANGE: std::ops::RangeInclusive<f32> = 0.1..=4.0;
-pub(super) const EDGES_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
-pub(super) const SHARPNESS_RANGE: std::ops::RangeInclusive<f32> = 0.05..=1.0;
+pub(super) const CATCH_SPEC: Spec = Spec::share(0.05..=1.0);
+pub(super) const STREAK_SPEC: Spec = Spec::share(0.0..=1.0);
+pub(super) const BRISTLE_SPEC: Spec = Spec::millimetres(0.1..=2.0);
+pub(super) const LOAD_SPEC: Spec =
+    Spec::whole(0.0..=200.0).step(5.0, 0).unit(" mm").word(0.0, "never");
+pub(super) const DENSITY_SPEC: Spec = Spec::percent(0.02..=1.0);
+pub(super) const GRAIN_SPEC: Spec = Spec::millimetres(0.1..=4.0);
+pub(super) const EDGES_SPEC: Spec = Spec::share(0.0..=1.0);
+pub(super) const REACH_SPEC: Spec = Spec::percent(0.0..=1.0);
+pub(super) const TOWARD_LIGHT_SPEC: Spec = Spec::share(0.0..=1.0);
+pub(super) const SHARPNESS_SPEC: Spec = Spec::share(0.05..=1.0);
 
 /// The most surface voxels one click of a fill may flood.
 ///
@@ -109,11 +113,11 @@ impl CatchState {
     /// Change one setting, clamped to its slider's range.
     pub(super) fn set(&mut self, setting: TouchSetting) {
         match setting {
-            TouchSetting::DryCatch(value) => self.dry.catch = clamped(value, CATCH_RANGE),
+            TouchSetting::DryCatch(value) => self.dry.catch = CATCH_SPEC.held(value),
             // The slider keeps nothing for the box: a drag sends every
             // value it passes, and the last above nothing on the way down
             // is a sliver (found in review of pull request 337).
-            TouchSetting::DryStreak(value) => self.dry.streak = clamped(value, STREAK_RANGE),
+            TouchSetting::DryStreak(value) => self.dry.streak = STREAK_SPEC.held(value),
             TouchSetting::DryMarks(false) => {
                 if self.dry.streak > 0.0 {
                     self.marks_streak = self.dry.streak;
@@ -125,20 +129,22 @@ impl CatchState {
                     self.dry.streak = self.marks_streak;
                 }
             }
-            TouchSetting::DryBristle(mm) => self.dry.bristle_mm = clamped(mm, BRISTLE_RANGE),
-            TouchSetting::DryLoad(mm) => self.load_mm = LoadMm(clamped(mm, LOAD_RANGE)),
+            TouchSetting::DryBristle(mm) => self.dry.bristle_mm = BRISTLE_SPEC.held(mm),
+            TouchSetting::DryLoad(mm) => self.load_mm = LoadMm(LOAD_SPEC.held(mm)),
             TouchSetting::SpongeDensity(value) => {
-                self.sponge.density = clamped(value, DENSITY_RANGE);
+                self.sponge.density = DENSITY_SPEC.held(value);
             }
-            TouchSetting::SpongeGrain(mm) => self.sponge.grain_mm = clamped(mm, GRAIN_RANGE),
-            TouchSetting::SpongeEdges(value) => self.sponge.edges = clamped(value, EDGES_RANGE),
-            TouchSetting::SpongeReach(value) => self.sponge.reach = value.clamp(0.0, 1.0),
-            TouchSetting::SpongeLight(value) => self.sponge.toward_light = value.clamp(0.0, 1.0),
+            TouchSetting::SpongeGrain(mm) => self.sponge.grain_mm = GRAIN_SPEC.held(mm),
+            TouchSetting::SpongeEdges(value) => self.sponge.edges = EDGES_SPEC.held(value),
+            TouchSetting::SpongeReach(value) => self.sponge.reach = REACH_SPEC.held(value),
+            TouchSetting::SpongeLight(value) => {
+                self.sponge.toward_light = TOWARD_LIGHT_SPEC.held(value)
+            }
             TouchSetting::SpongeFoam(foam) => self.sponge.foam = foam,
             TouchSetting::FillStopsAtCreases(on) => self.fill_stops_at_creases = on,
             TouchSetting::FillStopsAtEdges(on) => self.fill_stops_at_edges = on,
             TouchSetting::FillSharpness(value) => {
-                self.fill_sharpness = clamped(value, SHARPNESS_RANGE);
+                self.fill_sharpness = SHARPNESS_SPEC.held(value);
             }
         }
     }
@@ -341,11 +347,9 @@ impl Hani {
                             "paints.catches",
                             "Catches",
                             dry.catch,
-                            CATCH_RANGE,
+                            CATCH_SPEC,
                             move |v| changed(TouchSetting::DryCatch(v)),
                         )
-                        .step(0.01)
-                        .shown(format!("{:.2}", dry.catch))
                         .tip("How convex, at half the brush's size, the surface must be to take paint"),
                     )
                     // Bristle marks off is no streaks at all: asked for by the
@@ -360,45 +364,31 @@ impl Hani {
                     );
                 if dry.streak > 0.0 {
                     picker = picker
-                        .push(
-                            crate::ui::number(
-                                &self.drafts,
-                                "paints.streaks",
-                                "Streaks",
-                                dry.streak,
-                                STREAK_RANGE,
-                                move |v| changed(TouchSetting::DryStreak(v)),
-                            )
-                            .step(0.01)
-                            .shown(format!("{:.2}", dry.streak)),
-                        )
-                        .push(
-                            crate::ui::number(
-                                &self.drafts,
-                                "paints.bristle",
-                                "Bristle",
-                                dry.bristle_mm,
-                                BRISTLE_RANGE,
-                                move |v| changed(TouchSetting::DryBristle(v)),
-                            )
-                            .step(0.1)
-                            .shown(format!("{:.1}", dry.bristle_mm))
-                            .unit(" mm"),
-                        );
+                        .push(crate::ui::number(
+                            &self.drafts,
+                            "paints.streaks",
+                            "Streaks",
+                            dry.streak,
+                            STREAK_SPEC,
+                            move |v| changed(TouchSetting::DryStreak(v)),
+                        ))
+                        .push(crate::ui::number(
+                            &self.drafts,
+                            "paints.bristle",
+                            "Bristle",
+                            dry.bristle_mm,
+                            BRISTLE_SPEC,
+                            move |v| changed(TouchSetting::DryBristle(v)),
+                        ));
                 }
-                picker = picker.push(
-                    crate::ui::number(
-                        &self.drafts,
-                        "paints.runs_out",
-                        "Runs out after",
-                        load,
-                        LOAD_RANGE,
-                        move |v| changed(TouchSetting::DryLoad(v)),
-                    )
-                    .step(5.0)
-                    .shown(if load > 0.0 { format!("{load:.0}") } else { "never".to_string() })
-                    .unit(" mm"),
-                );
+                picker = picker.push(crate::ui::number(
+                    &self.drafts,
+                    "paints.runs_out",
+                    "Runs out after",
+                    load,
+                    LOAD_SPEC,
+                    move |v| changed(TouchSetting::DryLoad(v)),
+                ));
             }
             PaintTouch::Sponge => {
                 let sponge = self.catch.sponge;
@@ -409,11 +399,9 @@ impl Hani {
                             "paints.covers",
                             "Covers",
                             sponge.density,
-                            DENSITY_RANGE,
+                            DENSITY_SPEC,
                             move |v| changed(TouchSetting::SpongeDensity(v)),
-                        )
-                        .step(0.01)
-                        .percent(),
+                        ),
                     )
                     // A smooth sponge has no specks to size.
                     .extend((sponge.foam != hani_core::paint::catch::Foam::Smooth).then(|| {
@@ -422,12 +410,9 @@ impl Hani {
                             "paints.speck",
                             "Speck",
                             sponge.grain_mm,
-                            GRAIN_RANGE,
+                            GRAIN_SPEC,
                             move |v| changed(TouchSetting::SpongeGrain(v)),
                         )
-                        .step(0.1)
-                        .shown(format!("{:.1}", sponge.grain_mm))
-                        .unit(" mm")
                         .into()
                     }))
                     .push(
@@ -436,11 +421,9 @@ impl Hani {
                             "paints.more_on_edges",
                             "More on edges",
                             sponge.edges,
-                            EDGES_RANGE,
+                            EDGES_SPEC,
                             move |v| changed(TouchSetting::SpongeEdges(v)),
-                        )
-                        .step(0.01)
-                        .shown(format!("{:.2}", sponge.edges)),
+                        ),
                     )
                     // The reworked sponge: stage 4 of `docs/PAINT-RACK.md`.
                     .push(
@@ -449,11 +432,9 @@ impl Hani {
                             "paints.reach",
                             "Into recesses",
                             sponge.reach,
-                            0.0..=1.0,
+                            REACH_SPEC,
                             move |v| changed(TouchSetting::SpongeReach(v)),
                         )
-                        .step(0.01)
-                        .percent()
                         .tip("How far the foam gives: at none, recesses its half-size ball cannot reach stay clean"),
                     )
                     .push(
@@ -462,11 +443,9 @@ impl Hani {
                             "paints.toward_light",
                             "Toward the light",
                             sponge.toward_light,
-                            0.0..=1.0,
+                            TOWARD_LIGHT_SPEC,
                             move |v| changed(TouchSetting::SpongeLight(v)),
-                        )
-                        .step(0.01)
-                        .shown(format!("{:.2}", sponge.toward_light)),
+                        ),
                     )
                     .push(crate::ui::segmented_tips(
                         hani_core::paint::catch::Foam::ALL
@@ -490,31 +469,20 @@ impl Hani {
                             .on_toggle(move |on| changed(TouchSetting::FillStopsAtEdges(on)))
                             .text_size(theme::LABEL_SIZE),
                     )
-                    .push(
-                        crate::ui::number(
-                            &self.drafts,
-                            "paints.a_line_is_sharper_than",
-                            "A line is sharper than",
-                            touch.fill_sharpness,
-                            SHARPNESS_RANGE,
-                            move |v| changed(TouchSetting::FillSharpness(v)),
-                        )
-                        .step(0.01)
-                        .shown(format!("{:.2}", touch.fill_sharpness)),
-                    );
+                    .push(crate::ui::number(
+                        &self.drafts,
+                        "paints.a_line_is_sharper_than",
+                        "A line is sharper than",
+                        touch.fill_sharpness,
+                        SHARPNESS_SPEC,
+                        move |v| changed(TouchSetting::FillSharpness(v)),
+                    ));
                 // How alike is alike. See `app/painting.rs`.
                 picker = self.fill_likeness(picker);
             }
         }
         picker.into()
     }
-}
-
-/// Into a slider's range, with a number that is not a number sent to the
-/// bottom of it rather than through: `f32::clamp` passes a NaN, and a NaN in
-/// a paint is a NaN in a uniform.
-fn clamped(value: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
-    if value.is_nan() { *range.start() } else { value.clamp(*range.start(), *range.end()) }
 }
 
 #[cfg(test)]
@@ -653,7 +621,7 @@ mod tests {
         set(&mut app, TouchSetting::DryStreak(7.0));
         set(&mut app, TouchSetting::DryMarks(false));
         set(&mut app, TouchSetting::DryMarks(true));
-        assert_eq!(app.catch.dry.streak, *STREAK_RANGE.end());
+        assert_eq!(app.catch.dry.streak, STREAK_SPEC.most());
         drop(app.touch_picker(true));
     }
 
@@ -683,11 +651,11 @@ mod tests {
         set(&mut app, TouchSetting::SpongeDensity(f32::NAN));
         set(&mut app, TouchSetting::SpongeGrain(0.0));
         let touch = &app.catch;
-        assert_eq!(touch.dry.catch, *CATCH_RANGE.end());
-        assert_eq!(touch.dry.bristle_mm, *BRISTLE_RANGE.start(), "a bristle of no width");
+        assert_eq!(touch.dry.catch, CATCH_SPEC.most());
+        assert_eq!(touch.dry.bristle_mm, BRISTLE_SPEC.least(), "a bristle of no width");
         assert_eq!(touch.load_mm.0, 0.0);
-        assert_eq!(touch.sponge.density, *DENSITY_RANGE.start(), "a NaN reached the sponge");
-        assert_eq!(touch.sponge.grain_mm, *GRAIN_RANGE.start(), "a speck of no size");
+        assert_eq!(touch.sponge.density, DENSITY_SPEC.least(), "a NaN reached the sponge");
+        assert_eq!(touch.sponge.grain_mm, GRAIN_SPEC.least(), "a speck of no size");
 
         // The panel builds for each kind, with and without its sliders.
         for kind in PaintTouch::ALL {

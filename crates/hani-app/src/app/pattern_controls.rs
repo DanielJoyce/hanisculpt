@@ -10,6 +10,7 @@
 //! hidden with no pattern, and the whole of it greyed for a tool that does
 //! not read the pattern, as [`Hani::takes`] says.
 
+use crate::ui::Spec;
 use hani_core::PatternKind;
 use iced::Element;
 use iced::widget::{column, row};
@@ -27,14 +28,21 @@ pub(super) const FEATURE_KEY: &str = "pattern.feature";
 pub(super) const DEPTH_KEY: &str = "pattern.depth";
 
 /// How deep a pattern goes, a share of what it can.
-pub(super) const DEPTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+/// The feature size a kept brush can have, whatever voxel it is used at: in
+/// hand it is held to [`Hani::pattern_feature_spec`] besides.
+pub(super) const KEPT_FEATURE_SPEC: Spec =
+    Spec::millimetres(super::MIN_RADIUS_MM..=hani_core::MAX_SCALE_MM);
+
+pub(super) const DEPTH_SPEC: Spec = Spec::share(0.0..=1.0);
 
 impl Hani {
-    /// The feature size's range. The lower bound follows the voxel size: a
+    /// What the feature size can be. The lower bound follows the voxel size: a
     /// feature finer than a few voxels cannot be represented, and offering
     /// it would only produce a model the exporter then refuses.
-    pub(super) fn pattern_feature_range(&self) -> std::ops::RangeInclusive<f32> {
-        (self.doc.voxel_size() * hani_core::MIN_SCALE_VOXELS)..=hani_core::MAX_SCALE_MM
+    pub(super) fn pattern_feature_spec(&self) -> Spec {
+        Spec::millimetres(
+            self.doc.voxel_size() * hani_core::MIN_SCALE_VOXELS..=hani_core::MAX_SCALE_MM,
+        )
     }
 
     /// The pattern's two numbers, drawn as `on` says: greyed while no
@@ -42,7 +50,6 @@ impl Hani {
     pub(super) fn pattern_numbers(&self, on: State) -> Option<Element<'_, Message>> {
         let greyed = on.drawn()?;
         let pattern = self.brush.pattern;
-        let feature = self.pattern_feature_range();
         let why = self.greyed_why(greyed, Greyable::PatternNumber);
         Some(
             column![
@@ -50,24 +57,19 @@ impl Hani {
                     &self.drafts,
                     FEATURE_KEY,
                     "Feature size",
-                    pattern.scale_mm.clamp(*feature.start(), *feature.end()),
-                    feature,
+                    self.pattern_feature_spec().held(pattern.scale_mm),
+                    self.pattern_feature_spec(),
                     Message::PatternScaleChanged,
                 )
-                .step(0.05)
-                .shown(format!("{:.2}", pattern.scale_mm))
-                .unit(" mm")
                 .greyed(why),
                 crate::ui::number(
                     &self.drafts,
                     DEPTH_KEY,
                     "Depth",
                     pattern.depth,
-                    DEPTH_RANGE,
+                    DEPTH_SPEC,
                     Message::PatternDepthChanged,
                 )
-                .step(0.02)
-                .shown(format!("{:.2}", pattern.depth))
                 .greyed(why),
             ]
             .spacing(theme::S1)

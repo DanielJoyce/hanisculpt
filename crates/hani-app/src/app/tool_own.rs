@@ -437,7 +437,7 @@ impl Hani {
         self.settle_own();
         let owners = self.brush_owners();
         if let Some(size) = preset.size_mm {
-            let size = size.clamp(MIN_RADIUS_MM, self.max_radius());
+            let size = self.radius_spec().held(size);
             self.set_own(owners.radius, |own| own.radius = size);
         }
         let Profile { shape, plateau } = preset.profile;

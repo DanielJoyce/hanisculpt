@@ -178,7 +178,7 @@ impl Hani {
 
     /// `radius` as the document allows it.
     pub(in crate::app) fn fitted(&self, radius: f32) -> f32 {
-        radius.clamp(MIN_RADIUS_MM, self.max_radius())
+        self.radius_spec().held(radius)
     }
 
     /// Make a change that takes a brush up again, *Revert*, and give it

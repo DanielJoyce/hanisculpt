@@ -41,8 +41,7 @@ impl Hani {
         }
         let factor = self.model_radius / previous_model_radius;
         if (factor - 1.0).abs() > 1.0e-4 {
-            self.brush.radius =
-                (self.brush.radius * factor).clamp(MIN_RADIUS_MM, self.max_radius());
+            self.brush.radius = self.radius_spec().held(self.brush.radius * factor);
             // Every tool's size scales with the model, not only the one in
             // hand: Smooth left at 2 mm on a model since doubled is 4 mm
             // when it is taken up again (the review of pull request 574, H2).
@@ -95,7 +94,7 @@ impl Hani {
     /// of stamps that each build on the last. See `MoveStroke`.
     /// Set the live tool's strength. See `app/tool_own.rs`.
     pub(super) fn strength_set(&mut self, strength: f32) {
-        self.brush.strength = strength;
+        self.brush.strength = self.strength_spec().held(strength);
     }
 
     /// The highest strength the live tool allows. See [`MAX_MASK_STRENGTH`].
@@ -737,7 +736,7 @@ impl Hani {
         let radius = if self.tool_in_hand_shift_aside().reads().radius {
             self.brush.radius
         } else {
-            smooth.radius.clamp(MIN_RADIUS_MM, self.max_radius())
+            self.radius_spec().held(smooth.radius)
         };
         Brush { kind, radius, strength: smooth.strength, falloff: smooth.falloff, ..self.brush }
     }

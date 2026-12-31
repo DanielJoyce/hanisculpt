@@ -16,6 +16,7 @@
 //! material out of the body (`Volume::without`), so the two fit together.
 //! Either is one undo entry.
 
+use crate::ui::Spec;
 use web_time::Instant;
 
 use hani_core::extract::Extraction;
@@ -27,9 +28,11 @@ use super::{BodyInHand, Hani};
 use crate::message::{HollowMessage, Message};
 use crate::theme;
 
-pub(super) const WALL_RANGE: std::ops::RangeInclusive<f32> = 0.2..=20.0;
-pub(super) const THICKNESS_RANGE: std::ops::RangeInclusive<f32> = 0.1..=20.0;
-pub(super) const OFFSET_RANGE: std::ops::RangeInclusive<f32> = -10.0..=10.0;
+pub(super) const WALL_SPEC: Spec = Spec::millimetres(0.2..=20.0);
+pub(super) const THICKNESS_SPEC: Spec = Spec::millimetres(0.1..=20.0);
+/// How much of an extraction's thickness goes inward.
+pub(super) const INWARD_SPEC: Spec = Spec::percent(0.0..=1.0);
+pub(super) const OFFSET_SPEC: Spec = Spec::millimetres(-10.0..=10.0).signed();
 
 /// What the application remembers for the two tools.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,23 +56,19 @@ impl Default for HollowState {
     }
 }
 
-fn clamped(value: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
-    if value.is_nan() { *range.start() } else { value.clamp(*range.start(), *range.end()) }
-}
-
 impl Hani {
     pub(super) fn hollow_changed(&mut self, message: HollowMessage) {
         match message {
-            HollowMessage::WallChanged(mm) => self.hollow.wall_mm = clamped(mm, WALL_RANGE),
+            HollowMessage::WallChanged(mm) => self.hollow.wall_mm = WALL_SPEC.held(mm),
             HollowMessage::ShellApplied => self.shell_active(),
             HollowMessage::ThicknessChanged(mm) => {
-                self.hollow.extract.thickness_mm = clamped(mm, THICKNESS_RANGE);
+                self.hollow.extract.thickness_mm = THICKNESS_SPEC.held(mm);
             }
             HollowMessage::InwardChanged(share) => {
-                self.hollow.extract.inward = clamped(share, 0.0..=1.0);
+                self.hollow.extract.inward = INWARD_SPEC.held(share);
             }
             HollowMessage::OffsetChanged(mm) => {
-                self.hollow.extract.offset_mm = clamped(mm, OFFSET_RANGE);
+                self.hollow.extract.offset_mm = OFFSET_SPEC.held(mm);
             }
             HollowMessage::PeelChosen(peel) => self.hollow.peel = peel,
             HollowMessage::FeatheredChosen(on) => self.hollow.extract.feathered = on,
@@ -226,12 +225,9 @@ impl Hani {
             "hollow.wall",
             "Shell",
             self.hollow.wall_mm,
-            WALL_RANGE,
+            WALL_SPEC,
             move |mm| changed(HollowMessage::WallChanged(mm)),
         )
-        .step(0.1)
-        .shown(format!("{:.2}", self.hollow.wall_mm))
-        .unit(" mm")
         .trailing(crate::ui::button_secondary("Apply", Some(changed(HollowMessage::ShellApplied))))
         .into()
     }
@@ -246,33 +242,25 @@ impl Hani {
                 "extract.thickness",
                 "Thickness",
                 how.thickness_mm,
-                THICKNESS_RANGE,
+                THICKNESS_SPEC,
                 move |mm| changed(HollowMessage::ThicknessChanged(mm)),
-            )
-            .step(0.1)
-            .shown(format!("{:.2}", how.thickness_mm))
-            .unit(" mm"),
+            ),
             crate::ui::number(
                 &self.drafts,
                 "extract.inward",
                 "Inward",
                 how.inward,
-                0.0..=1.0,
+                INWARD_SPEC,
                 move |share| changed(HollowMessage::InwardChanged(share)),
-            )
-            .step(0.05)
-            .percent(),
+            ),
             crate::ui::number(
                 &self.drafts,
                 "extract.offset",
                 "Offset",
                 how.offset_mm,
-                OFFSET_RANGE,
+                OFFSET_SPEC,
                 move |mm| changed(HollowMessage::OffsetChanged(mm)),
-            )
-            .step(0.1)
-            .shown(format!("{:+.2}", how.offset_mm))
-            .unit(" mm"),
+            ),
             crate::ui::tip(
                 iced::widget::checkbox(how.feathered)
                     .label("Feather by mask")

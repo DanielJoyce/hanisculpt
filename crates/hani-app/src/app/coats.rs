@@ -12,6 +12,7 @@
 //! spongechop come from is also the sponge's, which prefers what faces
 //! it.
 
+use crate::ui::Spec;
 use hani_core::paint::coats::{ABOVE, Spongechop, Zenithal, light_from};
 use hani_core::paint::growth::PaintChange;
 use hani_core::paint::layers::{Blend, LayerMeta};
@@ -23,7 +24,11 @@ use crate::message::{CoatColour, CoatsMessage, Message, PanelSection};
 use crate::theme;
 
 /// How wide a zenithal's cone may be, in degrees.
-const CONE_RANGE: std::ops::RangeInclusive<f32> = 5.0..=90.0;
+const CONE_SPEC: Spec = Spec::degrees(5.0..=90.0);
+
+/// Where the light the coats are laid by comes from, round and up.
+const AZIMUTH_SPEC: Spec = Spec::degrees(-180.0..=180.0);
+const HEIGHT_SPEC: Spec = Spec::degrees(-90.0..=90.0);
 
 /// The coats' settings.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,8 +88,8 @@ impl Hani {
                 coats.height = toward.y.clamp(-1.0, 1.0).asin().to_degrees();
                 coats.azimuth = toward.x.atan2(toward.z).to_degrees();
             }
-            CoatsMessage::Azimuth(degrees) => coats.azimuth = degrees.clamp(-180.0, 180.0),
-            CoatsMessage::Height(degrees) => coats.height = degrees.clamp(-90.0, 90.0),
+            CoatsMessage::Azimuth(degrees) => coats.azimuth = AZIMUTH_SPEC.held(degrees),
+            CoatsMessage::Height(degrees) => coats.height = HEIGHT_SPEC.held(degrees),
             CoatsMessage::Take(which) => {
                 let colour = self.painting.colour;
                 match which {
@@ -107,7 +112,7 @@ impl Hani {
                 coats.zenithal.middle = on.then_some(coats.middle);
             }
             CoatsMessage::Cone(degrees) => {
-                coats.zenithal.cone = degrees.clamp(*CONE_RANGE.start(), *CONE_RANGE.end());
+                coats.zenithal.cone = CONE_SPEC.held(degrees);
             }
             CoatsMessage::Shadows(on) => coats.zenithal.shadows = on,
             CoatsMessage::Contrast(on) => coats.chop.contrast = on.then_some(coats.contrast),
@@ -263,23 +268,17 @@ impl Hani {
                 "coats.azimuth",
                 "Light round",
                 coats.azimuth,
-                -180.0..=180.0,
+                AZIMUTH_SPEC,
                 |v| { Message::Coats(CoatsMessage::Azimuth(v)) }
-            )
-            .step(1.0)
-            .shown(format!("{:.0}", coats.azimuth))
-            .unit("°"),
+            ),
             crate::ui::number(
                 &self.drafts,
                 "coats.height",
                 "Light up",
                 coats.height,
-                -90.0..=90.0,
+                HEIGHT_SPEC,
                 |v| { Message::Coats(CoatsMessage::Height(v)) }
-            )
-            .step(1.0)
-            .shown(format!("{:.0}", coats.height))
-            .unit("°"),
+            ),
         ]
         .spacing(theme::S2);
 
@@ -314,12 +313,9 @@ impl Hani {
                 "coats.cone",
                 "Spray cone",
                 zenithal.cone,
-                CONE_RANGE,
+                CONE_SPEC,
                 |v| { Message::Coats(CoatsMessage::Cone(v)) }
-            )
-            .step(1.0)
-            .shown(format!("{:.0}", zenithal.cone))
-            .unit("°"),
+            ),
         ]
         .spacing(theme::S2);
 

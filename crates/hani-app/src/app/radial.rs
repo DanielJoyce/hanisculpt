@@ -12,6 +12,7 @@
 //! `app/symmetry_frame.rs`). Like the mirror planes it is the active body's
 //! own setting, kept in a file with the body.
 
+use crate::ui::Spec;
 use hani_core::{MirrorAxis, Symmetry};
 use iced::Element;
 use iced::widget::{button, column, row, text};
@@ -20,6 +21,9 @@ use super::Hani;
 use super::takes::{Greyable, State};
 use crate::message::Message;
 use crate::theme;
+
+/// How many times a stroke is turned round the axis.
+const COPIES_SPEC: Spec = Spec::whole(1.0..=Symmetry::MAX_RADIAL as f32).word(1.0, "off");
 
 /// What the radial controls ask for.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,7 +47,7 @@ impl Hani {
         // `app/symmetry_frame.rs`.
         let next = match message {
             RadialMessage::Copies(count) => {
-                let count = count.round().clamp(1.0, f32::from(Symmetry::MAX_RADIAL)) as u8;
+                let count = COPIES_SPEC.held(count).round() as u8;
                 settings.with_radial(count, axis)
             }
             RadialMessage::Axis(next) => settings.with_radial(copies, next),
@@ -86,11 +90,9 @@ impl Hani {
                 "symmetry.radial",
                 "Radial copies",
                 f32::from(copies),
-                1.0..=f32::from(Symmetry::MAX_RADIAL),
+                COPIES_SPEC,
                 |count| Message::Radial(RadialMessage::Copies(count)),
             )
-            .step(1.0)
-            .shown(if copies == 1 { "off".to_string() } else { copies.to_string() })
             .on_release(Message::Radial(RadialMessage::CopiesDone))
             .tip("Turned evenly round the axis; 1 is off")
             .greyed(greyed),

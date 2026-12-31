@@ -38,6 +38,7 @@
 //! The strength is not kept in a file: it is this session's, as the
 //! deformers' amounts and the shell's wall are.
 
+use crate::ui::Spec;
 use hani_core::NodeId;
 use hani_core::brush::reach::SmoothedAllOver;
 use hani_core::written::Written;
@@ -48,7 +49,7 @@ use super::{BodyInHand, Hani};
 use crate::message::{Message, SmoothBodyMessage};
 
 /// The range of the strength, which a setting is clamped to.
-pub(super) const STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.05..=1.0;
+pub(super) const STRENGTH_SPEC: Spec = Spec::share(0.05..=1.0);
 
 /// How much of it, in thousandths, is the smoothing: the rest is the meshes.
 /// By `what_a_stop_takes` (`app/engine_profile.rs`).
@@ -90,9 +91,9 @@ impl Hani {
         match message {
             SmoothBodyMessage::Strength(strength) => {
                 self.smooth_body.strength = if strength.is_nan() {
-                    *STRENGTH_RANGE.start()
+                    STRENGTH_SPEC.least()
                 } else {
-                    strength.clamp(*STRENGTH_RANGE.start(), *STRENGTH_RANGE.end())
+                    STRENGTH_SPEC.held(strength)
                 };
             }
             SmoothBodyMessage::Applied => self.smooth_active_body(),
@@ -163,11 +164,9 @@ impl Hani {
             "smooth.body",
             "Strength",
             strength,
-            STRENGTH_RANGE,
+            STRENGTH_SPEC,
             |value| Message::SmoothBody(SmoothBodyMessage::Strength(value)),
         )
-        .step(0.05)
-        .shown(format!("{strength:.2}"))
         .tip("How much one click of Smooth smooths: higher takes away larger forms")
         .trailing(crate::ui::tip(
             crate::ui::button_secondary(
@@ -372,7 +371,7 @@ mod tests {
         update(&mut app, Message::SmoothBody(SmoothBodyMessage::Strength(7.0)));
         assert_eq!(app.smooth_body.strength, 1.0);
         update(&mut app, Message::SmoothBody(SmoothBodyMessage::Strength(f32::NAN)));
-        assert_eq!(app.smooth_body.strength, *STRENGTH_RANGE.start());
+        assert_eq!(app.smooth_body.strength, STRENGTH_SPEC.least());
         drop(app.smooth_body_row());
     }
 }

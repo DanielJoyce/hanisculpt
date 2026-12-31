@@ -10,6 +10,7 @@
 //! finds the twist as it was left. An apply is one undo entry holding the
 //! body as it was, the same as a bulk.
 
+use crate::ui::Spec;
 use web_time::Instant;
 
 use hani_core::deform::{Axis, DeformError, DeformKind, Deformation, MAX_BEND_DEGREES, MIN_TAPER};
@@ -20,9 +21,9 @@ use super::Hani;
 use crate::message::{DeformMessage, Message};
 use crate::theme;
 
-pub(super) const TWIST_RANGE: std::ops::RangeInclusive<f32> = -720.0..=720.0;
-pub(super) const BEND_RANGE: std::ops::RangeInclusive<f32> = -MAX_BEND_DEGREES..=MAX_BEND_DEGREES;
-pub(super) const TAPER_RANGE: std::ops::RangeInclusive<f32> = MIN_TAPER..=4.0;
+pub(super) const TWIST_SPEC: Spec = Spec::degrees(-720.0..=720.0);
+pub(super) const BEND_SPEC: Spec = Spec::degrees(-MAX_BEND_DEGREES..=MAX_BEND_DEGREES);
+pub(super) const TAPER_SPEC: Spec = Spec::times(MIN_TAPER..=4.0);
 
 /// What the application remembers for the deformers.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -48,11 +49,11 @@ impl DeformState {
         self.amounts[Self::slot(self.kind)]
     }
 
-    fn range(kind: DeformKind) -> std::ops::RangeInclusive<f32> {
+    fn spec(kind: DeformKind) -> Spec {
         match kind {
-            DeformKind::Twist => TWIST_RANGE,
-            DeformKind::Bend => BEND_RANGE,
-            DeformKind::Taper => TAPER_RANGE,
+            DeformKind::Twist => TWIST_SPEC,
+            DeformKind::Bend => BEND_SPEC,
+            DeformKind::Taper => TAPER_SPEC,
         }
     }
 
@@ -67,12 +68,9 @@ impl Hani {
             DeformMessage::Kind(kind) => self.deform.kind = kind,
             DeformMessage::Axis(axis) => self.deform.axis = axis,
             DeformMessage::Amount(amount) => {
-                let range = DeformState::range(self.deform.kind);
-                let amount = if amount.is_nan() {
-                    self.deform.kind.identity()
-                } else {
-                    amount.clamp(*range.start(), *range.end())
-                };
+                let spec = DeformState::spec(self.deform.kind);
+                let amount =
+                    if amount.is_nan() { self.deform.kind.identity() } else { spec.held(amount) };
                 self.deform.amounts[DeformState::slot(self.deform.kind)] = amount;
             }
             DeformMessage::Applied => self.deform_active(),
@@ -129,10 +127,6 @@ impl Hani {
         let state = self.deform;
         let kind = state.kind;
         let amount = state.amount();
-        let step = match kind {
-            DeformKind::Twist | DeformKind::Bend => 5.0,
-            DeformKind::Taper => 0.05,
-        };
         let key = match kind {
             DeformKind::Twist => "deform.twist",
             DeformKind::Bend => "deform.bend",
@@ -143,16 +137,9 @@ impl Hani {
             key,
             "Amount",
             amount,
-            DeformState::range(kind),
+            DeformState::spec(kind),
             |value| Message::Deform(DeformMessage::Amount(value)),
-        )
-        .step(step);
-        let amount = match kind {
-            DeformKind::Twist | DeformKind::Bend => {
-                amount.shown(format!("{:.0}", state.amount())).unit("°")
-            }
-            DeformKind::Taper => amount.times(),
-        };
+        );
         column![
             crate::ui::segmented_tips(
                 DeformKind::ALL.map(|each| (each, each.label(), super::tips::deform(each))),

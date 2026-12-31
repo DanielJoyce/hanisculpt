@@ -28,9 +28,7 @@ use super::super::test_support::{
 };
 use super::super::tool_own::Owner;
 use super::super::{Hani, Tool};
-use super::{
-    Edge, Greyable, Heeds, Kept, Number, Range, State, Surfaces, Takes, ToolInHand, Weighs,
-};
+use super::{Edge, Greyable, Heeds, Kept, Number, State, Surfaces, Takes, ToolInHand, Weighs};
 use hani_core::solid::Form;
 
 use crate::message::{
@@ -40,7 +38,7 @@ use crate::message::{
 use crate::pen::{PenAction, PenButton};
 use crate::settings::{PEN_PRESSURE, PEN_TILT};
 use crate::spacemouse::ButtonAction;
-use crate::ui::{Drawn, Greyed, greyed_tips_drawn_by, numbers_drawn_by, tips_drawn_by};
+use crate::ui::{Drawn, Greyed, Spec, greyed_tips_drawn_by, numbers_drawn_by, tips_drawn_by};
 
 /// A tool to ask the description about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1152,74 +1150,74 @@ fn each_surface_draws_the_numbers_the_description_says() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The range a number carries, for the numbers that carry one.
-fn carried(range: &Range) -> std::ops::RangeInclusive<f32> {
-    match range {
-        Range::Carried(range) => range.clone(),
-        Range::NotCarried => panic!("this number carries no range"),
-    }
-}
-
-/// Each number is drawn with one range on every surface that draws it,
-/// for every tool, with no pattern and with one; and where the
-/// description carries a range, it is that one.
+/// Each number is drawn by one spec on every surface that draws it, the
+/// one the description carries, for every tool, with no pattern and with
+/// one: the same range, the same step, unit and way of writing it.
 #[test]
-fn each_number_is_drawn_with_the_range_the_description_carries() {
+fn each_number_is_drawn_by_the_spec_the_description_carries() {
     let mut wrong = Vec::new();
     for (case, takes, drew, _) in every_case() {
         for (name, number) in numbers(&takes) {
-            let mut ranges = Vec::new();
             for (surface, key) in keys(number.keys).into_iter().enumerate() {
                 let Some(key) = key else { continue };
                 for drawn in drew[surface].numbers.iter().filter(|drawn| drawn.key == key) {
-                    ranges.push((SURFACES[surface], drawn.range.clone()));
-                }
-            }
-            if let Range::Carried(said) = &number.range {
-                for (surface, range) in &ranges {
-                    if range != said {
+                    if drawn.spec != number.spec {
                         wrong.push(format!(
-                            "{case}: {name} on the {surface} spans {range:?}, and is said to \
-                             span {said:?}"
+                            "{case}: {name} on the {} is {:?}, and is said to be {:?}",
+                            SURFACES[surface], drawn.spec, number.spec
                         ));
                     }
                 }
-            }
-            if ranges.iter().any(|(_, range)| *range != ranges[0].1) {
-                wrong.push(format!("{case}: {name} is drawn with more than one range: {ranges:?}"));
             }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The range the description gives is the one each number holds a value
-/// to: the weight's as its own field clamps what is typed, the radius's as
-/// `update` clamps it.
+/// What the description says a number can be is what `update` holds it to,
+/// whoever sends the value, for every tool: a strength sent by anything but
+/// its field was kept as it came (issue 444).
 #[test]
-fn each_range_is_the_one_its_number_holds_to() {
+fn each_number_is_held_to_its_spec_by_update() {
     for row in every_row() {
         let mut app = set_up(row);
         let said = app.takes();
-
-        let range = carried(&said.radius.number.range);
-        for (value, end) in [(1000.0, *range.end()), (-1000.0, *range.start())] {
-            update(&mut app, Message::BrushRadiusChanged(value));
-            assert_eq!(app.brush.radius, end, "{row:?}: the radius set to {value}");
+        let weight: fn(f32) -> Message = match said.weight.shown {
+            Weighs::Opacity => |value| Message::Painting(PaintingMessage::Opacity(value)),
+            Weighs::Strength | Weighs::MaskStrength => Message::BrushStrengthChanged,
+        };
+        let sent: [(&Number, fn(f32) -> Message, fn(&Hani) -> f32); 6] = [
+            (&said.radius.number, Message::BrushRadiusChanged, |app| app.brush.radius),
+            (&said.pattern.feature, Message::PatternScaleChanged, |app| app.brush.pattern.scale_mm),
+            (&said.pattern.depth, Message::PatternDepthChanged, |app| app.brush.pattern.depth),
+            (&said.dabs, |v| Message::Studio(StudioMessage::DabsChanged(v)), |app| app.studio.dabs),
+            (
+                &said.lazy.number,
+                |v| Message::Studio(StudioMessage::LazyChanged(v)),
+                |app| app.studio.lazy_px,
+            ),
+            (
+                &said.size_from_pressure,
+                |v| Message::Studio(StudioMessage::SizeFromPressureChanged(v)),
+                |app| app.studio.size_from_pressure,
+            ),
+        ];
+        let mut check = |spec: Spec, message: fn(f32) -> Message, now: &dyn Fn(&Hani) -> f32| {
+            for (value, end) in
+                [(1000.0, spec.most()), (-1000.0, spec.least()), (f32::NAN, spec.held(0.0))]
+            {
+                update(&mut app, message(value));
+                assert_eq!(now(&app), end, "{row:?}: {:?}", message(value));
+            }
+        };
+        for (number, message, now) in sent {
+            check(number.spec, message, &now);
         }
-
-        let range = carried(&said.weight.number.range);
-        for (typed, end) in [("1000", *range.end()), ("-1000", *range.start())] {
-            let typing = app.weight(State::Live).expect("a weight").typing(typed);
-            update(&mut app, typing);
-            let submitted = app.weight(State::Live).expect("a weight").submitted();
-            update(&mut app, submitted);
-            let now = match said.weight.shown {
-                Weighs::Opacity => app.painting.opacity,
-                Weighs::Strength | Weighs::MaskStrength => app.brush.strength,
-            };
-            assert_eq!(now, end, "{row:?}: the weight typed as {typed}");
-        }
+        let shown = said.weight.shown;
+        check(said.weight.number.spec, weight, &move |app: &Hani| match shown {
+            Weighs::Opacity => app.painting.opacity,
+            Weighs::Strength | Weighs::MaskStrength => app.brush.strength,
+        });
     }
 }
 

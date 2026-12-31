@@ -9,6 +9,7 @@ use super::part_tool::CutDrag;
 use super::top_card::TopCard;
 use super::*;
 use crate::pen::DeviceButtons;
+use crate::spacemouse;
 use hani_core::mask_stroke::MaskStroke;
 
 /// How many pointer moves are kept for the next frame before they are handled
@@ -276,26 +277,28 @@ impl Hani {
         // should not: it sends a message per step, and `Save` follows on
         // release.
         let mut persist = true;
+        let usual = SpaceMouseConfig::default();
+        let speed = |usual, value| spacemouse::SPEED_SPEC.scaled(usual).held(value);
         match setting {
             SpaceMouseSetting::Mode(mode) => config.mode = mode,
             SpaceMouseSetting::Deadzone(value) => {
-                config.deadzone = value;
+                config.deadzone = spacemouse::DEADZONE_SPEC.held(value);
                 persist = false;
             }
             SpaceMouseSetting::PanSens(value) => {
-                config.pan_sens = value;
+                config.pan_sens = speed(usual.pan_sens, value);
                 persist = false;
             }
             SpaceMouseSetting::ZoomSens(value) => {
-                config.zoom_sens = value;
+                config.zoom_sens = speed(usual.zoom_sens, value);
                 persist = false;
             }
             SpaceMouseSetting::StaleMs(value) => {
-                config.stale_ms = value.clamp(20.0, 1000.0) as u64;
+                config.stale_ms = spacemouse::STALE_SPEC.held(value) as u64;
                 persist = false;
             }
             SpaceMouseSetting::OrbitSens(value) => {
-                config.orbit_sens = value;
+                config.orbit_sens = speed(usual.orbit_sens, value);
                 persist = false;
             }
             SpaceMouseSetting::Binding(action, source) => {

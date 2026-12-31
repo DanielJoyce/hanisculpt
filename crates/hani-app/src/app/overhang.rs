@@ -28,6 +28,7 @@
 //! (`Hani::let_go_of_what_it_named`). In the middle of a stroke it is the
 //! plate from before the stroke.
 
+use crate::ui::Spec;
 use glam::Vec3;
 use hani_core::overhang::{self, Overhangs, STEEPEST_RANGE, USUAL_STEEPEST};
 use iced::Element;
@@ -36,6 +37,9 @@ use iced::widget::{checkbox, column};
 use super::Hani;
 use crate::message::{Message, OverhangMessage};
 use crate::theme;
+
+/// How far past upright a face may lean before it is shown.
+const STEEPEST_SPEC: Spec = Spec::degrees(STEEPEST_RANGE);
 
 /// What the kept plate was found for.
 pub(super) type Found = (u64, Option<(Vec3, Vec3)>);
@@ -78,11 +82,8 @@ impl Hani {
             }
             OverhangMessage::Steepest(degrees) => {
                 // Not a number is no setting at all, and is the usual one.
-                self.overhang.steepest = if degrees.is_nan() {
-                    USUAL_STEEPEST
-                } else {
-                    degrees.clamp(*STEEPEST_RANGE.start(), *STEEPEST_RANGE.end())
-                };
+                self.overhang.steepest =
+                    if degrees.is_nan() { USUAL_STEEPEST } else { STEEPEST_SPEC.held(degrees) };
             }
         }
     }
@@ -136,19 +137,14 @@ impl Hani {
         ]
         .spacing(theme::S1);
         if self.overhang.shown {
-            panel = panel.push(
-                crate::ui::number(
-                    &self.drafts,
-                    "overhang.steepest",
-                    "Leaning past upright by",
-                    self.overhang.steepest,
-                    STEEPEST_RANGE,
-                    move |degrees| changed(OverhangMessage::Steepest(degrees)),
-                )
-                .step(1.0)
-                .shown(format!("{:.0}", self.overhang.steepest))
-                .unit("°"),
-            );
+            panel = panel.push(crate::ui::number(
+                &self.drafts,
+                "overhang.steepest",
+                "Leaning past upright by",
+                self.overhang.steepest,
+                STEEPEST_SPEC,
+                move |degrees| changed(OverhangMessage::Steepest(degrees)),
+            ));
         }
         panel.into()
     }

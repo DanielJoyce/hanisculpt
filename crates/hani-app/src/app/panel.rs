@@ -10,6 +10,7 @@
 //! fields can stay private. A sibling would have forced every one of them to
 //! `pub(crate)` just to draw them.
 
+use crate::ui::Spec;
 use std::sync::Arc;
 
 use hani_core::{MaskFilter, PatternKind};
@@ -1815,11 +1816,9 @@ impl Hani {
             "mask.amount",
             "Amount",
             self.mask_amount,
-            0.0..=1.0,
+            super::mask_ops::AMOUNT_SPEC,
             Message::MaskAmountChanged,
         )
-        .step(0.05)
-        .shown(format!("{:.2}", self.mask_amount))
         .on_release(Message::MaskAmountReleased)
     }
 
@@ -1886,11 +1885,9 @@ impl Hani {
                 "mask.tint",
                 "Tint",
                 self.mask_tint,
-                0.0..=1.0,
+                super::mask_ops::TINT_SPEC,
                 Message::MaskTintChanged,
             )
-            .step(0.05)
-            .shown(format!("{:.2}", self.mask_tint))
             .into(),
         ];
         if with_shown {
@@ -1918,12 +1915,9 @@ impl Hani {
                 "mask.feature",
                 "Feature",
                 self.mask_feature_mm,
-                super::MASK_FEATURE_RANGE_MM,
+                super::MASK_FEATURE_SPEC,
                 Message::MaskFeatureChanged,
             )
-            .step(0.05)
-            .shown(format!("{:.2}", self.mask_feature_mm))
-            .unit(" mm")
             .into(),
             // In VOXELS with the millimetres beside it, and the other way round
             // would be wrong: the ceiling is twice the narrow band, which is a
@@ -1937,12 +1931,9 @@ impl Hani {
                     self.mask_thickness_voxels as f32 * self.doc.voxel_size()
                 ),
                 self.mask_thickness_voxels as f32,
-                1.0..=hani_core::MAX_THICKNESS_VOXELS as f32,
+                super::mask_ops::THINNER_SPEC,
                 Message::MaskThicknessChanged,
             )
-            .step(1.0)
-            .shown(format!("{}", self.mask_thickness_voxels))
-            .unit(" vx")
             .into(),
             // Here rather than in the bodies panel's verb row, which is icons:
             // this is a mask operation, it reads with the verbs it belongs to,
@@ -2127,12 +2118,14 @@ impl Hani {
             |label: &'static str, value: f32, default: f32, make: fn(f32) -> SpaceMouseSetting| {
                 let multiple = value / default;
                 // The label is the key: there is one of each.
-                crate::ui::number(&self.drafts, label, label, multiple, 0.1..=5.0, move |m| {
-                    Message::SpaceMouse(make(m * default))
-                })
-                .step(0.05)
-                .shown(format!("{multiple:.2}"))
-                .times()
+                crate::ui::number(
+                    &self.drafts,
+                    label,
+                    label,
+                    multiple,
+                    spacemouse::SPEED_SPEC,
+                    move |m| Message::SpaceMouse(make(m * default)),
+                )
                 .on_release(Message::SpaceMouse(SpaceMouseSetting::Save))
             };
         let defaults = SpaceMouseConfig::default();
@@ -2142,11 +2135,9 @@ impl Hani {
                 "spacemouse.deadzone",
                 "Deadzone",
                 config.deadzone,
-                0.0..=120.0,
+                spacemouse::DEADZONE_SPEC,
                 |value| Message::SpaceMouse(SpaceMouseSetting::Deadzone(value)),
             )
-            .step(1.0)
-            .shown(format!("{:.0}", config.deadzone))
             .on_release(Message::SpaceMouse(SpaceMouseSetting::Save)),
             // Kept in `spacemouse.conf` and had no control: the
             // settings rule of 2026-11-28 (`app/kept_settings.rs`).
@@ -2155,12 +2146,9 @@ impl Hani {
                 "spacemouse.stale_ms",
                 "Still after",
                 config.stale_ms as f32,
-                20.0..=1000.0,
+                spacemouse::STALE_SPEC,
                 |value| Message::SpaceMouse(SpaceMouseSetting::StaleMs(value)),
             )
-            .step(10.0)
-            .shown(format!("{}", config.stale_ms))
-            .unit(" ms")
             .tip("How long the puck reports nothing before it is taken to be let go")
             .on_release(Message::SpaceMouse(SpaceMouseSetting::Save)),
             sensitivity("Pan", config.pan_sens, defaults.pan_sens, SpaceMouseSetting::PanSens),
@@ -3080,11 +3068,9 @@ impl Hani {
             "Print size",
             longest,
             // What the voxel's range refuses is said, and not held to.
-            0.0..=f32::MAX,
+            Spec::millimetres(0.0..=f32::MAX).step(0.1, 1),
             Message::WorkingSize,
         )
-        .shown(format!("{longest:.1}"))
-        .unit(" mm")
         .tip("How long the model's longest side is")
         .typed_only()
         .greyed(self.nothing_to_size())
@@ -3374,12 +3360,10 @@ impl Hani {
                 PEN_CURVE.key(),
                 "Curve",
                 self.pressure_curve,
-                PEN_CURVE.range().clone(),
+                super::pen_settings::curve_spec(),
                 |curve| Message::Pen(PenMessage::Curve(curve))
             )
-            .on_release(Message::Pen(PenMessage::CurveKept))
-            .step(0.05)
-            .shown(format!("{:.2}", self.pressure_curve)),
+            .on_release(Message::Pen(PenMessage::CurveKept)),
             // What the curve does to a press, drawn: pressure along, the
             // strength a stroke is given up. See `curve.rs` and issue 76.
             crate::curve::curve(crate::curve::response(|raw| crate::tablet::shape(

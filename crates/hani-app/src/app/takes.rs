@@ -2,7 +2,7 @@
 
 //! What the tool in hand takes: for each parameter, whether the context
 //! bar, the Space card and the dock's Tool tab show it live, greyed or not
-//! at all, whether the drags and the keys change it, its range,
+//! at all, whether the drags and the keys change it, what it can be,
 //! its draft key on each surface, and where it is kept (issue 441).
 //!
 //! Named for the question it answers, "what does this tool take?", and not
@@ -41,20 +41,16 @@
 //! kept is restated, and `where_each_parameter_is_kept` holds it to a
 //! preset, a project and a new window.
 //!
-//! A number's step and unit are not here: each lives only in the view
-//! that builds the number (a literal step, a unit inside its `shown`
-//! string), and `ui::Number` gives neither back, so writing them here
-//! would be a second copy that nothing could hold to the first. One spec
-//! a number, which the views and this would both read, is issue 444.
-
-use std::ops::RangeInclusive;
+//! What a number can be, its step and its unit are its [`Spec`]'s
+//! (`ui/spec.rs`, issue 444), which the views are given as well.
 
 use hani_core::BrushKind;
 
 use super::context::{OPACITY_KEY, RADIUS_KEY, STRENGTH_KEY};
-use super::pattern_controls::{DEPTH_KEY, DEPTH_RANGE, FEATURE_KEY};
-use super::{Hani, MIN_RADIUS_MM, MIN_STRENGTH, SizingTarget, Tool};
+use super::pattern_controls::{DEPTH_KEY, DEPTH_SPEC, FEATURE_KEY};
+use super::{Hani, SizingTarget, Tool};
 use crate::message::Workspace;
+use crate::ui::Spec;
 
 /// How a surface shows a parameter, by the rule of issue 333: greyed when
 /// it can be live again in this workspace, not shown when it never
@@ -136,24 +132,13 @@ pub(super) struct Keys {
     pub(super) dock: Option<&'static str>,
 }
 
-/// The range a number's slider spans.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum Range {
-    /// Asked of what the views that draw the number ask.
-    Carried(RangeInclusive<f32>),
-    /// Not carried: the range is written only in each view that draws the
-    /// number, and a copy here would be one more to keep in step. One home
-    /// for a number's range, which the views and this would both ask, is
-    /// issue 444.
-    NotCarried,
-}
-
 /// A number the tool takes.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Number {
     pub(super) on: Surfaces,
     pub(super) keys: Keys,
-    pub(super) range: Range,
+    /// What it can be: what the views that draw it are given (issue 444).
+    pub(super) spec: Spec,
     pub(super) kept: Kept,
 }
 
@@ -604,7 +589,7 @@ impl Hani {
             number: Number {
                 on: radius_on,
                 keys: keyed(radius_on, RADIUS_KEY),
-                range: Range::Carried(MIN_RADIUS_MM..=self.max_radius()),
+                spec: self.radius_spec(),
                 // A sculpt's view keeps the radius too (`apply_view`).
                 kept: Kept::PresetAndDocument,
             },
@@ -628,11 +613,7 @@ impl Hani {
             number: Number {
                 on: weight_on,
                 keys: keyed(weight_on, if opacity { OPACITY_KEY } else { STRENGTH_KEY }),
-                range: Range::Carried(if opacity {
-                    super::painting::OPACITY_RANGE
-                } else {
-                    MIN_STRENGTH..=self.max_strength()
-                }),
+                spec: if opacity { super::painting::OPACITY_SPEC } else { self.strength_spec() },
                 // A sculpt opened leaves the strength in hand alone, and
                 // the mask is no brush of the palette.
                 kept: match shown {
@@ -666,16 +647,16 @@ impl Hani {
             card: choice_on.card.greyed_also(none),
             dock: choice_on.dock.greyed_also(none),
         };
-        let pattern_number = |key: &'static str, range| Number {
+        let pattern_number = |key: &'static str, spec| Number {
             on: numbers_on,
             keys: keyed(numbers_on, key),
-            range: Range::Carried(range),
+            spec,
             kept: Kept::Preset,
         };
         let pattern = Pattern {
             choice: Choice { on: choice_on, kept: Kept::Preset },
-            feature: pattern_number(FEATURE_KEY, self.pattern_feature_range()),
-            depth: pattern_number(DEPTH_KEY, DEPTH_RANGE),
+            feature: pattern_number(FEATURE_KEY, self.pattern_feature_spec()),
+            depth: pattern_number(DEPTH_KEY, DEPTH_SPEC),
         };
 
         // EFFECT, TIP and the dabs: the dock's, for a brush made of
@@ -687,7 +668,7 @@ impl Hani {
         let dabs = Number {
             on: effect_on,
             keys: keyed(effect_on, "studio.dabs"),
-            range: Range::NotCarried,
+            spec: super::studio::DABS_SPEC,
             kept: Kept::Preset,
         };
         let builds_up = Choice { on: effect_on, kept: Kept::Preset };
@@ -695,7 +676,7 @@ impl Hani {
         let size_from_pressure = Number {
             on: pressure_on,
             keys: keyed(pressure_on, "studio.size_from_pressure"),
-            range: Range::Carried(super::studio::SIZE_RANGE),
+            spec: super::studio::SIZE_SPEC,
             kept: Kept::Preset,
         };
         // Drawn under the dock's radius (`size_section`), and greyed with it.
@@ -706,7 +687,7 @@ impl Hani {
             number: Number {
                 on: lazy_on,
                 keys: keyed(lazy_on, "studio.lazy"),
-                range: Range::Carried(super::studio::LAZY_RANGE),
+                spec: super::studio::LAZY_SPEC,
                 kept: Kept::Preset,
             },
             heeds: heeded(reads.lazy),
@@ -961,33 +942,22 @@ pub(super) enum Moved {
 }
 
 impl Takes {
-    /// What the drag of `what` moves with the tool in hand, and the range
-    /// it is kept to; `None` where the drag is refused. What the S and U
+    /// What the drag of `what` moves with the tool in hand, and what that
+    /// can be; `None` where the drag is refused. What the S and U
     /// keys ask (`app/sizing.rs`).
-    pub(super) fn drags(&self, what: SizingTarget) -> Option<(Moved, RangeInclusive<f32>)> {
+    pub(super) fn drags(&self, what: SizingTarget) -> Option<(Moved, Spec)> {
         match what {
             SizingTarget::Radius => (self.radius.drag == Heeds::Heeded)
-                .then(|| (Moved::Radius, self.radius.number.range.carried())),
+                .then(|| (Moved::Radius, self.radius.number.spec)),
             SizingTarget::Weight => (self.weight.drag == Heeds::Heeded)
-                .then(|| (Moved::Weight(self.weight.shown), self.weight.number.range.carried())),
+                .then(|| (Moved::Weight(self.weight.shown), self.weight.number.spec)),
         }
     }
 
-    /// The range `[` and `]` keep the radius to, or `None` where they are
+    /// What `[` and `]` keep the radius to, or `None` where they are
     /// refused.
-    pub(super) fn steps_radius(&self) -> Option<RangeInclusive<f32>> {
-        (self.radius.keys == Heeds::Heeded).then(|| self.radius.number.range.carried())
-    }
-}
-
-impl Range {
-    /// The range carried. The radius and the weight always carry theirs,
-    /// and a drag moves nothing else.
-    fn carried(&self) -> RangeInclusive<f32> {
-        match self {
-            Range::Carried(range) => range.clone(),
-            Range::NotCarried => unreachable!("a number a drag moves carries its range"),
-        }
+    pub(super) fn steps_radius(&self) -> Option<Spec> {
+        (self.radius.keys == Heeds::Heeded).then_some(self.radius.number.spec)
     }
 }
 
