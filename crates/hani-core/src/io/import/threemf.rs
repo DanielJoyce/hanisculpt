@@ -1407,6 +1407,35 @@ mod tests {
         );
     }
 
+    /// Sizes that come round to nothing when added up are past the limit all
+    /// the same, and nothing is set aside for them.
+    #[test]
+    fn sizes_that_add_up_past_sixty_four_bits_are_refused_as_too_much() {
+        let mut bytes = packaged(&one_tetrahedron("", ""));
+        let signature = 0x0201_4b50_u32.to_le_bytes();
+        // The model part's entry is the directory's last. Its size escapes to
+        // an extra field, which brings the sum to 2^64.
+        let entry = bytes.windows(4).rposition(|window| window == signature).unwrap();
+        let name = usize::from(bytes[entry + 28]);
+        let rest = rels("/3D/3dmodel.model").len() as u64;
+        bytes[entry + 24..entry + 28].copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes[entry + 30] = 12;
+        let mut extra = vec![1, 0, 8, 0];
+        extra.extend_from_slice(&rest.wrapping_neg().to_le_bytes());
+        let at = entry + 46 + name;
+        bytes.splice(at..at, extra);
+        let end = bytes.len() - 22;
+        bytes[end + 12] += 12;
+        let found = read(&bytes).err();
+        assert!(
+            matches!(
+                found,
+                Some(ImportError::Zip(ZipFault::UnpacksToTooMuch { bytes: u64::MAX, .. }))
+            ),
+            "{found:?}"
+        );
+    }
+
     /// A container that says its sizes are in a ZIP64 record, and has no way
     /// to one, or a way to something else.
     #[test]

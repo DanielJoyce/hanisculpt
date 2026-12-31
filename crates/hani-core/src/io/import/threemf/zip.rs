@@ -165,7 +165,10 @@ impl<'a> Archive<'a> {
             at = next;
         }
 
-        let declared: u64 = entries.iter().map(|entry| entry.uncompressed_size).sum();
+        // Saturating: a ZIP64 size is any 64 bits the file likes, and two that
+        // wrapped to a small total would pass.
+        let declared =
+            entries.iter().fold(0u64, |sum, entry| sum.saturating_add(entry.uncompressed_size));
         if declared > MAX_UNCOMPRESSED_BYTES {
             return Err(ZipFault::UnpacksToTooMuch {
                 bytes: declared,
