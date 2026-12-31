@@ -1803,9 +1803,11 @@ mod tests {
     /// front of the cut and the other behind it. Every solid voxel is in exactly
     /// one, at its own value but for the face the cut gave it, and what is empty
     /// beside it on its side of the cut is as it was, so that its surface has
-    /// not moved; neither has solid that was not there. `cut` is how far in
-    /// front of the cut a voxel is, and whether it is within the rim. Only the
-    /// stretch round the cut is looked at, not the whole of the two blocks.
+    /// not moved. What is empty across the cut from it is as far out as the cut
+    /// is, so that the face is flat, unless solid of the same body touches it
+    /// there. Neither has solid that was not there. `cut` is how far in front of
+    /// the cut a voxel is, and whether it is within the rim. Only the stretch
+    /// round the cut is looked at, not the whole of the two blocks.
     fn what_is_wrong(
         whole: &Volume,
         halves: [&Volume; 2],
@@ -1836,9 +1838,27 @@ mod tests {
             STEPS.iter().map(|step| at + *step).find_map(|beside| {
                 let was = whole.sample_voxel(beside);
                 let is = halves[held].sample_voxel(beside);
-                let across = side * cut(beside).0 < 0.0;
-                (was >= 0.0 && !across && is != was)
-                    .then(|| format!("{beside}, empty beside {at}, {side} in front: {was} is {is}"))
+                let (there, within) = cut(beside);
+                if was < 0.0 || (side * there < 0.0 && !within) {
+                    return None;
+                }
+                // How far past this body's face, and whether some of the body
+                // is there too: a loose part, or what came round the rim.
+                let past = |front: f32| if held == 0 { -front } else { front };
+                let its_own = STEPS
+                    .iter()
+                    .map(|step| beside + *step)
+                    .any(|next| halves[held].sample_voxel(next) < 0.0 && past(cut(next).0) > 0.0);
+                let faced = if side * there < 0.0 && !its_own {
+                    was.max(past(there)).min(OUTSIDE)
+                } else {
+                    was
+                };
+                ((is - faced).abs() > 1e-3).then(|| {
+                    format!(
+                        "{beside}, empty beside {at}, {side} in front: {was} is {is}, not {faced}"
+                    )
+                })
             })
         })
     }
@@ -1874,11 +1894,13 @@ mod tests {
                 let halves = severed(&volume, &across_the_pillar(30.0)).expect("severed");
                 let held = halves.each_ref().map(|half| solid_in(half, first, past));
                 assert!(held == [192, 0] || held == [0, 192], "from {first:?}: {held:?}");
-                let holds = &halves[usize::from(held[0] == 0)];
-                // It, and what is round it on its side of the cut.
+                let loose = usize::from(held[0] == 0);
+                let (holds, other) = (&halves[loose], &halves[1 - loose]);
+                // It, and the whole band round it on its side of the cut, but
+                // for what is solid there of the other body.
                 let over = first[1] > 0;
-                for at in voxels_of(first.map(|at| at - 1), past.map(|at| at + 1))
-                    .filter(|at| (at.y > 0) == over)
+                for at in voxels_of(first.map(|at| at - 3), past.map(|at| at + 3))
+                    .filter(|at| (at.y > 0) == over && other.sample_voxel(*at) >= 0.0)
                 {
                     assert_eq!(holds.sample_voxel(at), volume.sample_voxel(at), "{first:?}, {at}");
                 }
