@@ -414,8 +414,7 @@ mod tests {
         })
     }
 
-    /// One off the screens is given a new one's size and moved. A maximised
-    /// one is left, and forgets the place it would go back to if that is off
+    /// A maximised window is left, and forgets the place it would go back to if that is off
     /// them, and only then.
     #[test]
     fn a_maximised_window_is_left_and_forgets_a_place_off_every_screen() {
@@ -434,6 +433,85 @@ mod tests {
             let forgot = app.settings.get(&WINDOW).is_some_and(|place| place.at.is_none());
             assert_eq!(forgot, off, "at {x}");
         }
+    }
+
+    /// One off the screens is made as large as the first window ever was,
+    /// whatever the interface is drawn at now, and put in the middle: iced
+    /// multiplies a size it is given by the factor there is, and no place.
+    #[test]
+    fn a_window_brought_back_is_as_large_as_a_new_one() {
+        use iced_runtime::{Action, window::Action as Asked};
+        let id = window::Id::unique();
+        for (chosen, at_the_start) in [(None, 1.0), (Some(1.5), 1.5)] {
+            let mut app = app_of_its_own();
+            if let Some(scale) = chosen {
+                update(&mut app, Message::Scale(crate::message::ScaleMessage::Previewed(scale)));
+                update(&mut app, Message::Scale(crate::message::ScaleMessage::Applied));
+            } else {
+                let measured = crate::message::ScaleMessage::MonitorMeasured(Some(2160.0));
+                update(&mut app, Message::Scale(measured));
+            }
+            let interface = app.interface_scale();
+            let off = Stands { interface, ..stands(600.0, 450.0, (5000.0, 40.0)) };
+            let new = window::Settings::default().size * at_the_start;
+            let to = Point::new((1920.0 - new.width) / 2.0, (1080.0 - new.height).max(0.0) / 2.0);
+            let asked = answers_of(app.bring_the_window_back(id, off, &two_screens(1.0)));
+            let [Action::Window(Asked::Resize(_, size)), Action::Window(Asked::Move(_, at))] =
+                &asked[..]
+            else {
+                panic!("it was asked {} things", asked.len());
+            };
+            assert_eq!((*size * interface, *at), (new, to), "{chosen:?}");
+        }
+    }
+
+    /// It is looked for as it opens, if it is where one was left.
+    #[test]
+    fn a_window_that_opens_where_one_was_left_is_looked_for() {
+        let mut app = app_of_its_own();
+        let opened = || Message::Window(WindowMessage::Opened(window::Id::unique()));
+        assert_eq!(app.update(opened()).units(), 0);
+        say(&mut app, stands(1200.0, 900.0, (5000.0, 40.0)));
+        assert_eq!(app.update(opened()).units(), 1);
+    }
+
+    /// What changes once the question of a close is up is kept as well: the
+    /// window moved, and the folder of the save that answers it; and a card
+    /// lost twice, which asks nothing, keeps the window.
+    #[test]
+    fn what_changes_while_a_close_asks_is_kept() {
+        let moved = stands(1000.0, 700.0, (333.0, 40.0));
+        for choice in [crate::message::ConfirmChoice::Discard, crate::message::ConfirmChoice::Save]
+        {
+            let mut app = app_of_its_own();
+            let [one, two] = ["one", "two"].map(|name| {
+                let folder = app.places.data_file(name).expect("a data folder");
+                std::fs::create_dir_all(&folder).expect("a folder");
+                folder
+            });
+            update(&mut app, Message::SaveChosen(Some(one.join("a.hani"))));
+            drop(app.settle_saves());
+            app.last_folder.used(&two.join("p.png"));
+            say(&mut app, stands(1200.0, 900.0, (50.0, 40.0)));
+            app.unsaved = true;
+            update(&mut app, Message::CloseRequested(window::Id::unique()));
+            assert!(app.confirm.is_some());
+            say(&mut app, moved);
+            update(&mut app, Message::ConfirmAnswered(choice));
+            drop(app.settle_saves());
+            assert!(app.is_leaving(), "{choice:?}");
+            let kept = Settings::load(&app.places);
+            assert_eq!(kept.get(&WINDOW).expect("a place").at, moved.at, "{choice:?}");
+            let saved_last = choice == crate::message::ConfirmChoice::Save;
+            let folder = kept.get(&crate::settings::LAST_FOLDER);
+            assert_eq!(folder, Some(if saved_last { one } else { two }), "{choice:?}");
+        }
+        let mut app = app_of_its_own();
+        say(&mut app, moved);
+        update(&mut app, Message::CardLost);
+        update(&mut app, Message::CardLost);
+        assert!(app.is_leaving());
+        assert_eq!(Settings::load(&app.places).get(&WINDOW).expect("a place").at, moved.at);
     }
 
     /// A document saved, or one the person opened, says which folder is the
