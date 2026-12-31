@@ -4399,6 +4399,77 @@ after another, so what is gained there does not show. Milliseconds, Stud / Horn
 once. With three mirrors at 64 it was 43 ms, since every size was still
 measured. **Not done:** sixteen copies and three mirrors, 64 stamps.
 
+### What is kept so as not to be made twice has a bound (2026-12-30, issue 460)
+
+Not a change made for speed. The memory of the process as each thing of a library is
+asked for once, by `what_the_caches_hold`, release, on the build machine to itself
+(load average over five minutes 6.6 before and 5.7 after), in MiB over what it began
+with. The maps are taken up for a brush, which builds every size of each; the tile of
+one builds less:
+
+| Once these are asked for | Before | After |
+|---|---:|---:|
+| the 3 maps that come with it | 35 | 36 |
+| 6 more, which lean three half-widths past their square | 735 | 415 |
+| 24 models and their pictures | 809 | 481 |
+| 100 brush pictures of 512 a side | 972 | 610 |
+| the brush palette, and a rack of 200 paints | 1189 | 772 |
+
+With twice the maps it would be 700 more before and the same after (arithmetic): the
+shapes of maps stop at 384 MiB, the brush pictures at 64, the models at 768 as before.
+Let go for the memory, 502 MiB of the 772 came free, the models 94, the maps 344 and
+the pictures 64, and 262 of it went back to the system there and then (load average 6.1
+over five minutes). The rest the allocator keeps for what is asked for next, so what the
+system says is spare is less than what is: Open counts what came free by the first.
+
+In a browser the three stop at 256, 128 and 24 MiB, 408 together where these come to
+1,216, a tenth of the 4 GiB a page has (arithmetic; not measured in one). The reasons
+are beside them in `app/cache/bounds.rs`.
+
+A frame, the middle of 200, milliseconds:
+
+| | Before | After |
+|---|---:|---:|
+| the brush palette, the view | 0.237 | 0.231 |
+| laid out too | 0.975 | 0.935 |
+| a rack of 200 paints, the view | 0.345 | 0.362 |
+| laid out too | 1.100 | 1.089 |
+
+An item's file is checked against its hash. The first view of a brush palette of 24
+brushes, each with a picture of its own of 1,041,563 bytes, milliseconds, by
+`what_the_first_view_of_the_palette_costs`: release, the build machine to itself, two
+runs of each by turns, the middle of 9 views and the least and the most:
+
+| The files are hashed | The first view | Load average, 1 and 5 minutes |
+|---|---:|---:|
+| as the view reads them | 333 (331 to 339) and 336 (333 to 356) | 5.0, 6.1 and 7.2, 7.4 |
+| beside the window | 265 (244 to 271) and 228 (223 to 247) | 6.6, 9.0 and 7.2, 6.5 |
+
+Hashing these 24 pictures alone is 104 to 127 (middles of the same runs). Beside the
+window it had ended when the view of them had.
+
+Large maps are read and drawn faster than they are hashed. What waited was at first the
+bytes read, and is now each file's path: the thread reads it again, a piece at a time.
+One view of 24 brushes, in the test profile, with the machine to itself, three views of
+each and the most of the three (load average 3.8 and 6.4 over 1 and 5 minutes after the
+paths, 3.7 and 4.4 after the bytes):
+
+| 24 files of | In all, MiB | Waiting as bytes, MiB | as paths | Resident after the view, bytes, MiB | paths | The view, bytes, ms | paths |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| maps 2048 a side, not packed | 1153 | 480 | 0 | 729 | 201 | 3159 | 3214 |
+| maps 1024 a side, not packed | 288 | 36 | 0 | 266 | 257 | 1241 | 1218 |
+| the same, packed | 52 | 2 | 0 | 233 | 230 | 2071 | 1993 |
+| pictures 2048 a side | 96 | 4 | 0 | 156 | 157 | 617 | 613 |
+| 16 MiB that is no picture | 384 | 304 | 0 | 462 | 150 | 464 | 382 |
+
+The hashing of the 24 largest maps ended 5.3 s after the view began, 2 s after the view
+did, with either. The first view of the 24 pictures of the table before, one run of
+each: 207 (205 to 244) with the bytes and 206 (204 to 213) with the paths (load average
+5.5 and 6.2).
+
+**Not done:** two maps of the largest kind (330 MiB, by arithmetic) looked at by turns
+are each made again when a brush of theirs is next taken up; their tiles are not.
+
 ### What hangs past an end is taken off (2026-12-30, issue 719)
 
 A bump of a map that lies wholly past the end of the model is joined to
@@ -8497,73 +8568,21 @@ it was 129.9 to 134.7 ms at 100 and 0.8, and 105.0 to 105.5 as it is. It is out 
 0.96 of a voxel in those 400, by up to 2.17 in 16 of 40 strokes of twelve dabs whose size
 and pressure rise and fall together, and by 0.00001 where one dab is all there is.
 
-### What is kept so as not to be made twice has a bound (2026-12-30, issue 460)
+### A sweep of the airbrush in one pass (2026-12-31, issue 448)
 
-Not a change made for speed. The memory of the process as each thing of a library is
-asked for once, by `what_the_caches_hold`, release, on the build machine to itself
-(load average over five minutes 6.6 before and 5.7 after), in MiB over what it began
-with. The maps are taken up for a brush, which builds every size of each; the tile of
-one builds less:
+One move of the airbrush is up to sixteen sprays along its line. Each was a pass of its
+own over the voxels, with a write and a remesh, and the frame that delivered the move
+sprayed once more after it, for next to no time and at the full cost. The puffs of a
+move are now laid together (`Volume::spray` takes a list), and that frame leaves its
+time to the next. `what_painting_costs` in the test profile, on four cores at a load of
+about 3, a move of 25 pixels and its frame, mirrored in X, by three runs of each:
 
-| Once these are asked for | Before | After |
-|---|---:|---:|
-| the 3 maps that come with it | 35 | 36 |
-| 6 more, which lean three half-widths past their square | 735 | 415 |
-| 24 models and their pictures | 809 | 481 |
-| 100 brush pictures of 512 a side | 972 | 610 |
-| the brush palette, and a rack of 200 paints | 1189 | 772 |
+| Spot | Before | One remesh a move | One pass | And one spray a frame |
+|---|---:|---:|---:|---:|
+| 2 mm | 4.1 | 4.0 to 4.2 | 2.2 | 1.6 to 1.7 |
+| 5 mm | 18.4 to 19.5 | 17.5 to 18.8 | 14.5 to 15.3 | 8.6 to 8.8 |
+| 10 mm | 58.7 to 59.9 | 57.4 to 58.6 | 53.5 to 53.8 | 28.6 to 28.9 |
 
-With twice the maps it would be 700 more before and the same after (arithmetic): the
-shapes of maps stop at 384 MiB, the brush pictures at 64, the models at 768 as before.
-Let go for the memory, 502 MiB of the 772 came free, the models 94, the maps 344 and
-the pictures 64, and 262 of it went back to the system there and then (load average 6.1
-over five minutes). The rest the allocator keeps for what is asked for next, so what the
-system says is spare is less than what is: Open counts what came free by the first.
-
-In a browser the three stop at 256, 128 and 24 MiB, 408 together where these come to
-1,216, a tenth of the 4 GiB a page has (arithmetic; not measured in one). The reasons
-are beside them in `app/cache/bounds.rs`.
-
-A frame, the middle of 200, milliseconds:
-
-| | Before | After |
-|---|---:|---:|
-| the brush palette, the view | 0.237 | 0.231 |
-| laid out too | 0.975 | 0.935 |
-| a rack of 200 paints, the view | 0.345 | 0.362 |
-| laid out too | 1.100 | 1.089 |
-
-An item's file is checked against its hash. The first view of a brush palette of 24
-brushes, each with a picture of its own of 1,041,563 bytes, milliseconds, by
-`what_the_first_view_of_the_palette_costs`: release, the build machine to itself, two
-runs of each by turns, the middle of 9 views and the least and the most:
-
-| The files are hashed | The first view | Load average, 1 and 5 minutes |
-|---|---:|---:|
-| as the view reads them | 333 (331 to 339) and 336 (333 to 356) | 5.0, 6.1 and 7.2, 7.4 |
-| beside the window | 265 (244 to 271) and 228 (223 to 247) | 6.6, 9.0 and 7.2, 6.5 |
-
-Hashing these 24 pictures alone is 104 to 127 (middles of the same runs). Beside the
-window it had ended when the view of them had.
-
-Large maps are read and drawn faster than they are hashed. What waited was at first the
-bytes read, and is now each file's path: the thread reads it again, a piece at a time.
-One view of 24 brushes, in the test profile, with the machine to itself, three views of
-each and the most of the three (load average 3.8 and 6.4 over 1 and 5 minutes after the
-paths, 3.7 and 4.4 after the bytes):
-
-| 24 files of | In all, MiB | Waiting as bytes, MiB | as paths | Resident after the view, bytes, MiB | paths | The view, bytes, ms | paths |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| maps 2048 a side, not packed | 1153 | 480 | 0 | 729 | 201 | 3159 | 3214 |
-| maps 1024 a side, not packed | 288 | 36 | 0 | 266 | 257 | 1241 | 1218 |
-| the same, packed | 52 | 2 | 0 | 233 | 230 | 2071 | 1993 |
-| pictures 2048 a side | 96 | 4 | 0 | 156 | 157 | 617 | 613 |
-| 16 MiB that is no picture | 384 | 304 | 0 | 462 | 150 | 464 | 382 |
-
-The hashing of the 24 largest maps ended 5.3 s after the view began, 2 s after the view
-did, with either. The first view of the 24 pictures of the table before, one run of
-each: 207 (205 to 244) with the bytes and 206 (204 to 213) with the paths (load average
-5.5 and 6.2).
-
-**Not done:** two maps of the largest kind (330 MiB, by arithmetic) looked at by turns
-are each made again when a brush of theirs is next taken up; their tiles are not.
+The figures are ms. One remesh alone, tried first, was next to nothing: of a move at
+10 mm about 11 to 18 ms went on working out what each voxel takes, 7 to 8 on laying it
+and 4 to 8 on the remesh, by a clock put round each in one run.
