@@ -135,9 +135,9 @@ pub fn encode_cavity(cavity: f32) -> u8 {
 /// [`CAVITY_ABSENT`] decodes as flat, which is what makes a mesh without the
 /// signal draw exactly as it did before the signal existed.
 ///
-/// `sculpt.wgsl` carries the same arithmetic, and
-/// `the_shader_decodes_cavity_the_way_this_does` in `hani-gpu` reads it out
-/// of the shader source to hold the two together.
+/// `sculpt.wgsl` has the same arithmetic, on the [`CAVITY_RANGE`] it is
+/// handed, and `the_shader_decodes_cavity_the_way_the_engine_encodes_it` in
+/// `hani-gpu` holds the two together.
 #[cfg(any(test, feature = "test-support"))]
 pub fn decode_cavity(byte: u8) -> f32 {
     if byte == CAVITY_ABSENT {

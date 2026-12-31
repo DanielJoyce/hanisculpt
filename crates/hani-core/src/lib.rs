@@ -115,7 +115,7 @@ pub use brush::{
     MoveStroke, Stamp, Symmetry, SymmetryFrame, lean_normal,
 };
 pub use clip::{ClipCounts, ClipPlane, CutAway, CutOutcome, Cutting};
-pub use export::{ExportMesh, ExportedBody, MeshReport, document_verdict};
+pub use export::{ExportMesh, ExportedBody, MeshReport, NotExported, document_verdict};
 pub use generate::{MAX_THICKNESS_VOXELS, MaskRecipe};
 pub use import::{ImportError, MESH_EXTENSIONS};
 pub use mask::{MaskBrick, MaskField, MaskFilter, MaskSlab, PROTECTED, UNMASKED};
@@ -138,7 +138,7 @@ pub use sweep::{Cutter, Frame, Projection, Side, Sweep};
 #[cfg(any(test, feature = "test-support"))]
 pub use transform::warps_made_on_this_thread;
 pub use undo::{
-    Change, DEFAULT_HISTORY_BUDGET, DEFAULT_RECLAIM_BUDGET, Entry, History, HistoryStats,
+    Applied, Change, DEFAULT_HISTORY_BUDGET, DEFAULT_RECLAIM_BUDGET, Entry, History, HistoryStats,
     StrokeEdit, UndoOutcome,
 };
 pub use volume::{

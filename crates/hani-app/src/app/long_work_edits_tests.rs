@@ -391,11 +391,7 @@ fn a_merge_and_a_cut_are_of_what_every_body_is_made_of() {
         update(&mut app, Message::BodyRenameBegan(lower));
         update(&mut app, Message::BodyRenameEdited("Head".into()));
         update(&mut app, Message::BodyRenameSubmitted);
-        // A cut changes it, and does not land on a body nobody sees:
-        // `nothing_lands_on_a_body_that_is_hidden`.
-        if !matches!(work, Work::StraightCut | Work::DrawnCut) {
-            update(&mut app, Message::BodyVisibilityToggled(lower));
-        }
+        update(&mut app, Message::BodyVisibilityToggled(lower));
         assert_ne!(app.history.revision(), entries, "no entry was written");
         let_it_land(&mut app, hold);
         assert!(app.status.starts_with(work.done()), "{work:?}: {}", app.status);
@@ -858,78 +854,184 @@ fn a_split_leaves_in_hand_what_was_taken_up_meanwhile() {
     }
 }
 
-/// What lands on a body hidden meanwhile could not be undone, nor anything
-/// before it: showing the body is an entry on top, whose undo hides it. So it
-/// is not put in place, and undo goes on as before. One hidden and shown again,
-/// or named, is no matter: it lands, and is undone to the byte.
-#[test]
-fn nothing_lands_on_a_body_that_is_hidden() {
-    #[derive(Debug, Clone, Copy, PartialEq)]
-    enum Hidden {
-        ByItsEye,
-        ByItsFolder,
-        AndShownAgain,
+/// What hides a body: its own eye, or that of the folder it is in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Hidden {
+    ByItsEye,
+    ByItsFolder,
+}
+
+impl Hidden {
+    /// Two bodies, the one in hand in a folder if it is that which hides it.
+    fn ready(self) -> (Hani, NodeId) {
+        let mut app = two_bodies();
+        let body = app.doc.active();
+        if self == Hidden::ByItsFolder {
+            update(&mut app, Message::BodyGrouped);
+            update(&mut app, Message::BodySelected(body));
+        }
+        (app, body)
     }
+
+    /// Close the eye, and give the row it is of.
+    fn hide(self, app: &mut Hani, body: NodeId) -> NodeId {
+        let folder = app.doc.nodes().iter().find(|node| node.volume().is_none());
+        let row = folder.map_or(body, |folder| folder.id);
+        assert_eq!(row != body, self == Hidden::ByItsFolder);
+        update(app, Message::BodyVisibilityToggled(row));
+        assert!(!app.doc.node(row).expect("a row").visible, "not hidden: {}", app.status);
+        row
+    }
+}
+
+/// Undo to where the history had `entries` and the file was `before`, and redo
+/// to where it is now: none refused, and the same bytes, once the body in hand
+/// is picked again (a pick is no entry). Gives what each step said, in order.
+fn walked(app: &mut Hani, entries: usize, before: &[u8], what: &str) -> Vec<String> {
+    let (now, in_hand) = (in_a_file(app), app.doc.active());
+    let more = app.history.stats().undo_entries - entries;
+    assert!(more > 1, "{what} did nothing: {}", app.status);
+    let mut said = Vec::new();
+    for _ in 0..more {
+        update(app, Message::Undo);
+        assert!(!app.status.is_a_refusal(), "{what}: {}", app.status);
+        said.push(app.status.to_string());
+    }
+    assert_same_bytes(&in_a_file(app), before, what);
+    for _ in 0..more {
+        update(app, Message::Redo);
+        assert!(!app.status.is_a_refusal(), "{what}: {}", app.status);
+        said.push(app.status.to_string());
+    }
+    update(app, Message::BodySelected(in_hand));
+    assert_same_bytes(&in_a_file(app), &now, what);
+    said
+}
+
+/// What is done to a body that is hidden is undone: the undo shows the body and
+/// says so, and what is under it is undone after it. Until issue 908 it was
+/// refused, and with it all that was under it.
+#[test]
+fn an_edit_of_a_hidden_body_is_undone_in_view() {
+    use crate::message::{CoatsMessage, LayersMessage};
+    let edits = [
+        Message::Coats(CoatsMessage::BaseCoat),
+        Message::Coats(CoatsMessage::Zenithal),
+        Message::Coats(CoatsMessage::VarnishCoat),
+        Message::Layers(LayersMessage::Added),
+        Message::MaskAllApplied,
+        Message::MaskInverted,
+        Message::MaskCleared,
+    ];
+    for edit in edits {
+        for hidden in [Hidden::ByItsEye, Hidden::ByItsFolder] {
+            let what = format!("{edit:?}, {hidden:?}");
+            let (mut app, body) = hidden.ready();
+            let (before, entries) = (in_a_file(&app), app.history.stats().undo_entries);
+            let row = hidden.hide(&mut app, body);
+            update(&mut app, Message::BodySelected(body));
+            update(&mut app, edit.clone());
+
+            let name = app.doc.node(row).expect("a row").name.clone();
+            update(&mut app, Message::Undo);
+            let at = app.doc.index_of(body).expect("the body");
+            assert!(app.drawn_nodes()[at], "{what}: undone out of sight");
+            update(&mut app, Message::Redo);
+            let said = walked(&mut app, entries, &before, &what);
+            assert!(said[0].contains(&format!("; showing {name}")), "{what}: {}", said[0]);
+            assert!(!said[1].contains("; showing"), "{what}: {}", said[1]);
+            assert!(said[3].contains(&format!("; hiding {name}")), "{what}: {}", said[3]);
+            assert!(!app.doc.node(row).expect("a row").visible, "{what}: the redo left it shown");
+        }
+    }
+
+    // A body put beside it and taken away again opens nothing.
+    let (mut app, body) = Hidden::ByItsFolder.ready();
+    let (before, entries) = (in_a_file(&app), app.history.stats().undo_entries);
+    Hidden::ByItsFolder.hide(&mut app, body);
+    update(&mut app, Message::BodySelected(body));
+    update(&mut app, Message::BodyDuplicated);
+    let said = walked(&mut app, entries, &before, "a duplicate");
+    assert!(!said[0].contains("showing"), "{}", said[0]);
+}
+
+/// Solo stays on over an undo that opens an eye, and the status line does not say
+/// that a body is shown which solo hides; one that solo shows is said as it is.
+#[test]
+fn an_undo_under_solo_says_what_solo_hides() {
+    for hidden in [Hidden::ByItsEye, Hidden::ByItsFolder] {
+        let (mut app, body) = hidden.ready();
+        let other = another(&app);
+        let row = hidden.hide(&mut app, body);
+        update(&mut app, Message::BodySelected(body));
+        update(&mut app, Message::MaskInverted);
+        update(&mut app, Message::SoloEntered(other));
+        update(&mut app, Message::Undo);
+        assert_eq!(app.solo, Some(other), "{hidden:?}: {}", app.status);
+        let said = format!("; showing {}, hidden by solo", app.body_name(row));
+        assert!(app.status.contains(&said), "{hidden:?}: {}", app.status);
+
+        update(&mut app, Message::SoloExited);
+        update(&mut app, Message::Redo);
+        assert!(!app.status.contains("solo"), "{hidden:?}: {}", app.status);
+    }
+
+    // A step may show several bodies, and solo hide some of them.
+    let mut app = two_bodies();
+    let (body, other) = (app.doc.active(), another(&app));
+    let step = hani_core::Applied { touched: body, opened: vec![body, other], closed: vec![] };
+    let (first, second) = (app.body_name(body), app.body_name(other));
+    assert_eq!(app.eyes_said(&step), format!("; showing {first}, {second}"));
+    update(&mut app, Message::SoloEntered(other));
+    let said = format!("; showing {second}; showing {first}, hidden by solo");
+    assert_eq!(app.eyes_said(&step), said);
+}
+
+/// A body named or hidden while a work on it runs does not end the work: it
+/// lands, and it and all before it is undone and redone to the byte.
+#[test]
+fn what_lands_on_a_body_hidden_meanwhile_is_undone_and_redone() {
     let coat = Message::Coats(crate::message::CoatsMessage::Spongechop);
     let smooth = Message::SmoothBody(SmoothBodyMessage::Applied);
-    type Press<'a> = &'a dyn Fn(&mut Hani);
-    let works: [(&str, Option<Work>, Press); 5] = [
-        ("a cable", Some(Work::Cable), &|app| Work::Cable.press(app)),
-        ("a straight cut", Some(Work::StraightCut), &|app| Work::StraightCut.press(app)),
-        ("a drawn cut", Some(Work::DrawnCut), &|app| Work::DrawnCut.press(app)),
-        ("a coat", None, &|app| update(app, coat.clone())),
-        ("a smooth", None, &|app| update(app, smooth.clone())),
-    ];
-    for (what, work, press) in works {
-        for hidden in [Hidden::ByItsEye, Hidden::ByItsFolder, Hidden::AndShownAgain] {
-            let what = format!("{what}, {hidden:?}");
-            let mut app = two_bodies();
-            let body = app.doc.active();
-            if hidden == Hidden::ByItsFolder {
-                update(&mut app, Message::BodyGrouped);
-                update(&mut app, Message::BodySelected(body));
+    let works = OF_BODIES.into_iter().chain([Work::Cable, Work::CableOnPlace]);
+    let presses: Vec<(Option<Work>, Option<Message>)> = works
+        .map(|work| (Some(work), None))
+        .chain([(None, Some(coat)), (None, Some(smooth))])
+        .collect();
+    for (work, message) in presses {
+        for hidden in [Hidden::ByItsEye, Hidden::ByItsFolder] {
+            // A merge is into the body below, which is in no folder here.
+            if (work, hidden) == (Some(Work::Merge), Hidden::ByItsFolder) {
+                continue;
+            }
+            let what = format!("{work:?} {message:?}, {hidden:?}");
+            let (mut app, body) = hidden.ready();
+            if work == Some(Work::Split) {
+                app.doc.active_volume_mut().seed_sphere(glam::Vec3::X * 16.0, 4.0);
+                app.remesh_dirty();
             }
             if let Some(work) = work {
                 work.take_up(&mut app);
             }
+            let changed = if work == Some(Work::Merge) { app.doc.nodes()[1].id } else { body };
             let hold = app.long_work.hold_the_next();
-            press(&mut app);
+            if let Some(work) = work {
+                work.press(&mut app);
+            }
+            if let Some(message) = message.clone() {
+                update(&mut app, message);
+            }
             assert!(app.long_work.is_running(), "{what}: {}", app.status);
             let (before, entries) = (in_a_file(&app), app.history.stats().undo_entries);
-            update(&mut app, Message::BodyRenameBegan(body));
+            update(&mut app, Message::BodyRenameBegan(changed));
             update(&mut app, Message::BodyRenameEdited("Head".into()));
             update(&mut app, Message::BodyRenameSubmitted);
-            let folder = app.doc.nodes().iter().find(|node| node.volume().is_none());
-            let eye = folder.map_or(body, |folder| folder.id);
-            assert_eq!(eye != body, hidden == Hidden::ByItsFolder);
-            update(&mut app, Message::BodyVisibilityToggled(eye));
-            let shown_again = hidden == Hidden::AndShownAgain;
-            if shown_again {
-                update(&mut app, Message::BodyVisibilityToggled(eye));
-            }
+            hidden.hide(&mut app, changed);
             let_it_land(&mut app, hold);
-            let ended = app.status.ends_with("Head is hidden") && app.status.is_a_refusal();
-            assert_eq!(ended, !shown_again, "{what}: {}", app.status);
-            assert!(!app.status.contains("smoothed Body 1"), "{}", app.status);
-            let more = app.history.stats().undo_entries - entries;
-            assert_eq!(more, if shown_again { 4 } else { 2 }, "{what}: {}", app.status);
-            for _ in 0..more {
-                update(&mut app, Message::Undo);
-                assert!(!app.status.is_a_refusal(), "{what}: {}", app.status);
-            }
-            assert_same_bytes(&in_a_file(&app), &before, &what);
+            assert!(!app.status.is_a_refusal(), "{what}: {}", app.status);
+            let now = app.history.stats().undo_entries;
+            assert_eq!(now, entries + 3, "{what}: {}", app.status);
+            walked(&mut app, entries, &before, &what);
         }
-    }
-
-    // Nor is one begun there.
-    for message in [coat.clone(), smooth.clone()] {
-        let mut app = two_bodies();
-        let body = app.doc.active();
-        update(&mut app, Message::BodyVisibilityToggled(body));
-        update(&mut app, Message::BodySelected(body));
-        assert_eq!(app.doc.active(), body);
-        update(&mut app, message);
-        assert!(!app.long_work.is_running());
-        assert!(app.status.is_a_refusal() && app.status.ends_with("is hidden"), "{}", app.status);
     }
 }

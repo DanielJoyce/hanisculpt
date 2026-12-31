@@ -299,8 +299,8 @@ const MAP: crate::files::Readable = crate::files::Readable {
 
 /// Ask for a map file and take it in. `None` when the dialog is
 /// dismissed.
-pub(super) async fn pick() -> Option<Result<MapName, String>> {
-    let picked = crate::files::pick("Vector displacement map", MAP).await?;
+pub(super) async fn pick(near: crate::last_folder::LastFolder) -> Option<Result<MapName, String>> {
+    let picked = crate::files::pick(near, "Vector displacement map", MAP).await?;
     Some(
         picked
             .map_err(|refused| refused.to_string())

@@ -164,7 +164,7 @@ pub(super) fn summary(bodies: &[hani_core::ExportedBody], steepest: f32) -> Stri
         .iter()
         .map(|(_, mesh, _)| mesh.overhangs(limit, plate))
         .fold(Overhangs::default(), Overhangs::and);
-    format!("; {}", found.summary(steepest))
+    format!("; {}", super::reports::overhangs(&found, steepest))
 }
 
 #[cfg(test)]

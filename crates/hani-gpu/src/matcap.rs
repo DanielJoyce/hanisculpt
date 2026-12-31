@@ -25,6 +25,10 @@ pub const MATCAP_SIZE: u32 = 256;
 /// plastic and hides exactly the shallow form a sculptor needs to judge, so the
 /// lit side lands near 0.4 in linear light rather than near 1.
 pub(crate) const BASE: Vec3 = Vec3::new(0.40, 0.382, 0.362);
+/// The luminance of [`BASE`] in linear light, to three places. What the shader
+/// divides a pixel's own by to have how brightly it is lit: under the matcap
+/// for paint, and under the lights for the tint of an overhang.
+pub(crate) const BASE_LUMA: f32 = 0.384;
 /// Key light direction in view space, up and to the left, slightly toward the
 /// viewer.
 pub(crate) const KEY: Vec3 = Vec3::new(-0.35, 0.55, 0.76);
@@ -138,24 +142,11 @@ mod tests {
         assert!(lit > shadowed, "upper left {lit} should outshine lower right {shadowed}");
     }
 
-    /// The shader divides a painted pixel's shading by this number, written
-    /// there as a literal because WGSL cannot read a Rust constant. If BASE
-    /// moves, this fails and names the other copy.
+    /// The rounded number is still the clay's, if [`BASE`] is moved.
     #[test]
-    fn the_base_luma_the_shader_divides_by_is_the_clays() {
-        let luma = BASE.dot(Vec3::new(0.2126, 0.7152, 0.0722));
-        // Read out of the shader source rather than retyped here, so either
-        // copy moving fails this; a literal in the test caught only one side.
-        let shader = include_str!("shaders/sculpt.wgsl");
-        let declared: f32 = shader
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("const MATCAP_BASE_LUMA: f32 = "))
-            .and_then(|rest| rest.trim_end_matches(';').trim().parse().ok())
-            .expect("sculpt.wgsl declares `const MATCAP_BASE_LUMA: f32 = <n>;`");
-        assert!(
-            (luma - declared).abs() < 0.0015,
-            "BASE's luminance is {luma:.4} and sculpt.wgsl says {declared}; make them agree"
-        );
+    fn the_base_luma_is_the_clays() {
+        let luma = BASE.dot(crate::lights::LUMA);
+        assert!((luma - BASE_LUMA).abs() < 0.0005, "BASE's luminance is {luma:.4}");
     }
 
     #[test]

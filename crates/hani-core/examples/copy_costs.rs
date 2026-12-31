@@ -381,9 +381,7 @@ fn packed_behind(name: &str, runs: Runs, mut open: impl FnMut() -> Volume) {
         bytes = history.stats().bytes;
         (doc, history)
     };
-    row(&format!("{name}, an undo once packed"), runs, packed, |(doc, history)| {
-        history.undo(doc, &[true])
-    });
+    row(&format!("{name}, an undo once packed"), runs, packed, |(doc, history)| history.undo(doc));
     println!(
         "  packed: {:.3} MB, in {:.1} ms at the most, {:.3} of them the caller's at one asking",
         megabytes(bytes),

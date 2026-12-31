@@ -1122,11 +1122,6 @@ pub struct CutAway {
 }
 
 impl CutAway {
-    /// The bodies it changed.
-    pub fn bodies(&self) -> impl Iterator<Item = NodeId> {
-        self.written.bodies().map(|(body, _)| body)
-    }
-
     /// How many loose pieces the cut left behind.
     ///
     /// **A cut that severs a body leaves two shells inside one `Volume` with
@@ -1223,8 +1218,8 @@ mod tests {
         let (mesh, report) = volume.export_mesh();
         assert!(
             report.is_printable(),
-            "a cut left the model unprintable: {} ({} triangles)",
-            report.summary(),
+            "a cut left the model unprintable: {:?} ({} triangles)",
+            report,
             mesh.triangles.len()
         );
     }
@@ -1238,7 +1233,7 @@ mod tests {
         assert!(volume.clip(plane).changed > 0);
 
         let (_, report) = volume.export_mesh();
-        assert!(report.is_printable(), "an oblique cut is not printable: {}", report.summary());
+        assert!(report.is_printable(), "an oblique cut is not printable: {:?}", report);
     }
 
     /// The cut goes through the entire model, front and back, rather than
@@ -1367,8 +1362,8 @@ mod tests {
             let (_, report) = volume.export_mesh();
             assert!(
                 report.is_printable(),
-                "cut {index} with normal {normal:?} is not printable: {}",
-                report.summary()
+                "cut {index} with normal {normal:?} is not printable: {:?}",
+                report
             );
         }
     }
@@ -1391,7 +1386,7 @@ mod tests {
         assert!(volume.sample_world(Vec3::new(-10.0, 10.0, 0.0)) > 0.0);
 
         let (_, report) = volume.export_mesh();
-        assert!(report.is_printable(), "two cuts left it unprintable: {}", report.summary());
+        assert!(report.is_printable(), "two cuts left it unprintable: {:?}", report);
     }
 }
 
@@ -1482,8 +1477,7 @@ mod across_the_document {
         let mut history = History::new(64 * 1024 * 1024);
         history.push(outcome.entry.expect("a cut that changed bricks records an entry"));
         assert_eq!(history.stats().undo_entries, 1, "one mirrored gesture became two entries");
-        let visible = shown(&doc);
-        assert!(matches!(history.undo(&mut doc, &visible), UndoOutcome::Applied(_)));
+        assert!(matches!(history.undo(&mut doc), UndoOutcome::Applied(_)));
         assert!(sample(&doc, Vec3::new(15.0, 0.0, 0.0)) < 0.0, "undo left the drawn side cut");
         assert!(sample(&doc, Vec3::new(-15.0, 0.0, 0.0)) < 0.0, "undo left the mirror side cut");
     }
@@ -1582,8 +1576,7 @@ mod across_the_document {
         history.push(outcome.entry.expect("a cut that changed bricks records an entry"));
         assert_eq!(history.stats().undo_entries, 1, "one gesture became more than one entry");
 
-        let visible = shown(&doc);
-        assert!(matches!(history.undo(&mut doc, &visible), UndoOutcome::Applied(_)));
+        assert!(matches!(history.undo(&mut doc), UndoOutcome::Applied(_)));
         for ((id, at), was) in ids.iter().zip(above).zip(before) {
             assert_eq!(
                 doc.volume(*id).unwrap().sample_world(at),
@@ -1697,8 +1690,8 @@ mod provenance {
         });
         let (_, naive_report) = naive.export_mesh();
 
-        eprintln!("clip:  {}", fast_report.summary());
-        eprintln!("naive: {}", naive_report.summary());
+        eprintln!("clip:  {:?}", fast_report);
+        eprintln!("naive: {:?}", naive_report);
         assert_eq!(
             fast_report.non_manifold_edges, naive_report.non_manifold_edges,
             "the brick classification changed the result, so it skipped a brick that mattered"
@@ -2029,8 +2022,8 @@ mod as_a_convex_region {
         let (mesh, report) = volume.export_mesh();
         assert!(
             report.is_printable(),
-            "a box cut left the model unprintable: {} ({} triangles)",
-            report.summary(),
+            "a box cut left the model unprintable: {:?} ({} triangles)",
+            report,
             mesh.triangles.len()
         );
     }
@@ -2075,8 +2068,8 @@ mod as_a_convex_region {
 
             assert!(
                 shaped_report.is_printable(),
-                "a shaped cut at {angle:.2} rad is not printable: {}",
-                shaped_report.summary()
+                "a shaped cut at {angle:.2} rad is not printable: {:?}",
+                shaped_report
             );
             let extra =
                 shaped_report.non_manifold_edges as i64 - plane_report.non_manifold_edges as i64;
@@ -2465,8 +2458,8 @@ mod through_a_mask {
         let (mesh, report) = volume.export_mesh();
         assert!(
             report.is_printable(),
-            "a feathered cut rim is not printable: {} ({} triangles)",
-            report.summary(),
+            "a feathered cut rim is not printable: {:?} ({} triangles)",
+            report,
             mesh.triangles.len()
         );
 

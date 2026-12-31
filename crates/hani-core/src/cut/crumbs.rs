@@ -20,7 +20,8 @@
 //! leaves nothing only where it took everything, and so does a piece with a
 //! voxel the mask protects: a line's or a shape's because the mask kept it, and
 //! a half of a parting or a ring cut, which has no mask of its own, by the mask
-//! of the body it was cut from.
+//! of the body it was cut from. And so does one a key is in: gone, it would
+//! leave a peg that stands in nothing, or a socket that nothing fills.
 //!
 //! # Not the whole body
 //!
@@ -44,6 +45,7 @@
 //! mask, so it goes to the body round it ([`give`]), whatever it was cut from
 //! and whatever protects it: the mask is what divides them.
 
+use glam::IVec3;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -51,6 +53,7 @@ use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
 use crate::cavity::DIRECTIONS;
 use crate::clip::cut_voxel;
 use crate::mask::{MaskField, masked};
+use crate::part::Key;
 use crate::progress::{Told, goes_on};
 use crate::shell::settled;
 use crate::solid::loose::{Lines, around, none, solid, with_band};
@@ -74,8 +77,9 @@ const SMALL_VOXELS: u64 = 8 * CRUMB_VOXELS;
 pub(super) enum Before<'a> {
     /// What the open stroke found.
     Stroke,
-    /// What this body holds, which it was cut from.
-    Body(&'a Volume),
+    /// What this body holds, which it was cut from, and the keys put in it and
+    /// the body it was cut from it with.
+    Body(&'a Volume, &'a [Key]),
     /// What this body holds, which it is one half of, split along the mask.
     Masked(&'a Volume),
 }
@@ -85,17 +89,25 @@ impl Before<'_> {
     fn mask<'b>(&'b self, volume: &'b Volume) -> Option<&'b MaskField> {
         let mask = match self {
             Before::Stroke => volume.mask(),
-            Before::Body(body) => body.mask(),
+            Before::Body(body, _) => body.mask(),
             Before::Masked(_) => return None,
         };
         (!mask.is_free()).then_some(mask)
+    }
+
+    /// The keys that keep a crumb they are in.
+    fn keys(&self) -> &[Key] {
+        match self {
+            Before::Body(_, keys) => keys,
+            Before::Stroke | Before::Masked(_) => &[],
+        }
     }
 
     /// The most voxels of a piece that a piece of `now` voxels, cut from it, is
     /// no crumb of.
     fn too_small(&self, now: u64) -> u64 {
         match self {
-            Before::Stroke | Before::Body(_) => SMALL_VOXELS,
+            Before::Stroke | Before::Body(..) => SMALL_VOXELS,
             // Nothing is lost. All of a piece that was loose before is no
             // speck of the mask, and what is less than all of one is.
             Before::Masked(_) => now,
@@ -105,7 +117,7 @@ impl Before<'_> {
     fn brick<'b>(&'b self, volume: &'b Volume, coord: BrickCoord) -> Option<&'b Brick> {
         match self {
             Before::Stroke => volume.brick_before_stroke(coord),
-            Before::Body(body) | Before::Masked(body) => body.brick(coord),
+            Before::Body(body, _) | Before::Masked(body) => body.brick(coord),
         }
     }
 
@@ -113,7 +125,7 @@ impl Before<'_> {
     fn changed(&self, volume: &Volume) -> Vec<BrickCoord> {
         match self {
             Before::Stroke => volume.stroke_bricks(),
-            Before::Body(body) | Before::Masked(body) => (body.brick_coords())
+            Before::Body(body, _) | Before::Masked(body) => (body.brick_coords())
                 .chain(volume.brick_coords().filter(|coord| body.brick(*coord).is_none()))
                 .filter(|coord| !Brick::is_the_very(body.brick(*coord), volume.brick(*coord)))
                 .collect(),
@@ -212,6 +224,12 @@ fn set_in(lines: &Lines) -> impl Iterator<Item = usize> {
     })
 }
 
+/// Where in its brick a voxel is.
+fn place(index: usize) -> IVec3 {
+    let along = |index: usize| (index % BRICK_DIM) as i32;
+    IVec3::new(along(index), along(index / BRICK_DIM), along(index / BRICK_DIM / BRICK_DIM))
+}
+
 /// The voxels of the small pieces in one brick, each with its piece.
 struct Found {
     coord: BrickCoord,
@@ -257,6 +275,17 @@ fn crumbs_of(volume: &Volume, before: Before<'_>, told: Told<'_>) -> Option<Voxe
             let slab = mask.slab(*coord);
             for (piece, index) in voxels {
                 if masked(mask.resolve(slab.byte_at(*index))) {
+                    crumbs.remove(piece);
+                }
+            }
+        }
+    }
+    let (keys, voxel) = (before.keys(), volume.voxel_size());
+    if !keys.is_empty() {
+        for Found { coord, voxels } in &found {
+            for (piece, index) in voxels {
+                let at = (coord.origin() + place(*index)).as_vec3() * voxel;
+                if crumbs.contains(piece) && keys.iter().any(|key| key.is_beside(at, voxel)) {
                     crumbs.remove(piece);
                 }
             }
@@ -420,13 +449,13 @@ fn largest_of(mut walk: Walk, volume: &Volume, told: Told<'_>) -> Option<Option<
 
 #[cfg(test)]
 mod tests {
-    use glam::{IVec3, Vec2, Vec3};
+    use glam::{Vec2, Vec3};
     use proptest::prelude::*;
 
     use super::*;
     use crate::body::Document;
     use crate::clip::ClipPlane;
-    use crate::part::PartPlan;
+    use crate::part::{KeyKind, KeySpec, PartPlan};
     use crate::progress::{Progress, Steps};
     use crate::sever::Disc;
     use crate::sweep::{Cutter, Frame, Projection, Side, Sweep};
@@ -634,11 +663,11 @@ mod tests {
             let source = body_of(&[&[BLOCK, ARM][..], loose.as_slice()].concat());
             let mut half = body_of(&[BLOCK, end, key, rivet]);
             assert_eq!(sizes_of(&half)[1..], [55]);
-            drop_crumbs(&mut half, Before::Body(&source), None);
+            drop_crumbs(&mut half, Before::Body(&source, &[]), None);
             assert_eq!(sizes_of(&half)[1..], stays, "{loose:?}");
         }
         let mut half = body_of(&[BLOCK, rivet]);
-        drop_crumbs(&mut half, Before::Body(&body_of(&[BLOCK])), None);
+        drop_crumbs(&mut half, Before::Body(&body_of(&[BLOCK]), &[]), None);
         assert_eq!(sizes_of(&half)[1..], [27], "all key");
     }
 
@@ -744,6 +773,53 @@ mod tests {
         }
     }
 
+    /// **A crumb with a key in it stays**, in a parting and a ring cut: a chip
+    /// with the peg on it, whose socket is in the other body, one with the
+    /// socket, and one with an end of a pin's hole. Without its key each goes.
+    #[test]
+    fn a_crumb_with_a_key_in_it_stays() {
+        let peg = KeySpec {
+            radius_mm: 1.5,
+            depth_mm: 1.5,
+            clearance_mm: 0.1,
+            wall_mm: 0.3,
+            ..KeySpec::peg()
+        };
+        let pin = KeySpec { kind: KeyKind::PinHole, ..peg };
+        // The chip is under the cut, so in the first body where the cut faces up.
+        for (spec, deep, normal) in
+            [(peg, 2, Vec3::Y), (peg, 4, Vec3::NEG_Y), (pin, 4, Vec3::Y), (pin, 4, Vec3::NEG_Y)]
+        {
+            let volume = body_of(&[&PILLAR[..3], &[([2, 1 - deep, 2], [6, 8, 6])]].concat());
+            let plane = ClipPlane { point: Vec3::new(20.0, 0.5, 20.0), normal };
+            let chip = |half: &Volume| {
+                let has = |piece: &&FxHashSet<IVec3>| piece.contains(&IVec3::new(2, 0, 2));
+                pieces_of(half).iter().find(has).map_or(0, FxHashSet::len) as u64
+            };
+            let of = format!("{:?}, facing {normal}", spec.kind);
+
+            let mut plan = volume.part_plan(plane, spec);
+            assert_eq!(plan.keys.len(), 2, "{of}: the pillar's key and the chip's");
+            let (first, second) = volume.parted(&plan);
+            let under = if normal.y > 0.0 { &first } else { &second };
+            assert!((1..=CRUMB_VOXELS).contains(&chip(under)), "{of}, a part: {}", chip(under));
+            let kept = chip(under);
+            plan.keys.clear();
+            let (first, second) = volume.parted(&plan);
+            assert_eq!(chip(if normal.y > 0.0 { &first } else { &second }), 0, "{of}, no key");
+
+            let disc = Disc::round(plane.point, normal, 30.0);
+            let keys = volume.plan_keys(&disc, spec);
+            assert_eq!(keys.len(), 2, "{of}: the ring's keys");
+            for (keys, stays) in [(&keys[..], kept), (&[][..], 0)] {
+                let mut document = Document::from_volume(volume.duplicated(IVec3::ZERO));
+                document.sever_keyed(document.active(), &disc, keys).expect("severed");
+                let held = document.bodies().map(|(_, volume)| chip(volume)).max();
+                assert_eq!(held, Some(stays), "{of}, a ring with {} keys", keys.len());
+            }
+        }
+    }
+
     /// **A speck of mask goes to the body round it**: a split along the mask
     /// leaves no crumb in either half and loses no voxel.
     #[test]
@@ -787,6 +863,19 @@ mod tests {
         document.split_masked(document.active()).expect("split");
         let halves: Vec<_> = document.bodies().map(|(_, volume)| sizes_of(volume)).collect();
         assert_eq!(halves, [[4000, 27], [4000, 125]]);
+    }
+
+    /// **A bead with nothing masked on it stays in its own half**, though it is
+    /// as small as a speck and in a brick the split cuts.
+    #[test]
+    fn a_loose_bead_no_mask_touches_stays_where_it_was() {
+        let bead = ([24, 0, 0], [27, 3, 3]);
+        let mut volume = body_of(&[BLOCK, bead]);
+        crate::testing::mask_where(&mut volume, |at| at.x < 10.0);
+        let mut document = Document::from_volume(volume);
+        document.split_masked(document.active()).expect("split");
+        let halves: Vec<_> = document.bodies().map(|(_, volume)| sizes_of(volume)).collect();
+        assert_eq!(halves, [vec![4000], vec![4000, 27]]);
     }
 
     fn a_block() -> impl Strategy<Value = Block> {

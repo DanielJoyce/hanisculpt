@@ -141,6 +141,9 @@ windows-sys.workspace = true
 same-file = "1.0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Where the screens are, asked of X (`src/screens.rs`). What winit itself asks
+# them with, at its version and with the features it has on, so no new crate.
+x11rb = { version = "0.13", features = ["dl-libxcb", "randr"] }
 # Our own, over libc, in place of the `evdev` crate. See `crates/hani-evdev`.
 hani-evdev.workspace = true
 # The pen from the compositor, on Wayland: position, pressure, tilt and which

@@ -83,14 +83,9 @@ fn hold(steps: &[Step]) -> Result<(), TestCaseError> {
             }
             Step::Undo | Step::Redo => {
                 let back = matches!(step, Step::Undo);
-                let shown = vec![true; doc.node_count()];
                 let (from, to) =
                     if back { (&mut done, &mut undone) } else { (&mut undone, &mut done) };
-                let outcome = if back {
-                    history.undo(&mut doc, &shown)
-                } else {
-                    history.redo(&mut doc, &shown)
-                };
+                let outcome = if back { history.undo(&mut doc) } else { history.redo(&mut doc) };
                 let Some((before, after)) = from.pop() else {
                     prop_assert!(matches!(outcome, UndoOutcome::Nothing), "turn {turn}");
                     continue;

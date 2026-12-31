@@ -105,7 +105,7 @@ fn alt_parts_the_body_in_two_with_keys_and_one_undo_puts_it_back() {
     let bodies = app.doc.export_bodies(&visible);
     assert_eq!(bodies.len(), 2);
     for (meta, _, report) in &bodies {
-        assert!(report.is_printable(), "{}: {}", meta.name, report.summary());
+        assert!(report.is_printable(), "{}: {:?}", meta.name, report);
     }
     let above = Vec3::new(0.0, 12.0, 0.0);
     let below = Vec3::new(0.0, -12.0, 0.0);

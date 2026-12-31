@@ -457,8 +457,8 @@ mod tests {
         let (mesh, _, report) = volume.export_mesh_decimated(DecimateSpec::within(0.25));
         assert!(
             mesh.triangles.len() * 20 < dense.triangles.len(),
-            "the fixture is not much decimated: {}",
-            report.summary()
+            "the fixture is not much decimated: {:?}",
+            report
         );
         let spec = UnwrapSpec { size: 1024, ..UnwrapSpec::default() };
         let unwrap = mesh.unwrapped(spec);
@@ -574,7 +574,7 @@ mod tests {
         // shaped the mesh. A texture is baked from the model and not from
         // the mesh's own idea of its paint.
         let (mesh, _, report) = volume.export_mesh_decimated(DecimateSpec::within(0.2));
-        assert!(mesh.triangles.len() < 4000, "the cube is not decimated: {}", report.summary());
+        assert!(mesh.triangles.len() < 4000, "the cube is not decimated: {:?}", report);
         // Stripes across every face, running at an angle to all of them.
         volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, at, _, _| {
             if ((at.x + 2.0 * at.y + 3.0 * at.z) / 2.0).floor() as i64 % 2 == 0 {

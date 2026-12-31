@@ -132,12 +132,28 @@ impl Hani {
         }
     }
 
+    /// The folder a file was last opened from or saved to, kept if it is
+    /// another. See `last_folder.rs`.
+    pub(super) fn keep_the_folder(&mut self) {
+        let gives_back = |folder: &std::path::PathBuf| {
+            folder.to_str().is_some_and(|text| {
+                crate::settings::Value::parsed(text.lines().next().unwrap_or("").trim())
+                    == Some(folder.clone())
+            })
+        };
+        if let Some(folder) = self.last_folder.news().filter(gives_back) {
+            self.settings.set(&crate::settings::LAST_FOLDER, Some(folder));
+            self.keep_settings();
+        }
+    }
+
     /// Write whatever a release or a debounce still owes: at a close.
     /// Writes nothing when nothing is owed.
     pub(super) fn flush_settings(&mut self) -> Task<Message> {
         let paid = self.end_gestures();
         self.keep_lighting();
         self.keep_held_dock_width();
+        self.keep_whether_lighting_is_shown();
         // Nothing owed is nothing written: the store's rule, not this one's.
         self.keep_settings();
         if let Some(kept) = self.painting.rack.write_if_owed() {

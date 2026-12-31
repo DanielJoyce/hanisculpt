@@ -56,7 +56,7 @@ fn importing_a_mesh_replaces_the_model_without_claiming_its_file() {
     assert!(app.status.starts_with("imported"), "reported: {}", app.status);
 
     let (_, after) = app.doc.active_volume().export_mesh();
-    assert!(after.is_printable(), "the imported model is not printable: {}", after.summary());
+    assert!(after.is_printable(), "the imported model is not printable: {:?}", after);
 }
 
 /// A file that cannot be read must leave the sculpt on screen alone, and

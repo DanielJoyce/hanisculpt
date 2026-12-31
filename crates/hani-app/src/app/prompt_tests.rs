@@ -56,7 +56,7 @@ fn new_shows_the_new_ball_and_nothing_of_the_last_sculpt() {
     resampled_to(&mut app, 0.5);
     update(&mut app, Message::SymmetryAxisToggled(hani_core::MirrorAxis::X));
     // Sized to the model, so the ring is another once the ball is meshed.
-    app.dynamic_radius = true;
+    app.settings.set(&crate::settings::DYNAMIC_RADIUS, true);
     let moved = PointerEvent::Moved { position: centre_of_viewport(), size: SIZE };
     // A move by message waits for the next frame.
     app.on_pointer(moved);

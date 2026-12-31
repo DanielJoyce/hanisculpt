@@ -338,12 +338,10 @@ mod tests {
     #[test]
     fn an_undo_puts_the_source_in_hand_and_a_redo_its_first_part() {
         let undo: fn(&mut History, &mut Document) = |history, doc| {
-            let shown = vec![true; doc.node_count()];
-            assert!(matches!(history.undo(doc, &shown), UndoOutcome::Applied(_)));
+            assert!(matches!(history.undo(doc), UndoOutcome::Applied(_)));
         };
         let redo: fn(&mut History, &mut Document) = |history, doc| {
-            let shown = vec![true; doc.node_count()];
-            assert!(matches!(history.redo(doc, &shown), UndoOutcome::Applied(_)));
+            assert!(matches!(history.redo(doc), UndoOutcome::Applied(_)));
         };
         for (way, divide) in WAYS {
             let (mut doc, source) = two_balls();

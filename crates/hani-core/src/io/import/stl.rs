@@ -266,7 +266,7 @@ endsolid thing
         volume.seed_sphere(Vec3::ZERO, 8.0);
         volume.mark_everything_dirty();
         let (exported, report) = volume.export_mesh();
-        assert!(report.is_printable(), "the fixture is not a good mesh: {}", report.summary());
+        assert!(report.is_printable(), "the fixture is not a good mesh: {:?}", report);
 
         let mut bytes = Vec::new();
         crate::export::stl::write(&exported, &mut bytes).unwrap();

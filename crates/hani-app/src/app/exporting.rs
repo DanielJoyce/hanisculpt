@@ -63,6 +63,7 @@ use web_time::Instant;
 
 use super::Hani;
 use super::long_work::{Of, Ticket, Words};
+use super::reports;
 use super::status::Status;
 use super::writer::SyncedAsItGoes;
 use crate::files::{Links, Ready, Replacement, shown, shown_path};
@@ -381,7 +382,7 @@ impl Export {
         // Per body, never over the union: a document whose second body is
         // empty sums to a printable report while half the print is missing.
         if let Err(why) = hani_core::export::document_verdict(&bodies) {
-            return Some(Err(format!("not exported, {why}")));
+            return Some(Err(format!("not exported, {}", reports::not_exported(&why))));
         }
         let paint = self.painted(&mut bodies, progress.stretch(meshed..painted))?;
         let Self { doc, bodies: of, format, palette, places, steepest, path, .. } = self;
@@ -409,11 +410,10 @@ impl Export {
 
         let count = bodies.len();
         let reported = bodies.iter().map(|(_, _, report)| *report);
-        let summary = hani_core::MeshReport::summed(reported).summary();
-        // What the decimation did, in the decimator's own words, or nothing at
-        // all for a full export.
+        let summary = reports::mesh(&hani_core::MeshReport::summed(reported));
+        // What the decimation did, or nothing at all for a full export.
         let decimation = spec
-            .map(|_| format!("; {}", DecimateReport::summed(&reports).summary()))
+            .map(|_| format!("; {}", reports::decimated(&DecimateReport::summed(&reports))))
             .unwrap_or_default();
         let overhangs = steepest
             .map(|steepest| super::overhang::summary(&bodies, steepest))

@@ -1140,8 +1140,9 @@ impl TakingApart {
                     if piece_in_front { (&mut rest, &mut piece) } else { (&mut piece, &mut rest) };
                 put_keys(first, second, keys, volume.voxel_size());
                 if goes_on(told) {
-                    drop_crumbs(&mut piece, Before::Body(volume), told);
-                    drop_crumbs(&mut rest, Before::Body(volume), told);
+                    let before = Before::Body(volume, keys);
+                    drop_crumbs(&mut piece, before, told);
+                    drop_crumbs(&mut rest, before, told);
                 }
                 (*piece, *rest)
             }
@@ -1346,8 +1347,7 @@ mod tests {
         assert_eq!(document.active(), outcome.bodies[0]);
         let mut history = History::default();
         history.push(outcome.entry);
-        let visible = vec![true; document.nodes().len()];
-        let _ = history.undo(&mut document, &visible);
+        let _ = history.undo(&mut document);
         assert_eq!(document.bodies().count(), 1);
         let small = Disc { radius: 1.0, ..disc.clone() };
         assert!(matches!(document.sever(source, &small).err(), Some(Undivided::NotRound)));
@@ -1421,7 +1421,7 @@ mod tests {
         assert!(rest.sample_world(Vec3::new(12.0, 0.0, 0.0)) > 0.0, "the arm is on the rest");
         for (part, what) in [(&piece, "the piece"), (&rest, "the rest")] {
             let (_, report) = part.export_mesh();
-            assert!(report.is_printable(), "{what} is not printable: {}", report.summary());
+            assert!(report.is_printable(), "{what} is not printable: {:?}", report);
         }
     }
 
@@ -1449,7 +1449,7 @@ mod tests {
         assert!(rest.sample_world(level) > 0.0, "the level side stayed with the rest");
         for (part, what) in [(&piece, "the piece"), (&rest, "the rest")] {
             let (_, report) = part.export_mesh();
-            assert!(report.is_printable(), "{what} is not printable: {}", report.summary());
+            assert!(report.is_printable(), "{what} is not printable: {:?}", report);
         }
     }
 
@@ -1494,7 +1494,7 @@ mod tests {
         let outcome = document.sever_keyed(source, &disc, &keys).expect("severed");
         for id in [outcome.bodies[0], outcome.bodies[1]] {
             let (_, report) = document.volume(id).expect("a body").export_mesh();
-            assert!(report.is_printable(), "not printable: {}", report.summary());
+            assert!(report.is_printable(), "not printable: {:?}", report);
         }
     }
 
@@ -1558,8 +1558,7 @@ mod tests {
         assert_eq!(document.bodies().count(), 3);
         let mut history = History::default();
         history.push(outcome.entry);
-        let visible = vec![true; document.nodes().len()];
-        let _ = history.undo(&mut document, &visible);
+        let _ = history.undo(&mut document);
         assert_eq!(document.bodies().count(), 1);
     }
 

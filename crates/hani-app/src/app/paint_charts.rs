@@ -89,6 +89,25 @@ fn thin_forms(p: Vec3) -> f32 {
     d.min(fold.max(-p.y).max(p.x.abs() - HALF + 0.3))
 }
 
+/// What a drybrush and a sponge used to miss (issues 239 and 240): a dome, a
+/// row of tubes 1.2 mm thick and 0.2 mm apart, and straight lines 0.15 mm wide.
+fn missed(p: Vec3) -> f32 {
+    let mut d = p.y.max(-p.y - 3.0).max(p.x.abs() - HALF).max(p.z.abs() - HALF);
+    let dome = (p - Vec3::new(-3.8, -3.0, -3.8)).length() - 5.8;
+    d = d.min(dome.max(-p.y - 2.9));
+    for index in 0..5 {
+        let z = 1.6 + index as f32 * 1.4;
+        let tube = Vec2::new(p.z - z, p.y - 0.27).length() - 0.6;
+        d = d.min(tube.max(p.x.abs() - HALF + 0.3));
+    }
+    for index in 0..4 {
+        let z = -6.5 + index as f32 * 1.7;
+        let line = ((p.z - z).abs() - 0.075).max(-p.y - 0.3).max(-p.x + 2.4).max(p.x - 7.2);
+        d = d.max(-line);
+    }
+    d
+}
+
 fn fixture(shape: fn(Vec3) -> f32) -> Volume {
     let mut volume = Volume::new(VOXEL);
     // Above the tallest form, the 3 mm rod, by half a millimetre.
@@ -215,6 +234,12 @@ fn charts_of_the_paints_on_thin_forms() {
     chart(thin_forms, "thin.png");
 }
 
+#[test]
+#[ignore = "pictures, written to a directory"]
+fn charts_of_the_paints_on_what_was_missed() {
+    chart(missed, "missed.png");
+}
+
 /// The films and the touches on `shape`, a sheet written as `file`.
 fn chart(shape: fn(Vec3) -> f32, file: &str) {
     let Ok(to) = std::env::var("HANI_PAINT_CHART") else {
@@ -243,7 +268,7 @@ fn chart(shape: fn(Vec3) -> f32, file: &str) {
         cells.push((name.to_string(), picture(&volume, size)));
     }
 
-    // A drybrush and a sponge over a dark coat, small and large.
+    // A drybrush and a sponge over a dark coat, small, large and larger.
     let light =
         Pigment { colour: [238, 232, 214], opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
     for (name, catch) in [
@@ -257,7 +282,7 @@ fn chart(shape: fn(Vec3) -> f32, file: &str) {
             }),
         ),
     ] {
-        for radius in [1.0_f32, 4.0] {
+        for radius in [1.0_f32, 4.0, 8.0] {
             let mut volume = fixture(shape);
             coat(&mut volume, dark);
             stroked(&mut volume, radius, Lay { catch, ..Lay::loaded(light) });

@@ -95,18 +95,6 @@ impl Overhangs {
     pub fn share(&self) -> f32 {
         if self.total > 0.0 { self.area / self.total } else { 0.0 }
     }
-
-    /// One line for a status bar, for a mesh in millimetres.
-    pub fn summary(&self, steepest_degrees: f32) -> String {
-        if self.area <= 0.0 {
-            return format!("nothing overhangs past {steepest_degrees:.0} degrees");
-        }
-        format!(
-            "{:.1} cm² overhangs past {steepest_degrees:.0} degrees, {:.0}% of the surface",
-            self.area / 100.0,
-            self.share() * 100.0
-        )
-    }
 }
 
 impl Volume {
@@ -319,13 +307,12 @@ mod tests {
         assert_eq!(Volume::new(0.5).lowest_point(), None);
     }
 
-    /// The line for the status bar says how much, in the units a person
-    /// thinks of a print in, and says so when there is none.
+    /// A mesh of no area has no share that overhangs, and two bodies' are one
+    /// by their areas and not by their shares.
     #[test]
-    fn the_summary_says_how_much_or_that_there_is_none() {
+    fn overhangs_add_up_by_their_area() {
         let some = Overhangs { area: 1234.0, total: 12340.0 };
-        assert_eq!(some.summary(45.0), "12.3 cm² overhangs past 45 degrees, 10% of the surface");
-        assert_eq!(Overhangs::default().summary(60.0), "nothing overhangs past 60 degrees");
+        assert!((some.share() - 0.1).abs() < 1.0e-6);
         assert_eq!(Overhangs::default().share(), 0.0);
         let both = some.and(Overhangs { area: 6.0, total: 60.0 });
         assert_eq!((both.area, both.total), (1240.0, 12400.0));

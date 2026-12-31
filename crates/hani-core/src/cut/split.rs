@@ -1761,8 +1761,8 @@ mod tests {
             assert!(!mesh.triangles.is_empty(), "a part came out with no surface");
             assert!(
                 report.is_printable(),
-                "a part that shared its bricks with another did not come out closed: {}",
-                report.summary()
+                "a part that shared its bricks with another did not come out closed: {:?}",
+                report
             );
         }
     }
@@ -2208,8 +2208,7 @@ mod tests {
         let outcome = doc.split_masked(id).expect("a half masked sphere divides");
         let mut history = History::new(crate::DEFAULT_HISTORY_BUDGET);
         history.push(outcome.entry);
-        let shown = vec![true; doc.node_count()];
-        history.undo(&mut doc, &shown);
+        history.undo(&mut doc);
 
         assert_eq!(doc.node_count(), nodes, "undo left the outputs behind");
         assert_eq!(checksum(doc.active_volume()), before, "undo did not restore the source");
@@ -2309,8 +2308,7 @@ mod tests {
 
         let mut history = History::new(crate::DEFAULT_HISTORY_BUDGET);
         history.push(outcome.entry);
-        let shown = vec![true; doc.node_count()];
-        history.undo(&mut doc, &shown);
+        history.undo(&mut doc);
 
         assert_eq!(doc.node_count(), nodes, "undo did not put the document back");
         assert_eq!(doc.index_of(id), Some(0), "the source did not come back where it was");
@@ -2320,8 +2318,7 @@ mod tests {
             "the source came back changed"
         );
 
-        let shown = vec![true; doc.node_count()];
-        history.redo(&mut doc, &shown);
+        history.redo(&mut doc);
         assert_eq!(doc.body_count(), 4, "redo did not split it again");
         assert!(doc.index_of(id).is_none(), "redo left the source in the document");
     }
@@ -2341,8 +2338,7 @@ mod tests {
 
         let mut history = History::new(crate::DEFAULT_HISTORY_BUDGET);
         history.push(outcome.entry);
-        let shown = vec![true; doc.node_count()];
-        history.undo(&mut doc, &shown);
+        history.undo(&mut doc);
         assert_eq!(doc.body_count(), 1);
         assert_eq!(doc.active(), id, "the restored source is not selected");
     }
@@ -2381,8 +2377,7 @@ mod tests {
         let entries = history.stats().undo_entries;
         history.push(outcome.entry);
         assert_eq!(history.stats().undo_entries, entries + 1, "a split is not one gesture");
-        let shown = vec![true; doc.node_count()];
-        history.undo(&mut doc, &shown);
+        history.undo(&mut doc);
         assert_eq!(doc.body_count(), 1, "one undo did not take all forty apart");
     }
 

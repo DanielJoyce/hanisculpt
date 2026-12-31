@@ -193,13 +193,11 @@ fn paint_in_hand_on_top_makes_no_layer_the_body_has() {
 }
 
 fn undo(history: &mut History, doc: &mut Document) {
-    let shown = vec![true; doc.node_count()];
-    history.undo(doc, &shown);
+    history.undo(doc);
 }
 
 fn redo(history: &mut History, doc: &mut Document) {
-    let shown = vec![true; doc.node_count()];
-    history.redo(doc, &shown);
+    history.redo(doc);
 }
 
 /// What a layer holds, in an order that can be compared.

@@ -92,12 +92,8 @@ fn all_three_formats_write_to_disk() {
     let volume = sculpted();
     let (mesh, report) = volume.export_mesh();
 
-    assert!(
-        report.is_printable(),
-        "refusing to write a model that would not print: {}",
-        report.summary()
-    );
-    println!("exporting {}", report.summary());
+    assert!(report.is_printable(), "refusing to write a model that would not print: {:?}", report);
+    println!("exporting {:?}", report);
 
     let directory = output_directory();
 
@@ -174,7 +170,7 @@ fn an_unprintable_mesh_is_something_a_caller_can_refuse() {
 fn a_banded_sphere_is_written_for_a_slicer_to_judge() {
     let volume = sculpted();
     let (mut mesh, report) = volume.export_mesh();
-    assert!(report.is_printable(), "{}", report.summary());
+    assert!(report.is_printable(), "{:?}", report);
 
     // Bands by height, so they are obvious from any angle.
     let (lowest, highest) =

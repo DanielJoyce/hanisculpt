@@ -581,6 +581,12 @@ impl Key {
         both.max(Vec2::ZERO).length() + both.max_element().min(0.0) - round
     }
 
+    /// Whether a point is in the key, or no more than a voxel from the hole it
+    /// goes into: a solid voxel that is has the key on its own piece.
+    pub(super) fn is_beside(&self, at: Vec3, voxel: f32) -> bool {
+        self.solid(at, voxel) - self.clearance_mm <= voxel
+    }
+
     /// The box of world space the key and its clearance can reach.
     fn bounds(&self, voxel: f32) -> (Vec3, Vec3) {
         let reach = (self.radius_mm * self.shape.reach()).max(self.depth_mm)
@@ -805,8 +811,8 @@ impl Volume {
         let (mut first, mut second) = self.halved(plan.plane, told);
         put_keys(&mut first, &mut second, &plan.keys, self.voxel_size());
         if goes_on(told) {
-            drop_crumbs(&mut first, Before::Body(self), told);
-            drop_crumbs(&mut second, Before::Body(self), told);
+            drop_crumbs(&mut first, Before::Body(self, &plan.keys), told);
+            drop_crumbs(&mut second, Before::Body(self, &plan.keys), told);
         }
         (first, second)
     }
@@ -928,7 +934,7 @@ mod tests {
         let (first, second) = volume.parted(&plan);
         for (part, what) in [(&first, "the first part"), (&second, "the second part")] {
             let (_, report) = part.export_mesh();
-            assert!(report.is_printable(), "{what} is not printable: {}", report.summary());
+            assert!(report.is_printable(), "{what} is not printable: {report:?}");
         }
 
         // Nothing is lost and nothing is made but the keys: the two parts
@@ -1413,8 +1419,7 @@ mod tests {
         assert!(names[0].ends_with(" A") && names[1].ends_with(" B"), "{names:?}");
         history.push(outcome.entry);
 
-        let visible = vec![true; doc.node_count()];
-        let undone = history.undo(&mut doc, &visible);
+        let undone = history.undo(&mut doc);
         assert!(matches!(undone, UndoOutcome::Applied(_)), "there was nothing to undo");
         assert_eq!(doc.body_count(), 1, "undoing left {} bodies", doc.body_count());
         assert_same_field(
@@ -1423,8 +1428,7 @@ mod tests {
             "the body after undoing a part",
         );
 
-        let visible = vec![true; doc.node_count()];
-        let redone = history.redo(&mut doc, &visible);
+        let redone = history.redo(&mut doc);
         assert!(matches!(redone, UndoOutcome::Applied(_)), "there was nothing to redo");
         assert_eq!(doc.body_count(), 2);
         assert!(doc.volume(outcome.bodies[0]).is_some() && doc.volume(outcome.bodies[1]).is_some());

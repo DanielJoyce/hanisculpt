@@ -245,7 +245,8 @@ impl Hani {
             crate::crash::report_a_lost_card(&self.places, "it was lost again at once", kept);
             return paid.chain(self.leave());
         }
-        paid.chain(window::latest().and_then(open_again))
+        let interface = self.interface_scale();
+        paid.chain(window::latest().and_then(move |id| open_again(id, interface)))
     }
 
     /// The window is open again: whatever the card had is sent anew, and what
@@ -259,24 +260,20 @@ impl Hani {
 }
 
 /// Close the window, which lets its device go, and open one like it.
-fn open_again(id: window::Id) -> Task<Message> {
-    window::size(id).then(move |size| {
-        window::is_maximized(id).then(move |maximized| {
-            window::position(id).then(move |position| {
-                let mut settings = crate::window_settings();
-                settings.size = size;
-                settings.maximized = maximized;
-                if let Some(position) = position {
-                    settings.position = window::Position::Specific(position);
-                }
-                let (_, opened) = window::open(settings);
-                // Closed first, or the new window would be given the old
-                // window's device. One after the other in one task: iced ends
-                // the application when it hears of the last window gone with
-                // none on its way.
-                window::close(id).chain(opened.map(|_| Message::CardBack))
-            })
-        })
+fn open_again(id: window::Id, interface: f32) -> Task<Message> {
+    super::window_place::ask(id, interface).then(move |stands| {
+        let mut settings = crate::window_settings();
+        settings.size = stands.size;
+        settings.maximized = stands.maximized;
+        if let Some(at) = stands.at {
+            settings.position = window::Position::Specific(at);
+        }
+        let (_, opened) = window::open(settings);
+        // Closed first, or the new window would be given the old
+        // window's device. One after the other in one task: iced ends
+        // the application when it hears of the last window gone with
+        // none on its way.
+        window::close(id).chain(opened.map(|_| Message::CardBack))
     })
 }
 

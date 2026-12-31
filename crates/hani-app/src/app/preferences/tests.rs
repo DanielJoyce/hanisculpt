@@ -38,11 +38,16 @@ fn said_by<'a, V: Into<Element<'a, Message>>>(views: impl IntoIterator<Item = V>
 }
 
 /// One control of each panel, by its label or its tip, and its panel.
-const ONE_OF_EACH: [(PreferencesPanel, &str); 7] = [
+const ONE_OF_EACH: [(PreferencesPanel, &str); 9] = [
     (PreferencesPanel::Pen, "The hardest press seen so far"),
     (PreferencesPanel::TabletButtons, "Lower button"),
     (PreferencesPanel::SpaceMouse, "Invert all"),
+    (PreferencesPanel::Navigation, "Reverse orbit"),
     (PreferencesPanel::InterfaceSize, "Reset to auto"),
+    (
+        PreferencesPanel::ThisApplication,
+        "How long the pointer has been still before an autosave begins",
+    ),
     (PreferencesPanel::ThisApplication, "Check for updates"),
     (PreferencesPanel::ThisApplication, "Welcome screen on startup"),
     (
@@ -69,10 +74,10 @@ fn every_tab_tips(app: &mut Hani) -> Vec<String> {
     tips
 }
 
-/// All five start open; each heading folds its own panel and no other,
+/// All of them start open; each heading folds its own panel and no other,
 /// and a second press opens it again.
 #[test]
-fn all_five_start_open_and_each_folds_alone() {
+fn all_start_open_and_each_folds_alone() {
     let mut app = app();
     for panel in PreferencesPanel::ALL {
         assert!(app.preference_folds.open(panel), "{panel:?} starts shut");
@@ -130,25 +135,26 @@ fn the_card_draws_each_control_once_and_none_of_a_shut_panel() {
     }
 }
 
-/// The browser build's card is INTERFACE SIZE alone: nothing else in it
-/// does anything there (`app/in_browser.rs`).
+/// The browser build's card is NAVIGATION and INTERFACE SIZE: nothing else
+/// in it does anything there (`app/in_browser.rs`).
 #[test]
-fn the_browser_s_card_is_the_interface_size_alone() {
-    if stands_down("the_browser_s_card_is_the_interface_size_alone") {
+fn the_browser_s_card_is_navigation_and_the_interface_size() {
+    if stands_down("the_browser_s_card_is_navigation_and_the_interface_size") {
         return;
     }
     let mut app = app();
     update(&mut app, Message::PreferencesOpened);
     app.update_settings.skip_build = Some(42);
+    let in_a_browser = [PreferencesPanel::Navigation, PreferencesPanel::InterfaceSize];
     let tips = said_by([app.preferences_card_in(true)]);
     for panel in PreferencesPanel::ALL {
-        let wanted = usize::from(panel == PreferencesPanel::InterfaceSize);
+        let wanted = usize::from(in_a_browser.contains(&panel));
         assert_eq!(count(&tips, panel.title()), wanted, "{panel:?}'s heading in the browser");
         assert_eq!(panel.listed(true), wanted == 1, "{panel:?}");
         assert!(panel.listed(false), "{panel:?} is not drawn on the desktop");
     }
     for (panel, tip) in ONE_OF_EACH {
-        let wanted = usize::from(panel == PreferencesPanel::InterfaceSize);
+        let wanted = usize::from(in_a_browser.contains(&panel));
         assert_eq!(count(&tips, tip), wanted, "{tip:?} in the browser");
     }
     let offer = "Offer it again";

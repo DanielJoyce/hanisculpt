@@ -86,7 +86,7 @@ impl Hani {
             // replace it with: see `app/let_go.rs`.
             PendingAction::Open => {
                 self.let_the_document_go(LetGoFor::AFile);
-                Task::perform(pick_project_to_open(), Message::OpenChosen)
+                Task::perform(pick_project_to_open(self.last_folder.clone()), Message::OpenChosen)
             }
             PendingAction::OpenRecent(path) => {
                 self.open_project(&path);
@@ -108,7 +108,7 @@ impl Hani {
             }
             PendingAction::Import => {
                 self.let_the_document_go(LetGoFor::AFile);
-                Task::perform(pick_mesh_to_import(), Message::ImportChosen)
+                Task::perform(pick_mesh_to_import(self.last_folder.clone()), Message::ImportChosen)
             }
             PendingAction::ImportRead(read) => {
                 if let Some(Ok(imported)) = read.take() {
@@ -221,7 +221,10 @@ impl Hani {
                 Some(path) => self.save_and_go_on(path),
                 // No file yet, so ask for one. The prompt stays up until the
                 // dialog comes back, which is what `SavedThenContinue` settles.
-                None => Task::perform(pick_project_to_save(), Message::SavedThenContinue),
+                None => Task::perform(
+                    pick_project_to_save(self.last_folder.clone()),
+                    Message::SavedThenContinue,
+                ),
             },
         }
     }
