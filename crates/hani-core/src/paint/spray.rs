@@ -38,13 +38,12 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use super::field::{PaintField, bricks_between};
+use super::field::{bricks_between, can_hold_paint, each_paintable};
 use super::mirror::Asks;
 use super::stroke::{Pigment, laid};
-use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
+use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::brush::{BrushDirection, Stamp, Symmetry};
 use crate::mask::free;
-use crate::surface::gradient;
 use crate::volume::Volume;
 use crate::volume::plan::Visit;
 
@@ -193,10 +192,7 @@ impl Volume {
             .into_par_iter()
             .filter_map(|(coord, near)| {
                 let alone = near.len() == 1;
-                let values = match self.brick(coord)? {
-                    Brick::Uniform(value) if !PaintField::paintable(*value) => return None,
-                    brick => brick,
-                };
+                self.brick(coord).filter(|field| can_hold_paint(field))?;
                 let origin = coord.origin();
                 let (lo, hi) = near
                     .iter()
@@ -204,53 +200,34 @@ impl Volume {
                 let (from, to) = (lo.max(origin), hi.min(coord.max_voxel()));
                 let mut take = vec![0.0_f32; BRICK_VOXELS];
                 let mut any = false;
-                for z in from.z..=to.z {
-                    for y in from.y..=to.y {
-                        for x in from.x..=to.x {
-                            let voxel = IVec3::new(x, y, z);
-                            let local = voxel - origin;
-                            let index =
-                                brick_index(local.x as usize, local.y as usize, local.z as usize);
-                            let distance = match values {
-                                Brick::Uniform(value) => *value,
-                                Brick::Dense(data) => data[index],
-                            };
-                            if !PaintField::paintable(distance) {
-                                continue;
+                each_paintable(self.bricks(), coord, from, to, |voxel, index, slope| {
+                    // Read once, and only of a voxel a spray reaches.
+                    let mut read = None;
+                    let mut amount = 0.0_f32;
+                    // The puff being asked, and its strongest yet.
+                    let (mut puff, mut strongest) = (0, 0.0_f32);
+                    for twin in &near {
+                        // Alone, its box is the one walked.
+                        if !alone && !twin.holds(voxel) {
+                            continue;
+                        }
+                        if let Some(off) = twin.off_squared(voxel, voxel_size) {
+                            let slope = *read.get_or_insert_with(|| slope.read());
+                            let spot = twin.spray.spot(off.sqrt());
+                            let takes = twin.amount * spot * twin.facing(slope);
+                            if twin.puff != puff {
+                                amount += strongest;
+                                (puff, strongest) = (twin.puff, 0.0);
                             }
-                            // Of the stored field, six voxels, where the
-                            // trilinear gradient blends forty-eight. Asked
-                            // once, and only of a voxel a spray reaches.
-                            let mut slope = None;
-                            let mut amount = 0.0_f32;
-                            // The puff being asked, and its strongest yet.
-                            let (mut puff, mut strongest) = (0, 0.0_f32);
-                            for twin in &near {
-                                // Alone, its box is the one walked.
-                                if !alone && !twin.holds(voxel) {
-                                    continue;
-                                }
-                                if let Some(off) = twin.off_squared(voxel, voxel_size) {
-                                    let slope = *slope.get_or_insert_with(|| {
-                                        gradient(|at| self.sample_voxel(at), voxel)
-                                    });
-                                    let spot = twin.spray.spot(off.sqrt());
-                                    let takes = twin.amount * spot * twin.facing(slope);
-                                    if twin.puff != puff {
-                                        amount += strongest;
-                                        (puff, strongest) = (twin.puff, 0.0);
-                                    }
-                                    strongest = strongest.max(takes.min(1.0));
-                                }
-                            }
-                            amount += strongest;
-                            if amount > 1e-4 {
-                                take[index] = amount;
-                                any = true;
-                            }
+                            strongest = strongest.max(takes.min(1.0));
                         }
                     }
-                }
+                    amount += strongest;
+                    if amount > 1e-4 {
+                        take[index] = amount;
+                        any = true;
+                    }
+                });
                 any.then_some(Visit { coord, lo: from, hi: to, state: (take, 0) })
             })
             .collect();

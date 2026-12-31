@@ -122,11 +122,7 @@ impl Volume {
     /// The bricks of the body that can hold paint: every brick of its field
     /// that is not wholly beyond the surface's band. What a coat covers.
     pub fn paintable_bricks(&self) -> impl Iterator<Item = BrickCoord> + '_ {
-        self.brick_coords().filter(|coord| match self.brick(*coord) {
-            Some(crate::brick::Brick::Uniform(value)) => {
-                super::field::PaintField::paintable(*value)
-            }
-            _ => true,
-        })
+        self.brick_coords()
+            .filter(|coord| self.brick(*coord).is_some_and(super::field::can_hold_paint))
     }
 }
