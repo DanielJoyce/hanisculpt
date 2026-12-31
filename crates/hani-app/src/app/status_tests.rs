@@ -127,9 +127,10 @@ fn what_is_said_after_that_something_waits_is_left() {
 /// Who asks the words of a status line in `code`: what comes after a read of them asks
 /// something.
 fn who_asks_the_words(code: &str) -> Vec<String> {
-    let code: String = code.split_whitespace().collect();
+    let code = on_one_line(code);
     let mut found = Vec::new();
-    for read in READS {
+    // Written into other words first, with `format!`.
+    for read in READS.into_iter().chain([",self.status)", ",app.status)"]) {
         for (at, _) in code.match_indices(read) {
             let after = &code[at + read.len()..];
             if ["==", "!=", ".", "[", "asstr"].iter().any(|asks| after.starts_with(asks)) {
@@ -140,15 +141,29 @@ fn who_asks_the_words(code: &str) -> Vec<String> {
     found
 }
 
+/// `code` wherever its lines are broken.
+fn on_one_line(code: &str) -> String {
+    code.split_whitespace().collect()
+}
+
+/// Whether `code` comes by the words at all, whatever it does with them.
+fn reads_the_words(code: &str) -> bool {
+    let code = on_one_line(code);
+    ["status.words()", "status.to_string()", "status_line()", "status_shown()"]
+        .iter()
+        .any(|read| code.contains(read))
+}
+
 /// How the application comes by the words of the status line.
 const READS: [&str; 4] =
     ["status.words()", "status.to_string()", "status_line().0", "status_shown().0"];
 
-/// The files that read the words themselves, and not a copy to pass on: to
-/// draw them, and to put them in the bug report's trail. Another is asked to
+/// The files that come by the words as text: to draw them, for the bug report,
+/// for the name of an undo and for what an export came to. Another is asked to
 /// be written here, since what is done with the words once they are in a
 /// variable is not seen by [`who_asks_the_words`].
-const READERS: [&str; 2] = ["app/diagnostics.rs", "app/said.rs"];
+const READERS: [&str; 5] =
+    ["app/cards.rs", "app/diagnostics.rs", "app/exporting.rs", "app/outliner.rs", "app/said.rs"];
 
 #[test]
 fn nothing_is_decided_by_the_words_of_a_status() {
@@ -159,7 +174,7 @@ fn nothing_is_decided_by_the_words_of_a_status() {
         let file = file.to_string_lossy().replace('\\', "/");
         let found = who_asks_the_words(&code);
         assert!(found.is_empty(), "{file}: ask the kind, or `Status::is`: {found:?}");
-        if code.contains("status.words()") {
+        if reads_the_words(&code) {
             readers.push(file.split("/src/").last().unwrap_or(&file).to_string());
         }
     }
@@ -170,7 +185,15 @@ fn nothing_is_decided_by_the_words_of_a_status() {
         "if self.status\n    .to_string()\n    .starts_with(\"no\") {}",
         "if app.status.words() == READING {}",
         "let failed = self.status_shown().0.contains(\"could not\");",
+        "if format!(\"{}\", self.status).contains(\"could not\") {}",
     ] {
         assert_eq!(who_asks_the_words(asks).len(), 1, "not seen: {asks}");
+    }
+    for reads in [
+        "let words = self.status\n    .words();",
+        "let words = self.status.to_string();",
+        "let (words, _) = self.status_line();",
+    ] {
+        assert!(reads_the_words(reads), "not seen: {reads}");
     }
 }
