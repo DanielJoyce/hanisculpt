@@ -100,6 +100,7 @@ struct Sink {
 /// starting. Each caller says the difference between "matching" and
 /// "receiving" in its own panel instead.
 pub fn pump(usage_page: u32, usage: u32, on_sample: impl Fn(Sample) + 'static) {
+    // SAFETY: a null allocator is the default one, and no option is asked for.
     let manager = unsafe { IOHIDManagerCreate(std::ptr::null(), 0) };
     if manager.is_null() {
         return;
@@ -114,9 +115,15 @@ pub fn pump(usage_page: u32, usage: u32, on_sample: impl Fn(Sample) + 'static) {
         ),
         (CFString::new("DeviceUsage").as_CFType(), CFNumber::from(usage as i32).as_CFType()),
     ]);
-    unsafe { IOHIDManagerSetDeviceMatching(manager, matching.as_CFTypeRef() as *const c_void) };
+    // SAFETY: the manager was made above and is not null; the dictionary is a
+    // live `CFDictionary`, which the manager retains.
+    unsafe { IOHIDManagerSetDeviceMatching(manager, matching.as_CFTypeRef()) };
 
     let sink = Box::into_raw(Box::new(Sink { on_sample: Box::new(on_sample) }));
+    // SAFETY: the manager as above. `on_value` has the signature the call asks
+    // for and is handed `sink`, which is never freed (see [`Sink`]). The run
+    // loop is this thread's own, alive as long as the thread, and the mode is a
+    // constant string of Core Foundation's.
     unsafe {
         IOHIDManagerRegisterInputValueCallback(manager, on_value, sink as *mut c_void);
         IOHIDManagerScheduleWithRunLoop(
@@ -128,7 +135,11 @@ pub fn pump(usage_page: u32, usage: u32, on_sample: impl Fn(Sample) + 'static) {
     // kIOHIDOptionsTypeNone. A non-zero return is a device this process is not
     // allowed to open, which on a Mac means Input Monitoring has not been
     // granted -- silent here, and visible in the panel as "none has reported".
+    // SAFETY: the manager as above.
     if unsafe { IOHIDManagerOpen(manager, 0) } != 0 {
+        // SAFETY: the one reference `IOHIDManagerCreate` gave, let go once and
+        // not used after. This thread's run loop, which it is scheduled with, is
+        // never run, so `on_value` is not called.
         unsafe { CFRelease(manager as *const c_void) };
         return;
     }
@@ -146,17 +157,24 @@ extern "C" fn on_value(
     if context.is_null() || value.is_null() {
         return;
     }
+    // SAFETY: a value IOKit is handing over, not null, alive until this returns.
     let element = unsafe { IOHIDValueGetElement(value) };
     if element.is_null() {
         return;
     }
-    let sample = Sample {
-        page: unsafe { IOHIDElementGetUsagePage(element) },
-        usage: unsafe { IOHIDElementGetUsage(element) },
-        value: unsafe { IOHIDValueGetIntegerValue(value) } as i64,
-        minimum: unsafe { IOHIDElementGetLogicalMin(element) } as i64,
-        maximum: unsafe { IOHIDElementGetLogicalMax(element) } as i64,
+    // SAFETY: the value as above, and its element, not null and owned by the
+    // device, which outlives the value. Each call reads a number out of one.
+    let sample = unsafe {
+        Sample {
+            page: IOHIDElementGetUsagePage(element),
+            usage: IOHIDElementGetUsage(element),
+            value: IOHIDValueGetIntegerValue(value) as i64,
+            minimum: IOHIDElementGetLogicalMin(element) as i64,
+            maximum: IOHIDElementGetLogicalMax(element) as i64,
+        }
     };
+    // SAFETY: the context `pump` registered, a `Sink` that is never freed, only
+    // ever read, and only on the thread that made it, whose run loop this is.
     let sink = unsafe { &*(context as *const Sink) };
     (sink.on_sample)(sample);
 }

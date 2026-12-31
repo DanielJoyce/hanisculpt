@@ -244,10 +244,8 @@ as it was. A number typed and not entered is not in use yet.
   - The mask: *Lazy*, *Size from pressure* and *Stamp*.
   - Fill: the size, the falloff, the pattern, *Size from pressure* and
     the mirror planes.
-  - The airbrush: the falloff, the pattern, *Size from pressure* and the
-    mirror planes.
-  - A decal: the falloff, the pattern and *Size from pressure*, and the
-    opacity unless it lays the paint in hand.
+  - The airbrush: the falloff and the pattern.
+  - A decal: the falloff, the pattern and *Size from pressure*.
   - A stamp pressed once: it is its picture's own size, so the size,
     strength, falloff, pattern, *Lazy* and *Size from pressure*. Pressed
     along the stroke, the strength, falloff, pattern and *Size from

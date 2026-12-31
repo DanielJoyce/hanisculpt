@@ -290,11 +290,8 @@ pub(super) enum ToolInHand {
     },
     Fill,
     Airbrush,
-    /// A decal; `as_stamp` when it lays the paint in hand through the
-    /// picture, and not the picture's own colours.
-    Decal {
-        as_stamp: bool,
-    },
+    /// A decal, in its own colours or as a stamp.
+    Decal,
     /// The stamp, set down once (Along 0).
     Stamp,
     /// The stamp set down along the stroke.
@@ -413,15 +410,19 @@ impl ToolInHand {
             // A Fill floods the region under the press with the opacity.
             ToolInHand::Fill => Reads { weight: true, lazy: true, ..nothing },
             // `app/airbrush.rs`: a cone of the radius, no edge of its own
-            // and no pattern. Not mirrored (issue 448).
-            ToolInHand::Airbrush => {
-                Reads { radius: true, weight: true, lazy: true, pressure: true, ..nothing }
-            }
-            // `app/decal.rs`: a dab twice the radius; the opacity only
-            // through a stamp's paint: a picture in its own colours is not
-            // weighed (issue 448).
-            ToolInHand::Decal { as_stamp } => {
-                Reads { radius: true, weight: as_stamp, symmetry: true, lazy: true, ..nothing }
+            // and no pattern.
+            ToolInHand::Airbrush => Reads {
+                radius: true,
+                weight: true,
+                symmetry: true,
+                size_from_pressure: true,
+                lazy: true,
+                pressure: true,
+                ..nothing
+            },
+            // `app/decal.rs`: a dab twice the radius, by the opacity.
+            ToolInHand::Decal => {
+                Reads { radius: true, weight: true, symmetry: true, lazy: true, ..nothing }
             }
             // The picture's own size, set down once where pressed.
             ToolInHand::Stamp => Reads { symmetry: true, stamp: true, ..nothing },
@@ -554,7 +555,7 @@ impl Hani {
             BrushKind::Paint => match self.catch.kind {
                 PaintTouch::Fill => ToolInHand::Fill,
                 PaintTouch::Airbrush => ToolInHand::Airbrush,
-                PaintTouch::Decal => ToolInHand::Decal { as_stamp: self.painting.decal.as_stamp },
+                PaintTouch::Decal => ToolInHand::Decal,
                 PaintTouch::Loaded
                 | PaintTouch::Drybrush
                 | PaintTouch::Sponge
@@ -850,8 +851,6 @@ pub(super) mod why {
     pub(in crate::app) const FILL_HAS_NO_RADIUS: &str = "A Fill floods the region under the press";
     pub(in crate::app) const STAMP_HAS_NO_RADIUS: &str =
         "A stamp set down once is as big as its drag";
-    pub(in crate::app) const OWN_COLOURS_UNWEIGHED: &str =
-        "A decal in its own colours lays them as they are";
     pub(in crate::app) const VARNISH_UNWEIGHED: &str =
         "A varnish goes on and comes off at full strength";
     pub(in crate::app) const NO_PATTERN_CHOSEN: &str = "Choose a pattern first";
@@ -899,7 +898,6 @@ impl Hani {
             (G::Effect, T::Shape | T::Cable) => why::PART_LAYS_NO_BRUSH,
             (G::Radius, T::Fill) => why::FILL_HAS_NO_RADIUS,
             (G::Radius, T::Stamp) => why::STAMP_HAS_NO_RADIUS,
-            (G::Weight, T::Decal { as_stamp: false }) => why::OWN_COLOURS_UNWEIGHED,
             (
                 G::Lazy,
                 T::Field { laid: true }
