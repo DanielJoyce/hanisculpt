@@ -264,6 +264,8 @@ use status::Status;
 mod refused_project;
 // The words for a mesh that is not imported. See `app/refused_mesh.rs`.
 pub(crate) mod refused_mesh;
+// And for a tool that did nothing. See `app/refused_tools.rs`.
+mod refused_tools;
 // What the guards of `update` ask of a message, for every message, in one
 // place. See `app/message_class.rs`.
 mod message_class;

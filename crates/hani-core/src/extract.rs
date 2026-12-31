@@ -113,15 +113,6 @@ pub enum ExtractError {
     TooThin(f32),
 }
 
-impl std::fmt::Display for ExtractError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ExtractError::NothingMasked => write!(f, "nothing is masked"),
-            ExtractError::TooThin(mm) => write!(f, "a plate thinner than {mm:.2} mm"),
-        }
-    }
-}
-
 /// How much further off than the stored value says, in voxels, the reach may
 /// find the surface for the value to be believed. More than the reach is out
 /// by in a body whose field is a distance and which has no inner corners: its

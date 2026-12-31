@@ -33,6 +33,7 @@ use super::cache::{Cache, bounds};
 #[cfg(test)]
 use super::library::Library;
 use super::library::{self, BuiltInItem, Kind, Located, Wanted};
+use super::refused_tools;
 use crate::sha256::Hash;
 
 /// The longest a map's name is, in bytes.
@@ -127,7 +128,7 @@ pub(super) fn read_bytes(bytes: &[u8]) -> Result<VectorMap, String> {
             vectors.push(picture.pixels[y * step * picture.width + x * step]);
         }
     }
-    VectorMap::from_vectors(width, height, &vectors).map_err(|why| why.to_string())
+    VectorMap::from_vectors(width, height, &vectors).map_err(refused_tools::map)
 }
 
 /// A map file read, to know that it is one: the name it would be kept
@@ -145,7 +146,8 @@ fn read(file_name: &str, bytes: &[u8]) -> Result<(MapName, Relief), String> {
     let map = read_bytes(bytes).map_err(|why| {
         crate::files::Refused::Undecoded { name: file_name.to_string(), why }.to_string()
     })?;
-    let shape = Relief::of(&map).map_err(|why| format!("{}: {why}", name.as_str()))?;
+    let shape = Relief::of(&map)
+        .map_err(|why| format!("{}: {}", name.as_str(), refused_tools::map(why)))?;
     Ok((name, shape))
 }
 
@@ -249,7 +251,8 @@ fn shape_of(map: MapOf, located: Option<Located>, wanted: Wanted) -> Result<Arc<
         }
     };
     let shaped = |read: &VectorMap| {
-        let shape = Relief::of(read).map_err(|why| format!("{}: {why}", map.label()))?;
+        let shape = Relief::of(read)
+            .map_err(|why| format!("{}: {}", map.label(), refused_tools::map(why)))?;
         Ok(Arc::new(shape))
     };
     let Some(located) = located else {
