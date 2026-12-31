@@ -56,6 +56,7 @@ use super::library;
 use super::models::{self, Asking, MOST_MODELS, Model, SIMPLE_SHAPES};
 use super::presets::{Preset, Presets};
 use super::read_room::ReadRoom;
+use super::status::Status;
 use super::{Hani, MapName};
 use crate::message::{AddMessage, Message, ModelsMessage, StudioMessage};
 use crate::sha256::Hash;
@@ -294,12 +295,12 @@ impl Hani {
             ModelsMessage::NewBrush => self.new_insert_brush(),
             ModelsMessage::BodyAdded => {
                 if let Err(why) = self.add_the_body() {
-                    self.status = why;
+                    self.status = Status::refused(why);
                 }
             }
             ModelsMessage::FileRequested => {
                 if let Err(why) = self.own_group() {
-                    self.status = why;
+                    self.status = Status::refused(why);
                     return iced::Task::none();
                 }
                 return iced::Task::perform(pick(self.read_room()), |taken| {
@@ -308,14 +309,14 @@ impl Hani {
             }
             ModelsMessage::FileTaken(None) => {}
             ModelsMessage::FileTaken(Some(Err(why))) => {
-                self.status = format!("that file cannot be a model: {why}");
+                self.status = Status::refused(format!("that file cannot be a model: {why}"));
             }
             ModelsMessage::FileTaken(Some(Ok(name))) => self.put_in_group(Model::Kept(name)),
             ModelsMessage::PictureWanted(name) => self.picture_wanted(name),
             ModelsMessage::Made { name, number, made } => self.model_made(name, number, made),
             ModelsMessage::Removed => {
                 if let Err(why) = self.remove_in_hand() {
-                    self.status = why;
+                    self.status = Status::refused(why);
                 }
             }
             ModelsMessage::Named(name) => {
@@ -323,7 +324,7 @@ impl Hani {
             }
             ModelsMessage::Renamed => {
                 if let Err(why) = self.rename_in_hand() {
-                    self.status = why;
+                    self.status = Status::refused(why);
                 }
             }
         }
@@ -351,13 +352,13 @@ impl Hani {
         let name = match self.studio.presets.new_name(&self.places, &self.studio.preset_name) {
             Ok(name) => name,
             Err(refused) => {
-                self.status = refused.to_string();
+                self.status = Status::refused(refused.to_string());
                 return;
             }
         };
         let preset = Preset::insert_brush(&name);
         if !self.studio.presets.put(preset.clone()) {
-            self.status = "no room for another brush: forget one first".to_string();
+            self.status = Status::refused("no room for another brush: forget one first");
             return;
         }
         let written = Presets::write(&self.places, &preset);
@@ -368,8 +369,8 @@ impl Hani {
             drop(self.studio_changed(StudioMessage::PresetChosen(at)));
         }
         self.status = match written {
-            Ok(()) => format!("insert brush made: {name}"),
-            Err(why) => crate::files::not_kept(&name, why),
+            Ok(()) => Status::told(format!("insert brush made: {name}")),
+            Err(why) => Status::refused(crate::files::not_kept(&name, why)),
         };
     }
 
@@ -396,7 +397,10 @@ impl Hani {
         let name = match self.own_group() {
             Ok(group) => group.name.clone(),
             Err(why) => {
-                self.status = format!("{} is kept, but not in a brush: {why}", model.label());
+                self.status = Status::refused(format!(
+                    "{} is kept, but not in a brush: {why}",
+                    model.label()
+                ));
                 return;
             }
         };
@@ -405,7 +409,8 @@ impl Hani {
         };
         if !group.models.contains(&model) {
             if group.models.len() >= MOST_MODELS {
-                self.status = format!("{name} holds as many models as a brush can");
+                self.status =
+                    Status::refused(format!("{name} holds as many models as a brush can"));
                 return;
             }
             group.models.push(model);
@@ -413,8 +418,8 @@ impl Hani {
         let written = self.keep_group();
         self.add_changed(AddMessage::Chosen(Some(insert_of(model))));
         self.status = match written {
-            Ok(()) => format!("{} added to {name}", model.label()),
-            Err(why) => format!("{} added to {name}; {why}", model.label()),
+            Ok(()) => Status::told(format!("{} added to {name}", model.label())),
+            Err(why) => Status::refused(format!("{} added to {name}; {why}", model.label())),
         };
     }
 
@@ -439,8 +444,8 @@ impl Hani {
         let written = self.keep_group();
         self.add_changed(AddMessage::Chosen(Some(next.map_or(Insert::Nothing, insert_of))));
         self.status = match written {
-            Ok(()) => format!("{} taken out of {name}", model.label()),
-            Err(why) => format!("{} taken out of {name}; {why}", model.label()),
+            Ok(()) => Status::told(format!("{} taken out of {name}", model.label())),
+            Err(why) => Status::refused(format!("{} taken out of {name}; {why}", model.label())),
         };
         Ok(())
     }
@@ -472,8 +477,10 @@ impl Hani {
         let written = self.keep_group();
         self.add_changed(AddMessage::Chosen(Some(insert_of(renamed))));
         self.status = match written {
-            Ok(()) => format!("{} is called {} now", from.as_str(), to.as_str()),
-            Err(why) => format!("{} is called {} now; {why}", from.as_str(), to.as_str()),
+            Ok(()) => Status::told(format!("{} is called {} now", from.as_str(), to.as_str())),
+            Err(why) => {
+                Status::refused(format!("{} is called {} now; {why}", from.as_str(), to.as_str()))
+            }
         };
         Ok(())
     }

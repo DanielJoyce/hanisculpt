@@ -39,6 +39,7 @@ use iced::{Alignment, Element, Length, Task};
 use super::let_go::LetGoFor;
 use super::panel::{Reply, question_card};
 use super::saving::SaveTo;
+use super::status::Status;
 use super::top_card::Page;
 use super::{Hani, PROJECT_EXTENSION, PendingAction};
 use crate::message::{AfterFetch, Message, ShelfMessage};
@@ -212,7 +213,10 @@ impl Hani {
         match self.project_bytes() {
             Ok(bytes) => self.begin_store(name, bytes, if_taken, go_on),
             Err(why) => {
-                self.status = format!("could not save {}: {why}", crate::files::shown(&name));
+                self.status = Status::refused(format!(
+                    "could not save {}: {why}",
+                    crate::files::shown(&name)
+                ));
                 Task::none()
             }
         }
@@ -237,12 +241,13 @@ impl Hani {
             ShelfMessage::Listed(Ok(stored)) => self.shelf.stored = stored,
             ShelfMessage::Listed(Err(why)) => {
                 self.shelf.stored.clear();
-                self.status = format!("could not list what this browser keeps: {why}");
+                self.status =
+                    Status::refused(format!("could not list what this browser keeps: {why}"));
             }
             ShelfMessage::NameTyped(name) => self.shelf.name = name,
             ShelfMessage::SaveHere => match fit_name(&self.shelf.name) {
                 Some(name) => return self.keep(name, IfTaken::Ask, false),
-                None => self.status = "could not save: give the sculpt a name".into(),
+                None => self.status = Status::refused("could not save: give the sculpt a name"),
             },
             ShelfMessage::Saved { name, result } => {
                 if result.is_ok() {
@@ -291,14 +296,16 @@ impl Hani {
                         AfterFetch::Download => self.hand_over(&file, &found.bytes),
                     },
                     Ok(None) => {
-                        self.status = format!(
+                        self.status = Status::refused(format!(
                             "could not open {}: it is not kept here",
                             crate::files::shown(&name)
-                        )
+                        ))
                     }
                     Err(why) => {
-                        self.status =
-                            format!("could not read {}: {why}", crate::files::shown(&name))
+                        self.status = Status::refused(format!(
+                            "could not read {}: {why}",
+                            crate::files::shown(&name)
+                        ))
                     }
                 }
             }
@@ -326,12 +333,16 @@ impl Hani {
                         if !self.saves.go_to(&SaveTo::Browser(name.clone())) {
                             self.deleting_in_browser(&name);
                         }
-                        self.status =
-                            format!("deleted {} from this browser", crate::files::shown(&name))
+                        self.status = Status::told(format!(
+                            "deleted {} from this browser",
+                            crate::files::shown(&name)
+                        ))
                     }
                     Err(why) => {
-                        self.status =
-                            format!("could not delete {}: {why}", crate::files::shown(&name))
+                        self.status = Status::refused(format!(
+                            "could not delete {}: {why}",
+                            crate::files::shown(&name)
+                        ))
                     }
                 }
                 return self.shelf_listed();
@@ -344,8 +355,10 @@ impl Hani {
                 match self.project_bytes() {
                     Ok(bytes) => self.hand_over(&format!("{name}.{PROJECT_EXTENSION}"), &bytes),
                     Err(why) => {
-                        self.status =
-                            format!("could not save {}: {why}", crate::files::shown(&name))
+                        self.status = Status::refused(format!(
+                            "could not save {}: {why}",
+                            crate::files::shown(&name)
+                        ))
                     }
                 }
             }
@@ -382,8 +395,10 @@ impl Hani {
         let to = self.places.data_file(file).unwrap_or_else(|| file.into());
         let written = crate::files::replace(&to, |out| out.write_all(bytes));
         self.status = match written {
-            Ok(()) => format!("saved {} to the computer", crate::files::shown(file)),
-            Err(error) => format!("could not save {}: {error}", crate::files::shown(file)),
+            Ok(()) => Status::told(format!("saved {} to the computer", crate::files::shown(file))),
+            Err(error) => {
+                Status::refused(format!("could not save {}: {error}", crate::files::shown(file)))
+            }
         };
     }
 

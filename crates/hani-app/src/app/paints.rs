@@ -11,6 +11,7 @@ use iced::widget::{button, checkbox, column, row, text};
 use iced::{Element, Length};
 
 use super::Hani;
+use super::status::Status;
 use crate::message::{Message, PaintTouch, PanelSection, TouchSetting};
 use crate::theme;
 
@@ -252,7 +253,7 @@ impl Hani {
             poured.refused = Some((past, area));
         }
         let at_the_limit = poured.at_the_limit;
-        let stands = !poured.said.is_empty() && poured.said == self.status;
+        let stands = poured.said.is(&self.status);
         let did = (poured.voxels > 0).then(|| format!("filled {} voxels", poured.voxels));
         let refused = match filled.ended {
             Ended::PastTheCeiling(past) => Some(super::ceiling::past_words("the fill", past)),
@@ -267,14 +268,16 @@ impl Hani {
                 )
             }),
         };
-        self.status = match (did, refused) {
-            (Some(did), Some(refused)) => format!("{did}; {refused}"),
-            (Some(said), None) | (None, Some(said)) => said,
-            // Off what stopped it, with nothing filled.
-            (None, None) if stands => String::new(),
-            (None, None) => return,
-        };
-        self.painting.poured.said.clone_from(&self.status);
+        let said = Status::joined([
+            did.map_or_else(Status::default, Status::told),
+            refused.map_or_else(Status::default, Status::refused),
+        ]);
+        // Off what stopped it, with nothing filled, its last line goes.
+        if said.is_none() && !stands {
+            return;
+        }
+        self.status = said;
+        self.painting.poured.said = self.status.clone();
     }
 
     /// TOUCH, on Paint's Tool tab under PAINT IN HAND while the paint brush

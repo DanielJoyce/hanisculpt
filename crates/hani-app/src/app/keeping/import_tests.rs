@@ -16,7 +16,7 @@ fn import(app: &mut Hani, files: &[&str]) -> String {
     let headed = |text: &&str| Ok(("a.brush".to_string(), format!("format = 1\n{text}")));
     let read = files.iter().map(headed).collect();
     drop(app.update(Message::Studio(StudioMessage::BrushImported(Some(read)))));
-    app.status.clone()
+    app.status.to_string()
 }
 
 /// Every file of the brushes' directory, and what is in it.

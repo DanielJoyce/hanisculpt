@@ -19,6 +19,7 @@ use iced::widget::{button, checkbox, column, container, row, text};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
+use super::status::Status;
 use crate::message::{CoatColour, CoatsMessage, Message, PanelSection};
 use crate::theme;
 
@@ -185,15 +186,15 @@ impl Hani {
         let layers = self.doc.active_volume().layers();
         let before = super::layers::Before::Added(layers.metas(), layers.active_id());
         if !(coat.lay)(self.doc.active_volume_mut()) {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "no room for the {name}: a body holds {} layers at most",
                 hani_core::paint::layers::MAX_LAYERS
-            );
+            ));
             return;
         }
         // The layers the coat added, which is all undoing it takes out.
         let done = format!("laid a {name}");
-        self.status = done.clone();
+        self.status = Status::told(done.clone());
         self.push_layers_entry(body, before, None, &done);
         self.remesh_dirty();
     }

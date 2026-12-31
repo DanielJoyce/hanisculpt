@@ -449,11 +449,11 @@ fn a_sculpt_opened_again_waits_for_the_memory() {
     };
 
     let mut app = refused();
-    app.status = "untouched".into();
+    app.status = crate::app::status::Status::told("untouched");
     app.go_on_with_the_resume(begun + Duration::from_millis(500));
     assert_eq!(app.resume_due(), Some(at(1)), "tried before its time");
     app.go_on_with_the_resume(at(1));
-    assert_eq!((app.status.as_str(), app.resume_due()), ("untouched", Some(at(2))));
+    assert_eq!((app.status.words(), app.resume_due()), ("untouched", Some(at(2))));
     with_spare(&mut app, || Some(64 * GIB));
     app.go_on_with_the_resume(at(2));
     assert_eq!(app.project_path.as_ref(), Some(&path), "it did not open: {}", app.status);

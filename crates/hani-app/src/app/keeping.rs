@@ -57,6 +57,7 @@ use hani_core::BrushKind;
 use super::Hani;
 use super::adding::Kind;
 use super::presets::{Place, Preset, Presets};
+use super::status::Status;
 use crate::message::{KeepMessage, Message, StudioMessage, Workspace};
 use crate::theme;
 
@@ -258,25 +259,29 @@ impl Hani {
                 let keeps_its_sort = taken.keeps_its_sort();
                 let (from, preset) = (taken.preset, taken.saved);
                 if preset.add.is_some_and(|setup| setup.what == super::adding::Kind::Body) {
-                    self.status = "a copy of a body cannot be kept as a brush: the body is this \
-                                   document's"
-                        .to_string();
+                    self.status = Status::refused(
+                        "a copy of a body cannot be kept as a brush: the body is this \
+                                   document's",
+                    );
                     return;
                 }
                 // A kept brush keeps what it does. See [`Sort`].
                 if !keeps_its_sort {
-                    self.status = format!("not saved: {} is another kind of brush", from.name);
+                    self.status = Status::refused(format!(
+                        "not saved: {} is another kind of brush",
+                        from.name
+                    ));
                     return;
                 }
                 if !self.studio.presets.put(preset.clone()) {
-                    self.status = "no room for another brush: forget one first".to_string();
+                    self.status = Status::refused("no room for another brush: forget one first");
                     return;
                 }
                 self.kept_as.from = Some(from.name.clone());
                 self.numbers_kept();
                 self.status = match Presets::write(&self.places, &preset) {
-                    Ok(()) => format!("brush saved: {}", from.name),
-                    Err(why) => crate::files::not_kept(&from.name, why),
+                    Ok(()) => Status::told(format!("brush saved: {}", from.name)),
+                    Err(why) => Status::refused(crate::files::not_kept(&from.name, why)),
                 };
             }
             KeepMessage::SaveAsOpened => {
@@ -313,7 +318,7 @@ impl Hani {
                     self.taking_up_again(says, |app| {
                         drop(app.studio_changed(StudioMessage::PresetChosen(at)));
                     });
-                    self.status = format!("brush back as it was kept: {}", from.name);
+                    self.status = Status::told(format!("brush back as it was kept: {}", from.name));
                 }
             }
         }
@@ -326,32 +331,33 @@ impl Hani {
     /// for a brush that was kept.
     pub(super) fn keep_as_new(&mut self, typed: &str) -> bool {
         if !self.keeps_here() {
-            self.status = "a brush kept in Transform is one that adds".to_string();
+            self.status = Status::refused("a brush kept in Transform is one that adds");
             return false;
         }
         let name = match self.studio.presets.new_name(&self.places, typed) {
             Ok(name) => name,
             Err(refused) => {
-                self.status = refused.to_string();
+                self.status = Status::refused(refused.to_string());
                 return false;
             }
         };
         let preset = self.preset_now(name.clone());
         if preset.add.is_some_and(|setup| setup.what == Kind::Body) {
-            self.status = "a copy of a body cannot be kept as a brush: the body is this document's"
-                .to_string();
+            self.status = Status::refused(
+                "a copy of a body cannot be kept as a brush: the body is this document's",
+            );
             return false;
         }
         if !self.studio.presets.put(preset.clone()) {
-            self.status = "no room for another brush: forget one first".to_string();
+            self.status = Status::refused("no room for another brush: forget one first");
             return false;
         }
         // It is what is in hand.
         self.kept_as.from = Some(name.clone());
         self.numbers_kept();
         self.status = match Presets::write(&self.places, &preset) {
-            Ok(()) => format!("brush kept: {name}"),
-            Err(why) => crate::files::not_kept(&name, why),
+            Ok(()) => Status::told(format!("brush kept: {name}")),
+            Err(why) => Status::refused(crate::files::not_kept(&name, why)),
         };
         true
     }

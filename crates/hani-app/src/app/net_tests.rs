@@ -322,11 +322,11 @@ fn a_net_whose_name_stays_after_it_is_kept_is_not_written_over() {
     let kept = net.with_file_name("autosave-unreadable-1.hani");
     assert_eq!(
         settled.said_at_start(),
-        Some(format!(
+        format!(
             "an autosave from a previous session could not be read; kept as {}; autosaving to {}",
             crate::files::shown_path(&kept),
             crate::files::shown_path(&beside(&net))
-        ))
+        )
     );
     app.net = settled.net;
     stroke_and_autosave(&mut app);
@@ -473,11 +473,11 @@ fn a_net_kept_and_left_at_its_name_is_kept_once_over_three_starts() {
         );
         assert_eq!(
             settled.said_at_start(),
-            Some(format!(
+            format!(
                 "an autosave from a previous session could not be read; kept as {}; autosaving to {}",
                 crate::files::shown_path(&kept),
                 crate::files::shown_path(&beside(&net))
-            )),
+            ),
             "start {start}"
         );
     }

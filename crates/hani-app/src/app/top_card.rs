@@ -30,6 +30,8 @@ pub(crate) enum Page {
     Help,
     /// See `app/about.rs`.
     About,
+    /// Opened from About, and closed back to it. See `app/licence.rs`.
+    Licence,
     /// The sculpts a browser keeps. See `app/shelf.rs`.
     Shelf,
     /// The pen, the SpaceMouse and how the application behaves. See
@@ -91,6 +93,7 @@ cards! {
     Shortcuts,
     Help,
     About,
+    Licence,
     Shelf,
     Preferences,
     /// See `app/designer.rs`.
@@ -116,6 +119,7 @@ impl Hani {
             TopCard::Shortcuts => self.page == Some(Page::Shortcuts),
             TopCard::Help => self.page == Some(Page::Help),
             TopCard::About => self.page == Some(Page::About),
+            TopCard::Licence => self.page == Some(Page::Licence),
             TopCard::Shelf => self.page == Some(Page::Shelf),
             TopCard::Preferences => self.page == Some(Page::Preferences),
             TopCard::Designer => self.painting.designer.is_some(),
@@ -152,6 +156,7 @@ impl Hani {
             TopCard::Shortcuts => Some(self.shortcuts_card()),
             TopCard::Help => Some(self.help_card()),
             TopCard::About => Some(self.about_card()),
+            TopCard::Licence => Some(licence::licence_card()),
             TopCard::Shelf => Some(self.shelf_card()),
             TopCard::Preferences => Some(self.preferences_card()),
             TopCard::Designer => self.designer_card(),
@@ -208,6 +213,7 @@ impl Hani {
             | TopCard::About
             | TopCard::Shelf
             | TopCard::Preferences => self.page = None,
+            TopCard::Licence => self.licence_changed(false),
             TopCard::Delete | TopCard::Merge | TopCard::Split | TopCard::Orient => {
                 self.question = None;
             }

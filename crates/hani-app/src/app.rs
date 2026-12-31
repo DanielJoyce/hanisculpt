@@ -187,6 +187,8 @@ mod revolve;
 mod hollow;
 // Help: Markdown pages in a card. See `app/help.rs`.
 mod help;
+// The licence, read from the About card. See `app/licence.rs`.
+mod licence;
 mod measure;
 mod moving;
 mod overhang;
@@ -242,6 +244,10 @@ mod brush_setup;
 // What an action said, over the prompt of the tool in hand. See
 // `app/said.rs`.
 mod said;
+// The status line: its words, and whether they are a refusal. See
+// `app/status.rs`.
+mod status;
+use status::Status;
 // The words for a refused project file. See `app/refused_project.rs`.
 mod refused_project;
 // What the guards of `update` ask of a message, for every message, in one
@@ -817,7 +823,7 @@ pub struct Hani {
     /// the pick for the ring and the ring itself wait for the last.
     batching: bool,
     /// What the last export or resample did, for the interface to show.
-    status: String,
+    status: Status,
     /// Which blocks of the dock are open in the open workspace, in
     /// `PanelSection::ALL` order. Each workspace keeps its own
     /// (`app/workspace.rs`); none is kept in a file. See `app/folds.rs`.
@@ -892,7 +898,7 @@ pub struct Hani {
     /// depends on remembering to add a line is a trail that goes quietly
     /// incomplete, and the failure is invisible until the one report that
     /// needed it.
-    crumbed_status: String,
+    crumbed_status: Status,
     /// What an action said, which wins over a prompt until the next press.
     /// See `app/said.rs`.
     said: said::Said,
@@ -2333,19 +2339,19 @@ impl Hani {
                             // Stop revert -> notify -> update -> crash -> revert
                             // becoming a loop with a network fetch per cycle.
                             app.update_settings.skip_build = Some(pending.build);
-                            app.status = format!(
+                            app.status = Status::refused(format!(
                                 "build {} would not start, so the build you had is back",
                                 pending.build
-                            );
+                            ));
                             app.keep_update_settings();
                         }
-                        Err(why) => app.status = why.to_string(),
+                        Err(why) => app.status = Status::refused(why.to_string()),
                     },
                     None => {
-                        app.status = format!(
+                        app.status = Status::refused(format!(
                             "build {} would not start, and there is no verified copy to go back to",
                             pending.build
-                        );
+                        ));
                     }
                 }
                 let _ = std::fs::remove_file(&marker);
@@ -2498,7 +2504,7 @@ impl Hani {
             pen: pen::PenTrail::default(),
             pen_buttons: pen_buttons::PenButtonsState::default(),
             batching: false,
-            status: String::new(),
+            status: Status::default(),
             expanded: PanelSection::ALL
                 .map(|which| which.open_by_default(crate::message::Workspace::default())),
             documents: 0,
@@ -2514,7 +2520,7 @@ impl Hani {
             longest_mm: std::cell::OnceCell::new(),
             press_kept: std::cell::Cell::new(false),
             breadcrumbs: crate::breadcrumbs::Breadcrumbs::new(),
-            crumbed_status: String::new(),
+            crumbed_status: Status::default(),
             said: said::Said::default(),
             bug_report: None,
             facts_recorded: false,
@@ -2676,10 +2682,10 @@ impl Hani {
         // **And a crash comes before it**, because it is the rarer message
         // and the one with something to do about it (issue 535). Taken rather
         // than read, so it is said once; see `crash::take_pending`.
-        let mut crash = None;
+        let mut crash = Status::default();
         if let Some(report) = crate::crash::take_pending(&app.places) {
             let crashed = crate::crash::notice(&report);
-            crash = Some(crashed.to_string());
+            crash = Status::refused(crashed);
             // The path goes to the log rather than the status line: it is long
             // enough to wrap the title bar onto two lines, and it is the one
             // part of the message a user does not need in order to act.
@@ -2709,7 +2715,8 @@ impl Hani {
         }
         // All of it, since none of it is said again: the racks first (issue
         // 478), whose file goes on being left out until it is mended.
-        app.status = [unread, crash, net].into_iter().flatten().collect::<Vec<_>>().join("; ");
+        let unread = unread.map_or_else(Status::default, Status::refused);
+        app.status = Status::joined([unread, crash, net]);
         app
     }
 
@@ -2756,14 +2763,14 @@ impl Hani {
     fn record_history(&mut self, before: HistoryStats) {
         if self.history.stats().dropped_bodies > before.dropped_bodies {
             self.let_a_body_go = true;
-            self.status = LET_A_BODY_GO.to_string();
+            self.status = Status::refused(LET_A_BODY_GO);
         }
     }
 
     /// Say it, if a push has noted it, and once.
     fn say_a_body_went(&mut self) {
         if std::mem::take(&mut self.let_a_body_go) {
-            self.status = LET_A_BODY_GO.to_string();
+            self.status = Status::refused(LET_A_BODY_GO);
         }
     }
 
@@ -2786,11 +2793,12 @@ impl Hani {
         match self.history.undo(&mut self.doc, &shown) {
             UndoOutcome::Applied(_) => {
                 self.after_history_step(&before, in_hand);
-                self.status =
-                    step_said("undid", self.history.redo_name()) + &self.hand_said(in_hand);
+                self.status = Status::told(
+                    step_said("undid", self.history.redo_name()) + &self.hand_said(in_hand),
+                );
             }
             UndoOutcome::Refused(node) => self.refuse_history_step("undo", node),
-            UndoOutcome::Nothing => self.status = "nothing to undo".to_string(),
+            UndoOutcome::Nothing => self.status = Status::refused("nothing to undo"),
         }
     }
 
@@ -2813,11 +2821,12 @@ impl Hani {
         match self.history.redo(&mut self.doc, &shown) {
             UndoOutcome::Applied(_) => {
                 self.after_history_step(&before, in_hand);
-                self.status =
-                    step_said("redid", self.history.undo_name()) + &self.hand_said(in_hand);
+                self.status = Status::told(
+                    step_said("redid", self.history.undo_name()) + &self.hand_said(in_hand),
+                );
             }
             UndoOutcome::Refused(node) => self.refuse_history_step("redo", node),
-            UndoOutcome::Nothing => self.status = "nothing to redo".to_string(),
+            UndoOutcome::Nothing => self.status = Status::refused("nothing to redo"),
         }
     }
 
@@ -2911,7 +2920,7 @@ impl Hani {
     /// nothing while it waits.
     fn refuse_history_step(&mut self, verb: &str, node: NodeId) {
         let name = self.doc.node(node).map_or("a hidden body", |node| node.name.as_str());
-        self.status = format!("{verb} would change {name}, which is hidden");
+        self.status = Status::refused(format!("{verb} would change {name}, which is hidden"));
         self.refresh_overlay();
     }
 
@@ -3199,7 +3208,7 @@ impl Hani {
             && !self.exploded()
             && let Err(why) = self.arm_gizmo()
         {
-            self.status = why;
+            self.status = Status::refused(why);
             self.tool = Tool::Sculpt;
         }
         // A card raised by any of the above has the pointer from here on.
@@ -3378,6 +3387,7 @@ impl Hani {
             // See `app/help.rs`.
             Message::Help(message) => return self.help_changed(message),
             Message::About(open) => return self.about_changed(open),
+            Message::Licence(open) => self.licence_changed(open),
             // See `app/booleans.rs`.
             Message::Boolean(message) => {
                 let asked_for = matches!(message, BooleanMessage::Joins(_));
@@ -3417,9 +3427,13 @@ impl Hani {
                 // urgent thing that can be said here.
                 if let Some(offer) = &answer
                     && self.page != Some(Page::Welcome)
-                    && self.status.is_empty()
+                    && self.status.is_none()
                 {
-                    self.status = format!("{}: {}", offer.headline(), crate::links::RELEASE_PAGE);
+                    self.status = Status::told(format!(
+                        "{}: {}",
+                        offer.headline(),
+                        crate::links::RELEASE_PAGE
+                    ));
                 }
                 self.offer = answer;
             }
@@ -3429,7 +3443,7 @@ impl Hani {
                 // a dismissed welcome screen would be a surprise.
                 return self.open_link(&link);
             }
-            Message::LinkUnopened(said) => self.status = said,
+            Message::LinkUnopened(why) => self.status = Status::refused(why),
             // Nothing to do: `dismisses_the_welcome` already cleared the flag
             // before dispatch, which is what closes it for every other button
             // on the card too.
@@ -3446,11 +3460,11 @@ impl Hani {
                 // that user needs the full archive. Say so and send them to the
                 // page rather than handing them something that will not work.
                 if offer.requires_reinstall || offer.payload.is_none() {
-                    self.status = format!(
+                    self.status = Status::refused(format!(
                         "{} needs a full download: {}",
                         offer.name(),
                         crate::links::RELEASE_PAGE
-                    );
+                    ));
                     return Task::none();
                 }
                 // **Beside the binary when we can replace it, in the state
@@ -3468,11 +3482,11 @@ impl Hani {
                     })
                     .map(|target| target.staging_directory());
                 let Some(into) = replaceable.or_else(crate::update::download_directory) else {
-                    self.status = "there is nowhere to put the download".to_string();
+                    self.status = Status::refused("there is nowhere to put the download");
                     return Task::none();
                 };
                 self.downloading_update = true;
-                self.status = format!("downloading {}…", offer.name());
+                self.status = Status::told(format!("downloading {}…", offer.name()));
                 return Task::perform(
                     async move { crate::update::download(&offer, &into).map_err(|why| why.to_string()) },
                     Message::UpdateDownloaded,
@@ -3486,7 +3500,8 @@ impl Hani {
                     // nothing they can act on, and there is no terminal here to
                     // go looking with.
                     Ok(path) => {
-                        self.status = format!("verified and saved to {}", path.display());
+                        self.status =
+                            Status::told(format!("verified and saved to {}", path.display()));
                         self.downloaded_update = Some(path);
                         // A download that worked answers the previous refusal.
                         self.update_failure = None;
@@ -3524,7 +3539,10 @@ impl Hani {
             Message::WelcomeOnStartupSet(show) => {
                 self.welcome_on_startup = show;
                 if let Err(why) = crate::welcome::set_on_startup(show) {
-                    self.status = crate::files::not_kept("the welcome screen's setting", why);
+                    self.status = Status::refused(crate::files::not_kept(
+                        "the welcome screen's setting",
+                        why,
+                    ));
                 }
             }
             Message::SymmetryAxisToggled(axis) => self.toggle_mirror(axis),
@@ -3544,7 +3562,7 @@ impl Hani {
             }
             Message::DiagnosticsCopied => {
                 let report = self.diagnostics();
-                self.status = "diagnostics copied".to_string();
+                self.status = Status::told("diagnostics copied");
                 self.menu = None;
                 return iced::clipboard::write(report);
             }
@@ -3553,7 +3571,7 @@ impl Hani {
             Message::IssueOpened => {
                 self.menu = None;
                 let issues = crate::links::ISSUES;
-                self.status = format!("opened the issue tracker at {issues}");
+                self.status = Status::told(format!("opened the issue tracker at {issues}"));
                 return self.open_link(issues);
             }
             Message::OpenInSlicer => {
@@ -3568,13 +3586,13 @@ impl Hani {
                     // Says where it is set rather than only that it is
                     // missing. It named the file while the setting had no
                     // control; it names the panel since issue 270, piece 5.
-                    self.status = match crate::printer::config_path() {
+                    self.status = Status::refused(match crate::printer::config_path() {
                         Some(_) => kept_settings::NO_PRINTER.to_string(),
                         None => "could not work out where the printer config lives".to_string(),
-                    };
+                    });
                     return Task::none();
                 };
-                self.status = format!("asking {}…", printer.host);
+                self.status = Status::told(format!("asking {}…", printer.host));
                 return Task::perform(
                     async move {
                         crate::printer::status(&printer.host, printer.port)
@@ -3585,8 +3603,8 @@ impl Hani {
             }
             Message::PrinterAnswered(answer) => {
                 self.status = match answer {
-                    Ok(summary) => summary,
-                    Err(why) => format!("could not reach the printer: {why}"),
+                    Ok(summary) => Status::told(summary),
+                    Err(why) => Status::refused(format!("could not reach the printer: {why}")),
                 };
             }
             Message::PaletteSyncRequested => {
@@ -3596,13 +3614,13 @@ impl Hani {
                 else {
                     // Same wording as `PrinterChecked`, and for the same
                     // reason.
-                    self.status = match crate::printer::config_path() {
+                    self.status = Status::refused(match crate::printer::config_path() {
                         Some(_) => kept_settings::NO_PRINTER.to_string(),
                         None => "could not work out where the printer config lives".to_string(),
-                    };
+                    });
                     return Task::none();
                 };
-                self.status = format!("asking {} what is loaded…", printer.host);
+                self.status = Status::told(format!("asking {} what is loaded…", printer.host));
                 return Task::perform(
                     async move { crate::printer::filaments(&printer.host, printer.port) },
                     Message::PaletteSynced,
@@ -3626,28 +3644,33 @@ impl Hani {
                         // a crash between here and quitting would lose the one
                         // thing the user pressed a button to get.
                         let mut said = match self.palette.save(&self.places) {
-                            Ok(()) => format!("synced {loaded} filament{}", plural(loaded)),
+                            Ok(()) => {
+                                Status::told(format!("synced {loaded} filament{}", plural(loaded)))
+                            }
                             Err(why) => {
-                                format!("synced; {}", crate::files::not_kept("the filaments", why))
+                                let why = crate::files::not_kept("the filaments", why);
+                                Status::refused(format!("synced; {why}"))
                             }
                         };
                         // Never a silent partial sync: an empty head is left
                         // alone deliberately, and the user should hear which.
                         if !skipped.is_empty() {
                             let list: Vec<String> = skipped.iter().map(usize::to_string).collect();
-                            said.push_str(&format!(
+                            said = said.and(&format!(
                                 ". Slot{} {} empty, left alone",
                                 plural(skipped.len()),
                                 list.join(", ")
                             ));
                         }
                         if beyond > 0 {
-                            said.push_str(&format!(". {beyond} more than there are slots"));
+                            said = said.and(&format!(". {beyond} more than there are slots"));
                         }
                         said
                     }
-                    Ok(None) => "that printer does not report which filament is loaded".to_string(),
-                    Err(why) => format!("could not reach the printer: {why}"),
+                    Ok(None) => {
+                        Status::refused("that printer does not report which filament is loaded")
+                    }
+                    Err(why) => Status::refused(format!("could not reach the printer: {why}")),
                 };
             }
             Message::BugReportOpened => {
@@ -3668,10 +3691,10 @@ impl Hani {
             Message::BugReportCopied => {
                 let Some(report) = self.assemble_report() else {
                     self.status =
-                        "could not build the report: describe the problem first".to_string();
+                        Status::refused("could not build the report: describe the problem first");
                     return Task::none();
                 };
-                self.status = "report copied: paste it into an issue".to_string();
+                self.status = Status::told("report copied: paste it into an issue");
                 return iced::clipboard::write(report.body());
             }
             // A new issue on GitHub, opened in the browser with as much of
@@ -3679,18 +3702,19 @@ impl Hani {
             // clipboard. See `report.rs`.
             Message::BugReportSubmitted => {
                 let Some(report) = self.assemble_report() else {
-                    self.status = "could not open an issue: describe the problem first".to_string();
+                    self.status =
+                        Status::refused("could not open an issue: describe the problem first");
                     return Task::none();
                 };
                 self.bug_report = None;
                 let (link, cut) = report.link();
-                self.status = if cut {
+                self.status = Status::told(if cut {
                     "opened a new issue on GitHub; it was cut to fit, and the whole report is on \
                      the clipboard"
                 } else {
                     "opened a new issue on GitHub; the report is on the clipboard too"
                 }
-                .to_string();
+                .to_string());
                 let unopened = |why| format!("{why}; the report is on the clipboard");
                 let opened = self.open_link_saying(&link, unopened);
                 return Task::batch([iced::clipboard::write(report.body()), opened]);
@@ -3770,7 +3794,7 @@ impl Hani {
                 {
                     // Refused BEFORE the tool changes, so the strip does not
                     // light a mode that has no gizmo under it.
-                    self.status = why;
+                    self.status = Status::refused(why);
                     return Task::none();
                 }
                 // Another tool than measuring and the axis, by whatever road.
@@ -3786,7 +3810,7 @@ impl Hani {
                 // Through the swap so the mask's own numbers are put away and
                 // the brush's are brought back, and vice versa. See `owned`.
                 self.retool(|app| app.tool = tool);
-                self.status = match tool {
+                self.status = Status::told(match tool {
                     Tool::Cut => {
                         // Names all three readings, because the shape is
                         // inferred and a user who is not told a loop is
@@ -3814,7 +3838,7 @@ impl Hani {
                                         the voxel and to quarter turns; hold shift for free"
                         .to_string(),
                     Tool::Sculpt => String::new(),
-                };
+                });
             }
             Message::DynamicRadiusToggled(on) => self.dynamic_radius = on,
 
@@ -4165,15 +4189,18 @@ impl Hani {
             Message::RecentForgotten(path) => {
                 let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
                 self.status = match self.recent.take_off(&path) {
-                    Ok(()) => format!("{} is off the recent files", crate::files::shown(name)),
-                    Err(why) => crate::files::not_kept("the recent files", why),
+                    Ok(()) => Status::told(format!(
+                        "{} is off the recent files",
+                        crate::files::shown(name)
+                    )),
+                    Err(why) => Status::refused(crate::files::not_kept("the recent files", why)),
                 };
             }
             Message::RecentCleared => {
                 self.menu = None;
                 self.status = match self.recent.clear() {
-                    Ok(()) => "recent files cleared".to_string(),
-                    Err(why) => crate::files::not_kept("the recent files", why),
+                    Ok(()) => Status::told("recent files cleared"),
+                    Err(why) => Status::refused(crate::files::not_kept("the recent files", why)),
                 };
             }
             Message::RecoverAutosave => return self.guard(PendingAction::RecoverAutosave),
@@ -4187,7 +4214,8 @@ impl Hani {
                 let Some(path) = path else {
                     return self.replace_now(LetGoFor::AFile, None);
                 };
-                self.status = format!("importing {}…", crate::files::shown_path(&path));
+                self.status =
+                    Status::told(format!("importing {}…", crate::files::shown_path(&path)));
                 let voxel_size = self.doc.voxel_size();
                 // Off the update loop, unlike open and save. Measured by
                 // `cargo bench -p hani-core --bench import`: a 542k triangle
@@ -4209,7 +4237,7 @@ impl Hani {
                 match payload.take() {
                     Some(Ok(imported)) => {
                         if let Some(why) = self.no_room_to_import(&imported) {
-                            self.status = why;
+                            self.status = Status::refused(why);
                             log::warn!("{}", self.status);
                             return self.replace_now(LetGoFor::AFile, None);
                         }
@@ -4217,11 +4245,8 @@ impl Hani {
                         return self
                             .replace_now(LetGoFor::AFile, Some(PendingAction::ImportRead(read)));
                     }
-                    // The "could not" prefix is load bearing: the header colours
-                    // the status line by that substring, so a message without it
-                    // renders in muted grey as though the import had worked.
                     Some(Err(error)) => {
-                        self.status = format!("could not import: {error}");
+                        self.status = Status::refused(format!("could not import: {error}"));
                         log::error!("{}", self.status);
                         return self.replace_now(LetGoFor::AFile, None);
                     }
@@ -4312,6 +4337,8 @@ mod drafts_tests;
 #[cfg(test)]
 mod engine_profile;
 #[cfg(test)]
+mod escape_tests;
+#[cfg(test)]
 mod ghost_tests;
 // Help's Open the issue tracker (issue 433). See `app/help_menu_tests.rs`.
 #[cfg(test)]
@@ -4320,10 +4347,10 @@ mod help_menu_tests;
 mod import_tests;
 #[cfg(test)]
 mod join_tests;
-// What is meshed again when a body leaves the document (issue 713). See
-// `app/let_go_tests.rs`.
 #[cfg(test)]
 mod kept_by_tests;
+// What is meshed again when a body leaves the document (issue 713). See
+// `app/let_go_tests.rs`.
 #[cfg(test)]
 mod let_go_tests;
 // What each guard of `update` answers for every message (issue 426). See
@@ -4334,8 +4361,6 @@ mod message_class_tests;
 mod paint_tabs_tests;
 // A picture refused, said one way by each that picks one (issue 433). See
 // `app/picture_picking_tests.rs`.
-#[cfg(test)]
-mod escape_tests;
 #[cfg(test)]
 mod picture_picking_tests;
 #[cfg(test)]
@@ -4351,6 +4376,8 @@ mod pressing;
 mod prompt_tests;
 #[cfg(test)]
 mod recent_tests;
+#[cfg(test)]
+mod status_tests;
 #[cfg(test)]
 mod tips_tests;
 #[cfg(test)]

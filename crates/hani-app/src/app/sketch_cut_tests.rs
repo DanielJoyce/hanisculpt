@@ -1546,7 +1546,7 @@ fn what_a_sketched_cut_costs() {
                 frame = frame.max(ms(drawn));
             }
             placed = placed.max(ms(started));
-            status = app.status.clone();
+            status = app.status.to_string();
         }
         eprintln!(
             "{name}: released in {released:.1} ms, frames to {frame:.1}, in place after \

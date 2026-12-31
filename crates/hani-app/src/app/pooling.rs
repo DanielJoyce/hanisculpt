@@ -31,6 +31,7 @@
 //! the pooling.
 
 use super::Hani;
+use super::status::Status;
 use crate::message::{Message, PaintingMessage};
 
 /// The setting's file.
@@ -125,7 +126,7 @@ impl Hani {
             sparkle: painting.sparkle,
         };
         if let Err(why) = keep(&self.places, kept) {
-            self.status = crate::files::not_kept("the pooling", why);
+            self.status = Status::refused(crate::files::not_kept("the pooling", why));
         }
     }
 

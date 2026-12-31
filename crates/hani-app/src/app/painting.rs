@@ -21,6 +21,7 @@ use iced::widget::{button, checkbox, column, row, text};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
+use super::status::Status;
 use super::takes::Greyable;
 use crate::message::{Message, PaintMode, PaintTouch, PaintingMessage};
 use crate::theme;
@@ -108,7 +109,7 @@ pub(super) struct Poured {
     pub at_the_limit: bool,
     /// The last status line that was theirs, to be cleared only while it
     /// still stands: another's words are left.
-    pub said: String,
+    pub said: super::status::Status,
     /// The last the memory ceiling itself refused, and where: refused for
     /// the rest of the drag. Flooding a large area again at each event, to
     /// refuse it again, held the pointer.
@@ -393,12 +394,14 @@ impl Hani {
         // What is seen there, every layer put together.
         let paint = volume.display_paint().at(voxel);
         if paint[3] == 0 {
-            self.status = "nothing is painted there to take a colour from".to_string();
+            self.status = Status::refused("nothing is painted there to take a colour from");
             return;
         }
         // Said first, so that what the layer did is said over it.
-        self.status =
-            format!("took the colour {} {} {} from the model", paint[0], paint[1], paint[2]);
+        self.status = Status::told(format!(
+            "took the colour {} {} {} from the model",
+            paint[0], paint[1], paint[2]
+        ));
         self.take_up_colour([paint[0], paint[1], paint[2]]);
     }
 
@@ -527,7 +530,7 @@ impl Hani {
         self.doc.active_volume_mut().coat(pigment);
         self.finish_stroke();
         self.remesh_dirty();
-        self.status = "coated the body".to_string();
+        self.status = Status::told("coated the body");
     }
 
     /// *Coat the body*'s tip: what the coat does, which two things decide
@@ -1402,7 +1405,7 @@ mod tests {
 
         // Another's words, come in the middle of the drag, are left.
         press(&mut app, Vector::new(CENTRE.x, CENTRE.y - RING));
-        app.status = "another's words".to_string();
+        app.status = Status::told("another's words");
         drag_to(&mut app, CENTRE);
         release(&mut app);
         assert_eq!(app.status, "another's words");
@@ -1426,7 +1429,7 @@ mod tests {
                 volume.edit_mask(lo, hi, |_, _, _| protection);
                 let touch = if fill { PaintTouch::Fill } else { PaintTouch::Loaded };
                 update(&mut app, Message::PaintTouchChosen(touch));
-                app.status.clear();
+                app.status = Status::default();
                 press(&mut app, CENTRE);
                 release(&mut app);
                 let brush = app.status.contains("wholly masked here, so the brush does nothing");
