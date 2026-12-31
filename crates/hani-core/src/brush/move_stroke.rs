@@ -153,14 +153,14 @@ struct Locked {
     /// Whether the mask stores the other end of what it reads as, which it
     /// does for the whole of a gesture or not at all.
     inverted: bool,
-    /// False when the body carries no mask at all, so the second pass and the
-    /// per voxel multiply are both skipped entirely.
+    /// False when the body carries no mask at all: none is then copied, none
+    /// is written, and every voxel is free.
     masked: bool,
     /// The paint ([`crate::paint::field`]) over the same box, snapshotted
     /// with the field, on the terms the mask is: read from the lock so
     /// dragging out and back returns it. A box a layer, bottom to top. See
     /// `paint/layers.rs`. `coloured` is false when the body carries no
-    /// paint, so the third pass is skipped.
+    /// paint: none is then copied and none written.
     rgba: Vec<PaintRegion>,
     rgba_fills: Vec<LockedFills<Rgba>>,
     coloured: bool,
@@ -250,8 +250,8 @@ impl Locked {
 /// work from the field as it stood before it, wherever two boxes overlap near
 /// a mirror plane. The sum is clamped to the same cap, which is what keeps the
 /// bound above true when a voxel is inside two brushes at once -- and the
-/// copies are only grown to cover that when two anchors are close enough for
-/// it to arise, so symmetry used away from a mirror plane costs nothing extra.
+/// copies are only grown to cover that when the boxes of two anchors meet, so
+/// symmetry used away from a mirror plane costs nothing extra.
 ///
 /// # What a pointer event is allowed to leave out
 ///
@@ -425,18 +425,18 @@ impl MoveStroke {
             self.anchors.push(MoveAnchor { origin, flip: flip.linear, lo, hi });
         }
 
-        // A voxel can only be inside two brushes at once if two anchors are
-        // within a diameter of each other, which happens when the gesture is
-        // working near a mirror plane. Only then is a voxel's displacement a
-        // sum rather than a single term, and only then does the argument that
-        // every read lands inside the brush's own box stop covering it -- so
-        // only then does the copy have to grow by the cap. Symmetry used away
-        // from the plane, which is most of the time, costs nothing extra.
-        let diameter = brush.radius * 2.0;
+        // A box is written whole, each voxel moved by every copy whose ball it
+        // is in, and read from this box's own locked copy. Where the boxes of
+        // two copies meet, one can hold voxels of the other's ball, whose reads
+        // the argument that every read lands inside the brush's own box does
+        // not cover, so there the copy grows by the furthest a drag goes. The
+        // boxes and not the balls: at a corner two boxes meet with the balls up
+        // to a diameter times the root of three from middle to middle. Copies
+        // further apart than that, which is most of the time, cost nothing.
         let crowded = self.anchors.iter().enumerate().any(|(index, one)| {
             self.anchors[index + 1..]
                 .iter()
-                .any(|other| one.origin.distance(other.origin) < diameter)
+                .any(|other| one.lo.cmple(other.hi).all() && other.lo.cmple(one.hi).all())
         });
         // A slope that is steeper than the drag allows for within the width of
         // a voxel (the dome's at its rim) has places between the voxels that
@@ -464,8 +464,8 @@ impl MoveStroke {
             volume.snapshot(read_lo, read_hi, &mut locked.field);
             let held = |coord| Held::of(volume.brick(coord));
             locked.fills.build(locked.field.bounds(), None, held, |value| value);
-            // Only when there is one. An unmasked body pays nothing for any of
-            // this: no snapshot, no second pass, no multiply.
+            // Only when there is one: a body with none has no copy of it taken
+            // here, and no grid of it to write in the pass of an event.
             locked.masked = !volume.mask().is_free();
             if locked.masked {
                 volume.snapshot_mask(read_lo, read_hi, &mut locked.mask);
@@ -1005,6 +1005,9 @@ use one_pass::Carried;
 
 #[cfg(test)]
 mod one_pass_tests;
+
+#[cfg(test)]
+mod corner_tests;
 
 #[cfg(test)]
 mod tests {

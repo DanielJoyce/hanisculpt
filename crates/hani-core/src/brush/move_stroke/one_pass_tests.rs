@@ -15,7 +15,7 @@ use super::MoveStroke;
 use crate::Volume;
 use crate::brick::BrickCoord;
 use crate::mask::{PROTECTED, free};
-use crate::testing::same_grids;
+use crate::testing::{same_bricks_and_field, same_grids, same_mask};
 
 impl MoveStroke {
     /// [`MoveStroke::drag_to`], a grid at a time.
@@ -62,7 +62,7 @@ impl MoveStroke {
     }
 
     /// The displacement at `position`, every anchor asked.
-    fn summed(&self, position: Vec3) -> Option<Vec3> {
+    pub(super) fn summed(&self, position: Vec3) -> Option<Vec3> {
         let near = 1.0 / self.brush.radius;
         let share = |origin: Vec3| self.slope.weight(position.distance(origin) * near);
         if let [only] = &*self.anchors {
@@ -139,10 +139,32 @@ impl Ways {
         Ok(())
     }
 
-    fn drag(&mut self, to: Vec3) {
+    /// One drag, each its own way. A grid that the one pass changed says that
+    /// it is another than it was: what is kept beside it is told by that.
+    fn drag(&mut self, to: Vec3) -> Result<(), TestCaseError> {
         let [one, other] = &mut self.volumes;
+        let revisions = |volume: &Volume| {
+            let layers = volume.layer_fields().iter().map(|layer| layer.revision()).collect();
+            (volume.field_generation(), volume.mask().revision(), layers)
+        };
+        let before = one.duplicated(IVec3::ZERO);
+        let (field, mask, layers): (_, _, Vec<_>) = revisions(one);
         self.strokes[0].drag_to(BrushScratch::new().settle(one), to, 1.0);
         self.strokes[1].drag_by_passes(other, to);
+        let (new_field, new_mask, new_layers) = revisions(one);
+        prop_assert!(
+            new_field != field || same_bricks_and_field(&before, one),
+            "the field's stood still"
+        );
+        prop_assert!(
+            new_mask != mask || same_mask(before.mask(), one.mask()).is_ok(),
+            "the mask's revision stood still"
+        );
+        for (index, (was, is)) in before.layer_fields().iter().zip(one.layer_fields()).enumerate() {
+            let moved = new_layers[index] != layers[index];
+            prop_assert!(moved || was.bricks() == is.bricks(), "layer {index}'s stood still");
+        }
+        Ok(())
     }
 
     /// One gesture, then undone, redone and undone again if `undone`.
@@ -162,7 +184,7 @@ impl Ways {
             stroke.begin_shaped(volume, brush, profile, at, symmetry, centre);
         }
         for drag in gesture.first {
-            self.drag(at + drag);
+            self.drag(at + drag)?;
             self.agree("a drag")?;
         }
         let mut from = at;
@@ -173,7 +195,7 @@ impl Ways {
             from = again.expect("a lock to go on from");
         }
         self.agree("the next lock")?;
-        self.drag(from + gesture.second);
+        self.drag(from + gesture.second)?;
         self.agree("a drag of the next lock")?;
         let mut edits = Vec::new();
         for (volume, stroke) in self.volumes.iter_mut().zip(&mut self.strokes) {
