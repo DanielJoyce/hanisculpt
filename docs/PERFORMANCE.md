@@ -8959,8 +8959,8 @@ nothing skipped before, by up to 2.68 voxels, and 4 do now: two by rounding, two
 and 0.08. No brick is left out in those. How far round a dab the blur is made again goes
 by the bricks the dab gave more than any before it, more of them with nothing skipped, and
 where two dabs differ in size the last to blur a spot says how widely. With the same box
-blurred again both ways, none of the 40 differs. Nor does any of 400 strokes of one or two
-dabs of random size and pressure.
+blurred again both ways, none of the 40 differs. Strokes of one or two dabs of random size
+and pressure seldom do: none of 400, and in the review 2 of another 1,000, by up to 0.1.
 
 ### A sweep of the airbrush in one pass (2026-12-31, issue 448)
 

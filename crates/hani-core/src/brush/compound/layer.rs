@@ -805,7 +805,7 @@ impl Compound {
         // A blur is made over more than a brick from about 45 voxels up, and it
         // is asked about in full whatever else the brush does. Held to a brick,
         // a push and a blur were out by up to 3.2 voxels where a pen changes the
-        // size within a stroke (issue 874), and Smooth by itself by up to 2.17
+        // size within a stroke (issue 874), and Smooth by itself by up to 2.68
         // (issue 887).
         let widest = radius.max(layer.widest);
         let read_voxels = reads_to(widest).ceil() as i32 + 1;
