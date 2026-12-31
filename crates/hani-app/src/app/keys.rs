@@ -16,7 +16,11 @@
 //! the rack in hand's first eight paints, which are not set here (see
 //! `app/rack.rs`), and Print's do nothing.
 
-use crate::message::Workspace;
+use iced::Task;
+
+use super::Hani;
+use crate::app::Workspace;
+use crate::message::Message;
 
 /// How many keys there are.
 pub(crate) const KEYS: usize = crate::viewport::KEYED_BRUSHES;
@@ -178,6 +182,39 @@ impl Keys {
     /// Keep them in `places`.
     pub(crate) fn save(&self, places: &crate::paths::Places) -> Result<(), String> {
         crate::files::keep(places.config_file(FILE).as_deref(), &self.to_text())
+    }
+}
+
+/// The number keys, and which brush each takes up.
+#[derive(Debug, Clone)]
+pub enum KeysMessage {
+    /// A number key, 1 to 8 as 0 to 7: the open workspace's library's
+    /// brush of that place.
+    Library(usize),
+    /// A palette tile was right clicked: offer the keys to put it on. By
+    /// its place on the palette.
+    MenuOpened(usize),
+    /// Put the brush whose key row is up on this key, 0 for the key 1.
+    Put(usize),
+    MenuClosed,
+    /// The key of the brush whose key row is up, back to the palette's own.
+    Cleared,
+    /// Every key of the open mode back to the palette's own.
+    Reset,
+}
+
+impl Hani {
+    /// What a message of the number keys does.
+    pub(super) fn keys_changed(&mut self, message: KeysMessage) -> Task<Message> {
+        match message {
+            KeysMessage::Library(index) => return self.library_key(index),
+            KeysMessage::MenuOpened(place) => self.key_menu = Some(place),
+            KeysMessage::MenuClosed => self.key_menu = None,
+            KeysMessage::Put(key) => self.put_on_key(key),
+            KeysMessage::Cleared => self.clear_key(),
+            KeysMessage::Reset => self.reset_keys(),
+        }
+        Task::none()
     }
 }
 

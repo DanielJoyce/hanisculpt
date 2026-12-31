@@ -19,18 +19,153 @@
 
 use hani_core::BrushKind;
 use iced::widget::{column, container, scrollable};
-use iced::{Element, Length};
+use iced::{Element, Length, Task};
 
+use super::status::Status;
 use super::{Hani, Tool};
+use crate::app::{BrushMessage, StudioMessage};
 use crate::icon::IconName;
-use crate::message::{Message, Rail, StudioMessage};
+use crate::message::Message;
 use crate::theme;
 
 /// How wide the rail is: room for "Transform" at the caption size and the
 /// scrollbar. Measured on the screen.
 pub(super) const RAIL_WIDTH: f32 = 64.0;
 
+/// A button of the tool rail down the left of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rail {
+    /// Whichever brush of the palette is in hand.
+    Brush,
+    /// Transform's: a part to add is in hand, and a drag sets it down as a
+    /// body of its own.
+    Place,
+    /// A click on the model is a point of a measurement.
+    Measure,
+    /// Upstream's Move: a drag carries the surface along.
+    Move,
+    /// The paint brush.
+    Paint,
+    Mask,
+    Transform,
+    /// Sculpt's cut, which carves and never parts.
+    Cut,
+    /// Transform's Part: the ring and the straight line that part a body
+    /// in two (issue 270, piece 3c).
+    Part,
+    /// Nothing in hand: Print's, and it has no button. A left drag turns
+    /// the view.
+    Look,
+}
+
+impl Rail {
+    pub const ALL: [Rail; 10] = [
+        Rail::Brush,
+        Rail::Place,
+        Rail::Move,
+        Rail::Paint,
+        Rail::Mask,
+        Rail::Transform,
+        Rail::Cut,
+        Rail::Part,
+        Rail::Look,
+        Rail::Measure,
+    ];
+
+    /// The word under its icon. Look has no button.
+    pub fn name(self) -> &'static str {
+        match self {
+            Rail::Brush => "Brush",
+            Rail::Place => "Place",
+            Rail::Measure => "Measure",
+            Rail::Move => "Move",
+            Rail::Paint => "Paint",
+            Rail::Mask => "Mask",
+            Rail::Transform => "Gizmo",
+            Rail::Cut => "Cut",
+            Rail::Part => "Part",
+            Rail::Look => "",
+        }
+    }
+}
+
 impl Hani {
+    /// Another tool taken up. Pressing the live tool goes back to sculpting,
+    /// which is what makes one message cover arming and disarming both.
+    pub(super) fn tool_changed(&mut self, tool: Tool) -> Task<Message> {
+        // Pressed again, a tool is put down; but not from under
+        // measuring or the revolve's axis, which have the press over
+        // it: then it is the tool that is wanted.
+        let covered = self.measure.armed || self.revolve.armed;
+        let tool = if tool == self.tool && !covered { Tool::Sculpt } else { tool };
+        // The cut is Sculpt's, Part Transform's and nothing in hand
+        // Print's, by whatever road the message came: a key, the
+        // rail, a test. See `Workspace::holds`.
+        if !self.desk.now.holds(tool) {
+            return Task::none();
+        }
+        // Leaving the gizmo COMMITS, where Escape abandons. That split
+        // is the convention every modelling tool already has, and it is
+        // the safe way round: choosing another tool is not a statement
+        // about the placement, and silently undoing it would throw away
+        // work the user can see on screen.
+        if self.tool == Tool::Transform && tool != Tool::Transform {
+            self.disarm_gizmo(true);
+        }
+        if tool == Tool::Transform
+            && self.gizmo.is_none()
+            && let Err(why) = self.arm_gizmo()
+        {
+            // Refused BEFORE the tool changes, so the strip does not
+            // light a mode that has no gizmo under it.
+            self.status = Status::refused(why);
+            return Task::none();
+        }
+        // Another tool than measuring and the axis, by whatever road.
+        self.put_measuring_down();
+        // Over a part in hand, which goes down for either, or the mode
+        // would take the part up again and leave the key dead.
+        if matches!(tool, Tool::Transform | Tool::Part) {
+            self.put_the_part_down_for_a_tool();
+        }
+        if self.revolve.armed && self.tool == tool {
+            self.revolve_changed(crate::app::RevolveMessage::Armed(false));
+        }
+        // Through the swap so the mask's own numbers are put away and
+        // the brush's are brought back, and vice versa. See `owned`.
+        self.retool(|app| app.tool = tool);
+        self.status = Status::told(match tool {
+            Tool::Cut => {
+                // Names all three readings, because the shape is
+                // inferred and a user who is not told a loop is
+                // available will never draw one. The line is named
+                // first: it is the default, and it is what the tool
+                // did before it learned the other two.
+                "cut armed: drag a line and the left of the arrow goes, or draw a \
+                 loop around what to remove"
+                    .to_string()
+            }
+            Tool::Part => self.part_armed_status().to_string(),
+            Tool::Look => String::new(),
+            // With a shape chosen on its strip, the mask draws it
+            // (issue 388).
+            Tool::Mask => match self.sketch_settings().mask_shape {
+                Some(shape) => format!(
+                    "mask: draw a {}, ctrl or alt to unprotect, shift to soften",
+                    shape.name().to_lowercase()
+                ),
+                None => "mask: drag to protect, ctrl or alt to unprotect, \
+                         shift to soften"
+                    .to_string(),
+            },
+            Tool::Transform => "move: drag an arrow, a square or a ring, snapped to \
+                                the voxel and to quarter turns; hold shift for free"
+                .to_string(),
+            Tool::Sculpt => String::new(),
+        });
+        Task::none()
+    }
+
     /// Which rail button is lit.
     pub(super) fn rail_lit(&self) -> Rail {
         // Measuring takes the left click from every tool, so it is lit over
@@ -41,7 +176,7 @@ impl Hani {
         // A part to add is Transform's Place; a shape baked in is a brush
         // of Sculpt's palette.
         if self.tool == Tool::Sculpt && self.inserting() {
-            return if self.desk.now == crate::message::Workspace::Transform {
+            return if self.desk.now == crate::app::Workspace::Transform {
                 Rail::Place
             } else {
                 Rail::Brush
@@ -62,8 +197,8 @@ impl Hani {
     }
 
     /// What a press on a rail button does.
-    pub(super) fn rail_chosen(&mut self, chosen: Rail) -> iced::Task<Message> {
-        let to_sculpt = |app: &mut Self| -> iced::Task<Message> {
+    pub(super) fn rail_chosen(&mut self, chosen: Rail) -> Task<Message> {
+        let to_sculpt = |app: &mut Self| -> Task<Message> {
             if app.tool == Tool::Sculpt {
                 iced::Task::none()
             } else {
@@ -94,7 +229,7 @@ impl Hani {
                 };
                 iced::Task::batch([
                     task,
-                    self.update(Message::Measure(crate::message::MeasureMessage::Armed(arming))),
+                    self.update(Message::Measure(crate::app::MeasureMessage::Armed(arming))),
                 ])
             }
             Rail::Place => {
@@ -102,7 +237,7 @@ impl Hani {
                 let insert = self.kitbash_insert();
                 iced::Task::batch([
                     task,
-                    self.update(Message::Add(crate::message::AddMessage::Chosen(Some(insert)))),
+                    self.update(Message::Add(crate::app::AddMessage::Chosen(Some(insert)))),
                 ])
             }
             Rail::Brush => {
@@ -117,7 +252,7 @@ impl Hani {
                             let first = Message::Studio(StudioMessage::PresetChosen(0));
                             let first = self.update(first);
                             if part.is_some() {
-                                self.add_changed(crate::message::AddMessage::Chosen(part));
+                                self.add_changed(crate::app::AddMessage::Chosen(part));
                             }
                             first
                         }
@@ -155,7 +290,7 @@ impl Hani {
                 if self.brush.kind == kind && !self.inserting() {
                     return task;
                 }
-                iced::Task::batch([task, self.update(Message::BrushKindChanged(kind))])
+                iced::Task::batch([task, self.update(Message::Brush(BrushMessage::Kind(kind)))])
             }
             Rail::Mask => self.update(Message::ToolChanged(Tool::Mask)),
             Rail::Transform => {
@@ -166,7 +301,7 @@ impl Hani {
             Rail::Part => {
                 // Transform's alone; the rail of no other has it, and a
                 // message from elsewhere is refused (`Workspace::allows`).
-                if self.desk.now != crate::message::Workspace::Transform {
+                if self.desk.now != crate::app::Workspace::Transform {
                     return iced::Task::none();
                 }
                 // Part with a part in hand would otherwise be Place again at
@@ -197,8 +332,7 @@ impl Hani {
     /// put away as every part is ([`Hani::put_the_part_away`]), and remembered.
     pub(super) fn put_the_part_down_for_a_tool(&mut self) {
         if self.inserting() {
-            self.desk.memory[crate::message::Workspace::Transform as usize].insert =
-                self.inserts.what;
+            self.desk.memory[crate::app::Workspace::Transform as usize].insert = self.inserts.what;
             self.put_the_part_away();
         }
     }
@@ -321,6 +455,7 @@ fn rail_tip(name: &str, tip: Option<&str>, unnamed: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{RingMessage, Workspace, WorkspaceMessage};
 
     fn app() -> Hani {
         Hani::with_tablet(crate::tablet::Tablet::inert())
@@ -396,7 +531,6 @@ mod tests {
     #[test]
     fn the_cut_tip_names_the_way_in_hand() {
         use super::super::ring_cut::CutWay;
-        use crate::message::{RingMessage, Workspace};
         let mut seen = 0;
         for workspace in
             [Workspace::Sculpt, Workspace::Transform, Workspace::Paint, Workspace::Print]
@@ -415,7 +549,7 @@ mod tests {
                 for alt in [false, true] {
                     let mut app = app();
                     app.page = None;
-                    drop(app.update(Message::WorkspaceChosen(workspace)));
+                    drop(app.update(Message::Workspace(WorkspaceMessage::Chosen(workspace))));
                     press(&mut app, Rail::Part);
                     drop(app.update(Message::Ring(RingMessage::Way(way))));
                     app.alt = alt;
@@ -445,7 +579,6 @@ mod tests {
     /// the move hint of the Transform tool had one (issue 269).
     #[test]
     fn a_tool_hint_has_no_em_dash() {
-        use crate::message::Workspace;
         for (workspace, tool, opens) in [
             (Workspace::Sculpt, Tool::Cut, "cut armed"),
             (Workspace::Transform, Tool::Part, "part armed"),
@@ -454,7 +587,7 @@ mod tests {
         ] {
             let mut app = app();
             app.page = None;
-            drop(app.update(Message::WorkspaceChosen(workspace)));
+            drop(app.update(Message::Workspace(WorkspaceMessage::Chosen(workspace))));
             // A tool already up is put down by its own message first.
             if app.tool == tool {
                 drop(app.update(Message::ToolChanged(tool)));

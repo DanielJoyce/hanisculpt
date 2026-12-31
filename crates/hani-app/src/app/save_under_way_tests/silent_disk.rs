@@ -259,7 +259,7 @@ fn a_save_that_wakes_late_does_not_land_over_a_later_one() {
         it.save_to(&second);
         it.run();
         // What comes of the older one stops no close, being no failure.
-        it.send(Message::CloseRequested(iced::window::Id::unique()));
+        it.send(Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
         assert!(!it.closed, "{road}: nothing is late");
         it.hears_of(silent);
         assert_eq!(in_file(&there), newer, "{road}: the older landed over the newer");

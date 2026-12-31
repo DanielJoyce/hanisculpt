@@ -747,7 +747,7 @@ mod working_size_tests {
         );
 
         // And a request past it is actually clamped, not merely reported.
-        drop(app.update(Message::BrushRadiusChanged(MAX_RADIUS_MM)));
+        drop(app.update(Message::Brush(BrushMessage::Radius(MAX_RADIUS_MM))));
         assert!(
             app.brush.radius <= app.max_radius() + 1.0e-6,
             "the slider handed out {} mm past a {} mm ceiling",

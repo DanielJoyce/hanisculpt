@@ -47,7 +47,7 @@ use super::sketch_twin::SketchTwin;
 use super::status::Status;
 use super::takes::Greyable;
 use super::{CLICK_SLOP_PX, Hani, Tool};
-use crate::message::{Message, SketchMessage};
+use crate::message::Message;
 use crate::settings::{
     CUT_EDIT, CUT_SHAPE, CUT_THROUGH, MASK_EDIT, MASK_SHAPE, MASK_SHAPE_THROUGH, PART_EDIT,
     REVOLVE_EDIT, REVOLVE_SHAPE, STROKE_EDIT, Setting, Settings, Value,
@@ -130,6 +130,48 @@ pub(super) struct Sketching {
     /// for as long as it takes: the whole look at once. Set for the window
     /// as a row of stamps' is (`app/rows.rs`); see `app/sketch_shade.rs`.
     pub look_budget: Option<std::time::Duration>,
+}
+
+/// The sketch the cut and Part's Line are drawn with.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SketchMessage {
+    /// The cut's shape, on its strip.
+    Shape(crate::sketch::Shape),
+    /// The cut's Edit: a finished sketch stays up to be changed.
+    Edit(bool),
+    /// The cut's Flip: the other side goes.
+    Flip(bool),
+    /// The cut's Through: a closed sketch goes all the way through.
+    Through(bool),
+    /// Part's Edit.
+    PartEdit(bool),
+    /// The mask's shape, on its strip: `None` is Brush (issue 388).
+    MaskShape(Option<crate::sketch::Shape>),
+    /// The mask's Edit.
+    MaskEdit(bool),
+    /// The mask's Flip: the other side is masked.
+    MaskFlip(bool),
+    /// The mask's Through: a closed sketch masks all the way through.
+    MaskThrough(bool),
+    /// The mask's brush's Through: thin parts are masked on both sides
+    /// (issue 695).
+    MaskBrushThrough(bool),
+    /// How far the edge of a mask's shape fades, in voxels.
+    MaskFeather(f32),
+    /// The feather's slider let go: written.
+    MaskFeatherKept,
+    /// The revolve's shape, on its strip (issue 389).
+    RevolveShape(crate::sketch::Shape),
+    /// The revolve's Edit.
+    RevolveEdit(bool),
+    /// The brush's Stroke strip: `None` is Drawn (issue 390).
+    StrokeShape(Option<crate::sketch::Shape>),
+    /// The brush's Edit, beside its Stroke strip.
+    StrokeEdit(bool),
+    /// The sketch up in Edit applied.
+    Apply,
+    /// The sketch up dropped.
+    Drop,
 }
 
 impl Hani {

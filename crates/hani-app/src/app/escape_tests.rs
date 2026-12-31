@@ -5,7 +5,6 @@
 
 use super::test_support::*;
 use super::*;
-use crate::message::{MeasureMessage, RevolveMessage, TopMenu, Workspace};
 
 const MENUS: [&str; 4] = ["the title bar's", "the tool's card", "the cube's", "the palette"];
 
@@ -47,7 +46,7 @@ fn begin(app: &mut Hani, what: &str) {
         "the shapes to add" => {
             update(app, Message::Outliner(OutlinerMessage::PrimitiveMenuToggled))
         }
-        "the row of keys" => update(app, Message::KeyMenuOpened(0)),
+        "the row of keys" => update(app, Message::Keys(KeysMessage::MenuOpened(0))),
         "measure" => update(app, Message::Measure(MeasureMessage::Armed(true))),
         "revolve" => update(app, Message::Revolve(RevolveMessage::Armed(true))),
         "the bodies apart" => app.toggle_explode(),
@@ -65,7 +64,7 @@ fn begin(app: &mut Hani, what: &str) {
             app.on_pointer(crate::message::PointerEvent::Moved { position, size: SIZE });
         }
         _ => {
-            update(app, Message::WorkspaceChosen(Workspace::Transform));
+            update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
             update(app, Message::ToolChanged(Tool::Part));
         }
     }

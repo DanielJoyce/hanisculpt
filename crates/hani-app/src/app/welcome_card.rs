@@ -29,7 +29,7 @@ use iced::{Alignment, Element, Length, Padding};
 
 use super::Hani;
 use super::cards::modal_layer;
-use crate::app::DocumentMessage;
+use crate::app::{DocumentMessage, LinkMessage};
 use crate::message::Message;
 use crate::theme;
 
@@ -127,7 +127,7 @@ impl Hani {
             left = left.push(action(
                 "Sculpts in this browser…",
                 None,
-                Message::Shelf(crate::message::ShelfMessage::Opened),
+                Message::Shelf(crate::app::ShelfMessage::Opened),
                 theme::tool_button,
             ));
         }
@@ -193,7 +193,7 @@ impl Hani {
                 )
                 .padding(0)
                 .style(theme::section_heading)
-                .on_press(Message::LinkOpened(crate::links::REPOSITORY.to_string())),
+                .on_press(Message::Link(LinkMessage::Opened(crate::links::REPOSITORY.to_string()))),
                 "The source, the releases and the issues",
             ),
         ]

@@ -31,11 +31,12 @@ use super::super::{Hani, Tool};
 use super::{Edge, Greyable, Heeds, Kept, Number, State, Surfaces, Takes, ToolInHand, Weighs};
 use hani_core::solid::Form;
 
-use crate::app::{DocumentMessage, MaskMessage};
-use crate::message::{
-    AddMessage, DecalMessage, DockTab, MeasureMessage, Message, PaintTouch, PaintingMessage,
-    PanelSection, PenMessage, Rail, SketchMessage, StudioMessage, Workspace,
+use crate::app::{
+    AddMessage, BrushMessage, DecalMessage, DockTab, DocumentMessage, FieldMessage, KeysMessage,
+    MaskMessage, MeasureMessage, PaintTouch, PaintTouchMessage, PaintingMessage, PanelSection,
+    PenButtonMessage, Rail, SketchMessage, StudioMessage, Workspace, WorkspaceMessage,
 };
+use crate::message::{Message, PenMessage};
 use crate::pen::{PenAction, PenButton};
 use crate::spacemouse::ButtonAction;
 use crate::ui::{Drawn, Greyed, Spec, greyed_tips_drawn_by, numbers_drawn_by, tips_drawn_by};
@@ -242,9 +243,13 @@ fn set_up(row: Row) -> Hani {
 /// `app` with the row's tool in hand, by the messages its clicks send.
 pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
     app.page = None;
-    let kind = |kind| vec![Message::BrushKindChanged(kind)];
-    let painting =
-        |touch| vec![Message::WorkspaceChosen(Workspace::Paint), Message::PaintTouchChosen(touch)];
+    let kind = |kind| vec![Message::Brush(BrushMessage::Kind(kind))];
+    let painting = |touch| {
+        vec![
+            Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)),
+            Message::PaintTouch(PaintTouchMessage::Chosen(touch)),
+        ]
+    };
     let masking = |also: Option<MaskFilter>| {
         let mut messages = vec![Message::RailChosen(Rail::Mask)];
         messages.extend(also.map(|filter| Message::Mask(MaskMessage::FilterChosen(filter))));
@@ -253,7 +258,7 @@ pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
     let line = || Message::Sketch(SketchMessage::StrokeShape(Some(crate::sketch::Shape::Line)));
     let placing = |what| {
         vec![
-            Message::WorkspaceChosen(Workspace::Transform),
+            Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)),
             Message::Add(AddMessage::Chosen(Some(what))),
         ]
     };
@@ -285,23 +290,26 @@ pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
         Row::MaskGrow => masking(Some(MaskFilter::Grow)),
         Row::MaskShrink => masking(Some(MaskFilter::Shrink)),
         Row::Stamp => vec![
-            Message::BrushKindChanged(BrushKind::Draw),
+            Message::Brush(BrushMessage::Kind(BrushKind::Draw)),
             Message::Studio(StudioMessage::StampToggled(true)),
             Message::Studio(StudioMessage::StampAlongChanged(0.0)),
         ],
         Row::Stamps => vec![
-            Message::BrushKindChanged(BrushKind::Draw),
+            Message::Brush(BrushMessage::Kind(BrushKind::Draw)),
             Message::Studio(StudioMessage::StampToggled(true)),
             Message::Studio(StudioMessage::StampAlongChanged(0.5)),
         ],
         Row::Cut => vec![Message::RailChosen(Rail::Cut)],
         Row::Part => {
-            vec![Message::WorkspaceChosen(Workspace::Transform), Message::RailChosen(Rail::Part)]
+            vec![
+                Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)),
+                Message::RailChosen(Rail::Part),
+            ]
         }
         Row::Measure => vec![Message::Measure(MeasureMessage::Armed(true))],
-        Row::Look => vec![Message::WorkspaceChosen(Workspace::Print)],
+        Row::Look => vec![Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print))],
         Row::Gizmo => vec![
-            Message::WorkspaceChosen(Workspace::Transform),
+            Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)),
             Message::RailChosen(Rail::Transform),
         ],
         Row::SketchedStroke => vec![line()],
@@ -311,7 +319,7 @@ pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
             messages
         }
         Row::SketchedStamps => vec![
-            Message::BrushKindChanged(BrushKind::Draw),
+            Message::Brush(BrushMessage::Kind(BrushKind::Draw)),
             Message::Studio(StudioMessage::StampToggled(true)),
             Message::Studio(StudioMessage::StampAlongChanged(0.5)),
             line(),
@@ -326,13 +334,13 @@ pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
             Message::Sketch(SketchMessage::MaskShape(Some(crate::sketch::Shape::Line))),
         ],
         Row::Insert => vec![
-            Message::LibraryKey(0),
+            Message::Keys(KeysMessage::Library(0)),
             Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))),
         ],
         Row::Place => placing(Insert::Shape(Form::Ball)),
         Row::PlaceCable => placing(Insert::Hung),
         Row::Compound => vec![
-            Message::BrushKindChanged(BrushKind::Draw),
+            Message::Brush(BrushMessage::Kind(BrushKind::Draw)),
             Message::Studio(StudioMessage::ActionsChosen(
                 hani_core::brush::compound::Actions::of(BrushKind::Clay)
                     .expect("Clay is made of actions"),
@@ -617,8 +625,14 @@ fn puck_mirror(app: &mut Hani) {
 fn pen_mirror(app: &mut Hani) {
     let run = PenAction::Run(ButtonAction::ToggleSymmetry);
     app.pen_buttons.bindings.set(PenButton::Lower, run);
-    update(app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::Down));
-    update(app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::Up));
+    update(
+        app,
+        Message::PenButton(PenButtonMessage::Pressed(PenButton::Lower, crate::pen::PenPress::Down)),
+    );
+    update(
+        app,
+        Message::PenButton(PenButtonMessage::Pressed(PenButton::Lower, crate::pen::PenPress::Up)),
+    );
 }
 
 /// A gesture by its name, how it is made, and what it may change.
@@ -790,7 +804,7 @@ fn every_case() -> Vec<Case> {
         for pattern in [None, Some(hani_core::PatternKind::Scales)] {
             let mut app = set_up(row);
             if let Some(kind) = pattern {
-                update(&mut app, Message::PatternChanged(kind));
+                update(&mut app, Message::Brush(BrushMessage::Pattern(kind)));
             }
             let takes = app.takes();
             let drew = drawn(&mut app);
@@ -1184,13 +1198,27 @@ fn each_number_is_held_to_its_spec_by_update() {
         let said = app.takes();
         let weight: fn(f32) -> Message = match said.weight.shown {
             Weighs::Opacity => |value| Message::Painting(PaintingMessage::Opacity(value)),
-            Weighs::Strength | Weighs::MaskStrength => Message::BrushStrengthChanged,
+            Weighs::Strength | Weighs::MaskStrength => {
+                |value| Message::Brush(BrushMessage::Strength(value))
+            }
         };
         type Sent<'a> = (&'a Number, fn(f32) -> Message, fn(&Hani) -> f32);
         let sent: [Sent; 6] = [
-            (&said.radius.number, Message::BrushRadiusChanged, |app| app.brush.radius),
-            (&said.pattern.feature, Message::PatternScaleChanged, |app| app.brush.pattern.scale_mm),
-            (&said.pattern.depth, Message::PatternDepthChanged, |app| app.brush.pattern.depth),
+            (
+                &said.radius.number,
+                |value| Message::Brush(BrushMessage::Radius(value)),
+                |app| app.brush.radius,
+            ),
+            (
+                &said.pattern.feature,
+                |value| Message::Brush(BrushMessage::PatternScale(value)),
+                |app| app.brush.pattern.scale_mm,
+            ),
+            (
+                &said.pattern.depth,
+                |value| Message::Brush(BrushMessage::PatternDepth(value)),
+                |app| app.brush.pattern.depth,
+            ),
             (&said.dabs, |v| Message::Studio(StudioMessage::DabsChanged(v)), |app| app.studio.dabs),
             (
                 &said.lazy.number,
@@ -1307,8 +1335,8 @@ fn each_surface_draws_the_choices_the_description_says() {
 
 /// The draft keys of the sliders on `screen` that answer a press, found by
 /// pressing below and to the right of each word in `labels`: a live
-/// number's slider sends `FieldSet` under its key, a greyed one's rail
-/// sends nothing.
+/// number's slider sends `FieldMessage::Set` under its key, a greyed
+/// one's rail sends nothing.
 fn live_keys(screen: &mut Screen<'_>, labels: &[&str]) -> Vec<&'static str> {
     let words = screen.words();
     let mut live = Vec::new();
@@ -1320,7 +1348,7 @@ fn live_keys(screen: &mut Screen<'_>, labels: &[&str]) -> Vec<&'static str> {
             (4..=160).step_by(6).map(|dx| Point::new(at.x + at.width + dx as f32, at.center_y()));
         for point in below.chain(beside).collect::<Vec<_>>() {
             for said in screen.press_at(point) {
-                if let Message::FieldSet(key, ..) = said {
+                if let Message::Field(FieldMessage::Set(key, ..)) = said {
                     live.push(key.name);
                 }
             }
@@ -1481,13 +1509,13 @@ fn probes() -> Vec<Probe> {
     let x = hani_core::brush::MirrorAxis::X;
     let line = Some(crate::sketch::Shape::Line);
     vec![
-        probe("radius", Row::Draw, vec![Message::BrushRadiusChanged(7.25)], |app| {
+        probe("radius", Row::Draw, vec![Message::Brush(BrushMessage::Radius(7.25))], |app| {
             app.brush.radius.to_string()
         }),
-        probe("weight", Row::Draw, vec![Message::BrushStrengthChanged(0.37)], |app| {
+        probe("weight", Row::Draw, vec![Message::Brush(BrushMessage::Strength(0.37))], |app| {
             app.own_strength().to_string()
         }),
-        probe("weight", Row::Mask, vec![Message::BrushStrengthChanged(0.37)], |app| {
+        probe("weight", Row::Mask, vec![Message::Brush(BrushMessage::Strength(0.37))], |app| {
             mask_strength(app).to_string()
         }),
         probe(
@@ -1499,22 +1527,28 @@ fn probes() -> Vec<Probe> {
         probe(
             "falloff",
             Row::Draw,
-            vec![Message::FalloffChanged(hani_core::FalloffCurve::Sharp)],
+            vec![Message::Brush(BrushMessage::Falloff(hani_core::FalloffCurve::Sharp))],
             |app| format!("{:?}", app.brush.falloff),
         ),
-        probe("pattern", Row::Draw, vec![Message::PatternChanged(Scales)], |app| {
+        probe("pattern", Row::Draw, vec![Message::Brush(BrushMessage::Pattern(Scales))], |app| {
             format!("{:?}", app.brush.pattern.kind)
         }),
         probe(
             "pattern feature",
             Row::Draw,
-            vec![Message::PatternChanged(Scales), Message::PatternScaleChanged(3.5)],
+            vec![
+                Message::Brush(BrushMessage::Pattern(Scales)),
+                Message::Brush(BrushMessage::PatternScale(3.5)),
+            ],
             |app| app.brush.pattern.scale_mm.to_string(),
         ),
         probe(
             "pattern depth",
             Row::Draw,
-            vec![Message::PatternChanged(Scales), Message::PatternDepthChanged(0.35)],
+            vec![
+                Message::Brush(BrushMessage::Pattern(Scales)),
+                Message::Brush(BrushMessage::PatternDepth(0.35)),
+            ],
             |app| app.brush.pattern.depth.to_string(),
         ),
         probe("effect", Row::Draw, vec![studio(StudioMessage::ActionsChosen(clay))], |app| {

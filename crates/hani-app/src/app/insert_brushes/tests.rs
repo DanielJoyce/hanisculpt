@@ -2,8 +2,8 @@
 
 use super::super::test_support::{app_of_its_own, land_what_was_begun, solid_voxels};
 use super::*;
-use crate::app::OutlinerMessage;
 use crate::app::read_room::ROOMY;
+use crate::app::{OutlinerMessage, WorkspaceMessage};
 use crate::message::{PointerButton, PointerEvent};
 use glam::{Vec2, Vec3};
 use hani_core::solid::Form;
@@ -397,7 +397,10 @@ fn the_panel_and_the_palette_build_with_an_insert_brush_in_hand() {
     update(&mut app, Message::Studio(StudioMessage::PaletteToggled));
     drop(app.view());
     // And in Transform, where what is set down is a part.
-    update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Transform));
+    update(
+        &mut app,
+        Message::Workspace(WorkspaceMessage::Chosen(crate::app::Workspace::Transform)),
+    );
     take(&mut app, "Brush for the views");
     drop(app.view());
     assert!(app.inserts.separate);
@@ -774,9 +777,9 @@ fn a_model_stands_on_its_own_up_and_a_lent_body_as_before() {
     // out of the surface; +Z stands its front out.
     let stood = |app: &Hani, axis: Vec3| (app.inserts.standing() * axis - Vec3::Z).length() < 1e-3;
     assert!(stood(&app, Vec3::Y));
-    update(&mut app, Message::Turn(crate::message::TurnMessage::Stood(4)));
+    update(&mut app, Message::Turn(crate::app::TurnMessage::Stood(4)));
     assert!(stood(&app, Vec3::Z), "+Z did not stand the model's Z up");
-    update(&mut app, Message::Turn(crate::message::TurnMessage::Reset));
+    update(&mut app, Message::Turn(crate::app::TurnMessage::Reset));
     assert!(stood(&app, Vec3::Y), "Reset did not stand it on its up");
     // And its front goes the way the drag goes: the frame's y.
     let front = app.inserts.standing() * Vec3::Z;

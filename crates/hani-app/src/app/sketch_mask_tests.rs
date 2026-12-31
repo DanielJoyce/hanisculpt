@@ -26,7 +26,6 @@ use super::sketch_cut_tests::{
 use super::takes::why;
 use super::test_support::*;
 use super::*;
-use crate::message::{SketchMessage, Workspace};
 use crate::sketch::Shape;
 use iced::Vector;
 use proptest::prelude::*;
@@ -690,7 +689,7 @@ fn a_line_up_is_put_down_when_the_tool_strip_workspace_or_document_changes() {
         ("tool", Message::ToolChanged(Tool::Sculpt)),
         ("shape", Message::Sketch(SketchMessage::MaskShape(Some(Shape::Freehand)))),
         ("brush", Message::Sketch(SketchMessage::MaskShape(None))),
-        ("workspace", Message::WorkspaceChosen(Workspace::Paint)),
+        ("workspace", Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint))),
         ("document", Message::Document(DocumentMessage::NewSculpt)),
     ];
     for (case, change) in changes {
@@ -705,14 +704,14 @@ fn a_line_up_is_put_down_when_the_tool_strip_workspace_or_document_changes() {
     // the tool does not change on the way and drop the line itself.
     let mut app = a_line_up_in_edit(Shape::Line);
     update(&mut app, Message::Sketch(SketchMessage::Drop));
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     update(&mut app, Message::ToolChanged(Tool::Mask));
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     assert_eq!(app.tool, Tool::Mask, "Sculpt did not find the mask it was left with");
     let line = down_the_ball_at(&app, 0.0);
     drawn_and_released(&mut app, &line);
     assert!(!sketch_gone(&app), "the line is not up in Edit");
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     assert_eq!(app.tool, Tool::Mask, "Paint did not find the mask it was left with");
     assert!(sketch_gone(&app), "workspace, the mask still in hand: the line stayed up");
     update(&mut app, Message::Sketch(SketchMessage::Apply));
@@ -735,7 +734,7 @@ fn the_mask_s_shapes_work_in_paint() {
     app.camera.yaw = 0.0;
     app.camera.pitch = 0.0;
     app.publish_camera();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     update(&mut app, Message::ToolChanged(Tool::Mask));
     assert_eq!(app.tool, Tool::Mask, "the mask was not taken up in Paint");
     update(&mut app, Message::Sketch(SketchMessage::MaskShape(Some(Shape::Line))));

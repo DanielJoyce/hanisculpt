@@ -36,10 +36,7 @@ use super::maps::MapOf;
 use super::ring_cut::tests::set_proposal;
 use super::test_support::*;
 use super::*;
-use crate::message::{
-    AddMessage, DeformMessage, FormMessage, HollowMessage, PaintTouch, PaintingMessage,
-    PointerButton, PointerEvent, RevolveMessage, RingMessage, SketchMessage, SmoothBodyMessage,
-};
+use crate::message::{PointerButton, PointerEvent};
 use crate::sketch::Shape;
 
 /// The voxel of the large model: a quarter of the one the application opens
@@ -503,8 +500,8 @@ fn model(voxel: f32, masked: bool) -> Hani {
     assert_eq!(laid.mask_dense_bricks > 0, masked, "{laid:?}");
     assert!(laid.mask_dense_bricks * 2 < laid.dense_bricks, "the mask was not folded: {laid:?}");
     app.remesh_dirty();
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Loaded)));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
     update(&mut app, Message::Frame);
     app
 }
@@ -532,10 +529,10 @@ fn round_the_middle() -> Vec<Vector> {
 
 /// A brush in hand, `radius_mm` across from its middle, or its largest.
 fn take_up(app: &mut Hani, kind: BrushKind, radius_mm: Option<f32>) {
-    update(app, Message::BrushKindChanged(kind));
+    update(app, Message::Brush(BrushMessage::Kind(kind)));
     let radius = radius_mm.unwrap_or(MAX_RADIUS_MM);
-    update(app, Message::BrushRadiusChanged(radius));
-    update(app, Message::BrushStrengthChanged(0.5));
+    update(app, Message::Brush(BrushMessage::Radius(radius)));
+    update(app, Message::Brush(BrushMessage::Strength(0.5)));
     update(app, Message::Frame);
 }
 
@@ -1089,7 +1086,7 @@ fn stamped() -> Vec<(String, bool, TakenUp, f32)> {
         ("Smooth", false, |app, mm| take_up(app, BrushKind::Smooth, Some(mm))),
         ("Mask", false, |app, mm| {
             update(app, Message::ToolChanged(Tool::Mask));
-            update(app, Message::BrushRadiusChanged(mm));
+            update(app, Message::Brush(BrushMessage::Radius(mm)));
             update(app, Message::Frame);
         }),
         ("Paint, loaded", false, |app, mm| {
@@ -1116,8 +1113,8 @@ fn stamped() -> Vec<(String, bool, TakenUp, f32)> {
 fn preset_taken_up(app: &mut Hani, name: &str, radius_mm: f32) {
     let palette = app.studio.presets.palette();
     let at = palette.iter().position(|(preset, _)| preset.name == name).expect("a brush of it");
-    update(app, Message::Studio(crate::message::StudioMessage::PresetChosen(at)));
-    update(app, Message::BrushRadiusChanged(radius_mm));
+    update(app, Message::Studio(crate::app::StudioMessage::PresetChosen(at)));
+    update(app, Message::Brush(BrushMessage::Radius(radius_mm)));
     update(app, Message::Frame);
 }
 
@@ -1361,7 +1358,7 @@ fn what_a_stop_takes() {
 fn the_table_reads_what_changed_and_what_is_drawn_differently() {
     use hani_core::testing::{bricks_drawn_differently, meshes, voxels_that_differ};
     let mut app = with_ball(6.0);
-    update(&mut app, Message::ShowCavityToggled);
+    update(&mut app, Message::View(ViewMessage::CavityToggled));
     take_up(&mut app, BrushKind::Draw, Some(1.0));
     let mut meter = Meter::counting(&app);
     let field = app.doc.active_volume().duplicated(glam::IVec3::ZERO);

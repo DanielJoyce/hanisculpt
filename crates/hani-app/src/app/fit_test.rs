@@ -133,8 +133,8 @@ fn meshes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::KeySetting;
     use crate::app::test_support::settle_long_work;
-    use crate::message::KeySetting;
     use hani_core::testing::Scratch;
 
     fn update(app: &mut Hani, message: Message) {

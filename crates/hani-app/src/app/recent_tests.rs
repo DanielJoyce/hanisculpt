@@ -6,7 +6,6 @@
 
 use super::test_support::*;
 use super::*;
-use crate::message::TopMenu;
 use crate::ui::tips_drawn_by;
 
 /// What the tips of both views of the list say that name `path`.

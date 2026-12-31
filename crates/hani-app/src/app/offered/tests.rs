@@ -7,9 +7,9 @@
 use proptest::prelude::*;
 
 use super::*;
-use crate::app::Hani;
 use crate::app::presets::{GROUPS, Presets, core};
-use crate::message::{KeepMessage, Message, ModelsMessage, Rail, StudioMessage};
+use crate::app::{Hani, ModelsMessage, Rail, StudioMessage, WorkspaceMessage};
+use crate::message::{KeepMessage, Message};
 
 fn update(app: &mut Hani, message: Message) {
     drop(app.update(message));
@@ -56,7 +56,7 @@ fn with_own(app: &mut Hani, sculpting: &[&str], adding: &[&str]) {
 #[test]
 fn a_part_kept_in_transform_is_offered_there() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::RailChosen(Rail::Place));
     assert_eq!(yours(&app), None, "a heading over nothing");
     update(&mut app, Message::Keep(KeepMessage::SaveAsOpened));
@@ -81,7 +81,7 @@ fn a_part_kept_in_transform_is_offered_there() {
 #[test]
 fn a_brush_kept_or_made_in_transform_is_offered_there() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::RailChosen(Rail::Place));
     update(&mut app, Message::Studio(StudioMessage::AddToggled));
     update(&mut app, Message::Studio(StudioMessage::PresetNamed("Knob".into())));
@@ -106,12 +106,12 @@ fn a_sculpting_brush_of_your_own_stays_in_sculpt() {
     with_own(&mut app, &["Gouge"], &[]);
     let gouge = at(&app, "Gouge");
     assert_eq!(yours(&app), Some(vec![gouge]), "in Sculpt");
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     assert_eq!(yours(&app), None, "Gouge, or a heading over nothing, in Transform");
 
     with_own(&mut app, &[], &["Bolts"]);
     assert_eq!(yours(&app), Some(vec![at(&app, "Bolts")]));
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     assert_eq!(yours(&app), Some(vec![at(&app, "Bolts"), at(&app, "Gouge")]));
 }
 
@@ -125,7 +125,7 @@ fn a_press_on_a_tile_takes_the_brush_it_shows() {
     with_own(&mut app, &["Aardvark"], &["Bolts"]);
     let came = core().len();
     assert_eq!((at(&app, "Aardvark"), at(&app, "Bolts")), (came, came + 1));
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     let places = yours(&app).expect("Bolts is offered");
     assert_eq!(places, vec![came + 1]);
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(places[0])));
@@ -141,7 +141,7 @@ fn a_press_on_a_tile_takes_the_brush_it_shows() {
 #[test]
 fn a_cable_and_a_map_of_your_own_are_offered_in_transform() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     for (came, kept) in [("Cable", "Cable 2"), ("Hung cable", "Hung cable 2"), ("Stud", "Stud 2")] {
         let place = at(&app, came);
         update(&mut app, Message::Studio(StudioMessage::PresetChosen(place)));
@@ -285,7 +285,7 @@ proptest! {
 #[test]
 fn a_sculpting_brush_is_not_kept_in_transform() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     assert!(!app.keeps_here() && !app.inserting());
     update(&mut app, Message::Studio(StudioMessage::PresetNamed("Mine".into())));
     update(&mut app, Message::Studio(StudioMessage::PresetSaved));
@@ -313,7 +313,7 @@ fn a_brush_the_grid_does_not_show_is_not_offered_to_be_forgotten() {
     update(&mut app, Message::Studio(StudioMessage::PresetNamed("Gouge".into())));
     update(&mut app, Message::Studio(StudioMessage::PresetSaved));
     assert_eq!(app.forgettable(), Some(at(&app, "Gouge")));
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     assert_eq!(app.lit(), Some(at(&app, "Gouge")), "Gouge is not in hand in Transform");
     assert_eq!(app.forgettable(), None);
 }

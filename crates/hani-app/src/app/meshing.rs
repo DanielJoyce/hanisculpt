@@ -430,7 +430,7 @@ mod rebuild_tests {
     /// matters, because the obvious companions do not. Asserting the pool reset
     /// was requested passes under either function, and so does asserting that
     /// the bricks were dirtied: both do those two things identically. A test
-    /// built out of those would be green with `Message::ViewRebuilt` wired
+    /// built out of those would be green with `ViewMessage::Rebuilt` wired
     /// straight to `rebuild_everything`, which would silently throw away a
     /// user's solo mode every time they pressed a button about the mesh pool.
     #[test]
@@ -449,7 +449,7 @@ mod rebuild_tests {
         app.shared.take_pool_reset_for_tests();
         app.perf.dirty_bricks = 0;
 
-        update(&mut app, Message::ViewRebuilt);
+        update(&mut app, Message::View(ViewMessage::Rebuilt));
 
         assert_eq!(
             app.solo,
@@ -487,7 +487,7 @@ mod rebuild_tests {
     #[test]
     fn the_rebuild_does_not_claim_to_have_freed_memory() {
         let mut app = app();
-        update(&mut app, Message::ViewRebuilt);
+        update(&mut app, Message::View(ViewMessage::Rebuilt));
         for lie in ["MB", "memory", "VRAM", "freed"] {
             assert!(
                 !app.status.contains(lie),

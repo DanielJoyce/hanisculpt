@@ -20,10 +20,11 @@
 //!   stamp on.
 
 use hani_core::brush::compound::Actions;
-use hani_core::{Pattern, PatternKind};
+use hani_core::{BrushKind, FalloffCurve, Pattern, PatternKind};
 
-use super::Hani;
 use super::pattern_controls::{DEPTH_SPEC, KEPT_FEATURE_SPEC};
+use super::{Hani, SizingTarget};
+
 use crate::ui::Spec;
 
 /// What a brush does and how its stroke goes.
@@ -78,7 +79,96 @@ pub(super) fn settled_pattern(pattern: Pattern) -> Pattern {
     }
 }
 
+/// The brush in hand: its kind, its numbers, its curve and its pattern.
+#[derive(Debug, Clone)]
+pub enum BrushMessage {
+    Kind(BrushKind),
+    Radius(f32),
+    Strength(f32),
+    Falloff(FalloffCurve),
+    /// Which surface pattern multiplies into the brush. See
+    /// `hani_core::pattern`: one control that modifies every brush, rather
+    /// than a brush per pattern.
+    Pattern(PatternKind),
+    PatternScale(f32),
+    PatternDepth(f32),
+    /// Multiply the brush radius, for the keyboard nudge. Multiplicative
+    /// because the radius spans fifty to one and a fixed step would crawl at
+    /// the top and jump at the bottom.
+    RadiusScaled(f32),
+    /// A hold-and-drag adjustment of one brush number has begun. ZBrush's `s`
+    /// and `u`: the fast path for radius in every sculpting tool is a drag
+    /// against a live ring, not a slider in a panel.
+    SizingStarted(SizingTarget),
+    SizingEnded(SizingTarget),
+    /// The radius, the strength or the flat middle was let go of, or entered:
+    /// it is kept for the next run (`app/tool_own/between_runs.rs`).
+    NumberReleased,
+}
+
 impl Hani {
+    /// What a message of the brush does.
+    pub(super) fn brush_changed(&mut self, message: BrushMessage) {
+        match message {
+            BrushMessage::Kind(kind) => {
+                // Remember what the outgoing brush was set to, and restore what
+                // this one was last on. While the MASK tool is live both sides
+                // are the mask's own, so choosing a different brush mid-mask
+                // leaves the mask's numbers exactly where the user put them --
+                // which is the whole point of the mask having its own.
+                self.retool(|app| app.brush.kind = kind);
+                // A classic brush chosen is the classic brush wanted: with
+                // its own curve and not the Round shape or a flat middle,
+                // which no classic brush has. Its own, and not the mask's
+                // with the mask up. The paint brush and Move, which the
+                // rail takes up by this message too, are not classic
+                // brushes: each keeps the shape it was left with.
+                self.studio.put_away();
+                // Nor a pattern, which was the last brush's (issue 445).
+                self.brush.pattern = hani_core::Pattern::default();
+                if !matches!(kind, BrushKind::Paint | BrushKind::Move) {
+                    self.set_own(self.brush_owners().falloff, |own| {
+                        own.round = false;
+                        own.plateau = 0.0;
+                    });
+                }
+                // And it is the one in hand as. See `app/keeping.rs`.
+                self.kept_as.from = None;
+                self.kept_as.took_up();
+                self.inserts.put_away();
+                self.numbers_taken_up();
+            }
+            BrushMessage::Falloff(curve) => {
+                self.brush.falloff = curve;
+                // One of upstream's curves, and not the studio's own shape.
+                self.studio.falloff_chosen();
+            }
+            // Clamped rather than trusted. The slider's own range is already
+            // voxel-aware, but a message can arrive from a typed field or the
+            // right-click menu too, and at a resin lattice an unclamped 20 mm
+            // is a quarter of a second per stamp.
+            BrushMessage::Radius(radius) => {
+                self.brush.radius = self.radius_spec().held(radius);
+            }
+            BrushMessage::Strength(strength) => self.strength_set(strength),
+            BrushMessage::Pattern(kind) => self.brush.pattern.kind = kind,
+            BrushMessage::PatternScale(scale) => {
+                self.brush.pattern.scale_mm = self.pattern_feature_spec().held(scale);
+            }
+            BrushMessage::PatternDepth(depth) => {
+                self.brush.pattern.depth = DEPTH_SPEC.held(depth);
+            }
+            // See `app/sizing.rs`.
+            BrushMessage::SizingStarted(what) => self.sizing_started(what),
+            BrushMessage::SizingEnded(what) => self.sizing_ended(what),
+            // Nothing more is owed for it, and so the end of this update
+            // writes it: `Hani::keep_tools_after`.
+            BrushMessage::NumberReleased => {}
+
+            BrushMessage::RadiusScaled(factor) => self.radius_stepped(factor),
+        }
+    }
+
     /// The setup of the brush in hand.
     pub(super) fn setup_in_hand(&self) -> BrushSetup {
         let studio = &self.studio;

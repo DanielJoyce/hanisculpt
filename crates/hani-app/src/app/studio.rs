@@ -71,7 +71,8 @@ use super::picture_in_hand::Bench;
 use super::presets::{Arriving, Place, Preset, Presets, StampOf, brushes_of};
 use super::status::Status;
 use super::takes::Greyable;
-use crate::message::{LoadedStamp, Message, ModelsMessage, StudioMessage};
+use crate::app::{BrushMessage, KeysMessage, ModelsMessage};
+use crate::message::Message;
 use crate::theme;
 
 #[cfg(test)]
@@ -468,6 +469,100 @@ enum PictureGoes {
     Pressed,
 }
 
+/// A stamp image read from a file.
+///
+/// Behind an `Arc` because a message is cloned on its way through the
+/// runtime and an image is up to a megabyte of heights.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadedStamp {
+    pub name: String,
+    pub alpha: std::sync::Arc<hani_core::brush::alpha::Alpha>,
+    /// The name it is kept under among the user's own pictures, or `None`
+    /// for one only held while it is in hand. See `app/brush_pictures.rs`.
+    pub own: Option<crate::app::MapName>,
+}
+
+/// One change to the studio brushes: one message with a payload and not
+/// three entries in the message table. Settings of the application and
+/// not of the document.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StudioMessage {
+    /// What the brush in hand does to the surface: an amount of each of
+    /// the five things a brush can do. Amounts that are just a classic
+    /// brush's are that classic brush.
+    ActionsChosen(hani_core::brush::compound::Actions),
+    /// Give the stroke the cross-section of a ball, which no falloff curve
+    /// of the classic brush's is. Choosing one of those curves again
+    /// (`BrushMessage::Falloff`) puts it away.
+    RoundChosen,
+    /// How much of the middle of the stroke is flat, as a share of its
+    /// radius.
+    PlateauChanged(f32),
+    /// Bring the palette of brushes up at the pointer, or put it away if
+    /// it is up. The `b` key.
+    PaletteToggled,
+    /// Ask for brush files to take in.
+    BrushImportRequested,
+    /// The files that were picked, each read: its name and its text, or
+    /// why it could not be read. `None` when the dialog was dismissed.
+    BrushImported(Option<Vec<Result<(String, String), String>>>),
+    /// Read the brushes directory again: for brushes put there by hand
+    /// while the application was running.
+    BrushesReloaded,
+    /// Lay the picture in hand across the tip of the brush, or take it
+    /// off. The picture is the one the stamp presses: one of the six that
+    /// come with the application, or any picture.
+    TipToggled(bool),
+    /// Whether the brush builds up, every stamp on the last, as a brush
+    /// always has; or, `false`, a stroke lays one layer however long it
+    /// dwells and however often it crosses itself.
+    BuildUpToggled(bool),
+    /// Set the brush down this many of its own widths apart along the
+    /// stroke, for separate dabs. Nothing, or less, is a line.
+    DabsChanged(f32),
+    /// How far the brush trails the pointer, in pixels. Zero is off.
+    LazyChanged(f32),
+    /// How much of the brush's size pen pressure decides, 0..=1.
+    SizeFromPressureChanged(f32),
+    /// Take up the stamp, or put it away. With it up, a drag on the model
+    /// presses the stamp image in: press where it goes, drag to size and
+    /// turn it.
+    StampToggled(bool),
+    /// Use one of the stamp images that come with the application.
+    StampChosen(hani_core::brush::alpha::BuiltIn),
+    /// How tall the stamp is, as a share of its size.
+    StampHeightChanged(f32),
+    /// Lay the stamp again and again along the drag, this many of its own
+    /// widths apart, each at the brush's size. Nothing, or less, is one
+    /// stamp sized by the drag.
+    StampAlongChanged(f32),
+    /// Ask for a picture to use as the stamp image.
+    StampImageRequested,
+    /// The picture that was chosen, read and turned into heights: its name
+    /// and the image, or why it could not be used. `None` when the dialog
+    /// was dismissed.
+    StampImageLoaded(Option<Result<LoadedStamp, String>>),
+    /// Take up one of the user's own kept pictures. See
+    /// `app/brush_pictures.rs`.
+    OwnPictureChosen(crate::app::MapName),
+    /// Take up a brush from the palette: every setting it holds, at once.
+    /// The number is its place on the palette.
+    PresetChosen(usize),
+    /// Open or close the block at the top of the palette that adds a brush:
+    /// a name for the one in hand, and brush files taken in.
+    AddToggled,
+    /// The name being typed for a brush about to be kept.
+    PresetNamed(String),
+    /// Keep the brush as it is set up now as a new one under the name typed,
+    /// which no brush has: [`crate::message::KeepMessage::Save`] changes one
+    /// in place.
+    PresetSaved,
+    /// Forget a brush the user kept. The number is its place on the
+    /// palette. One that came with the application stays; one kept under
+    /// the name of one that did is forgotten, and that one comes back.
+    PresetRemoved(usize),
+}
+
 impl Hani {
     pub(super) fn studio_changed(&mut self, message: StudioMessage) -> Task<Message> {
         // What of it is a workspace's own: Stamp, which Paint has none of,
@@ -496,7 +591,7 @@ impl Hani {
         // The brush under the part comes back first, and the change is
         // made to it. See `app/brush_in_hand.rs`.
         if matches!(message, StudioMessage::ActionsChosen(_) | StudioMessage::StampToggled(true)) {
-            self.add_changed(crate::message::AddMessage::Chosen(None));
+            self.add_changed(crate::app::AddMessage::Chosen(None));
         }
         match message {
             StudioMessage::ActionsChosen(actions) => {
@@ -746,7 +841,7 @@ impl Hani {
                 // not there, the one in hand stays in hand, which a test
                 // of exactly that caught.
                 self.inserts.put_away();
-                // The brush as `BrushKindChanged` sets it. Its radius,
+                // The brush as `BrushMessage::Kind` sets it. Its radius,
                 // falloff and strength are set last, when what it is in
                 // hand as is settled.
                 self.retool(|app| app.brush.kind = preset.kind);
@@ -1127,7 +1222,7 @@ impl Hani {
             PLATEAU_SPEC,
             |share| Message::Studio(StudioMessage::PlateauChanged(share)),
         )
-        .on_release(Message::ToolNumberReleased);
+        .on_release(Message::Brush(BrushMessage::NumberReleased));
         let plateau = plateau.greyed(greyed);
         column![
             crate::ui::sub_label("Profile"),
@@ -1136,7 +1231,7 @@ impl Hani {
                 live,
                 |shape| {
                     match shape.curve() {
-                        Some(curve) => Message::FalloffChanged(curve),
+                        Some(curve) => Message::Brush(BrushMessage::Falloff(curve)),
                         None => Message::Studio(StudioMessage::RoundChosen),
                     }
                 },
@@ -1244,8 +1339,12 @@ impl Hani {
         let (clears, resets) = (self.key_to_clear().is_some(), self.keys_set());
         let keys = (0..super::keys::KEYS).fold(row![].spacing(2), |assembled, key| {
             assembled.push(crate::ui::tip(
-                crate::ui::toggle((key + 1).to_string(), on == Some(key), Message::KeyPut(key))
-                    .width(Length::Fill),
+                crate::ui::toggle(
+                    (key + 1).to_string(),
+                    on == Some(key),
+                    Message::Keys(KeysMessage::Put(key)),
+                )
+                .width(Length::Fill),
                 format!("Pick it with the {} key", key + 1),
             ))
         });
@@ -1263,20 +1362,23 @@ impl Hani {
                     .drawing(crate::ui::Drawing::Inline)
                     .fitted(theme::PAD_CHOICE)
                     .quiet()
-                    .on_press(Message::KeyMenuClosed),
+                    .on_press(Message::Keys(KeysMessage::MenuClosed)),
                 ]
                 .align_y(iced::Alignment::Center),
                 keys,
                 row![
                     crate::ui::tip_if_greyed(
-                        crate::ui::button_secondary("Clear", clears.then_some(Message::KeyCleared)),
+                        crate::ui::button_secondary(
+                            "Clear",
+                            clears.then_some(Message::Keys(KeysMessage::Cleared))
+                        ),
                         "Clear",
                         (!clears).then_some("It is on no key you gave it"),
                     ),
                     crate::ui::tip_if_greyed(
                         crate::ui::button_secondary(
                             "Reset all",
-                            resets.then_some(Message::KeysReset),
+                            resets.then_some(Message::Keys(KeysMessage::Reset)),
                         ),
                         "Reset all",
                         (!resets).then_some("Every key is the palette's own"),
@@ -1511,7 +1613,8 @@ impl Hani {
         };
         // A right click on a tile offers the keys to put it on.
         let brush = |index: usize| {
-            iced::widget::mouse_area(brush(index)).on_right_press(Message::KeyMenuOpened(index))
+            iced::widget::mouse_area(brush(index))
+                .on_right_press(Message::Keys(KeysMessage::MenuOpened(index)))
         };
         let rows = places.chunks(across).fold(column![].spacing(theme::S1), |rows, held| {
             let mut assembled = row![].spacing(theme::S1);
@@ -1538,13 +1641,13 @@ impl Hani {
             match self.desk.now {
                 // With an insert brush in hand, its models over the brushes,
                 // to choose the one in hand. See `app/insert_brushes.rs`.
-                crate::message::Workspace::Sculpt => (
+                crate::app::Workspace::Sculpt => (
                     "BRUSHES",
                     column![self.popup_models(), self.brush_grid(POPUP_ACROSS, POPUP_ACROSS)]
                         .spacing(theme::S2)
                         .into(),
                 ),
-                crate::message::Workspace::Transform => (
+                crate::app::Workspace::Transform => (
                     "PARTS",
                     column![self.popup_models(), self.brush_grid(POPUP_ACROSS, POPUP_ACROSS)]
                         .spacing(theme::S2)
@@ -1552,7 +1655,7 @@ impl Hani {
                 ),
                 // The rack in hand over the touches, painting in colour. See
                 // `app/rack.rs`.
-                crate::message::Workspace::Paint => (
+                crate::app::Workspace::Paint => (
                     "PAINTS",
                     column![self.rack_swatches(POPUP_ACROSS + 2), self.touch_picker(false),]
                         .push(self.takes().radius.sizes.menu.drawn().map(|greyed| {
@@ -1561,7 +1664,7 @@ impl Hani {
                         .spacing(theme::S2)
                         .into(),
                 ),
-                crate::message::Workspace::Print => return None,
+                crate::app::Workspace::Print => return None,
             };
         let card = column![text(title).size(theme::HEADING_SIZE).color(theme::TEXT_MUTE), body]
             .spacing(theme::S2);
@@ -1861,6 +1964,7 @@ impl Hani {
 mod tests {
     use super::super::rows::ROW_AT_ITS_LARGEST;
     use super::*;
+    use crate::app::FieldMessage;
     use crate::app::test_support::{covered_voxels, escape, same_field};
     use crate::message::{PointerButton, PointerEvent};
     use glam::Vec3;
@@ -2009,7 +2113,7 @@ mod tests {
         assert_eq!(smoothed(true), smoothed(false), "shift did not smooth over a crease");
 
         // A classic brush puts the amounts away.
-        update(&mut creased, Message::BrushKindChanged(BrushKind::Inflate));
+        update(&mut creased, Message::Brush(BrushMessage::Kind(BrushKind::Inflate)));
         assert_eq!(creased.studio.custom, None, "choosing a classic brush kept the crease");
         assert_eq!(creased.live_brush_name(), "INFLATE");
 
@@ -2050,7 +2154,7 @@ mod tests {
     fn a_light_touch_paints_a_narrower_stroke_when_size_follows_pressure() {
         let painted = |share: f32, pressure: f32| {
             let mut app = app();
-            update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+            update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
             update(&mut app, Message::Studio(StudioMessage::SizeFromPressureChanged(share)));
             app.tablet.simulate(crate::tablet::PenState {
                 in_proximity: true,
@@ -2179,7 +2283,7 @@ mod tests {
         assert_eq!(app.status, "give the brush a name first");
 
         let before = app.studio.presets.palette().len();
-        update(&mut app, Message::BrushRadiusChanged(2.5));
+        update(&mut app, Message::Brush(BrushMessage::Radius(2.5)));
         set(&mut app, StudioMessage::PresetNamed("My own".to_string()));
         set(&mut app, StudioMessage::PresetSaved);
         assert!(!app.studio.adding, "the block stayed open after the brush was kept");
@@ -2324,7 +2428,7 @@ mod tests {
             set(&mut app, StudioMessage::StampToggled(true));
             set(&mut app, StudioMessage::StampHeightChanged(height));
             set(&mut app, StudioMessage::StampAlongChanged(0.25));
-            update(&mut app, Message::BrushRadiusChanged(voxels * voxel));
+            update(&mut app, Message::Brush(BrushMessage::Radius(voxels * voxel)));
             assert!(
                 (app.brush.radius / voxel - voxels).abs() < 0.5,
                 "the fixture's brush is {} voxels and not {voxels}",
@@ -2449,13 +2553,13 @@ mod tests {
         set(&mut app, StudioMessage::ActionsChosen(Actions::CREASE));
         assert!(!app.stamping() && app.studio.custom == Some(Actions::CREASE));
         set(&mut app, StudioMessage::StampToggled(true));
-        update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
         assert!(!app.stamping(), "choosing a classic brush left the stamp up");
         assert_eq!(app.live_brush_name(), "SMOOTH");
         // Toggled off by its own button, a stroke is a stroke again.
         set(&mut app, StudioMessage::StampToggled(true));
         set(&mut app, StudioMessage::StampToggled(false));
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
         stroke(&mut app);
         assert!(app.perf.stamps > 0, "with the stamp put away a drag laid no brush stamps");
 
@@ -2502,7 +2606,7 @@ mod tests {
         set(&mut app, StudioMessage::StampToggled(true));
         panels(&app);
         for kind in [BrushKind::Move, BrushKind::Paint] {
-            update(&mut app, Message::BrushKindChanged(kind));
+            update(&mut app, Message::Brush(BrushMessage::Kind(kind)));
             panels(&app);
         }
     }
@@ -2524,7 +2628,7 @@ mod tests {
         let mut app = app();
         set(&mut app, StudioMessage::StampToggled(true));
         set(&mut app, StudioMessage::StampAlongChanged(1.5));
-        update(&mut app, Message::BrushRadiusChanged(1.0));
+        update(&mut app, Message::Brush(BrushMessage::Radius(1.0)));
         configure(&mut app);
         press(&mut app);
         // In a few moves, as a hand makes them.
@@ -2637,7 +2741,7 @@ mod tests {
 
         // A brush twice the size: stamps twice as far apart and twice as
         // tall, so half as many of them.
-        let big = row(drag, ACROSS, |app| update(app, Message::BrushRadiusChanged(2.0)));
+        let big = row(drag, ACROSS, |app| update(app, Message::Brush(BrushMessage::Radius(2.0))));
         let big_risen = profile(&big, ACROSS, length + 6.0);
         let big_tallest = big_risen.iter().copied().fold(0.0_f32, f32::max);
         assert!((big_tallest / tallest - 2.0).abs() < 0.3, "{big_tallest} mm against {tallest}");
@@ -2670,7 +2774,7 @@ mod tests {
         let mut jumped = app();
         set(&mut jumped, StudioMessage::StampToggled(true));
         set(&mut jumped, StudioMessage::StampAlongChanged(1.5));
-        update(&mut jumped, Message::BrushRadiusChanged(1.0));
+        update(&mut jumped, Message::Brush(BrushMessage::Radius(1.0)));
         press(&mut jumped);
         drag_by(&mut jumped, drag);
         // Each stamp of a row is a gesture begun and ended: with the
@@ -2736,7 +2840,7 @@ mod tests {
         let drag = 240.0;
         let length = (on_the_ball(drag, ACROSS) - on_the_ball(0.0, ACROSS)).length();
         let laid = row(drag, ACROSS, |app| {
-            update(app, Message::BrushRadiusChanged(2.0));
+            update(app, Message::Brush(BrushMessage::Radius(2.0)));
             set(app, StudioMessage::StampAlongChanged(3.0));
         });
         let risen = profile(&laid, ACROSS, length + 6.0);
@@ -2867,7 +2971,7 @@ mod tests {
         // Everything a brush sets, set to something no brush that comes
         // with the application has: one that left a setting alone would
         // otherwise leave it at the value it was going to set anyway.
-        update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Wide));
+        update(&mut app, Message::Brush(BrushMessage::Falloff(hani_core::FalloffCurve::Wide)));
         set(&mut app, StudioMessage::PlateauChanged(0.3));
         set(&mut app, StudioMessage::StampChosen(BuiltIn::Star));
         set(&mut app, StudioMessage::StampHeightChanged(0.9));
@@ -2941,7 +3045,7 @@ mod tests {
                 continue;
             }
             let mut by_button = app();
-            update(&mut by_button, Message::BrushKindChanged(kind));
+            update(&mut by_button, Message::Brush(BrushMessage::Kind(kind)));
             let mut by_palette = app();
             choose(&mut by_palette, kind.label());
             assert_eq!(by_palette.brush, by_button.brush, "{kind:?}");
@@ -2951,9 +3055,9 @@ mod tests {
             // to do: give all of them a ridge to work on.
             for app in [&mut by_button, &mut by_palette] {
                 let chosen = app.brush.kind;
-                update(app, Message::BrushKindChanged(BrushKind::Draw));
+                update(app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
                 stroke(app);
-                update(app, Message::BrushKindChanged(chosen));
+                update(app, Message::Brush(BrushMessage::Kind(chosen)));
             }
             choose(&mut by_palette, kind.label());
             let mut ridge = app();
@@ -3077,7 +3181,7 @@ mod tests {
             stroke(&mut app);
             let ridge = shift_under_the_stroke(&app);
             set(&mut app, StudioMessage::ActionsChosen(actions));
-            update(&mut app, Message::BrushStrengthChanged(0.8));
+            update(&mut app, Message::Brush(BrushMessage::Strength(0.8)));
             for _ in 0..3 {
                 stroke(&mut app);
             }
@@ -3094,11 +3198,11 @@ mod tests {
         let mut app = self::app();
         // Smooth's set apart from Draw's and from the one it opens at, so
         // that a brush of its family at any other shows (issue 598).
-        update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
         assert_ne!(app.brush.strength, 0.6, "the fixture sets the strength it opens at");
-        update(&mut app, Message::BrushStrengthChanged(0.6));
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
-        update(&mut app, Message::BrushStrengthChanged(0.33));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.6)));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.33)));
         set(&mut app, StudioMessage::ActionsChosen(Actions { smooth: 0.5, ..nothing }));
         assert_eq!(app.brush.kind, BrushKind::Smooth);
         assert_eq!(app.brush.strength, 0.6, "a brush of Smooth's family, at another strength");
@@ -3176,7 +3280,7 @@ mod tests {
     fn the_profile_is_the_cross_section_of_the_stroke() {
         let section = |configure: &dyn Fn(&mut Hani)| {
             let mut app = app();
-            update(&mut app, Message::BrushRadiusChanged(4.0));
+            update(&mut app, Message::Brush(BrushMessage::Radius(4.0)));
             configure(&mut app);
             stroke(&mut app);
             (shift_under_the_stroke(&app), shift_beside_the_stroke(&app, 2.0))
@@ -3206,11 +3310,11 @@ mod tests {
         set(&mut app, StudioMessage::RoundChosen);
         assert_eq!(app.profile_in_hand().shape, Shape::Round);
         assert_eq!(palettes(&app).as_deref(), Some("Bead"));
-        update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Sharp));
+        update(&mut app, Message::Brush(BrushMessage::Falloff(hani_core::FalloffCurve::Sharp)));
         assert_eq!(app.profile_in_hand().shape, Shape::Sharp);
         set(&mut app, StudioMessage::RoundChosen);
         set(&mut app, StudioMessage::PlateauChanged(0.5));
-        update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Clay)));
         assert_eq!(
             app.profile_in_hand(),
             Profile::of(hani_core::FalloffCurve::Sharp),
@@ -3229,9 +3333,9 @@ mod tests {
         // Inflate's own numbers (issue 578), which are then set.
         let puff = Actions { inflate: 0.75, smooth: 0.25, ..Actions::default() };
         set(&mut app, StudioMessage::ActionsChosen(puff));
-        update(&mut app, Message::BrushRadiusChanged(4.5));
-        update(&mut app, Message::BrushStrengthChanged(0.4));
-        update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Sharp));
+        update(&mut app, Message::Brush(BrushMessage::Radius(4.5)));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.4)));
+        update(&mut app, Message::Brush(BrushMessage::Falloff(hani_core::FalloffCurve::Sharp)));
         set(&mut app, StudioMessage::PlateauChanged(0.2));
         set(&mut app, StudioMessage::LazyChanged(25.0));
         set(&mut app, StudioMessage::SizeFromPressureChanged(0.7));
@@ -3271,7 +3375,7 @@ mod tests {
         assert!(!app.studio.stamp_on);
 
         // Changed and saved, it is the same brush.
-        update(&mut app, Message::BrushRadiusChanged(2.0));
+        update(&mut app, Message::Brush(BrushMessage::Radius(2.0)));
         update(&mut app, Message::Keep(crate::message::KeepMessage::Save));
         assert_eq!(app.status, "brush saved: Puff up");
         assert_eq!(app.studio.presets.list.len(), 1);
@@ -3310,8 +3414,8 @@ mod tests {
 
         // Clay as this user likes it: bigger, harder, and led.
         choose(&mut app, "Clay");
-        update(&mut app, Message::BrushRadiusChanged(5.0));
-        update(&mut app, Message::BrushStrengthChanged(0.5));
+        update(&mut app, Message::Brush(BrushMessage::Radius(5.0)));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.5)));
         set(&mut app, StudioMessage::LazyChanged(10.0));
         update(&mut app, Message::Keep(crate::message::KeepMessage::Save));
         assert_eq!(app.status, "brush saved: Clay");
@@ -3326,8 +3430,8 @@ mod tests {
         assert_eq!((app.brush.radius, app.brush.strength, app.studio.lazy_px), (5.0, 0.5, 10.0));
         // Upstream's own button is still upstream's Clay, at the strength
         // Clay was last used at and with nothing of the studio's.
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
-        update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Clay)));
         assert_eq!(app.brush.kind, BrushKind::Clay);
         drop(app.palette_blocks());
 
@@ -3373,20 +3477,20 @@ mod tests {
         update(&mut app, Message::ToolChanged(super::super::Tool::Mask));
         assert_eq!(app.brush.kind, BrushKind::Flatten);
         assert_eq!(app.brush.strength, flattens);
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
         assert_eq!(app.brush.strength, 0.3, "Draw's own strength lost");
 
         // A strength typed into a field goes to the brush in hand, and to
         // its slot only when the brush is next changed. A brush kept before
         // then keeps the one in hand. The field sends what its slider does,
-        // through `FieldSet`: see `ui.rs`.
+        // through `FieldMessage::Set`: see `ui.rs`.
         update(
             &mut app,
-            Message::FieldSet(
+            Message::Field(FieldMessage::Set(
                 "brush.strength".into(),
-                Box::new(Message::BrushStrengthChanged(0.5)),
+                Box::new(Message::Brush(BrushMessage::Strength(0.5))),
                 crate::ui::Release::Nothing,
-            ),
+            )),
         );
         assert_eq!(app.brush.strength, 0.5);
         set(&mut app, StudioMessage::PresetNamed("Typed".to_string()));
@@ -3584,8 +3688,8 @@ mod tests {
         let scrubbed = |name: &str, strength: f32, times: usize| {
             let mut app = app();
             choose(&mut app, name);
-            update(&mut app, Message::BrushRadiusChanged(3.0));
-            update(&mut app, Message::BrushStrengthChanged(strength));
+            update(&mut app, Message::Brush(BrushMessage::Radius(3.0)));
+            update(&mut app, Message::Brush(BrushMessage::Strength(strength)));
             scrub(&mut app, 60.0, times);
             app
         };
@@ -3625,7 +3729,7 @@ mod tests {
         app.shift = false;
 
         // Upstream's own button is a brush that builds up.
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
         assert!(app.studio.build_up && !app.lays_a_layer());
     }
 
@@ -3645,8 +3749,8 @@ mod tests {
         let knobbed = || {
             let mut app = app();
             choose(&mut app, "Layer");
-            update(&mut app, Message::BrushRadiusChanged(1.25));
-            update(&mut app, Message::BrushStrengthChanged(0.8));
+            update(&mut app, Message::Brush(BrushMessage::Radius(1.25)));
+            update(&mut app, Message::Brush(BrushMessage::Strength(0.8)));
             press(&mut app);
             release(&mut app);
             app
@@ -3657,8 +3761,8 @@ mod tests {
         let over = |mut app: Hani, amounts: Actions, strength: f32, times: usize| {
             set(&mut app, StudioMessage::ActionsChosen(amounts));
             set(&mut app, StudioMessage::BuildUpToggled(false));
-            update(&mut app, Message::BrushRadiusChanged(3.0));
-            update(&mut app, Message::BrushStrengthChanged(strength));
+            update(&mut app, Message::Brush(BrushMessage::Radius(3.0)));
+            update(&mut app, Message::Brush(BrushMessage::Strength(strength)));
             assert!(app.lays_a_layer(), "the brush does not lay a layer");
             scrub(&mut app, 60.0, times);
             app
@@ -3698,7 +3802,7 @@ mod tests {
                 StudioMessage::ActionsChosen(Actions { smooth: amount, ..Actions::CLAY }),
             );
             assert!(app.lays_a_layer(), "its smoothing set, Clay strips does not lay a layer");
-            update(&mut app, Message::BrushRadiusChanged(3.0));
+            update(&mut app, Message::Brush(BrushMessage::Radius(3.0)));
             scrub(&mut app, 60.0, times);
             app
         };
@@ -3759,7 +3863,7 @@ mod tests {
         assert_eq!(app.layer_aim(middle, landed), landed);
 
         choose(&mut app, "Layer");
-        update(&mut app, Message::BrushStrengthChanged(0.6));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.6)));
         press(&mut app);
         drag_by(&mut app, 30.0);
         // Mid stroke: the ray lands on top of the layer, most of a
@@ -3785,8 +3889,8 @@ mod tests {
         let dragged = |configure: &dyn Fn(&mut Hani)| {
             let mut app = app();
             choose(&mut app, "Layer");
-            update(&mut app, Message::BrushRadiusChanged(1.0));
-            update(&mut app, Message::BrushStrengthChanged(0.6));
+            update(&mut app, Message::Brush(BrushMessage::Radius(1.0)));
+            update(&mut app, Message::Brush(BrushMessage::Strength(0.6)));
             configure(&mut app);
             press(&mut app);
             for part in 1..=6 {
@@ -3858,7 +3962,7 @@ mod tests {
     fn a_picture_across_the_tip_shapes_the_stroke() {
         let stroked = |picture: Option<BuiltIn>| {
             let mut app = app();
-            update(&mut app, Message::BrushStrengthChanged(0.6));
+            update(&mut app, Message::Brush(BrushMessage::Strength(0.6)));
             if let Some(picture) = picture {
                 set(&mut app, StudioMessage::StampChosen(picture));
                 set(&mut app, StudioMessage::TipToggled(true));
@@ -3873,7 +3977,7 @@ mod tests {
         assert!(!same_field(&bar, &star), "which picture is across the tip made no difference");
 
         let mut app = app();
-        update(&mut app, Message::BrushStrengthChanged(0.6));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.6)));
         set(&mut app, StudioMessage::StampChosen(BuiltIn::Bar));
         set(&mut app, StudioMessage::TipToggled(true));
         assert_eq!(app.live_brush_name(), "DRAW, CHANGED");
@@ -3889,7 +3993,7 @@ mod tests {
         set(&mut app, StudioMessage::TipToggled(true));
         assert!(!app.studio.stamp_on && app.studio.tip_on);
         // And a classic brush chosen has a plain tip.
-        update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Clay)));
         assert!(!app.studio.tip_on);
 
         // Shift smooths with a plain Smooth, tip or no tip.

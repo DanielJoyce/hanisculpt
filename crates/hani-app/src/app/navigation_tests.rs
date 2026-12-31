@@ -9,6 +9,7 @@ use iced::Vector;
 use super::super::test_support::*;
 use super::*;
 use crate::app::lighting::LightingMessage;
+use crate::app::{DockTab, PanelSection, TitleBarMessage, Workspace, WorkspaceMessage};
 use crate::message::{AutosaveMessage, PointerButton, PointerEvent, TouchPhase};
 use crate::settings::{AUTOSAVE_EVERY, AUTOSAVE_PAUSE, DYNAMIC_RADIUS};
 
@@ -99,7 +100,6 @@ fn every_road_that_turns_or_zooms_goes_as_fast_and_the_way_the_settings_say() {
 /// tabs, is away at the next.
 #[test]
 fn the_view_the_autosave_and_lighting_are_as_they_were_at_the_next_start() {
-    use crate::message::{DockTab, PanelSection, Workspace};
     let mut app = app_of_its_own();
     set(&mut app, NavigationMessage::OrbitSpeed(1.5));
     set(&mut app, NavigationMessage::ZoomSpeed(0.5));
@@ -112,7 +112,10 @@ fn the_view_the_autosave_and_lighting_are_as_they_were_at_the_next_start() {
     update(&mut app, Message::DynamicRadiusToggled(true));
     assert!(!app.lighting_shown());
     update(&mut app, Message::Lighting(LightingMessage::Shown(true)));
-    update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+    update(
+        &mut app,
+        Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+    );
 
     let mut again = app_over(app.places.clone());
     assert_eq!(again.orbit_as_set(Vec2::X), Vec2::X * -1.5);
@@ -124,17 +127,17 @@ fn the_view_the_autosave_and_lighting_are_as_they_were_at_the_next_start() {
 
     // As the application closes, however it was put up or away.
     let next = |app: &mut Hani| {
-        update(app, Message::CloseRequested(iced::window::Id::unique()));
+        update(app, Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
         app_over(app.places.clone()).lighting_shown()
     };
     update(&mut again, Message::SectionToggled(PanelSection::Lighting));
     assert!(!next(&mut again));
     update(&mut again, Message::SectionToggled(PanelSection::Lighting));
     assert!(next(&mut again));
-    update(&mut again, Message::WorkspaceChosen(Workspace::Paint));
-    update(&mut again, Message::DockTabChosen(DockTab::Tool));
-    update(&mut again, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut again, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
+    update(&mut again, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Tool)));
+    update(&mut again, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     assert!(again.lighting_shown() && next(&mut again));
-    update(&mut again, Message::DockTabChosen(DockTab::Tool));
+    update(&mut again, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Tool)));
     assert!(!next(&mut again));
 }

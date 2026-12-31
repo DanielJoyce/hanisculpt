@@ -43,8 +43,8 @@ use iced::widget::{column, row};
 
 use super::Hani;
 use super::folds::Panel;
-use crate::app::OutlinerMessage;
-use crate::message::{Message, PanelSection, Workspace};
+use crate::app::{OutlinerMessage, PanelSection, Workspace};
+use crate::message::Message;
 use crate::theme;
 
 impl Hani {
@@ -186,8 +186,7 @@ impl Hani {
 mod tests {
     use super::super::Tool;
     use super::*;
-    use crate::app::OutlinerMessage;
-    use crate::message::DockTab;
+    use crate::app::{DockTab, OutlinerMessage, WorkspaceMessage};
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -223,7 +222,7 @@ mod tests {
         ];
         for (now, wanted) in wanted {
             let mut app = app();
-            update(&mut app, Message::WorkspaceChosen(now));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
             assert_eq!(panels(&app), wanted, "{now:?}");
             assert!(DockTab::of(now).contains(&DockTab::Model), "{now:?} has no Model tab");
         }
@@ -241,7 +240,7 @@ mod tests {
             &mut app,
             Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
         );
-        update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
         assert_eq!(panels(&app)[0], PanelSection::Structure);
         let nodes = app.doc.nodes().len();
         update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
@@ -265,7 +264,7 @@ mod tests {
     #[test]
     fn a_body_added_in_print_keeps_prints_rail() {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
         let before = app.doc.body_count();
         update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveMenuToggled));
         update(
@@ -295,10 +294,7 @@ mod tests {
         for part in [false, true] {
             let mut app = structure_open_in(Workspace::Transform);
             if part {
-                update(
-                    &mut app,
-                    Message::Studio(crate::message::StudioMessage::PresetChosen(shapes)),
-                );
+                update(&mut app, Message::Studio(crate::app::StudioMessage::PresetChosen(shapes)));
                 assert!(app.holding_a_part(), "no part in hand");
             }
             let before = app.doc.body_count();
@@ -324,8 +320,8 @@ mod tests {
     /// The Model tab of `now`, with STRUCTURE open.
     fn structure_open_in(now: Workspace) -> Hani {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(now));
-        update(&mut app, Message::DockTabChosen(DockTab::Model));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
+        update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Model)));
         if !app.expanded[PanelSection::Structure as usize] {
             update(&mut app, Message::SectionToggled(PanelSection::Structure));
         }
@@ -432,7 +428,7 @@ mod tests {
     fn structure_starts_shut_in_sculpt() {
         let shut = |now: Workspace| {
             let mut app = app();
-            update(&mut app, Message::WorkspaceChosen(now));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
             let panels = app.model_tab(now);
             let structure = panels
                 .iter()
@@ -478,10 +474,7 @@ mod tests {
                 "{tool:?}: the folder in hand, {folder}, was not as made"
             );
             if part {
-                update(
-                    &mut app,
-                    Message::Studio(crate::message::StudioMessage::PresetChosen(shapes)),
-                );
+                update(&mut app, Message::Studio(crate::app::StudioMessage::PresetChosen(shapes)));
                 assert!(app.holding_a_part(), "no shape to bake in in hand");
             }
             assert_eq!(app.tool, tool);

@@ -17,8 +17,7 @@ use hani_core::solid::Form;
 use super::super::Insert;
 use super::super::test_support::{app_of_its_own_over, app_over};
 use super::*;
-use crate::app::DocumentMessage;
-use crate::message::{AddMessage, Rail};
+use crate::app::{AddMessage, BrushMessage, DocumentMessage, Rail, WorkspaceMessage};
 
 /// A road's step. Those of a hand first.
 #[derive(Debug, Clone, Copy)]
@@ -98,8 +97,8 @@ fn choose(app: &mut Hani, name: &str) {
 fn take(app: &mut Hani, step: Step, file: &std::path::Path) {
     match step {
         // As far as the slider goes.
-        Step::Size(size) => update(app, Message::BrushRadiusChanged(app.fitted(size))),
-        Step::Strength(strength) => update(app, Message::BrushStrengthChanged(strength)),
+        Step::Size(size) => update(app, Message::Brush(BrushMessage::Radius(app.fitted(size)))),
+        Step::Strength(strength) => update(app, Message::Brush(BrushMessage::Strength(strength))),
         Step::Choose(name) => choose(app, name),
         Step::ChooseOwn => {
             let own = app.studio.presets.list.iter().rev().find(|held| held.name.contains("Own"));
@@ -107,15 +106,17 @@ fn take(app: &mut Hani, step: Step, file: &std::path::Path) {
                 choose(app, &name);
             }
         }
-        Step::Family(kind) => update(app, Message::BrushKindChanged(kind)),
+        Step::Family(kind) => update(app, Message::Brush(BrushMessage::Kind(kind))),
         Step::Effect(actions) => studio(app, StudioMessage::ActionsChosen(actions)),
         Step::Stamp(on) => studio(app, StudioMessage::StampToggled(on)),
         Step::Along(along) => studio(app, StudioMessage::StampAlongChanged(along)),
         Step::Lead(lead) => studio(app, StudioMessage::LazyChanged(lead)),
-        Step::Pattern(kind) => update(app, Message::PatternChanged(kind)),
+        Step::Pattern(kind) => update(app, Message::Brush(BrushMessage::Pattern(kind))),
         Step::Part(part) => update(app, Message::Add(AddMessage::Chosen(part))),
         Step::Rail(rail) => update(app, Message::RailChosen(rail)),
-        Step::Workspace(workspace) => update(app, Message::WorkspaceChosen(workspace)),
+        Step::Workspace(workspace) => {
+            update(app, Message::Workspace(WorkspaceMessage::Chosen(workspace)))
+        }
         Step::Save => update(app, Message::Keep(KeepMessage::Save)),
         Step::SaveAs => {
             let name = app.studio.presets.numbered(&app.places, "Own 1");

@@ -17,7 +17,7 @@
 //! lands where it was left.
 
 use iced::widget::{button, column, container, row, scrollable, text};
-use iced::{Element, Length};
+use iced::{Element, Length, Task};
 
 use super::brush_in_hand::Held;
 use super::dropped_drag::Ending;
@@ -25,11 +25,10 @@ use super::folds::{Block, Panel};
 use super::picture_in_hand::Bench;
 use super::status::Status;
 use super::{Hani, Tool};
-use crate::app::OutlinerMessage;
-use crate::message::{
-    AddMessage, DockTab, MeasureMessage, Message, PanelSection, Rail, RevolveMessage,
-    StudioMessage, Workspace,
+use crate::app::{
+    AddMessage, MeasureMessage, OutlinerMessage, PanelSection, Rail, RevolveMessage, StudioMessage,
 };
+use crate::message::Message;
 use crate::theme;
 
 /// What a workspace keeps while another is open.
@@ -202,13 +201,118 @@ const DOCK_PANE: &str = "dock-pane";
 /// SOFT JOINS was above the pane's top. The two such controls are that
 /// chip, to the Model tab (Layers in Paint), and View > Lighting, to the
 /// Scene tab.
-pub(super) fn dock_to_its_head() -> iced::Task<Message> {
+pub(super) fn dock_to_its_head() -> Task<Message> {
     iced::widget::operation::snap_to(DOCK_PANE, scrollable::RelativeOffset::START)
 }
 
+/// A workspace of the window: what the rail, the bar and the dock offer.
+/// See `docs/WORKSPACES.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Workspace {
+    #[default]
+    Sculpt,
+    Transform,
+    Paint,
+    Print,
+}
+
+impl Workspace {
+    pub const ALL: [Workspace; 4] =
+        [Workspace::Sculpt, Workspace::Transform, Workspace::Paint, Workspace::Print];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Workspace::Sculpt => "Sculpt",
+            Workspace::Transform => "Transform",
+            Workspace::Paint => "Paint",
+            Workspace::Print => "Print",
+        }
+    }
+
+    /// Its key, as the switcher's tooltip says it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Workspace::Sculpt => "Ctrl 1",
+            Workspace::Transform => "Ctrl 2",
+            Workspace::Paint => "Ctrl 3",
+            Workspace::Print => "Ctrl 4",
+        }
+    }
+}
+
+/// The tabs of the dock (issue 270, piece 2): what the workspace offers to
+/// pick from, the tool in hand, the model (in Paint its layers), and the
+/// scene it is seen in. See `docs/WORKSPACES.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DockTab {
+    /// What the workspace offers to pick from, named for what is in it.
+    #[default]
+    Pick,
+    /// The settings of the brush or the part in hand.
+    Tool,
+    /// The bodies as a whole. In Paint, the layers and the coats.
+    Model,
+    /// What the model is seen in.
+    Scene,
+}
+
+impl DockTab {
+    pub const ALL: [DockTab; 4] = [DockTab::Pick, DockTab::Tool, DockTab::Model, DockTab::Scene];
+
+    /// The tabs a workspace has, in order. Print has no Tool tab: nothing
+    /// in hand there has settings of its own.
+    pub fn of(workspace: Workspace) -> &'static [DockTab] {
+        match workspace {
+            Workspace::Print => &[DockTab::Pick, DockTab::Model, DockTab::Scene],
+            _ => &Self::ALL,
+        }
+    }
+
+    /// The tab's name in a workspace: the Pick tab is named for what is in
+    /// it, and Paint's Model tab is its layers.
+    pub fn label(self, workspace: Workspace) -> &'static str {
+        match (self, workspace) {
+            (DockTab::Pick, Workspace::Sculpt) => "Brushes",
+            (DockTab::Pick, Workspace::Transform) => "Parts",
+            (DockTab::Pick, Workspace::Paint) => "Paints",
+            (DockTab::Pick, Workspace::Print) => "Export",
+            (DockTab::Tool, _) => "Tool",
+            (DockTab::Model, Workspace::Paint) => "Layers",
+            (DockTab::Model, _) => "Model",
+            (DockTab::Scene, _) => "Scene",
+        }
+    }
+}
+
+/// Which workspace is open, and which tab of the dock.
+#[derive(Debug, Clone)]
+pub enum WorkspaceMessage {
+    /// Open a workspace.
+    Chosen(Workspace),
+    /// Back to the workspace before this one: Tab.
+    Back,
+    /// A tab of the dock.
+    TabChosen(DockTab),
+}
+
 impl Hani {
+    /// What a message of the workspaces does.
+    pub(super) fn workspace_changed(&mut self, message: WorkspaceMessage) -> Task<Message> {
+        match message {
+            WorkspaceMessage::Chosen(which) => return self.enter_workspace(which),
+            WorkspaceMessage::Back => return self.enter_workspace(self.desk.last),
+            // Only a tab the workspace has: Print has no Tool tab.
+            WorkspaceMessage::TabChosen(tab) => {
+                if crate::app::DockTab::of(self.desk.now).contains(&tab) {
+                    self.desk.memory[self.desk.now as usize].tab = tab;
+                }
+            }
+        }
+        Task::none()
+    }
+
     /// Open a workspace, keeping what the one being left had.
-    pub(super) fn enter_workspace(&mut self, to: Workspace) -> iced::Task<Message> {
+    pub(super) fn enter_workspace(&mut self, to: Workspace) -> Task<Message> {
         if to == self.desk.now {
             return iced::Task::none();
         }
@@ -221,7 +325,7 @@ impl Hani {
     }
 
     /// [`Self::enter_workspace`], within one change of tool.
-    fn workspace_entered(&mut self, to: Workspace) -> iced::Task<Message> {
+    fn workspace_entered(&mut self, to: Workspace) -> Task<Message> {
         let from = self.desk.now;
         // A stroke is not carried from one workspace's brush to another's,
         // nor any other drag. See `app/dropped_drag.rs`.
@@ -357,7 +461,7 @@ impl Hani {
     /// The tool taken up here is nobody's press, so its hint is not written
     /// over what the message said, `before` being the status line as it was
     /// before it (issue 327).
-    pub(super) fn keep_to_the_mode(&mut self, before: &Status) -> iced::Task<Message> {
+    pub(super) fn keep_to_the_mode(&mut self, before: &Status) -> Task<Message> {
         if self.keeping {
             return iced::Task::none();
         }
@@ -390,7 +494,7 @@ impl Hani {
 
     /// A rail button, pressed by the workspace on the way in rather than
     /// by a hand: a mode already up is left up rather than put down.
-    fn rail_chosen_in(&mut self, tool: Rail) -> iced::Task<Message> {
+    fn rail_chosen_in(&mut self, tool: Rail) -> Task<Message> {
         if self.rail_lit() == tool {
             return iced::Task::none();
         }
@@ -407,7 +511,7 @@ impl Hani {
 
     /// A key from 1 to 8: the open workspace's library's brush of that
     /// place, if it has one.
-    pub(super) fn library_key(&mut self, index: usize) -> iced::Task<Message> {
+    pub(super) fn library_key(&mut self, index: usize) -> Task<Message> {
         match self.desk.now {
             Workspace::Sculpt | Workspace::Transform => {
                 // The brush the user put on this key, or the palette's own
@@ -524,7 +628,7 @@ impl Hani {
                 button(text(which.label()).size(theme::LABEL_SIZE))
                     .padding(iced::Padding { top: 3.0, bottom: 3.0, left: 12.0, right: 12.0 })
                     .style(if on { theme::tool_button_active } else { theme::window_control })
-                    .on_press(Message::WorkspaceChosen(which)),
+                    .on_press(Message::Workspace(WorkspaceMessage::Chosen(which))),
                 which.key(),
             ))
         });
@@ -547,7 +651,7 @@ impl Hani {
                     }))
                     .padding(iced::Padding { top: 2.0, bottom: 4.0, left: 6.0, right: 6.0 })
                     .style(if on { theme::tool_button } else { theme::section_heading })
-                    .on_press(Message::DockTabChosen(which)),
+                    .on_press(Message::Workspace(WorkspaceMessage::TabChosen(which))),
                 )
             });
         let body =
@@ -632,6 +736,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::KeysMessage;
     use hani_core::BrushKind;
     use proptest::prelude::*;
 
@@ -696,8 +801,8 @@ mod tests {
             let before = kept(&app);
             for step in path {
                 update(&mut app, match step {
-                    Some(to) => Message::WorkspaceChosen(to),
-                    None => Message::WorkspaceBack,
+                    Some(to) => Message::Workspace(WorkspaceMessage::Chosen(to)),
+                    None => Message::Workspace(WorkspaceMessage::Back),
                 });
                 prop_assert_eq!(&kept(&app), &before);
                 prop_assert!(app.desk.now.tools().contains(&app.rail_lit()),
@@ -712,14 +817,14 @@ mod tests {
     fn a_workspace_is_found_as_it_was_left() {
         let mut app = app();
         update(&mut app, Message::Studio(StudioMessage::PresetChosen(4)));
-        update(&mut app, Message::DockTabChosen(DockTab::Model));
+        update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Model)));
         let form = app.expanded[PanelSection::Reshape as usize];
         update(&mut app, Message::SectionToggled(PanelSection::Reshape));
-        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
         assert_eq!(app.rail_lit(), Rail::Paint);
         assert_eq!(app.brush.kind, BrushKind::Paint);
         assert_eq!(app.desk.memory[Workspace::Paint as usize].tab, DockTab::Pick);
-        update(&mut app, Message::WorkspaceBack);
+        update(&mut app, Message::Workspace(WorkspaceMessage::Back));
         assert_eq!(app.desk.now, Workspace::Sculpt);
         assert_eq!(app.rail_lit(), Rail::Brush);
         assert_eq!(app.lit(), Some(4), "the brush in hand did not come back");
@@ -736,7 +841,7 @@ mod tests {
         assert!(!app.inserting());
         // Transform opens on the gizmo, and Place takes a part up as a body
         // of its own.
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         assert_eq!(app.rail_lit(), Rail::Transform);
         update(&mut app, Message::RailChosen(Rail::Place));
         assert!(app.inserting(), "Place took nothing up");
@@ -744,9 +849,9 @@ mod tests {
         assert_eq!(app.rail_lit(), Rail::Place);
         let box_ = super::super::Insert::Shape(hani_core::solid::Form::Box);
         update(&mut app, Message::Add(AddMessage::Chosen(Some(box_))));
-        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         assert!(!app.inserting(), "Sculpt kept Transform's part in hand");
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         assert_eq!(app.inserts.what, Some(box_));
         // The gizmo puts the part down and Place takes the same one up.
         update(&mut app, Message::RailChosen(Rail::Transform));
@@ -764,7 +869,7 @@ mod tests {
         update(&mut app, Message::Add(AddMessage::Chosen(Some(ball))));
         assert!(!app.inserts.separate, "a shape in Sculpt is not baked in");
         assert_eq!(app.rail_lit(), Rail::Brush);
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         update(&mut app, Message::Add(AddMessage::Chosen(Some(ball))));
         assert!(app.inserts.separate, "a part in Transform is baked in");
         assert_eq!(app.rail_lit(), Rail::Place, "a part taken up left the gizmo up");
@@ -788,7 +893,7 @@ mod tests {
         let mut app = app();
         update(&mut app, key("w"));
         assert_ne!(app.tool, Tool::Transform, "W raised the gizmo in Sculpt");
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         update(&mut app, key("m"));
         assert_ne!(app.tool, Tool::Mask, "M masked in Transform");
         for (workspace, armed) in [
@@ -799,7 +904,7 @@ mod tests {
         ] {
             for alt in [false, true] {
                 let mut app = self::app();
-                update(&mut app, Message::WorkspaceChosen(workspace));
+                update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
                 let before = app.tool;
                 app.alt = alt;
                 update(&mut app, key("c"));
@@ -812,7 +917,7 @@ mod tests {
         }
         // And in Print a drag never strokes: what is lit is Print's.
         let mut app = self::app();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
         assert!(Workspace::Print.tools().contains(&app.rail_lit()));
     }
 
@@ -831,7 +936,7 @@ mod tests {
             modifiers: iced::keyboard::Modifiers::default(),
         };
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
         assert_eq!(app.tool, Tool::Look, "Print did not open with nothing in hand");
         assert!(!app.measure.armed, "Print opened measuring");
         assert_eq!(Workspace::Print.rail(), &[Rail::Measure]);
@@ -856,16 +961,16 @@ mod tests {
     #[test]
     fn measure_in_print_keeps_nothing_in_hand() {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
         update(&mut app, Message::RailChosen(Rail::Measure));
         assert!(app.measure.armed, "Measure did not arm");
         assert_eq!(app.tool, Tool::Look, "Measure put {:?} in hand in Print", app.tool);
-        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-        update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
         assert_eq!(app.tool, Tool::Look, "Print came back with {:?} in hand", app.tool);
         assert_ne!(app.live_tool_label(), "DRAW", "the Space card names the brush in Print");
         // And Sculpt's Measure still puts the brush in hand there.
-        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         update(&mut app, Message::ToolChanged(Tool::Mask));
         update(&mut app, Message::RailChosen(Rail::Measure));
         assert_eq!(app.tool, Tool::Sculpt, "Measure in Sculpt left {:?} in hand", app.tool);
@@ -876,20 +981,20 @@ mod tests {
     #[test]
     fn the_number_keys_follow_the_workspace() {
         let mut app = app();
-        update(&mut app, Message::LibraryKey(2));
+        update(&mut app, Message::Keys(KeysMessage::Library(2)));
         assert_eq!(app.lit(), Some(2));
-        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
-        update(&mut app, Message::LibraryKey(2));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
+        update(&mut app, Message::Keys(KeysMessage::Library(2)));
         assert_eq!(app.painting.colour, app.painting.rack.rack().paints[2].rgb);
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
-        update(&mut app, Message::LibraryKey(2));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
+        update(&mut app, Message::Keys(KeysMessage::Library(2)));
         let places =
             Workspace::Transform.palette_places().expect("Transform's library is the palette's");
         assert_eq!(app.lit(), Some(places.start + 2));
         // Print has no library of brushes: a key there does nothing.
-        update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
         let before = kept(&app);
-        update(&mut app, Message::LibraryKey(0));
+        update(&mut app, Message::Keys(KeysMessage::Library(0)));
         assert_eq!(kept(&app), before);
     }
 
@@ -902,7 +1007,7 @@ mod tests {
             modifiers: iced::keyboard::Modifiers::default(),
         };
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
         update(&mut app, tab.clone());
         assert_eq!(app.desk.now, Workspace::Sculpt);
         update(&mut app, tab.clone());
@@ -922,20 +1027,20 @@ mod tests {
             app.studio.presets.palette().iter().position(|(preset, _)| preset.name == name)
         };
         let strips = place_of(&app, "Clay strips").expect("Clay strips is on the palette");
-        update(&mut app, Message::KeyMenuOpened(strips));
-        update(&mut app, Message::KeyPut(0));
+        update(&mut app, Message::Keys(KeysMessage::MenuOpened(strips)));
+        update(&mut app, Message::Keys(KeysMessage::Put(0)));
         assert!(app.key_menu.is_none(), "the key row stayed up");
         assert_eq!(app.key_of_place(strips), Some(0));
-        update(&mut app, Message::LibraryKey(0));
+        update(&mut app, Message::Keys(KeysMessage::Library(0)));
         assert_eq!(app.lit(), Some(strips), "the key 1 did not pick it");
         // Clay is on 2; put it on 1 and Clay strips goes to 2.
         let clay = place_of(&app, "Clay").expect("Clay");
-        update(&mut app, Message::KeyMenuOpened(clay));
-        update(&mut app, Message::KeyPut(0));
+        update(&mut app, Message::Keys(KeysMessage::MenuOpened(clay)));
+        update(&mut app, Message::Keys(KeysMessage::Put(0)));
         assert_eq!(app.key_of_place(clay), Some(0));
         assert_eq!(app.key_of_place(strips), Some(1));
         // Transform's keys are its own.
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         assert_eq!(app.key_of_place(clay), None);
     }
 
@@ -956,29 +1061,29 @@ mod tests {
         let strips = place_of(&app, "Clay strips").expect("Clay strips");
         let clay = place_of(&app, "Clay").expect("Clay");
         let clear = |app: &mut Hani, place: usize| {
-            update(app, Message::KeyMenuOpened(place));
-            update(app, Message::KeyCleared);
+            update(app, Message::Keys(KeysMessage::MenuOpened(place)));
+            update(app, Message::Keys(KeysMessage::Cleared));
         };
         assert!(!app.keys_set());
         clear(&mut app, clay);
         assert!(app.key_menu.is_some(), "a brush with no key of its own was cleared");
         assert_eq!(named(&app), usual);
 
-        update(&mut app, Message::KeyMenuOpened(strips));
-        update(&mut app, Message::KeyPut(0));
+        update(&mut app, Message::Keys(KeysMessage::MenuOpened(strips)));
+        update(&mut app, Message::Keys(KeysMessage::Put(0)));
         clear(&mut app, strips);
         assert!(app.key_menu.is_none(), "the key row stayed up");
         assert_eq!(named(&app), usual, "{}", app.status);
-        update(&mut app, Message::KeyMenuOpened(clay));
-        update(&mut app, Message::KeyPut(0));
+        update(&mut app, Message::Keys(KeysMessage::MenuOpened(clay)));
+        update(&mut app, Message::Keys(KeysMessage::Put(0)));
         assert_eq!(app.key_of_place(clay), Some(0));
 
         // Reset is the open mode's.
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
-        update(&mut app, Message::KeysReset);
-        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
+        update(&mut app, Message::Keys(KeysMessage::Reset));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         assert_eq!(app.key_of_place(clay), Some(0), "another mode's keys were reset");
-        update(&mut app, Message::KeysReset);
+        update(&mut app, Message::Keys(KeysMessage::Reset));
         assert_eq!(named(&app), usual);
         assert!(!app.keys_set());
     }
@@ -991,11 +1096,11 @@ mod tests {
             let digit = (index + 1).to_string();
             assert!(matches!(
                 crate::viewport::shortcut(&digit, true, false, false),
-                Some(Message::WorkspaceChosen(chosen)) if chosen == which
+                Some(Message::Workspace(WorkspaceMessage::Chosen(chosen))) if chosen == which
             ));
             assert!(matches!(
                 crate::viewport::shortcut(&digit, false, false, false),
-                Some(Message::LibraryKey(at)) if at == index
+                Some(Message::Keys(KeysMessage::Library(at))) if at == index
             ));
         }
     }

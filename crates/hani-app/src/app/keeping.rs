@@ -58,7 +58,8 @@ use super::Hani;
 use super::adding::Kind;
 use super::presets::{Place, Preset, Presets};
 use super::status::Status;
-use crate::message::{KeepMessage, Message, StudioMessage, Workspace};
+use crate::app::{StudioMessage, Workspace};
+use crate::message::{KeepMessage, Message};
 use crate::theme;
 
 /// Which brush is in hand as, and the name being typed for a new one.
@@ -446,7 +447,6 @@ mod walk_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::message::StudioMessage;
     use hani_core::brush::compound::Actions;
 
     fn update(app: &mut Hani, message: Message) {

@@ -9,14 +9,14 @@ use super::cut_tests::take_up_part_with_a_line;
 use super::row_tests::{app, drag, line, moved, update};
 use super::test_support::{land_what_was_begun, settle_long_work, with_ceiling};
 use super::{Hani, Insert, Tool};
-use crate::app::OutlinerMessage;
-use crate::message::{
-    AddMessage, KeepMessage, MeasureMessage, Message, Rail, RevolveMessage, SketchMessage,
-    StudioMessage, Workspace,
+use crate::app::{
+    AddMessage, MeasureMessage, OutlinerMessage, Rail, RevolveMessage, SketchMessage,
+    StudioMessage, Workspace, WorkspaceMessage,
 };
+use crate::message::{KeepMessage, Message};
 
 fn enter(app: &mut Hani, workspace: Workspace) {
-    update(app, Message::WorkspaceChosen(workspace));
+    update(app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
 }
 
 fn a_box() -> Insert {

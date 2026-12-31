@@ -40,7 +40,7 @@ use iced::{Alignment, Element, Length, Task};
 use super::status::Status;
 use super::{Hani, MODEL_RADIUS_MM};
 use crate::camera::OrbitCamera;
-use crate::message::{Message, WorkbenchMessage};
+use crate::message::Message;
 use crate::theme;
 
 /// What is on the workbench to try a brush on.
@@ -79,6 +79,18 @@ pub(super) fn leaves_the_bench(message: &Message) -> bool {
 /// The bench's two buttons, the same words in the panel and over the view.
 const FRESH: &str = "A fresh piece";
 const BACK: &str = "Back to the model";
+
+/// The workbench's controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkbenchMessage {
+    /// Set the document aside and put a piece to try a brush on in its
+    /// place.
+    Opened(crate::app::Piece),
+    /// Throw the piece away for a fresh one.
+    Fresh,
+    /// Put the document back.
+    Left,
+}
 
 impl Hani {
     /// Whether the workbench is up, and what is in the document's place is
@@ -298,8 +310,12 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{DocumentMessage, OutlinerMessage, PendingAction, SaveMessage};
-    use crate::message::{PointerButton, PointerEvent, ShelfMessage, StudioMessage};
+    use crate::app::{
+        BrushMessage, DocumentMessage, LayersMessage, OutlinerMessage, PaintTouch,
+        PaintTouchMessage, PaintingMessage, PendingAction, SaveMessage, ShelfMessage,
+        StudioMessage, TitleBarMessage, UpdateMessage,
+    };
+    use crate::message::{PointerButton, PointerEvent};
 
     const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
 
@@ -355,7 +371,7 @@ mod tests {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         stroke(&mut app);
         update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Clay));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Clay)));
         stroke(&mut app);
         app.camera.orbit_radians(glam::Vec2::new(0.4, 0.2));
         app.camera.zoom_by(0.8);
@@ -425,7 +441,7 @@ mod tests {
             .position(|preset| preset.name == "Crease")
             .expect("Crease comes with the application");
         update(&mut app, Message::Studio(StudioMessage::PresetChosen(crease)));
-        update(&mut app, Message::BrushStrengthChanged(0.6));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.6)));
         stroke(&mut app);
         stroke(&mut app);
         assert!(fields(&app) != fresh, "a stroke on the bench did nothing");
@@ -514,7 +530,7 @@ mod tests {
             Message::Document(DocumentMessage::NewSculpt),
             Message::Document(DocumentMessage::OpenRequested),
             Message::Document(DocumentMessage::ImportRequested),
-            Message::WindowClose,
+            Message::TitleBar(TitleBarMessage::Close),
         ] {
             assert!(leaves_the_bench(&message), "{message:?}");
         }
@@ -576,7 +592,10 @@ mod tests {
         let window = iced::window::Id::unique();
         for (message, asked) in [
             (Message::Document(DocumentMessage::RecoverAutosave), PendingAction::RecoverAutosave),
-            (Message::UpdateInstallRequested(window), PendingAction::Restart(window)),
+            (
+                Message::Update(UpdateMessage::InstallRequested(window)),
+                PendingAction::Restart(window),
+            ),
             (
                 Message::Shelf(ShelfMessage::Open("kept".to_string())),
                 PendingAction::OpenStored("kept".to_string()),
@@ -604,12 +623,12 @@ mod tests {
         app.downloaded_update = None;
         update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
         let window = iced::window::Id::unique();
-        update(&mut app, Message::UpdateInstallPressed);
+        update(&mut app, Message::Update(UpdateMessage::InstallPressed));
         assert!(app.on_the_bench(), "the refusal threw the person off the workbench");
         let said = app.update_failure.take();
         assert_eq!(said.as_deref(), Some("download the update first"));
         // Which is why the press refuses: what it asks for leaves the bench.
-        update(&mut app, Message::UpdateInstallRequested(window));
+        update(&mut app, Message::Update(UpdateMessage::InstallRequested(window)));
         assert!(!app.on_the_bench());
     }
 
@@ -638,12 +657,11 @@ mod tests {
     /// so that nothing is exported and no slicer of this machine is started.
     #[test]
     fn a_slicer_is_handed_the_models_films_finished() {
-        use crate::message::{LayersMessage, PaintTouch, PaintingMessage};
         use hani_core::paint::ball::set_relief_in_background;
         let mut app = crate::app::test_support::with_ball(6.0);
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
         update(&mut app, Message::Layers(LayersMessage::Added));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
         update(&mut app, Message::Painting(PaintingMessage::FillLike(255)));
         stroke(&mut app);
         let body = app.doc.active();

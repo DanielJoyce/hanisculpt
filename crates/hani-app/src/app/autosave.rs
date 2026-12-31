@@ -37,7 +37,7 @@ use super::Hani;
 use super::save_waits::PATIENCE;
 use super::status::Status;
 use super::writer::{Unsaved, Writer, Writing, nobody_answered};
-use crate::app::SaveMessage;
+use crate::app::{SaveMessage, TitleBarMessage};
 use crate::files::{Links, Replacement};
 use crate::message::{AutosaveMessage, Message};
 use crate::settings::{AUTOSAVE_EVERY, AUTOSAVE_PAUSE, Described, Setting};
@@ -356,7 +356,7 @@ impl Hani {
             // so that a close waits for a disk that does not answer where
             // it can be called off (`app/save_waits.rs`), and not here.
             message if self.saves.under_way() && super::saving::waits_for_a_save(message) => false,
-            Message::WindowClose => false,
+            Message::TitleBar(TitleBarMessage::Close) => false,
             Message::Pointer(event) => !self.only_hovers(event),
             _ => true,
         }
@@ -407,7 +407,10 @@ mod tests {
         wrote_a_net,
     };
     use crate::app::top_card::Page;
-    use crate::app::{MaskGenerator, MaskMessage, OutlinerMessage, SaveMessage, SizeMessage, Tool};
+    use crate::app::{
+        BrushMessage, MaskGenerator, MaskMessage, OutlinerMessage, PaintTouch, PaintTouchMessage,
+        PaintingMessage, PenButtonMessage, SaveMessage, SizeMessage, Tool,
+    };
     use crate::message::{Message, PointerButton, PointerEvent};
     use crate::tablet::Tablet;
     use hani_core::BrushKind;
@@ -476,7 +479,7 @@ mod tests {
     }
 
     fn dab(app: &mut Hani, brush: BrushKind) {
-        update(app, Message::BrushKindChanged(brush));
+        update(app, Message::Brush(BrushMessage::Kind(brush)));
         press(app);
     }
 
@@ -583,7 +586,7 @@ mod tests {
         let before = net_of(&app);
         // The resample asks for the room it knows it takes, and the Smooth of
         // the whole body takes none that is known.
-        let smooth = Message::SmoothBody(crate::message::SmoothBodyMessage::Applied);
+        let smooth = Message::SmoothBody(crate::app::SmoothBodyMessage::Applied);
         let resample = Message::Size(SizeMessage::Resample(2.0 * super::super::VOXEL_SIZE_MM));
         for (how, lands) in [
             ("a stroke", None),
@@ -655,8 +658,14 @@ mod tests {
         for (preferences, next) in [
             (false, Message::Frame),
             (false, Message::Save(SaveMessage::Answered)),
-            (false, Message::PenButton(button, crate::pen::PenPress::Up)),
-            (true, Message::PenButton(button, crate::pen::PenPress::Down)),
+            (
+                false,
+                Message::PenButton(PenButtonMessage::Pressed(button, crate::pen::PenPress::Up)),
+            ),
+            (
+                true,
+                Message::PenButton(PenButtonMessage::Pressed(button, crate::pen::PenPress::Down)),
+            ),
         ] {
             app.page = preferences.then_some(Page::Preferences);
             interval_and_pause_gone_by(&mut app);
@@ -777,8 +786,8 @@ mod tests {
     }
 
     fn set_down(app: &mut Hani, what: Insert, own_body: bool) {
-        update(app, Message::Add(crate::message::AddMessage::Chosen(Some(what))));
-        update(app, Message::Add(crate::message::AddMessage::SeparateToggled(own_body)));
+        update(app, Message::Add(crate::app::AddMessage::Chosen(Some(what))));
+        update(app, Message::Add(crate::app::AddMessage::SeparateToggled(own_body)));
         crate::app::test_support::press(app, centre_of_viewport());
         let position = centre_of_viewport() + Vector::new(45.0, 10.0);
         update(app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));
@@ -793,11 +802,10 @@ mod tests {
     #[test]
     fn a_net_begun_with_room_is_given_up_by_the_change_that_takes_it() {
         use crate::app::test_support::{charged, settle_long_work};
-        use crate::message::{PaintTouch, PaintingMessage};
         type Does = fn(&mut Hani);
         let painted: Does = |app| {
-            update(app, Message::BrushKindChanged(BrushKind::Paint));
-            update(app, Message::PaintTouchChosen(PaintTouch::Fill));
+            update(app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
+            update(app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
             update(app, Message::Painting(PaintingMessage::FillLike(255)));
             // The press alone: the release after it would ask again.
             let (button, position) = (PointerButton::Left, centre_of_viewport());
@@ -805,7 +813,7 @@ mod tests {
             update(app, Message::Pointer(pressed));
         };
         let coated: Does = |app| {
-            update(app, Message::BrushKindChanged(BrushKind::Paint));
+            update(app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
             update(app, Message::Painting(PaintingMessage::Coated));
         };
         let resampled: Does = |app| {
@@ -861,7 +869,7 @@ mod tests {
             hani_core::testing::mask_where(volume, |world| world.y > 3.0);
         };
         let extracted: Does =
-            |app| update(app, Message::Hollow(crate::message::HollowMessage::ExtractApplied));
+            |app| update(app, Message::Hollow(crate::app::HollowMessage::ExtractApplied));
         let nothing: Does = |_| {};
         for (what, ready, does) in [
             ("a fill of paint", nothing, painted),
@@ -1140,7 +1148,7 @@ mod tests {
         };
         let mut app = painted_all_over();
         app.net = crate::app::net::Net::at(folder.join("autosave.hani"));
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Draw));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Draw)));
         let dab = |app: &mut Hani| {
             let began = Instant::now();
             for event in [

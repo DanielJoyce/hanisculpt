@@ -78,7 +78,7 @@ impl Hani {
             self.greyed_why(self.takes().symmetry.on.dock == State::Greyed, Greyable::Symmetry);
         // In Transform there is no stroke: what the mirrors repeat is a
         // part set down.
-        let transforming = self.desk.now == crate::message::Workspace::Transform;
+        let transforming = self.desk.now == crate::app::Workspace::Transform;
         let mirror_tip = if transforming {
             "Mirror every part set down across this plane"
         } else {
@@ -173,6 +173,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{FieldMessage, TitleBarMessage, TurnMessage, WorkbenchMessage};
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -208,7 +209,6 @@ mod tests {
     #[test]
     fn copies_owed_on_the_bench_do_not_cross() {
         use crate::app::workbench::Piece;
-        use crate::message::WorkbenchMessage;
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
         let planes = app.symmetry_settings();
@@ -219,13 +219,16 @@ mod tests {
         // What the copies' slider sends for a step (`ui.rs`).
         update(
             &mut app,
-            Message::FieldSet(
+            Message::Field(FieldMessage::Set(
                 "symmetry.radial".into(),
                 Box::new(Message::Radial(RadialMessage::Copies(6.0))),
                 crate::ui::Release::Owed(Box::new(Message::Radial(RadialMessage::CopiesDone))),
-            ),
+            )),
         );
-        update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+        update(
+            &mut app,
+            Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+        );
         assert!(!app.on_the_bench());
         assert_eq!(app.history.stats().undo_entries, entries, "an entry crossed");
         assert!(!app.unsaved, "the close marked a saved sculpt unsaved");
@@ -237,11 +240,11 @@ mod tests {
 
     /// What the copies' slider sends for a step held (`ui.rs`).
     fn copies_step(copies: f32) -> Message {
-        Message::FieldSet(
+        Message::Field(FieldMessage::Set(
             "symmetry.radial".into(),
             Box::new(Message::Radial(RadialMessage::Copies(copies))),
             crate::ui::Release::Owed(Box::new(Message::Radial(RadialMessage::CopiesDone))),
-        )
+        ))
     }
 
     /// The pointer passing over the turn picture mid-drag of the copies is
@@ -250,14 +253,13 @@ mod tests {
     /// hover was an action, paid the drag's release and split it in two.
     #[test]
     fn a_hover_over_the_turn_picture_does_not_split_a_drag_of_the_copies() {
-        use crate::message::TurnMessage;
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         let entries = app.history.stats().undo_entries;
         update(&mut app, copies_step(3.0));
         update(&mut app, Message::Turn(TurnMessage::Moved(iced::Point::new(20.0, 20.0))));
         update(&mut app, Message::Turn(TurnMessage::Left));
         update(&mut app, copies_step(6.0));
-        update(&mut app, Message::FieldReleased("symmetry.radial".into()));
+        update(&mut app, Message::Field(FieldMessage::Released("symmetry.radial".into())));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "the hover split the drag");
         assert_eq!(app.symmetry_settings().radial(), 6);
         update(&mut app, Message::Undo);

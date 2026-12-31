@@ -8,10 +8,10 @@
 //! mask's strength, or the paint's opacity), and each only where the bar
 //! shows that number live, a cable's thickness on Transform's Place too.
 //! A refused gesture leaves the pointer to the tool
-//! ([`Hani::sizing_heeded`]). Before this, `SizingStarted` and
-//! `apply_sizing` decided by a rule of their own (`Hani::weightless`), so U moved the
-//! sculpt strength in Paint (issue 351) and S the radius under the cut and
-//! with a sketched mask up (issue 407).
+//! ([`Hani::sizing_heeded`]). Before this, its start and
+//! `apply_sizing` decided by a rule of their own (`Hani::weightless`), so U
+//! moved the sculpt strength in Paint (issue 351) and S the radius under the
+//! cut and with a sketched mask up (issue 407).
 //!
 //! A refusal is silent, as the one refusal before this was: the bar's
 //! greyed or missing number is what says so, and there is no status line
@@ -23,7 +23,7 @@ use glam::Vec2;
 use super::takes::{Moved, Weighs};
 use super::tool_own::Owners;
 use super::{Hani, SizingTarget};
-use crate::message::PaintingMessage;
+use crate::app::PaintingMessage;
 
 /// How fast the S drag moves the radius: in log space, so the same drag
 /// is the same proportion at any size. About 250 px covers the whole

@@ -15,12 +15,12 @@
 //!   handles, *See-through*, the bend and *Flat*; or a straight line that
 //!   parts the body in two with keys where the cut is wide enough
 //!   (`Hani::part_along`). C arms it in Transform, through
-//!   [`crate::message::Workspace::key_in`].
+//!   [`crate::app::Workspace::key_in`].
 //!
 //! Which a drag does is read from the tool in hand alone: `parting_cut()`,
 //! which asked the workspace and Alt, is gone, and so is its Alt arm,
 //! which no road reached once Print's rail was Measure alone. The
-//! workspace is asked once, by [`crate::message::Workspace::holds`], when a tool is
+//! workspace is asked once, by [`crate::app::Workspace::holds`], when a tool is
 //! taken up: Cut only in Sculpt, Part only in Transform.
 //!
 //! On the Tool tab, while Part is in hand, **PART** holds what the bar over
@@ -35,8 +35,8 @@ use iced::{Element, Length};
 
 use super::folds::Panel;
 use super::{Hani, Tool};
-use crate::app::FitTestMessage;
-use crate::message::{KeySetting, Message, PanelSection};
+use crate::app::{FitTestMessage, PanelSection};
+use crate::message::Message;
 use crate::theme;
 
 /// How wide a key is, how far it goes in and how loosely it fits.
@@ -75,7 +75,41 @@ pub(super) enum CutDrag {
     Stroke,
 }
 
+/// One setting of the key a parting puts between two parts: one message with
+/// a payload, so that four controls are four values of one thing and not four
+/// entries in the message table. Settings of the application and not of the
+/// document: the clearance in particular belongs to the printer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum KeySetting {
+    Kind(hani_core::part::KeyKind),
+    /// Radius at the cut face, in millimetres.
+    Radius(f32),
+    /// How far it reaches into the second part, in millimetres.
+    Depth(f32),
+    /// The gap left per side, in millimetres.
+    Clearance(f32),
+    /// Round or square.
+    Shape(hani_core::part::KeyShape),
+}
+
 impl Hani {
+    /// Clamped on arrival to the sliders' own ranges, so a value from
+    /// anywhere else cannot ask the engine for a key of no size.
+    pub(super) fn key_setting_changed(&mut self, setting: KeySetting) {
+        match setting {
+            KeySetting::Kind(kind) => self.key_spec.kind = kind,
+            KeySetting::Radius(mm) => self.key_spec.radius_mm = KEY_RADIUS_SPEC.held(mm),
+            KeySetting::Depth(mm) => self.key_spec.depth_mm = KEY_DEPTH_SPEC.held(mm),
+            KeySetting::Clearance(mm) => {
+                self.key_spec.clearance_mm = KEY_CLEARANCE_SPEC.held(mm);
+            }
+            KeySetting::Shape(shape) => self.key_spec.shape = shape,
+        }
+        // A ring cut's pegs are planned when it is proposed: planned
+        // again, so the change shows. See `app/ring_cut.rs`.
+        self.replan_ring_keys();
+    }
+
     /// What a press of the cut or of Part begins.
     pub(super) fn cut_drag(&self) -> CutDrag {
         match self.tool {

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use super::super::test_support::*;
 use super::*;
-use crate::app::SaveMessage;
-use crate::message::{PointerButton, PointerEvent, WorkbenchMessage};
+use crate::app::{SaveMessage, TitleBarMessage, UpdateMessage, WorkbenchMessage};
+use crate::message::{PointerButton, PointerEvent};
 use crate::viewport::DrawnForTests;
 
 /// The bytes the document would be saved as.
@@ -245,7 +245,10 @@ fn what_was_asked_of_the_old_window_closes_the_new() {
             .collect();
         assert_eq!(closed, [the_window()], "not the window that is there");
     };
-    for asked_by in [Message::CloseRequested(gone), Message::UpdateInstalled(gone, Ok(2))] {
+    for asked_by in [
+        Message::TitleBar(TitleBarMessage::CloseRequested(gone)),
+        Message::Update(UpdateMessage::Installed(gone, Ok(2))),
+    ] {
         let scratch = Scratch::new("card-quit");
         let mut app = lending_over(&scratch);
         with_an_update(&mut app, &scratch);
@@ -263,7 +266,7 @@ fn what_was_asked_of_the_old_window_closes_the_new() {
     let mut app = lending_over(&scratch);
     let held = HeldBack::of(&app);
     update(&mut app, Message::Save(SaveMessage::Chosen(Some(scratch.join("sculpt.hani")))));
-    update(&mut app, Message::CloseRequested(gone));
+    update(&mut app, Message::TitleBar(TitleBarMessage::CloseRequested(gone)));
     closes(&mut app, Message::Save(SaveMessage::WaitAnswered(crate::app::WaitChoice::GoOn)));
     // Written before its folder goes, or it makes the folder again.
     drop(held);
@@ -272,9 +275,9 @@ fn what_was_asked_of_the_old_window_closes_the_new() {
     let scratch = Scratch::new("card-quit-saved");
     let mut app = lending_over(&scratch);
     with_an_update(&mut app, &scratch);
-    closes(&mut app, Message::UpdateInstalled(gone, Ok(2)));
+    closes(&mut app, Message::Update(UpdateMessage::Installed(gone, Ok(2))));
     drop(app);
-    closes(&mut lending_over(&scratch), Message::CloseRequested(gone));
+    closes(&mut lending_over(&scratch), Message::TitleBar(TitleBarMessage::CloseRequested(gone)));
 }
 
 /// What the hook starts is the executable as it was found at the start, and
@@ -293,7 +296,7 @@ fn a_card_lost_as_the_window_goes_starts_nothing() {
     assert_eq!(start, Some(scratch.join("hanisculpt")), "not the file it was started from");
     std::fs::remove_file(&net).expect("the net the hook wrote");
 
-    update(&mut app, Message::UpdateInstalled(window::Id::unique(), Ok(2)));
+    update(&mut app, Message::Update(UpdateMessage::Installed(window::Id::unique(), Ok(2))));
     update(
         &mut app,
         Message::Save(SaveMessage::ConfirmAnswered(crate::app::ConfirmChoice::Discard)),

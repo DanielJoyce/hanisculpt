@@ -12,7 +12,8 @@ use iced::Vector;
 
 use super::Hani;
 use super::test_support::digest;
-use crate::message::{Message, PointerButton, PointerEvent, StudioMessage};
+use crate::app::{BrushMessage, StudioMessage};
+use crate::message::{Message, PointerButton, PointerEvent};
 
 pub(super) const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
 pub(super) const CENTRE: [f32; 2] = [400.0, 300.0];
@@ -34,7 +35,7 @@ pub(super) fn app() -> Hani {
 pub(super) fn row_brush(app: &mut Hani, radius: f32, along: f32) {
     set(app, StudioMessage::StampToggled(true));
     set(app, StudioMessage::StampAlongChanged(along));
-    update(app, Message::BrushRadiusChanged(radius));
+    update(app, Message::Brush(BrushMessage::Radius(radius)));
 }
 
 pub(super) fn moved(to: [f32; 2]) -> Message {

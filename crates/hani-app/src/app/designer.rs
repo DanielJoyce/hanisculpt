@@ -40,7 +40,7 @@ use super::status::Status;
 // The colour control is shared with the Lighting block: `app/colour_field.rs`.
 use super::colour_field::{hex_of, swatch};
 use super::rack::RackPaint;
-use crate::message::{DesignerMessage, Message};
+use crate::message::Message;
 use crate::paint_index::{Kind, hex};
 use crate::theme;
 
@@ -107,6 +107,32 @@ impl Designer {
 /// colour reference, which is not a paint.
 pub(super) fn kinds_offered() -> Vec<Kind> {
     Kind::ALL.into_iter().filter(|kind| *kind != Kind::Reference).collect()
+}
+
+/// A change in the paint designer, the card a paint is made or changed
+/// in.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DesignerMessage {
+    /// Open it on the colour in hand, for a new paint.
+    New,
+    /// Open it on this paint of the rack in hand, to change it.
+    Edit(usize),
+    Close,
+    /// Put the paint on the rack and take it up.
+    Save,
+    Name(String),
+    Kind(crate::paint_index::Kind),
+    /// A metallic paint is chrome, nearly a mirror, or not.
+    Chrome(bool),
+    /// The finish a varnish lays: matte, satin or gloss.
+    Finish(hani_core::paint::Finish),
+    /// One channel of the colour, red 0, green 1, blue 2.
+    Channel(usize, u8),
+    Hex(String),
+    /// Mix this colour in, or nothing.
+    MixWith(Option<[u8; 3]>),
+    /// How much of it, 0 to 1.
+    Mix(f32),
 }
 
 impl Hani {
@@ -193,7 +219,7 @@ impl Hani {
         };
         let (at, kept) = self.painting.rack.keep_paint(designer.editing, paint);
         self.painting.designer = None;
-        self.rack_changed(crate::message::RackMessage::Picked(at));
+        self.rack_changed(crate::app::RackMessage::Picked(at));
         self.status = Status::told(format!("{name} is on the rack"));
         self.say_whether_the_racks_are_kept(kept);
     }
@@ -380,6 +406,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{BrushMessage, WorkspaceMessage};
     use proptest::prelude::*;
 
     fn update(app: &mut Hani, message: Message) {
@@ -392,8 +419,11 @@ mod tests {
 
     fn app() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-        update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+        update(
+            &mut app,
+            Message::Workspace(WorkspaceMessage::Chosen(crate::app::Workspace::Paint)),
+        );
         app
     }
 
@@ -402,7 +432,7 @@ mod tests {
     #[test]
     fn a_paint_is_designed_and_put_on_the_rack() {
         let mut app = app();
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Colour([10, 200, 30])));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Colour([10, 200, 30])));
         design(&mut app, DesignerMessage::New);
         assert_eq!(app.painting.designer.as_ref().expect("open").base, [10, 200, 30]);
         design(&mut app, DesignerMessage::Save);
@@ -420,7 +450,7 @@ mod tests {
             ("Goblin", Kind::Contrast, [40, 0x50, 0xA0])
         );
         assert_eq!(app.painting.colour, [40, 0x50, 0xA0], "the paint was not taken up");
-        assert_eq!(app.catch.kind, crate::message::PaintTouch::Contrast);
+        assert_eq!(app.catch.kind, crate::app::PaintTouch::Contrast);
     }
 
     /// A metallic designed as chrome is kept as chrome on the rack, read

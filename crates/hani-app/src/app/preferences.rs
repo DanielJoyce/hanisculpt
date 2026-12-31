@@ -9,7 +9,7 @@
 //! FILM's on Paint's Layers tab (piece 4, `app/pooling.rs`).
 //!
 //! The folds are this card's own and not blocks of the dock
-//! ([`PanelSection`](crate::message::PanelSection)): the card is the same
+//! ([`PanelSection`](crate::app::PanelSection)): the card is the same
 //! in every workspace, and what is open is held for the session, in
 //! memory, and kept in no file, as the dock's is. All five start open.
 //! The heading is the dock's, `crate::ui::heading`.

@@ -199,7 +199,7 @@ impl Hani {
             }
             // Back to the name, which writes nothing.
             TopCard::NameTaken => {
-                return self.shelf_changed(crate::message::ShelfMessage::NameAgain);
+                return self.shelf_changed(crate::app::ShelfMessage::NameAgain);
             }
             TopCard::Confirm => return self.answer_confirm(ConfirmChoice::Cancel),
             TopCard::Snip => {

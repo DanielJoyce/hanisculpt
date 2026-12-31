@@ -16,6 +16,7 @@
 
 use std::sync::OnceLock;
 
+use crate::app::PaintTouch;
 use hani_core::paint::layers::Blend;
 
 /// What sort of paint a paint is, which decides how it lays and which
@@ -100,8 +101,7 @@ impl Kind {
 
     /// The touch this kind of paint is put on with, where it has one of
     /// its own. The user may choose another after.
-    pub(crate) fn touch(self) -> Option<crate::message::PaintTouch> {
-        use crate::message::PaintTouch;
+    pub(crate) fn touch(self) -> Option<crate::app::PaintTouch> {
         match self {
             Kind::Wash => Some(PaintTouch::Wash),
             Kind::Contrast => Some(PaintTouch::Contrast),

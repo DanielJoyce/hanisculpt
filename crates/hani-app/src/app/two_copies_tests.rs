@@ -42,7 +42,10 @@ fn a_second_copy_leaves_the_firsts_net_whole() {
             app.save_project(&scratch.join("mine.hani"));
         }),
         ("quit", |app, _| {
-            update(app, Message::CloseRequested(iced::window::Id::unique()));
+            update(
+                app,
+                Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+            );
             update(app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
         }),
         ("an autosave", |_, _| {}),

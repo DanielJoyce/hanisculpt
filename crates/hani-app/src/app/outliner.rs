@@ -202,11 +202,11 @@ impl Hani {
                 // is published after `dispatch` and is one entry short.
                 if self.doc.body_count() > before
                     && self.tool == Tool::Sculpt
-                    && self.desk.now == crate::message::Workspace::Transform
+                    && self.desk.now == crate::app::Workspace::Transform
                     && !self.inserting()
                     && !self.revolve.armed
                 {
-                    self.measure_changed(crate::message::MeasureMessage::Armed(false));
+                    self.measure_changed(crate::app::MeasureMessage::Armed(false));
                     self.retool(|app| app.tool = Tool::Transform);
                 }
             }
@@ -2034,9 +2034,9 @@ mod visibility_tests {
 
         let messages = [
             Message::Frame,
-            Message::BrushKindChanged(BrushKind::Draw),
+            Message::Brush(BrushMessage::Kind(BrushKind::Draw)),
             Message::SymmetryAxisToggled(MirrorAxis::X),
-            Message::StatsToggled,
+            Message::View(ViewMessage::StatsToggled),
             Message::Undo,
             Message::Redo,
             Message::Undo,
@@ -4250,7 +4250,7 @@ mod body_panel_tests {
             // switch and the pattern readout, in place of the pattern's own
             // controls. Nothing else in this list opens the menu at all.
             ("choose a pattern", |app| {
-                update(app, Message::PatternChanged(hani_core::PatternKind::Scales));
+                update(app, Message::Brush(BrushMessage::Pattern(hani_core::PatternKind::Scales)));
             }),
             ("open the tool menu", |app| open_the_tool_menu(app)),
             ("open the tool menu while masking", |app| {
@@ -4299,7 +4299,6 @@ mod body_panel_tests {
     /// the dock in `app/folds/tests.rs`.
     #[test]
     fn the_bodies_section_is_first_and_open_and_the_long_ones_start_closed() {
-        use crate::message::Workspace;
         assert_eq!(PanelSection::ALL[0], PanelSection::Bodies);
         for now in Workspace::ALL {
             assert!(PanelSection::Bodies.open_by_default(now));
@@ -4324,7 +4323,7 @@ mod body_panel_tests {
         assert!(!app.expanded[PanelSection::Filament as usize], "FILAMENTS did not start closed");
         // Each workspace's own: Transform's COMBINE is open, Sculpt's shut.
         assert!(!app.expanded[PanelSection::Combine as usize], "Sculpt's COMBINE started open");
-        drop(app.update(Message::WorkspaceChosen(Workspace::Transform)));
+        drop(app.update(Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform))));
         assert!(app.expanded[PanelSection::Combine as usize], "Transform's COMBINE started shut");
     }
 

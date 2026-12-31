@@ -44,7 +44,7 @@ use iced::{Alignment, Color, Element, Length, Point, Rectangle, Size, Task, mous
 
 use super::Hani;
 use super::status::Status;
-use crate::message::{Message, SnipInk, SnipMessage};
+use crate::message::Message;
 use crate::theme;
 
 /// The largest the picture is shown on the card, in logical pixels.
@@ -228,6 +228,40 @@ impl Card {
         .map_err(|error| error.to_string())?;
         Ok(png)
     }
+}
+
+/// Snip and report: a part of the window, drawn on and described, as an
+/// issue.
+#[derive(Debug, Clone)]
+pub enum SnipMessage {
+    Started,
+    /// The window as it was, frozen.
+    Captured(iced::window::Screenshot),
+    /// The drag's first corner, where it has got to, and its end.
+    Corner(iced::Point),
+    Dragged(iced::Point),
+    Chosen,
+    Ink(SnipInk),
+    /// Drawing on the picture, in its own pixels.
+    StrokeBegun(iced::Point),
+    StrokeMoved(iced::Point),
+    StrokeEnded,
+    Undone,
+    TitleTyped(String),
+    Commented(iced::widget::text_editor::Action),
+    PictureCopied,
+    PictureSaved,
+    SaveChosen(Option<std::path::PathBuf>),
+    IssueOpened,
+    Closed,
+}
+
+/// What is drawn on a snip in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnipInk {
+    Orange,
+    White,
+    Black,
 }
 
 impl Hani {

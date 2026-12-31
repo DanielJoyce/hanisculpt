@@ -24,7 +24,8 @@ use iced::{Alignment, Element, Length};
 use super::Hani;
 use super::status::Status;
 use super::takes::Greyable;
-use crate::message::{Message, PaintMode, PaintTouch, PaintingMessage};
+use crate::app::ViewMessage;
+use crate::message::Message;
 use crate::theme;
 
 /// How little and how much of itself a full touch of the brush may lay.
@@ -168,7 +169,184 @@ fn swatch_colour(colour: [u8; 3]) -> iced::Color {
     iced::Color::from_rgb8(colour[0], colour[1], colour[2])
 }
 
+/// How a colour combines with what is under it: by the layer it goes on,
+/// which follows it (`app/layers.rs`, `suit_the_layer_to_the_brush`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PaintMode {
+    /// Covers: on a Normal layer.
+    #[default]
+    Paint,
+    /// Tints what is under it: on a Glaze layer.
+    Glaze,
+    /// Takes paint off the active layer, whatever it is.
+    Erase,
+}
+
+impl PaintMode {
+    pub const ALL: [PaintMode; 3] = [PaintMode::Paint, PaintMode::Glaze, PaintMode::Erase];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PaintMode::Paint => "Paint",
+            PaintMode::Glaze => "Glaze",
+            PaintMode::Erase => "Erase",
+        }
+    }
+}
+
+/// The colour brush's panel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PaintingMessage {
+    /// The colour in hand, whole, as a swatch gives it.
+    Colour([u8; 3]),
+    /// One channel of it, as a slider gives it.
+    Channel(usize, u8),
+    /// How much of itself a full touch of the brush lays.
+    Opacity(f32),
+    Mode(PaintMode),
+    /// How unlike the paint it began on a fill of colour will still run
+    /// over, in levels of 255.
+    FillLike(u8),
+    /// Arm the eyedropper, or put it down again.
+    PickArmed,
+    /// Coat the whole body in the colour in hand.
+    Coated,
+    /// How strongly washes and contrasts pool, on every body. See
+    /// `app/pooling.rs`.
+    Pooling(f32),
+    /// The pooling slider let go: keep it.
+    PoolingKept,
+    /// How far round a recess washes and contrasts pool.
+    PoolingReach(f32),
+    /// How big a metallic paint's flakes are, in millimetres: *Sparkle*.
+    /// Kept with the pooling, on the same let go. See `app/pooling.rs`.
+    Sparkle(f32),
+}
+
+/// How the paint brush is put to the model. See
+/// [`hani_core::paint::catch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PaintTouch {
+    /// Everything under the brush: a base coat, or detail.
+    #[default]
+    Loaded,
+    /// Only what stands up into a nearly dry brush.
+    Drybrush,
+    /// A speckle, as a dabbed sponge leaves.
+    Sponge,
+    /// Not a stroke at all: the paint is poured where the pointer is and
+    /// runs until a line of the model stops it.
+    Fill,
+    /// A wash: laid where the brush goes, on a layer of the Wash blend,
+    /// which pools it in the recesses by how shut in they are.
+    Wash,
+    /// A contrast paint: laid where the brush goes, on a layer of the
+    /// Contrast blend, which tints by what is under it and pools.
+    Contrast,
+    /// Sprayed along the view while the button is held.
+    /// See `app/airbrush.rs`.
+    Airbrush,
+    /// A picture dabbed on. See `app/decal.rs`.
+    Decal,
+    /// Lays no colour: draws the paint under the brush together. What Shift
+    /// does under any touch in Paint. See `app/shift_smooths.rs` and
+    /// [`hani_core::paint::smooth`].
+    Smooth,
+}
+
+impl PaintTouch {
+    pub const ALL: [PaintTouch; 9] = [
+        PaintTouch::Loaded,
+        PaintTouch::Wash,
+        PaintTouch::Contrast,
+        PaintTouch::Drybrush,
+        PaintTouch::Sponge,
+        PaintTouch::Fill,
+        PaintTouch::Airbrush,
+        PaintTouch::Decal,
+        PaintTouch::Smooth,
+    ];
+
+    /// Whether a paint taken up that is put on in no way of its own puts
+    /// this touch away for Loaded: a wash's and a contrast's, which want a
+    /// layer of their own blend, and Smooth, which lays no paint.
+    pub fn gives_way_to_a_paint(self) -> bool {
+        matches!(self, PaintTouch::Wash | PaintTouch::Contrast | PaintTouch::Smooth)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PaintTouch::Wash => "Wash",
+            PaintTouch::Contrast => "Contrast",
+            PaintTouch::Loaded => "Loaded",
+            PaintTouch::Drybrush => "Drybrush",
+            PaintTouch::Sponge => "Sponge",
+            PaintTouch::Fill => "Fill",
+            PaintTouch::Airbrush => "Airbrush",
+            PaintTouch::Decal => "Decal",
+            PaintTouch::Smooth => "Smooth",
+        }
+    }
+}
+
+/// One setting of the drybrush or the sponge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TouchSetting {
+    /// How lightly the drybrush has to touch to leave paint.
+    DryCatch(f32),
+    /// How broken into bristle lines its marks are.
+    DryStreak(f32),
+    /// The bristle marks' box: off is no streak, and on again is the
+    /// streak it was unticked at (issue 269, item 8).
+    DryMarks(bool),
+    /// How wide one bristle's mark is, in millimetres.
+    DryBristle(f32),
+    /// How far the drybrush goes before it runs out, in millimetres. Zero is
+    /// "never".
+    DryLoad(f32),
+    /// The share of a flat a sponge covers.
+    SpongeDensity(f32),
+    /// The size of one speck, in millimetres.
+    SpongeGrain(f32),
+    /// How much more of it lands on edges.
+    SpongeEdges(f32),
+    /// How far into a recess it reaches.
+    SpongeReach(f32),
+    /// How much it prefers what faces the light.
+    SpongeLight(f32),
+    SpongeFoam(hani_core::paint::catch::Foam),
+    /// Whether a fill stops at creases, and at edges.
+    FillStopsAtCreases(bool),
+    FillStopsAtEdges(bool),
+    /// How sharp a line has to be to stop one, as a share of a full crease.
+    FillSharpness(f32),
+}
+
+/// How the paint brush touches the model, and the settings of that.
+#[derive(Debug, Clone)]
+pub enum PaintTouchMessage {
+    /// How the paint brush touches the model: loaded, nearly dry, or a
+    /// sponge. A setting of the brush, not of the document.
+    Chosen(PaintTouch),
+    /// One of the settings of the drybrush or the sponge.
+    Changed(TouchSetting),
+}
+
 impl Hani {
+    /// What a message of the touch does.
+    pub(super) fn paint_touch_changed(&mut self, message: PaintTouchMessage) {
+        match message {
+            // The layer follows the touch.
+            PaintTouchMessage::Chosen(touch) => self.touch_chosen(touch),
+            PaintTouchMessage::Changed(setting) => {
+                self.catch.set(setting);
+                // What a drybrush catches follows its Catch. See
+                // `app/dry_preview.rs`.
+                self.refresh_overlay();
+            }
+        }
+    }
+
     /// What is on the brush now.
     pub(super) fn on_the_brush(&self) -> OnTheBrush {
         OnTheBrush {
@@ -587,7 +765,7 @@ impl Hani {
             self.colour_in_hand(),
             checkbox(self.flat_paint)
                 .label("flat colour, no light")
-                .on_toggle(|_| Message::FlatPaintToggled)
+                .on_toggle(|_| Message::View(ViewMessage::FlatPaintToggled))
                 .text_size(theme::LABEL_SIZE),
             (self.tool == super::Tool::Mask).then(|| {
                 let greyed = self
@@ -680,7 +858,7 @@ impl Hani {
         }
         .fitted(2.0)
         .greyed(self.lays_no_colour())
-        .on_press(Message::Designer(crate::message::DesignerMessage::New));
+        .on_press(Message::Designer(crate::app::DesignerMessage::New));
         // The button is as wide as the row will let it be and no wider: at
         // its own width, beside three three-digit numbers, its label broke
         // onto a second line. Seen on a screen.
@@ -717,8 +895,10 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::ExportFormat;
     use crate::app::test_support::{most_covered, painted};
+    use crate::app::{
+        BrushMessage, ExportFormat, LayersMessage, RackMessage, Rail, Workspace, WorkspaceMessage,
+    };
     use crate::message::{PointerButton, PointerEvent};
     use glam::IVec3;
     use hani_core::BrushKind;
@@ -754,7 +934,7 @@ mod tests {
     }
 
     fn set_up(mut app: Hani) -> Hani {
-        update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
         app
     }
 
@@ -900,9 +1080,8 @@ mod tests {
     /// again with the paint brush it arms (the review of pull request 354).
     #[test]
     fn the_eyedropper_is_not_armed_with_the_mask_in_hand() {
-        use crate::message::{Rail, Workspace};
         let mut app = app();
-        drop(app.update(Message::WorkspaceChosen(Workspace::Paint)));
+        drop(app.update(Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint))));
         drop(app.update(Message::RailChosen(Rail::Mask)));
         assert_eq!(app.tool, super::super::Tool::Mask);
         set(&mut app, PaintingMessage::PickArmed);
@@ -919,19 +1098,18 @@ mod tests {
     /// could not be put down).
     #[test]
     fn an_armed_eyedropper_goes_down_with_the_paint_brush() {
-        use crate::message::{Rail, Workspace};
         let ways: [(&str, Message, bool); 6] = [
             ("the mask", Message::RailChosen(Rail::Mask), false),
             ("the ruler", Message::RailChosen(Rail::Measure), false),
-            ("Sculpt", Message::WorkspaceChosen(Workspace::Sculpt), false),
-            ("Smooth", Message::PaintTouchChosen(PaintTouch::Smooth), false),
-            ("Sponge", Message::PaintTouchChosen(PaintTouch::Sponge), true),
+            ("Sculpt", Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)), false),
+            ("Smooth", Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Smooth)), false),
+            ("Sponge", Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Sponge)), true),
             ("a mode", Message::Painting(PaintingMessage::Mode(PaintMode::Erase)), true),
         ];
         for (what, message, stays) in ways {
             // Not `app`, which leaves the paint brush in hand in Sculpt.
             let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-            update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
             set(&mut app, PaintingMessage::PickArmed);
             assert!(app.painting.picking, "{what}: not armed");
             for shift in [true, false] {
@@ -992,7 +1170,7 @@ mod tests {
         let coated_with = |touch: PaintTouch| {
             let mut app = app();
             set(&mut app, PaintingMessage::Colour([120, 40, 200]));
-            update(&mut app, Message::PaintTouchChosen(touch));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
             set(&mut app, PaintingMessage::Coated);
             painted(&app)
         };
@@ -1017,7 +1195,6 @@ mod tests {
     /// request 337).
     #[test]
     fn the_coat_tip_says_what_the_coat_lays() {
-        use crate::message::{LayersMessage, PaintMode, RackMessage};
         use crate::paint_index::{Kind, index};
         use hani_core::paint::layers::Blend;
         use std::collections::BTreeSet;
@@ -1047,7 +1224,7 @@ mod tests {
                 false,
                 false,
                 Box::new(|app: &mut Hani| {
-                    update(app, Message::PaintTouchChosen(PaintTouch::Decal));
+                    update(app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Decal)));
                 }),
             ),
             ("a metal", false, false, Box::new(move |app: &mut Hani| take_up(app, Kind::Metallic))),
@@ -1086,7 +1263,7 @@ mod tests {
                 true,
                 false,
                 Box::new(move |app: &mut Hani| {
-                    update(app, Message::PaintTouchChosen(PaintTouch::Decal));
+                    update(app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Decal)));
                     varnish_layer(app);
                 }),
             ),
@@ -1122,7 +1299,7 @@ mod tests {
                 true,
                 true,
                 Box::new(move |app: &mut Hani| {
-                    update(app, Message::PaintTouchChosen(PaintTouch::Decal));
+                    update(app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Decal)));
                     varnish_layer(app);
                     coat(app);
                     mode(app, PaintMode::Erase);
@@ -1202,7 +1379,7 @@ mod tests {
     fn the_touch_chosen_is_the_touch_laid() {
         let laid_with = |touch: PaintTouch| {
             let mut app = app();
-            update(&mut app, Message::PaintTouchChosen(touch));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
             stroke(&mut app);
             painted(&app)
         };
@@ -1221,7 +1398,7 @@ mod tests {
             (PaintTouch::Contrast, hani_core::paint::layers::Blend::Contrast),
         ] {
             let mut app = app();
-            update(&mut app, Message::PaintTouchChosen(touch));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
             let layers = app.doc.active_volume().layers();
             assert_eq!(layers.metas()[layers.active()].blend, blend, "{touch:?}");
             stroke(&mut app);
@@ -1242,7 +1419,7 @@ mod tests {
         // as one click may flood, and the status line says that is why it
         // stopped.
         let mut app = app();
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
         set(&mut app, PaintingMessage::Colour([30, 90, 200]));
         click(&mut app);
         let all = painted(&app);
@@ -1254,11 +1431,11 @@ mod tests {
 
         // On a stroke of blue across bare clay: the stroke, and not the
         // clay round it.
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
-        update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Wide));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Loaded)));
+        update(&mut app, Message::Brush(BrushMessage::Falloff(hani_core::FalloffCurve::Wide)));
         stroke(&mut app);
         let blue = painted(&app).len();
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
         set(&mut app, PaintingMessage::Colour([200, 30, 20]));
         click(&mut app);
         let after = painted(&app);
@@ -1285,7 +1462,7 @@ mod tests {
         };
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         update(&mut app, Message::ToolChanged(super::super::Tool::Mask));
-        update(&mut app, Message::BrushStrengthChanged(0.7));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.7)));
         press(&mut app, CENTRE);
         for step in [20.0, 40.0] {
             drag_to(&mut app, Vector::new(CENTRE.x + step, CENTRE.y));
@@ -1300,8 +1477,8 @@ mod tests {
         );
 
         update(&mut app, Message::ToolChanged(super::super::Tool::Sculpt));
-        update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
         set(&mut app, PaintingMessage::Colour([30, 90, 200]));
         click(&mut app, CENTRE);
         assert!(painted(&app).is_empty(), "a fill begun on the mask laid paint");
@@ -1325,8 +1502,8 @@ mod tests {
     fn ringed(strength: f32) -> Hani {
         let mut app = app();
         update(&mut app, Message::ToolChanged(super::super::Tool::Mask));
-        update(&mut app, Message::BrushRadiusChanged(3.0));
-        update(&mut app, Message::BrushStrengthChanged(strength));
+        update(&mut app, Message::Brush(BrushMessage::Radius(3.0)));
+        update(&mut app, Message::Brush(BrushMessage::Strength(strength)));
         let at = |step: i32| {
             let turn = step as f32 / 60.0 * std::f32::consts::TAU;
             Vector::new(CENTRE.x + RING * turn.cos(), CENTRE.y + RING * turn.sin())
@@ -1337,7 +1514,7 @@ mod tests {
         }
         release(&mut app);
         update(&mut app, Message::ToolChanged(super::super::Tool::Sculpt));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
         app
     }
 
@@ -1422,7 +1599,7 @@ mod tests {
                 let (lo, hi) = volume.voxel_bounds(low, high);
                 volume.edit_mask(lo, hi, |_, _, _| protection);
                 let touch = if fill { PaintTouch::Fill } else { PaintTouch::Loaded };
-                update(&mut app, Message::PaintTouchChosen(touch));
+                update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
                 app.status = Status::default();
                 press(&mut app, CENTRE);
                 release(&mut app);
@@ -1475,7 +1652,7 @@ mod tests {
                 let grey = if at.distance(one) < at.distance(other) { 200 } else { 150 };
                 [grey, grey, grey, 255]
             });
-            update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
             set(&mut app, PaintingMessage::Colour([100; 3]));
             set(&mut app, PaintingMessage::Opacity(0.5));
             app
@@ -1574,7 +1751,7 @@ mod tests {
         assert_ne!(colour, clay, "the fixture's filament is the clay's colour");
         set(&mut app, PaintingMessage::Colour(colour));
         // Wide, so that the middle of the stroke is all of the colour.
-        update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Wide));
+        update(&mut app, Message::Brush(BrushMessage::Falloff(hani_core::FalloffCurve::Wide)));
         stroke(&mut app);
 
         // A colour for every vertex: the paint, the clay, and the stroke's
@@ -1651,13 +1828,13 @@ mod tests {
         for mode in PaintMode::ALL {
             set(&mut app, PaintingMessage::Mode(mode));
             for touch in PaintTouch::ALL {
-                update(&mut app, Message::PaintTouchChosen(touch));
+                update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
                 // Every way of painting and every touch drawn as the dock
                 // has them, which since issue 270, piece 4 is PAINT IN HAND
                 // and TOUCH on the Tool tab (it was PAINT IN HAND on the
                 // Library tab), and as the Space card has them.
-                drop(app.library(crate::message::Workspace::Paint));
-                drop(app.tool_tab(crate::message::Workspace::Paint));
+                drop(app.library(crate::app::Workspace::Paint));
+                drop(app.tool_tab(crate::app::Workspace::Paint));
                 drop(app.colour_picker(app.takes().weight.number.on.card));
             }
         }
@@ -1672,9 +1849,11 @@ mod tests {
     /// passes, 2026-11-25. See `hani_core::paint::stroke`.
     #[test]
     fn going_back_beside_a_wash_never_lightens_it() {
-        use crate::message::RackMessage;
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Paint));
+        update(
+            &mut app,
+            Message::Workspace(WorkspaceMessage::Chosen(crate::app::Workspace::Paint)),
+        );
         set(&mut app, PaintingMessage::Colour([220, 220, 220]));
         set(&mut app, PaintingMessage::Coated);
         let wash = app
@@ -1770,7 +1949,7 @@ mod tests {
         // Over an empty layer, the layer itself takes the blend and gives
         // it back. Glaze chosen with a contrast's touch in hand is a brush
         // again.
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Contrast));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Contrast)));
         assert_eq!(active(&app), (Blend::Contrast, 1));
         set(&mut app, PaintingMessage::Mode(PaintMode::Glaze));
         assert_eq!(app.catch.kind, PaintTouch::Loaded);
@@ -1831,11 +2010,11 @@ mod tests {
             let mut app = set_up(crate::app::test_support::with_ball(24.0));
             set(&mut app, PaintingMessage::Colour([220, 220, 220]));
             set(&mut app, PaintingMessage::Coated);
-            update(&mut app, Message::PaintTouchChosen(touch));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
             assert_eq!(active(&app), (blend, 2), "{touch:?}");
             set(&mut app, PaintingMessage::Colour([30, 60, 160]));
             stroke_seen(&mut app);
-            update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Loaded)));
             assert_eq!(active(&app), (Blend::Normal, 3), "after {touch:?}");
             assert_eq!(app.mode_in_hand(), PaintMode::Paint);
             set(&mut app, PaintingMessage::Colour([200, 30, 20]));
@@ -1855,7 +2034,6 @@ mod tests {
     /// painting shown follows a layer chosen by hand.
     #[test]
     fn erase_changes_no_layer_and_the_mode_shown_follows_the_layer() {
-        use crate::message::LayersMessage;
         use hani_core::paint::layers::Blend;
         let mut app = app_on_a_small_ball();
         set(&mut app, PaintingMessage::Coated);
@@ -1881,7 +2059,7 @@ mod tests {
         let under = held(&app, 0);
         set(&mut app, PaintingMessage::Mode(PaintMode::Erase));
         for touch in [PaintTouch::Wash, PaintTouch::Contrast, PaintTouch::Loaded] {
-            update(&mut app, Message::PaintTouchChosen(touch));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
             assert_eq!(active(&app), (Blend::Normal, 2), "Erase with {touch:?} changed the layer");
         }
         assert_eq!(app.mode_in_hand(), PaintMode::Erase);

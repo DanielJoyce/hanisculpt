@@ -103,6 +103,7 @@ use iced::Element;
 use super::Hani;
 use super::gigabytes::Gigabytes;
 use super::status::Status;
+use crate::app::PaintTouch;
 use crate::message::{CeilingMessage, Message};
 use crate::settings::{Described, MEMORY_CEILING};
 
@@ -251,7 +252,6 @@ impl Hani {
     /// brick dense (the lead's default for issue 557; the maintainer may
     /// want those two let through).
     pub(super) fn no_room_for_a_stroke(&mut self) -> bool {
-        use crate::message::PaintTouch;
         let paint = self.effective_brush().kind == hani_core::BrushKind::Paint;
         if paint && (self.painting.picking || self.stroke_touch() == PaintTouch::Fill) {
             return false;

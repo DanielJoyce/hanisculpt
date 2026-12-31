@@ -47,7 +47,7 @@ use iced::Element;
 use super::long_work::{Of, Ticket, Words, made_then_meshed};
 use super::status::Status;
 use super::{BodyInHand, Hani};
-use crate::message::{Message, SmoothBodyMessage};
+use crate::message::Message;
 
 /// The range of the strength, which a setting is clamped to.
 pub(super) const STRENGTH_SPEC: Spec = Spec::share(0.05..=1.0);
@@ -84,6 +84,15 @@ impl SmoothBodyState {
     pub(super) fn is_running(&self) -> bool {
         self.running.as_ref().is_some_and(Ticket::is_running)
     }
+}
+
+/// Smoothing the whole body in hand.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SmoothBodyMessage {
+    /// How much a click smooths, `0..=1`.
+    Strength(f32),
+    /// Smooth it once.
+    Applied,
 }
 
 impl Hani {
@@ -185,8 +194,8 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::MaskMessage;
     use crate::app::test_support::digest;
+    use crate::app::{BrushMessage, MaskMessage, PaintingMessage};
     use glam::{IVec3, Vec3};
 
     fn update(app: &mut Hani, message: Message) {
@@ -354,9 +363,8 @@ mod tests {
 
     #[test]
     fn the_paint_stays_on() {
-        use crate::message::PaintingMessage;
         let (mut app, centre, _) = bumped();
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
         update(&mut app, Message::Painting(PaintingMessage::Colour([200, 0, 0])));
         update(&mut app, Message::Painting(PaintingMessage::Coated));
         update(&mut app, Message::SmoothBody(SmoothBodyMessage::Strength(1.0)));

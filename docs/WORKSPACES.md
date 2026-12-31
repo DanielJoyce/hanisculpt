@@ -282,7 +282,7 @@ One pull request each.
   slider under them. What is typed is a draft, held by a key the caller
   names, until enter; enter sends what the slider would have sent for
   that number, held to the slider's range, and a draft that is not a
-  number is let go. Both the slider and enter send `Message::FieldSet`,
+  number is let go. Both the slider and enter send `FieldMessage::Set`,
   which `Hani::update` unwraps before anything else, so the guards that
   look at a message (the rename, the gizmo, the workbench, the welcome
   card) meet the message it carries and never the wrapper. Every slider
@@ -1140,7 +1140,7 @@ every tab of every workspace and hold each to its list.
 - **The tab is each workspace's.** Each starts on its Pick tab and goes
   back to the tab it was left on (`workspace::Memory::tab`), for the
   session, not kept in a file. A tab a workspace has not got is refused:
-  `DockTabChosen(Tool)` in Print changes nothing.
+  `WorkspaceMessage::TabChosen(Tool)` in Print changes nothing.
 - **What takes the user to a tab**, all of it: the joins chip, to the
   Model tab (Layers in Paint); View > Lighting, to the Scene tab; and a
   press on a tab. A row added opens the panel that holds it and leaves the
@@ -1396,7 +1396,7 @@ Not done: the gizmo's snap has no control of its own (issue 350).
 Where a tool ought to read a parameter and does not, it is greyed and
 not mended: a Fill is not mirrored (issue 448). Move and the mask take the
 whole profile, the Round shape and the flat middle too (issue 440).
-`BrushStrengthChanged` and `FalloffChanged` are still taken with a part
+`BrushMessage::Strength` and `BrushMessage::Falloff` are still taken with a part
 in hand: no control sends them, and the tests of pull request 331 that
 send them say so. The tests of `app/takes_tests.rs` record what each
 surface draws (each number's key and whether it is greyed, each tip, and
@@ -1537,10 +1537,10 @@ What moved where, from `main` before this piece:
 |---|---|---|---|
 | PAINT IN HAND (Pick tab): *Paint*, *Glaze*, *Erase* | `PaintingMessage::Mode` | none | PAINT IN HAND, Tool tab |
 | PAINT IN HAND: the swatch, its readout, *Pick from model* | `DesignerMessage::New`, `PaintingMessage::PickArmed` | none | PAINT IN HAND |
-| PAINT IN HAND: *flat colour, no light* | `FlatPaintToggled` | none | PAINT IN HAND |
+| PAINT IN HAND: *flat colour, no light* | `ViewMessage::FlatPaintToggled` | none | PAINT IN HAND |
 | PAINT IN HAND: *Coat the body* | `PaintingMessage::Coated` | none | PAINT IN HAND |
-| PAINT IN HAND: the touch buttons | `PaintTouchChosen` | none | TOUCH, Tool tab |
-| PAINT IN HAND: the chosen touch's settings | `PaintTouchChanged`, the airbrush's and the decal's own | `paints.*`, the airbrush's and the decal's | TOUCH |
+| PAINT IN HAND: the touch buttons | `PaintTouchMessage::Chosen` | none | TOUCH, Tool tab |
+| PAINT IN HAND: the chosen touch's settings | `PaintTouchMessage::Changed`, the airbrush's and the decal's own | `paints.*`, the airbrush's and the decal's | TOUCH |
 | PAINT IN HAND: Opacity | `PaintingMessage::Opacity` | `paint.opacity` | SIZE alone, which drew it already |
 | The Wash and Contrast touches' Pooling and Pooling reach | `PaintingMessage::Pooling`, `PoolingReach` | `paint.pooling`, `paint.pooling_reach` | FILM alone; the two touches have no settings |
 | LAYERS: Pooling, Pooling reach, Sparkle | the same, and `PaintingMessage::Sparkle` | the same, and `paint.sparkle` | FILM, Layers tab |

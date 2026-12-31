@@ -10,7 +10,85 @@ use crate::theme;
 use iced::widget::{checkbox, column, container, row, scrollable, text, text_editor};
 use iced::{Element, Length};
 
+/// The bug report's card, and Help's entry that copies the diagnostics.
+#[derive(Debug, Clone)]
+pub enum BugReportMessage {
+    /// Open the bug report dialog.
+    Opened,
+    /// The description editor did something.
+    Edited(iced::widget::text_editor::Action),
+    /// Include the session trail and diagnostics, or do not.
+    DetailToggled(bool),
+    /// Open it as a new issue on GitHub, the whole of it on the clipboard.
+    /// See `report.rs`.
+    Submitted,
+    /// Put the whole body on the clipboard.
+    Copied,
+    Dismissed,
+    /// Put the diagnostics on the clipboard, for pasting into a bug report.
+    DiagnosticsCopied,
+}
+
 impl Hani {
+    /// What a message of the bug report does.
+    pub(super) fn bug_report_changed(&mut self, message: BugReportMessage) -> Task<Message> {
+        match message {
+            BugReportMessage::DiagnosticsCopied => {
+                let report = self.diagnostics();
+                self.status = Status::told("diagnostics copied");
+                self.menu = None;
+                return iced::clipboard::write(report);
+            }
+            BugReportMessage::Opened => {
+                self.menu = None;
+                self.bug_report = Some(BugReport::new());
+            }
+            BugReportMessage::Edited(action) => {
+                if let Some(draft) = &mut self.bug_report {
+                    draft.description.perform(action);
+                }
+            }
+            BugReportMessage::DetailToggled(on) => {
+                if let Some(draft) = &mut self.bug_report {
+                    draft.with_detail = on;
+                }
+            }
+            BugReportMessage::Dismissed => self.bug_report = None,
+            BugReportMessage::Copied => {
+                let Some(report) = self.assemble_report() else {
+                    self.status =
+                        Status::refused("could not build the report: describe the problem first");
+                    return Task::none();
+                };
+                self.status = Status::told("report copied: paste it into an issue");
+                return iced::clipboard::write(report.body());
+            }
+            // A new issue on GitHub, opened in the browser with as much of
+            // the report as a link carries, and the whole of it on the
+            // clipboard. See `report.rs`.
+            BugReportMessage::Submitted => {
+                let Some(report) = self.assemble_report() else {
+                    self.status =
+                        Status::refused("could not open an issue: describe the problem first");
+                    return Task::none();
+                };
+                self.bug_report = None;
+                let (link, cut) = report.link();
+                self.status = Status::told(if cut {
+                    "opened a new issue on GitHub; it was cut to fit, and the whole report is on \
+                     the clipboard"
+                } else {
+                    "opened a new issue on GitHub; the report is on the clipboard too"
+                }
+                .to_string());
+                let unopened = |why| format!("{why}; the report is on the clipboard");
+                let opened = self.open_link_saying(&link, unopened);
+                return Task::batch([iced::clipboard::write(report.body()), opened]);
+            }
+        }
+        Task::none()
+    }
+
     /// Note the status line in the trail if it has changed since last frame.
     ///
     /// Watching one line beat a `set_status` helper through two dozen call
@@ -208,17 +286,17 @@ impl Hani {
                     .color(theme::TEXT_DIM),
                 text_editor(&draft.description)
                     .height(Length::Fixed(110.0))
-                    .on_action(Message::BugReportEdited),
+                    .on_action(|value| Message::BugReport(BugReportMessage::Edited(value))),
                 checkbox(draft.with_detail)
                     .label("attach the diagnostics and what this session did")
-                    .on_toggle(Message::BugReportDetailToggled)
+                    .on_toggle(|value| Message::BugReport(BugReportMessage::DetailToggled(value)))
                     .text_size(theme::CAPTION_SIZE),
                 preview,
                 row![
                     crate::ui::tip(
                         answer_button(
                             "Open an issue on GitHub",
-                            ready.then_some(Message::BugReportSubmitted),
+                            ready.then_some(Message::BugReport(BugReportMessage::Submitted)),
                             // Styled by whether it will actually do something. A
                             // button that looks pressable and is not is a worse
                             // failure than one that looks unavailable, because the
@@ -232,10 +310,14 @@ impl Hani {
                     // issue themselves, gets the same bytes.
                     answer_button(
                         "Copy",
-                        payload.is_some().then_some(Message::BugReportCopied),
+                        payload.is_some().then_some(Message::BugReport(BugReportMessage::Copied)),
                         theme::tool_button,
                     ),
-                    answer_button("Cancel", Some(Message::BugReportDismissed), theme::tool_button),
+                    answer_button(
+                        "Cancel",
+                        Some(Message::BugReport(BugReportMessage::Dismissed)),
+                        theme::tool_button
+                    ),
                 ]
                 .spacing(theme::S3),
             ]

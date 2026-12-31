@@ -9,10 +9,11 @@ use super::super::folds::Panel;
 use super::super::takes::State;
 use super::super::test_support::app_of_its_own;
 use super::super::{Hani, Insert, SizingTarget};
-use crate::message::{
-    AddMessage, DockTab, Message, ModelsMessage, PanelSection, PointerEvent, Rail, StudioMessage,
-    Workspace,
+use crate::app::{
+    AddMessage, BrushMessage, DockTab, KeysMessage, ModelsMessage, PanelSection, Rail,
+    StudioMessage, Workspace, WorkspaceMessage,
 };
+use crate::message::{Message, PointerEvent};
 
 /// In folders of its own: a test here builds a window for each part, and
 /// keeps a brush under one name in two of them.
@@ -38,9 +39,9 @@ fn palette_place(name: &str) -> usize {
 /// whether it is one of an insert brush's.
 fn every_part(now: Workspace) -> Vec<(&'static str, Vec<Message>, bool)> {
     let opened = |also: Vec<Message>| {
-        let mut messages = vec![Message::WorkspaceChosen(now)];
+        let mut messages = vec![Message::Workspace(WorkspaceMessage::Chosen(now))];
         if now == Workspace::Sculpt {
-            messages.push(Message::LibraryKey(0));
+            messages.push(Message::Keys(KeysMessage::Library(0)));
         }
         messages.extend(also);
         messages
@@ -70,7 +71,11 @@ fn every_part(now: Workspace) -> Vec<(&'static str, Vec<Message>, bool)> {
         ("a hung cable", opened(vec![chosen("Hung cable")]), false),
         ("a map", opened(vec![chosen("Stud")]), false),
         // A map changed, so that its keeping row's Save and Revert are live.
-        ("a map changed", opened(vec![chosen("Stud"), Message::BrushRadiusChanged(3.75)]), false),
+        (
+            "a map changed",
+            opened(vec![chosen("Stud"), Message::Brush(BrushMessage::Radius(3.75))]),
+            false,
+        ),
         (
             "a copy of a body",
             opened(vec![Message::Add(AddMessage::Chosen(Some(Insert::Body(body))))]),
@@ -105,7 +110,7 @@ fn each_of_add_s_controls_has_one_home() {
                 update(&mut app, message);
             }
             assert!(app.holding_a_part(), "{what} in {now:?} is not in hand: {}", app.status);
-            update(&mut app, Message::DockTabChosen(DockTab::Tool));
+            update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Tool)));
             let controls = app.place_controls().len();
             let place = panel(&app, PanelSection::Place)
                 .unwrap_or_else(|| panic!("no PLACE with {what} in {now:?}"));
@@ -173,8 +178,8 @@ fn soft_join_and_held_off_are_place_s_alone() {
 #[test]
 fn strength_and_falloff_are_greyed_over_a_part_in_sculpt() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-    update(&mut app, Message::LibraryKey(0));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+    update(&mut app, Message::Keys(KeysMessage::Library(0)));
     let weight = |app: &Hani| app.takes().weight.number.on;
     assert_eq!(weight(&app).bar, State::Live, "greyed with a brush in hand");
     assert_eq!(app.takes().falloff.on.bar, State::Live);
@@ -196,7 +201,7 @@ fn strength_and_falloff_are_greyed_over_a_part_in_sculpt() {
     update(&mut app, Message::RailChosen(Rail::Mask));
     assert_eq!(weight(&app).bar, State::Greyed);
     // Transform: Place in hand, and neither is on the bar or the card.
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))));
     assert_eq!(app.rail_lit(), Rail::Place);
     assert_eq!(app.context_bar_items().len(), 2, "strength or falloff on the bar in Transform");
@@ -222,7 +227,7 @@ fn moved(at: Vec2) -> Message {
 fn drag(app: &mut Hani, what: SizingTarget) -> bool {
     update(app, moved(MIDDLE));
     update(app, Message::Frame);
-    update(app, Message::SizingStarted(what));
+    update(app, Message::Brush(BrushMessage::SizingStarted(what)));
     let owned = app.sizing.is_some();
     for step in 1..=10 {
         let at = MIDDLE + Vec2::new(step as f32 * 12.0, 0.0);
@@ -230,7 +235,7 @@ fn drag(app: &mut Hani, what: SizingTarget) -> bool {
         update(app, Message::Frame);
         assert_eq!(app.cursor, Some(at), "the move was not taken in");
     }
-    update(app, Message::SizingEnded(what));
+    update(app, Message::Brush(BrushMessage::SizingEnded(what)));
     owned
 }
 
@@ -240,8 +245,8 @@ fn drag(app: &mut Hani, what: SizingTarget) -> bool {
 #[test]
 fn the_u_drag_does_nothing_over_a_part() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-    update(&mut app, Message::LibraryKey(0));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+    update(&mut app, Message::Keys(KeysMessage::Library(0)));
     let strength = app.brush.strength;
     assert!(drag(&mut app, SizingTarget::Weight), "U did not take the pointer over a brush");
     assert_ne!(app.brush.strength, strength, "the U drag did not move a brush's strength");
@@ -256,7 +261,7 @@ fn the_u_drag_does_nothing_over_a_part() {
     assert_ne!(app.brush.radius, radius, "the S drag did not size the part");
 
     // In Transform, with Place in hand, the same.
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))));
     let strength = app.brush.strength;
     drag(&mut app, SizingTarget::Weight);
@@ -268,10 +273,10 @@ fn the_u_drag_does_nothing_over_a_part() {
 #[test]
 fn a_part_taken_up_under_the_u_drag_is_not_weighed() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-    update(&mut app, Message::LibraryKey(0));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+    update(&mut app, Message::Keys(KeysMessage::Library(0)));
     update(&mut app, moved(MIDDLE));
-    update(&mut app, Message::SizingStarted(SizingTarget::Weight));
+    update(&mut app, Message::Brush(BrushMessage::SizingStarted(SizingTarget::Weight)));
     assert!(app.sizing.is_some());
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))));
     assert!(app.holding_a_part());
@@ -297,7 +302,7 @@ fn a_part_taken_up_under_the_u_drag_is_not_weighed() {
 fn every_rail_of_transform() -> Vec<(&'static str, Hani, Rail, bool)> {
     let opened = |also: &[Message]| {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         for message in also {
             update(&mut app, message.clone());
         }
@@ -331,8 +336,8 @@ fn the_space_card_has_no_strength_in_transform() {
     }
     // In Sculpt, with Measure up and nothing in hand, the card has both.
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-    update(&mut app, Message::LibraryKey(0));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+    update(&mut app, Message::Keys(KeysMessage::Library(0)));
     update(&mut app, Message::RailChosen(Rail::Measure));
     assert_eq!(app.rail_lit(), Rail::Measure);
     let card = app.takes().weight.number.on.card;
@@ -359,8 +364,8 @@ fn the_space_card_as_drawn_weighs_only_outside_transform() {
         assert!(!card.shows("Falloff"), "Falloff on the Space card under {what}");
     }
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-    update(&mut app, Message::LibraryKey(0));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+    update(&mut app, Message::Keys(KeysMessage::Library(0)));
     for holding in [false, true] {
         if holding {
             let shapes = palette_place("Simple shapes");
@@ -385,12 +390,12 @@ fn the_falloff_pressed_over_a_part_sends_nothing() {
     use super::super::pressing::Screen;
     use hani_core::brush::compound::Shape;
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-    update(&mut app, Message::LibraryKey(0));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+    update(&mut app, Message::Keys(KeysMessage::Library(0)));
     let live = app.profile_in_hand().shape;
     let other = Shape::ALL.into_iter().find(|shape| *shape != live && shape.curve().is_some());
     let other = other.expect("a shape with a curve that is not the live one");
-    let sends_its_own = |said: &[Message]| matches!(said, [Message::FalloffChanged(curve)] if Some(*curve) == other.curve());
+    let sends_its_own = |said: &[Message]| matches!(said, [Message::Brush(BrushMessage::Falloff(curve))] if Some(*curve) == other.curve());
     let said = Screen::of(app.context_bar()).press(other.label());
     assert!(sends_its_own(&said), "the bar's {} sent {said:?}", other.label());
     let said = Screen::of(app.tool_menu(MIDDLE)).press(other.label());
@@ -432,13 +437,13 @@ fn the_u_drag_moves_no_strength_in_transform() {
     // U held in Sculpt over a brush and Transform chosen with it held: the
     // drag under way goes on moving nothing.
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-    update(&mut app, Message::LibraryKey(0));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+    update(&mut app, Message::Keys(KeysMessage::Library(0)));
     update(&mut app, moved(MIDDLE));
     update(&mut app, Message::Frame);
-    update(&mut app, Message::SizingStarted(SizingTarget::Weight));
+    update(&mut app, Message::Brush(BrushMessage::SizingStarted(SizingTarget::Weight)));
     assert!(app.sizing.is_some(), "U did not take the pointer over a brush");
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     let strength = app.brush.strength;
     for step in 1..=10 {
         let at = MIDDLE + Vec2::new(step as f32 * 12.0, 0.0);
@@ -456,8 +461,8 @@ fn the_u_drag_moves_no_strength_in_transform() {
 #[test]
 fn a_part_put_away_under_the_u_drag_goes_on_from_where_it_was() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-    update(&mut app, Message::LibraryKey(0));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+    update(&mut app, Message::Keys(KeysMessage::Library(0)));
     let step_to = |app: &mut Hani, step: i32| {
         let at = MIDDLE + Vec2::new(step as f32 * 12.0, 0.0);
         update(app, moved(at));
@@ -466,7 +471,7 @@ fn a_part_put_away_under_the_u_drag_goes_on_from_where_it_was() {
         app.brush.strength
     };
     step_to(&mut app, 0);
-    update(&mut app, Message::SizingStarted(SizingTarget::Weight));
+    update(&mut app, Message::Brush(BrushMessage::SizingStarted(SizingTarget::Weight)));
     assert!(app.sizing.is_some());
     // One move's worth with a brush in hand.
     let before = step_to(&mut app, 1);

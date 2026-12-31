@@ -8,7 +8,8 @@
 use super::*;
 use crate::app::takes::why;
 use crate::app::test_support::*;
-use crate::message::{PointerButton, PointerEvent, RingMessage, Workspace};
+use crate::app::{RingMessage, Workspace, WorkspaceMessage};
+use crate::message::{PointerButton, PointerEvent};
 use iced::Vector;
 use iced::keyboard::key::Named;
 use std::time::Duration;
@@ -476,7 +477,7 @@ fn another_workspace_drops_the_sketch_up() {
     let mut app = cut_with(Shape::Line);
     update(&mut app, Message::Sketch(SketchMessage::Edit(true)));
     drag(&mut app, at(0.1, 0.5), at(0.9, 0.5));
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     assert!(!app.sketch.sketcher.is_up(), "the sketch outlived its workspace");
 }
 
@@ -490,8 +491,8 @@ fn a_sketch_is_up_only_while_its_tool_is_in_hand() {
     for message in [
         Message::ToolChanged(Tool::Cut),
         Message::ToolChanged(Tool::Cut),
-        Message::WorkspaceChosen(Workspace::Transform),
-        Message::RailChosen(crate::message::Rail::Part),
+        Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)),
+        Message::RailChosen(crate::app::Rail::Part),
         Message::ToolChanged(Tool::Cut),
     ] {
         update(&mut app, message);
@@ -711,7 +712,7 @@ fn a_change_of_tool_or_shape_mid_drag_drops_the_sketch() {
         ("tool", Message::ToolChanged(Tool::Sculpt)),
         ("mask", Message::ToolChanged(Tool::Mask)),
         ("shape", Message::Sketch(SketchMessage::Shape(Shape::Freehand))),
-        ("workspace", Message::WorkspaceChosen(Workspace::Transform)),
+        ("workspace", Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform))),
     ];
     for (case, change) in changes {
         for edit in [false, true] {
@@ -750,8 +751,8 @@ fn a_knot_held_as_the_tool_changes_goes_with_its_sketch() {
 #[test]
 fn a_ring_half_drawn_goes_with_its_tool() {
     let mut app = cut_with(Shape::Line);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
-    update(&mut app, Message::RailChosen(crate::message::Rail::Part));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
+    update(&mut app, Message::RailChosen(crate::app::Rail::Part));
     update(&mut app, Message::Ring(RingMessage::Way(crate::app::ring_cut::CutWay::Ring)));
     assert!(app.rings(), "Part does not ring");
     press(&mut app, at(0.5, 0.5));

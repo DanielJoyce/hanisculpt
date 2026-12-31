@@ -17,8 +17,7 @@ use hani_core::FalloffCurve;
 use hani_core::paint::catch::Foam;
 use hani_core::paint::layers::Blend;
 
-use crate::app::{ExportFormat, MaskGenerator};
-use crate::message::{PaintMode, PaintTouch};
+use crate::app::{ExportFormat, MaskGenerator, PaintMode, PaintTouch};
 
 pub(super) fn paint_mode(mode: PaintMode) -> &'static str {
     match mode {

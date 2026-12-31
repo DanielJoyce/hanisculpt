@@ -25,14 +25,15 @@ use super::top_card::Question;
 use super::workbench::Piece;
 use super::{CubeMenu, Hani, Tool};
 use crate::app::{
+    AddMessage, AfterFetch, BrushMessage, FacingMessage, HollowMessage, LayersMessage,
+    MeasureMessage, OrientMessage, PaintMode, PaintingMessage, PanelSection, RackMessage, Rail,
+    ShelfMessage, StudioMessage, WorkbenchMessage, Workspace, WorkspaceMessage,
+};
+use crate::app::{
     ConfirmChoice, DocumentMessage, ExplodeMessage, ImportPayload, MaskMessage, OutlinerMessage,
     SaveMessage,
 };
-use crate::message::{
-    AddMessage, AfterFetch, FacingMessage, HollowMessage, KeepMessage, LayersMessage,
-    MeasureMessage, Message, PaintMode, PaintingMessage, PanelSection, PointerButton, PointerEvent,
-    RackMessage, Rail, ShelfMessage, StudioMessage, WorkbenchMessage, Workspace,
-};
+use crate::message::{KeepMessage, Message, PointerButton, PointerEvent};
 
 /// Every road that puts another document in this one's place for good.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -116,7 +117,7 @@ impl Road {
 /// A small ball in Sculpt with a ball to bake in in hand, and BODIES shut.
 fn a_shape_in_hand() -> Hani {
     let mut app = with_ball(8.0);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
     assert!(app.inserting(), "{}", app.status);
     shut_bodies(&mut app);
@@ -439,7 +440,7 @@ fn one_hidden() -> (Hani, NodeId) {
 fn a_shape_that_waits_is_left_alone_in_transform() {
     for part in [false, true] {
         let (mut app, _) = one_remembered();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         let (mut rows, mut entries) = (app.doc.node_count(), app.history.stats().undo_entries);
         update(&mut app, Message::RailChosen(Rail::Place));
         assert!(app.inserting(), "Place took nothing up: {}", app.status);
@@ -454,7 +455,7 @@ fn a_shape_that_waits_is_left_alone_in_transform() {
         assert_eq!(app.doc.node_count(), rows, "part {part}: the gizmo joined it");
         assert_eq!(app.history.stats().undo_entries, entries, "part {part}: an entry unasked");
 
-        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
         assert_eq!(waits(&app), !part, "part {part}: {}", app.status);
         update(&mut app, Message::Add(AddMessage::Chosen(None)));
@@ -473,11 +474,11 @@ fn a_shape_undone_is_not_forgotten_in_transform() {
         update(&mut app, Message::Undo);
         steps += 1;
     }
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::RailChosen(Rail::Place));
     assert!(app.inserting(), "Place took nothing up: {}", app.status);
     update(&mut app, Message::RailChosen(Rail::Transform));
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     for _ in 0..steps {
         update(&mut app, Message::Redo);
     }
@@ -493,16 +494,16 @@ fn a_shape_undone_is_not_forgotten_in_transform() {
 fn a_shape_that_waits_is_left_alone_on_the_way_out_of_transform() {
     for to in [Workspace::Sculpt, Workspace::Paint, Workspace::Print] {
         let (mut app, _) = one_remembered();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         let entries = app.history.stats().undo_entries;
         update(&mut app, Message::RailChosen(Rail::Place));
         assert!(app.inserting(), "Place took nothing up: {}", app.status);
-        update(&mut app, Message::WorkspaceChosen(to));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(to)));
         assert!(!app.inserting(), "{to:?}: the part came along");
         assert_eq!(app.doc.node_count(), 3, "{to:?}: joined unasked");
         assert_eq!(app.history.stats().undo_entries, entries, "{to:?}: an entry unasked");
 
-        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
         assert!(waits(&app), "{to:?}: the shape is forgotten in its folder");
         update(&mut app, Message::Add(AddMessage::Chosen(None)));
@@ -515,7 +516,7 @@ fn a_shape_that_waits_is_left_alone_on_the_way_out_of_transform() {
 #[test]
 fn a_shape_undone_in_transform_waits_once_it_is_redone_in_sculpt() {
     let (mut app, _) = one_remembered();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::RailChosen(Rail::Place));
     let mut steps = 0;
     while app.doc.node_count() > 1 {
@@ -523,7 +524,7 @@ fn a_shape_undone_in_transform_waits_once_it_is_redone_in_sculpt() {
         steps += 1;
     }
     assert!(app.inserting(), "the undo put Place down: {}", app.status);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     for _ in 0..steps {
         update(&mut app, Message::Redo);
     }
@@ -539,14 +540,14 @@ fn a_shape_placed_is_joined_on_the_way_into_transform() {
     for place in [false, true] {
         let mut app = with_ball(8.0);
         if place {
-            update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
             update(&mut app, Message::RailChosen(Rail::Place));
         }
-        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
         set_one_down(&mut app, 0.0);
         assert!(waits(&app), "{}", app.status);
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         assert_eq!(app.inserting(), place, "the fixture is not what it says");
         assert_eq!(app.doc.node_count(), 1, "Place {place}: left in its folder");
         assert!(app.inserts.placed.is_empty(), "Place {place}: a joined shape is remembered");
@@ -808,7 +809,7 @@ fn a_turn_is_spent_on_the_model_it_turned() {
     }
     let mut app = turned();
     app.menu = Some(OpenMenu::Cube(CubeMenu { at: Vec2::ZERO, facing: Facing::Front }));
-    update(&mut app, Message::OrientFace(Facing::Up));
+    update(&mut app, Message::Orient(OrientMessage::Face(Facing::Up)));
     assert!(turns(&mut app), "Turn is greyed after the cube turned the model back");
     assert!(!turns(&mut app));
 }
@@ -820,8 +821,8 @@ fn a_varnish_and_a_second_body() -> (Hani, NodeId, NodeId) {
     let second = app.doc.active();
     let first = app.doc.bodies().map(|(id, _)| id).find(|id| *id != second).expect("two");
     update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
-    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     // The body in hand has a varnish layer over its paint.
     update(&mut app, Message::Layers(LayersMessage::Added));
     take_up_gloss(&mut app);
@@ -898,8 +899,8 @@ fn a_varnish_waiting_goes_with_its_document() {
     let kept = kept("339-waiting");
     for road in ROADS {
         let mut app = with_ball(8.0);
-        update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
-        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
         update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Erase)));
         take_up_gloss(&mut app);
         assert!(app.painting.varnish && active_blend(&app) == Blend::Normal, "{road:?}");
@@ -915,7 +916,7 @@ fn a_varnish_waiting_goes_with_its_document() {
 #[test]
 fn a_varnish_put_down_leaves_the_tool_its_numbers() {
     let (mut app, first, second) = a_varnish_and_a_second_body();
-    update(&mut app, Message::BrushRadiusChanged(3.25));
+    update(&mut app, Message::Brush(BrushMessage::Radius(3.25)));
     let numbers = |app: &Hani| {
         (app.brush.radius, app.brush.falloff, app.brush.strength, app.studio.round, app.owners())
     };
@@ -998,7 +999,7 @@ fn a_body_added_comes_under_the_gizmo_in_transform_alone() {
                 }
                 let case = format!("{now:?}, folder {folder}, hidden {hidden}");
                 let mut app = with_ball(8.0);
-                update(&mut app, Message::WorkspaceChosen(now));
+                update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
                 if folder {
                     update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
                     let made = a_folder(&app);
@@ -1047,7 +1048,7 @@ fn a_body_added_comes_under_the_gizmo_in_transform_alone() {
 #[test]
 fn a_body_added_keeps_a_shape_in_hand() {
     let mut app = with_ball(8.0);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
     assert_eq!(app.tool, Tool::Sculpt);
     update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
@@ -1073,7 +1074,7 @@ fn a_body_taken_in_hand_puts_the_folder_down() {
         (app, ball)
     };
     let (mut app, ball) = in_hand();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
     update(&mut app, pressed(CENTRE));
     update(&mut app, released());
     assert_eq!(app.doc.active(), ball, "the press picked no body: {}", app.status);
@@ -1098,7 +1099,7 @@ fn a_body_taken_in_hand_puts_the_folder_down() {
 fn a_shape_set_down_as_a_body_puts_the_folder_down() {
     let mut app = with_ball(8.0);
     let ball = app.doc.active();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
     let folder = a_folder(&app);
     update(&mut app, Message::Outliner(OutlinerMessage::Selected(folder)));
@@ -1239,13 +1240,15 @@ fn a_body_lent_as_a_shape_goes_with_its_document() {
             let case = format!("{road:?}, {place:?}");
             let mut app = with_ball(8.0);
             let lent = app.doc.active();
-            update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-            update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+            update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Clay)));
             update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Body(lent)))));
             assert_eq!(app.inserts.what, Some(Insert::Body(lent)), "{}", app.status);
             match place {
                 Lent::InHand => {}
-                Lent::InSculpt => update(&mut app, Message::WorkspaceChosen(Workspace::Paint)),
+                Lent::InSculpt => {
+                    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)))
+                }
                 Lent::ByTheRail(rail) => {
                     update(&mut app, Message::RailChosen(rail));
                     assert!(!app.inserting(), "{case}: the rail left it in hand");
@@ -1254,7 +1257,7 @@ fn a_body_lent_as_a_shape_goes_with_its_document() {
             road.take(&mut app, &kept);
             let picture = app.inserts.view.picture.is_none();
             assert!(picture, "{case}: its picture would be the next body's");
-            update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
             update(&mut app, Message::RailChosen(Rail::Brush));
             assert_eq!(app.inserts.what, None, "{case}");
             assert!(app.inserts.lent.is_none(), "{case}");
@@ -1275,8 +1278,8 @@ fn the_brush_under_a_part_let_go_comes_back() {
     };
     let with = |what: fn(&Hani) -> Insert| {
         let mut app = with_ball(8.0);
-        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-        update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Clay)));
         update(&mut app, Message::Studio(StudioMessage::PlateauChanged(0.4)));
         update(&mut app, Message::Studio(StudioMessage::DabsChanged(0.7)));
         let brush = set(&app);
@@ -1319,23 +1322,25 @@ const TOOLS: [Tooled; 5] = [
     ("Draw", |app| take_a_brush(app, BrushKind::Draw)),
     ("Smooth", |app| take_a_brush(app, BrushKind::Smooth)),
     ("Move", |app| {
-        update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         update(app, Message::RailChosen(Rail::Move));
     }),
     ("the mask", |app| {
-        update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         // Pressed again it is put down, and Sculpt may have come back with it.
         if app.tool != Tool::Mask {
             update(app, Message::RailChosen(Rail::Mask));
         }
     }),
-    ("the paint brush", |app| update(app, Message::WorkspaceChosen(Workspace::Paint))),
+    ("the paint brush", |app| {
+        update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)))
+    }),
 ];
 
 fn take_a_brush(app: &mut Hani, kind: BrushKind) {
-    update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     update(app, Message::RailChosen(Rail::Brush));
-    update(app, Message::BrushKindChanged(kind));
+    update(app, Message::Brush(BrushMessage::Kind(kind)));
 }
 
 /// Another document starts the size of every tool but the one in hand afresh,
@@ -1359,9 +1364,9 @@ fn the_tools_sizes_go_with_their_document() {
         // The one in hand at the swap last.
         for at in (0..TOOLS.len()).map(|step| (last + 1 + step) % TOOLS.len()) {
             TOOLS[at].1(&mut app);
-            update(&mut app, Message::BrushRadiusChanged(1.0 + at as f32 * 0.5));
-            update(&mut app, Message::BrushStrengthChanged(0.11 + at as f32 * 0.02));
-            update(&mut app, Message::FalloffChanged(falloffs[at]));
+            update(&mut app, Message::Brush(BrushMessage::Radius(1.0 + at as f32 * 0.5)));
+            update(&mut app, Message::Brush(BrushMessage::Strength(0.11 + at as f32 * 0.02)));
+            update(&mut app, Message::Brush(BrushMessage::Falloff(falloffs[at])));
         }
         app
     };
@@ -1400,14 +1405,14 @@ fn a_file_opened_in_the_middle_of_a_stroke_starts_the_sizes_afresh() {
     for part in [None, Some(Insert::Shape(Form::Ball))] {
         let mut app = with_ball(8.0);
         take_a_brush(&mut app, BrushKind::Smooth);
-        update(&mut app, Message::BrushRadiusChanged(3.5));
+        update(&mut app, Message::Brush(BrushMessage::Radius(3.5)));
         let at = |app: &Hani| {
             let brushes = app.studio.presets.palette();
             brushes.iter().position(|(brush, _)| brush.name == "Clay").expect("Clay")
         };
         let clay = at(&app);
         update(&mut app, Message::Studio(StudioMessage::PresetChosen(clay)));
-        update(&mut app, Message::BrushRadiusChanged(1.5));
+        update(&mut app, Message::Brush(BrushMessage::Radius(1.5)));
         update(&mut app, Message::Add(AddMessage::Chosen(part)));
         update(&mut app, pressed(CENTRE));
         update(&mut app, moved([CENTRE[0] + 12.0, CENTRE[1]]));
@@ -1421,7 +1426,7 @@ fn a_file_opened_in_the_middle_of_a_stroke_starts_the_sizes_afresh() {
         assert_ne!(radius, 3.5);
         update(&mut app, Message::Add(AddMessage::Chosen(None)));
         assert_eq!((app.brush.kind, app.brush.radius), (BrushKind::Clay, radius), "{part:?}");
-        update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
         assert_eq!(app.brush.radius, radius, "{part:?}: Smooth kept the last model's size");
     }
 }
@@ -1431,7 +1436,7 @@ fn a_file_opened_in_the_middle_of_a_stroke_starts_the_sizes_afresh() {
 fn a_part_kept_over_a_changed_clay() -> Hani {
     let mut app = app_of_its_own_over(8.0);
     app.page = None;
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     let clay = app.studio.presets.palette().iter().position(|(held, _)| held.name == "Clay");
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(clay.expect("Clay"))));
     update(&mut app, Message::Studio(StudioMessage::LazyChanged(9.0)));
@@ -1488,11 +1493,13 @@ fn the_brush_under_a_kept_part_let_go_is_the_brush_it_was() {
             assert_eq!(app.inserts.what, Some(lent), "{}", app.status);
             match place {
                 Lent::InHand => {}
-                Lent::InSculpt => update(&mut app, Message::WorkspaceChosen(Workspace::Paint)),
+                Lent::InSculpt => {
+                    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)))
+                }
                 Lent::ByTheRail(rail) => update(&mut app, Message::RailChosen(rail)),
             }
             road.take(&mut app, &kept);
-            update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
             update(&mut app, Message::RailChosen(Rail::Brush));
             is_clay(&mut app, &format!("{road:?}, {place:?}"));
         }
@@ -1517,16 +1524,16 @@ fn a_kept_parts_name_does_not_pass_to_another_part() {
         for lent in [false, true] {
             let mut app = app_of_its_own_over(8.0);
             app.page = None;
-            update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
             update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Cone)))));
             keep_as(&mut app, "My cone");
             if lent {
                 let body = Insert::Body(app.doc.active());
                 update(&mut app, Message::Add(AddMessage::Chosen(Some(body))));
             }
-            update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
             road.take(&mut app, &kept);
-            update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
             update(&mut app, Message::RailChosen(Rail::Place));
             let cone = app.inserts.what == Some(Insert::Shape(Form::Cone));
             assert_eq!(cone, !lent, "{road:?}");
@@ -1555,10 +1562,10 @@ fn a_kept_brush_put_by_is_not_changed_by_another_document() {
                     format!("{road:?}, {away:?}, by the workspace {by_workspace}, {strength}");
                 let mut app = app_of_its_own_over(8.0);
                 app.page = None;
-                update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-                update(&mut app, Message::BrushRadiusChanged(2.5));
+                update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+                update(&mut app, Message::Brush(BrushMessage::Radius(2.5)));
                 take_a_brush(&mut app, BrushKind::Clay);
-                update(&mut app, Message::BrushStrengthChanged(0.42));
+                update(&mut app, Message::Brush(BrushMessage::Strength(0.42)));
                 keep_as(&mut app, "My clay");
                 let says = |app: &Hani| {
                     let kept = app.taken_up().expect("a kept brush").preset;
@@ -1566,11 +1573,14 @@ fn a_kept_brush_put_by_is_not_changed_by_another_document() {
                 };
                 let said = says(&app);
                 assert_eq!(said, (Some(2.5), Some(0.42)), "{case}: what the fixture's brush says");
-                update(&mut app, Message::BrushRadiusChanged(1.25));
-                update(&mut app, Message::BrushStrengthChanged(strength));
+                update(&mut app, Message::Brush(BrushMessage::Radius(1.25)));
+                update(&mut app, Message::Brush(BrushMessage::Strength(strength)));
                 assert_eq!(in_hand_as(&app), ("My clay".to_string(), true), "{case}");
                 if by_workspace {
-                    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+                    update(
+                        &mut app,
+                        Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)),
+                    );
                 } else {
                     update(&mut app, Message::RailChosen(away));
                 }
@@ -1578,12 +1588,15 @@ fn a_kept_brush_put_by_is_not_changed_by_another_document() {
                 let still = ("My clay".to_string(), strength != 0.42);
                 if away == Rail::Mask {
                     assert_eq!(in_hand_as(&app), still, "{case}: under the mask");
-                    update(&mut app, Message::BrushRadiusChanged(1.75));
-                    update(&mut app, Message::BrushStrengthChanged(0.4));
+                    update(&mut app, Message::Brush(BrushMessage::Radius(1.75)));
+                    update(&mut app, Message::Brush(BrushMessage::Strength(0.4)));
                     assert_eq!(in_hand_as(&app), still, "{case}: the mask's size moved");
                 }
                 if by_workspace {
-                    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+                    update(
+                        &mut app,
+                        Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)),
+                    );
                 }
                 update(&mut app, Message::RailChosen(Rail::Brush));
                 assert_eq!(in_hand_as(&app), still, "{case}");
@@ -1594,7 +1607,7 @@ fn a_kept_brush_put_by_is_not_changed_by_another_document() {
                 let saved = (said.0, Some(strength));
                 assert_eq!((says(&app), app.studio.lazy_px), (saved, 7.0), "{case}: saved");
                 // And a hand that moves one from here changes it.
-                update(&mut app, Message::BrushStrengthChanged(0.13));
+                update(&mut app, Message::Brush(BrushMessage::Strength(0.13)));
                 assert_eq!(in_hand_as(&app), ("My clay".to_string(), true), "{case}: moved");
             }
         }
@@ -1603,7 +1616,7 @@ fn a_kept_brush_put_by_is_not_changed_by_another_document() {
 
 /// The brush of the palette called `name`, taken up in Sculpt.
 fn take_up(app: &mut Hani, name: &str) {
-    update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     let palette = app.studio.presets.palette();
     let at = palette.iter().position(|(brush, _)| brush.name == name).expect(name);
     update(app, Message::Studio(StudioMessage::PresetChosen(at)));
@@ -1629,14 +1642,14 @@ impl Away {
                 Self::Mask => Message::RailChosen(Rail::Mask),
                 Self::Move => Message::RailChosen(Rail::Move),
                 Self::PaintInSculpt => Message::RailChosen(Rail::Paint),
-                Self::Paint => Message::WorkspaceChosen(Workspace::Paint),
+                Self::Paint => Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)),
             },
         );
-        update(app, Message::FalloffChanged(FalloffCurve::Sharp));
+        update(app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Sharp)));
     }
 
     fn back(app: &mut Hani) {
-        update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         update(app, Message::RailChosen(Rail::Brush));
     }
 }
@@ -1655,10 +1668,10 @@ fn a_brush_put_by_keeps_its_cross_section_over_another_document() {
     let start = |name: &str| {
         let mut app = app_of_its_own_over(8.0);
         app.page = None;
-        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         if name == "My clay" {
             take_up(&mut app, "Clay");
-            update(&mut app, Message::FalloffChanged(FalloffCurve::Linear));
+            update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Linear)));
             update(&mut app, Message::Studio(StudioMessage::PlateauChanged(0.3)));
             keep_as(&mut app, name);
         } else if name != "Draw" {
@@ -1694,7 +1707,7 @@ fn a_brush_put_by_keeps_its_cross_section_over_another_document() {
             update(&mut app, Message::Studio(StudioMessage::LazyChanged(7.0)));
             update(&mut app, Message::Keep(KeepMessage::Save));
             assert_eq!((says(&app), app.studio.lazy_px), (profile, 7.0), "{case}: saved");
-            update(&mut app, Message::FalloffChanged(FalloffCurve::Wide));
+            update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Wide)));
             assert_eq!(in_hand_as(&app), (name.to_string(), true), "{case}");
             update(&mut app, Message::Keep(KeepMessage::Revert));
             assert_eq!(app.profile_in_hand(), profile, "{case}: taken up again");
@@ -1740,17 +1753,17 @@ fn a_brush_put_down_for_another_keeps_its_falloff_alone() {
     let mut app = app_of_its_own_over(8.0);
     app.page = None;
     take_up(&mut app, "Clay");
-    update(&mut app, Message::BrushRadiusChanged(2.5));
-    update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));
+    update(&mut app, Message::Brush(BrushMessage::Radius(2.5)));
+    update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Sharp)));
     Away::Move.go(&mut app);
     Away::back(&mut app);
     assert_eq!(app.brush.kind, BrushKind::Clay);
     take_up(&mut app, "Draw");
-    update(&mut app, Message::FalloffChanged(FalloffCurve::Linear));
+    update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Linear)));
     Road::Recent.take(&mut app, &kept);
     let radius = app.brush.radius;
     assert_ne!(radius, 2.5);
-    update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Clay)));
     assert_eq!((app.brush.falloff, app.brush.radius), (FalloffCurve::Sharp, radius));
 }
 
@@ -1761,9 +1774,9 @@ fn a_mesh_taken_in_does_not_change_the_kept_brush_in_hand() {
     let kept = kept("579-import");
     let mut app = app_of_its_own_over(8.0);
     app.page = None;
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     take_a_brush(&mut app, BrushKind::Clay);
-    update(&mut app, Message::BrushRadiusChanged(2.5));
+    update(&mut app, Message::Brush(BrushMessage::Radius(2.5)));
     keep_as(&mut app, "My clay");
     Road::Import.take(&mut app, &kept);
     assert_ne!(app.brush.radius, 2.5, "the fixture's mesh leaves the size as it was");

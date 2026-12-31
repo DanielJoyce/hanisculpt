@@ -9,10 +9,11 @@
 use super::super::lighting::{LightingMessage, LightingState};
 use super::super::test_support::{Scratch, app_of_its_own, update, with_an_update};
 use super::*;
-use crate::message::{DockWidthMessage, PaintingMessage, SpaceMouseSetting};
+use crate::app::{PaintingMessage, TitleBarMessage, UpdateMessage, ViewMessage, WorkbenchMessage};
+use crate::message::{DockWidthMessage, SpaceMouseSetting};
 
 fn close(app: &mut Hani) {
-    update(app, Message::CloseRequested(iced::window::Id::unique()));
+    update(app, Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
 }
 
 /// Every file under the application's folders, by path.
@@ -75,11 +76,11 @@ fn kept_pooling(app: &Hani) -> f32 {
 /// What the Pooling slider sends for a step, held or by an arrow key
 /// (`ui.rs`): the step, and its release owed.
 fn pooling_step(pooling: f32) -> Message {
-    Message::FieldSet(
+    Message::Field(FieldMessage::Set(
         "paint.pooling".into(),
         Box::new(Message::Painting(PaintingMessage::Pooling(pooling))),
         crate::ui::Release::Owed(Box::new(Message::Painting(PaintingMessage::PoolingKept))),
-    )
+    ))
 }
 
 /// A slider moved and not yet let go when the window is closed: what its
@@ -97,7 +98,7 @@ fn a_close_pays_a_slider_not_let_go() {
     for path in &written {
         std::fs::remove_file(path).expect("a file of this test's own");
     }
-    update(&mut app, Message::FieldReleased("paint.pooling".into()));
+    update(&mut app, Message::Field(FieldMessage::Released("paint.pooling".into())));
     assert!(files(&app).is_empty(), "paid twice: {:?}", files(&app));
 }
 
@@ -108,8 +109,8 @@ fn a_close_pays_a_slider_not_let_go() {
 fn nothing_owed_writes_nothing() {
     let mut app = app_of_its_own();
     let before = files(&app);
-    update(&mut app, Message::FieldReleased("paint.pooling".into()));
-    update(&mut app, Message::FieldReleased("spacemouse.deadzone".into()));
+    update(&mut app, Message::Field(FieldMessage::Released("paint.pooling".into())));
+    update(&mut app, Message::Field(FieldMessage::Released("spacemouse.deadzone".into())));
     close(&mut app);
     assert_eq!(files(&app), before, "a close with nothing owed wrote");
 
@@ -131,7 +132,6 @@ fn nothing_owed_writes_nothing() {
 #[test]
 fn a_close_on_the_bench_still_keeps_the_settings() {
     use super::super::workbench::Piece;
-    use crate::message::WorkbenchMessage;
     let mut app = app_of_its_own();
     update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
     assert!(app.on_the_bench());
@@ -185,11 +185,11 @@ fn a_run_of_arrow_steps_is_kept_by_the_next_thing_done() {
 fn a_step_of_another_number_keeps_the_first() {
     let mut app = app_of_its_own();
     update(&mut app, pooling_step(2.5));
-    let deadzone = Message::FieldSet(
+    let deadzone = Message::Field(FieldMessage::Set(
         "spacemouse.deadzone".into(),
         Box::new(Message::SpaceMouse(SpaceMouseSetting::Deadzone(40.0))),
         crate::ui::Release::Owed(Box::new(Message::SpaceMouse(SpaceMouseSetting::Save))),
-    );
+    ));
     update(&mut app, deadzone.clone());
     assert_eq!(kept_pooling(&app), 2.5, "the first number was not kept");
     assert_eq!(
@@ -207,7 +207,7 @@ fn a_step_of_another_number_keeps_the_first() {
 fn the_rebuild_button_keeps_a_step_owed() {
     let mut app = app_of_its_own();
     update(&mut app, pooling_step(2.4));
-    update(&mut app, Message::ViewRebuilt);
+    update(&mut app, Message::View(ViewMessage::Rebuilt));
     assert_eq!(kept_pooling(&app), 2.4, "the press did not keep it");
     assert!(app.owed.is_empty(), "the step is still owed");
 }
@@ -232,7 +232,7 @@ fn a_restart_for_an_update_keeps_the_lights_not_yet_kept() {
     let mut app = app_of_its_own();
     with_an_update(&mut app, &Scratch::new("flush-restart"));
     update(&mut app, Message::Lighting(LightingMessage::Global(0.7)));
-    update(&mut app, Message::UpdateInstalled(iced::window::Id::unique(), Ok(1)));
+    update(&mut app, Message::Update(UpdateMessage::Installed(iced::window::Id::unique(), Ok(1))));
     let kept = LightingState::kept(&app.places).setting;
     assert_eq!(kept, app.lighting.setting, "the restart closed past the flush");
 }

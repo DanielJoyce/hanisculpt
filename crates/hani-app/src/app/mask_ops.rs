@@ -952,7 +952,7 @@ mod mask_tool_tests {
     #[test]
     fn m_enters_and_leaves_mask_mode_and_leaves_the_brush_alone() {
         let mut app = app();
-        update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Clay)));
         let radius = app.brush.radius;
 
         update(&mut app, Message::ToolChanged(Tool::Mask));
@@ -1045,7 +1045,7 @@ mod mask_tool_tests {
     fn ctrl_lowers_the_mask_with_every_brush_selected() {
         for kind in BrushKind::ALL {
             let mut app = app();
-            update(&mut app, Message::BrushKindChanged(kind));
+            update(&mut app, Message::Brush(BrushMessage::Kind(kind)));
             update(&mut app, Message::ToolChanged(Tool::Mask));
 
             mask_drag(&mut app);
@@ -1161,7 +1161,7 @@ mod mask_tool_tests {
         let mut masking = app();
         masking.cursor = Some(Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0));
         update(&mut masking, Message::ToolChanged(Tool::Mask));
-        update(&mut masking, Message::SizingStarted(SizingTarget::Radius));
+        update(&mut masking, Message::Brush(BrushMessage::SizingStarted(SizingTarget::Radius)));
         assert!(masking.sizing.is_some(), "the fixture did not start a resize");
         press(&mut masking, centre_of_viewport());
         assert_eq!(
@@ -1173,7 +1173,7 @@ mod mask_tool_tests {
         let mut cutting = app();
         cutting.cursor = Some(Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0));
         update(&mut cutting, Message::ToolChanged(Tool::Cut));
-        update(&mut cutting, Message::SizingStarted(SizingTarget::Radius));
+        update(&mut cutting, Message::Brush(BrushMessage::SizingStarted(SizingTarget::Radius)));
         assert!(cutting.sizing.is_none(), "S held a size under Cut");
         press(&mut cutting, centre_of_viewport());
         assert_ne!(
@@ -1192,16 +1192,16 @@ mod mask_tool_tests {
     #[test]
     fn the_mask_remembers_its_own_strength_and_the_brush_keeps_its() {
         let mut app = app();
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
         assert!((app.brush.strength - 0.15).abs() < 1.0e-6);
 
         update(&mut app, Message::ToolChanged(Tool::Mask));
         assert!(app.brush.strength > 0.9, "the mask arrived at {}", app.brush.strength);
 
-        update(&mut app, Message::BrushStrengthChanged(0.6));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.6)));
         // Choosing a different brush mid-mask must not disturb it: both sides of
         // the swap resolve to the mask's own slot.
-        update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Clay)));
         assert!((app.brush.strength - 0.6).abs() < 1.0e-6, "the mask forgot its setting");
 
         update(&mut app, Message::ToolChanged(Tool::Mask));
@@ -1491,7 +1491,7 @@ mod mask_tool_tests {
         update(&mut app, Message::ToolChanged(Tool::Mask));
         // Wide and repeated, so the surface under the cursor really does reach
         // full protection rather than the feathered rim's fraction of it.
-        update(&mut app, Message::BrushRadiusChanged(12.0));
+        update(&mut app, Message::Brush(BrushMessage::Radius(12.0)));
         for _ in 0..4 {
             mask_drag(&mut app);
         }
@@ -1536,7 +1536,7 @@ mod mask_verb_tests {
         let mut app = app();
         let centre = Vector::new(SIZE.x / 2.0, SIZE.y / 2.0);
         update(&mut app, Message::ToolChanged(Tool::Mask));
-        update(&mut app, Message::BrushRadiusChanged(10.0));
+        update(&mut app, Message::Brush(BrushMessage::Radius(10.0)));
         update(
             &mut app,
             Message::Pointer(PointerEvent::Pressed {
@@ -1720,22 +1720,22 @@ mod mask_verb_tests {
         // What the slider sends for a step (`ui.rs`).
         update(
             &mut app,
-            Message::FieldSet(
+            Message::Field(FieldMessage::Set(
                 "mask.amount".into(),
                 Box::new(Message::Mask(MaskMessage::AmountChanged(0.6))),
                 crate::ui::Release::Owed(Box::new(Message::Mask(MaskMessage::AmountReleased))),
-            ),
+            )),
         );
         assert!(!app.unsaved, "a step alone marked the work unsaved: the order is not tested");
         let id = iced::window::Id::unique();
-        update(&mut app, Message::CloseRequested(id));
+        update(&mut app, Message::TitleBar(TitleBarMessage::CloseRequested(id)));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "the drag's entry was lost");
         assert_eq!(app.confirm, Some(PendingAction::Quit(id)), "closed without asking");
     }
 
     fn bench_opened(app: &mut Hani) {
         let piece = crate::app::workbench::Piece::Ball;
-        update(app, Message::Workbench(crate::message::WorkbenchMessage::Opened(piece)));
+        update(app, Message::Workbench(crate::app::WorkbenchMessage::Opened(piece)));
     }
 
     /// A saved sculpt with a mask, the workbench opened over it.
@@ -1757,7 +1757,10 @@ mod mask_verb_tests {
         let mut app = saved_then_benched();
         update(&mut app, amount_step(0.6));
         assert!(app.mask_grab.is_some(), "the step began no gesture");
-        update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+        update(
+            &mut app,
+            Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+        );
         assert!(!app.on_the_bench());
         assert!(!app.unsaved, "the close marked a saved sculpt unsaved");
         assert_eq!(app.confirm, None, "the close asked about a saved sculpt");
@@ -1782,7 +1785,7 @@ mod mask_verb_tests {
         let mut app = saved_then_benched();
         update(&mut app, Message::Mask(MaskMessage::AmountChanged(0.6)));
         assert!(app.mask_grab.is_some() && app.owed.is_empty());
-        update(&mut app, Message::Workbench(crate::message::WorkbenchMessage::Left));
+        update(&mut app, Message::Workbench(crate::app::WorkbenchMessage::Left));
         assert!(app.mask_grab.is_none(), "the gesture crossed to the model");
         update(&mut app, Message::Mask(MaskMessage::AmountReleased));
         let model = masked();
@@ -1810,7 +1813,7 @@ mod mask_verb_tests {
         update(&mut app, Message::Frame);
         assert_eq!(app.history.stats().undo_entries, 0, "the piece has an entry of the model's");
         let id = iced::window::Id::unique();
-        update(&mut app, Message::CloseRequested(id));
+        update(&mut app, Message::TitleBar(TitleBarMessage::CloseRequested(id)));
         assert!(!app.on_the_bench());
         assert_eq!(app.history.stats().undo_entries, entries + 1, "the model lost its entry");
         assert_eq!(app.confirm, Some(PendingAction::Quit(id)), "closed without asking");
@@ -1833,7 +1836,7 @@ mod mask_verb_tests {
         let mut twin = masked();
         update(&mut twin, amount_step(0.3));
         update(&mut twin, amount_step(0.6));
-        update(&mut twin, Message::FieldReleased("mask.amount".into()));
+        update(&mut twin, Message::Field(FieldMessage::Released("mask.amount".into())));
 
         let mut app = masked();
         let entries = app.history.stats().undo_entries;
@@ -1842,7 +1845,7 @@ mod mask_verb_tests {
         update(&mut app, amount_step(0.6));
         update(&mut app, Message::Frame);
         update(&mut app, Message::Frame);
-        update(&mut app, Message::FieldReleased("mask.amount".into()));
+        update(&mut app, Message::Field(FieldMessage::Released("mask.amount".into())));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for one drag");
         assert_eq!(stored_mask(&app), stored_mask(&twin), "the frames made the filter compound");
     }
@@ -1882,7 +1885,7 @@ mod mask_verb_tests {
         let mut twin = masked();
         update(&mut twin, amount_step(0.3));
         update(&mut twin, amount_step(0.6));
-        update(&mut twin, Message::FieldReleased("mask.amount".into()));
+        update(&mut twin, Message::Field(FieldMessage::Released("mask.amount".into())));
         stored_mask(&twin)
     }
 
@@ -1899,7 +1902,7 @@ mod mask_verb_tests {
             update(&mut app, message.clone());
         }
         update(&mut app, amount_step(0.6));
-        update(&mut app, Message::FieldReleased("mask.amount".into()));
+        update(&mut app, Message::Field(FieldMessage::Released("mask.amount".into())));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "{what} split the drag");
         assert!(stored_mask(&app) == unbroken, "{what} made the filter compound");
     }
@@ -1943,7 +1946,7 @@ mod mask_verb_tests {
     /// reviewer's probe: a download that failed) is nobody's doing now.
     #[test]
     fn an_answer_mid_drag_does_not_split_it() {
-        let failed = Message::UpdateDownloaded(Err("refused".to_owned()));
+        let failed = Message::Update(UpdateMessage::Downloaded(Err("refused".to_owned())));
         the_drag_holds_across(&[failed], "a download's answer");
         the_drag_holds_across(
             &[Message::FitTest(FitTestMessage::Chosen(None))],
@@ -1975,7 +1978,7 @@ mod mask_verb_tests {
         let mut app = masked();
         let original = stored_mask(&app);
         update(&mut app, amount_step(0.3));
-        update(&mut app, Message::FieldReleased("mask.amount".into()));
+        update(&mut app, Message::Field(FieldMessage::Released("mask.amount".into())));
         let first = stored_mask(&app);
         assert_ne!(first, original, "the first change moved nothing");
         update(&mut app, amount_step(0.6));
@@ -2103,13 +2106,13 @@ mod mask_verb_tests {
     fn an_open_from_the_shelf_ends_the_gesture_first() {
         let bytes = std::fs::read(a_plain_project("496-shelf").1).unwrap();
         the_gesture_is_asked_about_and_stays_behind(|app| {
-            let fetched = crate::message::ShelfMessage::Fetched {
+            let fetched = crate::app::ShelfMessage::Fetched {
                 name: "496-shelf".to_string(),
                 result: Ok(Some(crate::web::Found {
                     bytes: std::sync::Arc::new(bytes),
                     stamp: crate::web::Stamp(1),
                 })),
-                then: crate::message::AfterFetch::Open { changes: 0 },
+                then: crate::app::AfterFetch::Open { changes: 0 },
             };
             update(app, Message::Shelf(fetched));
         });
@@ -2523,7 +2526,7 @@ mod mask_generator_tests {
         let mut app = app();
         let centre = Vector::new(SIZE.x / 2.0, SIZE.y / 2.0);
         update(&mut app, Message::ToolChanged(Tool::Mask));
-        update(&mut app, Message::BrushRadiusChanged(10.0));
+        update(&mut app, Message::Brush(BrushMessage::Radius(10.0)));
         update(
             &mut app,
             Message::Pointer(PointerEvent::Pressed {

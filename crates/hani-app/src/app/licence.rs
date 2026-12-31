@@ -50,6 +50,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::LinkMessage;
     use crate::app::pressing::{Screen, stands_down};
     use crate::app::test_support::{app, escape, update};
 
@@ -94,8 +95,8 @@ mod tests {
         let mut app = about();
         drop(crate::links::opened());
         let said = drawn(&app).press("Third-party notices");
-        let [Message::LinkOpened(link)] = &said[..] else { panic!("{said:?}") };
-        update(&mut app, Message::LinkOpened(link.clone()));
+        let [Message::Link(LinkMessage::Opened(link))] = &said[..] else { panic!("{said:?}") };
+        update(&mut app, Message::Link(LinkMessage::Opened(link.clone())));
         assert_eq!(crate::links::opened(), [crate::links::NOTICES], "{}", app.status);
         assert_eq!(app.page, Some(Page::About));
     }

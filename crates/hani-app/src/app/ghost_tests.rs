@@ -27,7 +27,7 @@ use hani_core::{BrickCoord, BrickMesh, Volume};
 use super::adding::Insert;
 use super::test_support::SIZE;
 use super::*;
-use crate::message::{AddMessage, DeformMessage, PaintTouch, PointerButton, PointerEvent};
+use crate::message::{PointerButton, PointerEvent};
 
 fn update(app: &mut Hani, message: Message) {
     drop(app.update(message));
@@ -102,8 +102,8 @@ fn mesh_near(volume: &Volume, centre: Vec3, reach: f32) -> Vec<[Vec3; 3]> {
 /// Ask the application for the sponge's preview at `hover`, the plain
 /// sponge, which lays something wherever it reaches, at `radius`.
 fn sponge_preview(app: &mut Hani, hover: Vec3, radius: f32) -> hani_core::paint::catch::CatchMesh {
-    update(app, Message::BrushKindChanged(BrushKind::Paint));
-    update(app, Message::PaintTouchChosen(PaintTouch::Sponge));
+    update(app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
+    update(app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Sponge)));
     app.catch.sponge = hani_core::paint::catch::Sponge::PLAIN;
     app.brush.radius = radius;
     app.hover = Some(hover);
@@ -343,10 +343,10 @@ fn strokes_of_each_sculpting_brush() {
         }
         for radius in [0.5_f32, 1.0, 2.0, 5.0] {
             let mut app = test_support::app();
-            update(&mut app, Message::BrushKindChanged(kind));
+            update(&mut app, Message::Brush(BrushMessage::Kind(kind)));
             // Held to the most the kind may have.
-            update(&mut app, Message::BrushStrengthChanged(1.0));
-            update(&mut app, Message::BrushRadiusChanged(radius));
+            update(&mut app, Message::Brush(BrushMessage::Strength(1.0)));
+            update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
             let mut over = Vec::new();
             // Strokes beside each other, close enough that a pinch draws
             // their sides together.
@@ -366,8 +366,8 @@ fn strokes_of_each_sculpting_brush() {
             }
             let strokes = over.clone();
             the_preview_holds_along(&mut app, &what, &strokes, radius);
-            update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
-            update(&mut app, Message::BrushRadiusChanged(radius));
+            update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
+            update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
             let (from, to) = (MIDDLE + Vec2::new(-60.0, 0.0), MIDDLE + Vec2::new(60.0, 0.0));
             let mut smoothed = Vec::new();
             drag_noting(&mut app, from, to, &mut smoothed);

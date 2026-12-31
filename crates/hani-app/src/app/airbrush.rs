@@ -27,7 +27,8 @@ use iced::widget::{checkbox, column};
 
 use super::paint_hand::PaintHand;
 use super::{Hani, MIRROR_CENTRE};
-use crate::message::{AirbrushMessage, Message, PaintTouch};
+use crate::app::{BrushMessage, PaintTouch};
+use crate::message::Message;
 use crate::theme;
 
 /// The brush sizes, by name and radius in millimetres.
@@ -77,6 +78,14 @@ impl AirbrushState {
     pub(super) fn is_held(&self) -> bool {
         self.held.is_some()
     }
+}
+
+/// A change to the airbrush.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AirbrushMessage {
+    /// How much of a coat a second lays at the middle of the spot.
+    Flow(f32),
+    Overspray(bool),
 }
 
 impl Hani {
@@ -256,7 +265,7 @@ impl Hani {
                 .enumerate()
                 .map(|(at, (name, size))| (Some(at), *name, format!("{size} mm radius"))),
             lit,
-            move |at| Message::BrushRadiusChanged(at.map_or(radius, |at| sizes[at].1)),
+            move |at| Message::Brush(BrushMessage::Radius(at.map_or(radius, |at| sizes[at].1))),
             greyed,
         )
     }
@@ -266,6 +275,7 @@ impl Hani {
 mod tests {
     use super::*;
     use crate::app::test_support::coverage;
+    use crate::app::{CoatsMessage, PaintTouchMessage};
     use crate::message::{PointerButton, PointerEvent};
     use iced::Vector;
 
@@ -278,8 +288,8 @@ mod tests {
 
     fn app() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Airbrush));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Airbrush)));
         app
     }
 
@@ -440,7 +450,7 @@ mod tests {
     fn the_ring_is_the_size_of_the_spot() {
         let mut app = app();
         let ringed = |app: &mut Hani, touch: PaintTouch| {
-            update(app, Message::PaintTouchChosen(touch));
+            update(app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
             move_to(app, CENTRE);
             let at = app.hover.expect("the pointer is over the ball");
             app.refresh_overlay();
@@ -465,7 +475,7 @@ mod tests {
     fn what_painting_costs() {
         for radius in [2.0, 5.0, 10.0] {
             let mut app = app();
-            update(&mut app, Message::BrushRadiusChanged(radius));
+            update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
             press(&mut app);
             let started = web_time::Instant::now();
             for _ in 0..10 {
@@ -476,13 +486,12 @@ mod tests {
 
             let mut app = app;
             if std::env::var_os("HANI_LAYERED").is_some() {
-                update(&mut app, Message::Coats(crate::message::CoatsMessage::Spongechop));
+                update(&mut app, Message::Coats(crate::app::CoatsMessage::Spongechop));
                 crate::app::test_support::settle_long_work(&mut app);
             }
             // A gloss varnish over all of it as well, so that the stack puts
             // a finish together beside the colour at every stamp.
             if std::env::var_os("HANI_VARNISHED").is_some() {
-                use crate::message::CoatsMessage;
                 update(
                     &mut app,
                     Message::Coats(CoatsMessage::Varnish(hani_core::paint::Finish::Gloss)),
@@ -490,7 +499,7 @@ mod tests {
                 update(&mut app, Message::Coats(CoatsMessage::VarnishCoat));
                 update(&mut app, Message::Frame);
             }
-            update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Loaded)));
             press(&mut app);
             let started = web_time::Instant::now();
             for step in 1..=10 {
@@ -505,7 +514,7 @@ mod tests {
             let stroke = started.elapsed().as_secs_f64() * 100.0;
             release(&mut app);
             // And a quick sweep of the airbrush, mirrored, by its moves.
-            update(&mut app, Message::PaintTouchChosen(PaintTouch::Airbrush));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Airbrush)));
             let body = app.doc.active();
             let _ = app.doc.set_symmetry_settings(body, hani_core::Symmetry::X);
             press(&mut app);
@@ -526,7 +535,7 @@ mod tests {
     #[test]
     fn the_sizes_set_the_radius() {
         let mut app = app();
-        update(&mut app, Message::BrushRadiusChanged(SIZES[1].1));
+        update(&mut app, Message::Brush(BrushMessage::Radius(SIZES[1].1)));
         assert_eq!(app.brush.radius, 0.6);
         drop(app.paint_sizes(None));
         update(&mut app, Message::Airbrush(AirbrushMessage::Flow(100.0)));

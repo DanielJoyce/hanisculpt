@@ -40,7 +40,8 @@ use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
 use super::status::Status;
 use super::takes::Greyable;
 use super::{BodyInHand, Hani, Tool};
-use crate::message::{Message, SketchMessage};
+use crate::app::SketchMessage;
+use crate::message::Message;
 use crate::settings::{Described, MASK_FEATHER, MASK_THROUGH};
 use crate::sketch::Shape;
 

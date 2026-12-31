@@ -19,8 +19,9 @@ use iced::{Alignment, Element, Length};
 
 use super::status::Status;
 use super::{BodyInHand, Hani};
+use crate::app::PanelSection;
 use crate::icon;
-use crate::message::{LayersMessage, Message, PanelSection};
+use crate::message::Message;
 use crate::theme;
 use crate::ui::Field;
 
@@ -81,6 +82,35 @@ impl Metal {
 const VARNISH_IS_ITS_FINISH: &str = "A varnish layer's metal is its finish's";
 /// Why Chrome is greyed on a layer that is no metal.
 const NO_METAL_TO_MIRROR: &str = "Only a metal is a mirror: turn Metal on";
+
+/// A change to the active body's layers of paint.
+/// Each names a layer by its place in the stack, bottom being 0.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LayersMessage {
+    /// A new layer over the active one.
+    Added,
+    /// Paint on this one.
+    Chosen(usize),
+    Shown(usize),
+    Locked(usize),
+    Blended(usize, hani_core::paint::layers::Blend),
+    Opacity(usize, f32),
+    /// Whether the layer's paint is metal, and whether that metal is
+    /// chrome (issue 270, piece 4). Chrome is nothing without metal: metal
+    /// put off puts chrome off with it.
+    Metal(usize, bool),
+    Chrome(usize, bool),
+    Renamed(usize, String),
+    /// One place up the stack, or down.
+    Raised(usize),
+    Lowered(usize),
+    /// A copy over it, made active.
+    Duplicated(usize),
+    MergedDown(usize),
+    Deleted(usize),
+    /// Every layer into one.
+    Flattened,
+}
 
 impl Hani {
     /// What `before` should be for a change of this kind, now.
@@ -394,8 +424,8 @@ impl Hani {
     pub(super) fn lays_a_finish(&self) -> bool {
         // In the Decal touch a stamp is laid in the colour in hand, unless
         // the varnish is in hand (`app/decal.rs`).
-        let decal = self.catch.kind == crate::message::PaintTouch::Decal;
-        self.painting.mode != crate::message::PaintMode::Erase
+        let decal = self.catch.kind == crate::app::PaintTouch::Decal;
+        self.painting.mode != crate::app::PaintMode::Erase
             && self.on_a_varnish_layer()
             && (!decal || self.painting.varnish)
     }
@@ -410,7 +440,7 @@ impl Hani {
     /// wash's or a contrast's touch, each wanting a layer of its own and a
     /// colour), and kept while erasing, which asks no layer.
     pub(super) fn varnish_left_or_kept(&mut self) {
-        if self.painting.mode != crate::message::PaintMode::Erase && !self.on_a_varnish_layer() {
+        if self.painting.mode != crate::app::PaintMode::Erase && !self.on_a_varnish_layer() {
             self.painting.varnish = false;
         }
     }
@@ -427,7 +457,7 @@ impl Hani {
         self.painting.colour = colour;
         self.painting.metal = Metal::No;
         self.painting.varnish = false;
-        if self.painting.mode == crate::message::PaintMode::Erase || !self.on_a_varnish_layer() {
+        if self.painting.mode == crate::app::PaintMode::Erase || !self.on_a_varnish_layer() {
             return;
         }
         if let Some(blend) = self.blend_in_hand()
@@ -869,6 +899,7 @@ fn layer_growth(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{BrushMessage, PaintTouchMessage, PaintingMessage, WorkspaceMessage};
     use glam::IVec3;
     use hani_core::paint::field::BARE;
     use hani_core::{BrushKind, PROTECTED};
@@ -918,7 +949,7 @@ mod tests {
     }
 
     fn set_up(mut app: Hani) -> Hani {
-        update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
         app
     }
 
@@ -944,15 +975,15 @@ mod tests {
     #[test]
     fn a_coat_goes_on_the_active_layer_and_each_undoes() {
         let mut app = app();
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Colour([200, 0, 0])));
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Colour([200, 0, 0])));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Coated));
         let cell = painted_cell(&app);
         let red = at(&app, cell)[0];
 
         layers(&mut app, LayersMessage::Added);
         assert_eq!(names(&app), ["Paint", "Layer 2"]);
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Colour([0, 0, 200])));
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Colour([0, 0, 200])));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Coated));
         let both = at(&app, cell);
         assert_eq!(both[0], red, "the coat on the new layer reached the one under it");
         assert_ne!(both[1], BARE);
@@ -972,7 +1003,7 @@ mod tests {
         for message in [LayersMessage::Locked(0), LayersMessage::Shown(0)] {
             let mut app = app();
             layers(&mut app, message);
-            update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+            update(&mut app, Message::Painting(crate::app::PaintingMessage::Coated));
             assert!(app.doc.active_volume().paint().is_empty(), "a refused layer took paint");
             assert!(app.status.starts_with("Paint is"), "the status said {}", app.status);
         }
@@ -1034,7 +1065,7 @@ mod tests {
             let mut app = set_up(crate::app::test_support::app_of_its_own_over(4.0));
             layers(&mut app, LayersMessage::Added);
             layers(&mut app, LayersMessage::Blended(1, Blend::Glaze));
-            update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+            update(&mut app, Message::Painting(crate::app::PaintingMessage::Coated));
             update(&mut app, Message::Lighting(LightingMessage::Material(Unpainted::Resin)));
             let colour = LightingMessage::Colour(Tint::Resin, [40, 90, 200]);
             update(&mut app, Message::Lighting(colour));
@@ -1062,7 +1093,7 @@ mod tests {
         let (low, high) = volume.world_bounds().expect("a body");
         let (lo, hi) = volume.voxel_bounds(low, high);
         volume.edit_mask(lo, hi, |_, _, _| PROTECTED);
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Coated));
         assert!(app.doc.active_volume().paint().is_empty(), "paint went under the mask");
     }
 
@@ -1094,8 +1125,14 @@ mod tests {
         }
         let mut app = app();
         app.page = None;
-        update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Paint));
-        update(&mut app, Message::DockTabChosen(crate::message::DockTab::Model));
+        update(
+            &mut app,
+            Message::Workspace(WorkspaceMessage::Chosen(crate::app::Workspace::Paint)),
+        );
+        update(
+            &mut app,
+            Message::Workspace(WorkspaceMessage::TabChosen(crate::app::DockTab::Model)),
+        );
         layers(&mut app, LayersMessage::Added);
         layers(&mut app, LayersMessage::Blended(1, Blend::Wash));
         layers(&mut app, LayersMessage::Added);
@@ -1176,7 +1213,7 @@ mod tests {
     #[test]
     fn metal_and_chrome_are_set_by_hand_and_undo() {
         let mut app = app();
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Coated));
         let cell = painted_cell(&app);
         let metal_at = |app: &Hani| app.doc.active_volume().finish_at(cell).metal;
         assert!(metal_at(&app) < 0.05, "the coat is metal before any is asked");
@@ -1236,7 +1273,7 @@ mod tests {
         let path = directory.join("metal.hani");
         let mut app = app();
         layers(&mut app, LayersMessage::Added);
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Coated));
         layers(&mut app, LayersMessage::Metal(1, true));
         layers(&mut app, LayersMessage::Chrome(1, true));
         app.save_project(&path);
@@ -1261,7 +1298,7 @@ mod tests {
             .position(|paint| paint.kind == crate::paint_index::Kind::Paint)
             .expect("a plain paint in the index");
         let take_up = |app: &mut Hani| {
-            update(app, Message::Rack(crate::message::RackMessage::Tried(plain)));
+            update(app, Message::Rack(crate::app::RackMessage::Tried(plain)));
         };
 
         let mut app = self::app();
@@ -1274,7 +1311,7 @@ mod tests {
         assert_eq!(finish(&app, 0), (true, true), "the undo did not give the hand's metal back");
 
         let mut app = self::app();
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Coated));
         layers(&mut app, LayersMessage::Metal(0, true));
         take_up(&mut app);
         assert_eq!(names(&app).len(), 2, "no layer of its own over the painted one");
@@ -1283,7 +1320,10 @@ mod tests {
 
         let mut app = self::app();
         layers(&mut app, LayersMessage::Metal(0, true));
-        update(&mut app, Message::PaintTouchChosen(crate::message::PaintTouch::Wash));
+        update(
+            &mut app,
+            Message::PaintTouch(PaintTouchMessage::Chosen(crate::app::PaintTouch::Wash)),
+        );
         assert_eq!(meta(&app, 0).blend, Blend::Wash, "the wash's touch did not suit the layer");
         assert_eq!(finish(&app, 0), (true, false), "a touch chosen took the hand's metal");
     }
@@ -1332,7 +1372,7 @@ mod tests {
     /// A coat on the first layer, an empty one over it, chosen.
     fn coated_with_an_empty_layer_over() -> Hani {
         let mut app = app_on_a_small_ball();
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Coated));
         layers(&mut app, LayersMessage::Added);
         app
     }
@@ -1367,9 +1407,9 @@ mod tests {
             (
                 "the layer a wash taken up makes",
                 vec![Message::Layers(LayersMessage::Chosen(0))],
-                Message::Rack(crate::message::RackMessage::Tried(wash)),
+                Message::Rack(crate::app::RackMessage::Tried(wash)),
             ),
-            ("a coat", vec![], Message::Coats(crate::message::CoatsMessage::BaseCoat)),
+            ("a coat", vec![], Message::Coats(crate::app::CoatsMessage::BaseCoat)),
         ]
     }
 
@@ -1443,7 +1483,6 @@ mod tests {
     /// if it is asked. A bare layer is made either.
     #[test]
     fn a_painted_layer_goes_on_holding_what_it_does() {
-        use crate::message::PaintingMessage;
         let mut app = self::app();
         let blend = |app: &Hani| meta(app, 0).blend;
         let offered = |app: &Hani| {

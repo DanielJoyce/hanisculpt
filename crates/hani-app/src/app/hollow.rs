@@ -27,7 +27,7 @@ use iced::widget::{column, row};
 use super::refused_tools;
 use super::status::Status;
 use super::{BodyInHand, Hani};
-use crate::message::{HollowMessage, Message};
+use crate::message::Message;
 use crate::theme;
 
 pub(super) const WALL_SPEC: Spec = Spec::millimetres(0.2..=20.0);
@@ -56,6 +56,26 @@ impl Default for HollowState {
             peel: false,
         }
     }
+}
+
+/// The shell and extract controls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HollowMessage {
+    /// A shell's wall, in millimetres.
+    WallChanged(f32),
+    ShellApplied,
+    /// An extracted plate's thickness, in millimetres.
+    ThicknessChanged(f32),
+    /// The share of the thickness that goes into the body, nought to one.
+    InwardChanged(f32),
+    /// How far the plate is moved out along the normal, in millimetres.
+    OffsetChanged(f32),
+    /// Whether the plate is taken out of the body (peeled off) or the body
+    /// is left as it is.
+    PeelChosen(bool),
+    /// Whether the plate's thickness follows the mask.
+    FeatheredChosen(bool),
+    ExtractApplied,
 }
 
 impl Hani {

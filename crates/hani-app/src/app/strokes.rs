@@ -9,7 +9,7 @@ use hani_core::brush::compound::Profile;
 use super::rows::DragMove;
 use super::tool_own::Owner;
 use super::*;
-use crate::message::PaintTouch;
+use crate::app::PaintTouch;
 
 impl Hani {
     /// Count the stamps just laid into the frame being timed.
@@ -874,7 +874,7 @@ mod paint_brush_tests {
     /// `app/painting.rs`.
     fn app() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
         app
     }
 
@@ -1000,7 +1000,7 @@ mod paint_brush_tests {
         app.doc.active_volume_mut().take_dirty(&mut dirty);
 
         assert!(app.shared.paint_view().shown, "paint should start shown");
-        update(&mut app, Message::ShowPaintToggled);
+        update(&mut app, Message::View(ViewMessage::PaintToggled));
         assert!(!app.shared.paint_view().shown, "the toggle did not reach the shared frame");
         assert!(!app.unsaved, "a view toggle dirtied the document");
         assert_eq!(app.doc.active_volume().dirty_count(), 0, "a view toggle dirtied bricks");
@@ -1031,7 +1031,7 @@ mod paint_brush_tests {
             "a mesh carried cavity bytes before anything asked for them"
         );
 
-        update(&mut app, Message::ShowCavityToggled);
+        update(&mut app, Message::View(ViewMessage::CavityToggled));
         let view = app.shared.cavity_view();
         assert_eq!(view.strength, CAVITY_STRENGTH, "the toggle did not reach the shared frame");
         assert_eq!(
@@ -1053,7 +1053,7 @@ mod paint_brush_tests {
         assert_eq!(app.doc.active_volume().dirty_count(), 0, "the remesh left bricks dirty");
 
         // And off again stops paying for it.
-        update(&mut app, Message::ShowCavityToggled);
+        update(&mut app, Message::View(ViewMessage::CavityToggled));
         assert_eq!(app.shared.cavity_view().strength, 0.0, "the toggle did not switch back off");
         let published_again = app.shared.pending_cavity_for_tests();
         let fresh = &published_again[published_on.len()..];

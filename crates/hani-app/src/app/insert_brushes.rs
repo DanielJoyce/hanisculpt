@@ -58,7 +58,8 @@ use super::presets::{Preset, Presets};
 use super::read_room::ReadRoom;
 use super::status::Status;
 use super::{Hani, MapName};
-use crate::message::{AddMessage, Message, ModelsMessage, StudioMessage};
+use crate::app::{AddMessage, StudioMessage};
+use crate::message::Message;
 use crate::sha256::Hash;
 use crate::theme;
 
@@ -281,6 +282,36 @@ async fn pick(
             |crate::files::Picked { name, bytes }| models::keep_file(&name, &bytes, room),
         ),
     )
+}
+
+/// The controls of an insert brush's models.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModelsMessage {
+    /// Take this model of the insert brush in hand in hand.
+    Chosen(crate::app::Model),
+    /// Make an insert brush under the name typed on the palette.
+    NewBrush,
+    /// Put the active body of the sculpt into the insert brush in hand.
+    BodyAdded,
+    /// Ask for a file to put into the insert brush in hand.
+    FileRequested,
+    /// The file was read and kept, or why not, or the dialog was
+    /// dismissed.
+    FileTaken(Option<Result<crate::app::MapName, String>>),
+    /// The place for the picture of a model that is not made ready came into
+    /// view (`app/making.rs`).
+    PictureWanted(crate::app::MapName),
+    /// A making of that number is over: the model made ready, or why not.
+    Made {
+        name: crate::app::MapName,
+        number: u64,
+        made: Result<std::sync::Arc<crate::app::ReadyModel>, String>,
+    },
+    /// Take the model in hand out of the insert brush in hand.
+    Removed,
+    /// The name being typed for the model in hand, and its being given.
+    Named(String),
+    Renamed,
 }
 
 impl Hani {

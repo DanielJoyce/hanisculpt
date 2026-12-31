@@ -20,8 +20,8 @@ use iced::widget::{checkbox, column};
 
 use super::Hani;
 use super::folds::Panel;
-use crate::app::{MaskMessage, OutlinerMessage};
-use crate::message::{Message, OverhangMessage, PanelSection};
+use crate::app::{MaskMessage, OutlinerMessage, OverhangMessage, PanelSection, ViewMessage};
+use crate::message::Message;
 use crate::theme;
 
 impl Hani {
@@ -52,13 +52,13 @@ impl Hani {
             switch(
                 "Paint",
                 self.show_paint,
-                Message::ShowPaintToggled,
+                Message::View(ViewMessage::PaintToggled),
                 Some("Draw the paint, or the bare material")
             ),
             switch(
                 "Creases",
                 self.show_cavity,
-                Message::ShowCavityToggled,
+                Message::View(ViewMessage::CavityToggled),
                 Some("Darken the creases and hollows")
             ),
             switch(
@@ -77,7 +77,7 @@ impl Hani {
             switch(
                 "Frame stats",
                 self.stats_open,
-                Message::StatsToggled,
+                Message::View(ViewMessage::StatsToggled),
                 Some("How long each frame takes to draw")
             ),
         ]
@@ -89,8 +89,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{MaskMessage, OutlinerMessage};
-    use crate::message::{DockTab, Workspace};
+    use crate::app::{DockTab, MaskMessage, OutlinerMessage, Workspace, WorkspaceMessage};
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -106,7 +105,7 @@ mod tests {
     fn every_workspace_has_the_same_scene() {
         for now in Workspace::ALL {
             let mut app = app();
-            update(&mut app, Message::WorkspaceChosen(now));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
             assert!(DockTab::of(now).contains(&DockTab::Scene), "{now:?} has no Scene tab");
             let panels: Vec<_> = app.scene_tab().iter().map(|panel| panel.which).collect();
             assert_eq!(
@@ -134,8 +133,8 @@ mod tests {
         }
         for now in Workspace::ALL {
             let mut app = app();
-            update(&mut app, Message::WorkspaceChosen(now));
-            update(&mut app, Message::DockTabChosen(DockTab::Scene));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
+            update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Scene)));
             if !app.expanded[PanelSection::Display as usize] {
                 update(&mut app, Message::SectionToggled(PanelSection::Display));
             }
@@ -143,9 +142,15 @@ mod tests {
                 super::super::pressing::Screen::of(app.dock()).press(label)
             };
             let said = press(&app, "Paint");
-            assert!(matches!(said[..], [Message::ShowPaintToggled]), "{now:?}: Paint {said:?}");
+            assert!(
+                matches!(said[..], [Message::View(ViewMessage::PaintToggled)]),
+                "{now:?}: Paint {said:?}"
+            );
             let said = press(&app, "Creases");
-            assert!(matches!(said[..], [Message::ShowCavityToggled]), "{now:?}: Creases {said:?}");
+            assert!(
+                matches!(said[..], [Message::View(ViewMessage::CavityToggled)]),
+                "{now:?}: Creases {said:?}"
+            );
             let said = press(&app, "Mask");
             assert!(
                 matches!(said[..], [Message::Mask(MaskMessage::ShownToggled)]),
@@ -157,7 +162,10 @@ mod tests {
                 "{now:?}: Pictures {said:?}"
             );
             let said = press(&app, "Frame stats");
-            assert!(matches!(said[..], [Message::StatsToggled]), "{now:?}: Frame stats {said:?}");
+            assert!(
+                matches!(said[..], [Message::View(ViewMessage::StatsToggled)]),
+                "{now:?}: Frame stats {said:?}"
+            );
             for _ in 0..2 {
                 let shown = app.overhang.shown;
                 let said = press(&app, "Overhangs");

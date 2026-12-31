@@ -28,7 +28,7 @@ use super::sketch_cut_tests::v;
 use super::sketch_stroke::{STEP_PX, stroke_pixels};
 use super::test_support::{BodyBytes, app, body_bytes, escape, tips_of, update};
 use super::*;
-use crate::message::{PaintTouch, PenMessage, SketchMessage, StudioMessage, Workspace};
+use crate::message::PenMessage;
 use crate::sketch::Shape;
 use hani_core::MirrorAxis;
 use iced::Vector;
@@ -89,7 +89,7 @@ pub(super) fn brushing(workspace: Workspace) -> Hani {
     app.camera.pitch = 0.0;
     app.publish_camera();
     if workspace != Workspace::Sculpt {
-        update(&mut app, Message::WorkspaceChosen(workspace));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
     }
     assert_eq!(app.tool, Tool::Sculpt, "no brush in hand in {workspace:?}");
     app
@@ -478,10 +478,10 @@ fn drop_and_escape_lay_nothing() {
 #[test]
 fn a_line_up_is_put_down_when_the_brush_strip_workspace_or_document_changes() {
     let changes: [(&str, Message); 6] = [
-        ("move", Message::BrushKindChanged(BrushKind::Move)),
+        ("move", Message::Brush(BrushMessage::Kind(BrushKind::Move))),
         ("drawn", Message::Sketch(SketchMessage::StrokeShape(None))),
         ("polyline", Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Polyline)))),
-        ("workspace", Message::WorkspaceChosen(Workspace::Paint)),
+        ("workspace", Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint))),
         ("document", Message::Document(DocumentMessage::NewSculpt)),
         ("tool", Message::ToolChanged(Tool::Cut)),
     ];
@@ -515,12 +515,12 @@ fn a_line_up_is_put_down_when_the_brush_strip_workspace_or_document_changes() {
 fn another_stamping_brush_keeps_the_line_up_and_is_laid() {
     let mut app = a_line_up(Workspace::Sculpt);
     let sketch = the_sketch_up(&app);
-    update(&mut app, Message::BrushKindChanged(BrushKind::Inflate));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Inflate)));
     assert_eq!(app.brush.kind, BrushKind::Inflate);
     assert!(app.sketch.sketcher.editing(), "a stamping brush dropped the line");
     update(&mut app, Message::Sketch(SketchMessage::Apply));
     let mut drawn = brushing(Workspace::Sculpt);
-    update(&mut drawn, Message::BrushKindChanged(BrushKind::Inflate));
+    update(&mut drawn, Message::Brush(BrushMessage::Kind(BrushKind::Inflate)));
     drawn_along(&mut drawn, &stroke_pixels(&sketch.line(), false));
     assert!(body_bytes(&app) == body_bytes(&drawn), "not the Inflate stroke's bytes");
 }
@@ -694,7 +694,7 @@ fn the_strip_is_on_the_bar_in_sculpt_and_in_paint() {
 #[test]
 fn the_strip_is_greyed_for_a_brush_that_lays_no_run_of_stamps() {
     let mut app = stroking(Workspace::Sculpt, Shape::Line);
-    update(&mut app, Message::BrushKindChanged(BrushKind::Move));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Move)));
     assert!(!app.stroke_live() && !app.stroke_sketches(), "Move is live");
     assert!(!tips_of(|| app.context_bar_items()).is_empty());
     let (middle, _) = ball(&app);
@@ -715,19 +715,19 @@ fn the_strip_is_greyed_for_a_brush_that_lays_no_run_of_stamps() {
 
     let mut app = stroking(Workspace::Paint, Shape::Line);
     for touch in PaintTouch::ALL {
-        update(&mut app, Message::PaintTouchChosen(touch));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
         let live = !matches!(touch, PaintTouch::Fill | PaintTouch::Decal | PaintTouch::Airbrush);
         assert_eq!(app.stroke_live(), live, "{touch:?}");
     }
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
-    update(&mut app, Message::Painting(crate::message::PaintingMessage::PickArmed));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Loaded)));
+    update(&mut app, Message::Painting(crate::app::PaintingMessage::PickArmed));
     assert!(app.painting.picking, "the eyedropper was not armed");
     assert!(!app.stroke_live(), "the strip is live while the eyedropper waits");
 
     // A shape waiting to be placed: the press places it, and draws nothing.
     let mut app = stroking(Workspace::Sculpt, Shape::Line);
     let insert = super::adding::Insert::Shape(hani_core::solid::Form::Ball);
-    update(&mut app, Message::Add(crate::message::AddMessage::Chosen(Some(insert))));
+    update(&mut app, Message::Add(crate::app::AddMessage::Chosen(Some(insert))));
     assert!(app.inserting(), "nothing waits to be placed");
     assert!(!app.stroke_live() && !app.stroke_sketches(), "the strip is live while placing");
     pressed(&mut app, middle);
@@ -741,9 +741,9 @@ fn the_strip_is_greyed_for_a_brush_that_lays_no_run_of_stamps() {
 fn the_strip_is_not_shown_where_the_click_is_not_the_brush_s() {
     let strip = super::sketch_stroke::DRAWN_TIP;
     let cases: [(&str, Message); 3] = [
-        ("measure", Message::Measure(crate::message::MeasureMessage::Armed(true))),
-        ("revolve", Message::Revolve(crate::message::RevolveMessage::Armed(true))),
-        ("transform", Message::WorkspaceChosen(Workspace::Transform)),
+        ("measure", Message::Measure(crate::app::MeasureMessage::Armed(true))),
+        ("revolve", Message::Revolve(crate::app::RevolveMessage::Armed(true))),
+        ("transform", Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform))),
     ];
     for (case, message) in cases {
         let mut app = stroking(Workspace::Sculpt, Shape::Line);
@@ -775,7 +775,7 @@ fn a_line_whose_brush_went_is_not_laid() {
     let (from, to) = across(&app);
     pressed(&mut app, from);
     moved(&mut app, from.lerp(to, 0.5));
-    update(&mut app, Message::BrushKindChanged(BrushKind::Move));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Move)));
     assert!(sketch_gone(&app), "the line stayed up");
     assert!(app.drag.is_none(), "a drag is held");
     moved(&mut app, to);
@@ -812,7 +812,7 @@ fn another_live_brush_chosen_mid_line_keeps_the_line() {
     let (from, to) = across(&app);
     pressed(&mut app, from);
     moved(&mut app, to);
-    update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Clay)));
     assert!(app.drag.is_some(), "the drag went with the brush");
     released(&mut app);
     assert_eq!(app.history.stats().undo_entries, 1, "not laid: {}", app.status);
@@ -825,7 +825,7 @@ fn a_short_freehand_cable_is_told_to_be_longer() {
     for length in [3.0, 5.0, 12.0] {
         let mut app = brushing(Workspace::Sculpt);
         let cable = Some(crate::app::adding::Insert::Laid);
-        update(&mut app, Message::Add(crate::message::AddMessage::Chosen(cable)));
+        update(&mut app, Message::Add(crate::app::AddMessage::Chosen(cable)));
         update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Freehand))));
         let (middle, _) = ball(&app);
         pressed(&mut app, middle);
@@ -905,7 +905,7 @@ fn a_click_on_another_body_with_a_shape_chosen_chooses_it() {
                 let mut app = brushing(Workspace::Sculpt);
                 let (second, at) = beside(&mut app);
                 if cable.is_some() {
-                    update(&mut app, Message::Add(crate::message::AddMessage::Chosen(cable)));
+                    update(&mut app, Message::Add(crate::app::AddMessage::Chosen(cable)));
                 }
                 update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(shape))));
                 update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(edit)));
@@ -1105,10 +1105,10 @@ fn what_a_sketched_stroke_costs() {
                 let shape = if round { Shape::Polyline } else { Shape::Curve };
                 let mut app = stroking(Workspace::Sculpt, shape);
                 if smooth {
-                    update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+                    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
                 }
                 if let Some(radius) = radius {
-                    update(&mut app, Message::BrushRadiusChanged(radius));
+                    update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
                 }
                 app.studio.rows.budget = Some(super::rows::A_FRAMES_WORTH);
                 update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));

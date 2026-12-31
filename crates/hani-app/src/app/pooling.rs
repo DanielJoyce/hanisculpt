@@ -32,7 +32,8 @@ use hani_core::paint::occlusion::{POOLING_RANGE, POOLING_REACH_RANGE};
 use hani_gpu::lights::FLAKE_SIZE_RANGE;
 
 use super::Hani;
-use crate::message::{Message, PaintingMessage};
+use crate::app::PaintingMessage;
+use crate::message::Message;
 
 /// How fast films darken with depth.
 const POOLING_SPEC: Spec = Spec::share(POOLING_RANGE);
@@ -131,7 +132,7 @@ impl Hani {
     /// and Contrast touches' settings as well, and all three in a PAINT
     /// block of Preferences, which Preferences no longer has.
     pub(super) fn film_block(&self) -> super::folds::Panel<'_> {
-        self.section(crate::message::PanelSection::Film, || {
+        self.section(crate::app::PanelSection::Film, || {
             let [pooling, reach, sparkle] = self.film_numbers();
             iced::widget::column![pooling, reach, sparkle].spacing(crate::theme::S2).into()
         })
@@ -179,10 +180,10 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::message::LayersMessage;
     use hani_core::paint::layers::Blend;
 
     use crate::app::test_support::{app_of_its_own, app_over, update};
+    use crate::app::{BrushMessage, DeformMessage, LayersMessage};
 
     /// The slider sets every body, and a body made after it is given it on
     /// the next frame; the LAYERS block draws with it.
@@ -190,7 +191,7 @@ mod tests {
     fn the_pooling_is_on_every_body() {
         // Folders of its own: `PoolingKept` writes the setting.
         let mut app = app_of_its_own();
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
         update(&mut app, Message::Layers(LayersMessage::Added));
         update(&mut app, Message::Layers(LayersMessage::Blended(1, Blend::Wash)));
         update(&mut app, Message::Painting(PaintingMessage::Pooling(2.5)));
@@ -215,7 +216,6 @@ mod tests {
     /// the usual pooling, and its films were put together twice (issue 703).
     #[test]
     fn a_deformed_body_pools_as_set_before_the_next_frame() {
-        use crate::message::DeformMessage;
         let mut app = app_of_its_own();
         update(&mut app, Message::Painting(PaintingMessage::Pooling(2.5)));
         update(&mut app, Message::Painting(PaintingMessage::PoolingReach(2.0)));

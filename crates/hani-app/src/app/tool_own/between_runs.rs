@@ -69,6 +69,7 @@ use std::path::{Path, PathBuf};
 
 use super::plain::Plain;
 use super::{Hani, Own, Owner, Sizes};
+use crate::app::BrushMessage;
 use crate::message::Message;
 use crate::settings::{Lines, Setting, Settings, TOOL_SIZES, ToolRows, Value, tool_rows};
 
@@ -117,7 +118,8 @@ pub(in crate::app) enum SizesFor {
 /// them. Nor a step of the bracket keys, which a key held repeats. What was
 /// changed less than half a second before a stroke is written during it, once.
 pub(in crate::app) fn finishes_a_change(message: &Message) -> bool {
-    message.class().keeps_the_tools() && !matches!(message, Message::BrushRadiusScaled(_))
+    message.class().keeps_the_tools()
+        && !matches!(message, Message::Brush(BrushMessage::RadiusScaled(_)))
 }
 
 /// `path` as one name whatever folder it was given from.

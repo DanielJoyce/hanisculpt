@@ -12,10 +12,7 @@
 use super::test_support::{app, app_of_its_own, app_over, update};
 use super::*;
 use crate::camera::Lens;
-use crate::message::{
-    CoresMessage, DockWidthMessage, LensMessage, PenMessage, ScaleMessage, SketchMessage,
-    StudioMessage,
-};
+use crate::message::{CoresMessage, DockWidthMessage, LensMessage, PenMessage, ScaleMessage};
 use crate::pen::{PenAction, PenButton};
 use crate::settings::{
     DOCK_WIDTH, FIELD_OF_VIEW, FreeLetter, INTERFACE_SCALE, MASK_FEATHER, PERSPECTIVE,
@@ -24,7 +21,7 @@ use crate::settings::{
 use hani_core::mask_stroke::MaskReach;
 
 fn close(app: &mut Hani) {
-    update(app, Message::CloseRequested(iced::window::Id::unique()));
+    update(app, Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
 }
 
 /// Where the application given keeps its settings.
@@ -124,7 +121,7 @@ fn the_pens_settings_are_there_at_the_next_start_whatever_brush_is_in_hand() {
     let mut app = app_of_its_own();
     let file = app.places.config_file("pen.conf").expect("a test's places have a folder");
     for button in [PenButton::Lower, PenButton::Pad(2)] {
-        update(&mut app, Message::PenButtonSet(button, PenAction::Smooth));
+        update(&mut app, Message::PenButton(PenButtonMessage::Set(button, PenAction::Smooth)));
     }
     update(&mut app, Message::Pen(PenMessage::Pressure(false)));
     update(&mut app, Message::Pen(PenMessage::Tilt(false)));
@@ -221,7 +218,7 @@ fn a_settings_file_not_ours_to_write_is_left_as_it_is_and_the_status_bar_says_wh
 /// to itself and was written whole: neither puts back what the other changed.
 #[test]
 fn two_copies_keep_what_each_changed() {
-    use crate::message::PaintingMessage;
+    use crate::app::PaintingMessage;
     use crate::message::SpaceMouseSetting;
     use crate::settings::{FILM_POOLING, FILM_SPARKLE, PUCK_DEADZONE, PUCK_PAN_SPEED, Settings};
     let mut one = app_of_its_own();

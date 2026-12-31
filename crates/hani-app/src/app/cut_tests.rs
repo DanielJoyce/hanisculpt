@@ -17,7 +17,6 @@
 
 use super::test_support::*;
 use super::*;
-use crate::message::SketchMessage;
 use crate::sketch::Shape;
 use iced::Vector;
 
@@ -41,10 +40,10 @@ fn through(app: &mut Hani, on: bool) {
 /// known camera looking straight down -Z at the origin: where a parting is
 /// made since issue 270, piece 3c. It was the cut in Print, Alt held.
 pub(super) fn take_up_part_with_a_line(app: &mut Hani) {
-    update(app, Message::WorkspaceChosen(crate::message::Workspace::Transform));
-    update(app, Message::RailChosen(crate::message::Rail::Part));
+    update(app, Message::Workspace(WorkspaceMessage::Chosen(crate::app::Workspace::Transform)));
+    update(app, Message::RailChosen(crate::app::Rail::Part));
     assert_eq!(app.tool, Tool::Part, "Part was not taken up: {}", app.status);
-    update(app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
+    update(app, Message::Ring(crate::app::RingMessage::Way(CutWay::Line)));
     assert!(!app.rings(), "Part was not set to Line");
     app.camera.yaw = 0.0;
     app.camera.pitch = 0.0;
@@ -132,7 +131,6 @@ fn alt_parts_the_body_in_two_with_keys_and_one_undo_puts_it_back() {
 /// move a number on the panel and change nothing that gets cut.
 #[test]
 fn the_key_settings_decide_what_a_parting_cuts() {
-    use crate::message::KeySetting;
     use hani_core::part::KeyKind;
 
     // Part's line in Transform; the cut in Print with Alt held until issue

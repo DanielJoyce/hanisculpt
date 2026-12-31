@@ -20,7 +20,7 @@ use super::gizmo_ops::gizmo_tests::{arm, drag_the_x_arrow, turn_a_ring};
 use super::ring_cut::tests::set_proposal;
 use super::test_support::*;
 use super::*;
-use crate::message::{AddMessage, PointerButton, PointerEvent};
+use crate::message::{PointerButton, PointerEvent};
 use crate::viewport::DrawnForTests;
 
 /// Everything of the document meshed afresh, each brick of a folder's result
@@ -176,7 +176,7 @@ fn a_body_beside_one_that_moves_is_meshed_only_when_the_pool_refused_some() {
         update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         // The arrows are on the cube, which stands beside so small a ball
         // and out of view.
-        update(&mut app, Message::CameraFramedOnActive);
+        update(&mut app, Message::View(ViewMessage::FramedOnActive));
         arm(&mut app);
         let mut screen = Screen::of(&mut app);
         refused(&app, usize::from(full));
@@ -215,7 +215,7 @@ fn a_folder_moved_and_put_back_is_drawn_where_it_is() {
             update(&mut app, Message::Boolean(BooleanMessage::Combine(folder)));
         }
         app.group_gizmo.folder_in_hand = Some(folder);
-        update(&mut app, Message::CameraFramedOnActive);
+        update(&mut app, Message::View(ViewMessage::FramedOnActive));
         arm(&mut app);
         let mut screen = Screen::of(&mut app);
         // Further than a brick, so that none it left is one it comes back to.
@@ -299,7 +299,7 @@ fn take(app: &mut Hani, step: Step) {
             let disc = hani_core::sever::Disc::round(Vec3::X * 10.0, Vec3::X, 4.0);
             let body = app.doc.active();
             set_proposal(app, body, &disc);
-            update(app, Message::Ring(crate::message::RingMessage::Split));
+            update(app, Message::Ring(crate::app::RingMessage::Split));
             land_what_was_begun(app);
         }
         Step::Delete => {
@@ -330,7 +330,7 @@ fn take(app: &mut Hani, step: Step) {
         // whole of it is one entry of the history.
         Step::Move(pixels) => with_the_gizmo(app, |app| drag_the_x_arrow(app, pixels)),
         Step::Turn(degrees) => with_the_gizmo(app, |app| turn_a_ring(app, degrees.to_radians())),
-        Step::Creases => update(app, Message::ShowCavityToggled),
+        Step::Creases => update(app, Message::View(ViewMessage::CavityToggled)),
         Step::Resample(times) => {
             let voxel_size = app.doc.voxel_size() * times;
             if (0.12..1.1).contains(&voxel_size) {
@@ -356,7 +356,7 @@ fn take(app: &mut Hani, step: Step) {
 }
 
 fn with_the_gizmo(app: &mut Hani, does: impl FnOnce(&mut Hani)) {
-    update(app, Message::CameraFramedOnActive);
+    update(app, Message::View(ViewMessage::FramedOnActive));
     update(app, Message::ToolChanged(Tool::Transform));
     if app.gizmo.is_some() {
         does(app);

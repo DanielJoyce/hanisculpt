@@ -400,7 +400,7 @@ mod tests {
     fn the_view_menu_has_the_field_of_view() {
         let app = app();
         crate::ui::DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
-        drop(app.top_menu_panel_in(crate::message::TopMenu::View, false));
+        drop(app.top_menu_panel_in(crate::app::TopMenu::View, false));
         let tips = crate::ui::DRAWN_TIPS.with(|tips| tips.take());
         assert!(
             tips.iter().any(|tip| tip.starts_with("How wide the view looks")),

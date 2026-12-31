@@ -38,7 +38,8 @@ use iced::widget::{column, row};
 use iced::{Alignment, Element};
 
 use super::Hani;
-use crate::message::{Message, PanelSection};
+use crate::app::Workspace;
+use crate::message::Message;
 use crate::theme;
 
 /// A block of the dock: which it is, whether it is open, and what is
@@ -115,6 +116,277 @@ pub(super) struct Rows {
     /// of how many, since with one deleted the next has its place (issue
     /// 341).
     paints: ((usize, usize), usize),
+}
+
+/// A block of the dock, with a heading that folds.
+///
+/// The panel has more in it than fits a 1080 high window, and a scrollable
+/// alone left every settings section below the fold, including the SpaceMouse
+/// bindings, which made a deliberately rebindable puck practically
+/// unrebindable. Collapsing keeps every heading reachable without a scroll.
+///
+/// Every block of the dock is one of these, on both tabs and in every
+/// workspace (issue 270), and each workspace has its own open and shut
+/// (`app/workspace.rs`), held for the session and not kept in a file.
+///
+/// **A variant's place in `ALL` is its index** into what is open, by
+/// `as usize`: `ALL` is in the order they are declared, which
+/// a test here holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelSection {
+    Bodies,
+    Workbench,
+    /// What was ADD, split in two by issue 270, piece 3b: how the part in
+    /// hand goes on, and the models of the insert brush it is one of. See
+    /// `app/place.rs`.
+    Place,
+    Models,
+    /// BRUSH, split in five by issue 270, piece 3a: the brush's size and
+    /// weight; its edge; what it does; the picture across its tip. Save,
+    /// Save as new and Revert over them are a row of their own, not a
+    /// panel. See `app/tool_tab.rs`.
+    Size,
+    Falloff,
+    Effect,
+    Tip,
+    Stroke,
+    /// The mirror planes and the radial copies. See `app/radial.rs`.
+    Symmetry,
+    /// FORM's bulk and detail gain, and DEFORM. See `app/form.rs` and
+    /// `app/deform.rs`.
+    Reshape,
+    /// FORM's shell, and EXTRACT. See `app/hollow.rs`.
+    HollowAndExtract,
+    /// The button that puts the revolve's axis up, on Transform's Pick tab
+    /// since issue 270, piece 3b. See `app/revolve.rs`.
+    Revolve,
+    References,
+    Pattern,
+    /// DETAIL's voxel size.
+    Resolution,
+    /// FILAMENTS since issue 270, piece 5: the printer's slots, for a 3MF
+    /// in colour. See `app/export_panels.rs`.
+    Filament,
+    /// The lights. See `app/lighting.rs`.
+    Lighting,
+    /// The paint layers of the active body. See `app/layers.rs`.
+    Layers,
+    /// The one-press coats. See `app/coats.rs`.
+    Coats,
+    /// The soft joins of a combining folder's rows, while its chip has
+    /// asked for them. See `app/booleans.rs`.
+    Joins,
+    /// The groups of the brush grid on the Library tab, as
+    /// `app/offered.rs` gives them.
+    SculptBrushes,
+    LinesAndStamps,
+    AddBakedIn,
+    /// The user's own brushes, in Sculpt and in Transform.
+    Yours,
+    /// Transform's group of the palette: the shapes that add.
+    ShapesAndCables,
+    /// Transform's library beyond the palette. See `app/adding.rs`.
+    BodyCopies,
+    Maps,
+    /// Paint's library. See `app/rack.rs` and `app/painting.rs`.
+    Rack,
+    PaintInHand,
+    /// Print's library. See `app/export_panels.rs`.
+    Files,
+    WithThePaint,
+    /// The Model tab's (issue 270, piece 2): BODIES' verbs, its booleans,
+    /// and DETAIL's print size with the model's facing. See
+    /// `app/model_tab.rs`.
+    Structure,
+    Combine,
+    SizeAndFacing,
+    /// The Scene tab's: the unpainted material, out of LIGHTING, and the
+    /// View menu's switches. See `app/scene_tab.rs`.
+    UnpaintedMaterial,
+    Display,
+    /// The Tool tab's, while the mask is in hand (issue 270, piece 3a).
+    /// See `app/tool_tab.rs`.
+    Mask,
+    /// The Tool tab's in Transform, while Part is in hand (issue 270,
+    /// piece 3c): the tool's own controls, and the key a parting uses,
+    /// which was PARTING KEYS on Print's Export tab. See
+    /// `app/part_tool.rs`.
+    Part,
+    PartingKey,
+    /// Paint's Tool tab (issue 270, piece 4): the touch buttons and the
+    /// chosen touch's settings, out of PAINT IN HAND. See `app/paints.rs`.
+    Touch,
+    /// Paint's Layers tab: Pooling, Pooling reach and Sparkle, out of
+    /// LAYERS, the Wash and Contrast touches and Preferences. See
+    /// `app/pooling.rs`.
+    Film,
+    /// Paint's Layers tab: the varnish coat, out of COATS. See
+    /// `app/coats.rs`.
+    Varnish,
+    /// Print's Export tab (issue 270, piece 5): the overhang view's two
+    /// controls, out of FILES. See `app/overhang.rs`.
+    Check,
+    /// Print's Export tab: the printer's address and the slicer's folder,
+    /// out of Preferences, with the File menu's two printer items as
+    /// buttons. Not drawn in the browser. See `app/kept_settings.rs`.
+    SlicerAndPrinter,
+}
+
+impl PanelSection {
+    /// Every one, in the order they are declared: each one's place here is
+    /// its index into what is open.
+    pub const ALL: [PanelSection; 45] = [
+        PanelSection::Bodies,
+        PanelSection::Workbench,
+        PanelSection::Place,
+        PanelSection::Models,
+        PanelSection::Size,
+        PanelSection::Falloff,
+        PanelSection::Effect,
+        PanelSection::Tip,
+        PanelSection::Stroke,
+        PanelSection::Symmetry,
+        PanelSection::Reshape,
+        PanelSection::HollowAndExtract,
+        PanelSection::Revolve,
+        PanelSection::References,
+        PanelSection::Pattern,
+        PanelSection::Resolution,
+        PanelSection::Filament,
+        PanelSection::Lighting,
+        PanelSection::Layers,
+        PanelSection::Coats,
+        PanelSection::Joins,
+        PanelSection::SculptBrushes,
+        PanelSection::LinesAndStamps,
+        PanelSection::AddBakedIn,
+        PanelSection::Yours,
+        PanelSection::ShapesAndCables,
+        PanelSection::BodyCopies,
+        PanelSection::Maps,
+        PanelSection::Rack,
+        PanelSection::PaintInHand,
+        PanelSection::Files,
+        PanelSection::WithThePaint,
+        PanelSection::Structure,
+        PanelSection::Combine,
+        PanelSection::SizeAndFacing,
+        PanelSection::UnpaintedMaterial,
+        PanelSection::Display,
+        PanelSection::Mask,
+        PanelSection::Part,
+        PanelSection::PartingKey,
+        PanelSection::Touch,
+        PanelSection::Film,
+        PanelSection::Varnish,
+        PanelSection::Check,
+        PanelSection::SlicerAndPrinter,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            PanelSection::Bodies => "BODIES",
+            PanelSection::Workbench => "WORKBENCH",
+            PanelSection::Place => "PLACE",
+            PanelSection::Models => "MODELS",
+            PanelSection::Size => "SIZE",
+            PanelSection::Falloff => "FALLOFF",
+            PanelSection::Effect => "EFFECT",
+            PanelSection::Tip => "TIP",
+            PanelSection::Stroke => "STROKE",
+            PanelSection::Symmetry => "SYMMETRY",
+            PanelSection::Reshape => "RESHAPE",
+            PanelSection::HollowAndExtract => "HOLLOW AND EXTRACT",
+            PanelSection::Revolve => "A REVOLVED PROFILE",
+            PanelSection::References => "REFERENCES",
+            PanelSection::Pattern => "PATTERN",
+            PanelSection::Resolution => "RESOLUTION",
+            PanelSection::Filament => "FILAMENTS",
+            PanelSection::Lighting => "LIGHTING",
+            PanelSection::Layers => "LAYERS",
+            PanelSection::Coats => "COATS",
+            PanelSection::Joins => "SOFT JOINS",
+            PanelSection::SculptBrushes => "SCULPT",
+            PanelSection::LinesAndStamps => "LINES AND STAMPS",
+            PanelSection::AddBakedIn => "ADD BAKED IN",
+            PanelSection::Yours => "YOURS",
+            PanelSection::ShapesAndCables => "SHAPES AND CABLES",
+            PanelSection::BodyCopies => "A COPY OF A BODY",
+            PanelSection::Maps => "DISPLACEMENT MAPS",
+            PanelSection::Rack => "RACK",
+            PanelSection::PaintInHand => "PAINT IN HAND",
+            PanelSection::Files => "FILES",
+            PanelSection::WithThePaint => "WITH THE PAINT",
+            PanelSection::Structure => "STRUCTURE",
+            PanelSection::Combine => "COMBINE",
+            PanelSection::SizeAndFacing => "SIZE AND FACING",
+            PanelSection::UnpaintedMaterial => "UNPAINTED MATERIAL",
+            PanelSection::Display => "DISPLAY",
+            PanelSection::Mask => "MASK",
+            PanelSection::Part => "PART",
+            PanelSection::PartingKey => "PARTING KEY",
+            PanelSection::Touch => "TOUCH",
+            PanelSection::Film => "FILM",
+            PanelSection::Varnish => "VARNISH",
+            PanelSection::Check => "CHECK",
+            PanelSection::SlicerAndPrinter => "SLICER AND PRINTER",
+        }
+    }
+
+    /// Whether it starts open in `workspace`. The long ones start closed so
+    /// every heading is visible without scrolling: the old DETAIL, whose
+    /// advice line fell below the fold of a 1080 high window, FILAMENTS, read
+    /// at the moment somebody exports, and FORM, which works on the whole
+    /// body now and then and not stroke by stroke. COATS starts closed since
+    /// every block of the dock folds (issue 270). The other blocks that had
+    /// no heading that folds start open, so that a first launch looks as it
+    /// did.
+    ///
+    /// Since the tabs Model and Scene (issue 270, piece 2) it is a
+    /// workspace's, and a panel made from one that started shut starts
+    /// shut: RESHAPE (FORM, DEFORM), HOLLOW AND EXTRACT (FORM, EXTRACT),
+    /// RESOLUTION (DETAIL), and SIZE AND FACING (DETAIL) but in Print, where
+    /// the size is what is read. STRUCTURE and COMBINE, BODIES' verbs, are
+    /// open in Transform, where they were drawn open under the list, and
+    /// shut elsewhere. UNPAINTED MATERIAL (out of LIGHTING) and DISPLAY (the
+    /// View menu's switches) start shut.
+    ///
+    /// Since the Tool tab (issue 270, piece 3a) SIZE and FALLOFF, made from
+    /// what BRUSH showed, start open, as BRUSH did, and so does MASK.
+    /// EFFECT, made from *What it does*, starts shut as that did. TIP
+    /// starts open: *Picture across the tip* was in the open BRUSH.
+    ///
+    /// Since piece 3b PLACE and MODELS, made from the open ADD, start open,
+    /// and so does A REVOLVED PROFILE, which was the open REVOLVE.
+    ///
+    /// Since piece 3c PART and PARTING KEY start open: PARTING KEYS, which
+    /// the second was, was open on Print's Export tab, and the first is the
+    /// controls the bar has, which are always out.
+    ///
+    /// Since piece 4 TOUCH, out of the open PAINT IN HAND, and FILM, out of
+    /// the open LAYERS, start open; VARNISH, out of the shut COATS, starts
+    /// shut.
+    ///
+    /// Since piece 5 CHECK and SLICER AND PRINTER start open, and FILAMENT,
+    /// renamed FILAMENTS, still starts shut.
+    pub fn open_by_default(self, workspace: Workspace) -> bool {
+        match self {
+            PanelSection::Structure | PanelSection::Combine => workspace == Workspace::Transform,
+            PanelSection::SizeAndFacing => workspace == Workspace::Print,
+            PanelSection::Effect
+            | PanelSection::Resolution
+            | PanelSection::Filament
+            | PanelSection::Reshape
+            | PanelSection::HollowAndExtract
+            | PanelSection::References
+            | PanelSection::Lighting
+            | PanelSection::UnpaintedMaterial
+            | PanelSection::Display
+            | PanelSection::Coats
+            | PanelSection::Varnish => false,
+            _ => true,
+        }
+    }
 }
 
 impl Hani {

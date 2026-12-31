@@ -259,7 +259,11 @@ impl Hani {
 mod tests {
     use super::*;
     use crate::app::test_support::painted_cells;
-    use crate::message::{PaintTouch, PointerButton, PointerEvent};
+    use crate::app::{
+        BrushMessage, LayersMessage, PaintTouch, PaintTouchMessage, PaintingMessage,
+        WorkspaceMessage,
+    };
+    use crate::message::{PointerButton, PointerEvent};
     use glam::Vec3;
     use hani_core::BrushKind;
     use hani_core::paint::ball::set_relief_in_background;
@@ -281,8 +285,8 @@ mod tests {
     /// The same on a ball `radius_mm` from its middle to its surface.
     fn app_on(radius_mm: f32) -> Hani {
         let mut app = crate::app::test_support::with_ball(radius_mm);
-        update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Sponge)));
         app
     }
 
@@ -411,7 +415,7 @@ mod tests {
             position: Vector::new(CENTRE.x - 60.0, CENTRE.y),
             size: SIZE,
         });
-        let draw = Message::BrushKindChanged(BrushKind::Draw);
+        let draw = Message::Brush(BrushMessage::Kind(BrushKind::Draw));
         let whole = {
             let app = washed();
             let volume = app.doc.active_volume();
@@ -469,7 +473,7 @@ mod tests {
         update(&mut app, Message::Frame);
         assert!(app.doc.active_volume().films_wait_for_relief(), "the fixture");
         assert_eq!(app.status, said, "written over by a frame");
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Drybrush)));
         app.camera.yaw += std::f32::consts::PI;
         stroke(&mut app);
         assert!(!app.painting.waiting.is_empty(), "no stamp waited");
@@ -529,12 +533,11 @@ mod tests {
     /// and put right a brick a frame for seconds).
     #[test]
     fn a_project_opened_is_drawn_with_its_films_pooled() {
-        use crate::message::{LayersMessage, PaintingMessage};
         let mut app = crate::app::test_support::app_of_its_own_over(6.0);
         update(&mut app, Message::Painting(PaintingMessage::PoolingReach(2.0)));
-        update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
         update(&mut app, Message::Layers(LayersMessage::Added));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
         update(&mut app, Message::Painting(PaintingMessage::FillLike(255)));
         stroke(&mut app);
         // Last: a tool picked sets the blend of the layer in hand.
@@ -574,9 +577,15 @@ mod tests {
         set_relief_in_background(true);
         stroke(&mut app);
         settle(&mut app);
-        update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Sculpt));
+        update(
+            &mut app,
+            Message::Workspace(WorkspaceMessage::Chosen(crate::app::Workspace::Sculpt)),
+        );
         settle(&mut app);
-        update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Paint));
+        update(
+            &mut app,
+            Message::Workspace(WorkspaceMessage::Chosen(crate::app::Workspace::Paint)),
+        );
         assert!(app.doc.active_volume().relief_busy(), "nothing was asked for ahead");
         settle(&mut app);
         set_relief_in_background(false);

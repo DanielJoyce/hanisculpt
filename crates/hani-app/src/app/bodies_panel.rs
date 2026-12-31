@@ -11,9 +11,9 @@ use iced::{Alignment, Element, Length, Padding};
 
 use super::Hani;
 use super::cards::{answer_button, modal_layer};
-use crate::app::OutlinerMessage;
+use crate::app::{OutlinerMessage, PanelSection};
 use crate::icon;
-use crate::message::{Message, PanelSection};
+use crate::message::Message;
 use crate::theme;
 use crate::viewport::ThumbnailCell;
 

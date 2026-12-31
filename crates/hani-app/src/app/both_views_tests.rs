@@ -8,7 +8,7 @@
 
 use super::test_support::*;
 use super::*;
-use crate::message::{LensMessage, PaintTouch, PointerEvent, TouchPhase};
+use crate::message::{LensMessage, PointerEvent, TouchPhase};
 use glam::{IVec3, Vec2, Vec3};
 use hani_core::BrushKind;
 use iced::Vector;
@@ -78,8 +78,8 @@ fn every_tool_works_where_it_is_pressed_in_both_views() {
     for orthographic in [false, true] {
         for kind in BrushKind::ALL.into_iter().filter(|kind| *kind != BrushKind::Paint) {
             let mut app = an_awkward_view(orthographic);
-            update(&mut app, Message::BrushKindChanged(kind));
-            update(&mut app, Message::BrushRadiusChanged(3.0));
+            update(&mut app, Message::Brush(BrushMessage::Kind(kind)));
+            update(&mut app, Message::Brush(BrushMessage::Radius(3.0)));
             let before = app.doc.active_volume().shape_only();
             draw(&mut app);
             let changed = carved(&before, app.doc.active_volume());
@@ -99,9 +99,9 @@ fn every_tool_works_where_it_is_pressed_in_both_views() {
             PaintTouch::Airbrush,
         ] {
             let mut app = an_awkward_view(orthographic);
-            update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
-            update(&mut app, Message::PaintTouchChosen(touch));
-            update(&mut app, Message::BrushRadiusChanged(2.0));
+            update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
+            update(&mut app, Message::Brush(BrushMessage::Radius(2.0)));
             // The airbrush sprays by the clock, so how much of a line it
             // lays is the machine's: it is pressed and let go.
             let round = if touch == PaintTouch::Airbrush {
@@ -117,7 +117,7 @@ fn every_tool_works_where_it_is_pressed_in_both_views() {
         }
         let mut app = an_awkward_view(orthographic);
         update(&mut app, Message::ToolChanged(Tool::Mask));
-        update(&mut app, Message::BrushRadiusChanged(2.0));
+        update(&mut app, Message::Brush(BrushMessage::Radius(2.0)));
         draw(&mut app);
         let masked: Vec<IVec3> = stored_mask(&app)
             .into_iter()
@@ -144,9 +144,9 @@ fn an_orthographic_airbrush_sprays_the_size_set_at_any_zoom() {
         let mut app = app();
         update(&mut app, Message::Lens(LensMessage::FieldOfView(degrees)));
         update(&mut app, Message::Lens(LensMessage::Perspective(!orthographic)));
-        update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Airbrush));
-        update(&mut app, Message::BrushRadiusChanged(4.0));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Airbrush)));
+        update(&mut app, Message::Brush(BrushMessage::Radius(4.0)));
         app.camera.distance *= zoom;
         app.publish_camera();
         press(&mut app, centre_of_viewport());

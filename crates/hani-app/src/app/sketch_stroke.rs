@@ -69,7 +69,8 @@ use super::shift_smooths::Begun;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
 use super::takes::Greyable;
 use super::{Drag, DragKind, Hani, Tool};
-use crate::message::{Message, PointerButton, SketchMessage, Workspace};
+use crate::app::{SketchMessage, Workspace};
+use crate::message::{Message, PointerButton};
 use crate::sketch::{self, Sketch};
 
 /// The longest step a sketched stroke's pointer takes along the line, in

@@ -9,7 +9,7 @@ use super::super::test_support::{
     answers_of, app_of_its_own, centre_of_viewport, press, release, update,
 };
 use super::*;
-use crate::message::StudioMessage;
+use crate::app::StudioMessage;
 
 /// A gear of its own number of teeth: the library keeps the same bytes once.
 fn kept(name: &str, teeth: usize) -> MapName {

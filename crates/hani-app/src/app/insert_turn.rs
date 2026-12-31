@@ -43,7 +43,7 @@ use iced::{Element, Length, Point};
 
 use super::Hani;
 use super::adding::Insert;
-use crate::message::{Message, TurnMessage};
+use crate::message::Message;
 use crate::theme;
 
 /// The picture's size, in pixels.
@@ -278,6 +278,23 @@ fn gradient(solid: &dyn Solid, at: Vec3) -> Vec3 {
     let e = 2.0e-3;
     let d = |offset: Vec3| solid.distance(at + offset) - solid.distance(at - offset);
     Vec3::new(d(Vec3::X * e), d(Vec3::Y * e), d(Vec3::Z * e)).try_normalize().unwrap_or(Vec3::Z)
+}
+
+/// Which way up an insert goes on, by its picture.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TurnMessage {
+    /// A press on the picture: `look` for the right button, which looks
+    /// round it, and not for the left, which turns it.
+    Pressed {
+        look: bool,
+    },
+    Released,
+    Moved(iced::Point),
+    Left,
+    /// Stand the axis at this place in `insert_turn::AXES` out of the
+    /// surface.
+    Stood(usize),
+    Reset,
 }
 
 impl Hani {

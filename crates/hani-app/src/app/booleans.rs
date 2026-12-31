@@ -35,7 +35,8 @@ use iced::widget::{button, row, text};
 
 use super::status::Status;
 use super::{BodyInHand, Hani};
-use crate::message::{DockTab, Message, PanelSection};
+use crate::app::{DockTab, PanelSection};
+use crate::message::Message;
 use crate::ui::Field;
 use crate::{icon, theme};
 
@@ -508,7 +509,10 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::OutlinerMessage;
+    use crate::app::{
+        FieldMessage, OutlinerMessage, TitleBarMessage, WorkbenchMessage, Workspace,
+        WorkspaceMessage,
+    };
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -587,7 +591,6 @@ mod tests {
     #[test]
     fn a_soft_join_owed_on_the_bench_does_not_cross() {
         use crate::app::workbench::Piece;
-        use crate::message::WorkbenchMessage;
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         app.unsaved = false;
         let entries = app.history.stats().undo_entries;
@@ -603,13 +606,16 @@ mod tests {
         // What the soft join's slider sends for a step (`ui.rs`).
         update(
             &mut app,
-            Message::FieldSet(
+            Message::Field(FieldMessage::Set(
                 soft_field(first),
                 Box::new(Message::Boolean(BooleanMessage::Soft(first, 2.0))),
                 crate::ui::Release::Owed(Box::new(Message::Boolean(BooleanMessage::SoftDone))),
-            ),
+            )),
         );
-        update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+        update(
+            &mut app,
+            Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+        );
         assert!(!app.on_the_bench());
         assert_eq!(app.history.stats().undo_entries, entries, "an entry crossed");
         assert!(!app.unsaved, "the close marked a saved sculpt unsaved");
@@ -641,16 +647,15 @@ mod tests {
     /// "jumps up and down" as rows of a combining folder are chosen.
     #[test]
     fn the_soft_joins_are_on_the_folders_chip_and_not_on_what_is_in_hand() {
-        use crate::message::Workspace;
         let (mut app, first, cube) = two();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         update(&mut app, Message::Boolean(BooleanMessage::WithBelow(BoolOp::Cut)));
         let folder = app.doc.nodes()[0].id;
         let tab = |app: &Hani| app.desk.memory[app.desk.now as usize].tab;
 
         // Nothing is up, whichever row is in hand: the base, the row that
         // cuts, the folder's own.
-        update(&mut app, Message::DockTabChosen(DockTab::Pick));
+        update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Pick)));
         for row in [cube, first, cube, first] {
             update(&mut app, Message::Outliner(OutlinerMessage::Selected(row)));
             assert!(app.joins_block().is_none(), "choosing a row brought the soft joins up");
@@ -679,7 +684,7 @@ mod tests {
 
         // With the dock on its other tab the chip brings them back into
         // view; pressed with them in view it puts them away.
-        update(&mut app, Message::DockTabChosen(DockTab::Pick));
+        update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Pick)));
         update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
         assert_eq!((app.joins_shown(), tab(&app)), (Some(folder), DockTab::Model));
         update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
@@ -704,14 +709,13 @@ mod tests {
     /// so what is held here is that the request to scroll is made.
     #[test]
     fn the_soft_joins_come_up_in_view() {
-        use crate::message::Workspace;
         let (mut app, _first, _cube) = two();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         update(&mut app, Message::Boolean(BooleanMessage::WithBelow(BoolOp::Cut)));
         let folder = app.doc.nodes()[0].id;
         let asked =
             |app: &mut Hani, message: BooleanMessage| app.update(Message::Boolean(message)).units();
-        update(&mut app, Message::DockTabChosen(DockTab::Pick));
+        update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Pick)));
         assert_eq!(asked(&mut app, BooleanMessage::Joins(folder)), 1, "brought up out of view");
         assert_eq!(app.joins_shown(), Some(folder));
         assert_eq!(asked(&mut app, BooleanMessage::Joins(folder)), 0, "put away");

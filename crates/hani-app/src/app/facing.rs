@@ -4,7 +4,7 @@
 //! a press (issue 270, piece 2).
 //!
 //! The model's facing had one control, the navigation cube's right click
-//! (`Message::OrientFace`, `Hani::cube_menu_card`), which a user who does
+//! (`OrientMessage::Face`, `Hani::cube_menu_card`), which a user who does
 //! not know to right click the cube never finds. This is the same turn as a
 //! control in the dock: the face the cube was right clicked on is chosen
 //! here from a list, and where it is to look from another, and *Turn* does
@@ -27,7 +27,8 @@ use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use super::cards::{answer_button, modal_layer};
-use crate::message::{FacingMessage, Message};
+use crate::app::OrientMessage;
+use crate::message::Message;
 use crate::theme;
 
 /// The face chosen, the way it is to look, and whether that choice has
@@ -65,6 +66,15 @@ impl std::fmt::Display for Face {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(crate::navcube::facing_label(self.0))
     }
+}
+
+/// SIZE AND FACING's turn of the model: a face, where it is to look, and
+/// the press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FacingMessage {
+    From(hani_core::Facing),
+    To(hani_core::Facing),
+    Turned,
 }
 
 impl Hani {
@@ -146,7 +156,9 @@ impl Hani {
                         .style(if current { theme::tool_button_active } else { theme::tool_button })
                         // The face is already there, so there is nothing to do
                         // and a button that says so beats one that no-ops.
-                        .on_press_maybe((!current).then_some(Message::OrientFace(facing))),
+                        .on_press_maybe(
+                            (!current).then_some(Message::Orient(OrientMessage::Face(facing))),
+                        ),
                     format!(
                         "Turn the model so that this face looks {}",
                         crate::navcube::facing_label(facing).to_lowercase()
@@ -197,14 +209,14 @@ impl Hani {
                     crate::ui::tip(
                         answer_button(
                             "Stand it up",
-                            Some(Message::OrientPromptAnswered(true)),
+                            Some(Message::Orient(OrientMessage::PromptAnswered(true))),
                             theme::tool_button_active
                         ),
                         "Nothing is resampled, and the cube turns it back",
                     ),
                     answer_button(
                         "Leave it",
-                        Some(Message::OrientPromptAnswered(false)),
+                        Some(Message::Orient(OrientMessage::PromptAnswered(false))),
                         theme::tool_button
                     ),
                 ]
@@ -223,8 +235,8 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::OutlinerMessage;
     use crate::app::at_pointer::OpenMenu;
+    use crate::app::{OutlinerMessage, WorkspaceMessage};
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -255,8 +267,8 @@ mod tests {
 
     /// What the cube's card does for a face, the dock's line does, from any
     /// workspace: Top to Front brings the ball above the origin in front of
-    /// it, as `OrientFace` from a card opened on Top does, and Front to Top
-    /// brings it back.
+    /// it, as `OrientMessage::Face` from a card opened on Top does, and Front
+    /// to Top brings it back.
     #[test]
     fn the_dock_turns_the_model_as_the_cube_does() {
         let mut by_cube = lopsided();
@@ -264,13 +276,13 @@ mod tests {
             at: glam::Vec2::ZERO,
             facing: Facing::Up,
         }));
-        update(&mut by_cube, Message::OrientFace(Facing::Front));
+        update(&mut by_cube, Message::Orient(OrientMessage::Face(Facing::Front)));
         let cube_in_front = by_cube.doc.active_volume().sample_world(IN_FRONT);
         assert!(cube_in_front < 0.0, "the cube's turn is not the fixture's");
 
-        for now in crate::message::Workspace::ALL {
+        for now in crate::app::Workspace::ALL {
             let mut app = lopsided();
-            update(&mut app, Message::WorkspaceChosen(now));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
             let before = app.doc.active_volume().sample_world(ABOVE);
             face(&mut app, Facing::Up, Facing::Front);
             assert_eq!(
@@ -296,7 +308,10 @@ mod tests {
     #[test]
     fn a_turn_is_spent_until_the_choice_changes() {
         let mut app = lopsided();
-        update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Transform));
+        update(
+            &mut app,
+            Message::Workspace(WorkspaceMessage::Chosen(crate::app::Workspace::Transform)),
+        );
         let ball = app.doc.nodes()[0].id;
         face(&mut app, Facing::Up, Facing::Front);
         assert!(app.doc.active_volume().sample_world(IN_FRONT) < 0.0, "the first turn missed");

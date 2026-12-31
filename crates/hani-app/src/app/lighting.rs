@@ -90,7 +90,8 @@ use web_time::Instant;
 use super::Hani;
 use super::colour_field;
 use super::status::Status;
-use crate::message::{DockTab, Message, PanelSection};
+use crate::app::{DockTab, PanelSection};
+use crate::message::Message;
 use crate::settings::LIGHTING_SHOWN;
 use crate::theme;
 use crate::ui::Field;
@@ -1195,6 +1196,7 @@ const LABEL_WIDTH: f32 = 56.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::WorkspaceMessage;
     use crate::app::test_support::typed_in;
     use glam::Vec3;
 
@@ -1789,7 +1791,7 @@ mod tests {
     /// The Scene tab with LIGHTING and UNPAINTED MATERIAL open, each of
     /// them shut at the start.
     fn on_the_scene_tab(app: &mut Hani) {
-        update(app, Message::DockTabChosen(DockTab::Scene));
+        update(app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Scene)));
         for which in [PanelSection::Lighting, PanelSection::UnpaintedMaterial] {
             if !app.expanded[which as usize] {
                 update(app, Message::SectionToggled(which));
@@ -1996,8 +1998,8 @@ mod tests {
             drop(app.lighting_block());
             drop(app.unpainted_material_block());
         }
-        for workspace in crate::message::Workspace::ALL {
-            update(&mut app, Message::WorkspaceChosen(workspace));
+        for workspace in crate::app::Workspace::ALL {
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
             light(&mut app, LightingMessage::Shown(true));
             drop(app.view());
         }

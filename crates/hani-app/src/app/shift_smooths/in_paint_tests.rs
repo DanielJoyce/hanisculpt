@@ -13,10 +13,11 @@ use super::tests::{across, keys, opened};
 use super::*;
 use crate::app::adding::Insert;
 use crate::app::takes::ToolInHand;
-use crate::message::{
-    AddMessage, LayersMessage, Message, PaintMode, PaintTouch, PaintingMessage, SketchMessage,
-    StudioMessage, Workspace,
+use crate::app::{
+    AddMessage, BrushMessage, LayersMessage, PaintMode, PaintTouchMessage, PaintingMessage,
+    SketchMessage, StudioMessage, WorkspaceMessage,
 };
+use crate::message::Message;
 use crate::sketch::Shape;
 use crate::ui::greyed_tips_drawn_by;
 use hani_core::paint::field::Rgba;
@@ -26,8 +27,8 @@ use hani_core::{BrushKind, MirrorAxis};
 /// An application with Paint open, over a small ball.
 fn in_paint() -> Hani {
     let mut app = with_ball(10.0);
-    update(&mut app, Message::BrushRadiusChanged(1.0));
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Brush(BrushMessage::Radius(1.0)));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     app
 }
 
@@ -46,7 +47,7 @@ fn a_shift_drag_in_paint_leaves_the_shape_alone_under_every_touch() {
     let shape = digest(&app);
     let mut wrong = Vec::new();
     for touch in PaintTouch::ALL {
-        update(&mut app, Message::PaintTouchChosen(touch));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
         shift_drag(&mut app, &across());
         if digest(&app) != shape {
             wrong.push(touch);
@@ -65,15 +66,15 @@ fn a_shift_drag_in_paint_sets_nothing_down() {
     let mut app = opened();
     update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
     assert!(app.stamping(), "the stamp was not taken up");
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     let (shape, bodies) = (digest(&app), app.doc.node_count());
     shift_drag(&mut app, &across());
     assert_eq!(digest(&app), shape, "the stamp left on shaped the model");
 
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
     assert!(app.inserting(), "no part was taken up: {}", app.status);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     shift_drag(&mut app, &across());
     app.finish_placed();
     assert_eq!(digest(&app), shape, "the part in hand shaped the model");
@@ -119,7 +120,7 @@ fn a_blend_is_one_entry_on_the_active_layer() {
     for touch in [PaintTouch::Loaded, PaintTouch::Smooth] {
         let mut app = two_layers_painted();
         let (before, shape) = (paint_of_each_layer(&mut app), digest(&app));
-        update(&mut app, Message::PaintTouchChosen(touch));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
         let entries = app.history.stats().undo_entries;
         if touch == PaintTouch::Smooth {
             drag(&mut app, &down(), 1);
@@ -146,7 +147,7 @@ fn shift_blends_the_same_under_every_touch() {
         let mut app = in_paint();
         drag(&mut app, &across(), 1);
         let (before, shape) = (painted(&app), digest(&app));
-        update(&mut app, Message::PaintTouchChosen(touch));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
         shift_drag(&mut app, &down());
         assert_eq!(digest(&app), shape, "{touch:?}: the shape changed");
         assert!(painted(&app) != before, "{touch:?}: nothing was blended");
@@ -166,7 +167,7 @@ fn shift_blends_the_same_under_every_touch() {
 fn under_shift_the_smooth_touch_is_in_hand() {
     let mut app = in_paint();
     for touch in PaintTouch::ALL {
-        update(&mut app, Message::PaintTouchChosen(touch));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
         let aside = app.tool_in_hand();
         keys(&mut app, true);
         assert_eq!(app.tool_in_hand(), ToolInHand::PaintStroke { laid: false }, "{touch:?}");
@@ -177,12 +178,12 @@ fn under_shift_the_smooth_touch_is_in_hand() {
     let blended = |shift: bool| {
         let mut app = in_paint();
         drag(&mut app, &across(), 1);
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
         let mm = app.brush.radius;
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Smooth));
-        update(&mut app, Message::BrushRadiusChanged(2.0 * mm));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Smooth)));
+        update(&mut app, Message::Brush(BrushMessage::Radius(2.0 * mm)));
         if shift {
-            update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
             assert_eq!(app.brush.radius, mm, "Fill took the Smooth touch's size");
             shift_drag(&mut app, &down());
         } else {
@@ -264,7 +265,7 @@ fn a_sketch_applied_with_shift_held_blends() {
 #[test]
 fn shift_over_the_paint_brush_in_sculpt_smooths_the_shape() {
     let mut app = opened();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
     let shape = digest(&app);
     shift_drag(&mut app, &across());
     assert_ne!(digest(&app), shape, "Shift in Sculpt left the shape");
@@ -285,7 +286,7 @@ fn choosing_smooth_greys_the_colour_and_moves_no_layer() {
     keys(&mut app, false);
     update(&mut app, Message::Painting(PaintingMessage::PickArmed));
     assert!(app.painting.picking);
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Smooth));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Smooth)));
     assert!(!app.painting.picking, "an armed eyedropper stayed so");
     assert!(greyed(&app) > live, "nothing is greyed under Smooth");
     assert_eq!(app.doc.active_volume().layers().active(), active, "the layer moved");

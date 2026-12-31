@@ -9,7 +9,10 @@ use super::super::pressing::{Screen, stands_down};
 use super::super::test_support::{Scratch, with_an_update};
 use super::super::top_menu::SNIP_TIP;
 use super::*;
-use crate::message::{DockTab, OverhangMessage, PanelSection, TopMenu, Workspace};
+use crate::app::{
+    DockTab, OverhangMessage, PanelSection, PenButtonMessage, TopMenu, UpdateMessage, Workspace,
+    WorkspaceMessage,
+};
 use crate::pen::buttons::PenButton;
 
 fn app() -> Hani {
@@ -64,7 +67,7 @@ fn every_tab_tips(app: &mut Hani) -> Vec<String> {
     app.expanded = [true; PanelSection::ALL.len()];
     let mut tips = Vec::new();
     for now in Workspace::ALL {
-        update(app, Message::WorkspaceChosen(now));
+        update(app, Message::Workspace(WorkspaceMessage::Chosen(now)));
         app.expanded = [true; PanelSection::ALL.len()];
         for tab in DockTab::of(now) {
             tips.extend(said_by(app.dock_blocks(now, *tab)));
@@ -173,7 +176,7 @@ fn the_printer_and_the_slicer_are_on_the_export_tab_once() {
     update(&mut app, Message::PreferencesOpened);
     let card = said_by([app.preferences_card_in(false)]);
     let docked = every_tab_tips(&mut app);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
     app.expanded = [true; PanelSection::ALL.len()];
     let browser = said_by(app.export_panels_in(true));
     for tip in SLICER_AND_PRINTER {
@@ -287,7 +290,7 @@ fn a_packagers_words_stand_in_place_of_the_update_tick() {
         return;
     }
     let mut app = crate::app::test_support::app_of_its_own();
-    update(&mut app, Message::UpdateCheckSet(true));
+    update(&mut app, Message::Update(UpdateMessage::CheckSet(true)));
     let file = app.places.config_file("settings.conf").expect("a folder");
     let chosen = std::fs::read_to_string(&file).expect("the choice was kept");
     let words = "Use the package manager";
@@ -302,7 +305,7 @@ fn a_packagers_words_stand_in_place_of_the_update_tick() {
         assert_eq!(count(&said, words), 1, "{place} does not say them");
         assert_eq!(count(&said, UPDATES_TIP), 0, "{place} has the tick still");
     }
-    update(&mut app, Message::UpdateCheckSet(false));
+    update(&mut app, Message::Update(UpdateMessage::CheckSet(false)));
     drop(app.flush_settings());
     assert_eq!(std::fs::read_to_string(&file).expect("the file"), chosen);
 }
@@ -312,7 +315,7 @@ fn a_packagers_words_stand_in_place_of_the_update_tick() {
 #[test]
 fn the_overhangs_are_check_s_and_not_files() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
     update(&mut app, Message::Overhang(OverhangMessage::Shown(true)));
     let steepest = "overhang.steepest";
     let drawn = |app: &Hani| keys_of(|| app.export_panels_in(false));
@@ -329,7 +332,7 @@ fn the_overhangs_are_check_s_and_not_files() {
 #[test]
 fn check_and_the_printer_start_open_and_the_filaments_shut() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
     let open: Vec<(PanelSection, bool)> =
         app.export_panels_in(false).iter().map(|panel| (panel.which, panel.open)).collect();
     for (which, open) in open {
@@ -347,14 +350,14 @@ fn check_and_the_printer_start_open_and_the_filaments_shut() {
 #[test]
 fn a_host_typed_and_not_entered_is_kept_through_tabs_and_workspaces() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
     update(&mut app, Message::Kept(crate::app::KeptMessage::Host("printer.local".into())));
     update(&mut app, Message::Kept(crate::app::KeptMessage::Port("7126".into())));
     assert!(!app.status.contains("printer"), "written unentered: {}", app.status);
-    update(&mut app, Message::DockTabChosen(DockTab::Model));
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-    update(&mut app, Message::WorkspaceChosen(Workspace::Print));
-    update(&mut app, Message::DockTabChosen(DockTab::Pick));
+    update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Model)));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
+    update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Pick)));
     assert_eq!((app.kept.host.as_str(), app.kept.port.as_str()), ("printer.local", "7126"));
     assert!(!app.status.contains("printer"), "written unentered: {}", app.status);
 }
@@ -371,11 +374,17 @@ fn a_pen_button_with_its_panel_shut_does_nothing_and_sets_no_clock() {
     // Asked at an instant before the press, at which its row is lit
     // whenever the press came: no clock decides it.
     let now = web_time::Instant::now();
-    update(&mut app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::Down));
+    update(
+        &mut app,
+        Message::PenButton(PenButtonMessage::Pressed(PenButton::Lower, crate::pen::PenPress::Down)),
+    );
     assert!(app.pen_button_lit(PenButton::Lower), "the press lit nothing");
     assert_eq!(app.status, status, "the press did something");
     assert_eq!(app.next_pen_row_out(now), None, "a row not drawn set the clock");
     update(&mut app, Message::PreferencesFolded(PreferencesPanel::TabletButtons));
     assert!(app.next_pen_row_out(now).is_some(), "the row drawn again is not set to go out");
-    update(&mut app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::Up));
+    update(
+        &mut app,
+        Message::PenButton(PenButtonMessage::Pressed(PenButton::Lower, crate::pen::PenPress::Up)),
+    );
 }

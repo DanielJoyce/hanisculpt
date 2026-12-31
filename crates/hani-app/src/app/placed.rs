@@ -77,7 +77,7 @@ use hani_core::{Change, Entry, NodeId, Volume};
 use super::set_down::Goes;
 use super::status::Status;
 use super::{BodyInHand, Hani};
-use crate::message::Workspace;
+use crate::app::Workspace;
 
 /// A shape placed: the three rows it was left as, the body and the shape in
 /// the folder that combines them.

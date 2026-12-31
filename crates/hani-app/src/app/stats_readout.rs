@@ -8,6 +8,7 @@ use iced::Element;
 use iced::widget::{button, column, container, opaque, text};
 
 use super::Hani;
+use crate::app::ViewMessage;
 use crate::message::Message;
 use crate::theme;
 
@@ -175,7 +176,7 @@ pub(super) fn pool_full_card<'a>(pool: hani_gpu::PoolStats) -> Element<'a, Messa
                     button(text("Rebuild view").size(theme::CAPTION_SIZE))
                         .padding(theme::S1)
                         .style(theme::tool_button)
-                        .on_press(Message::ViewRebuilt),
+                        .on_press(Message::View(ViewMessage::Rebuilt)),
                     "Mesh every body again from its voxels",
                 )),
             )

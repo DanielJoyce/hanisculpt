@@ -115,9 +115,9 @@ pub(super) fn resampled_to(app: &mut Hani, voxel_size: f32) {
 /// measurements of a save, of syncing and of an autosave.
 pub(super) fn painted_all_over() -> Hani {
     let mut app = app();
-    update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-    update(&mut app, Message::PaintTouchChosen(crate::message::PaintTouch::Fill));
-    update(&mut app, Message::Painting(crate::message::PaintingMessage::FillLike(255)));
+    update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(crate::app::PaintTouch::Fill)));
+    update(&mut app, Message::Painting(crate::app::PaintingMessage::FillLike(255)));
     press(&mut app, centre_of_viewport());
     release(&mut app);
     assert!(!app.doc.active_volume().paint().is_empty(), "the fill painted nothing");
@@ -428,11 +428,11 @@ pub(super) fn split_the_mask_off(app: &mut Hani) {
 /// What the mask's Amount slider sends for a step, held or by an arrow key
 /// (which sends no release at all): the step, and its release owed.
 pub(super) fn amount_step(amount: f32) -> Message {
-    Message::FieldSet(
+    Message::Field(FieldMessage::Set(
         "mask.amount".into(),
         Box::new(Message::Mask(MaskMessage::AmountChanged(amount))),
         crate::ui::Release::Owed(Box::new(Message::Mask(MaskMessage::AmountReleased))),
-    )
+    ))
 }
 
 // --- the keyboard, as the window sends it ---------------------------------
@@ -642,7 +642,10 @@ pub(super) fn wrote_a_net(app: &Hani) -> bool {
 
 /// `typed` in the field of a number that is `over`, and not entered.
 pub(super) fn typed_in(field: impl Into<crate::ui::Field>, typed: &str, over: f32) -> Message {
-    Message::FieldEdited(field.into(), crate::ui::Draft { typed: typed.to_string(), over })
+    Message::Field(FieldMessage::Edited(
+        field.into(),
+        crate::ui::Draft { typed: typed.to_string(), over },
+    ))
 }
 
 /// What the tips `draw` makes say, in the order made.
