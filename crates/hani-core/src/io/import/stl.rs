@@ -10,7 +10,7 @@
 
 use glam::Vec3;
 
-use super::{ImportError, SoupWelder, finite};
+use super::{ImportError, Place, SoupWelder, finite};
 use crate::export::ExportMesh;
 
 /// The fixed size of one binary STL triangle record: a normal and three
@@ -30,6 +30,19 @@ const HEADER_BYTES: usize = 84;
 /// for a plausible count. Our own writer sidesteps the question entirely by
 /// starting its header with something else, and this reader does not rely on
 /// that.
+/// What is wrong with an STL file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StlFault {
+    /// A binary file that ends inside its header.
+    HeaderCutShort,
+    /// Not binary, by its declared count of triangles, and not text.
+    NeitherKind,
+    /// A `vertex` of a text file without three numbers, on this line.
+    BadVertex { line: usize },
+    /// A text file whose last triangle has fewer than three corners.
+    EndsInATriangle { corners: usize },
+}
+
 pub fn read(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
     if looks_binary(bytes) { read_binary(bytes) } else { read_ascii(bytes) }
 }
@@ -52,8 +65,7 @@ fn looks_binary(bytes: &[u8]) -> bool {
 }
 
 fn read_binary(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
-    let count = declared_count(bytes)
-        .ok_or_else(|| ImportError::Malformed("the STL header is truncated".to_string()))?;
+    let count = declared_count(bytes).ok_or(StlFault::HeaderCutShort)?;
 
     let mut welder = SoupWelder::new();
     for index in 0..count {
@@ -72,7 +84,7 @@ fn read_binary(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
                 float_at(record, base + 4),
                 float_at(record, base + 8),
             );
-            *slot = finite(*slot, &format!("triangle {index}"))?;
+            *slot = finite(*slot, Place::Triangle(index))?;
         }
         welder.triangle(corners);
     }
@@ -93,11 +105,7 @@ fn float_at(record: &[u8], at: usize) -> f32 {
 /// keyword, and a reader that rejects an otherwise fine file over a missing
 /// `endsolid` helps nobody.
 fn read_ascii(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| {
-        ImportError::Malformed(
-            "it is neither a binary STL of the declared size nor valid text".to_string(),
-        )
-    })?;
+    let text = std::str::from_utf8(bytes).map_err(|_| StlFault::NeitherKind)?;
 
     let mut welder = SoupWelder::new();
     let mut corners: Vec<Vec3> = Vec::with_capacity(3);
@@ -107,14 +115,14 @@ fn read_ascii(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
         if words.next() != Some("vertex") {
             continue;
         }
-        let mut read_one = || -> Result<f32, ImportError> {
+        let mut read_one = || -> Result<f32, StlFault> {
             words
                 .next()
                 .and_then(|word| word.parse::<f32>().ok())
-                .ok_or_else(|| ImportError::Malformed(format!("line {}: bad vertex", number + 1)))
+                .ok_or_else(|| StlFault::BadVertex { line: number + 1 })
         };
         let position = Vec3::new(read_one()?, read_one()?, read_one()?);
-        corners.push(finite(position, &format!("line {}", number + 1))?);
+        corners.push(finite(position, Place::Line(number + 1))?);
 
         if corners.len() == 3 {
             welder.triangle([corners[0], corners[1], corners[2]]);
@@ -123,10 +131,7 @@ fn read_ascii(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
     }
 
     if !corners.is_empty() {
-        return Err(ImportError::Malformed(format!(
-            "it ends part way through a triangle, with {} of 3 corners",
-            corners.len()
-        )));
+        return Err(StlFault::EndsInATriangle { corners: corners.len() }.into());
     }
     welder.finish()
 }
@@ -247,7 +252,7 @@ endsolid thing
             b"x",
         );
         assert!(
-            matches!(read(&bytes), Err(ImportError::Malformed(_))),
+            matches!(read(&bytes), Err(ImportError::NotANumber(Place::Triangle(0)))),
             "a NaN corner was accepted, and would become a field full of NaN"
         );
     }
@@ -255,7 +260,10 @@ endsolid thing
     #[test]
     fn an_ascii_file_that_stops_mid_triangle_is_refused() {
         let text = "solid x\n vertex 0 0 0\n vertex 1 0 0\n";
-        assert!(matches!(read(text.as_bytes()), Err(ImportError::Malformed(_))));
+        assert!(matches!(
+            read(text.as_bytes()),
+            Err(ImportError::Stl(StlFault::EndsInATriangle { corners: 2 }))
+        ));
     }
 
     /// The one that proves this reader inverts the writer, rather than merely

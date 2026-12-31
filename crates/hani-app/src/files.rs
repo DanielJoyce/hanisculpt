@@ -1028,6 +1028,9 @@ pub(crate) mod tests {
         assert_eq!(open(&path).err().map(|why| why.to_string()), Some(said.clone()));
         assert!(open(&path).is_err_and(|why| why.to_string() != said), "said a second time");
         let path = hold_read("held-large.stl", refused().map(|()| Vec::new()));
-        assert!(read_mesh(&path).is_err_and(|why| why.to_string().contains(&said)));
+        assert!(
+            read_mesh(&path)
+                .is_err_and(|why| crate::app::refused_mesh::words(&why).contains(&said))
+        );
     }
 }

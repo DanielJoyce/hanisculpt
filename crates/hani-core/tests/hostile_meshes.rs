@@ -229,7 +229,7 @@ fn corrupted(format: &str) {
         .unwrap_or_else(|| panic!("no reader named {format}"));
     // The seed itself has to read, or the mutations below are all
     // measuring the same rejection.
-    let mesh = read(&valid).unwrap_or_else(|error| panic!("the {format} seed is bad: {error}"));
+    let mesh = read(&valid).unwrap_or_else(|error| panic!("the {format} seed is bad: {error:?}"));
     check(&mesh, format);
 
     let mut accepted = 0usize;

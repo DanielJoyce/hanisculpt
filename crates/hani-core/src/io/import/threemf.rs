@@ -44,7 +44,8 @@ use glam::{Mat4, Vec3};
 use roxmltree::{Document, Node};
 use rustc_hash::FxHashMap;
 
-use super::{ImportError, SoupWelder, finite};
+pub use self::zip::ZipFault;
+use super::{ImportError, Place, SoupWelder, finite};
 use crate::export::ExportMesh;
 
 /// The relationship type that points at the root model part.
@@ -55,16 +56,89 @@ use crate::export::ExportMesh;
 const MODEL_RELATIONSHIP: &str = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel";
 
 /// Extensions whose geometry lives somewhere this reader does not look.
-const REFUSED_EXTENSIONS: [(&str, &str); 2] = [
-    (
-        "http://schemas.microsoft.com/3dmanufacturing/beamlattice/2017/02",
-        "the beam lattice extension, whose geometry is a strut graph rather than the mesh",
-    ),
-    (
-        "http://schemas.microsoft.com/3dmanufacturing/slice/2015/07",
-        "the slice extension, whose geometry is stacked contours rather than the mesh",
-    ),
+const REFUSED_EXTENSIONS: [(&str, Extension); 2] = [
+    ("http://schemas.microsoft.com/3dmanufacturing/beamlattice/2017/02", Extension::BeamLattice),
+    ("http://schemas.microsoft.com/3dmanufacturing/slice/2015/07", Extension::Slice),
 ];
+
+/// An extension that keeps a model's geometry somewhere this does not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extension {
+    /// A graph of struts.
+    BeamLattice,
+    /// Stacked contours.
+    Slice,
+}
+
+/// What is wrong with a 3MF package, its container aside ([`ZipFault`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ThreeMfFault {
+    /// No `_rels/.rels`: a ZIP that is no package.
+    NoRelationships,
+    RelationshipsNotText,
+    RelationshipsNotXml(roxmltree::Error),
+    /// No relationship of the package's is a model.
+    NoModel,
+    RelationshipWithoutTarget,
+    TooManyParts {
+        limit: usize,
+    },
+    /// A model part that is pointed at and is not in the package.
+    NoSuchPart {
+        name: String,
+    },
+    PartNotText {
+        name: String,
+    },
+    ModelNotXml(roxmltree::Error),
+    /// A model part whose first element is this one.
+    NotAModel {
+        found: String,
+    },
+    /// It requires an extension that would make another solid of it.
+    Requires(Extension),
+    UnknownUnit {
+        unit: String,
+    },
+    /// A part in one unit and the root in another.
+    UnitsDisagree {
+        part: String,
+        root: String,
+    },
+    NoResources,
+    /// The build names nothing to print.
+    NothingToBuild,
+    ObjectWithoutId,
+    ItemWithoutObject,
+    ComponentWithoutObject,
+    NoSuchObject {
+        object: String,
+    },
+    ContainsItself {
+        object: String,
+    },
+    /// Components inside components, past this many.
+    TooDeep {
+        limit: usize,
+    },
+    /// A transform is twelve numbers.
+    TransformTooShort,
+    TransformTooLong,
+    TransformNotANumber {
+        word: String,
+    },
+    BadCoordinate {
+        vertex: usize,
+        axis: &'static str,
+    },
+    BadCorner {
+        corner: &'static str,
+    },
+    NoSuchVertex {
+        index: usize,
+        vertices: usize,
+    },
+}
 
 /// How deep a chain of components may nest before it is called a mistake.
 ///
@@ -84,11 +158,7 @@ const MAX_MODEL_PARTS: usize = 256;
 pub fn read(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
     let archive = zip::Archive::open(bytes)?;
 
-    let relationships = archive.read("_rels/.rels")?.ok_or_else(|| {
-        ImportError::Malformed(
-            "it is a ZIP but has no `_rels/.rels`, so it is not an OPC package".to_string(),
-        )
-    })?;
+    let relationships = archive.read("_rels/.rels")?.ok_or(ThreeMfFault::NoRelationships)?;
     let root = model_part(&relationships)?;
 
     // Every model part the package reaches, root first. Inflated up front
@@ -120,19 +190,13 @@ fn gather_parts(
             continue;
         }
         if parts.len() >= MAX_MODEL_PARTS {
-            return Err(ImportError::Malformed(format!(
-                "it is split across more than {MAX_MODEL_PARTS} model parts"
-            )));
+            return Err(ThreeMfFault::TooManyParts { limit: MAX_MODEL_PARTS }.into());
         }
 
-        let bytes = archive.read(&name)?.ok_or_else(|| {
-            ImportError::Malformed(format!(
-                "it points at model part `{name}`, which is not in the package"
-            ))
-        })?;
-        let text = String::from_utf8(bytes).map_err(|_| {
-            ImportError::Malformed(format!("its model part `{name}` is not valid UTF-8"))
-        })?;
+        let bytes =
+            archive.read(&name)?.ok_or_else(|| ThreeMfFault::NoSuchPart { name: name.clone() })?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| ThreeMfFault::PartNotText { name: name.clone() })?;
 
         // Scanned rather than walked: this pass only needs the names, and
         // reaching them through the component structure would mean resolving
@@ -145,7 +209,7 @@ fn gather_parts(
         // the attribute name costs a memchr pass. A false positive only means
         // doing the parse that used to happen unconditionally.
         if text.contains("path") {
-            let document = parse(&text, "model")?;
+            let document = parse(&text, ThreeMfFault::ModelNotXml)?;
             for node in document.descendants() {
                 if !matches!(local(node), "component" | "item") {
                     continue;
@@ -172,18 +236,17 @@ struct Part<'a> {
 }
 
 fn read_parts(parts: &[(String, String)]) -> Result<ExportMesh, ImportError> {
-    let documents: Vec<Document> =
-        parts.iter().map(|(_, text)| parse(text, "model")).collect::<Result<Vec<_>, _>>()?;
+    let documents: Vec<Document> = parts
+        .iter()
+        .map(|(_, text)| parse(text, ThreeMfFault::ModelNotXml))
+        .collect::<Result<Vec<_>, _>>()?;
 
     let mut resolved: Vec<Part> = Vec::with_capacity(documents.len());
     let mut unit = 1.0f32;
     for (index, document) in documents.iter().enumerate() {
         let model = document.root_element();
         if local(model) != "model" {
-            return Err(ImportError::Malformed(format!(
-                "its model part starts with `<{}>` rather than `<model>`",
-                local(model)
-            )));
+            return Err(ThreeMfFault::NotAModel { found: local(model).to_string() }.into());
         }
         // Every part, not only the root: a part is free to declare that its own
         // geometry needs an extension this reader cannot follow.
@@ -198,20 +261,18 @@ fn read_parts(parts: &[(String, String)]) -> Result<ExportMesh, ImportError> {
             // disagreeing, so either answer is a guess -- and a guess here is
             // the wrong-solid failure this module exists to avoid. No writer in
             // practice emits a mismatch.
-            return Err(ImportError::Unsupported(format!(
-                "its model parts disagree about units, `{}` against the root's `{}`",
-                model.attribute("unit").unwrap_or("millimeter"),
-                documents[0].root_element().attribute("unit").unwrap_or("millimeter"),
-            )));
+            return Err(ThreeMfFault::UnitsDisagree {
+                part: unit_name(model).to_string(),
+                root: unit_name(documents[0].root_element()).to_string(),
+            }
+            .into());
         }
 
         let mut objects: FxHashMap<&str, Node> = FxHashMap::default();
         match child(model, "resources") {
             Some(resources) => {
                 for object in children(resources, "object") {
-                    let id = object.attribute("id").ok_or_else(|| {
-                        ImportError::Malformed("an object in it has no id".to_string())
-                    })?;
+                    let id = object.attribute("id").ok_or(ThreeMfFault::ObjectWithoutId)?;
                     objects.insert(id, object);
                 }
             }
@@ -219,9 +280,7 @@ fn read_parts(parts: &[(String, String)]) -> Result<ExportMesh, ImportError> {
             // pointless rather than malformed, and the build walk will say so
             // if something references into it.
             None if index == 0 => {
-                return Err(ImportError::Malformed(
-                    "its model part has no resources section".to_string(),
-                ));
+                return Err(ThreeMfFault::NoResources.into());
             }
             None => {}
         }
@@ -242,9 +301,7 @@ fn read_parts(parts: &[(String, String)]) -> Result<ExportMesh, ImportError> {
     if let Some(build) = child(resolved[0].model, "build") {
         for item in children(build, "item") {
             let part = referenced_part(item, 0, parts)?;
-            let id = item.attribute("objectid").ok_or_else(|| {
-                ImportError::Malformed("a build item in it names no object".to_string())
-            })?;
+            let id = item.attribute("objectid").ok_or(ThreeMfFault::ItemWithoutObject)?;
             items += 1;
             emit(
                 parts,
@@ -259,9 +316,7 @@ fn read_parts(parts: &[(String, String)]) -> Result<ExportMesh, ImportError> {
     }
 
     if items == 0 {
-        return Err(ImportError::Malformed(
-            "its build section is empty, so the file describes nothing to print".to_string(),
-        ));
+        return Err(ThreeMfFault::NothingToBuild.into());
     }
     welder.finish()
 }
@@ -283,37 +338,30 @@ fn referenced_part(
         return Ok(current);
     };
     let wanted = part_key(path.value());
-    parts.iter().position(|(name, _)| part_key(name) == wanted).ok_or_else(|| {
-        ImportError::Malformed(format!(
-            "it points at model part `{}`, which is not in the package",
-            path.value()
-        ))
-    })
+    parts
+        .iter()
+        .position(|(name, _)| part_key(name) == wanted)
+        .ok_or_else(|| ThreeMfFault::NoSuchPart { name: path.value().to_string() }.into())
 }
 
 /// Find the model part by following `_rels/.rels`.
 fn model_part(relationships: &[u8]) -> Result<String, ImportError> {
-    let text = std::str::from_utf8(relationships).map_err(|_| {
-        ImportError::Malformed("its relationships part is not valid UTF-8".to_string())
-    })?;
-    let document = parse(text, "relationships")?;
+    let text =
+        std::str::from_utf8(relationships).map_err(|_| ThreeMfFault::RelationshipsNotText)?;
+    let document = parse(text, ThreeMfFault::RelationshipsNotXml)?;
 
     for node in document.root_element().children().filter(|node| local(*node) == "Relationship") {
         if node.attribute("Type") != Some(MODEL_RELATIONSHIP) {
             continue;
         }
-        let target = node.attribute("Target").ok_or_else(|| {
-            ImportError::Malformed("its model relationship has no target".to_string())
-        })?;
+        let target = node.attribute("Target").ok_or(ThreeMfFault::RelationshipWithoutTarget)?;
         // A target is either absolute within the package or relative to the
         // package root, and both mean the same entry once the leading slash is
         // gone. Nothing else is resolved, because nothing here touches a
         // filesystem -- see the note in `zip`.
         return Ok(target.trim_start_matches('/').to_string());
     }
-    Err(ImportError::Malformed(
-        "it has no 3D model relationship, so there is nothing in it to import".to_string(),
-    ))
+    Err(ThreeMfFault::NoModel.into())
 }
 
 /// Refuse a file whose geometry is in an extension this reader does not read.
@@ -331,33 +379,31 @@ fn refuse_unreadable_extensions(model: Node) -> Result<(), ImportError> {
         let Some(namespace) = model.lookup_namespace_uri(Some(prefix)) else {
             continue;
         };
-        for (refused, what) in REFUSED_EXTENSIONS {
+        for (refused, extension) in REFUSED_EXTENSIONS {
             if namespace == refused {
-                return Err(ImportError::Unsupported(format!(
-                    "it requires {what}: importing it would produce a different solid than the \
-                     file describes"
-                )));
+                return Err(ThreeMfFault::Requires(extension).into());
             }
         }
     }
     Ok(())
 }
 
+/// The unit a model part is in: millimetre when unstated, which is what the
+/// specification defaults to.
+fn unit_name<'a>(model: Node<'a, 'a>) -> &'a str {
+    model.attribute("unit").unwrap_or("millimeter")
+}
+
 /// How many millimetres one of the file's units is.
-///
-/// Millimetre when unstated, which is what the specification defaults to.
 fn unit_scale(model: Node) -> Result<f32, ImportError> {
-    let unit = model.attribute("unit").unwrap_or("millimeter");
-    match unit {
+    match unit_name(model) {
         "micron" => Ok(0.001),
         "millimeter" => Ok(1.0),
         "centimeter" => Ok(10.0),
         "inch" => Ok(25.4),
         "foot" => Ok(304.8),
         "meter" => Ok(1000.0),
-        other => Err(ImportError::Malformed(format!(
-            "it is measured in `{other}`, which is not one of the units 3MF defines"
-        ))),
+        other => Err(ThreeMfFault::UnknownUnit { unit: other.to_string() }.into()),
     }
 }
 
@@ -379,20 +425,15 @@ fn instance_transform(node: Node) -> Result<Mat4, ImportError> {
     let mut values = [0.0f32; 12];
     let mut words = text.split_ascii_whitespace();
     for slot in &mut values {
-        let word = words.next().ok_or_else(|| {
-            ImportError::Malformed(
-                "a transform in it has fewer than the twelve numbers 3MF transforms have"
-                    .to_string(),
-            )
-        })?;
-        *slot = word.parse::<f32>().ok().filter(|value| value.is_finite()).ok_or_else(|| {
-            ImportError::Malformed(format!("`{word}` in a transform is not a usable number"))
-        })?;
+        let word = words.next().ok_or(ThreeMfFault::TransformTooShort)?;
+        *slot = word
+            .parse::<f32>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| ThreeMfFault::TransformNotANumber { word: word.to_string() })?;
     }
     if words.next().is_some() {
-        return Err(ImportError::Malformed(
-            "a transform in it has more than the twelve numbers 3MF transforms have".to_string(),
-        ));
+        return Err(ThreeMfFault::TransformTooLong.into());
     }
 
     let [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11] = values;
@@ -423,18 +464,15 @@ fn emit<'a>(
     // part B's object 1 reads as an object containing itself -- and a genuine
     // A:1 -> B:1 -> A:1 cycle would slip through.
     if stack.contains(&(part, id)) {
-        return Err(ImportError::Malformed(format!(
-            "object {id} in it contains itself, so it cannot be flattened"
-        )));
+        return Err(ThreeMfFault::ContainsItself { object: id.to_string() }.into());
     }
     if stack.len() >= MAX_COMPONENT_DEPTH {
-        return Err(ImportError::Malformed(format!(
-            "its components nest more than {MAX_COMPONENT_DEPTH} deep"
-        )));
+        return Err(ThreeMfFault::TooDeep { limit: MAX_COMPONENT_DEPTH }.into());
     }
-    let object = *resolved[part].objects.get(id).ok_or_else(|| {
-        ImportError::Malformed(format!("it references object {id}, which it does not contain"))
-    })?;
+    let object = *resolved[part]
+        .objects
+        .get(id)
+        .ok_or_else(|| ThreeMfFault::NoSuchObject { object: id.to_string() })?;
 
     stack.push((part, id));
     if let Some(mesh) = child(object, "mesh") {
@@ -443,9 +481,8 @@ fn emit<'a>(
     if let Some(components) = child(object, "components") {
         for component in children(components, "component") {
             let into = referenced_part(component, part, parts)?;
-            let child_id = component.attribute("objectid").ok_or_else(|| {
-                ImportError::Malformed("a component in it names no object".to_string())
-            })?;
+            let child_id =
+                component.attribute("objectid").ok_or(ThreeMfFault::ComponentWithoutObject)?;
             // The child's own transform applies first and the parent's on top,
             // which in glam's column convention is the parent on the left.
             emit(
@@ -479,7 +516,7 @@ fn emit_mesh(mesh: Node, world: Mat4, welder: &mut SoupWelder) -> Result<(), Imp
                 coordinate(vertex, "y", number)?,
                 coordinate(vertex, "z", number)?,
             );
-            positions.push(finite(world.transform_point3(read), &format!("vertex {number}"))?);
+            positions.push(finite(world.transform_point3(read), Place::Vertex(number))?);
         }
     }
 
@@ -506,31 +543,31 @@ fn emit_mesh(mesh: Node, world: Mat4, welder: &mut SoupWelder) -> Result<(), Imp
     Ok(())
 }
 
-fn coordinate(vertex: Node, name: &str, number: usize) -> Result<f32, ImportError> {
-    vertex.attribute(name).and_then(|text| text.parse::<f32>().ok()).ok_or_else(|| {
-        ImportError::Malformed(format!("vertex {number} in it has no usable {name}"))
-    })
+fn coordinate(vertex: Node, name: &'static str, number: usize) -> Result<f32, ImportError> {
+    vertex
+        .attribute(name)
+        .and_then(|text| text.parse::<f32>().ok())
+        .ok_or_else(|| ThreeMfFault::BadCoordinate { vertex: number, axis: name }.into())
 }
 
 /// Resolve one corner of a triangle, which is a zero based index into the
 /// object's own vertex list.
-fn corner(triangle: Node, name: &str, vertices: usize) -> Result<usize, ImportError> {
+fn corner(triangle: Node, name: &'static str, vertices: usize) -> Result<usize, ImportError> {
     let index = triangle
         .attribute(name)
         .and_then(|text| text.parse::<usize>().ok())
-        .ok_or_else(|| ImportError::Malformed(format!("a triangle in it has no usable {name}")))?;
+        .ok_or(ThreeMfFault::BadCorner { corner: name })?;
     if index >= vertices {
-        return Err(ImportError::Malformed(format!(
-            "a triangle in it uses vertex {index} of an object with {vertices} vertices"
-        )));
+        return Err(ThreeMfFault::NoSuchVertex { index, vertices }.into());
     }
     Ok(index)
 }
 
-fn parse<'a>(text: &'a str, what: &str) -> Result<Document<'a>, ImportError> {
-    Document::parse(text).map_err(|error| {
-        ImportError::Malformed(format!("its {what} part is not valid XML: {error}"))
-    })
+fn parse(
+    text: &str,
+    fault: fn(roxmltree::Error) -> ThreeMfFault,
+) -> Result<Document<'_>, ImportError> {
+    Document::parse(text).map_err(|error| fault(error).into())
 }
 
 /// The local name of an element, ignoring whatever namespace it is in.
@@ -804,7 +841,10 @@ mod tests {
     #[test]
     fn a_unit_this_reader_does_not_know_is_refused_rather_than_assumed_to_be_millimetres() {
         let bytes = packaged(&one_tetrahedron("unit=\"furlong\"", ""));
-        assert!(matches!(read(&bytes), Err(ImportError::Malformed(_))));
+        assert!(matches!(
+            read(&bytes),
+            Err(ImportError::ThreeMf(ThreeMfFault::UnknownUnit { .. }))
+        ));
     }
 
     /// The test the transform convention lives or dies by. A translation alone
@@ -834,14 +874,17 @@ mod tests {
         // A sixteen number transform is what a writer produces when it exports
         // a full 4x4 by mistake. Silently taking the first twelve of those
         // would place every instance somewhere plausible and wrong.
-        for transform in [
-            "transform=\"1 0 0 0 1 0 0 0 1\"",
-            "transform=\"1 0 0 0 1 0 0 0 1 0 0 0 0 0 0 1\"",
-            "transform=\"1 0 0 0 1 0 0 0 1 0 0 nope\"",
+        for (transform, fault) in [
+            ("transform=\"1 0 0 0 1 0 0 0 1\"", ThreeMfFault::TransformTooShort),
+            ("transform=\"1 0 0 0 1 0 0 0 1 0 0 0 0 0 0 1\"", ThreeMfFault::TransformTooLong),
+            (
+                "transform=\"1 0 0 0 1 0 0 0 1 0 0 nope\"",
+                ThreeMfFault::TransformNotANumber { word: "nope".into() },
+            ),
         ] {
             let bytes = packaged(&one_tetrahedron("", transform));
             assert!(
-                matches!(read(&bytes), Err(ImportError::Malformed(_))),
+                matches!(read(&bytes), Err(ImportError::ThreeMf(found)) if found == fault),
                 "`{transform}` was accepted"
             );
         }
@@ -926,8 +969,8 @@ mod tests {
                           requiredextensions=\"b\"";
         let error = read(&packaged(&one_tetrahedron(attributes, ""))).unwrap_err();
         assert!(
-            matches!(&error, ImportError::Unsupported(why) if why.contains("beam lattice")),
-            "expected a refusal naming the extension, got: {error}"
+            matches!(&error, ImportError::ThreeMf(ThreeMfFault::Requires(Extension::BeamLattice))),
+            "expected a refusal naming the extension, got: {error:?}"
         );
     }
 
@@ -937,8 +980,8 @@ mod tests {
                           requiredextensions=\"whatever\"";
         let error = read(&packaged(&one_tetrahedron(attributes, ""))).unwrap_err();
         assert!(
-            matches!(&error, ImportError::Unsupported(why) if why.contains("slice")),
-            "the prefix was matched literally rather than resolved: {error}"
+            matches!(&error, ImportError::ThreeMf(ThreeMfFault::Requires(Extension::Slice))),
+            "the prefix was matched literally rather than resolved: {error:?}"
         );
     }
 
@@ -1108,7 +1151,7 @@ mod tests {
         assert!(
             matches!(
                 read(&packaged_with_part(&root, "3D/sub.model", &part)),
-                Err(ImportError::Malformed(_))
+                Err(ImportError::ThreeMf(ThreeMfFault::ContainsItself { .. }))
             ),
             "a cycle that hops between parts has to be an error, not a stack overflow"
         );
@@ -1151,8 +1194,8 @@ mod tests {
         );
         let error = read(&packaged(&text)).expect_err("a missing part must not read as a success");
         assert!(
-            matches!(error, ImportError::Malformed(ref message) if message.contains("other.model")),
-            "the error should name the part that is missing: {error}"
+            matches!(&error, ImportError::ThreeMf(ThreeMfFault::NoSuchPart { name }) if name.contains("other.model")),
+            "the error should name the part that is missing: {error:?}"
         );
     }
 
@@ -1176,7 +1219,7 @@ mod tests {
         );
         assert!(matches!(
             read(&packaged_with_part(&root, "3D/sub.model", &part)),
-            Err(ImportError::Unsupported(_))
+            Err(ImportError::ThreeMf(ThreeMfFault::UnitsDisagree { .. }))
         ));
     }
 
@@ -1203,7 +1246,7 @@ mod tests {
         );
         assert!(matches!(
             read(&packaged_with_part(&root, "3D/sub.model", &part)),
-            Err(ImportError::Unsupported(_))
+            Err(ImportError::ThreeMf(ThreeMfFault::Requires(Extension::BeamLattice)))
         ));
     }
 
@@ -1240,7 +1283,10 @@ mod tests {
                          <component objectid=\"1\"/>\n   </components>\n  </object>\n";
         let text = model("", resources, "  <item objectid=\"1\"/>\n");
         assert!(
-            matches!(read(&packaged(&text)), Err(ImportError::Malformed(_))),
+            matches!(
+                read(&packaged(&text)),
+                Err(ImportError::ThreeMf(ThreeMfFault::ContainsItself { .. }))
+            ),
             "a component cycle has to be an error, not a stack overflow"
         );
     }
@@ -1254,7 +1300,10 @@ mod tests {
                          <triangle v1=\"0\" v2=\"1\" v3=\"9\"/>\n    </triangles>\n   \
                          </mesh>\n  </object>\n";
         let text = model("", resources, "  <item objectid=\"1\"/>\n");
-        assert!(matches!(read(&packaged(&text)), Err(ImportError::Malformed(_))));
+        assert!(matches!(
+            read(&packaged(&text)),
+            Err(ImportError::ThreeMf(ThreeMfFault::NoSuchVertex { index: 9, vertices: 3 }))
+        ));
     }
 
     #[test]
@@ -1266,7 +1315,10 @@ mod tests {
             ),
             "  <item objectid=\"7\"/>\n",
         );
-        assert!(matches!(read(&packaged(&text)), Err(ImportError::Malformed(_))));
+        assert!(matches!(
+            read(&packaged(&text)),
+            Err(ImportError::ThreeMf(ThreeMfFault::NoSuchObject { .. }))
+        ));
     }
 
     #[test]
@@ -1279,13 +1331,13 @@ mod tests {
             "",
         );
         let error = read(&packaged(&text)).unwrap_err();
-        assert!(matches!(&error, ImportError::Malformed(why) if why.contains("build")), "{error}");
+        assert!(matches!(&error, ImportError::ThreeMf(ThreeMfFault::NothingToBuild)), "{error:?}");
     }
 
     #[test]
     fn a_package_with_no_model_relationship_is_refused() {
         let bytes = package(&[("_rels/.rels", b"<Relationships/>", How::Deflated)]);
-        assert!(matches!(read(&bytes), Err(ImportError::Malformed(_))));
+        assert!(matches!(read(&bytes), Err(ImportError::ThreeMf(ThreeMfFault::NoModel))));
     }
 
     #[test]
@@ -1321,8 +1373,8 @@ mod tests {
 
         let error = read(&bytes).unwrap_err();
         assert!(
-            matches!(&error, ImportError::Malformed(why) if why.contains("unpacks")),
-            "expected the bomb ceiling to fire, got: {error}"
+            matches!(&error, ImportError::Zip(ZipFault::UnpacksToTooMuch { .. })),
+            "expected the bomb ceiling to fire, got: {error:?}"
         );
     }
 
@@ -1340,8 +1392,8 @@ mod tests {
 
         let error = read(&bytes).unwrap_err();
         assert!(
-            matches!(&error, ImportError::Malformed(why) if why.contains("zip bomb")),
-            "expected the inflate to stop at the declared size, got: {error}"
+            matches!(&error, ImportError::Zip(ZipFault::InflatesPastItsSize { .. })),
+            "expected the inflate to stop at the declared size, got: {error:?}"
         );
     }
 
@@ -1504,8 +1556,8 @@ mod tests {
             panic!("nesting far past the guard should be refused, not read");
         };
         assert!(
-            format!("{error}").contains("deep"),
-            "refused for the wrong reason, which means the guard is not what stopped it: {error}"
+            matches!(&error, ImportError::ThreeMf(ThreeMfFault::TooDeep { .. })),
+            "refused for the wrong reason, which means the guard is not what stopped it: {error:?}"
         );
     }
 }
