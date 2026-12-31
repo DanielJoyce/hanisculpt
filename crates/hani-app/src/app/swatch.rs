@@ -854,18 +854,24 @@ mod tests {
         let mut brush = core().iter().find(|preset| preset.name == "Draw").expect("Draw").clone();
         let tiles = Tiles::default();
         let scales = Pattern { kind: PatternKind::Scales, scale_mm: 2.0, depth: 0.9 };
-        let mut last = handle(&tiles, &brush);
-        for pattern in [
+        let patterns = [
+            Pattern::default(),
             scales,
             Pattern { kind: PatternKind::Hair, ..scales },
             Pattern { scale_mm: 4.0, ..scales },
             Pattern { depth: 0.4, ..scales },
-            Pattern::default(),
-        ] {
+        ];
+        // Each from every other, and three of them from the scales by one
+        // thing alone.
+        let shown = patterns.map(|pattern| {
             brush.setup.pattern = pattern;
-            let shown = handle(&tiles, &brush);
-            assert_ne!(shown.id(), last.id(), "the tile of the pattern before {pattern:?}");
-            last = shown;
+            handle(&tiles, &brush)
+        });
+        for (at, one) in shown.iter().enumerate() {
+            for (before, other) in shown[..at].iter().enumerate() {
+                let which = (patterns[before], patterns[at]);
+                assert_ne!(one.id(), other.id(), "one tile for {which:?}");
+            }
         }
         brush.setup.pattern = scales;
         let plain = pixels(&core()[0], ROOMY, HEIGHT);
