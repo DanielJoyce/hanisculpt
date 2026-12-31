@@ -77,7 +77,8 @@
 //! which are shares. Its size, which is in millimetres, starts afresh there as
 //! a tool's never set does ([`Kept::size_is_gone`], issue 579), unless that
 //! document is the one it was set on. Which it is, and when the numbers are
-//! written, is in `app/tool_own/between_runs.rs`; how they are written, in
+//! written, is in `app/tool_own/between_runs.rs`; which are a tool's own and
+//! which a kept brush's, in `app/tool_own/plain.rs`; how they are written, in
 //! `app/tool_own/written.rs`.
 
 use hani_core::brush::compound::{Profile, Shape};
@@ -89,12 +90,13 @@ use super::{Hani, MAX_MASK_STRENGTH, Tool};
 use crate::message::PaintTouch;
 
 mod between_runs;
+mod plain;
 mod since_taken;
 mod written;
 
 use between_runs::BetweenRuns;
 pub(super) use between_runs::{Comes, finishes_a_change};
-pub(crate) use written::{Shares, Sizes};
+pub(crate) use written::Sizes;
 
 /// Whose a radius, a falloff or a strength is: a tool, as a person would
 /// name one.
@@ -214,6 +216,9 @@ pub(crate) struct Owned {
     /// What the numbers were when the brush in hand was taken up. See
     /// `app/tool_own/since_taken.rs`.
     first: Vec<since_taken::First>,
+    /// What each tool has as itself, and what is kept of it. See
+    /// `app/tool_own/plain.rs`.
+    plain: Vec<plain::Plain>,
     /// How the sizes stand to what is kept of them between runs. See
     /// `app/tool_own/between_runs.rs`.
     between: BetweenRuns,
@@ -222,7 +227,14 @@ pub(crate) struct Owned {
 impl Owned {
     /// The table at the start, with the live numbers `of`'s.
     pub(crate) fn new(of: Owners) -> Self {
-        Self { of, kept: Vec::new(), held: false, first: Vec::new(), between: BetweenRuns::NotRead }
+        Self {
+            of,
+            kept: Vec::new(),
+            held: false,
+            first: Vec::new(),
+            plain: Vec::new(),
+            between: BetweenRuns::NotRead,
+        }
     }
 
     /// Whether `owner` has had a size of its own over the document in place,
@@ -476,6 +488,9 @@ impl Hani {
         }
         for first in &mut self.owned.first {
             first.radius = first.radius.map(|radius| spec.held(size(radius)));
+        }
+        for plain in self.owned.plain.iter_mut().filter(|plain| plain.sized) {
+            plain.has.radius = spec.held(size(plain.has.radius));
         }
     }
 

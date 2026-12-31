@@ -9,13 +9,16 @@
 //! the table makes the constant a feature asks by and its place in [`ALL`]
 //! in one go, so there is no second list to remember.
 //!
-//! One family of rows is not in the table: a tool's cross-section and
-//! strength, one row to each tool ([`shares_of`]), whose keys and ranges are
-//! the tools' own (`app/tool_own/written.rs`). [`every`] walks both.
+//! One family of rows is not in the table: the falloff, the flat middle and
+//! the strength of each tool, a row to each a control sets ([`tool_rows`]),
+//! whose keys and ranges are the tools' own (`app/tool_own/written.rs`).
+//! [`every`] walks both.
 
 use std::sync::LazyLock;
 
-use crate::app::tool_own::{Owner, Shares, Sizes};
+use hani_core::brush::compound::Shape;
+
+use crate::app::tool_own::{Owner, Sizes};
 use crate::paths::Places;
 
 use super::backend::File;
@@ -136,26 +139,52 @@ impl<T: Value> Described for Setting<T> {
 /// advances at 11 (the arithmetic is in `docs/WORKSPACES.md`, "The tabs").
 const DOCK_COMES: f32 = 276.0;
 
-/// The cross-section and the strength of each tool that has them, or `auto`
-/// for a tool never set.
-static SHARES: LazyLock<Vec<(Owner, Setting<Option<Shares>>)>> = LazyLock::new(|| {
-    let row = |owner: Owner| Setting {
-        file: TOOLS,
-        key: owner.name(),
-        default: None,
-        range: owner.strength_spec(),
-    };
-    Owner::every().filter(|owner| owner.has_shares()).map(|owner| (owner, row(owner))).collect()
-});
+/// What one tool was left at, its size aside: a row a value, each `auto` for a
+/// tool never set, and none for a value no control of that tool sets.
+pub struct ToolRows {
+    pub owner: Owner,
+    pub falloff: Option<Setting<Option<Shape>>>,
+    pub plateau: Option<Setting<Option<f32>>>,
+    pub strength: Option<Setting<Option<f32>>>,
+}
 
-/// The row of `owner`'s cross-section and strength, if it has them.
-pub fn shares_of(owner: Owner) -> Option<&'static Setting<Option<Shares>>> {
-    SHARES.iter().find(|(of, _)| *of == owner).map(|(_, setting)| setting)
+impl ToolRows {
+    fn of(owner: Owner) -> Self {
+        fn row<T: Value>(owner: Owner, value: &str, range: T::Range) -> Setting<Option<T>> {
+            // Once for each of the rows there are: `TOOL_ROWS`.
+            let key = format!("{}.{value}", owner.name()).leak();
+            Setting { file: TOOLS, key, default: None, range }
+        }
+        let plateau = || row(owner, "plateau", owner.plateau_spec().range());
+        let strength = || row(owner, "strength", owner.strength_spec().range());
+        Self {
+            owner,
+            falloff: owner.has_a_falloff().then(|| row(owner, "falloff", ())),
+            plateau: owner.has_a_flat_middle().then(plateau),
+            strength: owner.has_a_strength().then(strength),
+        }
+    }
+
+    /// Those it has.
+    pub fn every(&self) -> impl Iterator<Item = &dyn Described> {
+        let falloff = self.falloff.as_ref().map(|row| row as &dyn Described);
+        let plateau = self.plateau.as_ref().map(|row| row as &dyn Described);
+        let strength = self.strength.as_ref().map(|row| row as &dyn Described);
+        [falloff, plateau, strength].into_iter().flatten()
+    }
+}
+
+static TOOL_ROWS: LazyLock<Vec<ToolRows>> =
+    LazyLock::new(|| Owner::every().map(ToolRows::of).collect());
+
+/// The rows of every tool.
+pub fn tool_rows() -> &'static [ToolRows] {
+    &TOOL_ROWS
 }
 
 /// Every setting on the store: the table's, and then the tools'.
 pub fn every() -> impl Iterator<Item = &'static dyn Described> {
-    let tools = SHARES.iter().map(|(_, setting)| setting as &dyn Described);
+    let tools = tool_rows().iter().flat_map(ToolRows::every);
     ALL.iter().copied().chain(tools)
 }
 

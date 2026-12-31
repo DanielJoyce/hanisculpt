@@ -104,7 +104,7 @@ pub use backend::{Backend, File, Found};
 pub use registry::{
     DOCK_WIDTH, Described, FIELD_OF_VIEW, INTERFACE_SCALE, MASK_FEATHER, MASK_THROUGH,
     MEMORY_CEILING, PAD_BUTTONS, PEN_CURVE, PEN_LOWER, PEN_PRESSURE, PEN_THIRD, PEN_TILT,
-    PEN_UPPER, PERSPECTIVE, PERSPECTIVE_KEY, Setting, TOOL_SIZES, WORKER_THREADS, shares_of,
+    PEN_UPPER, PERSPECTIVE, PERSPECTIVE_KEY, Setting, TOOL_SIZES, WORKER_THREADS, tool_rows,
 };
 pub use value::FreeLetter;
 #[cfg(test)]
@@ -163,6 +163,9 @@ pub struct Settings {
     /// What has been set since its file was last written: what a write
     /// owes. Issue 451's policy asks this.
     owed: BTreeSet<Id>,
+    /// What had a line of its own when its file was read, though one this
+    /// build could not make a value of.
+    said: BTreeSet<Id>,
 }
 
 impl Settings {
@@ -175,6 +178,7 @@ impl Settings {
     /// each setting by the rules at the top of this module.
     pub fn over(backend: Rc<dyn Backend>) -> Self {
         let mut values = BTreeMap::new();
+        let mut said = BTreeSet::new();
         for file in registry::files() {
             let found = backend.read(&file);
             let kept: BTreeMap<&str, &str> = match &found {
@@ -186,13 +190,16 @@ impl Settings {
             };
             for setting in registry::of(file) {
                 let value = match kept.get(setting.key()) {
-                    Some(text) => setting.read(text),
+                    Some(text) => {
+                        said.insert(id(setting));
+                        setting.read(text)
+                    }
                     None => setting.default_text(),
                 };
                 values.insert(id(setting), value);
             }
         }
-        Self { backend, values, owed: BTreeSet::new() }
+        Self { backend, values, owed: BTreeSet::new(), said }
     }
 
     /// What `setting` is: a value within its range, since what is read and
@@ -202,6 +209,12 @@ impl Settings {
             .get(&id(setting))
             .and_then(|text| T::parsed(text))
             .unwrap_or_else(|| setting.default().clone().held(setting.range()))
+    }
+
+    /// Whether `setting` had a line when its file was read, whatever this
+    /// build made of it.
+    pub fn had_a_line(&self, setting: &dyn Described) -> bool {
+        self.said.contains(&id(setting))
     }
 
     /// Make `setting` this `value`, held to its range, and owe its file a

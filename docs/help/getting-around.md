@@ -219,14 +219,20 @@ as it was. A number typed and not entered is not in use yet.
   another family's (Clay's turned to Draw's) bring out that family's
   size, falloff and strength, and change no tool's.
 - **The next start brings each tool back as you left it**, on the desktop:
-  its size, falloff and strength. The falloff and the strength stay
-  whichever sculpt you go on to. A size is in millimetres and goes with the
-  sculpt it was set on: open that sculpt first after a start, or recover
-  it, and the sizes are there. Opening another, beginning one or importing
-  a mesh starts the size of every tool afresh, as one not used yet: at the
-  size in hand, which for a sculpt opened is the one it was saved with. A
-  brush of the palette you go on with is shown as changed where it is not
-  at the numbers it was kept with; *Revert* puts them back.
+  its size, falloff and strength, each where you set it. The falloff and the
+  strength stay whichever sculpt you go on to. A size is in millimetres and
+  goes with the sculpt it was set on: open that sculpt first after a start,
+  and the sizes are there. Opening another, beginning one, importing a mesh
+  or recovering one after a crash starts the size of every tool afresh, as
+  one not used yet: at the size in hand, which for a sculpt opened or
+  recovered is the one it was saved with. Opening again the sculpt that is
+  open leaves every size as it is.
+- **What you set with a brush of the palette in hand is for *Save* to keep**
+  with that brush. A start begins with Draw, not with the brush you had in
+  hand, and has the tool of that brush's kind as it was before you took the
+  brush up. The palette's Draw, Clay and others with a tool's own name are
+  that tool. One is shown as changed where it is not at the numbers it was
+  kept with, and *Revert* puts them back.
 - **[** and **]** change the brush size, and dragging with **S** or **U** held
   changes the size or the weight the bar shows: the strength, the mask's
   strength with the mask in hand, or the opacity in Paint. Each works

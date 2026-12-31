@@ -20,6 +20,7 @@ use crate::app::MIN_STRENGTH;
 use crate::app::context::{RADIUS_KEY, STRENGTH_KEY};
 use crate::app::net::Net;
 use crate::app::takes::takes_tests::{Row, every_row, set_up_in};
+use crate::app::takes::{Edge, State, Surfaces, Weighs};
 use crate::app::test_support::{
     app_of_its_own, app_over, centre_of_viewport, drag_holding, imported_with, key_down, press,
     release, update,
@@ -37,8 +38,7 @@ use crate::ui::Release;
 fn started(places: Places) -> Hani {
     let mut app = app_over(places);
     app.page = None;
-    app.palette_at_start();
-    app.tools_as_they_were_left();
+    app.tools_at_start(|_| None);
     app
 }
 
@@ -66,24 +66,51 @@ fn written(app: &Hani) -> String {
     std::fs::read_to_string(file(app)).unwrap_or_default()
 }
 
+/// The brush in hand kept under a name of its own.
+fn keep_as(app: &mut Hani, name: &str) {
+    for message in [
+        KeepMessage::SaveAsOpened,
+        KeepMessage::SaveAsNamed(name.to_string()),
+        KeepMessage::SaveAsKept,
+    ] {
+        update(app, Message::Keep(message));
+    }
+}
+
+/// The kept brush of that name taken up from the palette.
+fn take(app: &mut Hani, name: &str) {
+    let palette = app.studio.presets.palette();
+    let at = palette.iter().position(|(brush, _)| brush.name == name).expect("the brush");
+    update(app, Message::Studio(StudioMessage::PresetChosen(at)));
+}
+
+/// The application killed, with nothing written since the last message, and
+/// started again.
+fn killed(app: Hani) -> Hani {
+    started(app.places.clone())
+}
+
 /// The cross-section and the strength `owner` has, as its stamp has them.
 fn shares(app: &Hani, owner: Owner) -> (Profile, f32) {
     let own = app.own(owner);
     (owner.profile(own), own.strength)
 }
 
-/// Every tool that has been in hand is as it was in `before`.
+/// Each tool is as it was in `before`.
 fn as_they_were(before: &[(Owner, Own)], app: &Hani) -> TestCaseResult {
     for (owner, was) in before {
         prop_assert!(Owner::every().any(|named| named == *owner), "{owner:?} has no name");
         prop_assert_eq!(app.own(*owner).radius, was.radius, "{:?}", owner);
-        if owner.has_shares() {
-            prop_assert_eq!(
-                shares(app, *owner),
-                (owner.profile(*was), was.strength),
-                "{:?}",
-                owner
-            );
+        // What a control of it sets, which is what is kept.
+        let (now, was) = (shares(app, *owner), (owner.profile(*was), was.strength));
+        if owner.has_a_falloff() {
+            prop_assert_eq!(now.0.shape, was.0.shape, "{:?}", owner);
+        }
+        if owner.has_a_flat_middle() {
+            prop_assert_eq!(now.0.plateau, was.0.plateau, "{:?}", owner);
+        }
+        if owner.has_a_strength() {
+            prop_assert_eq!(now.1, was.1, "{:?}", owner);
         }
     }
     Ok(())
@@ -95,6 +122,9 @@ fn set(app: Hani, row: Row, numbers: (f32, f32, usize, f32)) -> Hani {
     let mut app = app;
     back_to_draw(&mut app);
     let mut app = set_up_in(app, row);
+    // By way of another size: a number set to what it is already is no change,
+    // and a tool with none is only taken up.
+    update(&mut app, Message::BrushRadiusChanged(if radius > 5.0 { 1.0 } else { 9.0 }));
     update(&mut app, Message::BrushRadiusChanged(radius));
     // A share of the way its slider goes, which is all a control can send.
     let spec = app.strength_spec();
@@ -109,6 +139,17 @@ fn set(app: Hani, row: Row, numbers: (f32, f32, usize, f32)) -> Hani {
     );
     update(&mut app, Message::Studio(StudioMessage::PlateauChanged(plateau)));
     app
+}
+
+/// The tools whose numbers the ones in hand are.
+fn in_hand(app: &Hani) -> [Owner; 2] {
+    [app.owners().radius, app.owners().falloff]
+}
+
+/// The numbers of the tools `set`. One only passed on the way to another, as
+/// the paint brush is on the way to Wash, was given none.
+fn numbers_of(app: &Hani, set: &[Owner]) -> Vec<(Owner, Own)> {
+    app.every_own().into_iter().filter(|(owner, _)| set.contains(owner)).collect()
 }
 
 /// Every tool there is set to numbers of its own, and found with them in the
@@ -145,7 +186,8 @@ proptest! {
 
     /// Any numbers on any tools, in any order: the application closed and
     /// started again has them, and closed and started once more has them
-    /// still.
+    /// still. Not of *Simple shapes*, a brush of the palette of its own, with
+    /// which in hand nothing is kept for Draw.
     #[test]
     fn any_numbers_on_any_tools_are_there_in_the_next_run(
         sets in proptest::collection::vec(
@@ -153,12 +195,15 @@ proptest! {
             1..6,
         ),
     ) {
-        let rows = every_row();
+        let mut rows = every_row();
+        rows.retain(|row| *row != Row::Insert);
         let mut app = started(Places::of_its_own("588-any"));
+        let mut were_set = Vec::new();
         for (row, radius, strength, shape, plateau) in sets {
             app = set(app, *row.get(&rows), (radius, strength, shape, plateau));
+            were_set.extend(in_hand(&app));
         }
-        let before = app.every_own();
+        let before = numbers_of(&app, &were_set);
         let app = again(app);
         as_they_were(&before, &app)?;
         as_they_were(&before, &again(app))?;
@@ -250,13 +295,13 @@ fn recover(app: &mut Hani, of: PathBuf) {
 
 /// The sizes set on a sculpt, and what is done in the next run: opened again
 /// by any road, that sculpt has them, whatever was set on the starting ball
-/// before it; any other starts them afresh, at the one size in hand. The
-/// falloff and the strength stay whatever comes.
+/// before it; any other, and a crash net, starts them afresh, at the one size
+/// in hand. The falloff and the strength stay whatever comes.
 #[test]
 fn the_sizes_are_the_sculpts_they_were_set_on() {
     // What is done, and the size every tool then has, or the ones it was left
     // at.
-    let cases: [(&str, Does, Option<f32>); 12] = [
+    let cases: [(&str, Does, Option<f32>); 13] = [
         ("nothing", |_, _| {}, None),
         ("opened again", |app, kept| open(app, &kept.first()), None),
         (
@@ -272,7 +317,9 @@ fn the_sizes_are_the_sculpts_they_were_set_on() {
             },
             None,
         ),
-        ("recovered", |app, kept| recover(app, kept.second()), None),
+        // A net does not say what it is one of, and has a size in its view.
+        ("recovered", |app, kept| recover(app, kept.second()), Some(OF_THE_VIEW[1])),
+        ("its own net", |app, kept| recover(app, kept.first()), Some(OF_THE_VIEW[0])),
         (
             "opened twice",
             |app, kept| {
@@ -333,9 +380,9 @@ fn the_sizes_are_the_sculpts_they_were_set_on() {
     }
 }
 
-/// A sculpt never saved: its sizes are there at the next start, on the ball
-/// and on what is recovered of it, and on no file; and saved under a name,
-/// they are that file's.
+/// A sculpt never saved: its sizes are there at the next start, on the ball,
+/// and on no file and no crash net; and saved under a name, they are that
+/// file's.
 #[test]
 fn the_sizes_of_a_sculpt_never_saved_are_no_files() {
     let kept = Sculpts::new("588-unsaved");
@@ -346,7 +393,7 @@ fn the_sizes_of_a_sculpt_never_saved_are_no_files() {
     };
     let cases: [(&str, Does, [f32; 3]); 3] = [
         ("nothing", |_, _| {}, LEFT),
-        ("recovered", |app, kept| recover(app, kept.first()), LEFT),
+        ("recovered", |app, kept| recover(app, kept.first()), [OF_THE_VIEW[0]; 3]),
         ("a file", |app, kept| open(app, &kept.first()), [OF_THE_VIEW[0]; 3]),
     ];
     for (case, does, expected) in cases {
@@ -399,6 +446,57 @@ fn a_run_that_sets_no_size_leaves_the_sculpt_its_sizes() {
     }
 }
 
+/// The sizes are written as another sculpt is opened, so that a run killed
+/// there leaves neither its name with the last one's sizes nor the last one's
+/// name with its own: whatever comes next, a net of it among them, has the
+/// size of its own view.
+#[test]
+fn a_run_killed_after_an_open_leaves_no_size_to_the_wrong_sculpt() {
+    let kept = Sculpts::new("588-killed");
+    let next: [(&str, Does, f32); 3] = [
+        ("the last one", |app, kept| open(app, &kept.first()), OF_THE_VIEW[0]),
+        ("that one", |app, kept| open(app, &kept.second()), OF_THE_VIEW[1]),
+        ("a net of it", |app, kept| recover(app, kept.second()), OF_THE_VIEW[1]),
+    ];
+    for (case, does, size) in next {
+        let mut app = started(Places::of_its_own("588-killed-own"));
+        open(&mut app, &kept.first());
+        work(&mut app, 0.0);
+        let mut app = again(app);
+        open(&mut app, &kept.second());
+        let text = written(&app);
+        assert!(text.contains("second.hani") && !text.contains("first.hani"), "{text}");
+        let mut app = killed(app);
+        does(&mut app, &kept);
+        assert_eq!(sizes(&mut app, case), [size; 3], "{case}");
+    }
+}
+
+/// A size set on the starting ball, of a tool the sculpt has none of, is not
+/// that sculpt's: opened in the same run or the next.
+#[test]
+fn a_size_set_on_the_ball_goes_to_no_sculpt() {
+    let kept = Sculpts::new("588-ball-only");
+    for a_run_later in [false, true] {
+        let mut app = started(Places::of_its_own("588-ball-only-own"));
+        open(&mut app, &kept.first());
+        work(&mut app, 0.0);
+        let mut app = again(app);
+        brush(&mut app, BrushKind::Inflate);
+        update(&mut app, Message::BrushRadiusChanged(8.0));
+        if a_run_later {
+            app = again(app);
+            assert_eq!(app.own(Owner::Brush(BrushKind::Inflate)).radius, 8.0, "on the ball");
+        }
+        open(&mut app, &kept.first());
+        brush(&mut app, BrushKind::Inflate);
+        assert_ne!(app.brush.radius, 8.0, "a run later: {a_run_later}");
+        // The ones it was left with are there until the file has the ball's.
+        let expected = if a_run_later { [OF_THE_VIEW[0]; 3] } else { LEFT };
+        assert_eq!(sizes(&mut app, "the sculpt's"), expected, "a run later: {a_run_later}");
+    }
+}
+
 /// The workbench is no other document: a size set on it, and the application
 /// killed there, is the sculpt's behind it.
 #[test]
@@ -427,6 +525,37 @@ fn a_sculpt_is_one_from_whatever_folder_it_is_named() {
     assert!(matches!(app.sizes_for(Comes::Opened(&other)), SizesFor::Afresh));
 }
 
+/// The file of the sculpt opened by another name: through `..`, a link to its
+/// folder, or a link to itself. The sizes are there, and opened so again they
+/// stay.
+#[test]
+fn a_sculpt_is_one_by_whatever_road_it_is_opened() {
+    let kept = Sculpts::new("588-roads");
+    std::fs::create_dir(kept.folder.join("within")).expect("a folder");
+    let round = kept.folder.join("within").join("..").join("first.hani");
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut roads = vec![round];
+    let links = Scratch::new("588-links");
+    #[cfg(unix)]
+    for (name, to) in [("folder", kept.folder.join("")), ("link.hani", kept.first())] {
+        std::os::unix::fs::symlink(to, links.join(name)).expect("a link");
+        let road = links.join(name);
+        roads.push(if name == "folder" { road.join("first.hani") } else { road });
+    }
+    for road in roads {
+        let case = format!("{}", road.display());
+        let mut app = started(Places::of_its_own("588-roads-own"));
+        open(&mut app, &kept.first());
+        work(&mut app, 0.0);
+        let mut app = again(app);
+        open(&mut app, &road);
+        assert_eq!(sizes(&mut app, &case), LEFT, "{case}");
+        work(&mut app, 1.0);
+        open(&mut app, &kept.first());
+        assert_eq!(sizes(&mut app, &case), LEFT.map(|size| size + 1.0), "{case}, again");
+    }
+}
+
 /// A tool whose size went with its sculpt has its falloff and its strength in
 /// the next run, and starts at the size in hand as it is taken up there.
 #[test]
@@ -447,21 +576,15 @@ fn a_tool_whose_size_is_gone_starts_at_the_size_in_hand_a_run_later() {
 fn a_size_that_comes_back_with_its_sculpt_is_no_change_of_the_brush() {
     let kept = Sculpts::new("588-no-change");
     let mut app = started(Places::of_its_own("588-no-hand"));
-    brush(&mut app, BrushKind::Clay);
-    update(&mut app, Message::BrushRadiusChanged(5.0));
-    for message in [
-        KeepMessage::SaveAsOpened,
-        KeepMessage::SaveAsNamed("My clay".to_string()),
-        KeepMessage::SaveAsKept,
-    ] {
-        update(&mut app, Message::Keep(message));
-    }
     open(&mut app, &kept.first());
+    // Plain Clay is left at one size, and a kept brush of its kind has another.
+    brush(&mut app, BrushKind::Clay);
     update(&mut app, Message::BrushRadiusChanged(1.0));
+    keep_as(&mut app, "My clay");
+    update(&mut app, Message::BrushRadiusChanged(5.0));
+    update(&mut app, Message::Keep(KeepMessage::Save));
     let mut app = again(app);
-    let palette = app.studio.presets.palette();
-    let at = palette.iter().position(|(brush, _)| brush.name == "My clay").expect("the brush");
-    update(&mut app, Message::Studio(StudioMessage::PresetChosen(at)));
+    take(&mut app, "My clay");
     let in_hand = |app: &Hani| (app.brush.radius, app.taken_up().expect("My clay").changed);
     assert_eq!(in_hand(&app), (5.0, false));
     open(&mut app, &kept.first());
@@ -506,12 +629,19 @@ fn a_file_with_nonsense_in_it() {
         "format = 1",
         "sizes = mask:0 brush.clay:1e9 brush.smooth:2 brush.inflate:NaN paint.wash:x : a:b:c \
          brush.twist:3",
-        "brush.draw = hello",
-        "brush.clay = falloff:Sharp plateau:9 strength:77",
-        "brush.smooth = falloff:Wide plateau:0.5 strength:NaN",
-        "brush.pinch = falloff:Finch plateau:0.5 strength:0.5",
-        "mask = strength:-3 plateau:0.25 falloff:Round",
-        "brush.twist = falloff:Sharp plateau:0 strength:1",
+        "brush.draw.falloff = hello",
+        "brush.clay.falloff = sharp",
+        "brush.clay.plateau = 9",
+        "brush.clay.strength = 77",
+        "brush.smooth.strength = NaN",
+        "brush.pinch.falloff = Finch",
+        "brush.pinch.strength = 0.5",
+        "mask.strength = -3",
+        "mask.plateau = 0.25",
+        "mask.falloff = Round",
+        // A touch has the curves alone.
+        "paint.wash.falloff = Round",
+        "brush.twist.falloff = Sharp",
         "finch = 3",
         "",
     ];
@@ -524,7 +654,11 @@ fn a_file_with_nonsense_in_it() {
     assert_eq!(size(&app, owner(BrushKind::Clay)), crate::app::MAX_RADIUS_MM);
     assert_eq!(size(&app, owner(BrushKind::Smooth)), 2.0);
     assert_eq!(size(&app, owner(BrushKind::Inflate)), bare.brush.radius);
-    let untouched = [BrushKind::Draw, BrushKind::Smooth, BrushKind::Pinch, BrushKind::Inflate];
+    let pinch = owner(BrushKind::Pinch);
+    assert_eq!(shares(&app, pinch), (shares(&bare, pinch).0, 0.5));
+    let wash = Owner::Paint(super::super::Bench::Painting, PaintTouch::Wash);
+    assert_eq!(shares(&app, wash), shares(&bare, wash));
+    let untouched = [BrushKind::Draw, BrushKind::Smooth, BrushKind::Inflate];
     for kind in untouched {
         assert_eq!(shares(&app, owner(kind)), shares(&bare, owner(kind)), "{kind:?}");
     }
@@ -540,15 +674,74 @@ fn a_file_with_nonsense_in_it() {
 
     update(&mut app, Message::BrushRadiusChanged(1.5));
     let text = written(&app);
-    for kept in ["brush.twist:3", "brush.twist = falloff:Sharp plateau:0 strength:1", "finch = 3"] {
+    for kept in ["brush.twist:3", "brush.twist.falloff = Sharp", "finch = 3"] {
         assert!(text.contains(kept), "{kept} is gone:\n{text}");
     }
     assert!(text.contains("brush.clay:1.5"), "{text}");
-    // And with the sculpt back in place, the sizes of it go on being all.
-    recover(&mut app, Sculpts::new("588-of-nonsense").first());
+    // And with the sculpt in place that the sizes were kept with.
+    let kept = Sculpts::new("588-of-nonsense");
+    app.save_project(&kept.first());
+    let mut app = again(app);
+    open(&mut app, &kept.first());
+    brush(&mut app, BrushKind::Clay);
     update(&mut app, Message::BrushRadiusChanged(1.25));
     let text = written(&app);
     assert!(text.contains("brush.clay:1.25") && text.contains("brush.twist:3"), "{text}");
+    // They were of that sculpt, and another has none.
+    open(&mut app, &kept.second());
+    assert!(!written(&app).contains("brush.twist:3"), "{}", written(&app));
+}
+
+/// A start and a close write nothing, nor does a tool only taken up; and of a
+/// tool that is set, a value this build cannot read stays as it is.
+#[test]
+fn only_what_is_set_is_written() {
+    let take_up = |app: &mut Hani| {
+        for kind in TOOLS {
+            brush(app, kind);
+        }
+        update(app, Message::RailChosen(Rail::Mask));
+    };
+    let mut app = again(started(Places::of_its_own("588-nothing")));
+    assert_eq!(written(&app), "", "a start and a close");
+    take_up(&mut app);
+    let app = again(app);
+    assert_eq!(written(&app), "", "tools taken up");
+
+    let places = Places::of_its_own("588-unread");
+    let path = places.config_file("tools.conf").expect("a settings folder");
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("making it");
+    let kept = "format = 1\nbrush.draw.falloff = Finch\nbrush.draw.plateau = 0\n\
+                brush.clay.falloff = Finch\nmask.strength = lots\n";
+    std::fs::write(&path, kept).expect("writing");
+    let mut app = again(started(places));
+    take_up(&mut app);
+    let mut app = again(app);
+    assert_eq!(written(&app), kept);
+    for kind in [BrushKind::Draw, BrushKind::Clay] {
+        brush(&mut app, kind);
+        update(&mut app, Message::BrushStrengthChanged(0.31));
+    }
+    let text = written(&again(app));
+    let lines = "brush.draw.strength = 0.31\nbrush.clay.strength = 0.31\n";
+    assert_eq!(text, format!("{kept}{lines}"));
+}
+
+/// The first value set on a tool has its others written with it: the ones it
+/// started with are the ones of the tool in hand then, which is another by the
+/// next start.
+#[test]
+fn a_tool_set_for_the_first_time_is_kept_whole() {
+    let mut app = started(Places::of_its_own("588-whole"));
+    update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));
+    brush(&mut app, BrushKind::Clay);
+    assert_eq!(app.brush.falloff, FalloffCurve::Sharp);
+    update(&mut app, Message::BrushStrengthChanged(0.31));
+    brush(&mut app, BrushKind::Draw);
+    update(&mut app, Message::FalloffChanged(FalloffCurve::Linear));
+    let mut app = again(app);
+    brush(&mut app, BrushKind::Clay);
+    assert_eq!((app.brush.falloff, app.brush.strength), (FalloffCurve::Sharp, 0.31));
 }
 
 /// A file of a later format is neither read nor written over.
@@ -657,6 +850,20 @@ fn two_copies_keep_what_each_changed() {
     let app = started(two.places.clone());
     let strength = |kind| app.own(Owner::Brush(kind)).strength;
     assert_eq!((strength(BrushKind::Clay), strength(BrushKind::Smooth)), (0.71, 0.61));
+    // And of one tool, each its own value; the one that only took it up, none.
+    let mut one = started(app.places.clone());
+    let mut two = started(app.places.clone());
+    let mut idle = started(app.places.clone());
+    for copy in [&mut one, &mut two, &mut idle] {
+        brush(copy, BrushKind::Clay);
+    }
+    update(&mut one, Message::BrushStrengthChanged(0.51));
+    update(&mut two, Message::FalloffChanged(FalloffCurve::Wide));
+    for mut copy in [one, two, idle] {
+        update(&mut copy, Message::CloseRequested(iced::window::Id::unique()));
+    }
+    let clay = started(app.places.clone()).own(Owner::Brush(BrushKind::Clay));
+    assert_eq!((clay.strength, clay.falloff), (0.51, FalloffCurve::Wide));
 }
 
 /// An application that read none of the last run's numbers, which a replay's
@@ -669,10 +876,69 @@ fn an_application_that_read_none_writes_none() {
     assert_eq!(written(&app), "");
 }
 
+/// A replay, and the recording it is of, start at the palette's numbers and
+/// leave none, whatever the last run left.
+#[test]
+fn a_replay_and_a_recording_start_as_the_palette_has_it() {
+    let bare = started(Places::of_its_own("588-asked-bare"));
+    let mut app = started(Places::of_its_own("588-asked"));
+    work(&mut app, 0.0);
+    let app = again(app);
+    let text = written(&app);
+    let draw = Owner::Brush(BrushKind::Draw);
+    assert_ne!(app.own(draw), bare.own(draw));
+    for asked in ["HANI_REPLAY", "HANI_RECORD"] {
+        let mut app = app_over(app.places.clone());
+        app.page = None;
+        app.tools_at_start(|key| (key == asked).then(|| "strokes.txt".into()));
+        assert_eq!(app.own(draw), bare.own(draw), "{asked}");
+        work(&mut app, 4.0);
+        update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+        assert_eq!(written(&app), text, "{asked}");
+    }
+}
+
+/// A kept brush of Draw's kind in hand gives plain Draw nothing: it is what it
+/// was left at in the next run, and is not said to be changed, whether the
+/// kept brush was in hand at the close, under the mask, or put by for Clay.
+#[test]
+fn a_kept_brush_in_hand_leaves_the_plain_tool_as_it_was() {
+    let left_by: [fn(&mut Hani); 3] = [
+        |_| {},
+        |app| update(app, Message::RailChosen(Rail::Mask)),
+        |app| brush(app, BrushKind::Clay),
+    ];
+    for (case, leave) in left_by.into_iter().enumerate() {
+        let mut app = started(Places::of_its_own("588-mine"));
+        update(&mut app, Message::BrushRadiusChanged(5.0));
+        update(&mut app, Message::BrushStrengthChanged(0.8));
+        update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));
+        update(&mut app, Message::Studio(StudioMessage::PlateauChanged(0.4)));
+        keep_as(&mut app, "My draw");
+        take(&mut app, "Draw");
+        update(&mut app, Message::BrushRadiusChanged(1.5));
+        update(&mut app, Message::BrushStrengthChanged(0.33));
+        update(&mut app, Message::FalloffChanged(FalloffCurve::Smooth));
+        update(&mut app, Message::Studio(StudioMessage::PlateauChanged(0.0)));
+        update(&mut app, Message::Keep(KeepMessage::Save));
+        take(&mut app, "My draw");
+        assert_eq!((app.brush.radius, app.brush.strength), (5.0, 0.8));
+        // Changed in hand, which is the kept brush's change and not Draw's.
+        update(&mut app, Message::BrushStrengthChanged(0.7));
+        update(&mut app, Message::BrushRadiusChanged(6.0));
+        leave(&mut app);
+        let app = again(app);
+        let taken = app.taken_up().expect("Draw");
+        assert_eq!((taken.preset.name.as_str(), taken.changed), ("Draw", false), "{case}");
+        let numbers = (app.brush.radius, app.brush.strength, app.brush.falloff, app.studio.plateau);
+        assert_eq!(numbers, (1.5, 0.33, FalloffCurve::Smooth, 0.0), "{case}");
+    }
+}
+
 /// A kept brush whose size, cross-section and strength are its own: put by
 /// under the mask at a close, it is what it was when it is taken up in the
-/// next run, and is not said to be changed. Left in hand changed, its numbers
-/// are its family's own tool's, which is shown as it is.
+/// next run, and is not said to be changed. Its family's own tool is as it
+/// was before the brush was kept.
 #[test]
 fn a_kept_brush_is_itself_in_the_next_run() {
     let mut app = started(Places::of_its_own("588-kept-brush"));
@@ -680,13 +946,9 @@ fn a_kept_brush_is_itself_in_the_next_run() {
     update(&mut app, Message::BrushRadiusChanged(2.5));
     update(&mut app, Message::BrushStrengthChanged(0.42));
     update(&mut app, Message::Studio(StudioMessage::RoundChosen));
-    for message in [
-        KeepMessage::SaveAsOpened,
-        KeepMessage::SaveAsNamed("My clay".to_string()),
-        KeepMessage::SaveAsKept,
-    ] {
-        update(&mut app, Message::Keep(message));
-    }
+    keep_as(&mut app, "My clay");
+    update(&mut app, Message::BrushStrengthChanged(0.77));
+    update(&mut app, Message::Keep(KeepMessage::Save));
     update(&mut app, Message::RailChosen(Rail::Mask));
     update(&mut app, Message::BrushStrengthChanged(0.9));
     update(&mut app, Message::FalloffChanged(FalloffCurve::Wide));
@@ -697,12 +959,10 @@ fn a_kept_brush_is_itself_in_the_next_run() {
     // Its family's own button takes Clay up; the palette, the kept brush.
     brush(&mut app, BrushKind::Clay);
     update(&mut app, Message::BrushStrengthChanged(0.11));
-    let palette = app.studio.presets.palette();
-    let at = palette.iter().position(|(brush, _)| brush.name == "My clay").expect("the brush");
-    update(&mut app, Message::Studio(StudioMessage::PresetChosen(at)));
+    take(&mut app, "My clay");
     let taken = app.taken_up().expect("a kept brush");
     assert_eq!((taken.preset.name.as_str(), taken.changed), ("My clay", false));
-    assert_eq!((app.brush.radius, app.brush.strength), (2.5, 0.42));
+    assert_eq!((app.brush.radius, app.brush.strength), (2.5, 0.77));
 }
 
 /// Draw as it was left is in hand at the start, and is said to be changed
@@ -745,4 +1005,43 @@ fn no_two_tools_have_one_name() {
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), all);
+}
+
+/// A tool has a row for each value a control of it sets, wherever that is, and
+/// for no other: what the surfaces draw live (`Hani::takes`) with it in hand.
+#[test]
+fn a_tool_has_a_row_for_what_its_controls_set() {
+    let live = |on: Surfaces| [on.bar, on.card, on.dock].contains(&State::Live);
+    let mut met: Vec<(Owner, [bool; 3])> = Vec::new();
+    let mut meet = |app: &Hani| {
+        let (takes, owners) = (app.takes(), app.owners());
+        let falloff = live(takes.falloff.on);
+        let whole = falloff && takes.falloff.offers == Edge::Profile;
+        let weight = live(takes.weight.number.on) && takes.weight.shown != Weighs::Opacity;
+        for (owner, set) in [
+            (owners.falloff, [falloff, whole, false]),
+            (owners.strength, [false, false, weight]),
+            (owners.radius, [false; 3]),
+        ] {
+            match met.iter_mut().find(|(met, _)| *met == owner) {
+                Some((_, by)) => *by = std::array::from_fn(|at| by[at] || set[at]),
+                None => met.push((owner, set)),
+            }
+        }
+    };
+    for row in every_row() {
+        meet(&set_up_in(started(Places::of_its_own("588-controls")), row));
+    }
+    // The paint brush in Sculpt.
+    for touch in PaintTouch::ALL {
+        let mut app = started(Places::of_its_own("588-controls-here"));
+        update(&mut app, Message::RailChosen(Rail::Paint));
+        update(&mut app, Message::PaintTouchChosen(touch));
+        meet(&app);
+    }
+    for owner in Owner::every() {
+        let (_, set) = met.iter().find(|(met, _)| *met == owner).expect("a tool never in hand");
+        let has = [owner.has_a_falloff(), owner.has_a_flat_middle(), owner.has_a_strength()];
+        assert_eq!(has, *set, "{owner:?}: falloff, flat middle, strength");
+    }
 }

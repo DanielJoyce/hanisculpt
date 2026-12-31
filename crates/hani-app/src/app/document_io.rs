@@ -409,7 +409,7 @@ impl Hani {
         };
         let path = offered.path().to_path_buf();
         match self.read_project(&path) {
-            Ok((doc, state)) => self.adopt_project(&path, doc, state, Comes::Recovered),
+            Ok((doc, state)) => self.adopt_project(&path, doc, state, Comes::Another),
             Err(refused) => {
                 // One that did not open is looked at again: gone is not
                 // refused, and there is nothing then to keep.

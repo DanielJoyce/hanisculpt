@@ -1,26 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! How the tools' own numbers are written in the settings store
-//! (`settings.rs`, issue 588): the name each tool has there, the sizes of
-//! them all with the sculpt they were set on ([`Sizes`]), and one tool's
-//! cross-section and strength ([`Shares`]). The rows are the registry's
-//! (`settings/registry.rs`); what is read into the tools, and when it is
-//! kept, is `app/tool_own/between_runs.rs`.
+//! (`settings.rs`, issue 588): the name each tool has there, which rows it
+//! has, and the sizes of them all with the sculpt they were set on
+//! ([`Sizes`]). The rows are the registry's (`settings/registry.rs`); what is
+//! read into the tools, and when it is kept, is
+//! `app/tool_own/between_runs.rs`.
 //!
-//! **The sizes are one row and the shares a row a tool.** A size is in
+//! **The sizes are one row, and a share is a row a value.** A size is in
 //! millimetres and is right for the sculpt it was set on alone, so the sizes
 //! and that sculpt are one value: written a row each, another copy of the
 //! application, which writes the lines of the rows it set, could leave the
 //! sizes of one sculpt with the name of the other. A share goes with its
-//! tool wherever it is, and a row of its own is what the store keeps for a
-//! tool this build does not know.
+//! tool wherever it is. A row of its own is what the store leaves alone where
+//! this run did not change it, for another copy that did, and for a build that
+//! knows a falloff or a tool this one does not.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use hani_core::BrushKind;
-use hani_core::brush::compound::{Profile, Shape};
+use hani_core::brush::compound::Shape;
 
 use super::{Bench, Owner};
 use crate::app::{MAX_MASK_STRENGTH, MIN_STRENGTH, most_strength};
@@ -62,10 +63,33 @@ impl Owner {
         named.map_or("", |(_, name)| name.as_str())
     }
 
-    /// Whether it reads a falloff and a strength: every tool but the two that
-    /// are a size alone.
-    pub(crate) fn has_shares(self) -> bool {
-        !matches!(self, Self::StampRow | Self::Cable)
+    /// Whether a control sets its falloff: where it reads one
+    /// (`ToolInHand::reads`).
+    pub(crate) fn has_a_falloff(self) -> bool {
+        match self {
+            Self::Brush(_) | Self::Mask => true,
+            Self::Paint(_, touch) => match touch {
+                PaintTouch::Loaded
+                | PaintTouch::Drybrush
+                | PaintTouch::Sponge
+                | PaintTouch::Wash
+                | PaintTouch::Contrast
+                | PaintTouch::Smooth => true,
+                PaintTouch::Fill | PaintTouch::Airbrush | PaintTouch::Decal => false,
+            },
+            Self::StampRow | Self::Cable => false,
+        }
+    }
+
+    /// Whether a control sets its flat middle.
+    pub(crate) fn has_a_flat_middle(self) -> bool {
+        self.takes_a_profile()
+    }
+
+    /// Whether a control sets its strength. What a paint tool lays by is the
+    /// opacity, which is the paint's (`Hani::weighs_opacity`).
+    pub(crate) fn has_a_strength(self) -> bool {
+        matches!(self, Self::Brush(_) | Self::Mask | Self::Paint(_, PaintTouch::Smooth))
     }
 
     /// What its strength can be: by its control, and as read from a file.
@@ -76,6 +100,11 @@ impl Owner {
             Self::Paint(..) | Self::StampRow | Self::Cable => most_strength(BrushKind::Paint),
         };
         Spec::share(MIN_STRENGTH..=most)
+    }
+
+    /// What its flat middle can be: by its control, and as read from a file.
+    pub(crate) fn plateau_spec(self) -> Spec {
+        crate::app::studio::PLATEAU_SPEC
     }
 }
 
@@ -110,12 +139,6 @@ impl Sizes {
     /// `owner`'s, if it has one.
     pub(super) fn get(&self, owner: Owner) -> Option<f32> {
         self.of.get(owner.name()).copied()
-    }
-
-    /// These, and for a tool that has none here the one it has in `of`.
-    pub(super) fn with(&self, mut of: BTreeMap<String, f32>) -> Self {
-        of.extend(self.of.iter().map(|(name, size)| (name.clone(), *size)));
-        Self { of, sculpt: self.sculpt.clone() }
     }
 
     /// Those of tools this build does not know.
@@ -173,54 +196,25 @@ impl Value for Sizes {
 /// What stands between the sizes and the file of their sculpt.
 const ON: &str = " on ";
 
-/// A tool's cross-section and strength: each a share, and so right for any
-/// sculpt.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Shares {
-    pub(super) profile: Profile,
-    pub(super) strength: f32,
-}
-
-/// As `falloff:Smooth plateau:0 strength:0.4`, in the words of a kept brush's
-/// file (`app/presets.rs`). All three, or it is not one.
-impl Value for Shares {
-    /// Of the strength. The flat middle is held as it is taken (`Own::take`).
-    type Range = Spec;
+/// The shape of a falloff, by the word a kept brush's file has for it
+/// (`app/presets.rs`).
+impl Value for Shape {
+    type Range = ();
 
     fn parsed(text: &str) -> Option<Self> {
-        let word = |key: &str| {
-            text.split_whitespace()
-                .filter_map(|word| word.split_once(':'))
-                .find_map(|(of, value)| (of == key).then_some(value))
-        };
-        let falloff = word("falloff")?;
-        let shape =
-            Shape::ALL.into_iter().find(|shape| shape.label().eq_ignore_ascii_case(falloff))?;
-        let plateau = f32::parsed(word("plateau")?)?;
-        Some(Self {
-            profile: Profile { shape, plateau },
-            strength: f32::parsed(word("strength")?)?,
-        })
+        Self::ALL.into_iter().find(|shape| shape.label().eq_ignore_ascii_case(text))
     }
 
     fn written(&self) -> String {
-        let Self { profile: Profile { shape, plateau }, strength } = self;
-        format!(
-            "falloff:{} plateau:{} strength:{}",
-            shape.label(),
-            plateau.written(),
-            strength.written()
-        )
+        self.label().to_string()
     }
 
-    fn held(mut self, range: &Self::Range) -> Self {
-        self.strength = range.held(self.strength);
+    fn held(self, (): &Self::Range) -> Self {
         self
     }
 
-    /// Not a number: the walk of the registry has nothing to go beyond.
     #[cfg(test)]
-    fn ends(_: &Self::Range) -> Option<(f32, f32)> {
+    fn ends((): &Self::Range) -> Option<(f32, f32)> {
         None
     }
 }

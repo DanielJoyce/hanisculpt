@@ -2276,13 +2276,9 @@ impl Hani {
         app.studio.own = brush_pictures::kept();
         // And the brush presets, for the reason the palette is, after the
         // pictures and maps one of them may name.
-        app.palette_at_start();
-        // Each tool as the last run left it: `app/tool_own/between_runs.rs`.
-        // After the palette, whose Draw is in hand by now. A replay is laid
-        // with its own numbers on every machine, and leaves none.
-        if !replay::is_asked_for() {
-            app.tools_as_they_were_left();
-        }
+        // And with it each tool as the last run left it:
+        // `app/tool_own/between_runs.rs`.
+        app.tools_at_start(|key| std::env::var_os(key));
         // A recording or a replay asked for by the environment, after the
         // welcome flag it overrides: `app/replay.rs`.
         app.replay_from_environment();

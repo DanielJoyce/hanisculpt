@@ -444,8 +444,13 @@ fn asked_for() -> Option<PathBuf> {
     std::env::var_os("HANI_REPLAY").map(PathBuf::from)
 }
 
-pub(super) fn is_asked_for() -> bool {
-    asked_for().is_some()
+/// Whether the environment, `asked`, wants a recording played or made.
+///
+/// A recording says the size and the strength of the brush at each press and
+/// neither its falloff nor its flat middle, so that both are to start from the
+/// brushes as the palette has them (issue 588).
+pub(super) fn is_asked_for(asked: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    ["HANI_REPLAY", "HANI_RECORD"].into_iter().any(|key| asked(key).is_some())
 }
 
 impl Hani {

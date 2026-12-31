@@ -232,9 +232,11 @@ proptest! {
         // The brushes whose size or strength was set at all: scaled, one
         // may come by chance to what the kept brush says, and leave it.
         let mut touched: Vec<String> = Vec::new();
+        let mut whose = app.brush_owners().radius;
         for step in steps {
             let before = told(&app);
             let held = app.taken_up().map(|taken| taken.preset.name);
+            let is_open = app.document_path() == Some(file.as_path());
             take(&mut app, step, &file);
             let name = before.as_ref().map(|was| was.taken.preset.name.clone());
             let set = |was: fn(&Told) -> f32| {
@@ -252,9 +254,18 @@ proptest! {
                         size.now = app.fitted(size.now * by);
                     }
                 }
+                // The strengths stay as set over any sculpt, and the sizes over
+                // the one that is open already (`app/tool_own/between_runs.rs`).
                 Step::Open => {
                     moved = (true, true);
-                    by_hand = Default::default();
+                    if is_open {
+                        for size in &mut by_hand[0] {
+                            size.was = app.fitted(size.was);
+                            size.now = app.fitted(size.now);
+                        }
+                    } else {
+                        by_hand[0].clear();
+                    }
                 }
                 Step::Size(_) => ByHand::add(&mut by_hand[0], set(|told| told.size)),
                 Step::Strength(_) => ByHand::add(&mut by_hand[1], set(|told| told.strength)),
@@ -280,6 +291,17 @@ proptest! {
                 Step::Effect(_) | Step::Stamp(_) | Step::Restore => held != holds,
                 _ => false,
             };
+            // A size set by hand and scaled may come by chance to what the kept
+            // brush says, and is not told as changed. Another tool that starts
+            // with it, as a change of what the brush does brings one out, has
+            // the brush's size and no longer one that a person set.
+            let owner = app.brush_owners().radius;
+            let size = app.own(owner).radius;
+            if std::mem::replace(&mut whose, owner) != owner
+                && app.kept_says().0.is_some_and(|says| near(app.fitted(says), size))
+            {
+                by_hand[0].retain(|set| Some(&set.brush) != holds.as_ref());
+            }
             let Some(now) = told(&app) else {
                 if taken_anew || matches!(step, Step::Choose(_) | Step::ChooseOwn | Step::Revert) {
                     for set in &mut by_hand {
