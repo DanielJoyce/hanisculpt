@@ -131,8 +131,8 @@ fn an_eviction_that_takes_a_deleted_body_with_it_reaches_the_status_line() {
 fn an_eviction_is_said_last_whatever_the_action_says_of_itself() {
     use crate::message::DeformMessage;
     let actions = [
-        ("a body duplicated", Message::BodyDuplicated),
-        ("a body masked", Message::MaskAllApplied),
+        ("a body duplicated", Message::Outliner(OutlinerMessage::Duplicated)),
+        ("a body masked", Message::Mask(MaskMessage::AllApplied)),
         ("a body deformed", Message::Deform(DeformMessage::Applied)),
     ];
     for (what, message) in actions {
@@ -156,12 +156,15 @@ fn an_eviction_is_said_once_and_of_its_own_document() {
     release(&mut masked);
     with_a_deleted_body_next_to_go(&mut masked);
     masked.unsaved = false;
-    update(&mut masked, Message::MaskAmountChanged(0.6));
+    update(&mut masked, Message::Mask(MaskMessage::AmountChanged(0.6)));
     assert!(masked.mask_grab.is_some(), "the fixture holds no amount");
     let documents = masked.documents;
-    update(&mut masked, Message::NewSculpt);
+    update(&mut masked, Message::Document(DocumentMessage::NewSculpt));
     if masked.confirm.is_some() {
-        update(&mut masked, Message::ConfirmAnswered(crate::message::ConfirmChoice::Discard));
+        update(
+            &mut masked,
+            Message::Save(SaveMessage::ConfirmAnswered(crate::app::ConfirmChoice::Discard)),
+        );
     }
     assert_ne!(masked.documents, documents, "no new sculpt: {}", masked.status);
     assert!(!masked.status.contains("deleted body"), "{}", masked.status);
@@ -764,7 +767,7 @@ fn undoing_a_move_under_a_mask_puts_the_mask_back() {
         let masked = mask_bytes(&app);
         assert!(masked.iter().any(|byte| *byte > 0), "the mask brush laid nothing");
         if hidden {
-            update(&mut app, Message::ShowMaskToggled);
+            update(&mut app, Message::Mask(MaskMessage::ShownToggled));
         }
 
         update(&mut app, Message::ToolChanged(Tool::Sculpt));

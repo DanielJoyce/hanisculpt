@@ -62,14 +62,20 @@ pub(super) fn open(app: &mut Hani, card: TopCard) -> bool {
         TopCard::Preferences => app.page = Some(Page::Preferences),
         TopCard::Designer => update(app, Message::Designer(DesignerMessage::New)),
         TopCard::Delete => {
-            update(app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+            update(
+                app,
+                Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+            );
             app.delete_prompt_bytes = 0;
-            update(app, Message::BodyDeleted);
+            update(app, Message::Outliner(OutlinerMessage::Deleted));
         }
         TopCard::Merge | TopCard::Split => {
-            update(app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+            update(
+                app,
+                Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+            );
             let upper = app.doc.nodes()[0].id;
-            update(app, Message::BodySelected(upper));
+            update(app, Message::Outliner(OutlinerMessage::Selected(upper)));
             if card == TopCard::Merge {
                 app.merge_prompt_bytes = 0;
                 merge_down(app);
@@ -100,7 +106,10 @@ fn the_question_of_a_quit_or_a_restart_is_over_every_other_card() {
             let id = iced::window::Id::unique();
             if restart {
                 update(&mut app, Message::UpdateInstallRequested(id));
-                update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+                update(
+                    &mut app,
+                    Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)),
+                );
                 press(&mut app, centre_of_viewport());
                 release(&mut app);
             }

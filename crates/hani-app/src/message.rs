@@ -2,129 +2,11 @@
 
 //! Messages exchanged between the widget tree and the application.
 
-use hani_core::{BrushKind, FalloffCurve, MaskFilter, MirrorAxis, PatternKind};
+use hani_core::{BrushKind, FalloffCurve, MirrorAxis, PatternKind};
 use iced::Vector;
 
 use crate::app::{SizingTarget, Tool};
 use crate::spacemouse::{Action, Axis, ButtonAction, Mode};
-
-/// A file format the sculpt can be written to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExportFormat {
-    /// Binary STL. Universal, carries no units, repeats every vertex.
-    Stl,
-    /// Wavefront OBJ. Text, shares vertices, carries normals.
-    Obj,
-    /// 3MF. The only one of the three that states its units.
-    ThreeMf,
-    /// PLY with a colour at every vertex: what a painted model looks like,
-    /// for a full colour process, where a 3MF says which filament prints
-    /// what. See `hani_core::export::ply`.
-    Ply,
-    /// OBJ with a material file and a picture for each body: the paint
-    /// baked into a texture, so that a small mesh still looks like the
-    /// model. See `hani_core::export::texture`.
-    Textured,
-    /// Binary glTF: the same mesh and the same pictures as [`Self::Textured`],
-    /// in one file, in metres and Y up as that format is. See
-    /// `hani_core::export::glb`.
-    Glb,
-}
-
-impl ExportFormat {
-    pub const ALL: [ExportFormat; 6] = [
-        ExportFormat::Stl,
-        ExportFormat::Obj,
-        ExportFormat::ThreeMf,
-        ExportFormat::Ply,
-        ExportFormat::Textured,
-        ExportFormat::Glb,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ExportFormat::Stl => "STL",
-            ExportFormat::Obj => "OBJ",
-            ExportFormat::ThreeMf => "3MF",
-            ExportFormat::Ply => "PLY",
-            ExportFormat::Textured => "OBJ+PNG",
-            ExportFormat::Glb => "GLB",
-        }
-    }
-
-    pub fn extension(self) -> &'static str {
-        match self {
-            ExportFormat::Stl => "stl",
-            ExportFormat::Obj => "obj",
-            ExportFormat::ThreeMf => "3mf",
-            ExportFormat::Ply => "ply",
-            ExportFormat::Textured => "obj",
-            ExportFormat::Glb => "glb",
-        }
-    }
-
-    /// Whether the format carries the paint as a picture, and so has a
-    /// texture size to choose.
-    pub fn has_texture(self) -> bool {
-        matches!(self, ExportFormat::Textured | ExportFormat::Glb)
-    }
-}
-
-/// How finely an export is meshed.
-///
-/// A tolerance in millimetres, named for what it is good for, because that is
-/// the question somebody exporting is asking. A percentage of triangles says
-/// nothing about a print; "no point of this file is further than a
-/// hundredth of a millimetre from what you sculpted" does. See
-/// `hani_core::export::decimate`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ExportDetail {
-    /// Every triangle the mesher made: one vertex a voxel. What an export was
-    /// before there was a choice, and still the default, so that nothing
-    /// about an existing workflow changes until this is touched.
-    #[default]
-    Full,
-    /// Within 0.01 mm. Finer than a resin printer's pixel.
-    Fine,
-    /// Within 0.03 mm. Well under what a 0.4 mm nozzle resolves.
-    Standard,
-    /// Within 0.1 mm. For a quick look in a slicer.
-    Draft,
-}
-
-impl ExportDetail {
-    pub const ALL: [ExportDetail; 4] =
-        [ExportDetail::Full, ExportDetail::Fine, ExportDetail::Standard, ExportDetail::Draft];
-
-    /// The tolerance to decimate to, or `None` to leave the mesh as it is.
-    ///
-    /// The decimator clamps this to one voxel, so on a coarse sculpt Draft and
-    /// Standard can come to the same thing. The status line reports the
-    /// tolerance that was actually used.
-    pub fn tolerance_mm(self) -> Option<f32> {
-        match self {
-            ExportDetail::Full => None,
-            ExportDetail::Fine => Some(0.01),
-            ExportDetail::Standard => Some(0.03),
-            ExportDetail::Draft => Some(0.1),
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ExportDetail::Full => "Full (every triangle)",
-            ExportDetail::Fine => "Fine (0.01 mm)",
-            ExportDetail::Standard => "Standard (0.03 mm)",
-            ExportDetail::Draft => "Draft (0.1 mm)",
-        }
-    }
-}
-
-impl std::fmt::Display for ExportDetail {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.label())
-    }
-}
 
 /// One setting of the key a parting puts between two parts.
 ///
@@ -1289,84 +1171,6 @@ impl DockTab {
     }
 }
 
-/// What the user answered to the unsaved-work prompt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfirmChoice {
-    /// Write the file first, then go on with whatever was asked for.
-    Save,
-    /// Throw the changes away and go on.
-    Discard,
-    /// Stay where we are and do nothing.
-    Cancel,
-}
-
-/// What the user answered to the card of something that waits long for a save
-/// (`app/save_waits.rs`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaitChoice {
-    /// Go on with what waits now, whether or not it is ever written.
-    GoOn,
-    /// Go on with it once it is written.
-    Wait,
-}
-
-/// A finished import, on its way from a background task to the update loop.
-///
-/// Hand written rather than a `Box` or a plain field, and the reason is not
-/// stylistic: `Message` derives `Debug` and `Clone`, `Volume` derives neither,
-/// and `Box<T>` is `Clone` only when `T` is. `Arc<Mutex<T>>` is `Clone` for any
-/// `T` but is `Debug` only when `T` is, so the `Debug` impl below is what makes
-/// the pair work. Do not "simplify" this into a `Box` -- it will not compile.
-///
-/// The slot is taken from rather than read, because the volume moves out into
-/// the application exactly once.
-#[derive(Clone)]
-pub struct ImportPayload(
-    pub std::sync::Arc<std::sync::Mutex<Option<Result<Imported, hani_core::import::ImportError>>>>,
-);
-
-impl ImportPayload {
-    pub fn new(result: Result<Imported, hani_core::import::ImportError>) -> Self {
-        Self(std::sync::Arc::new(std::sync::Mutex::new(Some(result))))
-    }
-
-    /// Take the result out. A second call yields `None`, which is correct: a
-    /// message can in principle be delivered twice and the volume must move
-    /// once.
-    pub fn take(&self) -> Option<Result<Imported, hani_core::import::ImportError>> {
-        self.0.lock().ok().and_then(|mut slot| slot.take())
-    }
-}
-
-/// One import is itself and no other: a `Volume` is not compared.
-impl PartialEq for ImportPayload {
-    fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for ImportPayload {}
-
-impl std::fmt::Debug for ImportPayload {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str("ImportPayload(..)")
-    }
-}
-
-/// What a successful import produced.
-pub struct Imported {
-    pub volume: hani_core::Volume,
-    pub report: hani_core::voxelise::VoxeliseReport,
-    pub source: std::path::PathBuf,
-    pub elapsed_ms: f64,
-    /// Which way the mesh's own up pointed, if it could be guessed, already
-    /// expressed in sculpt space. See [`hani_core::resting_up`].
-    ///
-    /// Carried from the import task because it has to be measured on the mesh,
-    /// and by the time the volume exists the mesh is gone.
-    pub resting_up: Option<hani_core::Facing>,
-}
-
 /// A block of the dock, with a heading that folds.
 ///
 /// The panel has more in it than fits a 1080 high window, and a scrollable
@@ -1877,25 +1681,6 @@ pub enum Message {
     ResetPressurePeak,
     Undo,
     Redo,
-    /// Throw the model away and start from a fresh sphere.
-    ResetSphere,
-    /// Write the sculpt out. Opens a dialog first.
-    Export(ExportFormat),
-    /// Start a fresh sculpt.
-    NewSculpt,
-    /// Open a saved sculpt: ask for a file, then load whatever came back.
-    OpenRequested,
-    OpenChosen(Option<std::path::PathBuf>),
-    /// Open a named file straight from the recent list, with no dialog.
-    OpenRecent(std::path::PathBuf),
-    /// Forget one recent file.
-    RecentForgotten(std::path::PathBuf),
-    /// Forget every recent file.
-    RecentCleared,
-    /// Load the crash net left behind by a session that did not save.
-    RecoverAutosave,
-    /// Take that net away unopened (issue 558).
-    DiscardAutosave,
     /// Show the welcome screen, from the Help menu.
     WelcomeOpened,
     /// Dismiss it. Escape does this too.
@@ -1964,39 +1749,6 @@ pub enum Message {
     /// a preference that only lands when the dialog is dismissed the right way
     /// is one that silently forgets.
     WelcomeOnStartupSet(bool),
-    /// Import a mesh: ask for a file, then read and voxelise whatever came back.
-    ImportRequested,
-    ImportChosen(Option<std::path::PathBuf>),
-    /// The finished import, or why it failed.
-    ///
-    /// The payload is carried in a shared slot because `Message` derives `Debug`
-    /// and `Clone` while `Volume` derives neither, so it cannot be put in a
-    /// variant directly. See [`ImportPayload`].
-    ImportLoaded(ImportPayload),
-    /// Save. Over the current file if there is one, otherwise as a new one.
-    SaveRequested,
-    SaveAsRequested,
-    SaveChosen(Option<std::path::PathBuf>),
-    /// The thread that writes projects is done with a save or an autosave:
-    /// what it came to is waiting. See `app/writer.rs`.
-    SaveAnswered,
-    /// Export, in two halves for the same reason: ask, then write.
-    ExportRequested(ExportFormat),
-    ExportChosen(ExportFormat, Option<std::path::PathBuf>),
-    /// The fit test for the parting keys, in the same two halves: ask where
-    /// it goes, then write it. See `app/fit_test.rs`.
-    FitTestRequested,
-    FitTestChosen(Option<std::path::PathBuf>),
-    /// Rebuild the volume at a different voxel size, which is the explicit
-    /// operation that increases or reduces detail.
-    Resample(f32),
-    /// Scale the model so its longest dimension is that many millimetres.
-    /// Free, and buys no detail -- see `Volume::rescale`.
-    WorkingSize(f32),
-    /// *set* pressed beside the print size: what is typed in its field is
-    /// entered, as *Enter* does. Read when it is pressed and not when the
-    /// button was drawn, or the digits since would be lost.
-    WorkingSizeSet,
     /// The title bar was pressed: start moving the window. The bar IS the
     /// title bar -- the window is undecorated -- so this is what replaces the
     /// one the compositor would otherwise have drawn.
@@ -2011,14 +1763,6 @@ pub enum Message {
     /// The window manager asked to close. Carries the window, because
     /// `exit_on_close_request(false)` means nothing closes it but us.
     CloseRequested(iced::window::Id),
-    /// An answer to the unsaved-work prompt.
-    ConfirmAnswered(ConfirmChoice),
-    /// The answer to the card of something that waits long for a save.
-    WaitAnswered(WaitChoice),
-    /// A path chosen by the Save button *inside* the prompt. Separate from
-    /// `SaveChosen` because this one continues to the pending action after a
-    /// successful write, and must not after a failed one.
-    SavedThenContinue(Option<std::path::PathBuf>),
     SpaceMouse(SpaceMouseSetting),
     /// Open or close one block of the properties panel.
     SectionToggled(PanelSection),
@@ -2039,165 +1783,6 @@ pub enum Message {
     /// [`crate::app::Tool::Sculpt`], so this covers arming AND disarming and
     /// the cut costs no second variant.
     ToolChanged(Tool),
-
-    // --- the body panel ------------------------------------------------------
-    /// Make this body the one edits land on.
-    BodySelected(hani_core::NodeId),
-    /// Flip one row's own eye.
-    ///
-    /// Its OWN eye, never the resolved answer: an ancestor folder's eye and solo
-    /// are masks applied on top, and a click here must not silently rewrite a
-    /// bit the user cannot see.
-    BodyVisibilityToggled(hani_core::NodeId),
-    /// Flip the eye of whichever body is active, for `ctrl+comma`.
-    ///
-    /// A variant of its own rather than `BodyVisibilityToggled(active)`, because
-    /// `viewport::shortcut` is a **pure decode** of a key and cannot see the
-    /// document -- that separation is what lets every shortcut be tested without
-    /// a window, and it is worth one message to keep.
-    ActiveBodyVisibilityToggled,
-    /// Turn every eye in the document on, for `ctrl+alt+comma`. The way out of
-    /// having hidden something and lost track of what.
-    EveryBodyShown,
-    /// Open or close the small menu the `+` button drops.
-    PrimitiveMenuToggled,
-    /// Add a primitive as a NEW body, placed clear of everything already there.
-    PrimitiveAdded(hani_core::PrimitiveKind),
-    /// Remove the active body. May raise a prompt first; see
-    /// `Question::Delete` in `app/top_card.rs`.
-    BodyDeleted,
-    /// Go ahead with a delete the prompt asked about.
-    BodyDeleteConfirmed,
-    BodyDeleteCancelled,
-    /// Start renaming a row: a DOUBLE click on it, which is Photoshop's
-    /// gesture and not the plan's single click.
-    ///
-    /// Single click had to go: the name cell is `Length::Fill` and therefore
-    /// the largest target in the row, so a single click there is how a body
-    /// gets selected. Giving the name its own `mouse_area` does not rescue it
-    /// either -- `MouseArea::update` captures a left press whenever
-    /// `on_double_click` is set, double or not (`mouse_area.rs:394-398`), so an
-    /// inner area would eat the press the row's own selection depends on.
-    BodyRenameBegan(hani_core::NodeId),
-    /// A keystroke in the rename field, already clamped to what the file
-    /// format's fixed name field can hold.
-    BodyRenameEdited(String),
-    /// Enter in the rename field. See `Hani::commit_rename` for where the
-    /// commit actually happens, which is NOT this arm.
-    BodyRenameSubmitted,
-    /// Copy the active body, in place, as a new row directly below it.
-    ///
-    /// No payload: the active row is the subject, exactly as `BodyDeleted`'s is.
-    /// A `NodeId` here would be a second answer to "which body" beside
-    /// `Document::active`, and the two would disagree the first time a verb
-    /// button was pressed while a stale id sat in a queued message.
-    BodyDuplicated,
-    /// Merge the active body down into the body directly below it.
-    ///
-    /// No payload, for the reason `BodyDuplicated` gives. May raise a prompt
-    /// first; see `Question::Merge`.
-    BodyMergedDown,
-    /// Go ahead with a merge the prompt asked about.
-    BodyMergeConfirmed,
-    BodyMergeCancelled,
-    /// Split the active body into its loose parts.
-    ///
-    /// No payload, for the reason `BodyDuplicated` gives. Always raises the
-    /// preview card first, because the number of parts is the whole of what
-    /// there is to decide about; see `Question::Split`.
-    BodySplit,
-    /// Go ahead with the split the preview card described.
-    BodySplitConfirmed,
-    BodySplitCancelled,
-    /// `ctrl+G`: wrap the active row in a new folder, in place, no dialog.
-    BodyGrouped,
-    /// `ctrl+shift+G`: dissolve the folder the active row sits in.
-    ///
-    /// The PARENT and not the row, because the active row is always a body and
-    /// a body has nothing to dissolve. That is also what makes the pair
-    /// symmetric: ctrl+G then ctrl+shift+G leaves the document as it was.
-    BodyUngrouped,
-    /// The pointer moved over row `over` while a row is being dragged,
-    /// `fraction` of the way down that row's height.
-    ///
-    /// **A fraction and not a pixel offset**, because which of a row's bands
-    /// the pointer is in is the whole of the gesture and a band is a share of
-    /// the row rather than a number of pixels -- the list is 32 px a row with
-    /// pictures and 22 without. `mouse_area::on_move` hands over a point in the
-    /// row's own space and the panel divides by the height it laid the row out
-    /// at, which is why that height is `Length::Fixed` and not left to the
-    /// content.
-    ///
-    /// Raised only while a drag is armed: the panel attaches no `on_move` at
-    /// all otherwise, so an idle pointer over the list costs nothing.
-    BodyRowDragged {
-        over: usize,
-        fraction: f32,
-    },
-    /// Fold a folder's children away in the panel, or show them again.
-    ///
-    /// Names the folder rather than acting on the active row: the chevron is
-    /// drawn on the folder it belongs to, and a folder is never the active row.
-    FolderCollapseToggled(hani_core::NodeId),
-    /// Delete a folder and everything in it.
-    ///
-    /// **Deliberately not `BodyDeleted` with a folder in it.** The verb row's
-    /// Delete names `Document::active`, which always holds a field, and this
-    /// names a folder -- so no state of the panel, collapsed least of all, can
-    /// make one of them do the other's job. In ZBrush it can, and a user
-    /// reported losing an unrecoverable hour to it.
-    FolderDeleted(hani_core::NodeId),
-    /// Show only this row's subtree, and leave every eye alone.
-    ///
-    /// A view MODE and never a document change: it is `Option<NodeId>` on
-    /// `Hani`, it is passed to `resolve_visibility` as a parameter, and it is
-    /// written nowhere. Entering it on a row that is hidden is the one exception:
-    /// that turns the row's own eye and its ancestors' back on, because
-    /// "show me only this" with nothing on screen is not a mode anyone asked
-    /// for, and *that* part is an ordinary undoable edit.
-    SoloEntered(hani_core::NodeId),
-    /// Leave solo. Escape, `ctrl+alt+comma`, and the header indicator's own
-    /// exit all send this.
-    ///
-    /// It restores nothing, because it changed nothing: every hand-set eye is
-    /// exactly where the user left it. That is the whole reason solo is a mode
-    /// rather than a saved-visibility vector: every shipped version of the
-    /// vector design loses the hand-set set on the way out.
-    SoloExited,
-    /// Push every drawn body apart on screen, or bring them back. A view and
-    /// never an edit; a press on a body while apart selects it and brings
-    /// them back. See `app/explode.rs`.
-    ExplodeToggled,
-    /// Show only the active body, or everything again: solo on the active
-    /// body, from the hierarchy's header. See `app/explode.rs`.
-    SoloActiveToggled,
-    /// Draw every body but the active one see-through and out of reach of
-    /// the pointer, or whole again. See `app/explode.rs`.
-    OthersSeeThroughToggled,
-    /// Show or hide the thumbnail column. Session state, so it must NOT dirty
-    /// the document: nothing about it is written to the file.
-    ThumbnailsToggled,
-    /// Show or hide the mask's tint on the model.
-    ///
-    /// **It governs the TINT and nothing else.** The standing mask card is
-    /// unconditional, so switching this off cannot reach the state "a mask is
-    /// active and nothing on screen says so". It is view state, so it must not
-    /// dirty the document, and it changes no protection and marks no brick
-    /// dirty: the polarity and the strength are uniforms the shader reads.
-    ShowMaskToggled,
-    /// How strongly protection is tinted, 0..1.
-    ///
-    /// A view strength and never a protection strength: see
-    /// [`hani_gpu::Uniforms::mask_tint`].
-    MaskTintChanged(f32),
-    /// The held peek key went down, or came back up.
-    ///
-    /// Kept alongside the toggle rather than replaced by it: it is the faster
-    /// gesture for a momentary look, and the way back for a user who switched
-    /// the tint off and forgot. Two messages rather than one toggle because the
-    /// key repeats while it is held, and a toggle would strobe.
-    MaskPeekStarted,
-    MaskPeekEnded,
     /// One of the studio brush controls. See `app/studio.rs`.
     Studio(StudioMessage),
     /// One of the form tools' controls. See `app/form.rs`.
@@ -2257,10 +1842,6 @@ pub enum Message {
     /// remeshes every body with it and switching it OFF remeshes without. It
     /// changes no voxel and does not dirty the document.
     ShowCavityToggled,
-    /// How finely the next export is meshed. A setting of the application and
-    /// not of the document: it changes no voxel and is not saved with a
-    /// sculpt.
-    ExportDetailChanged(ExportDetail),
     /// Change the key the next parting uses. It changes no voxel.
     KeySettingChanged(KeySetting),
     /// The overhang view's switch and its one setting.
@@ -2301,81 +1882,25 @@ pub enum Message {
     /// end up anywhere, and the answer is one keystroke back rather than a
     /// fence around where it may go.
     CameraFramedOnActive,
-    /// Throw the active body's mask away. The map is MOVED into the history
-    /// entry, so this allocates nothing however large the mask was.
-    MaskCleared,
-    /// Flip which side of the mask is protected. One bool, no bricks, no bytes.
-    MaskInverted,
-    /// Protect the whole body: clear, then invert, as one change.
-    MaskAllApplied,
-    /// Which of the four absolute filters the amount slider drives.
-    MaskFilterChosen(MaskFilter),
-    /// The amount slider moved, to a fraction in `0..=1`.
-    ///
-    /// **Absolute, and re-applied from the mask as it stood when the drag
-    /// began** -- never accumulated. ZBrush's BlurMask is "press repeatedly for
-    /// progressively more blur" and that is its top masking complaint; Maxon's
-    /// own later fix is documented as "absolute rather than accumulative".
-    MaskAmountChanged(f32),
-    /// The amount slider was let go, which commits the whole drag as ONE entry.
-    MaskAmountReleased,
     /// The radius, the strength or the flat middle was let go of, or entered:
     /// it is kept for the next run (`app/tool_own/between_runs.rs`).
     ToolNumberReleased,
-    /// Build a whole mask out of the active body's geometry.
-    ///
-    /// The parameters are NOT carried here: they are the two sliders beside the
-    /// buttons, so a press means "with what is on screen" and the message stays
-    /// the same shape however many recipes there turn out to be.
-    MaskGenerated(MaskGenerator),
-    /// The feature-size slider moved, in MILLIMETRES.
-    ///
-    /// Millimetres and never voxels, which is where this beats ZBrush outright
-    /// rather than matching it: its cavity masking is resolution-relative, so
-    /// the same model at a different subdivision masks differently. A body here
-    /// has one fixed voxel size, so "narrower than 1.5 mm" is stable and means
-    /// something to somebody choosing a nozzle.
-    MaskFeatureChanged(f32),
-    /// The thickness slider moved, in VOXELS.
-    ///
-    /// Voxels and not millimetres, and that is the opposite choice from the one
-    /// above for a real reason: the ceiling is
-    /// [`hani_core::MAX_THICKNESS_VOXELS`], which is a property of the narrow
-    /// band and not of the model, so a millimetre slider would have a maximum
-    /// that moved every time the body was resampled. The millimetres are shown
-    /// beside the number.
-    MaskThicknessChanged(f32),
-    /// Split the active body in two along its mask.
-    ///
-    /// No preview card, unlike [`Message::BodySplit`]: a masked split always
-    /// makes exactly two bodies, so there is nothing a card could tell the user
-    /// that they do not already see in the tint.
-    BodySplitMasked,
-}
-
-/// Which mask a generator button asked for.
-///
-/// Three and not four: the half-space is a DRAG and not a button, because it
-/// needs a plane and the cut tool already has the gesture that makes one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MaskGenerator {
-    /// Concave detail narrower than the feature slider.
-    Cavity,
-    /// Everything flat at that scale: the same pass read the other way.
-    Smoothness,
-    /// Solid material thinner than the thickness slider.
-    Thickness,
-}
-
-impl MaskGenerator {
-    pub const ALL: [MaskGenerator; 3] =
-        [MaskGenerator::Cavity, MaskGenerator::Smoothness, MaskGenerator::Thickness];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            MaskGenerator::Cavity => "Cavity",
-            MaskGenerator::Smoothness => "Smooth",
-            MaskGenerator::Thickness => "Thin",
-        }
-    }
+    /// The bodies and their rows. See `app/outliner.rs`.
+    Outliner(crate::app::OutlinerMessage),
+    /// The hierarchy's three view buttons. See `app/explode.rs`.
+    Explode(crate::app::ExplodeMessage),
+    /// The mask: how it is drawn, its verbs, its filters and its
+    /// generators. See `app/mask_ops.rs`.
+    Mask(crate::app::MaskMessage),
+    /// Another document in this one's place: new, opened, recovered,
+    /// imported. See `app/document_io.rs`.
+    Document(crate::app::DocumentMessage),
+    /// A save, and the cards that ask about one. See `app/saving.rs`.
+    Save(crate::app::SaveMessage),
+    /// An export, and how finely it is meshed. See `app/exporting.rs`.
+    Export(crate::app::ExportMessage),
+    /// The fit test for the parting keys. See `app/fit_test.rs`.
+    FitTest(crate::app::FitTestMessage),
+    /// The voxel size and the size of the print. See `app/working_size.rs`.
+    Size(crate::app::SizeMessage),
 }

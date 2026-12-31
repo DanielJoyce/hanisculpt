@@ -74,8 +74,11 @@ fn on_every_screen(mut look: impl FnMut(&str, &Hani)) {
     let combined = |app: &mut Hani| {
         let workspace = app.desk.now;
         update(app, Message::WorkspaceChosen(Workspace::Transform));
-        update(app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
-        update(app, Message::BodySelected(app.doc.nodes()[0].id));
+        update(
+            app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
+        update(app, Message::Outliner(OutlinerMessage::Selected(app.doc.nodes()[0].id)));
         let below = Message::Boolean(BooleanMessage::WithBelow(hani_core::combine::BoolOp::Add));
         update(app, below);
         let folder = app.doc.nodes().iter().find(|node| !node.is_body()).expect(&app.status).id;

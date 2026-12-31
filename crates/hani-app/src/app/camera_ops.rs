@@ -685,16 +685,19 @@ mod free_camera_tests {
     #[test]
     fn a_body_deleted_does_not_move_the_view() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let (centre, radius) = app.document_ball();
         app.camera.target = centre + Vec3::X * radius * 0.9;
         app.publish_camera();
         let before = app.camera;
         assert_eq!(app.shared.camera_snapshot(), before);
 
-        update(&mut app, Message::BodyDeleted);
+        update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
         if app.question.is_some() {
-            update(&mut app, Message::BodyDeleteConfirmed);
+            update(&mut app, Message::Outliner(OutlinerMessage::DeleteConfirmed));
         }
         assert_eq!(app.doc.body_count(), 1, "{}", app.status);
         let (centre, radius) = app.document_ball();
@@ -892,10 +895,10 @@ mod free_camera_tests {
             app.rebuild_everything();
             app.camera.target = Vec3::ZERO;
             app.publish_camera();
-            update(&mut app, Message::BodySelected(ball));
-            update(&mut app, Message::BodyDeleted);
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(ball)));
+            update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
             if app.question.is_some() {
-                update(&mut app, Message::BodyDeleteConfirmed);
+                update(&mut app, Message::Outliner(OutlinerMessage::DeleteConfirmed));
             }
             assert_eq!(app.doc.body_count(), 1, "{}", app.status);
             let drawn = app.shared.camera_snapshot();
@@ -1027,7 +1030,7 @@ mod free_camera_tests {
         app.camera.orbit_radians(Vec2::new(1.0, 0.3));
         app.publish_camera();
         app.unsaved = false;
-        update(&mut app, Message::NewSculpt);
+        update(&mut app, Message::Document(DocumentMessage::NewSculpt));
         let drawn = cube(&app);
         app.publish_camera();
         assert!(!drawn.is_empty(), "no cube was drawn");

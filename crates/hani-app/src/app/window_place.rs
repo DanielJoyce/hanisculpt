@@ -276,6 +276,7 @@ impl Hani {
 mod tests {
     use super::super::test_support::*;
     use super::*;
+    use crate::app::{DocumentMessage, SaveMessage};
     use proptest::prelude::*;
 
     fn stands(width: f32, height: f32, at: (f32, f32)) -> Stands {
@@ -481,15 +482,14 @@ mod tests {
     #[test]
     fn what_changes_while_a_close_asks_is_kept() {
         let moved = stands(1000.0, 700.0, (333.0, 40.0));
-        for choice in [crate::message::ConfirmChoice::Discard, crate::message::ConfirmChoice::Save]
-        {
+        for choice in [crate::app::ConfirmChoice::Discard, crate::app::ConfirmChoice::Save] {
             let mut app = app_of_its_own();
             let [one, two] = ["one", "two"].map(|name| {
                 let folder = app.places.data_file(name).expect("a data folder");
                 std::fs::create_dir_all(&folder).expect("a folder");
                 folder
             });
-            update(&mut app, Message::SaveChosen(Some(one.join("a.hani"))));
+            update(&mut app, Message::Save(SaveMessage::Chosen(Some(one.join("a.hani")))));
             drop(app.settle_saves());
             app.last_folder.used(&two.join("p.png"));
             say(&mut app, stands(1200.0, 900.0, (50.0, 40.0)));
@@ -497,12 +497,12 @@ mod tests {
             update(&mut app, Message::CloseRequested(window::Id::unique()));
             assert!(app.confirm.is_some());
             say(&mut app, moved);
-            update(&mut app, Message::ConfirmAnswered(choice));
+            update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(choice)));
             drop(app.settle_saves());
             assert!(app.is_leaving(), "{choice:?}");
             let kept = Settings::load(&app.places);
             assert_eq!(kept.get(&WINDOW).expect("a place").at, moved.at, "{choice:?}");
-            let saved_last = choice == crate::message::ConfirmChoice::Save;
+            let saved_last = choice == crate::app::ConfirmChoice::Save;
             let folder = kept.get(&crate::settings::LAST_FOLDER);
             assert_eq!(folder, Some(if saved_last { one } else { two }), "{choice:?}");
         }
@@ -525,19 +525,22 @@ mod tests {
             folder
         };
         let (saved, opened) = (folder(&app, "saved"), folder(&app, "opened"));
-        update(&mut app, Message::SaveChosen(Some(saved.join("a.hani"))));
+        update(&mut app, Message::Save(SaveMessage::Chosen(Some(saved.join("a.hani")))));
         drop(app.settle_saves());
         assert_eq!(app.last_folder.there(), Some(saved.clone()));
         std::fs::copy(saved.join("a.hani"), opened.join("b.hani")).expect("a copy");
         app.unsaved = false;
-        update(&mut app, Message::OpenChosen(Some(opened.join("b.hani"))));
+        update(
+            &mut app,
+            Message::Document(DocumentMessage::OpenChosen(Some(opened.join("b.hani")))),
+        );
         assert_eq!(app.last_folder.there(), Some(opened.clone()), "{}", app.status);
 
         let net = app.places.state_file("autosave.hani").expect("a state folder");
         std::fs::create_dir_all(net.parent().expect("a folder")).expect("a state folder");
         std::fs::copy(saved.join("a.hani"), &net).expect("a net");
         app.net = crate::app::net::Net::offering(net);
-        update(&mut app, Message::RecoverAutosave);
+        update(&mut app, Message::Document(DocumentMessage::RecoverAutosave));
         assert!(app.status.contains("recovered"), "{}", app.status);
         assert_eq!(app.last_folder.there(), Some(opened));
     }

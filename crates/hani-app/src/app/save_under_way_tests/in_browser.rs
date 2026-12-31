@@ -91,7 +91,7 @@ impl Browser {
 
     /// Whether *New* asks before it takes the sculpt.
     fn new_asks(&mut self) -> bool {
-        self.it.send(Message::NewSculpt);
+        self.it.send(Message::Document(DocumentMessage::NewSculpt));
         self.it.run();
         self.it.app.confirm.is_some()
     }
@@ -161,11 +161,13 @@ fn replacers(folder: &Scratch) -> Vec<Message> {
     let other = folder.join("other.hani");
     with_ball(6.0).save_project(&other);
     vec![
-        Message::NewSculpt,
-        Message::ResetSphere,
-        Message::OpenRecent(other.clone()),
-        Message::OpenChosen(Some(other)),
-        Message::ImportLoaded(crate::message::ImportPayload::new(Ok(imported_with(None)))),
+        Message::Document(DocumentMessage::NewSculpt),
+        Message::Document(DocumentMessage::ResetSphere),
+        Message::Document(DocumentMessage::OpenRecent(other.clone())),
+        Message::Document(DocumentMessage::OpenChosen(Some(other))),
+        Message::Document(DocumentMessage::ImportLoaded(crate::app::ImportPayload::new(Ok(
+            imported_with(None),
+        )))),
         fetched(),
     ]
 }
@@ -186,7 +188,7 @@ fn a_kept_sculpt_that_arrives_on_the_workbench_goes_in_the_models_place() {
         assert_eq!(app.confirm.is_some(), changed, "{}", app.status);
         if changed {
             assert!(app.unsaved && app.project_path.is_none(), "the model was replaced unasked");
-            browser.tell(Message::ConfirmAnswered(ConfirmChoice::Discard));
+            browser.tell(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
         }
         assert_eq!(browser.name(), Some("Kept"), "{}", browser.status());
     }
@@ -220,7 +222,7 @@ fn nothing_replaces_a_sculpt_the_browser_has_not_kept_yet() {
                 assert!(browser.unsaved() && browser.it.starred(), "{message:?}");
                 assert_eq!(browser.status(), "could not save Mine in this browser: over quota");
                 assert_eq!(browser.name(), None, "a refused store named the sculpt");
-                browser.tell(Message::NewSculpt);
+                browser.tell(Message::Document(DocumentMessage::NewSculpt));
                 assert_eq!(browser.it.app.confirm, Some(PendingAction::NewSculpt));
             }
         }
@@ -241,7 +243,7 @@ fn what_is_done_while_the_browser_keeps_a_sculpt_is_asked_about() {
         browser.answer_and_run("Mine", Ok(()));
         assert_eq!(browser.work(), work, "{message:?} took the later stroke");
         assert!(browser.it.app.confirm.is_some(), "{message:?} did not ask");
-        browser.tell(Message::ConfirmAnswered(ConfirmChoice::Cancel));
+        browser.tell(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Cancel)));
         assert!(browser.unsaved(), "{message:?}: Cancel marked it saved");
         assert_eq!(browser.work(), work, "{message:?}");
     }
@@ -264,7 +266,7 @@ fn the_prompts_save_looks_again_at_what_changed() {
     {
         let mut browser = Browser::new("store-and-go-on");
         let work = browser.work();
-        browser.tell(Message::NewSculpt);
+        browser.tell(Message::Document(DocumentMessage::NewSculpt));
         drop(browser.it.app.shelf_save_and_go_on());
         drop(browser.it.app.shelf_save_and_go_on());
         assert_eq!(browser.it.app.saves.waiting(), 0, "the second press asked for another");
@@ -272,7 +274,9 @@ fn the_prompts_save_looks_again_at_what_changed() {
         match meanwhile {
             // As work begun before the prompt and landing under it leaves it.
             Meanwhile::Changed => browser.it.app.unsaved = true,
-            Meanwhile::Cancelled => browser.tell(Message::ConfirmAnswered(ConfirmChoice::Cancel)),
+            Meanwhile::Cancelled => {
+                browser.tell(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Cancel)))
+            }
             Meanwhile::Nothing | Meanwhile::Refused => {}
         }
         let refused = meanwhile == Meanwhile::Refused;
@@ -292,14 +296,14 @@ fn the_prompts_save_looks_again_at_what_changed() {
 fn discard_waits_for_the_browser() {
     let mut browser = Browser::new("store-then-discard");
     let work = browser.work();
-    browser.tell(Message::NewSculpt);
+    browser.tell(Message::Document(DocumentMessage::NewSculpt));
     drop(browser.it.app.shelf_save_and_go_on());
-    browser.it.send(Message::ConfirmAnswered(ConfirmChoice::Discard));
+    browser.it.send(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     assert_eq!(browser.work(), work, "it went before the browser answered");
     browser.answer_and_run("Sculpt", Err(OVER_QUOTA));
     assert_eq!(browser.work(), work);
     assert!(browser.unsaved() && browser.it.app.confirm.is_some(), "{}", browser.status());
-    browser.tell(Message::ConfirmAnswered(ConfirmChoice::Discard));
+    browser.tell(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     assert_ne!(browser.work(), work, "Discard did not go on");
 }
 
@@ -321,7 +325,7 @@ fn two_stores_are_one_after_the_other() {
         // does not lose it.
         drop(browser.it.app.settle_saves());
         assert!(browser.it.app.saves.under_way(), "{case}: a store was dropped for the wait");
-        browser.it.send(Message::NewSculpt);
+        browser.it.send(Message::Document(DocumentMessage::NewSculpt));
         // Not its turn, so nobody's answer.
         browser.answer("Two", Ok(()));
         assert!(browser.unsaved(), "{case}: an answer out of turn was taken");
@@ -552,7 +556,7 @@ fn a_save_writes_unasked_only_over_what_the_document_is_kept_as() {
     assert!(!browser.writes_over(), "deleted, and what has the name now is another's");
     browser.answer("Mine", Ok(()));
 
-    browser.tell(Message::OpenRecent(file));
+    browser.tell(Message::Document(DocumentMessage::OpenRecent(file)));
     assert_eq!(browser.name(), None, "a file from the computer is kept here");
     drop(browser.it.app.shelf_save());
     assert!(!browser.writes_over(), "a file from the computer may write over a sculpt");
@@ -562,7 +566,7 @@ fn a_save_writes_unasked_only_over_what_the_document_is_kept_as() {
     drop(browser.it.app.shelf_save());
     assert!(browser.writes_over(), "a sculpt off the shelf is asked about");
     browser.answer("Kept", Ok(()));
-    browser.tell(Message::NewSculpt);
+    browser.tell(Message::Document(DocumentMessage::NewSculpt));
     browser.store("Kept");
     assert!(!browser.writes_over(), "the last document's name passed to the next");
 }
@@ -622,7 +626,7 @@ fn what_waited_for_the_save_waits_for_the_question() {
         let mut browser = Browser::new("store-taken-and-go-on");
         browser.it.app.project_path = Some(PathBuf::from("Mine.hani"));
         let work = browser.work();
-        browser.tell(Message::NewSculpt);
+        browser.tell(Message::Document(DocumentMessage::NewSculpt));
         drop(browser.it.app.shelf_save_and_go_on());
         browser.taken("Mine");
         assert_eq!(browser.it.app.confirm, Some(PendingAction::NewSculpt), "{reply}");
@@ -818,7 +822,7 @@ fn a_replace_that_cannot_begin_drops_what_waited() {
     let mut browser = Browser::new("replace-not-begun");
     let work = browser.work();
     browser.store("Mine");
-    browser.it.send(Message::NewSculpt);
+    browser.it.send(Message::Document(DocumentMessage::NewSculpt));
     browser.taken("Mine");
     let ceiling = std::mem::replace(&mut browser.it.app.ceiling, 1);
     browser.tell(Message::Shelf(ShelfMessage::ReplaceTaken));
@@ -838,7 +842,7 @@ fn cancel_drops_what_waited_with_another_save_still_out() {
     let work = browser.work();
     browser.store("One");
     browser.store("Two");
-    browser.it.send(Message::NewSculpt);
+    browser.it.send(Message::Document(DocumentMessage::NewSculpt));
     // Not `taken`, which would let the second store go by.
     browser.tell(is_taken("One"));
     browser.tell(Message::Shelf(ShelfMessage::NameAgain));
@@ -859,7 +863,7 @@ fn two_names_that_are_taken_are_both_asked_about() {
     let work = browser.work();
     browser.store("One");
     browser.store("Two");
-    browser.it.send(Message::NewSculpt);
+    browser.it.send(Message::Document(DocumentMessage::NewSculpt));
     // Not `taken`, which would let the second store go by.
     browser.tell(is_taken("One"));
     browser.tell(is_taken("Two"));
@@ -990,11 +994,11 @@ fn a_copy_the_store_no_longer_has_opens_unsaved() {
                 browser.tell(arrival());
                 assert!(browser.it.app.confirm.is_some(), "the fixture needs a question");
                 browser.deleted("Kept");
-                browser.tell(Message::ConfirmAnswered(ConfirmChoice::Discard));
+                browser.tell(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
             }
         }
         if browser.it.app.confirm.is_some() {
-            browser.tell(Message::ConfirmAnswered(ConfirmChoice::Discard));
+            browser.tell(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
         }
         let has_it = matches!(meanwhile, Nothing | Refused | AnotherStored);
         assert_eq!(browser.it.app.document_name(), "Kept.hani", "{meanwhile:?}");
@@ -1011,7 +1015,7 @@ fn a_copy_the_store_no_longer_has_opens_unsaved() {
 fn what_waits_for_a_save_says_that_it_waits() {
     let mut browser = Browser::new("says-it-waits");
     browser.store("One");
-    browser.it.send(Message::NewSculpt);
+    browser.it.send(Message::Document(DocumentMessage::NewSculpt));
     assert_eq!(browser.status(), "waiting for One to be saved");
     browser.store("Two");
     browser.answer("One", Ok(()));

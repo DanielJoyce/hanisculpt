@@ -87,7 +87,7 @@ fn a_net_recover_refuses_with_every_name_taken_is_not_written_over() {
 
     let mut app = app_over(places);
     assert_eq!(app.status, "an autosave from a previous session is in File > Recover");
-    update(&mut app, Message::RecoverAutosave);
+    update(&mut app, Message::Document(DocumentMessage::RecoverAutosave));
     let tail = format!(
         "; left as {}; autosaving to {}",
         crate::files::shown_path(&net),
@@ -182,7 +182,7 @@ fn a_folder_that_cannot_be_written_offers_the_net_that_reads_and_writes_none() {
         )
     );
     assert!(app.offers_a_net());
-    update(&mut app, Message::RecoverAutosave);
+    update(&mut app, Message::Document(DocumentMessage::RecoverAutosave));
     assert_eq!(app.status, "recovered the autosave; save it somewhere");
     stroke_and_autosave(&mut app);
     assert_file_holds(&net, &bytes, "the refused net was written over");
@@ -274,7 +274,7 @@ fn the_next_start_offers_the_net_written_beside() {
             crate::files::shown_path(&net.with_file_name("autosave-3.hani"))
         )
     );
-    update(&mut second, Message::RecoverAutosave);
+    update(&mut second, Message::Document(DocumentMessage::RecoverAutosave));
     assert_eq!(second.status, "recovered the autosave; save it somewhere");
     drop(second);
 
@@ -293,7 +293,7 @@ fn the_next_start_offers_the_net_written_beside() {
     );
     assert_file_holds(&freed, &bytes, "the net set aside, or the one beside it");
     assert_file_holds(&beside(&net), &written, "the net set aside, or the one beside it");
-    update(&mut third, Message::RecoverAutosave);
+    update(&mut third, Message::Document(DocumentMessage::RecoverAutosave));
     assert_eq!(third.status, "recovered the autosave; save it somewhere");
 }
 
@@ -511,7 +511,7 @@ fn a_net_that_will_not_open_at_recover_is_kept_and_said_to_be() {
         eprintln!("skipped: a file of mode 000 opens here (run as root?)");
         return;
     }
-    update(&mut app, Message::RecoverAutosave);
+    update(&mut app, Message::Document(DocumentMessage::RecoverAutosave));
     let kept = net.with_file_name("autosave-unreadable-1.hani");
     let tail = format!("; kept as {}", crate::files::shown_path(&kept));
     assert!(

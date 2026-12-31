@@ -83,7 +83,7 @@ fn work_done_while_an_update_installs_is_asked_about_and_cancel_stays() {
     assert!(!ends(&mut app), "the window closed on work in no file");
     assert!(asks(&app), "it did not ask");
     assert_eq!(started.get(), 0, "the new build was started before the answer");
-    assert!(!closes(&mut app, Message::ConfirmAnswered(ConfirmChoice::Cancel)));
+    assert!(!closes(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Cancel))));
     assert!(app.confirm.is_none() && app.document_unsaved() && net.is_file());
     assert_eq!(digest(&app), before, "Cancel changed the document");
     assert_eq!(started.get(), 0, "Cancel started the new build");
@@ -95,7 +95,7 @@ fn work_done_while_an_update_installs_is_asked_about_and_cancel_stays() {
     assert!(!closes(&mut app, Message::UpdateInstallRequested(Id::unique())));
     assert!(asks(&app), "the second press did not ask");
     assert_eq!(app.update_in_place(), Some("build 2"), "it installs a second time");
-    assert!(closes(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard)));
+    assert!(closes(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard))));
     assert_eq!(started.get(), 1);
 }
 
@@ -109,7 +109,8 @@ fn a_restart_does_not_take_away_the_words_of_an_export_that_failed() {
     let gone = scratch.join("gone");
     std::fs::create_dir(&gone).expect("a folder");
     let hold = app.long_work.hold_the_next();
-    let chosen = Message::ExportChosen(ExportFormat::Stl, Some(gone.join("model.stl")));
+    let chosen =
+        Message::Export(ExportMessage::Chosen(ExportFormat::Stl, Some(gone.join("model.stl"))));
     update(&mut app, chosen);
     std::fs::remove_dir(&gone).expect("the folder goes");
     assert!(!ends(&mut app) && started.get() == 0, "it did not wait for the export");
@@ -143,7 +144,7 @@ fn the_new_build_offers_the_net_a_restart_leaves() {
     });
 
     assert!(!ends(&mut app) && asks(&app), "it did not ask");
-    assert!(closes(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard)));
+    assert!(closes(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard))));
     assert_eq!(*offered.borrow(), [Some(net.clone())], "the new build does not offer the net");
     assert_file_holds(&net, &bytes, "the net");
 }
@@ -160,7 +161,7 @@ fn save_at_the_restarts_prompt_saves_and_then_starts_the_new_build() {
     let work = digest(&app);
 
     assert!(!ends(&mut app) && asks(&app), "it did not ask");
-    let closed = closes(&mut app, Message::ConfirmAnswered(ConfirmChoice::Save));
+    let closed = closes(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save)));
 
     assert!(closed, "the window stays: {}", app.status);
     assert_eq!(started.get(), 1, "the new build was not started: {}", app.status);
@@ -185,7 +186,7 @@ fn a_restart_with_nothing_new_to_ask_about_goes_straight_on() {
     let net = work(&mut app);
     update(&mut app, Message::UpdateInstallRequested(Id::unique()));
     assert!(asks(&app), "the first press did not ask");
-    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+    update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     assert!(ends(&mut app), "it asked again about what was let go");
     assert!(net.is_file(), "the net of the work went");
 }
@@ -201,7 +202,7 @@ fn a_new_build_that_will_not_start_leaves_the_window_and_its_claim() {
         Box::new(|_| Err(Refused { error: std::io::ErrorKind::PermissionDenied.into(), tries: 3 }));
     ends(&mut app);
 
-    assert!(!closes(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard)));
+    assert!(!closes(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard))));
     let said = "build 2 is installed, but starting it failed after 3 tries (permission denied). \
                 This window is still the old build; close it and start HaniSculpt again";
     assert_eq!(app.status, said);
@@ -214,7 +215,7 @@ fn a_new_build_that_will_not_start_leaves_the_window_and_its_claim() {
     // And it is there to try again.
     app.restart.start = Box::new(|_| Ok(()));
     update(&mut app, Message::UpdateInstallRequested(Id::unique()));
-    assert!(closes(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard)));
+    assert!(closes(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard))));
 }
 
 /// An install that is refused installs nothing and asks nothing, and the
@@ -250,11 +251,11 @@ fn a_question_that_is_up_when_the_install_ends_stands() {
     let scratch = Scratch::new("restart-question-up");
     let (mut app, started) = installing(&scratch);
     work(&mut app);
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
     assert_eq!(app.confirm, Some(PendingAction::NewSculpt));
     assert!(!ends(&mut app));
     assert_eq!(app.confirm, Some(PendingAction::NewSculpt), "the question was changed");
-    assert!(!closes(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard)));
+    assert!(!closes(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard))));
     assert_eq!((started.get(), app.update_in_place()), (0, Some("build 2")));
 }
 
@@ -291,8 +292,8 @@ fn a_new_build_that_was_started_is_not_started_again() {
     app.project_path = Some(scratch.join("a.hani"));
     work(&mut app);
     assert!(!ends(&mut app) && asks(&app), "it did not ask");
-    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Cancel));
-    let save = app.update(Message::SaveRequested);
+    update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Cancel)));
+    let save = app.update(Message::Save(SaveMessage::Requested));
     let first = app.update(Message::UpdateInstallRequested(Id::unique()));
     let second = app.update(Message::UpdateInstallRequested(Id::unique()));
     assert_eq!((app.saves.held().len(), started.get()), (2, 0), "the presses did not wait");
@@ -355,14 +356,14 @@ fn an_answer_to_open_is_not_an_answer_to_the_restart() {
     let (mut app, started) = installing(&scratch);
     work(&mut app);
     // The chooser's own task is let fall: it is still up.
-    drop(app.update(Message::OpenRequested));
+    drop(app.update(Message::Document(DocumentMessage::OpenRequested)));
     assert_eq!(app.confirm, Some(PendingAction::Open));
-    drop(app.update(Message::ConfirmAnswered(ConfirmChoice::Discard)));
+    drop(app.update(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard))));
 
     assert!(!ends(&mut app), "the window closed on Open's answer");
     assert!(asks(&app), "it did not ask");
     assert_eq!(started.get(), 0);
-    assert!(!closes(&mut app, Message::ConfirmAnswered(ConfirmChoice::Cancel)));
+    assert!(!closes(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Cancel))));
     assert!(app.the_answer_stands(LetGoFor::AFile), "Open's answer was taken");
 }
 
@@ -374,7 +375,7 @@ fn an_answer_to_the_restart_is_not_an_answer_to_open() {
     with_an_update(&mut app, &scratch);
     work(&mut app);
     update(&mut app, Message::UpdateInstallRequested(Id::unique()));
-    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+    update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     assert!(matches!(app.restart.install, Install::UnderWay { .. }), "{}", app.status);
     let before = digest(&app);
 
@@ -560,7 +561,11 @@ fn a_quit_while_an_update_installs_starts_nothing() {
                 assert!(!ends(&mut app), "{case}: the install's end closed the window");
             }
             assert!(matches!(app.confirm, Some(PendingAction::Quit(_))), "{case}");
-            assert!(closes(&mut app, Message::ConfirmAnswered(choice)), "{case}: {}", app.status);
+            assert!(
+                closes(&mut app, Message::Save(SaveMessage::ConfirmAnswered(choice))),
+                "{case}: {}",
+                app.status
+            );
             if !early {
                 assert!(!ends(&mut app), "{case}: closed twice");
             }

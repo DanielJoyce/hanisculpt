@@ -63,7 +63,7 @@ impl Running {
     }
 
     fn save_to(&mut self, path: &Path) {
-        self.send(Message::SaveChosen(Some(path.to_path_buf())));
+        self.send(Message::Save(SaveMessage::Chosen(Some(path.to_path_buf()))));
     }
 
     /// Run every task there is, and those of the messages they answer with.
@@ -187,9 +187,9 @@ fn a_quit_and_an_open_wait_for_the_save() {
     for message in [
         Message::CloseRequested(id),
         Message::UpdateInstalled(id, Ok(2)),
-        Message::OpenRecent(other.path.clone()),
-        Message::OpenChosen(Some(other.path.clone())),
-        Message::NewSculpt,
+        Message::Document(DocumentMessage::OpenRecent(other.path.clone())),
+        Message::Document(DocumentMessage::OpenChosen(Some(other.path.clone()))),
+        Message::Document(DocumentMessage::NewSculpt),
     ] {
         let mut it = Running::new("save-then-go");
         let path = it.path.clone();
@@ -220,7 +220,7 @@ fn a_quit_and_an_open_do_not_follow_a_save_that_fails() {
     let other = Scratch::new("save-fails-then-open");
     let other = other.join("other.hani");
     app().save_project(&other);
-    for message in [Message::CloseRequested(id), Message::NewSculpt] {
+    for message in [Message::CloseRequested(id), Message::Document(DocumentMessage::NewSculpt)] {
         let mut it = Running::new("save-fails-then-go");
         let path = it.path.clone();
         let work = digest(&it.app);
@@ -228,7 +228,7 @@ fn a_quit_and_an_open_do_not_follow_a_save_that_fails() {
         it.save_to(&path);
         it.send(message.clone());
         // A file chosen waits as well.
-        it.send(Message::OpenChosen(Some(other.clone())));
+        it.send(Message::Document(DocumentMessage::OpenChosen(Some(other.clone()))));
         block_the_rename(&path);
         drop(held);
         it.run();
@@ -296,8 +296,8 @@ fn save_and_close_closes_after_the_save() {
     let id = iced::window::Id::unique();
     it.send(Message::CloseRequested(id));
     let held = HeldBack::of(&it.app);
-    it.send(Message::ConfirmAnswered(ConfirmChoice::Save));
-    it.send(Message::ConfirmAnswered(ConfirmChoice::Save));
+    it.send(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save)));
+    it.send(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save)));
 
     assert_eq!(it.app.confirm, Some(PendingAction::Quit(id)), "it went on before the save");
     assert_eq!(it.app.saves.waiting(), 0, "the second press asked for a second save");
@@ -316,7 +316,7 @@ fn save_and_close_asks_about_what_came_after_the_press() {
     let id = iced::window::Id::unique();
     it.send(Message::CloseRequested(id));
     let held = HeldBack::of(&it.app);
-    it.send(Message::SavedThenContinue(Some(path.clone())));
+    it.send(Message::Save(SaveMessage::ThenContinue(Some(path.clone()))));
     // As work begun before the prompt and landing under it leaves it.
     it.app.unsaved = true;
     drop(held);
@@ -337,11 +337,11 @@ fn save_and_close_can_be_cancelled_and_can_fail() {
         let id = iced::window::Id::unique();
         it.send(Message::CloseRequested(id));
         let held = HeldBack::of(&it.app);
-        it.send(Message::SavedThenContinue(Some(path.clone())));
+        it.send(Message::Save(SaveMessage::ThenContinue(Some(path.clone()))));
         if fails {
             block_the_rename(&path);
         } else {
-            it.send(Message::ConfirmAnswered(ConfirmChoice::Cancel));
+            it.send(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Cancel)));
         }
         drop(held);
         it.run();
@@ -362,8 +362,8 @@ fn the_last_save_of_a_file_is_what_it_holds() {
     let held = HeldBack::of(&it.app);
     it.save_to(&path);
     it.change();
-    it.send(Message::SaveRequested);
-    it.send(Message::SaveRequested);
+    it.send(Message::Save(SaveMessage::Requested));
+    it.send(Message::Save(SaveMessage::Requested));
     assert_eq!(it.app.saves.waiting(), 1, "one save of the file is enough to wait");
     let last = digest(&it.app);
     drop(held);
@@ -492,17 +492,26 @@ fn a_choice_that_waited_for_a_save_asks_about_what_was_done_since() {
     let other = folder.join("other.hani");
     app().save_project(&other);
     for changed in [false, true] {
-        let mesh = crate::message::ImportPayload::new(Ok(imported_with(None)));
+        let mesh = crate::app::ImportPayload::new(Ok(imported_with(None)));
         let roads = [
-            (Message::OpenRequested, Message::OpenChosen(Some(other.clone()))),
-            (Message::ImportRequested, Message::ImportLoaded(mesh)),
+            (
+                Message::Document(DocumentMessage::OpenRequested),
+                Message::Document(DocumentMessage::OpenChosen(Some(other.clone()))),
+            ),
+            (
+                Message::Document(DocumentMessage::ImportRequested),
+                Message::Document(DocumentMessage::ImportLoaded(mesh)),
+            ),
         ];
         for (ask, choice) in roads {
             let mut it = Running::new("save-then-choice");
             let path = it.path.clone();
             // Not `send`, which would put up the chooser.
             update(&mut it.app, ask);
-            update(&mut it.app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+            update(
+                &mut it.app,
+                Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)),
+            );
             let documents = it.app.documents;
             let held = HeldBack::of(&it.app);
             it.save_to(&path);
@@ -654,7 +663,7 @@ fn a_change_with_no_room_beside_a_save_waits_for_it() {
 
         // Room for a second body with none of the copies.
         with_ceiling(&mut it.app, before * 2 + before / 2);
-        it.send(Message::BodyDuplicated);
+        it.send(Message::Outliner(OutlinerMessage::Duplicated));
         assert!(waited_for.load(Ordering::Acquire), "the copy was made beside the save's");
         let copies = it.app.saves.copies_held();
         assert!(charged(&it.app) + copies <= it.app.ceiling, "{saves} saves: {copies}");
@@ -683,9 +692,9 @@ fn a_change_does_not_wait_for_the_disk_behind_a_second_save() {
         it.save_to(&path);
         it.app.saves.wait_for_the_copies();
         if left {
-            it.send(Message::NewSculpt);
+            it.send(Message::Document(DocumentMessage::NewSculpt));
             closing::a_long_wait(&mut it);
-            it.send(Message::WaitAnswered(crate::message::WaitChoice::GoOn));
+            it.send(Message::Save(SaveMessage::WaitAnswered(crate::app::WaitChoice::GoOn)));
         }
         it.change();
         it.save_to(&path);
@@ -757,12 +766,12 @@ fn a_save_waited_for_by_a_change_can_fail() {
             it.save_to(&second);
         }
         with_ceiling(&mut it.app, before * 2 + before / 2);
-        it.send(Message::BodyDuplicated);
+        it.send(Message::Outliner(OutlinerMessage::Duplicated));
         assert!(charged(&it.app) > before, "{}", it.app.status);
         let copies = it.app.saves.copies_held();
         assert!(charged(&it.app) + copies <= it.app.ceiling, "{saves} saves: {copies}");
         let work = digest(&it.app);
-        it.send(Message::NewSculpt);
+        it.send(Message::Document(DocumentMessage::NewSculpt));
         assert!(it.app.confirm.is_none(), "asked before the failure was told");
         it.run();
         assert!(it.app.status.contains("could not replace "), "{}", it.app.status);
@@ -799,7 +808,7 @@ fn an_autosave_that_fails_does_not_take_the_place_of_a_failed_save() {
     }
 
     // They go on to something else.
-    it.send(Message::BodyDuplicated);
+    it.send(Message::Outliner(OutlinerMessage::Duplicated));
     assert_ne!(it.app.status, said);
     interval_and_pause_gone_by(&mut it.app);
     it.send(Message::Wake);

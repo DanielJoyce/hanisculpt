@@ -386,7 +386,7 @@ mod swap_site_tests {
                     let mut volume = Volume::new(app.doc.voxel_size());
                     volume.seed_sphere(Vec3::ZERO, 12.0);
                     volume.mark_everything_dirty();
-                    app.adopt_import(crate::message::Imported {
+                    app.adopt_import(crate::app::document_io::Imported {
                         volume,
                         source: std::path::PathBuf::from("fixture.stl"),
                         report: hani_core::voxelise::VoxeliseReport::default(),
@@ -436,7 +436,10 @@ mod rebuild_tests {
     #[test]
     fn rebuilding_the_view_packs_the_pool_without_dropping_solo() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let cube = app.doc.active();
         app.solo = Some(cube);
         // Clear whatever is pending, so the assertions below are about THIS

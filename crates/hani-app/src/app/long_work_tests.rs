@@ -18,9 +18,12 @@ use super::super::test_support::*;
 use super::super::workbench::Piece;
 use super::super::{BrushKind, DragKind, Tool};
 use super::*;
+use crate::app::{
+    ConfirmChoice, DocumentMessage, MaskMessage, OutlinerMessage, SaveMessage, SizeMessage,
+};
 use crate::message::{
-    ConfirmChoice, LayersMessage, MeasureMessage, Message, PaintingMessage, PointerButton,
-    PointerEvent, SmoothBodyMessage, WorkbenchMessage,
+    LayersMessage, MeasureMessage, Message, PaintingMessage, PointerButton, PointerEvent,
+    SmoothBodyMessage, WorkbenchMessage,
 };
 use crate::viewport::DrawnForTests;
 
@@ -41,10 +44,10 @@ pub(super) fn two_bodies() -> Hani {
     stroke(&mut app, 0.0);
     update(&mut app, Message::ToolChanged(Tool::Sculpt));
     update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
-    update(&mut app, Message::BodyDuplicated);
+    update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
     // The two are in one place, and there a press is the first body's.
     let first = another(&app);
-    update(&mut app, Message::BodySelected(first));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
     stroke(&mut app, 30.0);
     assert_eq!(app.doc.body_count(), 2, "{}", app.status);
     let all = app.doc.totals();
@@ -111,7 +114,7 @@ pub(super) fn drawn(app: &Hani) -> BTreeMap<(NodeId, BrickCoord), Vec<u8>> {
 /// A resample to [`COARSER`] begun, its worker held.
 fn resampling(app: &mut Hani) -> Hold {
     let hold = app.long_work.hold_the_next();
-    update(app, Message::Resample(COARSER));
+    update(app, Message::Size(SizeMessage::Resample(COARSER)));
     assert!(app.long_work.is_running(), "it was not begun: {}", app.status);
     hold
 }
@@ -173,13 +176,13 @@ pub(super) fn bench(app: &mut Hani, message: WorkbenchMessage) {
 
 /// The two long works there are.
 fn both() -> [Message; 2] {
-    [Message::Resample(COARSER), Message::SmoothBody(SmoothBodyMessage::Applied)]
+    [Message::Size(SizeMessage::Resample(COARSER)), Message::SmoothBody(SmoothBodyMessage::Applied)]
 }
 
 const THROWN_AWAY: &str = "not resampled: the model changed while it was being resampled";
 
 /// The resample beside the window leaves the document the one done in one
-/// go leaves (what `Message::Resample` did before issue 460), to the bit:
+/// go leaves (what `SizeMessage::Resample` did before issue 460), to the bit:
 /// every body, its field, mask and paint, the rows, and every mesh the
 /// renderer is given. With a thread and, as in the browser, without; and the
 /// status line says the same things in the same order.
@@ -199,7 +202,7 @@ fn the_document_is_the_one_a_resample_in_one_go_leaves() {
         app.shared.take_pool_reset_for_tests();
         app.unsaved = false;
         let before = in_a_file(&app);
-        update(&mut app, Message::Resample(COARSER));
+        update(&mut app, Message::Size(SizeMessage::Resample(COARSER)));
         assert_eq!(app.status, "resampling to 0.500 mm", "threads: {threads}");
         assert_same_bytes(&in_a_file(&app), &before, "the document before it lands");
         settle_long_work(&mut app);
@@ -221,7 +224,7 @@ fn the_document_is_the_one_a_resample_in_one_go_leaves() {
 fn a_click_before_the_frame_finds_what_was_done_at_once_in_place() {
     let mut app = two_bodies();
     app.long_work.threads = false;
-    update(&mut app, Message::Resample(COARSER));
+    update(&mut app, Message::Size(SizeMessage::Resample(COARSER)));
     assert!(app.long_work.is_running(), "it was not begun: {}", app.status);
     stroke(&mut app, 0.0);
     assert!(!app.long_work.is_running(), "it waits: {}", app.status);
@@ -286,8 +289,8 @@ fn what_a_body_keeps_of_its_mask_and_paint_is_right_when_it_lands() {
 
         for body in [app.doc.active(), another(&app)] {
             // The two are in one place: alone, a press is this one's.
-            update(&mut app, Message::BodySelected(body));
-            update(&mut app, Message::SoloEntered(body));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(body)));
+            update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(body)));
             update(&mut app, Message::ToolChanged(Tool::Mask));
             stroke(&mut app, -30.0);
             update(&mut app, Message::ToolChanged(Tool::Sculpt));
@@ -310,7 +313,7 @@ fn a_change_to_any_body_while_it_runs_throws_the_resample_away() {
     let changes: [(&str, Change); 11] = [
         ("a stroke", |app| stroke(app, -30.0)),
         ("an undo", |app| update(app, Message::Undo)),
-        ("the mask alone", |app| update(app, Message::MaskAllApplied)),
+        ("the mask alone", |app| update(app, Message::Mask(MaskMessage::AllApplied))),
         ("the paint alone", |app| {
             update(app, Message::BrushKindChanged(BrushKind::Paint));
             update(app, Message::Painting(PaintingMessage::Colour([10, 200, 30])));
@@ -318,30 +321,30 @@ fn a_change_to_any_body_while_it_runs_throws_the_resample_away() {
         }),
         ("the body not in hand", |app| {
             let active = app.doc.active();
-            update(app, Message::BodySelected(another(app)));
-            update(app, Message::MaskAllApplied);
-            update(app, Message::BodySelected(active));
+            update(app, Message::Outliner(OutlinerMessage::Selected(another(app))));
+            update(app, Message::Mask(MaskMessage::AllApplied));
+            update(app, Message::Outliner(OutlinerMessage::Selected(active)));
         }),
-        ("a body added", |app| update(app, Message::BodyDuplicated)),
+        ("a body added", |app| update(app, Message::Outliner(OutlinerMessage::Duplicated))),
         ("a body deleted", |app| {
-            update(app, Message::BodyDeleted);
+            update(app, Message::Outliner(OutlinerMessage::Deleted));
             assert_eq!(app.doc.body_count(), 1, "{}", app.status);
         }),
         ("the rows in another order", |app| {
             let row = app.doc.nodes()[0].id;
-            update(app, Message::BodySelected(row));
+            update(app, Message::Outliner(OutlinerMessage::Selected(row)));
             for (over, fraction) in [(0, 0.5), (1, 0.9)] {
-                update(app, Message::BodyRowDragged { over, fraction });
+                update(app, Message::Outliner(OutlinerMessage::RowDragged { over, fraction }));
             }
             button_up(app);
             assert_eq!(app.doc.nodes()[1].id, row, "the row did not move: {}", app.status);
         }),
         ("the working size", |app| {
-            update(app, Message::WorkingSize(30.0));
+            update(app, Message::Size(SizeMessage::Longest(30.0)));
         }),
         // It writes no entry of the history until it is let go.
         ("a mask's slider still held", |app| {
-            update(app, Message::MaskAmountChanged(0.6));
+            update(app, Message::Mask(MaskMessage::AmountChanged(0.6)));
             assert!(app.mask_grab.is_some(), "{}", app.status);
         }),
         ("a file opened over it", |app| {
@@ -350,7 +353,7 @@ fn a_change_to_any_body_while_it_runs_throws_the_resample_away() {
             let mut other = with_ball(5.0);
             other.save_project(&path);
             app.unsaved = false;
-            update(app, Message::OpenChosen(Some(path)));
+            update(app, Message::Document(DocumentMessage::OpenChosen(Some(path))));
         }),
     ];
     for (what, change) in changes {
@@ -368,7 +371,7 @@ fn a_change_to_any_body_while_it_runs_throws_the_resample_away() {
         assert_eq!(history(&app), entries, "{what}: the history went with it");
         let _ = app.end_gestures();
         let finer = voxel / 0.8;
-        update(&mut app, Message::Resample(finer));
+        update(&mut app, Message::Size(SizeMessage::Resample(finer)));
         assert!(app.long_work.is_running(), "{what}: {}", app.status);
         drop(hold);
         settle_long_work(&mut app);
@@ -426,11 +429,11 @@ fn looking_round_while_it_runs_does_not_lose_the_resample() {
     pointer(&mut app, PointerEvent::Moved { position: on, size: SIZE });
     pointer(&mut app, PointerEvent::Released { button: PointerButton::Right });
     assert_ne!(app.camera.eye(), eye, "the view did not turn");
-    update(&mut app, Message::BodySelected(chosen));
-    update(&mut app, Message::BodyVisibilityToggled(hidden));
-    update(&mut app, Message::BodyRenameBegan(chosen));
-    update(&mut app, Message::BodyRenameEdited("Head".into()));
-    update(&mut app, Message::BodyRenameSubmitted);
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(chosen)));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(hidden)));
+    update(&mut app, Message::Outliner(OutlinerMessage::RenameBegan(chosen)));
+    update(&mut app, Message::Outliner(OutlinerMessage::RenameEdited("Head".into())));
+    update(&mut app, Message::Outliner(OutlinerMessage::RenameSubmitted));
     update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
     let_it_land(&mut app, hold);
 
@@ -445,7 +448,10 @@ fn looking_round_while_it_runs_does_not_lose_the_resample() {
 /// work runs stands, under the resample and under the Smooth.
 #[test]
 fn the_layer_chosen_while_it_runs_is_the_one_in_hand_after() {
-    for message in [Message::Resample(COARSER), Message::SmoothBody(SmoothBodyMessage::Applied)] {
+    for message in [
+        Message::Size(SizeMessage::Resample(COARSER)),
+        Message::SmoothBody(SmoothBodyMessage::Applied),
+    ] {
         let mut app = two_bodies();
         let layers = app.doc.active_volume().layers().len();
         app.doc.active_volume_mut().add_layer("Second", Blend::Normal);
@@ -468,7 +474,10 @@ fn the_layer_chosen_while_it_runs_is_the_one_in_hand_after() {
 /// it, and is not ended by it: the stroke is whole, and one entry.
 #[test]
 fn a_stroke_ends_it_and_goes_on() {
-    for message in [Message::Resample(COARSER), Message::SmoothBody(SmoothBodyMessage::Applied)] {
+    for message in [
+        Message::Size(SizeMessage::Resample(COARSER)),
+        Message::SmoothBody(SmoothBodyMessage::Applied),
+    ] {
         let mut app = two_bodies();
         let hold = app.long_work.hold_the_next();
         update(&mut app, message.clone());
@@ -522,11 +531,11 @@ fn an_answer_waits_for_a_cuts_line() {
 fn a_number_owing_when_it_lands_is_paid_on_the_document_that_stands() {
     let mut app = two_bodies();
     let hold = resampling(&mut app);
-    update(&mut app, Message::MaskAmountChanged(0.6));
+    update(&mut app, Message::Mask(MaskMessage::AmountChanged(0.6)));
     let entries = app.history.stats().undo_entries;
     let_it_land(&mut app, hold);
     assert_eq!(app.status, THROWN_AWAY);
-    update(&mut app, Message::MaskAmountReleased);
+    update(&mut app, Message::Mask(MaskMessage::AmountReleased));
     assert_eq!(app.history.stats().undo_entries, entries + 1, "the slider's entry is lost");
     let masked = mask_bytes(&app);
     update(&mut app, Message::Undo);
@@ -558,9 +567,14 @@ fn a_second_long_work_is_refused_and_says_what_runs() {
     let smooth = Message::SmoothBody(SmoothBodyMessage::Applied);
     let (resampling, resampled) = ("still resampling to 0.500 mm", "resampled to 0.500 mm");
     for (first, second, says, lands) in [
-        (Message::Resample(COARSER), Message::Resample(1.0), resampling, resampled),
-        (Message::Resample(COARSER), smooth.clone(), resampling, resampled),
-        (smooth, Message::Resample(COARSER), "still smoothing ", "smoothed "),
+        (
+            Message::Size(SizeMessage::Resample(COARSER)),
+            Message::Size(SizeMessage::Resample(1.0)),
+            resampling,
+            resampled,
+        ),
+        (Message::Size(SizeMessage::Resample(COARSER)), smooth.clone(), resampling, resampled),
+        (smooth, Message::Size(SizeMessage::Resample(COARSER)), "still smoothing ", "smoothed "),
     ] {
         let mut app = two_bodies();
         let hold = app.long_work.hold_the_next();
@@ -580,7 +594,7 @@ fn a_second_long_work_is_refused_and_says_what_runs() {
 fn a_worker_that_dies_says_so_and_leaves_the_document() {
     let smooth = Message::SmoothBody(SmoothBodyMessage::Applied);
     for (message, says) in [
-        (Message::Resample(COARSER), "not resampled: the resampling stopped"),
+        (Message::Size(SizeMessage::Resample(COARSER)), "not resampled: the resampling stopped"),
         (smooth, " not smoothed: the smoothing stopped"),
     ] {
         let mut app = two_bodies();
@@ -670,13 +684,13 @@ fn a_new_sculpt_while_it_runs_is_left_alone() {
     let mut app = two_bodies();
     let hold = resampling(&mut app);
     app.unsaved = false;
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
     assert_eq!(app.doc.body_count(), 1, "{}", app.status);
     let new = in_a_file(&app);
     it_ends_now(&mut app, THROWN_AWAY);
     assert_same_bytes(&in_a_file(&app), &new, "the new document");
     assert!(!app.unsaved, "a work thrown away marked the new document");
-    update(&mut app, Message::Resample(1.0));
+    update(&mut app, Message::Size(SizeMessage::Resample(1.0)));
     settle_long_work(&mut app);
     assert!(app.status.starts_with("resampled to 1.000 mm"), "{}", app.status);
     drop(hold);
@@ -773,9 +787,9 @@ fn with_no_threads_to_be_had_it_is_not_begun_and_says_so() {
 pub(super) fn in_two_pieces() -> Hani {
     let mut app = with_ball(5.0);
     app.viewport_size = glam::Vec2::new(SIZE.x, SIZE.y);
-    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+    update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
     let upper = app.doc.nodes()[0].id;
-    update(&mut app, Message::BodySelected(upper));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(upper)));
     merge_down(&mut app);
     assert_eq!(app.doc.body_count(), 1, "{}", app.status);
     resampled_to(&mut app, COARSER);
@@ -789,7 +803,11 @@ pub(super) fn in_two_pieces() -> Hani {
 #[test]
 fn an_answer_waits_for_the_split_card() {
     let smooth = Message::SmoothBody(SmoothBodyMessage::Applied);
-    for message in [Message::Resample(COARSER / 2.0), Message::Resample(COARSER * 2.0), smooth] {
+    for message in [
+        Message::Size(SizeMessage::Resample(COARSER / 2.0)),
+        Message::Size(SizeMessage::Resample(COARSER * 2.0)),
+        smooth,
+    ] {
         let mut after = in_two_pieces();
         update(&mut after, message.clone());
         settle_long_work(&mut after);
@@ -800,7 +818,7 @@ fn an_answer_waits_for_the_split_card() {
         let mut app = in_two_pieces();
         let hold = app.long_work.hold_the_next();
         update(&mut app, message.clone());
-        update(&mut app, Message::BodySplit);
+        update(&mut app, Message::Outliner(OutlinerMessage::Split));
         assert!(app.question.is_none() && app.status.starts_with("still "), "{}", app.status);
         update(&mut app, Message::LongWorkStopped);
         drop(hold);
@@ -811,10 +829,10 @@ fn an_answer_waits_for_the_split_card() {
         let hold = app.long_work.hold_the_next();
         update(&mut app, message);
         let_it_come_and_wait(&mut app, hold);
-        update(&mut app, Message::BodySplitConfirmed);
+        update(&mut app, Message::Outliner(OutlinerMessage::SplitConfirmed));
         assert!(app.question.is_some(), "the card went unanswered: {}", app.status);
         assert_same_bytes(&in_a_file(&app), &before, "the document under the card");
-        update(&mut app, Message::BodySplitCancelled);
+        update(&mut app, Message::Outliner(OutlinerMessage::SplitCancelled));
         it_lands_now(&mut app);
         assert_same_bytes(&in_a_file(&app), &landed, "what landed");
         split_into_parts(&mut app);
@@ -938,10 +956,10 @@ fn a_work_on_the_piece_stays_on_the_workbench() {
 fn new_open_and_close_from_the_workbench_ask_before_it_lands() {
     let close = Message::CloseRequested(iced::window::Id::unique());
     for (message, choice) in [
-        (Message::NewSculpt, ConfirmChoice::Cancel),
-        (Message::OpenRequested, ConfirmChoice::Cancel),
+        (Message::Document(DocumentMessage::NewSculpt), ConfirmChoice::Cancel),
+        (Message::Document(DocumentMessage::OpenRequested), ConfirmChoice::Cancel),
         (close, ConfirmChoice::Cancel),
-        (Message::NewSculpt, ConfirmChoice::Discard),
+        (Message::Document(DocumentMessage::NewSculpt), ConfirmChoice::Discard),
     ] {
         let mut app = two_bodies();
         app.unsaved = true;
@@ -951,7 +969,7 @@ fn new_open_and_close_from_the_workbench_ask_before_it_lands() {
         assert!(!app.on_the_bench() && app.confirm.is_some(), "{message:?}: {}", app.status);
         let_it_come_and_wait(&mut app, hold);
         assert_eq!(app.doc.body_count(), 2, "{message:?}: the model is not back");
-        update(&mut app, Message::ConfirmAnswered(choice));
+        update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(choice)));
         it_lands_now(&mut app);
         if matches!(choice, ConfirmChoice::Cancel) {
             assert_eq!(app.doc.voxel_size(), COARSER, "{message:?}: {}", app.status);
@@ -976,7 +994,7 @@ fn a_save_from_the_workbench_is_of_the_model_as_it_is() {
     let hold = resampling(&mut app);
     bench(&mut app, WorkbenchMessage::Opened(Piece::Ball));
     let_it_come_and_wait(&mut app, hold);
-    update(&mut app, Message::SaveRequested);
+    update(&mut app, Message::Save(SaveMessage::Requested));
     let _ = app.settle_saves();
     assert!(!app.on_the_bench());
     let mut opened = with_ball(5.0);
@@ -1008,9 +1026,9 @@ fn what_was_put_by_is_not_lost_to_a_press_before_it_lands() {
 fn a_work_that_is_over_refuses_nothing_before_the_frame_that_says_so() {
     let mut app = two_bodies();
     let _held = resampling(&mut app);
-    update(&mut app, Message::MaskAllApplied);
+    update(&mut app, Message::Mask(MaskMessage::AllApplied));
     assert!(app.long_work.is_running(), "a frame has come: {}", app.status);
-    update(&mut app, Message::Resample(1.0));
+    update(&mut app, Message::Size(SizeMessage::Resample(1.0)));
     assert_eq!(app.status, "resampling to 1.000 mm");
     settle_long_work(&mut app);
     assert_eq!(app.doc.voxel_size(), 1.0, "{}", app.status);
@@ -1175,7 +1193,7 @@ fn meshes_made_ahead_are_not_drawn_where_they_are_no_longer_right() {
         for message in both() {
             let mut app = two_bodies();
             // A folder made while it runs would end a resample.
-            update(&mut app, Message::BodyGrouped);
+            update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
             let hold = app.long_work.hold_the_next();
             update(&mut app, message.clone());
             hold.let_it_work();

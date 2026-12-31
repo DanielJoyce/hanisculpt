@@ -30,7 +30,7 @@ pub(super) fn mesh_to_import(
     voxel_size: f32,
     room: ReadRoom,
     pictures: u64,
-) -> Result<crate::message::Imported, hani_core::import::ImportError> {
+) -> Result<Imported, hani_core::import::ImportError> {
     use hani_core::voxelise::{VoxeliseOptions, voxel_for_mesh, voxelise};
     let started = Instant::now();
     // A file picked in a browser is held by name. See `files.rs`.
@@ -67,7 +67,7 @@ pub(super) fn mesh_to_import(
         drop(volume);
         (volume, report) = voxelise(&mesh, &options)?;
     }
-    Ok(crate::message::Imported {
+    Ok(Imported {
         volume,
         report,
         source: path,
@@ -76,7 +76,191 @@ pub(super) fn mesh_to_import(
     })
 }
 
+/// A finished import, on its way from a background task to the update loop.
+///
+/// Hand written rather than a `Box` or a plain field, and the reason is not
+/// stylistic: `Message` derives `Debug` and `Clone`, `Volume` derives neither,
+/// and `Box<T>` is `Clone` only when `T` is. `Arc<Mutex<T>>` is `Clone` for any
+/// `T` but is `Debug` only when `T` is, so the `Debug` impl below is what makes
+/// the pair work. Do not "simplify" this into a `Box` -- it will not compile.
+///
+/// The slot is taken from rather than read, because the volume moves out into
+/// the application exactly once.
+#[derive(Clone)]
+pub struct ImportPayload(
+    pub std::sync::Arc<std::sync::Mutex<Option<Result<Imported, hani_core::import::ImportError>>>>,
+);
+
+impl ImportPayload {
+    pub fn new(result: Result<Imported, hani_core::import::ImportError>) -> Self {
+        Self(std::sync::Arc::new(std::sync::Mutex::new(Some(result))))
+    }
+
+    /// Take the result out. A second call yields `None`, which is correct: a
+    /// message can in principle be delivered twice and the volume must move
+    /// once.
+    pub fn take(&self) -> Option<Result<Imported, hani_core::import::ImportError>> {
+        self.0.lock().ok().and_then(|mut slot| slot.take())
+    }
+}
+
+/// One import is itself and no other: a `Volume` is not compared.
+impl PartialEq for ImportPayload {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ImportPayload {}
+
+impl std::fmt::Debug for ImportPayload {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("ImportPayload(..)")
+    }
+}
+
+/// What a successful import produced.
+pub struct Imported {
+    pub volume: hani_core::Volume,
+    pub report: hani_core::voxelise::VoxeliseReport,
+    pub source: std::path::PathBuf,
+    pub elapsed_ms: f64,
+    /// Which way the mesh's own up pointed, if it could be guessed, already
+    /// expressed in sculpt space. See [`hani_core::resting_up`].
+    ///
+    /// Carried from the import task because it has to be measured on the mesh,
+    /// and by the time the volume exists the mesh is gone.
+    pub resting_up: Option<hani_core::Facing>,
+}
+
+/// What puts another document in this one's place, and the files it may come from.
+#[derive(Debug, Clone)]
+pub enum DocumentMessage {
+    /// Throw the model away and start from a fresh sphere.
+    ResetSphere,
+    /// Start a fresh sculpt.
+    NewSculpt,
+    /// Open a saved sculpt: ask for a file, then load whatever came back.
+    OpenRequested,
+    OpenChosen(Option<std::path::PathBuf>),
+    /// Open a named file straight from the recent list, with no dialog.
+    OpenRecent(std::path::PathBuf),
+    /// Forget one recent file.
+    RecentForgotten(std::path::PathBuf),
+    /// Forget every recent file.
+    RecentCleared,
+    /// Load the crash net left behind by a session that did not save.
+    RecoverAutosave,
+    /// Take that net away unopened (issue 558).
+    DiscardAutosave,
+    /// Import a mesh: ask for a file, then read and voxelise whatever came back.
+    ImportRequested,
+    ImportChosen(Option<std::path::PathBuf>),
+    /// The finished import, or why it failed.
+    ///
+    /// The payload is carried in a shared slot because `Message` derives `Debug`
+    /// and `Clone` while `Volume` derives neither, so it cannot be put in a
+    /// variant directly. See [`ImportPayload`].
+    ImportLoaded(ImportPayload),
+}
+
 impl Hani {
+    /// What a message of the document's does.
+    pub(super) fn document_changed(&mut self, message: DocumentMessage) -> Task<Message> {
+        match message {
+            // Both the panel button and File > New come here, so the two
+            // cannot drift apart. Both discard the document, so both ask.
+            DocumentMessage::ResetSphere | DocumentMessage::NewSculpt => {
+                return self.guard(PendingAction::NewSculpt);
+            }
+
+            // --- files -------------------------------------------------------
+            // Each is two halves: ask for a path off the UI thread, then act on
+            // whatever came back. A `None` means the dialog was dismissed, which
+            // is not an error and must leave everything alone.
+            DocumentMessage::OpenRequested => return self.guard(PendingAction::Open),
+            DocumentMessage::OpenRecent(path) => {
+                return self.guard(PendingAction::OpenRecent(path));
+            }
+            DocumentMessage::RecentForgotten(path) => {
+                let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+                self.status = match self.recent.take_off(&path) {
+                    Ok(()) => Status::told(format!(
+                        "{} is off the recent files",
+                        crate::files::shown(name)
+                    )),
+                    Err(why) => Status::refused(crate::files::not_kept("the recent files", why)),
+                };
+            }
+            DocumentMessage::RecentCleared => {
+                self.menu = None;
+                self.status = match self.recent.clear() {
+                    Ok(()) => Status::told("recent files cleared"),
+                    Err(why) => Status::refused(crate::files::not_kept("the recent files", why)),
+                };
+            }
+            DocumentMessage::RecoverAutosave => return self.guard(PendingAction::RecoverAutosave),
+            // Asks nothing: it touches no document, only a net left by
+            // another session.
+            DocumentMessage::DiscardAutosave => self.discard_autosave(),
+
+            // --- importing a mesh --------------------------------------------
+            DocumentMessage::ImportRequested => return self.guard(PendingAction::Import),
+            DocumentMessage::ImportChosen(path) => {
+                let Some(path) = path else {
+                    return self.replace_now(LetGoFor::AFile, None);
+                };
+                self.status =
+                    Status::told(format!("importing {}…", crate::files::shown_path(&path)));
+                let voxel_size = self.doc.voxel_size();
+                // Off the update loop, unlike open and save. Measured by
+                // `cargo bench -p hani-core --bench import`: a 542k triangle
+                // sphere reads in 62 ms and voxelises in 148 to 210 ms
+                // depending on voxel size -- so not the seconds this was first
+                // written for, but still twelve dropped frames if it ran on the
+                // thread that draws, and a scan or a fine voxel size scales it
+                // straight past that.
+                let (room, pictures) = (self.read_room(), self.pictures_held());
+                return Task::perform(
+                    async move {
+                        let read = mesh_to_import(path, voxel_size, room, pictures);
+                        ImportPayload::new(read)
+                    },
+                    |read| Message::Document(DocumentMessage::ImportLoaded(read)),
+                );
+            }
+            DocumentMessage::ImportLoaded(payload) => {
+                match payload.take() {
+                    Some(Ok(imported)) => {
+                        if let Some(why) = self.no_room_to_import(&imported) {
+                            self.status = Status::refused(why);
+                            log::warn!("{}", self.status);
+                            return self.replace_now(LetGoFor::AFile, None);
+                        }
+                        let read = ImportPayload::new(Ok(imported));
+                        return self
+                            .replace_now(LetGoFor::AFile, Some(PendingAction::ImportRead(read)));
+                    }
+                    Some(Err(error)) => {
+                        self.status = Status::refused(format!(
+                            "could not import: {}",
+                            refused_mesh::words(&error)
+                        ));
+                        log::error!("{}", self.status);
+                        return self.replace_now(LetGoFor::AFile, None);
+                    }
+                    // Already taken, which can only happen if the message were
+                    // delivered twice. Nothing to do, and nothing is lost.
+                    None => {}
+                }
+            }
+            DocumentMessage::OpenChosen(path) => {
+                return self.replace_now(LetGoFor::AFile, path.map(PendingAction::OpenRecent));
+            }
+        }
+        Task::none()
+    }
+
     /// Throw the sculpt away and start again from a fresh sphere.
     ///
     /// Extracted from the old `ResetSphere` arm so the menu and the panel button
@@ -617,7 +801,7 @@ impl Hani {
     /// the ceiling was lowered meanwhile. What the machine can spare is not
     /// asked again: the body is held by now, and to refuse it would spare
     /// nothing that taking it in does not.
-    pub(super) fn no_room_to_import(&self, imported: &crate::message::Imported) -> Option<String> {
+    pub(super) fn no_room_to_import(&self, imported: &Imported) -> Option<String> {
         let bytes = hani_core::project::charged_body(&imported.volume).total();
         let bytes = bytes.saturating_add(self.pictures_held());
         (bytes > self.ceiling).then(|| {
@@ -650,7 +834,7 @@ impl Hani {
     /// not on the model's own measured radius: the bound rounds out to whole
     /// bricks, so for a centred model it over-reports by up to about 1.7 times
     /// plus padding and the camera sits visibly too far back.
-    pub(super) fn adopt_import(&mut self, imported: crate::message::Imported) {
+    pub(super) fn adopt_import(&mut self, imported: Imported) {
         self.put_document(Document::from_volume(imported.volume), Comes::Another);
         self.camera = self.framed(Vec3::ZERO, MODEL_RADIUS_MM);
         // `framing` leaves the default lattice behind, and the floor is a
@@ -933,7 +1117,7 @@ mod export_tests {
         let mut app = app();
         let before = app.doc.active_volume().brick_count();
         let same = app.doc.voxel_size();
-        update(&mut app, Message::Resample(same));
+        update(&mut app, Message::Size(SizeMessage::Resample(same)));
         assert!(!app.long_work.is_running(), "a resample to the same size was begun");
         assert_eq!(app.doc.active_volume().brick_count(), before);
         assert!(app.status.is_empty(), "nothing happened, so nothing should be reported");
@@ -1040,7 +1224,7 @@ mod export_tests {
             app.status
         );
 
-        update(&mut app, Message::ExportDetailChanged(ExportDetail::Draft));
+        update(&mut app, Message::Export(ExportMessage::DetailChanged(ExportDetail::Draft)));
         assert_eq!(app.export_detail, ExportDetail::Draft, "the setting did not arrive");
         crate::app::test_support::export_to(&mut app, ExportFormat::Stl, &draft);
         assert!(app.status.contains("exported 1 of 1 bodies"), "{}", app.status);
@@ -1098,7 +1282,7 @@ mod export_tests {
         // Solo something else entirely, so eleven of the twelve rows are not
         // drawn and only ONE of them is hidden by an eye.
         let soloed = app.doc.nodes()[7].id;
-        drop(app.update(Message::SoloEntered(soloed)));
+        drop(app.update(Message::Outliner(OutlinerMessage::SoloEntered(soloed))));
         assert_eq!(app.solo, Some(soloed), "the fixture never entered solo");
         let mut drawn = Vec::new();
         app.doc.display_visibility(app.solo, &mut drawn);
@@ -1378,7 +1562,7 @@ mod export_tests {
         }
 
         let before = app.doc.voxel_size();
-        update(&mut app, Message::Resample(before / 2.0));
+        update(&mut app, Message::Size(SizeMessage::Resample(before / 2.0)));
         crate::app::test_support::settle_long_work(&mut app);
 
         assert!(app.doc.voxel_size() > before / 2.0, "the halving should not have been allowed");

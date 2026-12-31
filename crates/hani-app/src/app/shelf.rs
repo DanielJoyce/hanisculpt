@@ -43,6 +43,7 @@ use super::status::Status;
 use super::tool_own::Comes;
 use super::top_card::Page;
 use super::{Hani, PROJECT_EXTENSION, PendingAction};
+use crate::app::DocumentMessage;
 use crate::message::{AfterFetch, Message, ShelfMessage};
 use crate::theme;
 use crate::web::{Found, Over, Stamp, Stored};
@@ -529,7 +530,10 @@ impl Hani {
                 .height(Length::Fill)
                 .width(Length::Fill),
                 row![
-                    small("Open from computer…", Some(Message::OpenRequested)),
+                    small(
+                        "Open from computer…",
+                        Some(Message::Document(DocumentMessage::OpenRequested))
+                    ),
                     small("Save to computer", Some(send(ShelfMessage::ToComputer))),
                 ]
                 .spacing(theme::S2),
@@ -550,7 +554,7 @@ use std::io::Write;
 mod tests {
     use super::*;
     use crate::app::test_support::escape;
-    use crate::message::ConfirmChoice;
+    use crate::app::{ConfirmChoice, DocumentMessage, SaveMessage};
     use crate::web::NotStored;
 
     fn app() -> Hani {
@@ -648,7 +652,7 @@ mod tests {
     fn a_refused_save_leaves_the_work_unsaved_and_the_prompt_up() {
         let mut app = app();
         app.unsaved = true;
-        update(&mut app, Message::NewSculpt);
+        update(&mut app, Message::Document(DocumentMessage::NewSculpt));
         assert_eq!(app.confirm, Some(PendingAction::NewSculpt));
         drop(app.shelf_save_and_go_on());
         assert_eq!(app.page, None, "the prompt's save asked for a name");
@@ -666,7 +670,7 @@ mod tests {
         drop(app.shelf_save_and_go_on());
         shelf(&mut app, ShelfMessage::Saved { name: "Sculpt".into(), result: Ok(Stamp(1)) });
         assert_eq!(app.confirm, None);
-        update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Cancel));
+        update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Cancel)));
     }
 
     #[test]

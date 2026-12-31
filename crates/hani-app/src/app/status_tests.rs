@@ -46,8 +46,10 @@ fn what_was_asked_for_and_not_got_is_a_refusal() {
     type Ask = fn(&mut Hani);
     let asks: [(&str, Ask); 5] = [
         ("nothing to undo", |app| update(app, Message::Undo)),
-        ("cannot delete the last body", |app| update(app, Message::BodyDeleted)),
-        ("carries no mask", |app| update(app, Message::MaskCleared)),
+        ("cannot delete the last body", |app| {
+            update(app, Message::Outliner(OutlinerMessage::Deleted))
+        }),
+        ("carries no mask", |app| update(app, Message::Mask(MaskMessage::Cleared))),
         ("give the paint a name first", |app| {
             update(app, Message::Designer(DesignerMessage::New));
             update(app, Message::Designer(DesignerMessage::Save));
@@ -63,7 +65,7 @@ fn what_was_asked_for_and_not_got_is_a_refusal() {
     // The second time it is so already, which is no refusal either.
     let mut app = app();
     for _ in 0..2 {
-        update(&mut app, Message::MaskAllApplied);
+        update(&mut app, Message::Mask(MaskMessage::AllApplied));
         assert!(!app.status.is_empty() && !app.status_line().1, "{}", app.status);
     }
     assert!(app.status.contains("already"), "{}", app.status);

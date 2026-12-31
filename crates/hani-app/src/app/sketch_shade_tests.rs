@@ -648,7 +648,7 @@ fn a_body_taken_out_of_the_view_under_a_line_up_shades_what_a_fresh_look_shades(
     a_closed_line_up_in_edit(&mut app, &circle(middle(), across + 90.0));
     let before = app.sketch_drawing().expect("the line went down").region;
     let revision = app.history.revision();
-    update(&mut app, Message::SoloEntered(big));
+    update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(big)));
     assert!(!app.drawn_bodies().contains(&small), "the small ball is still drawn");
     assert_eq!(app.history.revision(), revision, "solo recorded something");
     let (after, fresh) = shaded_and_fresh(&app);

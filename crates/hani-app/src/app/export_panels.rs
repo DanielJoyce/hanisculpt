@@ -7,7 +7,8 @@ use iced::widget::{button, column, container, pick_list, row, text, text_input};
 use iced::{Element, Length};
 
 use super::Hani;
-use crate::message::{ExportDetail, ExportFormat, Message, PanelSection};
+use crate::app::{ExportDetail, ExportFormat, ExportMessage};
+use crate::message::{Message, PanelSection};
 use crate::theme;
 
 impl Hani {
@@ -157,7 +158,7 @@ impl Hani {
                 assembled.push(crate::ui::tip(
                     button(text(format.label()).size(theme::LABEL_SIZE))
                         .style(theme::tool_button)
-                        .on_press(Message::Export(format)),
+                        .on_press(Message::Export(ExportMessage::Pressed(format))),
                     super::tips::export(format),
                 ))
             },
@@ -167,9 +168,11 @@ impl Hani {
         // millimetres, because that is what a print is measured in.
         let detail = row![
             text("Detail").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
-            pick_list(ExportDetail::ALL, Some(self.export_detail), Message::ExportDetailChanged)
-                .text_size(theme::LABEL_SIZE)
-                .width(Length::Fill),
+            pick_list(ExportDetail::ALL, Some(self.export_detail), |detail| Message::Export(
+                ExportMessage::DetailChanged(detail)
+            ))
+            .text_size(theme::LABEL_SIZE)
+            .width(Length::Fill),
         ]
         .spacing(theme::S2)
         .align_y(iced::Alignment::Center);

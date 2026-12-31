@@ -33,12 +33,12 @@
 //!
 //! A message that carries a message of its own is matched inside where
 //! the answers differ there (the pointer's events, a finger's phases, the
-//! shelf's messages, an answer that comes back among a feature's
-//! messages): there every message inside is named, so that a new one is
-//! asked. The others are matched whole, for these reasons:
+//! shelf's messages, the document's, its saves' and its exports', an answer
+//! that comes back among a feature's messages): there every message inside
+//! is named, so that a new one is asked. The others are matched whole, for these reasons:
 //!
 //! * `Lens`: every one is [`Class::Framing`], a change of the view.
-//! * `Radial`, `Facing`, `Boolean`, `Kept`, `Lighting`, `Form`, `Hollow`,
+//! * `Explode`, `Size`, `Radial`, `Facing`, `Boolean`, `Kept`, `Lighting`, `Form`, `Hollow`,
 //!   `Deform`, `SmoothBody`, `Keep`, `DockWidth`, `Revolve`, `Add`,
 //!   `Workbench`, `Measure`, `Overhang`, `Painting`, `Layers`, `Rack`,
 //!   `Designer`, `Ceiling`, `Navigation`, `Autosave`, `Ring`, `Sketch`, `Airbrush`, `Coats`: every one
@@ -49,10 +49,14 @@
 //! it. A key is asked whether it waits for the next key ([`waits_for_the_next_key`]),
 //! and whether it does nothing itself ([`does_nothing_itself`]).
 
+use crate::app::{
+    ConfirmChoice, DocumentMessage, ExportMessage, FitTestMessage, MaskMessage, OutlinerMessage,
+    SaveMessage,
+};
 use crate::message::{
-    AfterFetch, ConfirmChoice, CoresMessage, DecalMessage, MapsMessage, Message, ModelsMessage,
-    PointerEvent, ReferenceMessage, ScaleMessage, ShelfMessage, SnipMessage, StudioMessage,
-    TouchPhase, TurnMessage,
+    AfterFetch, CoresMessage, DecalMessage, MapsMessage, Message, ModelsMessage, PointerEvent,
+    ReferenceMessage, ScaleMessage, ShelfMessage, SnipMessage, StudioMessage, TouchPhase,
+    TurnMessage,
 };
 
 /// What kind of message one is, for the guards of `update`: every kind that
@@ -378,7 +382,7 @@ impl Message {
             | Message::BrushRadiusScaled(..)
             | Message::BrushRadiusChanged(..)
             | Message::BrushStrengthChanged(..)
-            | Message::MaskPeekStarted
+            | Message::Mask(MaskMessage::PeekStarted)
             | Message::SymmetryAxisToggled(..)
             | Message::PenButton(..)
             | Message::Undo
@@ -407,7 +411,7 @@ impl Message {
             | Message::PaletteSynced(..)
             | Message::UpdateDownloaded(..)
             | Message::UpdateInstalled(_, Err(_))
-            | Message::FitTestChosen(..)
+            | Message::FitTest(FitTestMessage::Chosen(..))
             | Message::LinkUnopened(..)
             | Message::Cores(CoresMessage::Measured(_))
             | Message::Reference(ReferenceMessage::Loaded(..))
@@ -423,20 +427,20 @@ impl Message {
             // A save or an autosave is down, or is not, in a file or in a
             // browser. Its line is said over a prompt, and it comes in the
             // middle of whatever is being done, which goes on.
-            Message::SaveAnswered | Message::Shelf(ShelfMessage::Saved { .. }) => Class::SaveIsDown,
+            Message::Save(SaveMessage::Answered) | Message::Shelf(ShelfMessage::Saved { .. }) => Class::SaveIsDown,
             // The answers that keep the document or put another in its
             // place: about the document, as their asking was.
-            Message::SaveChosen(_)
-            | Message::SavedThenContinue(_)
-            | Message::ImportChosen(_) => Class::AnswerKeeps,
+            Message::Save(SaveMessage::Chosen(_))
+            | Message::Save(SaveMessage::ThenContinue(_))
+            | Message::Document(DocumentMessage::ImportChosen(_)) => Class::AnswerKeeps,
             // And the ones that put another document in this one's place: a
             // file chosen, a mesh read, a sculpt a browser kept.
-            Message::OpenChosen(_)
-            | Message::ImportLoaded(_)
+            Message::Document(DocumentMessage::OpenChosen(_))
+            | Message::Document(DocumentMessage::ImportLoaded(_))
             | Message::Shelf(ShelfMessage::Fetched { then: AfterFetch::Open { .. }, .. }) => Class::AnswerOpensAnother,
             Message::KeyPressed { .. }
             | Message::SizingEnded(_)
-            | Message::MaskPeekEnded => Class::RoundAGesture,
+            | Message::Mask(MaskMessage::PeekEnded) => Class::RoundAGesture,
             // Framing the active body is how a user gets back to what they
             // are placing, and changes no document state at all: a stroke
             // goes on through it as through the other moves of the camera.
@@ -446,39 +450,39 @@ impl Message {
             // Changing the tool keeps a placement going, and ends a stroke
             // of the tool put down.
             Message::ToolChanged(_) => Class::ToolChange,
-            Message::BodyRenameEdited(_) => Class::Renaming,
+            Message::Outliner(OutlinerMessage::RenameEdited(_)) => Class::Renaming,
             Message::WelcomeClosed => Class::WelcomeShut,
             // The sculpts a browser keeps (`app/shelf.rs`): offered by the
             // welcome card, and about the document, whose name the card
             // offers to save under.
             Message::Shelf(ShelfMessage::Opened) => Class::ShelfOpened,
-            Message::NewSculpt
-            | Message::OpenRequested
-            | Message::ImportRequested
-            | Message::OpenRecent(_) => Class::OpensAnother,
+            Message::Document(DocumentMessage::NewSculpt)
+            | Message::Document(DocumentMessage::OpenRequested)
+            | Message::Document(DocumentMessage::ImportRequested)
+            | Message::Document(DocumentMessage::OpenRecent(_)) => Class::OpensAnother,
             // The File menu's entries that ask after the printer, or take
             // away a crash net unopened, and nothing of the document. The
             // net is taken away once no thread writes, which a save does.
-            Message::DiscardAutosave => Class::NetDiscarded,
+            Message::Document(DocumentMessage::DiscardAutosave) => Class::NetDiscarded,
             Message::PrinterChecked => Class::FromTheMenu,
             // The File menu's entry that puts the crash net in the
             // document's place, and the ones that keep the document.
-            Message::RecoverAutosave => Class::NetRecovered,
-            Message::SaveRequested
-            | Message::SaveAsRequested
+            Message::Document(DocumentMessage::RecoverAutosave) => Class::NetRecovered,
+            Message::Save(SaveMessage::Requested)
+            | Message::Save(SaveMessage::AsRequested)
             | Message::Shelf(ShelfMessage::ToComputer) => Class::MenuKeeps,
             // An export, and the 3MF a slicer is handed, bake the colours
             // the films are put together into, so they are finished first.
-            Message::ExportRequested(_) | Message::OpenInSlicer => Class::MenuExports,
+            Message::Export(ExportMessage::Requested(_)) | Message::OpenInSlicer => Class::MenuExports,
             // The file an export is written to: an answer, about the
             // document.
-            Message::ExportChosen(..) => Class::ExportTo,
-            Message::Export(_)
-            | Message::FitTestRequested
+            Message::Export(ExportMessage::Chosen(..)) => Class::ExportTo,
+            Message::Export(ExportMessage::Pressed(_))
+            | Message::FitTest(FitTestMessage::Requested)
             | Message::Shelf(ShelfMessage::SaveHere | ShelfMessage::ReplaceTaken) => {
                 Class::AboutTheDocument
             }
-            Message::ResetSphere
+            Message::Document(DocumentMessage::ResetSphere)
             | Message::CloseRequested(_)
             | Message::Shelf(ShelfMessage::Open(_))
             // Installing an update closes the window, as closing it does.
@@ -487,7 +491,7 @@ impl Message {
             Message::WindowClose => Class::AboutTheDocument,
             // The prompt answered with what lets the work go, which waits to
             // hear whether it is saved.
-            Message::ConfirmAnswered(ConfirmChoice::Discard) => Class::Discards,
+            Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)) => Class::Discards,
             Message::Shelf(
                 ShelfMessage::Closed
                 | ShelfMessage::NameTyped(_)
@@ -546,8 +550,8 @@ impl Message {
             | Message::PenButtonSet(..)
             | Message::Pen(..)
             | Message::ResetPressurePeak
-            | Message::RecentCleared
-            | Message::RecentForgotten(..)
+            | Message::Document(DocumentMessage::RecentCleared)
+            | Message::Document(DocumentMessage::RecentForgotten(..))
             | Message::WelcomeOpened
             | Message::UpdateDownloadRequested
             | Message::UpdateRevertRequested
@@ -555,52 +559,48 @@ impl Message {
             | Message::UpdateCheckSet(..)
             | Message::LinkOpened(..)
             | Message::WelcomeOnStartupSet(..)
-            | Message::Resample(..)
-            | Message::WorkingSize(..)
-            | Message::WorkingSizeSet
+            | Message::Size(..)
             | Message::TitleBarDragged
             | Message::TitleBarDoubleClicked
             | Message::WindowMinimise
             | Message::ResizeStarted(..)
-            | Message::ConfirmAnswered(ConfirmChoice::Save | ConfirmChoice::Cancel)
-            | Message::WaitAnswered(_)
+            | Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save | ConfirmChoice::Cancel))
+            | Message::Save(SaveMessage::WaitAnswered(_))
             | Message::SpaceMouse(..)
             | Message::SectionToggled(..)
             | Message::PreferencesFolded(..)
             | Message::StatsToggled
             // The rebuild banner's button, pressed (issue 488).
             | Message::ViewRebuilt
-            | Message::BodySelected(..)
-            | Message::BodyVisibilityToggled(..)
-            | Message::ActiveBodyVisibilityToggled
-            | Message::EveryBodyShown
-            | Message::PrimitiveMenuToggled
-            | Message::PrimitiveAdded(..)
-            | Message::BodyDeleted
-            | Message::BodyDeleteConfirmed
-            | Message::BodyDeleteCancelled
-            | Message::BodyRenameBegan(..)
-            | Message::BodyRenameSubmitted
-            | Message::BodyDuplicated
-            | Message::BodyMergedDown
-            | Message::BodyMergeConfirmed
-            | Message::BodyMergeCancelled
-            | Message::BodySplit
-            | Message::BodySplitConfirmed
-            | Message::BodySplitCancelled
-            | Message::BodyGrouped
-            | Message::BodyUngrouped
-            | Message::BodyRowDragged { .. }
-            | Message::FolderCollapseToggled(..)
-            | Message::FolderDeleted(..)
-            | Message::SoloEntered(..)
-            | Message::SoloExited
-            | Message::ExplodeToggled
-            | Message::SoloActiveToggled
-            | Message::OthersSeeThroughToggled
-            | Message::ThumbnailsToggled
-            | Message::ShowMaskToggled
-            | Message::MaskTintChanged(..)
+            | Message::Outliner(OutlinerMessage::Selected(..))
+            | Message::Outliner(OutlinerMessage::VisibilityToggled(..))
+            | Message::Outliner(OutlinerMessage::ActiveVisibilityToggled)
+            | Message::Outliner(OutlinerMessage::EveryBodyShown)
+            | Message::Outliner(OutlinerMessage::PrimitiveMenuToggled)
+            | Message::Outliner(OutlinerMessage::PrimitiveAdded(..))
+            | Message::Outliner(OutlinerMessage::Deleted)
+            | Message::Outliner(OutlinerMessage::DeleteConfirmed)
+            | Message::Outliner(OutlinerMessage::DeleteCancelled)
+            | Message::Outliner(OutlinerMessage::RenameBegan(..))
+            | Message::Outliner(OutlinerMessage::RenameSubmitted)
+            | Message::Outliner(OutlinerMessage::Duplicated)
+            | Message::Outliner(OutlinerMessage::MergedDown)
+            | Message::Outliner(OutlinerMessage::MergeConfirmed)
+            | Message::Outliner(OutlinerMessage::MergeCancelled)
+            | Message::Outliner(OutlinerMessage::Split)
+            | Message::Outliner(OutlinerMessage::SplitConfirmed)
+            | Message::Outliner(OutlinerMessage::SplitCancelled)
+            | Message::Outliner(OutlinerMessage::Grouped)
+            | Message::Outliner(OutlinerMessage::Ungrouped)
+            | Message::Outliner(OutlinerMessage::RowDragged { .. })
+            | Message::Outliner(OutlinerMessage::FolderCollapseToggled(..))
+            | Message::Outliner(OutlinerMessage::FolderDeleted(..))
+            | Message::Outliner(OutlinerMessage::SoloEntered(..))
+            | Message::Outliner(OutlinerMessage::SoloExited)
+            | Message::Explode(..)
+            | Message::Outliner(OutlinerMessage::ThumbnailsToggled)
+            | Message::Mask(MaskMessage::ShownToggled)
+            | Message::Mask(MaskMessage::TintChanged(..))
             | Message::Studio(StudioMessage::ActionsChosen(..) | StudioMessage::RoundChosen | StudioMessage::PlateauChanged(..) | StudioMessage::PaletteToggled | StudioMessage::BrushImportRequested | StudioMessage::BrushesReloaded | StudioMessage::TipToggled(..) | StudioMessage::BuildUpToggled(..) | StudioMessage::DabsChanged(..) | StudioMessage::LazyChanged(..) | StudioMessage::SizeFromPressureChanged(..) | StudioMessage::StampToggled(..) | StudioMessage::StampChosen(..) | StudioMessage::StampHeightChanged(..) | StudioMessage::StampAlongChanged(..) | StudioMessage::StampImageRequested | StudioMessage::OwnPictureChosen(..) | StudioMessage::PresetChosen(..) | StudioMessage::AddToggled | StudioMessage::PresetNamed(..) | StudioMessage::PresetSaved | StudioMessage::PresetRemoved(..))
             | Message::Form(..)
             | Message::Hollow(..)
@@ -623,7 +623,7 @@ impl Message {
             | Message::FlatPaintToggled
             | Message::ShowPaintToggled
             | Message::ShowCavityToggled
-            | Message::ExportDetailChanged(..)
+            | Message::Export(ExportMessage::DetailChanged(..))
             | Message::KeySettingChanged(..)
             | Message::Overhang(..)
             | Message::Painting(..)
@@ -638,17 +638,17 @@ impl Message {
             | Message::Decal(DecalMessage::Chosen(..) | DecalMessage::AsStamp(..) | DecalMessage::Soft(..) | DecalMessage::TakeIn | DecalMessage::SlotGiven(..) | DecalMessage::SlotsReset | DecalMessage::NameTyped(..) | DecalMessage::Renamed | DecalMessage::Removed)
             | Message::PaintTouchChosen(..)
             | Message::PaintTouchChanged(..)
-            | Message::MaskCleared
-            | Message::MaskInverted
-            | Message::MaskAllApplied
-            | Message::MaskFilterChosen(..)
-            | Message::MaskAmountChanged(..)
-            | Message::MaskAmountReleased
+            | Message::Mask(MaskMessage::Cleared)
+            | Message::Mask(MaskMessage::Inverted)
+            | Message::Mask(MaskMessage::AllApplied)
+            | Message::Mask(MaskMessage::FilterChosen(..))
+            | Message::Mask(MaskMessage::AmountChanged(..))
+            | Message::Mask(MaskMessage::AmountReleased)
             | Message::ToolNumberReleased
-            | Message::MaskGenerated(..)
-            | Message::MaskFeatureChanged(..)
-            | Message::MaskThicknessChanged(..)
-            | Message::BodySplitMasked => Class::Action,
+            | Message::Mask(MaskMessage::Generated(..))
+            | Message::Mask(MaskMessage::FeatureChanged(..))
+            | Message::Mask(MaskMessage::ThicknessChanged(..))
+            | Message::Mask(MaskMessage::SplitOff) => Class::Action,
         }
     }
 }

@@ -328,7 +328,7 @@ fn a_long_name_in_a_deep_folder_is_said_whole_on_save_and_open() {
     let last = format!("{}{name}", std::path::MAIN_SEPARATOR);
 
     let mut saver = app_with_unsaved_work();
-    update(&mut saver, Message::SaveChosen(Some(path.clone())));
+    update(&mut saver, Message::Save(SaveMessage::Chosen(Some(path.clone()))));
     let _ = saver.settle_saves();
     let said = saver.status.strip_prefix("saved ").expect(&saver.status);
     assert!(said.ends_with(&last), "save said: {}", saver.status);
@@ -336,7 +336,7 @@ fn a_long_name_in_a_deep_folder_is_said_whole_on_save_and_open() {
     assert!(said.chars().count() <= crate::files::MOST_SHOWN, "save said: {}", saver.status);
 
     let mut reopened = app();
-    update(&mut reopened, Message::OpenChosen(Some(path)));
+    update(&mut reopened, Message::Document(DocumentMessage::OpenChosen(Some(path))));
     let said = reopened.status.strip_prefix("opened ").expect(&reopened.status);
     assert!(said.ends_with(&last), "open said: {}", reopened.status);
     assert!(said.chars().count() <= crate::files::MOST_SHOWN, "open said: {}", reopened.status);
@@ -404,7 +404,7 @@ fn a_project_from_an_older_build_says_so_on_the_status_line() {
     let before = written(&opener);
     let before_held = held(&opener);
     assert!(before_held.0.undo_entries > 0, "the fixture left nothing to undo");
-    update(&mut opener, Message::OpenRecent(path.clone()));
+    update(&mut opener, Message::Document(DocumentMessage::OpenRecent(path.clone())));
 
     assert_same_bytes(&std::fs::read(&path).expect("read failed"), &bytes, "the older file");
     assert!(written(&opener) == before, "a refused open changed the document in hand");
@@ -534,7 +534,7 @@ fn an_autosave_recover_refuses_is_kept_from_the_next_autosave() {
 
     let mut app = app_over(places);
     assert_eq!(app.status, "an autosave from a previous session is in File > Recover");
-    update(&mut app, Message::RecoverAutosave);
+    update(&mut app, Message::Document(DocumentMessage::RecoverAutosave));
     assert!(
         app.status.starts_with("could not read ")
             && app.status.contains("; kept as ")
@@ -590,7 +590,7 @@ fn an_autosave_that_claims_more_than_the_file_has_is_set_aside_as_damaged() {
 
         let mut app = app_over(places);
         let before = digest(&app);
-        update(&mut app, Message::RecoverAutosave);
+        update(&mut app, Message::Document(DocumentMessage::RecoverAutosave));
         let aside = path.with_file_name("autosave-unreadable-1.hani");
         assert!(
             app.status.starts_with("could not read ")
@@ -767,7 +767,7 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
     let open = |recent: &str| {
         let mut opened = app();
         opened.recent = crate::recent::Recent::load_from(Some(directory.join(recent)));
-        update(&mut opened, Message::OpenChosen(Some(path.clone())));
+        update(&mut opened, Message::Document(DocumentMessage::OpenChosen(Some(path.clone()))));
         assert_eq!(
             opened.project_path.as_deref(),
             Some(path.as_path()),
@@ -777,7 +777,7 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
         opened
     };
 
-    update(&mut working, Message::SaveChosen(Some(path.clone())));
+    update(&mut working, Message::Save(SaveMessage::Chosen(Some(path.clone()))));
     let _ = working.settle_saves();
     assert!(working.status.starts_with("saved"), "the first save reported: {}", working.status);
     let first = open("first-recent");
@@ -790,7 +790,7 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
     assert!(!same_field(&first, &working), "the second stroke carved nothing");
     let past = charged(&working) - 1;
     with_ceiling(&mut working, past);
-    update(&mut working, Message::SaveRequested);
+    update(&mut working, Message::Save(SaveMessage::Requested));
     let _ = working.settle_saves();
 
     assert!(
@@ -1035,8 +1035,8 @@ fn resetting_discards_history_that_refers_to_the_old_model() {
     // Reset now goes through the unsaved-work prompt, because it discards
     // the document. Answering Discard is what the button used to do on its
     // own; the history assertions below are unchanged.
-    update(&mut app, Message::ResetSphere);
-    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+    update(&mut app, Message::Document(DocumentMessage::ResetSphere));
+    update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
 
     assert!(!app.history.can_undo(), "reset must clear history");
     assert!(!app.history.can_redo());
@@ -1087,7 +1087,7 @@ fn what_a_save_holds() {
             spent[0].push(began.elapsed());
             drop(copy);
             let began = Instant::now();
-            update(&mut app, Message::SaveChosen(Some(path.clone())));
+            update(&mut app, Message::Save(SaveMessage::Chosen(Some(path.clone()))));
             spent[1].push(began.elapsed());
             while app.saves.copies_held() > 0 {
                 std::thread::sleep(std::time::Duration::from_micros(50));
@@ -1096,17 +1096,17 @@ fn what_a_save_holds() {
             app.autosave.writer.settle();
             spent[2].push(began.elapsed());
             let began = Instant::now();
-            update(&mut app, Message::SaveAnswered);
+            update(&mut app, Message::Save(SaveMessage::Answered));
             spent[3].push(began.elapsed());
             assert!(app.status.starts_with("saved"), "{}", app.status);
         }
         // The dabs after all the presses: one between two presses leaves the
         // allocator memory that the next copy is made in for less.
         for _ in 0..11 {
-            update(&mut app, Message::SaveChosen(Some(path.clone())));
+            update(&mut app, Message::Save(SaveMessage::Chosen(Some(path.clone()))));
             spent[4].push(dab(&mut app));
             app.autosave.writer.settle();
-            update(&mut app, Message::SaveAnswered);
+            update(&mut app, Message::Save(SaveMessage::Answered));
             update(&mut app, Message::Undo);
             spent[5].push(dab(&mut app));
             update(&mut app, Message::Undo);

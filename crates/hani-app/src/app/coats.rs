@@ -508,6 +508,7 @@ type BesideTheWindow = Box<dyn FnOnce(&mut Volume, Stretch<'_>) -> Option<bool> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::OutlinerMessage;
     use crate::app::test_support::settle_long_work;
     use crate::message::LayersMessage;
 
@@ -601,20 +602,20 @@ mod tests {
         for more in 0..4 {
             let mut app = app_on_a_small_ball();
             let body = app.doc.active();
-            update(&mut app, Message::BodyDuplicated);
+            update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
             let other = app.doc.active();
             for _ in 0..more {
                 update(&mut app, Message::Layers(LayersMessage::Added));
             }
-            update(&mut app, Message::BodySelected(body));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(body)));
             let hold = app.long_work.hold_the_next();
             coats(&mut app, CoatsMessage::Spongechop);
-            update(&mut app, Message::BodySelected(other));
-            update(&mut app, Message::BodyRenameBegan(body));
-            update(&mut app, Message::BodyRenameEdited("Head".into()));
-            update(&mut app, Message::BodyRenameSubmitted);
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(other)));
+            update(&mut app, Message::Outliner(OutlinerMessage::RenameBegan(body)));
+            update(&mut app, Message::Outliner(OutlinerMessage::RenameEdited("Head".into())));
+            update(&mut app, Message::Outliner(OutlinerMessage::RenameSubmitted));
             for _ in 0..2 {
-                update(&mut app, Message::BodyVisibilityToggled(body));
+                update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(body)));
             }
             drop(hold);
             settle_long_work(&mut app);

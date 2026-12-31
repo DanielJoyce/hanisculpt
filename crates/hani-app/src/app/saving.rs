@@ -466,10 +466,11 @@ impl Saves {
 }
 
 /// The project file that `message` reads, if it reads one. A crash net is none
-/// ([`Message::RecoverAutosave`]): no save goes to it.
+/// ([`DocumentMessage::RecoverAutosave`]): no save goes to it.
 fn read_by(message: &Message) -> Option<&Path> {
     match message {
-        Message::OpenRecent(path) | Message::OpenChosen(Some(path)) => Some(path),
+        Message::Document(DocumentMessage::OpenRecent(path))
+        | Message::Document(DocumentMessage::OpenChosen(Some(path))) => Some(path),
         _ => None,
     }
 }
@@ -480,7 +481,79 @@ fn save_part(path: &Path, turn: Turn) -> Result<Replacement, Unsaved> {
     Ok(part.in_turn(turn))
 }
 
+/// A save asked for, its answers, and what the cards about one are answered with.
+#[derive(Debug, Clone)]
+pub enum SaveMessage {
+    /// Save. Over the current file if there is one, otherwise as a new one.
+    Requested,
+    AsRequested,
+    Chosen(Option<std::path::PathBuf>),
+    /// The thread that writes projects is done with a save or an autosave:
+    /// what it came to is waiting. See `app/writer.rs`.
+    Answered,
+    /// An answer to the unsaved-work prompt.
+    ConfirmAnswered(ConfirmChoice),
+    /// The answer to the card of something that waits long for a save.
+    WaitAnswered(WaitChoice),
+    /// A path chosen by the Save button *inside* the prompt. Separate from
+    /// `Chosen` because this one continues to the pending action after a
+    /// successful write, and must not after a failed one.
+    ThenContinue(Option<std::path::PathBuf>),
+}
+
 impl Hani {
+    /// What a message of a save does.
+    pub(super) fn save_changed(&mut self, message: SaveMessage) -> Task<Message> {
+        match message {
+            SaveMessage::ConfirmAnswered(choice) => return self.answer_confirm(choice),
+            SaveMessage::WaitAnswered(choice) => return self.wait_answered(choice),
+            SaveMessage::ThenContinue(path) => {
+                let Some(path) = path else {
+                    // The save dialog was dismissed. That is not an answer to
+                    // the prompt, so the prompt stays up.
+                    return Task::none();
+                };
+                return self.save_and_go_on(path);
+            }
+            // In a browser, kept there. See `app/shelf.rs`.
+            #[cfg(target_arch = "wasm32")]
+            SaveMessage::Requested => {
+                return self.shelf_save();
+            }
+            #[cfg(target_arch = "wasm32")]
+            SaveMessage::AsRequested => {
+                return self.shelf_changed(crate::message::ShelfMessage::Opened);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            SaveMessage::Requested => match self.save_target() {
+                // Save over the file it came from; with no file yet this is a
+                // Save As, which is what a first Save should do.
+                Some(path) => return self.begin_save(path),
+                None => {
+                    return Task::perform(pick_project_to_save(self.last_folder.clone()), |path| {
+                        Message::Save(SaveMessage::Chosen(path))
+                    });
+                }
+            },
+            #[cfg(not(target_arch = "wasm32"))]
+            SaveMessage::AsRequested => {
+                return Task::perform(pick_project_to_save(self.last_folder.clone()), |path| {
+                    Message::Save(SaveMessage::Chosen(path))
+                });
+            }
+            SaveMessage::Chosen(path) => {
+                if let Some(path) = path {
+                    return self.begin_save(path);
+                }
+            }
+            SaveMessage::Answered => {
+                self.hear_the_autosave();
+                return self.save_may_be_done();
+            }
+        }
+        Task::none()
+    }
+
     /// The file a plain Save goes to: the one the last save under way is
     /// going to, or the one the document is in. A browser's Save goes by
     /// the sculpt's name (`Hani::sculpt_name`).
@@ -711,7 +784,9 @@ impl Hani {
         match self.confirm.take_if(|_| go_on) {
             // Asked for as at first: one of the saves just left may have still
             // to reach that file.
-            Some(PendingAction::OpenRecent(path)) => held.insert(0, Message::OpenRecent(path)),
+            Some(PendingAction::OpenRecent(path)) => {
+                held.insert(0, Message::Document(DocumentMessage::OpenRecent(path)))
+            }
             Some(action) => tasks.push(self.run_pending(action)),
             None => {}
         }
@@ -1154,8 +1229,11 @@ impl Hani {
             .on_its_way()
             .filter(|_| closes.is_some() && !asks_first)
             .map(|to| format!("waiting for {} to be exported", crate::files::shown_path(to)));
-        let asks_for_a_document =
-            !matches!(message, Message::DiscardAutosave | Message::OpenChosen(None));
+        let asks_for_a_document = !matches!(
+            message,
+            Message::Document(DocumentMessage::DiscardAutosave)
+                | Message::Document(DocumentMessage::OpenChosen(None))
+        );
         let reads = self.still_to_be_written(&message);
         if reads.is_none() && closes.is_none() && self.only_an_open_waits() {
             if !asks_for_a_document {
@@ -1237,7 +1315,10 @@ impl Hani {
     fn put_the_open_aside(&mut self) {
         let (_, held) = self.take_what_waits();
         self.saves.known = None;
-        if held.iter().any(|message| matches!(message, Message::OpenChosen(_))) {
+        if held
+            .iter()
+            .any(|message| matches!(message, Message::Document(DocumentMessage::OpenChosen(_))))
+        {
             // The answer that let the document go was for that file.
             self.the_answer_stands(LetGoFor::AFile);
         }

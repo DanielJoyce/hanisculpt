@@ -45,7 +45,8 @@ use web_time::Instant;
 use super::Hani;
 use super::cards::{Reply, question_card};
 use super::saving::{self, WaitedFor};
-use crate::message::{ConfirmChoice, Message, WaitChoice};
+use crate::app::{ConfirmChoice, SaveMessage};
+use crate::message::Message;
 use crate::theme;
 
 /// How long what waits for the disk waits before it asks, or, where nothing
@@ -86,6 +87,16 @@ enum Waits {
     ItsFile,
 }
 
+/// What the user answered to the card of something that waits long for a save
+/// (`app/save_waits.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitChoice {
+    /// Go on with what waits now, whether or not it is ever written.
+    GoOn,
+    /// Go on with it once it is written.
+    Wait,
+}
+
 impl Hani {
     /// What waits for the saves and can be told to go on without them.
     fn what_waits(&self) -> Option<Waits> {
@@ -124,7 +135,9 @@ impl Hani {
             Message::CloseRequested(id)
             | Message::UpdateInstallRequested(id)
             | Message::UpdateInstalled(id, _) => Some(*id),
-            Message::ConfirmAnswered(ConfirmChoice::Discard) => self.window_the_prompt_closes(),
+            Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)) => {
+                self.window_the_prompt_closes()
+            }
             _ => None,
         }
     }
@@ -227,14 +240,14 @@ impl Hani {
         let keep_waiting = |what| Reply {
             label: "Keep waiting",
             what: Some(what),
-            sends: Some(Message::WaitAnswered(WaitChoice::Wait)),
+            sends: Some(Message::Save(SaveMessage::WaitAnswered(WaitChoice::Wait))),
             style: theme::tool_button_active,
         };
         let live = self.saves.waits == SaveWaits::Answerable;
         let go_on = |label| Reply {
             label,
             what: None,
-            sends: live.then_some(Message::WaitAnswered(WaitChoice::GoOn)),
+            sends: live.then_some(Message::Save(SaveMessage::WaitAnswered(WaitChoice::GoOn))),
             style: theme::danger_button,
         };
         let (doing, wait, go_on) = match waits {

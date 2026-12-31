@@ -19,7 +19,6 @@ use super::*;
 use crate::app::pressing::{Screen, stands_down};
 use crate::app::save_waits::SaveWaits;
 use crate::app::saving::WaitedFor;
-use crate::message::WaitChoice;
 
 /// How many ways there are to name a file: the last is the first one's, by a
 /// link to its folder (by the same name where a link is not to be had).
@@ -138,12 +137,14 @@ impl Run {
         let app = &self.it.app;
         let held = app.saves.held().iter();
         self.to_choose.is_some()
-            && !held.clone().any(|message| matches!(message, Message::OpenRequested))
+            && !held
+                .clone()
+                .any(|message| matches!(message, Message::Document(DocumentMessage::OpenRequested)))
             && !matches!(app.confirm, Some(PendingAction::Open))
     }
 
     fn send(&mut self, message: Message) {
-        let asks = matches!(message, Message::OpenRequested);
+        let asks = matches!(message, Message::Document(DocumentMessage::OpenRequested));
         let was_up = !asks && self.chooser_is_up();
         let task = self.it.app.update(message);
         // What puts the chooser up is not run. What else is in it is word of
@@ -187,23 +188,25 @@ impl Run {
     /// Everything that comes of what was done, as far as the disk lets it, the
     /// prompt and the chooser answered as they come up.
     fn settle(&mut self) {
-        self.send(Message::SaveAnswered);
+        self.send(Message::Save(SaveMessage::Answered));
         loop {
             let app = &self.it.app;
             let mut held = app.saves.held().iter();
             let asks = app.confirm.is_some()
                 && !app.saves.go_on()
-                && !held.any(|message| matches!(message, Message::ConfirmAnswered(_)));
+                && !held.any(|message| {
+                    matches!(message, Message::Save(SaveMessage::ConfirmAnswered(_)))
+                });
             if asks {
                 let target = app.project_path.clone().filter(|_| self.saves_at_the_prompt);
                 if let Some(path) = &target {
                     self.saved_to(path);
                 }
                 let choice = target.map_or(ConfirmChoice::Discard, |_| ConfirmChoice::Save);
-                self.send(Message::ConfirmAnswered(choice));
+                self.send(Message::Save(SaveMessage::ConfirmAnswered(choice)));
             } else if self.chooser_is_up() {
                 let chosen = self.to_choose.take().flatten().map(|file| self.names[file].clone());
-                self.send(Message::OpenChosen(chosen));
+                self.send(Message::Document(DocumentMessage::OpenChosen(chosen)));
             } else if !self.hear_the_tasks() {
                 return;
             }
@@ -212,7 +215,7 @@ impl Run {
 
     fn save_as(&mut self, path: PathBuf) {
         self.saved_to(&path);
-        self.send(Message::SaveChosen(Some(path)));
+        self.send(Message::Save(SaveMessage::Chosen(Some(path))));
     }
 
     /// Nobody can go on before something has waited [`PATIENCE`], and here it
@@ -249,20 +252,22 @@ impl Run {
                 }
             }
             Does::SaveAs(file) => self.save_as(self.names[file].clone()),
-            Does::New => self.send(Message::NewSculpt),
-            Does::Open(file) => self.send(Message::OpenRecent(self.names[file].clone())),
+            Does::New => self.send(Message::Document(DocumentMessage::NewSculpt)),
+            Does::Open(file) => {
+                self.send(Message::Document(DocumentMessage::OpenRecent(self.names[file].clone())))
+            }
             Does::Choose(file) => {
                 self.to_choose = Some(file);
-                self.send(Message::OpenRequested);
+                self.send(Message::Document(DocumentMessage::OpenRequested));
             }
             Does::GoOn => {
                 let were = self.it.app.saves.under_way();
                 let first = !self.it.app.saves.any_left();
                 if self.it.app.saves.waits != SaveWaits::Not {
                     self.it.app.saves.waits = SaveWaits::Answerable;
-                    self.send(Message::WaitAnswered(WaitChoice::GoOn));
+                    self.send(Message::Save(SaveMessage::WaitAnswered(WaitChoice::GoOn)));
                     // Where it is not offered, the card is put away.
-                    self.send(Message::WaitAnswered(WaitChoice::Wait));
+                    self.send(Message::Save(SaveMessage::WaitAnswered(WaitChoice::Wait)));
                 }
                 if were && !self.it.app.saves.under_way() {
                     if first {
@@ -479,11 +484,11 @@ fn the_card_of_a_file_still_to_be_written_does_not_offer_to_go_on() {
     let path = it.path.clone();
     let held = HeldBack::of(&it.app);
     it.save_to(&path);
-    it.send(Message::NewSculpt);
+    it.send(Message::Document(DocumentMessage::NewSculpt));
     a_long_wait(&mut it);
-    it.send(Message::WaitAnswered(WaitChoice::GoOn));
+    it.send(Message::Save(SaveMessage::WaitAnswered(WaitChoice::GoOn)));
     let new = digest(&it.app);
-    it.send(Message::OpenRecent(path.clone()));
+    it.send(Message::Document(DocumentMessage::OpenRecent(path.clone())));
     assert!(it.app.status.starts_with("waiting for "), "{}", it.app.status);
     until_the_card(&mut it);
     let words = Screen::of(it.app.view()).words();
@@ -493,12 +498,12 @@ fn the_card_of_a_file_still_to_be_written_does_not_offer_to_go_on() {
     assert!(shows("Keep waiting") && !shows("Go on without waiting"), "{words:?}");
     // Nor by a message that comes late.
     it.app.saves.waits = SaveWaits::Answerable;
-    it.send(Message::WaitAnswered(WaitChoice::GoOn));
+    it.send(Message::Save(SaveMessage::WaitAnswered(WaitChoice::GoOn)));
     assert_eq!(digest(&it.app), new, "the older file was opened");
-    it.send(Message::WaitAnswered(WaitChoice::Wait));
+    it.send(Message::Save(SaveMessage::WaitAnswered(WaitChoice::Wait)));
     assert!(!it.app.offers_to_go_on());
     // Asked again, it is up at once.
-    it.send(Message::OpenRecent(path.clone()));
+    it.send(Message::Document(DocumentMessage::OpenRecent(path.clone())));
     assert!(it.app.offers_to_go_on() && it.app.saves.held().len() == 1);
     drop(held);
     it.run();

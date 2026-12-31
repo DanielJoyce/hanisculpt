@@ -2,6 +2,7 @@
 
 use super::super::test_support::{app_of_its_own, land_what_was_begun, solid_voxels};
 use super::*;
+use crate::app::OutlinerMessage;
 use crate::app::read_room::ROOMY;
 use crate::message::{PointerButton, PointerEvent};
 use glam::{Vec2, Vec3};
@@ -157,9 +158,9 @@ fn a_body_added_to_a_new_insert_brush_is_set_down_in_a_new_document() {
     // The body, under a name of its own, painted a little.
     let body = app.doc.active();
     let body_name = "The knob body";
-    update(&mut app, Message::BodyRenameBegan(body));
-    update(&mut app, Message::BodyRenameEdited(body_name.to_string()));
-    update(&mut app, Message::BodyRenameSubmitted);
+    update(&mut app, Message::Outliner(OutlinerMessage::RenameBegan(body)));
+    update(&mut app, Message::Outliner(OutlinerMessage::RenameEdited(body_name.to_string())));
+    update(&mut app, Message::Outliner(OutlinerMessage::RenameSubmitted));
     assert_eq!(app.doc.node(body).map(|node| node.name.as_str()), Some(body_name));
     let everywhere = glam::IVec3::splat(400);
     app.doc

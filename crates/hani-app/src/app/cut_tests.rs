@@ -828,7 +828,7 @@ fn ctrl_lasso(app: &mut Hani, radius: f32) {
 /// **The status must not send anyone to a panel with no such button.**
 ///
 /// It used to say "split it off from the BODIES panel". The BODIES verb row
-/// is five icons and its Split fires [`Message::BodySplit`], a different
+/// is five icons and its Split fires [`OutlinerMessage::Split`], a different
 /// operation, so a user who followed the sentence either found nothing or
 /// found the wrong thing. A beta user hit it within an hour of the
 /// repository going public.
@@ -862,7 +862,7 @@ fn the_ctrl_lasso_status_names_a_surface_that_is_actually_on_screen() {
 /// **The advised operation must actually run from the state the gesture
 /// leaves**, which is the half of the claim a test can carry.
 ///
-/// Dispatching [`Message::BodySplitMasked`] with no `ToolChanged` in
+/// Dispatching [`MaskMessage::SplitOff`] with no `ToolChanged` in
 /// between is what pressing the card's `split off` does, so this pins that
 /// the advice is not merely well-worded but possible: the tool is disarmed,
 /// the active body carries a partial mask, and `split_the_mask_off` accepts
@@ -946,11 +946,14 @@ fn a_ctrl_lasso_names_the_body_it_masked_rather_than_the_one_that_was_active() {
     // `toggle_visibility` -- so it has to be selected back afterwards. That
     // reselection is the whole fixture: it is the only way to reach the
     // state where the active body is not the body a gesture can touch.
-    update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+    update(
+        &mut app,
+        Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+    );
     let cube = app.doc.active();
     assert_ne!(cube, sphere, "the primitive did not become the active body");
-    update(&mut app, Message::BodyVisibilityToggled(cube));
-    update(&mut app, Message::BodySelected(cube));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(cube)));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(cube)));
     assert_eq!(app.doc.active(), cube, "the hidden body could not be made active again");
 
     ctrl_lasso(&mut app, SIZE.y * 0.15);
@@ -1201,7 +1204,7 @@ fn solo_narrows_the_cut_to_the_body_it_is_showing() {
     app.remesh_dirty();
 
     let first = app.doc.nodes()[0].id;
-    update(&mut app, Message::SoloEntered(first));
+    update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(first)));
 
     let above = Vec3::new(10.0, 12.0, 0.0);
     let spared = app.doc.volume(other).expect("a live body").sample_world(above);

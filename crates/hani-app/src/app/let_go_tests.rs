@@ -142,7 +142,7 @@ fn refused(app: &Hani, overflowed: usize) {
 fn a_body_that_stays_is_meshed_only_when_the_pool_refused_some() {
     for full in [false, true] {
         let (mut app, ball) = ball(true);
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let mut screen = Screen::of(&mut app);
         refused(&app, usize::from(full));
         let mut does = |app: &mut Hani, message: Message, what: &str| {
@@ -150,7 +150,7 @@ fn a_body_that_stays_is_meshed_only_when_the_pool_refused_some() {
             let meshed = screen.draws(app, what);
             assert_eq!(meshed.contains(&ball), full, "{what}, refused {full}: {meshed:?}");
         };
-        does(&mut app, Message::BodyDeleted, "a delete");
+        does(&mut app, Message::Outliner(OutlinerMessage::Deleted), "a delete");
         // Nothing goes when it comes back, and there is no more room.
         refused(&app, 0);
         update(&mut app, Message::Undo);
@@ -173,7 +173,7 @@ fn a_body_that_stays_is_meshed_only_when_the_pool_refused_some() {
 fn a_body_beside_one_that_moves_is_meshed_only_when_the_pool_refused_some() {
     for full in [false, true] {
         let (mut app, ball) = ball(true);
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         // The arrows are on the cube, which stands beside so small a ball
         // and out of view.
         update(&mut app, Message::CameraFramedOnActive);
@@ -207,7 +207,7 @@ fn a_body_beside_one_that_moves_is_meshed_only_when_the_pool_refused_some() {
 fn a_folder_moved_and_put_back_is_drawn_where_it_is() {
     for combines in [false, true] {
         let (mut app, ball) = ball(true);
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
         let (folder, _) = app.doc.group(ball, "Pair").expect("room for a folder");
         app.doc.move_to_folder(cube, Some(folder)).expect("moved");
@@ -233,9 +233,9 @@ fn a_folder_moved_and_put_back_is_drawn_where_it_is() {
 fn the_totals_are_taken_again_when_a_body_goes() {
     let (mut app, _) = ball(false);
     let alone = app.doc_stats.dense_bricks;
-    update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+    update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
     assert!(app.doc_stats.dense_bricks > alone);
-    update(&mut app, Message::BodyDeleted);
+    update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
     assert_eq!(app.doc_stats.dense_bricks, alone);
 }
 
@@ -279,15 +279,15 @@ enum Step {
 
 fn take(app: &mut Hani, step: Step) {
     match step {
-        Step::Add(kind) => update(app, Message::PrimitiveAdded(kind)),
+        Step::Add(kind) => update(app, Message::Outliner(OutlinerMessage::PrimitiveAdded(kind))),
         Step::Select(which) => {
             let bodies: Vec<NodeId> = app.doc.bodies().map(|(id, _)| id).collect();
-            update(app, Message::BodySelected(bodies[which % bodies.len()]));
+            update(app, Message::Outliner(OutlinerMessage::Selected(bodies[which % bodies.len()])));
         }
         Step::Mask => mask_a_half(app),
         Step::Merge => {
-            update(app, Message::BodyMergedDown);
-            update(app, Message::BodyMergeConfirmed);
+            update(app, Message::Outliner(OutlinerMessage::MergedDown));
+            update(app, Message::Outliner(OutlinerMessage::MergeConfirmed));
             land_what_was_begun(app);
         }
         Step::SplitLoose => {
@@ -303,13 +303,13 @@ fn take(app: &mut Hani, step: Step) {
             land_what_was_begun(app);
         }
         Step::Delete => {
-            update(app, Message::BodyDeleted);
-            update(app, Message::BodyDeleteConfirmed);
+            update(app, Message::Outliner(OutlinerMessage::Deleted));
+            update(app, Message::Outliner(OutlinerMessage::DeleteConfirmed));
         }
         Step::Combine(op) => update(app, Message::Boolean(BooleanMessage::WithBelow(op))),
         Step::Op => update(app, Message::Boolean(BooleanMessage::Op(app.doc.active()))),
-        Step::Eye => update(app, Message::ActiveBodyVisibilityToggled),
-        Step::Ungroup => update(app, Message::BodyUngrouped),
+        Step::Eye => update(app, Message::Outliner(OutlinerMessage::ActiveVisibilityToggled)),
+        Step::Ungroup => update(app, Message::Outliner(OutlinerMessage::Ungrouped)),
         Step::SetDown => {
             let ball = super::adding::Insert::Shape(hani_core::solid::Form::Ball);
             update(app, Message::Add(AddMessage::Chosen(Some(ball))));
@@ -334,7 +334,7 @@ fn take(app: &mut Hani, step: Step) {
         Step::Resample(times) => {
             let voxel_size = app.doc.voxel_size() * times;
             if (0.12..1.1).contains(&voxel_size) {
-                update(app, Message::Resample(voxel_size));
+                update(app, Message::Size(SizeMessage::Resample(voxel_size)));
                 land_what_was_begun(app);
             }
         }
@@ -342,7 +342,7 @@ fn take(app: &mut Hani, step: Step) {
             let bounds = app.doc.active_volume().surface_bounds();
             if let Some((low, high)) = bounds {
                 let longest = (high - low).max_element() * times;
-                update(app, Message::WorkingSize(longest));
+                update(app, Message::Size(SizeMessage::Longest(longest)));
             }
         }
         Step::Over => {

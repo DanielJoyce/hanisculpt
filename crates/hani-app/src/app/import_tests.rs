@@ -37,7 +37,7 @@ fn importing_a_mesh_replaces_the_model_without_claiming_its_file() {
     let options = hani_core::voxelise::VoxeliseOptions::at(app.doc.voxel_size());
     let (volume, voxel_report) =
         hani_core::voxelise::voxelise(&imported, &options).expect("it should voxelise");
-    app.adopt_import(crate::message::Imported {
+    app.adopt_import(crate::app::document_io::Imported {
         volume,
         report: voxel_report,
         source: path.clone(),
@@ -72,10 +72,10 @@ fn a_mesh_that_cannot_be_read_reports_and_changes_nothing() {
     release(&mut app);
     let before = app.doc.active_volume().sample_world(Vec3::ZERO);
 
-    let payload = crate::message::ImportPayload::new(
+    let payload = crate::app::ImportPayload::new(
         hani_core::import::read_path(&path).map(|_| unreachable!("it should not parse")),
     );
-    update(&mut app, Message::ImportLoaded(payload));
+    update(&mut app, Message::Document(DocumentMessage::ImportLoaded(payload)));
 
     assert!(
         app.status.is_a_refusal() && app.status.contains("could not import"),
@@ -98,7 +98,7 @@ fn importing_says_the_path_clean_with_its_name_whole() {
     let folder = Scratch::new("a folder with a long name of its own");
     let path = folder.join(&name);
     let mut app = app();
-    update(&mut app, Message::ImportChosen(Some(path.clone())));
+    update(&mut app, Message::Document(DocumentMessage::ImportChosen(Some(path.clone()))));
     let said = app.status.strip_prefix("importing ").and_then(|said| said.strip_suffix('…'));
     let said = said.expect(&app.status);
     let clean = format!("dragonlnk.stl{}.stl", "n".repeat(30));
@@ -110,7 +110,7 @@ fn importing_says_the_path_clean_with_its_name_whole() {
 #[test]
 fn importing_with_unsaved_work_raises_the_prompt() {
     let mut app = app_with_unsaved_work();
-    update(&mut app, Message::ImportRequested);
+    update(&mut app, Message::Document(DocumentMessage::ImportRequested));
     assert_eq!(app.confirm, Some(PendingAction::Import));
 }
 
@@ -129,7 +129,7 @@ fn importing_over_a_saved_document_of_several_bodies_asks_first() {
     // One body and saved: nothing to lose that Open would not also cost, so
     // no prompt. This half is what says the guard did not simply become
     // "always ask".
-    update(&mut app, Message::ImportRequested);
+    update(&mut app, Message::Document(DocumentMessage::ImportRequested));
     assert_eq!(app.confirm, None, "a single-body import should not be interrupted");
 
     let mut second = Volume::new(app.doc.voxel_size());
@@ -138,7 +138,7 @@ fn importing_over_a_saved_document_of_several_bodies_asks_first() {
     app.publish_visibility();
     assert!(!app.unsaved, "adding the fixture body must not be what raises the prompt");
 
-    update(&mut app, Message::ImportRequested);
+    update(&mut app, Message::Document(DocumentMessage::ImportRequested));
     assert_eq!(
         app.confirm,
         Some(PendingAction::Import),
@@ -155,11 +155,13 @@ fn importing_over_a_saved_document_of_several_bodies_asks_first() {
 /// nothing, which is exactly what
 /// `a_press_behind_the_orientation_prompt_does_not_sculpt` was doing --
 /// verified by removing the guard and watching it pass.
-fn imported_under_the_cursor(resting_up: Option<hani_core::Facing>) -> crate::message::Imported {
+fn imported_under_the_cursor(
+    resting_up: Option<hani_core::Facing>,
+) -> crate::app::document_io::Imported {
     let mut volume = hani_core::Volume::new(0.5);
     volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS_MM);
     volume.mark_everything_dirty();
-    crate::message::Imported { volume, ..imported_with(resting_up) }
+    crate::app::document_io::Imported { volume, ..imported_with(resting_up) }
 }
 
 #[test]
@@ -328,8 +330,11 @@ fn a_mesh_is_made_for_the_ceiling_and_for_what_the_machine_can_spare() {
 /// document in hand is let go; one byte more of ceiling and it is taken in.
 #[test]
 fn an_import_past_the_ceiling_leaves_the_document_and_its_history() {
-    let read =
-        || Message::ImportLoaded(crate::message::ImportPayload::new(Ok(imported_with(None))));
+    let read = || {
+        Message::Document(DocumentMessage::ImportLoaded(crate::app::ImportPayload::new(Ok(
+            imported_with(None),
+        ))))
+    };
     let bytes = hani_core::project::charged_body(&imported_with(None).volume).total();
     let mut app = app();
     press(&mut app, centre_of_viewport());

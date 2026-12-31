@@ -261,10 +261,10 @@ fn a_join_typed_for_a_row_is_that_row_s() {
     use super::booleans::{BooleanMessage, soft_field};
     let mut app = all_open(super::test_support::with_ball(6.0));
     for _ in 0..19 {
-        update(&mut app, Message::BodyDuplicated);
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
     }
     let first = app.doc.nodes()[0].id;
-    update(&mut app, Message::BodySelected(first));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
     let below = BooleanMessage::WithBelow(hani_core::combine::BoolOp::Cut);
     update(&mut app, Message::Boolean(below));
     let folder = app.doc.nodes()[0].id;
@@ -281,7 +281,7 @@ fn a_join_typed_for_a_row_is_that_row_s() {
     assert_eq!(fields_named(&app, "boolean.soft"), before);
     let row = app.doc.operands(folder)[1].0;
     update(&mut app, typed_in(before[0], "3", 0.0));
-    update(&mut app, Message::BodyVisibilityToggled(row));
+    update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(row)));
     assert_eq!(fields_named(&app, "boolean.soft"), before[1..]);
     update(&mut app, Message::Frame);
     assert!(app.drafts.is_empty(), "typed for a row that is not drawn");
@@ -294,12 +294,15 @@ fn an_opacity_typed_for_a_layer_is_that_layer_s() {
     use crate::message::LayersMessage;
     let mut app = all_open(app());
     let ball = app.doc.active();
-    update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+    update(
+        &mut app,
+        Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+    );
     let cube = app.doc.active();
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
     let mut fields = Vec::new();
     for body in [ball, cube] {
-        update(&mut app, Message::BodySelected(body));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(body)));
         for _ in 0..2 {
             update(&mut app, Message::Layers(LayersMessage::Added));
             let mut drawn = Vec::new();

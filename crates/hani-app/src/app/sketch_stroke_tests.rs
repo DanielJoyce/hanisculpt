@@ -482,7 +482,7 @@ fn a_line_up_is_put_down_when_the_brush_strip_workspace_or_document_changes() {
         ("drawn", Message::Sketch(SketchMessage::StrokeShape(None))),
         ("polyline", Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Polyline)))),
         ("workspace", Message::WorkspaceChosen(Workspace::Paint)),
-        ("document", Message::NewSculpt),
+        ("document", Message::Document(DocumentMessage::NewSculpt)),
         ("tool", Message::ToolChanged(Tool::Cut)),
     ];
     for (case, change) in changes {
@@ -968,9 +968,9 @@ fn a_line_is_not_laid_on_a_body_that_is_not_drawn() {
         released(&mut app);
         let body = app.doc.active();
         if solo {
-            update(&mut app, Message::SoloEntered(second));
+            update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(second)));
         } else {
-            update(&mut app, Message::BodyVisibilityToggled(body));
+            update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(body)));
         }
         // Hiding a body puts another in hand: chosen again from the list.
         app.select_body(body);
