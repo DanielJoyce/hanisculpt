@@ -39,7 +39,7 @@
 #   document were taken. It keeps them when others join it: a run's threads
 #   are fixed at its start. A gate asks anew at each of its steps.
 # * In a worktree, build folders of the worktree's own: `target/`, and
-#   `target/check/` for a check or clippy, which may run beside a build and
+#   `target/check/` for a check, clippy or doc, which may run beside a build and
 #   would wait in one folder for as long as the build compiles (cargo locks a
 #   folder while it writes there). The main checkout has `target/` for both.
 #   Nothing is shared, so nothing is built again because another worktree
@@ -351,7 +351,7 @@ lane_take() {
     lane_place=""
     lane_wide=""
     if [ "$2" = check ]; then
-        lane_lock "$1/hani-cargo-check.lock" "another check or clippy is running here or in a worktree" || return
+        lane_lock "$1/hani-cargo-check.lock" "another check, clippy or doc is running here or in a worktree" || return
         lane_held+=("$lane_opened")
     else
         name=$(git -C "$3" rev-parse --absolute-git-dir) || return

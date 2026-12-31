@@ -212,9 +212,8 @@ impl Volume {
     }
 
     /// The union of another volume into this one, told to `steps` in
-    /// [`UNION_STEPS`], with the
-    /// layers it added. Stopped, it leaves a union half made, in a stroke
-    /// still open.
+    /// [`UNION_STEPS`], with the layers it added. Stopped, it leaves a union
+    /// half made, in a stroke still open.
     pub(crate) fn union_telling(&mut self, other: &Volume, steps: Option<&Steps<'_>>) -> Union {
         assert_eq!(
             self.voxel_size(),

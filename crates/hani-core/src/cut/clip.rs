@@ -441,8 +441,8 @@ fn classify_active(
             active.push(*plane);
         }
     }
-    // Every plane saturated positive across the brick, which is exactly the
-    // condition `classify_active` calls `Removes`.
+    // Every plane saturated positive across the brick, which is exactly
+    // `Cut::Removes`.
     if active.is_empty() { Cut::Removes } else { Cut::Crosses }
 }
 
