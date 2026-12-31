@@ -15,6 +15,7 @@ use proptest::test_runner::TestCaseResult;
 
 use super::super::tool_own_tests::back_to_draw;
 use super::super::{Hani, Own, Owner};
+use super::{Comes, SizesFor};
 use crate::app::MIN_STRENGTH;
 use crate::app::context::{RADIUS_KEY, STRENGTH_KEY};
 use crate::app::net::Net;
@@ -96,7 +97,8 @@ fn set(app: Hani, row: Row, numbers: (f32, f32, usize, f32)) -> Hani {
     let mut app = set_up_in(app, row);
     update(&mut app, Message::BrushRadiusChanged(radius));
     // A share of the way its slider goes, which is all a control can send.
-    let strength = MIN_STRENGTH + share * (app.max_strength() - MIN_STRENGTH);
+    let spec = app.strength_spec();
+    let strength = spec.least() + share * (spec.most() - spec.least());
     update(&mut app, Message::BrushStrengthChanged(strength));
     update(
         &mut app,
@@ -397,6 +399,32 @@ fn a_run_that_sets_no_size_leaves_the_sculpt_its_sizes() {
     }
 }
 
+/// The workbench is no other document: a size set on it, and the application
+/// closed there, is the sculpt's behind it.
+#[test]
+fn a_size_set_on_the_workbench_is_the_sculpts_behind_it() {
+    let kept = Sculpts::new("588-bench");
+    let mut app = started(Places::of_its_own("588-bench-own"));
+    open(&mut app, &kept.first());
+    update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+    work(&mut app, 0.0);
+    let mut app = again(app);
+    open(&mut app, &kept.first());
+    assert_eq!(sizes(&mut app, "set on the bench"), LEFT);
+}
+
+/// A file named from the folder the application was started in, as on a
+/// command line, is the same sculpt as under its whole path.
+#[test]
+fn a_sculpt_is_one_from_whatever_folder_it_is_named() {
+    let mut app = started(Places::of_its_own("588-name"));
+    app.project_path = Some(PathBuf::from("a.hani"));
+    let whole = std::env::current_dir().expect("a folder").join("a.hani");
+    assert!(matches!(app.sizes_for(Comes::Opened(&whole)), SizesFor::Same));
+    let other = whole.with_file_name("b.hani");
+    assert!(matches!(app.sizes_for(Comes::Opened(&other)), SizesFor::Afresh));
+}
+
 /// A tool whose size went with its sculpt has its falloff and its strength in
 /// the next run, and starts at the size in hand as it is taken up there.
 #[test]
@@ -585,6 +613,13 @@ fn the_file_is_written_when_a_change_is_finished() {
     assert_eq!(written(&app), before, "a bracket key held wrote");
     update(&mut app, Message::RailChosen(Rail::Mask));
     assert_eq!(size(&app), app.own(Owner::Brush(BrushKind::Clay)).radius, "the bracket keys");
+
+    // And with nothing done after them, by a close.
+    brush(&mut app, BrushKind::Clay);
+    key_down(&mut app, "[");
+    assert_ne!(size(&app), app.brush.radius);
+    drop(app.flush_settings());
+    assert_eq!(size(&app), app.brush.radius, "at a close");
 }
 
 /// The size, the strength and the flat middle, wherever they are drawn, owe a

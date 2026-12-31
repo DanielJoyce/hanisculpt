@@ -608,7 +608,7 @@ fn a_brush_kept_at_its_whole_strength_comes_back_at_it() {
         let mut app = app_of_its_own();
         app.page = None;
         update(&mut app, Message::RailChosen(rail));
-        assert_eq!((app.brush.strength, app.max_strength()), (1.0, 1.0), "{rail:?}");
+        assert_eq!((app.brush.strength, app.strength_spec().most()), (1.0, 1.0), "{rail:?}");
         save_as(&mut app, "Tug");
         let mut app = app_over(app.places.clone());
         app.page = None;

@@ -47,9 +47,9 @@
 //! At the end of a message that finishes a change ([`finishes_a_change`]),
 //! where one of them is other than what the file was given last, and at a
 //! close. A slider owes its release while it is dragged, a drag of the size
-//! (S) or the strength (U) is under way until its key is up, and the
-//! bracket keys repeat while they are held: none is written at each step, and
-//! what the brackets set is written at the next thing done.
+//! (S) or the strength (U) is moves of the pointer until its key is up, and
+//! the bracket keys repeat while they are held: none is written at each step,
+//! and what the brackets set is written at the next thing done.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -267,18 +267,18 @@ impl Hani {
     }
 
     /// [`Hani::keep_tools`] at the end of a message that `finishes` a change,
-    /// unless a drag of a slider, of the size or of the strength is still
-    /// under way.
+    /// unless a drag of a slider is still under way.
     pub(in crate::app) fn keep_tools_after(&mut self, finishes: bool) {
-        if finishes && self.owed.is_empty() && self.sizing.is_none() {
+        if finishes && self.owed.is_empty() {
             self.keep_tools();
         }
     }
 }
 
 impl Own {
-    /// This cross-section, in place of the one it has. The curve under a
-    /// Round one is left as it is.
+    /// This cross-section, which may be from a file, in place of the one it
+    /// has: its flat middle is held to its range here. The curve under a Round
+    /// one is left as it is.
     pub(super) fn take(&mut self, profile: super::Profile) {
         if let Some(curve) = profile.shape.curve() {
             self.falloff = curve;

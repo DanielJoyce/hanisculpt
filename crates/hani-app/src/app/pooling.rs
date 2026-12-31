@@ -30,21 +30,33 @@
 //! (`hani_gpu::Uniforms::sparkle`), and changes no paint. In FILM under
 //! the pooling.
 
+use crate::ui::Spec;
+use hani_core::paint::occlusion::{POOLING_RANGE, POOLING_REACH_RANGE};
+use hani_gpu::lights::FLAKE_SIZE_RANGE;
+
 use super::Hani;
 use super::status::Status;
 use crate::message::{Message, PaintingMessage};
+
+/// How fast films darken with depth.
+const POOLING_SPEC: Spec = Spec::share(POOLING_RANGE);
+/// How far they pool.
+const POOLING_REACH_SPEC: Spec = Spec::millimetres(POOLING_REACH_RANGE);
+/// How big a metallic's flakes are: by hundredths of a millimetre, a flake
+/// being a few.
+const SPARKLE_SPEC: Spec = Spec::millimetres(FLAKE_SIZE_RANGE).step(0.01, 2);
 
 /// The setting's file.
 const FILE: &str = "paint.conf";
 
 /// One number out of the file's text, or `usual` where the file has none
-/// (a file kept before the number was), within `range`.
-fn read(text: &str, key: &str, usual: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
+/// (a file kept before the number was), held to `spec`.
+fn read(text: &str, key: &str, usual: f32, spec: Spec) -> f32 {
     crate::paths::entries(text)
         .find(|(each, _)| *each == key)
         .and_then(|(_, value)| value.parse::<f32>().ok())
         .filter(|value| value.is_finite())
-        .map_or(usual, |value| value.clamp(*range.start(), *range.end()))
+        .map_or(usual, |value| spec.held(value))
 }
 
 /// The file's text, for the three numbers it keeps.
@@ -55,16 +67,16 @@ fn written(pooling: f32, reach: f32, sparkle: f32) -> String {
 /// What the settings in `places` hold: the pooling, how far it reaches and
 /// how big a metallic's flakes are, each the usual where the file has none.
 pub(super) fn kept(places: &crate::paths::Places) -> Kept {
-    use hani_core::paint::occlusion::{POOLING, POOLING_RANGE, POOLING_REACH, POOLING_REACH_RANGE};
-    use hani_gpu::lights::{FLAKE_SIZE, FLAKE_SIZE_RANGE};
+    use hani_core::paint::occlusion::{POOLING, POOLING_REACH};
+    use hani_gpu::lights::FLAKE_SIZE;
     let text = places
         .config_file(FILE)
         .and_then(|path| std::fs::read_to_string(path).ok())
         .unwrap_or_default();
     Kept {
-        pooling: read(&text, "pooling", POOLING, POOLING_RANGE),
-        reach: read(&text, "reach", POOLING_REACH, POOLING_REACH_RANGE),
-        sparkle: read(&text, "sparkle", FLAKE_SIZE, FLAKE_SIZE_RANGE),
+        pooling: read(&text, "pooling", POOLING, POOLING_SPEC),
+        reach: read(&text, "reach", POOLING_REACH, POOLING_REACH_SPEC),
+        sparkle: read(&text, "sparkle", FLAKE_SIZE, SPARKLE_SPEC),
     }
 }
 
@@ -85,18 +97,16 @@ impl Hani {
     /// A new pooling from the slider: on every body now, and the bricks
     /// that pool put together again.
     pub(super) fn pool(&mut self, pooling: f32) {
-        use hani_core::paint::occlusion::POOLING_RANGE;
-        self.painting.pooling = pooling.clamp(*POOLING_RANGE.start(), *POOLING_RANGE.end());
+        self.painting.pooling = POOLING_SPEC.held(pooling);
         self.keep_pooling();
         self.remesh_dirty();
     }
 
     /// A new reach from the slider, on every body as the pooling is.
     pub(super) fn pool_reach(&mut self, reach: f32) {
-        use hani_core::paint::occlusion::{POOLING_REACH, POOLING_REACH_RANGE};
+        use hani_core::paint::occlusion::POOLING_REACH;
         let reach = if reach.is_nan() { POOLING_REACH } else { reach };
-        self.painting.pooling_reach =
-            reach.clamp(*POOLING_REACH_RANGE.start(), *POOLING_REACH_RANGE.end());
+        self.painting.pooling_reach = POOLING_REACH_SPEC.held(reach);
         self.keep_pooling();
         self.remesh_dirty();
     }
@@ -104,9 +114,9 @@ impl Hani {
     /// A new flake size from *Sparkle*: drawn from the next frame, on
     /// every metallic.
     pub(super) fn sparkle(&mut self, size: f32) {
-        use hani_gpu::lights::{FLAKE_SIZE, FLAKE_SIZE_RANGE};
+        use hani_gpu::lights::FLAKE_SIZE;
         let size = if size.is_nan() { FLAKE_SIZE } else { size };
-        self.painting.sparkle = size.clamp(*FLAKE_SIZE_RANGE.start(), *FLAKE_SIZE_RANGE.end());
+        self.painting.sparkle = SPARKLE_SPEC.held(size);
     }
 
     /// The three numbers as the settings hold them, from `places`.
@@ -207,44 +217,36 @@ impl Hani {
     /// one setting on every body, and how big a metallic paint's flakes are
     /// drawn. Each keeps the settings when it is let go or entered.
     pub(super) fn film_numbers(&self) -> [crate::ui::Number<'_>; 3] {
-        use hani_core::paint::occlusion::{POOLING_RANGE, POOLING_REACH_RANGE};
         [
             crate::ui::number(
                 &self.drafts,
                 "paint.pooling",
                 "Pooling",
                 self.painting.pooling,
-                POOLING_RANGE,
+                POOLING_SPEC,
                 |pooling| Message::Painting(PaintingMessage::Pooling(pooling)),
             )
             .on_release(Message::Painting(PaintingMessage::PoolingKept))
-            .shown(format!("{:.2}", self.painting.pooling))
             .tip("How fast glazes, washes and contrasts darken with depth, and pale on edges"),
             crate::ui::number(
                 &self.drafts,
                 "paint.pooling_reach",
                 "Pooling reach",
                 self.painting.pooling_reach,
-                POOLING_REACH_RANGE,
+                POOLING_REACH_SPEC,
                 |reach| Message::Painting(PaintingMessage::PoolingReach(reach)),
             )
-            .step(0.05)
             .on_release(Message::Painting(PaintingMessage::PoolingKept))
-            .shown(format!("{:.2}", self.painting.pooling_reach))
-            .unit(" mm")
             .tip("The radius of the ball films pool under: folds narrower than twice it fill"),
             crate::ui::number(
                 &self.drafts,
                 "paint.sparkle",
                 "Sparkle",
                 self.painting.sparkle,
-                hani_gpu::lights::FLAKE_SIZE_RANGE,
+                SPARKLE_SPEC,
                 |size| Message::Painting(PaintingMessage::Sparkle(size)),
             )
-            .step(0.01)
             .on_release(Message::Painting(PaintingMessage::PoolingKept))
-            .shown(format!("{:.2}", self.painting.sparkle))
-            .unit(" mm")
             .tip("How big a metallic paint's flakes are"),
         ]
     }
@@ -311,7 +313,7 @@ mod tests {
     /// range, and is drawn.
     #[test]
     fn sparkle_is_the_flake_size_drawn() {
-        use hani_gpu::lights::{FLAKE_SIZE, FLAKE_SIZE_RANGE};
+        use hani_gpu::lights::FLAKE_SIZE;
         let mut app = app_of_its_own();
         assert_eq!(app.painting.sparkle, FLAKE_SIZE, "empty folders gave a size not the usual");
         update(&mut app, Message::Painting(PaintingMessage::Sparkle(0.5)));
@@ -320,9 +322,9 @@ mod tests {
         assert_eq!(app.painting.sparkle, 0.5);
         assert_eq!(app.shared.paint_view().sparkle, 0.5, "the viewport was not handed it");
         update(&mut app, Message::Painting(PaintingMessage::Sparkle(9.0)));
-        assert_eq!(app.painting.sparkle, *FLAKE_SIZE_RANGE.end());
+        assert_eq!(app.painting.sparkle, SPARKLE_SPEC.most());
         update(&mut app, Message::Painting(PaintingMessage::Sparkle(0.0)));
-        assert_eq!(app.painting.sparkle, *FLAKE_SIZE_RANGE.start());
+        assert_eq!(app.painting.sparkle, SPARKLE_SPEC.least());
         update(&mut app, Message::Painting(PaintingMessage::Sparkle(f32::NAN)));
         assert_eq!(app.painting.sparkle, FLAKE_SIZE);
     }
@@ -353,17 +355,17 @@ mod tests {
     /// range is brought into it.
     #[test]
     fn the_file_round_trips() {
-        use hani_core::paint::occlusion::{POOLING, POOLING_RANGE, POOLING_REACH_RANGE};
-        use hani_gpu::lights::{FLAKE_SIZE, FLAKE_SIZE_RANGE};
+        use hani_core::paint::occlusion::POOLING;
+        use hani_gpu::lights::FLAKE_SIZE;
         let text = written(2.5, 1.75, 0.35);
-        assert_eq!(read(&text, "pooling", POOLING, POOLING_RANGE), 2.5);
-        assert_eq!(read(&text, "reach", 1.0, POOLING_REACH_RANGE), 1.75);
-        assert_eq!(read(&text, "sparkle", FLAKE_SIZE, FLAKE_SIZE_RANGE), 0.35);
+        assert_eq!(read(&text, "pooling", POOLING, POOLING_SPEC), 2.5);
+        assert_eq!(read(&text, "reach", 1.0, POOLING_REACH_SPEC), 1.75);
+        assert_eq!(read(&text, "sparkle", FLAKE_SIZE, SPARKLE_SPEC), 0.35);
         let older = "pooling = 2.5\nreach = 1.75\n";
-        assert_eq!(read(older, "sparkle", FLAKE_SIZE, FLAKE_SIZE_RANGE), FLAKE_SIZE);
-        assert_eq!(read(older, "pooling", POOLING, POOLING_RANGE), 2.5);
+        assert_eq!(read(older, "sparkle", FLAKE_SIZE, SPARKLE_SPEC), FLAKE_SIZE);
+        assert_eq!(read(older, "pooling", POOLING, POOLING_SPEC), 2.5);
         let wild = written(2.5, 1.75, 40.0);
-        assert_eq!(read(&wild, "sparkle", FLAKE_SIZE, FLAKE_SIZE_RANGE), *FLAKE_SIZE_RANGE.end());
-        assert_eq!(read("sparkle = nan\n", "sparkle", FLAKE_SIZE, FLAKE_SIZE_RANGE), FLAKE_SIZE);
+        assert_eq!(read(&wild, "sparkle", FLAKE_SIZE, SPARKLE_SPEC), SPARKLE_SPEC.most());
+        assert_eq!(read("sparkle = nan\n", "sparkle", FLAKE_SIZE, SPARKLE_SPEC), FLAKE_SIZE);
     }
 }

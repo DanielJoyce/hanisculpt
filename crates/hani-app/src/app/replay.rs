@@ -1158,16 +1158,18 @@ mod tests {
             ms(costed.spent.visiting.iter().sum())
         }
         fn parts(costed: &Costed) -> f32 {
-            ms(costed.spent.copying) + visiting(costed) + ms(costed.spent.scanning)
+            ms(costed.spent.all().saturating_sub(costed.spent.meshing))
         }
         type Part = fn(&Costed) -> f32;
-        let rows: [(&str, Part); 9] = [
+        let rows: [(&str, Part); 11] = [
             ("pick", |costed| costed.frame.of(Phase::Pick)),
             // Carried by the edit, or put together for the picture.
             ("all on paint", |costed| ms(costed.spent.visiting[tally::Grid::Paint as usize])),
+            ("planning", |costed| ms(costed.spent.planning)),
             ("copying", |costed| ms(costed.spent.copying)),
             ("visiting", visiting),
             ("scanning", |costed| ms(costed.spent.scanning)),
+            ("marking", |costed| ms(costed.spent.marking)),
             ("edit, the rest", |costed| (costed.frame.of(Phase::Edit) - parts(costed)).max(0.0)),
             ("remesh", |costed| costed.frame.of(Phase::Remesh)),
             ("finish", |costed| costed.frame.of(Phase::Finish)),

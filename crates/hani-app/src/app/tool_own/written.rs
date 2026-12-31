@@ -16,7 +16,6 @@
 //! tool this build does not know.
 
 use std::collections::BTreeMap;
-use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -24,10 +23,10 @@ use hani_core::BrushKind;
 use hani_core::brush::compound::{Profile, Shape};
 
 use super::{Bench, Owner};
-use crate::app::studio::plateau_within;
 use crate::app::{MAX_MASK_STRENGTH, MIN_STRENGTH, most_strength};
 use crate::message::PaintTouch;
 use crate::settings::Value;
+use crate::ui::Spec;
 
 /// Every tool that has numbers of its own, and what it is called in a file.
 static NAMED: LazyLock<Vec<(Owner, String)>> = LazyLock::new(|| {
@@ -69,15 +68,14 @@ impl Owner {
         !matches!(self, Self::StampRow | Self::Cable)
     }
 
-    /// The strengths it may have: what its control offers, and what one read
-    /// from a file is held to.
-    pub(crate) fn strengths(self) -> RangeInclusive<f32> {
+    /// What its strength can be: by its control, and as read from a file.
+    pub(crate) fn strength_spec(self) -> Spec {
         let most = match self {
             Self::Mask => MAX_MASK_STRENGTH,
             Self::Brush(kind) => most_strength(kind),
             Self::Paint(..) | Self::StampRow | Self::Cable => most_strength(BrushKind::Paint),
         };
-        MIN_STRENGTH..=most
+        Spec::share(MIN_STRENGTH..=most)
     }
 }
 
@@ -131,7 +129,7 @@ impl Sizes {
 /// As `brush.draw:2.5 mask:4 on /a/sculpt.hani`. An entry that is no name with
 /// a finite number is left out, and the others are read.
 impl Value for Sizes {
-    type Range = RangeInclusive<f32>;
+    type Range = Spec;
 
     fn parsed(text: &str) -> Option<Self> {
         let (sizes, sculpt) = match text.split_once(ON) {
@@ -160,7 +158,7 @@ impl Value for Sizes {
 
     fn held(mut self, range: &Self::Range) -> Self {
         for size in self.of.values_mut() {
-            *size = size.held(range);
+            *size = range.held(*size);
         }
         self
     }
@@ -186,8 +184,8 @@ pub(crate) struct Shares {
 /// As `falloff:Smooth plateau:0 strength:0.4`, in the words of a kept brush's
 /// file (`app/presets.rs`). All three, or it is not one.
 impl Value for Shares {
-    /// Of the strength.
-    type Range = RangeInclusive<f32>;
+    /// Of the strength. The flat middle is held as it is taken (`Own::take`).
+    type Range = Spec;
 
     fn parsed(text: &str) -> Option<Self> {
         let word = |key: &str| {
@@ -216,8 +214,7 @@ impl Value for Shares {
     }
 
     fn held(mut self, range: &Self::Range) -> Self {
-        self.profile.plateau = plateau_within(self.profile.plateau);
-        self.strength = self.strength.held(range);
+        self.strength = range.held(self.strength);
         self
     }
 

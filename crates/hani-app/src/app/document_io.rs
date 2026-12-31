@@ -687,7 +687,7 @@ impl Hani {
         if longest.is_finite() && longest > 0.0 {
             // Every other tool starts from the size in hand, which is this
             // one (`Hani::tools_go_on`).
-            self.brush.radius = (longest / 20.0).clamp(MIN_RADIUS_MM, self.max_radius());
+            self.brush.radius = self.radius_spec().held(longest / 20.0);
             // Nobody's hand set it: the kept brush in hand is not changed.
             self.sizes_kept(|_| longest / 20.0);
             // Nor is it made larger or smaller by Dynamic for the model that

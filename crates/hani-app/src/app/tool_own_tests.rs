@@ -461,7 +461,7 @@ fn with_the_mask_up_the_ring_under_shift_is_the_brush_it_blurs_with() {
     kind(&mut app, BrushKind::Smooth);
     radius(&mut app, 2.0);
     falloff(&mut app, FalloffCurve::Wide);
-    update(&mut app, Message::BrushStrengthChanged(0.9));
+    update(&mut app, Message::BrushStrengthChanged(0.7));
     kind(&mut app, BrushKind::Draw);
     update(&mut app, Message::RailChosen(Rail::Mask));
     radius(&mut app, 4.0);

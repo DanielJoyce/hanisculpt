@@ -21,6 +21,7 @@ use crate::paths::Places;
 use super::backend::File;
 use super::value::{FreeLetter, Most, Value};
 use crate::pen::{PadActions, PenAction};
+use crate::ui::Spec;
 
 /// The settings a person chooses, in the configuration directory: one
 /// file, a line a setting, each key headed by what it belongs to.
@@ -142,7 +143,7 @@ static SHARES: LazyLock<Vec<(Owner, Setting<Option<Shares>>)>> = LazyLock::new(|
         file: TOOLS,
         key: owner.name(),
         default: None,
-        range: owner.strengths(),
+        range: owner.strength_spec(),
     };
     Owner::every().filter(|owner| owner.has_shares()).map(|owner| (owner, row(owner))).collect()
 });
@@ -350,6 +351,6 @@ registry! {
         file: TOOLS,
         key: "sizes",
         default: Sizes::NONE,
-        range: crate::app::MIN_RADIUS_MM..=crate::app::MAX_RADIUS_MM,
+        range: Spec::millimetres(crate::app::MIN_RADIUS_MM..=crate::app::MAX_RADIUS_MM),
     }
 }

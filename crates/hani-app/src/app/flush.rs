@@ -140,7 +140,7 @@ impl Hani {
         let paid = self.end_gestures();
         self.keep_lighting();
         self.keep_held_dock_width();
-        // What a bracket key held or a drag of S left: see
+        // What the bracket keys set, and a sculpt opened since: see
         // `app/tool_own/between_runs.rs`.
         self.set_what_tools_have();
         // Nothing owed is nothing written: the store's rule, not this one's.

@@ -20,10 +20,11 @@
 //!   stamp on.
 
 use hani_core::brush::compound::Actions;
-use hani_core::{MAX_SCALE_MM, Pattern, PatternKind};
+use hani_core::{Pattern, PatternKind};
 
 use super::Hani;
-use super::pattern_controls::DEPTH_RANGE;
+use super::pattern_controls::{DEPTH_SPEC, KEPT_FEATURE_SPEC};
+use crate::ui::Spec;
 
 /// What a brush does and how its stroke goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -67,13 +68,13 @@ pub(super) fn settled_pattern(pattern: Pattern) -> Pattern {
     if pattern.kind == PatternKind::None {
         return first;
     }
-    let within = |value: f32, least: f32, most: f32, first: f32| {
-        if value.is_finite() { value.clamp(least, most) } else { first }
+    let within = |value: f32, spec: Spec, first: f32| {
+        if value.is_finite() { spec.held(value) } else { first }
     };
     Pattern {
         kind: pattern.kind,
-        scale_mm: within(pattern.scale_mm, super::MIN_RADIUS_MM, MAX_SCALE_MM, first.scale_mm),
-        depth: within(pattern.depth, *DEPTH_RANGE.start(), *DEPTH_RANGE.end(), first.depth),
+        scale_mm: within(pattern.scale_mm, KEPT_FEATURE_SPEC, first.scale_mm),
+        depth: within(pattern.depth, DEPTH_SPEC, first.depth),
     }
 }
 

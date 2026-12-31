@@ -410,8 +410,8 @@ pub(crate) fn most_strength(kind: BrushKind) -> f32 {
 /// one at full weight is a gouge. A mask stamp blends toward an exact target --
 /// fully protected, or fully free -- so reaching it in one stamp is a legal and
 /// frequently wanted result: "protect this limb" is a thing a user means
-/// literally. It is also the default the mask arrives with, which is
-/// [`BrushKind::default_strength`]'s 0.15 for Draw seen from the other end.
+/// literally. It is also the strength the mask starts with
+/// (`tool_own::Owner::first`), where Draw starts with 0.15.
 pub(crate) const MAX_MASK_STRENGTH: f32 = 1.0;
 
 /// How strongly protection is tinted on the model when the tint is shown.
@@ -454,7 +454,7 @@ pub(crate) const DEFAULT_MASK_FEATURE_MM: f32 = 1.5;
 /// move under a resample. The core clamps the low end to two voxels of whatever
 /// body it is asked about, which is the resolution floor and is a different
 /// limit from this one.
-pub(crate) const MASK_FEATURE_RANGE_MM: std::ops::RangeInclusive<f32> = 0.2..=10.0;
+pub(crate) const MASK_FEATURE_SPEC: crate::ui::Spec = crate::ui::Spec::millimetres(0.2..=10.0);
 
 /// The wall thickness a thickness mask starts at, in voxels.
 ///
@@ -3359,7 +3359,7 @@ impl Hani {
             // right-click menu too, and at a resin lattice an unclamped 20 mm
             // is a quarter of a second per stamp.
             Message::BrushRadiusChanged(radius) => {
-                self.brush.radius = radius.clamp(MIN_RADIUS_MM, self.max_radius())
+                self.brush.radius = self.radius_spec().held(radius);
             }
             Message::BrushStrengthChanged(strength) => self.strength_set(strength),
             // Cards of the menus: each takes the menu it was chosen from
@@ -3557,8 +3557,12 @@ impl Hani {
             // See `app/radial.rs`.
             Message::Radial(message) => self.radial_changed(message),
             Message::PatternChanged(kind) => self.brush.pattern.kind = kind,
-            Message::PatternScaleChanged(scale) => self.brush.pattern.scale_mm = scale,
-            Message::PatternDepthChanged(depth) => self.brush.pattern.depth = depth,
+            Message::PatternScaleChanged(scale) => {
+                self.brush.pattern.scale_mm = self.pattern_feature_spec().held(scale);
+            }
+            Message::PatternDepthChanged(depth) => {
+                self.brush.pattern.depth = pattern_controls::DEPTH_SPEC.held(depth);
+            }
             // See `app/sizing.rs`.
             Message::SizingStarted(what) => self.sizing_started(what),
             Message::SizingEnded(what) => self.sizing_ended(what),
@@ -3967,7 +3971,7 @@ impl Hani {
             // the standing card is unconditional and does not consult them. See
             // the `show_mask` field for the whole of that argument.
             Message::ShowMaskToggled => self.show_mask = !self.show_mask,
-            Message::MaskTintChanged(tint) => self.mask_tint = tint.clamp(0.0, 1.0),
+            Message::MaskTintChanged(tint) => self.mask_tint = mask_ops::TINT_SPEC.held(tint),
             Message::CameraFramedOnActive => self.frame_active(),
             Message::MaskPeekStarted => self.mask_peek = true,
             Message::MaskPeekEnded => self.mask_peek = false,
@@ -3982,10 +3986,14 @@ impl Hani {
             Message::KeySettingChanged(setting) => {
                 match setting {
                     KeySetting::Kind(kind) => self.key_spec.kind = kind,
-                    KeySetting::Radius(mm) => self.key_spec.radius_mm = mm.clamp(0.5, 6.0),
-                    KeySetting::Depth(mm) => self.key_spec.depth_mm = mm.clamp(0.5, 8.0),
+                    KeySetting::Radius(mm) => {
+                        self.key_spec.radius_mm = part_tool::KEY_RADIUS_SPEC.held(mm)
+                    }
+                    KeySetting::Depth(mm) => {
+                        self.key_spec.depth_mm = part_tool::KEY_DEPTH_SPEC.held(mm)
+                    }
                     KeySetting::Clearance(mm) => {
-                        self.key_spec.clearance_mm = mm.clamp(0.0, 0.6);
+                        self.key_spec.clearance_mm = part_tool::KEY_CLEARANCE_SPEC.held(mm);
                     }
                     KeySetting::Shape(shape) => self.key_spec.shape = shape,
                 }
@@ -4070,12 +4078,10 @@ impl Hani {
             Message::ToolNumberReleased => {}
             Message::MaskGenerated(which) => self.generate_mask(which),
             Message::MaskFeatureChanged(mm) => {
-                self.mask_feature_mm =
-                    mm.clamp(*MASK_FEATURE_RANGE_MM.start(), *MASK_FEATURE_RANGE_MM.end());
+                self.mask_feature_mm = MASK_FEATURE_SPEC.held(mm);
             }
             Message::MaskThicknessChanged(voxels) => {
-                self.mask_thickness_voxels =
-                    (voxels.round().max(1.0) as u32).min(hani_core::MAX_THICKNESS_VOXELS);
+                self.mask_thickness_voxels = mask_ops::THINNER_SPEC.held(voxels).round() as u32;
             }
             Message::BodySplitMasked => self.split_the_mask_off(),
             // A view mode, and likewise not `unsaved` -- with the one exception
@@ -4444,9 +4450,13 @@ mod undo_hand_tests;
 // `app/layers_in_a_stroke_tests.rs`.
 #[cfg(test)]
 mod layers_in_a_stroke_tests;
-// The cut drawn with the sketch (issue 387). See `app/sketch_cut_tests.rs`.
 #[cfg(test)]
 mod scratch_tests;
+// A number held to its spec whoever sends it (issue 444). See
+// `app/spec_tests.rs`.
+#[cfg(test)]
+mod spec_tests;
+// The cut drawn with the sketch (issue 387). See `app/sketch_cut_tests.rs`.
 #[cfg(test)]
 mod sketch_cut_tests;
 // The mask drawn with the sketch (issue 388). See `app/sketch_mask_tests.rs`.

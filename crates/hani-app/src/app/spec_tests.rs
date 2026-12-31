@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! That `update` holds a number to its spec whoever sends it (issue 444).
+//! The brush's own numbers are asked for every tool in `takes_tests.rs`;
+//! a reference picture's in `references.rs`; these are the rest that were kept
+//! as they came, or held to a range written a second time.
+
+use super::Hani;
+use super::test_support::{app, update};
+use crate::message::{KeySetting, Message, SpaceMouseSetting};
+use crate::spacemouse::{DEADZONE_SPEC, SPEED_SPEC, STALE_SPEC};
+use crate::ui::Spec;
+
+type Sent = (Spec, fn(f32) -> Message, fn(&Hani) -> f32);
+
+#[test]
+fn update_holds_a_number_to_its_spec() {
+    let usual = crate::spacemouse::Config::default();
+    let sent: [Sent; 10] = [
+        (
+            DEADZONE_SPEC,
+            |v| Message::SpaceMouse(SpaceMouseSetting::Deadzone(v)),
+            |app| app.spacemouse.config.deadzone,
+        ),
+        (
+            STALE_SPEC,
+            |v| Message::SpaceMouse(SpaceMouseSetting::StaleMs(v)),
+            |app| app.spacemouse.config.stale_ms as f32,
+        ),
+        (
+            SPEED_SPEC.scaled(usual.pan_sens),
+            |v| Message::SpaceMouse(SpaceMouseSetting::PanSens(v)),
+            |app| app.spacemouse.config.pan_sens,
+        ),
+        (
+            SPEED_SPEC.scaled(usual.zoom_sens),
+            |v| Message::SpaceMouse(SpaceMouseSetting::ZoomSens(v)),
+            |app| app.spacemouse.config.zoom_sens,
+        ),
+        (
+            SPEED_SPEC.scaled(usual.orbit_sens),
+            |v| Message::SpaceMouse(SpaceMouseSetting::OrbitSens(v)),
+            |app| app.spacemouse.config.orbit_sens,
+        ),
+        (
+            super::part_tool::KEY_RADIUS_SPEC,
+            |v| Message::KeySettingChanged(KeySetting::Radius(v)),
+            |app| app.key_spec.radius_mm,
+        ),
+        (
+            super::part_tool::KEY_DEPTH_SPEC,
+            |v| Message::KeySettingChanged(KeySetting::Depth(v)),
+            |app| app.key_spec.depth_mm,
+        ),
+        (
+            super::part_tool::KEY_CLEARANCE_SPEC,
+            |v| Message::KeySettingChanged(KeySetting::Clearance(v)),
+            |app| app.key_spec.clearance_mm,
+        ),
+        (super::mask_ops::TINT_SPEC, Message::MaskTintChanged, |app| app.mask_tint),
+        (super::mask_ops::THINNER_SPEC, Message::MaskThicknessChanged, |app| {
+            app.mask_thickness_voxels as f32
+        }),
+    ];
+    let mut app = app();
+    for (spec, message, now) in sent {
+        for (value, held) in
+            [(1.0e6, spec.most()), (-1.0e6, spec.least()), (f32::NAN, spec.held(0.0))]
+        {
+            update(&mut app, message(value));
+            assert_eq!(now(&app), held, "{:?}", message(value));
+        }
+    }
+}

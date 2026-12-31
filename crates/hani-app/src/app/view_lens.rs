@@ -39,6 +39,7 @@
 //! pinned again to where the pointer is (`Hani::publish_camera`); a turn or
 //! a pan goes on as it was.
 
+use crate::ui::Spec;
 use iced::Element;
 
 use super::Hani;
@@ -47,6 +48,11 @@ use crate::message::{LensMessage, Message};
 use crate::settings::{
     Described, FIELD_OF_VIEW, FreeLetter, PERSPECTIVE, PERSPECTIVE_KEY, Settings,
 };
+
+/// What the field of view can be: its setting's range.
+fn degrees_spec() -> Spec {
+    Spec::degrees(FIELD_OF_VIEW.range().clone())
+}
 
 /// The lens the settings hold.
 pub(super) fn kept(settings: &Settings) -> Lens {
@@ -174,13 +180,10 @@ impl Hani {
             FIELD_OF_VIEW.key(),
             "Field of view",
             degrees,
-            FIELD_OF_VIEW.range().clone(),
+            degrees_spec(),
             |degrees| Message::Lens(LensMessage::FieldOfView(degrees)),
         )
         .on_release(Message::Lens(LensMessage::Kept))
-        .step(1.0)
-        .shown(format!("{degrees:.0}"))
-        .unit("°")
         .tip("How wide the view looks, top to bottom: wider looms more, narrower flattens")
         .greyed(lens.orthographic.then_some(NO_ANGLE))
     }
@@ -256,7 +259,7 @@ mod tests {
             .iter()
             .find(|number| number.key == FIELD_OF_VIEW.key())
             .expect("the field of view is not drawn under its setting's key");
-        assert_eq!(number.range, *FIELD_OF_VIEW.range());
+        assert_eq!(number.spec.range(), *FIELD_OF_VIEW.range());
     }
 
     /// The switch and the key: Perspective off is an orthographic view the

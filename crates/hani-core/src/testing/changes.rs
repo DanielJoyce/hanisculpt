@@ -41,6 +41,8 @@ pub struct Changed {
     /// Bricks that were one value throughout and are another throughout: no
     /// voxel of them is written.
     pub whole: u64,
+    /// Bricks of any of the three with a change in them, whole ones too.
+    pub bricks: u64,
 }
 
 impl Changed {
@@ -53,6 +55,7 @@ impl Changed {
             *mine += theirs;
         }
         self.whole += other.whole;
+        self.bricks += other.bricks;
     }
 
     /// The bytes the changed voxels take: arithmetic, not a count.
@@ -97,7 +100,7 @@ impl Kept {
             *self = Kept::nothing(volume.voxel_size());
         }
         let mut changed = Changed::default();
-        let whole = &mut changed.whole;
+        let whole = &mut (0, 0);
         changed.voxels = [
             compare(&mut self.field, field_there(volume), OUTSIDE.to_bits(), whole, |coord| {
                 field_of(volume, coord)
@@ -109,6 +112,7 @@ impl Kept {
                 paint_of(volume, coord)
             }),
         ];
+        (changed.whole, changed.bricks) = *whole;
         changed
     }
 
@@ -225,12 +229,13 @@ fn paint_of(volume: &Volume, coord: BrickCoord) -> Read<'_, Rgba> {
 
 /// The voxels of one grid that `read` answers otherwise than `kept` holds,
 /// which then holds what was read. `there` is where the body has bricks now,
-/// and `none` what a brick that is not kept reads as.
+/// and `none` what a brick that is not kept reads as. `whole` counts the bricks
+/// that went from one value to another, and all that changed.
 fn compare<'a, T: Copy + PartialEq + Send + Sync + 'a>(
     kept: &mut Grid<T>,
     there: BTreeSet<BrickCoord>,
     none: T,
-    whole: &mut u64,
+    whole: &mut (u64, u64),
     read: impl Fn(BrickCoord) -> Read<'a, T> + Sync,
 ) -> u64 {
     let gone = kept.keys().filter(|at| !there.contains(at));
@@ -254,7 +259,8 @@ fn compare<'a, T: Copy + PartialEq + Send + Sync + 'a>(
     for (coord, (voxels, bricks)) in found {
         debug_assert!(voxels <= BRICK_VOXELS);
         changed += voxels as u64;
-        *whole += bricks;
+        whole.0 += bricks;
+        whole.1 += u64::from(voxels > 0 || bricks > 0);
         match read(coord) {
             Read::Whole(value) if value == none => {
                 kept.remove(&coord);
@@ -302,7 +308,7 @@ mod tests {
             volume.paint_mut().write(IVec3::new(x, 3, 3), [1, 2, 3, 255]);
         }
         let changed = kept.changes(&volume);
-        assert_eq!(changed, Changed { voxels: [2, 3, 5], whole: 0 });
+        assert_eq!(changed, Changed { voxels: [2, 3, 5], whole: 0, bricks: 3 });
         assert_eq!(changed.bytes(), 2 * 4 + 3 + 5 * 4);
         assert_eq!(kept.changes(&volume), Changed::default(), "it was kept as it is now");
     }
@@ -315,9 +321,9 @@ mod tests {
         let mut volume = volume();
         let mut kept = Kept::of(&volume);
         volume.insert_brick(BrickCoord::new(0, 0, 0), Brick::Uniform(-1.0));
-        assert_eq!(kept.changes(&volume), Changed { voxels: [1, 0, 0], whole: 0 });
+        assert_eq!(kept.changes(&volume), Changed { voxels: [1, 0, 0], whole: 0, bricks: 1 });
         volume.insert_brick(BrickCoord::new(0, 0, 0), Brick::Uniform(1.0));
-        assert_eq!(kept.changes(&volume), Changed { voxels: [0, 0, 0], whole: 1 });
+        assert_eq!(kept.changes(&volume), Changed { voxels: [0, 0, 0], whole: 1, bricks: 1 });
     }
 
     /// One voxel changed in the middle of a brick is read by that brick's

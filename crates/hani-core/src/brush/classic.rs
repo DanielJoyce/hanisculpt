@@ -258,12 +258,6 @@ impl Brush {
             );
         }
 
-        // Only the resampling brushes need the copy. See `reads_the_field`.
-        if self.reads_the_field() {
-            volume.snapshot(read_lo, read_hi, &mut scratch.region);
-        }
-        let (region, reach) = (&scratch.region, &mut scratch.reach);
-
         // Reference plane for clay and flatten, in world space. Clay holds it
         // just outside the surface so material builds up to it, as far as
         // the strength says and no further than a stamp may move the surface:
@@ -332,6 +326,15 @@ impl Brush {
         // voxel. And outside the brush's ball nothing changes, which the edit
         // below begins by asking of every voxel it is given.
         let settled = verdict.settled();
+
+        // Planned first, and copied after. Only the resampling brushes need the
+        // copy (`reads_the_field`), and only of what the stamp visits and what
+        // is read from there.
+        let planned = volume.plan_edit(lo, hi, read_voxels, true, decide);
+        if self.reads_the_field() {
+            volume.snapshot_for(&planned, read_lo, read_hi, read_voxels, &mut scratch.region);
+        }
+        let (region, reach) = (&scratch.region, &mut scratch.reach);
 
         // Every brush here is offered runs of voxels, where it can take
         // them: with no pattern, and with the shortcuts on, so that with
@@ -506,13 +509,10 @@ impl Brush {
                 }
             },
         };
-        let write = |volume: &mut Volume| {
-            volume.edit_voxels_by_runs(lo, hi, read_voxels, true, settled, decide, edit);
-        };
         if smooths {
-            reach.beside_the_ways(|| write(volume));
+            reach.beside_the_ways(|| volume.write_planned(planned, settled, edit));
         } else {
-            write(volume);
+            volume.write_planned(planned, settled, edit);
         }
         scratch.end_stamp(volume, smooths);
     }
