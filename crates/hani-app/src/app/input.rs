@@ -9,7 +9,6 @@ use super::part_tool::CutDrag;
 use super::top_card::TopCard;
 use super::*;
 use crate::pen::DeviceButtons;
-
 use hani_core::mask_stroke::MaskStroke;
 
 /// How many pointer moves are kept for the next frame before they are handled

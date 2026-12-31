@@ -227,7 +227,6 @@ walk! {
     Message::PenButton(PenButtonMessage::Set(..)) =>
         Message::PenButton(PenButtonMessage::Set(crate::pen::PenButton::Lower, crate::pen::PenAction::Right)),
     Message::Pen(_) => Message::Pen(PenMessage::Tilt(true)),
-    Message::ResetPressurePeak => Message::ResetPressurePeak,
     Message::Undo => Message::Undo,
     Message::Redo => Message::Redo,
     Message::Document(DocumentMessage::ResetSphere) => Message::Document(DocumentMessage::ResetSphere),

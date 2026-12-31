@@ -3299,8 +3299,6 @@ impl Hani {
             Message::Wake | Message::CardLost | Message::CardBack | Message::PageHidden => {}
             Message::Frame => return self.frame(),
             Message::Brush(message) => self.brush_changed(message),
-            // Cards of the menus: each takes the menu it was chosen from
-            // away, as the welcome screen does below.
             Message::RailChosen(which) => return self.rail_chosen(which),
             Message::Workspace(message) => return self.workspace_changed(message),
             Message::Keys(message) => return self.keys_changed(message),
@@ -3413,7 +3411,6 @@ impl Hani {
             Message::Explode(message) => self.explode_changed(message),
             Message::PenButton(message) => self.pen_button_changed(message),
             Message::Pen(message) => self.pen_changed(message),
-            Message::ResetPressurePeak => self.tablet.reset_peak(),
             // Taken at the top, past the guards. See `app/pen.rs`.
             Message::PenSample(state) => self.pen_sample(state),
             Message::Undo => self.undo(),

@@ -42,13 +42,14 @@
 //! inside is named, so that a new one is asked. The others are matched
 //! whole, for these reasons:
 //!
+//! * `Window`: every one is [`Class::ByItself`], what the window itself says.
 //! * `Lens`: every one is [`Class::Framing`], a change of the view.
 //! * `Explode`, `Size`, `Radial`, `Facing`, `Boolean`, `Kept`, `Lighting`,
 //!   `Form`, `Hollow`, `Deform`, `SmoothBody`, `Keep`, `DockWidth`,
 //!   `Revolve`, `Add`, `Workbench`, `Measure`, `Overhang`, `Painting`,
 //!   `Layers`, `Rack`, `Designer`, `Ceiling`, `Navigation`, `Autosave`,
-//!   `Ring`, `Sketch`, `Airbrush`, `Coats`: every one is a control of one
-//!   panel or bar, used by a person now.
+//!   `Ring`, `Sketch`, `Airbrush`, `Coats`, `Pen`, `SpaceMouse`: every one is
+//!   a control of one panel or bar, used by a person now.
 //! * `Help`, `Preferences` and `Shortcuts`: the same, of a card.
 //!
 //! An answer that comes back later, put inside one of them, is what splits
@@ -554,7 +555,6 @@ impl Message {
             | Message::Snip(SnipMessage::Started | SnipMessage::Corner(..) | SnipMessage::Dragged(..) | SnipMessage::Chosen | SnipMessage::Ink(..) | SnipMessage::StrokeBegun(..) | SnipMessage::StrokeMoved(..) | SnipMessage::StrokeEnded | SnipMessage::Undone | SnipMessage::TitleTyped(..) | SnipMessage::Commented(..) | SnipMessage::PictureCopied | SnipMessage::PictureSaved | SnipMessage::IssueOpened | SnipMessage::Closed)
             | Message::PenButton(PenButtonMessage::Set(..))
             | Message::Pen(..)
-            | Message::ResetPressurePeak
             | Message::Document(DocumentMessage::RecentCleared)
             | Message::Document(DocumentMessage::RecentForgotten(..))
             | Message::Welcome(WelcomeMessage::Opened)

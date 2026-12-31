@@ -37,6 +37,8 @@ pub enum PenMessage {
     CurveKept,
     /// Whether its lean steers a stroke.
     Tilt(bool),
+    /// The hardest press of the readout, begun again.
+    PeakReset,
 }
 
 impl Hani {
@@ -69,6 +71,7 @@ impl Hani {
                 self.settings.set(&PEN_TILT, on);
                 self.keep_settings();
             }
+            PenMessage::PeakReset => self.tablet.reset_peak(),
         }
     }
 }
@@ -184,7 +187,7 @@ impl Hani {
                 crate::ui::tip(
                     button(text("reset").size(theme::LABEL_SIZE))
                         .style(theme::tool_button)
-                        .on_press(Message::ResetPressurePeak),
+                        .on_press(Message::Pen(PenMessage::PeakReset)),
                     "The hardest press seen so far",
                 ),
             ]

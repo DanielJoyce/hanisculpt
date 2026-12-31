@@ -176,7 +176,6 @@ pub enum Message {
     PenSample(crate::tablet::PenState),
     /// How the pen is read. See `app/pen_settings.rs`.
     Pen(crate::app::PenMessage),
-    ResetPressurePeak,
     Undo,
     Redo,
     SpaceMouse(SpaceMouseSetting),
