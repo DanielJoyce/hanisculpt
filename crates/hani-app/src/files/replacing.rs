@@ -537,6 +537,75 @@ pub fn set_aside(from: &Path, to: &Path) -> std::io::Result<SetAside> {
     )
 }
 
+/// How many names are tried for a file set aside. A folder holding this many
+/// is a bigger problem than the naming, and spinning here would be worse than
+/// leaving the file at its name.
+pub const ASIDE_NAMES: u32 = 99;
+
+/// What became of a file that this build could not read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Became {
+    /// Set aside here; its old name is free.
+    Moved(PathBuf),
+    /// A copy kept here; its old name could not be taken away, and holds it
+    /// still.
+    Linked(PathBuf),
+    /// Left at its name: every name taken, or a folder that took neither a
+    /// link nor a rename. Which of these does not say whether another file
+    /// can be written beside it: a folder that cannot be written answers that
+    /// a name is taken before it answers that it cannot be written, and a
+    /// file marked not to be moved refuses a rename in a folder that takes a
+    /// new file. So the folder is asked ([`takes_a_part`]).
+    Left,
+}
+
+/// Set the file at `path` aside under the first free `STEM-unreadable-N`
+/// beside it, with its own ending, by `set_aside`. Named by number rather than
+/// by time, so that a test can say the name it lands on. A name that already
+/// holds this very file (a copy kept by an earlier try whose old name could
+/// not be taken away) is that copy, and no other is made: every name is
+/// looked at for it first, so that a copy at a later name is found though a
+/// sooner one is free.
+pub fn set_aside_numbered(
+    path: &Path,
+    stem: &str,
+    set_aside: &impl Fn(&Path, &Path) -> std::io::Result<SetAside>,
+) -> Became {
+    let ending = path.extension().unwrap_or_default().to_string_lossy();
+    let aside = |number: u32| path.with_file_name(format!("{stem}-unreadable-{number}.{ending}"));
+    if let Some(copy) = (1..=ASIDE_NAMES).map(aside).find(|copy| same_file(path, copy)) {
+        log::warn!("{} is kept already as {}", path.display(), copy.display());
+        return Became::Linked(copy);
+    }
+    for number in 1..=ASIDE_NAMES {
+        let aside = aside(number);
+        match set_aside(path, &aside) {
+            Ok(SetAside::Moved) => {
+                log::warn!("kept {}, which was not read, as {}", path.display(), aside.display());
+                return Became::Moved(aside);
+            }
+            Ok(SetAside::Linked(why)) => {
+                log::warn!(
+                    "kept {}, which was not read, as {}, and could not take its name away: {why}",
+                    path.display(),
+                    aside.display(),
+                );
+                return Became::Linked(aside);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                log::error!("could not set {} aside: {error}", path.display());
+                return Became::Left;
+            }
+        }
+    }
+    log::error!(
+        "could not set {} aside: {stem}-unreadable-1 to {ASIDE_NAMES} are taken",
+        path.display()
+    );
+    Became::Left
+}
+
 /// Move the file at `from` to `to`, in place of the file this put there
 /// before: the one move that replaces, for a file kept under one name until
 /// the next replaces it (the crash net discarded last, `app/net.rs`).

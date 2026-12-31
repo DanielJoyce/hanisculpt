@@ -211,13 +211,7 @@ impl Hani {
     fn this_application(&self, browser: bool) -> Element<'_, Message> {
         let mut block = column![].spacing(theme::S2);
         if drawn(Control::CheckForUpdates, browser) {
-            block = block.push(crate::ui::tip(
-                checkbox(self.update_settings.when != crate::update::When::Never)
-                    .label("Check for updates")
-                    .on_toggle(Message::UpdateCheckSet)
-                    .text_size(theme::LABEL_SIZE),
-                UPDATES_TIP,
-            ));
+            block = block.push(self.updates_tick(theme::LABEL_SIZE));
             // See `app/kept_settings.rs`.
             if let Some(skipped) = self.skipped_build_row() {
                 block = block.push(skipped);

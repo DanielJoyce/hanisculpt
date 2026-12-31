@@ -65,7 +65,7 @@ In scope:
   is on by default. Two surfaces on purpose: the default is to check on every
   launch, so a control reachable only from a screen you can turn off would not
   be a control. Setting `HANI_UPDATE_EXPLANATION`, the packager kill switch,
-  suppresses the check as well as the interface.
+  suppresses the check, and its text is shown where the switch would be.
 
   It is skipped entirely for a build made from a dirty tree, made outside a
   checkout, or carrying no build ordinal, so a development machine never makes

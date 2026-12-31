@@ -182,9 +182,9 @@ fn a_settings_file_not_ours_to_write_is_left_as_it_is_and_the_status_line_says_w
     let not_text: &[u8] = b"format = 1\ndock.width = 400\n# caf\xe9\nview.field_of_view = 60\n";
     let newer_and_not_text: &[u8] = b"format = 2\ndock.width = 400\n# caf\xe9\n";
     for (found, says) in [
-        (newer, "settings not kept: settings.conf is from a newer version"),
-        (not_text, "settings not kept: settings.conf could not be read: "),
-        (newer_and_not_text, "settings not kept: settings.conf could not be read: "),
+        (newer, "settings not kept: settings.conf is in a format this version does not know"),
+        (not_text, "settings not kept: settings.conf is not a text file"),
+        (newer_and_not_text, "settings not kept: settings.conf is not a text file"),
     ] {
         let (mut app, file) = app_finding(found);
         assert_eq!(app.dock_width(), *DOCK_WIDTH.default(), "a file not ours was read");
@@ -220,7 +220,7 @@ fn a_settings_file_not_ours_to_write_is_left_as_it_is_and_the_status_line_says_w
 /// that are something else's are left where they are.
 #[test]
 fn a_keep_that_succeeds_takes_the_refusal_off_the_status_line() {
-    let refusal = "settings not kept: settings.conf is from a newer version";
+    let refusal = "settings not kept: settings.conf is in a format this version does not know";
     let [_, _, dock, lens, ..] = changes();
     // Refused, then mended by its owner, then the lens kept: nothing stale.
     let (mut app, file) = app_finding(b"format = 2\n");

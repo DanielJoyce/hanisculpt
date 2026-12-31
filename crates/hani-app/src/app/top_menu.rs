@@ -296,13 +296,7 @@ impl Hani {
                 // there is no check to switch (`app/in_browser.rs`); nor is
                 // the offer under it, as none is made there.
                 if drawn(Control::CheckForUpdates, browser) {
-                    crate::ui::tip(
-                        checkbox(self.update_settings.when != crate::update::When::Never)
-                            .label("Check for updates")
-                            .on_toggle(Message::UpdateCheckSet)
-                            .text_size(theme::TEXT_SIZE_SMALL),
-                        super::preferences::UPDATES_TIP,
-                    )
+                    self.updates_tick(theme::TEXT_SIZE_SMALL)
                 } else {
                     Element::from(space::vertical().height(0))
                 },

@@ -46,6 +46,13 @@ impl Backend for Fickle {
         }
         self.files.write(file, text)
     }
+
+    fn set_aside(&self, file: &File) -> Result<String, String> {
+        if self.refuses.get() {
+            return Err(format!("{} could not be set aside", file.name));
+        }
+        self.files.set_aside(file)
+    }
 }
 
 /// A store over memory that holds `text` as the settings file.
@@ -225,42 +232,122 @@ fn a_file_of_a_newer_format_is_not_read_and_is_never_written_over() {
         assert_eq!(settings.get(&DOCK_WIDTH), *DOCK_WIDTH.default(), "{newer:?} was read");
         settings.set(&PERSPECTIVE, false);
         let unkept = settings.keep().expect_err("a newer file was written over");
-        assert_eq!(unkept, Unkept::Newer("settings.conf"), "after {newer:?}");
-        assert_eq!(unkept.to_string(), "settings not kept: settings.conf is from a newer version");
+        assert_eq!(unkept, Unkept::Unplaced("settings.conf"), "after {newer:?}");
+        assert_eq!(
+            unkept.to_string(),
+            "settings not kept: settings.conf is in a format this version does not know"
+        );
         assert_eq!(backend.read(&SETTINGS), Found::Text(newer.to_string()));
         assert_eq!(backend.writes.get(), 0, "the backend was asked to write over {newer:?}");
         assert!(settings.owes(), "what was refused is no longer owed");
         assert!(!settings.get(&PERSPECTIVE), "the run lost what it could not keep");
         // And again at the next keep: still refused, still the same bytes.
-        assert_eq!(settings.keep(), Err(Unkept::Newer("settings.conf")));
+        assert_eq!(settings.keep(), Err(Unkept::Unplaced("settings.conf")));
         assert_eq!(backend.read(&SETTINGS), Found::Text(newer.to_string()));
     }
 }
 
-/// A file with no `format` line at all, or of an older format, is not
-/// read: the defaults stand. The next write replaces it whole, and nothing
-/// of it is carried over. (A key that only ends in `format`, and the word
-/// in a comment, are no `format` line. The first `format` entry decides,
-/// wherever it stands.)
+/// A file of an older format, or with nothing in it, is not read: the defaults
+/// stand. The next write replaces it whole, nothing of it is carried over, and
+/// nothing is said. The first `format` entry decides, wherever it stands.
 #[test]
-fn a_file_of_no_format_or_an_older_one_is_not_read_and_is_replaced_whole() {
+fn a_file_of_an_older_format_is_not_read_and_is_replaced_whole() {
     for old in [
-        "dock.width = 300\n",
         "format = 0\ndock.width = 300\n",
         "format = 0 # the first\ndock.width = 300\n",
         "dock.width = 300\nformat = 0\n",
         "dock.width = 300\nformat = 0\nformat = 1\n",
-        "width = 300\n",
-        "export.format = 2\ndock.width = 300\n",
-        "# format = 2\ndock.width = 300\n",
         "",
+        "\n \n",
     ] {
         let (memory, mut settings) = over(old);
+        assert_eq!(settings.said_at_start(), Vec::<String>::new(), "{old:?}");
         assert_eq!(settings.get(&DOCK_WIDTH), *DOCK_WIDTH.default(), "{old:?} was read");
         settings.set(&FIELD_OF_VIEW, 50.0);
         settings.keep().expect("kept");
+        assert_eq!(settings.take_said(), Vec::<String>::new(), "{old:?}");
         assert_eq!(file(&memory), "format = 1\nview.field_of_view = 50\n", "after {old:?}");
     }
+}
+
+/// A file with no `format` line at all is not read. It is set aside, every
+/// byte of it, before one is begun in its place, and that is said once: at the
+/// start, or at the write if it came there since. (A key that only ends in
+/// `format`, and the word in a comment, are no `format` line.)
+#[test]
+fn a_file_with_no_format_line_is_set_aside_and_said() {
+    for (number, bare) in [
+        "dock.width = 300\n",
+        "width = 300\n",
+        "export.format = 2\ndock.width = 300\n",
+        "# format = 2\ndock.width = 300\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for at_start in [true, false] {
+            let name = format!("bare-{number}-{at_start}");
+            let (places, path) = disk(&name, bare.as_bytes());
+            let aside = path.with_file_name("settings-unreadable-1.conf");
+            let said = "settings.conf had no format line and is kept as settings-unreadable-1.conf";
+            let mut settings = Settings::load(&places);
+            assert_eq!(settings.get(&DOCK_WIDTH), *DOCK_WIDTH.default(), "{bare:?} was read");
+            if at_start {
+                assert_eq!(settings.said_at_start(), [said]);
+                assert!(!path.exists(), "{bare:?} is at its name still");
+            }
+            settings.set(&FIELD_OF_VIEW, 50.0);
+            settings.keep().expect("kept");
+            assert_eq!(settings.take_said(), if at_start { vec![] } else { vec![said] });
+            assert_eq!(std::fs::read_to_string(&aside).expect("set aside"), bare);
+            let begun = std::fs::read_to_string(&path).expect("begun");
+            assert_eq!(begun, "format = 1\nview.field_of_view = 50\n", "after {bare:?}");
+        }
+    }
+}
+
+/// One that cannot be set aside is not written over: the write is refused, and
+/// what was set is still owed.
+#[test]
+fn a_file_that_cannot_be_set_aside_is_left_as_it_is() {
+    let backend = Rc::new(Fickle::default());
+    let bare = "dock.width = 300\n";
+    backend.files.write(&SETTINGS, bare).expect("memory refuses nothing");
+    backend.refuses.set(true);
+    let mut settings = Settings::over(backend.clone());
+    assert_eq!(
+        settings.said_at_start(),
+        ["settings not read: settings.conf could not be set aside"]
+    );
+    settings.set(&PERSPECTIVE, false);
+    let unkept = settings.keep().expect_err("it was written over");
+    assert_eq!(unkept.to_string(), "settings not kept: settings.conf could not be set aside");
+    assert_eq!(backend.writes.get(), 0, "the backend was asked to write over it");
+    assert!(settings.owes());
+    assert_eq!(file(&backend.files), bare);
+}
+
+/// The start says which file was not read, and why, and says nothing of one
+/// that was, or of none.
+#[test]
+fn the_start_says_what_was_not_read() {
+    let not_known = "settings not read: settings.conf is in a format this version does not know";
+    let not_text = "settings not read: settings.conf is not a text file";
+    let cases: [(&str, &[u8], &[&str]); 4] = [
+        ("ours", b"format = 1\ndock.width = 400\n", &[]),
+        ("newer", b"format = 2\ndock.width = 400\n", &[not_known]),
+        ("word", b"format = one\ndock.width = 400\n", &[not_known]),
+        ("bytes", b"format = 1\n# caf\xe9\n", &[not_text]),
+    ];
+    for (name, bytes, said) in cases {
+        let (places, path) = disk(&format!("start-{name}"), bytes);
+        let mut settings = Settings::load(&places);
+        assert_eq!(settings.said_at_start(), said, "{name}");
+        assert_eq!(settings.said_at_start(), Vec::<String>::new(), "{name}: said twice");
+        assert_eq!(std::fs::read(&path).expect("the file"), bytes, "{name}: it was touched");
+    }
+    let mut settings = Settings::load(&places("start-nothing"));
+    assert_eq!(settings.said_at_start(), Vec::<String>::new());
 }
 
 /// A file is begun with its `format` line and holds a line for each setting
@@ -524,8 +611,7 @@ fn a_file_that_is_not_text_is_not_read_and_is_never_written_over() {
             let unkept = settings.keep().expect_err("a file that was not read was written over");
             assert!(matches!(unkept, Unkept::Unread(_)), "{name}: {unkept:?}");
             let said = unkept.to_string();
-            let begins = "settings not kept: settings.conf could not be read: ";
-            assert!(said.starts_with(begins), "{name}: {said}");
+            assert_eq!(said, "settings not kept: settings.conf is not a text file", "{name}");
             assert_eq!(std::fs::read(&path).expect("the file reads"), bytes, "{name}");
             assert!(settings.owes(), "{name}: what was refused is no longer owed");
             assert!(!settings.get(&PERSPECTIVE), "{name}: the run lost what it could not keep");

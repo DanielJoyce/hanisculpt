@@ -279,6 +279,37 @@ fn the_update_tick_says_when_it_checks() {
     }
 }
 
+/// Where a packager has turned the check off, their words stand where the tick
+/// was, in all three places; a tick that comes anyway turns nothing on, and
+/// what the user had chosen is left in their file.
+#[test]
+fn a_packagers_words_stand_in_place_of_the_update_tick() {
+    if stands_down("a_packagers_words_stand_in_place_of_the_update_tick") {
+        return;
+    }
+    let mut app = crate::app::test_support::app_of_its_own();
+    update(&mut app, Message::UpdateCheckSet(true));
+    let file = app.places.config_file("update.conf").expect("a folder");
+    let chosen = std::fs::read_to_string(&file).expect("the choice was kept");
+    let words = "Use the package manager";
+    app.updates_explained = Some(words.to_string());
+    app.update_settings = crate::update::settings(&app.places, app.updates_explained.as_deref());
+    assert_eq!(app.update_settings.when, When::Never, "the check is on");
+    update(&mut app, Message::PreferencesOpened);
+    for (place, said) in [
+        ("Preferences", said_by([app.preferences_card_in(false)])),
+        ("the welcome screen", said_by([app.welcome_card_in(false)])),
+        ("Help", said_by([app.top_menu_panel_in(TopMenu::Help, false)])),
+    ] {
+        assert_eq!(count(&said, words), 1, "{place} does not say them");
+        assert_eq!(count(&said, UPDATES_TIP), 0, "{place} has the tick still");
+    }
+    update(&mut app, Message::UpdateCheckSet(true));
+    assert_eq!(app.update_settings.when, When::Never, "the tick turned the check on");
+    app.keep_update_settings();
+    assert_eq!(std::fs::read_to_string(&file).expect("the file"), chosen);
+}
+
 /// CHECK holds the overhang view's setting and FILES does not: with FILES
 /// shut it is drawn, and with CHECK shut it is not.
 #[test]

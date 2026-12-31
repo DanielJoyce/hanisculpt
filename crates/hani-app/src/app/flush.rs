@@ -6,10 +6,11 @@
 //! Some settings are written a while after they change: what a number's
 //! slider steps owe is written when the slider is let go (pooling, the
 //! puck's numbers; and the mask amount, Soft joins and Radial copies make
-//! their undo entry then), the lights once they have been still for half a
-//! second (`app/lighting.rs`), the dock's width when its handle is let
-//! go (`app/dock_width.rs`), and the field of view when its number is
-//! (`app/view_lens.rs`). A window closed in between lost the change.
+//! their undo entry then), the dock's width when its handle is let go
+//! (`app/dock_width.rs`), and what the settings store holds and the lights
+//! once they have been still for half a second (`app/still.rs`, the one rule
+//! for when a setting is written). A window closed in between lost the
+//! change.
 //!
 //! **The settings store.** What is on the store (`settings.rs`) is set
 //! there when it changes and written by [`Hani::keep_settings`], the one
@@ -153,7 +154,6 @@ impl Hani {
         let paid = self.end_gestures();
         self.keep_lighting();
         self.keep_held_dock_width();
-        self.keep_whether_lighting_is_shown();
         // Nothing owed is nothing written: the store's rule, not this one's.
         self.keep_settings();
         if let Some(kept) = self.painting.rack.write_if_owed() {
@@ -177,17 +177,19 @@ impl Hani {
     /// after one that was not takes those words off the status line, if
     /// they are still what it says: they are no longer so.
     ///
-    /// **Where the rule for when a setting is written goes** (issue 451).
-    /// Today each feature calls this at the moment it always wrote: a
-    /// choice, a release, a handle let go. The store knows what is owed
-    /// (`Settings::owes`), so a debounce is this function asked from the
-    /// frame in place of from each feature, and the flush above already
-    /// pays what is left at a close.
+    /// Asked where a change is finished, once one has been still, and at a
+    /// close: `app/still.rs` has the rule.
     pub(super) fn keep_settings(&mut self) -> bool {
-        match self.settings.keep() {
+        let kept = self.settings.keep();
+        self.settings_tried(kept.is_ok());
+        let aside = self.settings.take_said();
+        match kept {
             Ok(()) => {
                 if self.said.unkept.take().is_some_and(|said| said.is(&self.status)) {
                     self.status = Status::default();
+                }
+                if !aside.is_empty() {
+                    self.status = Status::refused(aside.join("; "));
                 }
                 true
             }

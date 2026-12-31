@@ -60,6 +60,10 @@ pub trait Backend {
     /// Replace `file` whole with `text`: all of it or none of it. A
     /// failure says why in words for a status line, naming the file.
     fn write(&self, file: &File, text: &str) -> Result<(), String>;
+
+    /// Give what is at `file`'s name another, where it stays: that name. Or
+    /// why not, in words for a status line, naming the file.
+    fn set_aside(&self, file: &File) -> Result<String, String>;
 }
 
 /// The backend this build keeps its settings with, for these places.
@@ -90,6 +94,9 @@ impl Backend for Disk {
         match std::fs::read_to_string(path) {
             Ok(text) => Found::Text(text),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Found::Nothing,
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                Found::Unread(format!("{} is not a text file", file.name))
+            }
             Err(error) => Found::Unread(format!("{} could not be read: {error}", file.name)),
         }
     }
@@ -98,6 +105,21 @@ impl Backend for Disk {
         let path = (file.path)(&self.places, file.name)
             .ok_or_else(|| format!("{}: no directory to keep it in", file.name))?;
         crate::files::write_replacing(&path, text.as_bytes())
+    }
+
+    fn set_aside(&self, file: &File) -> Result<String, String> {
+        use crate::files::Became;
+        let refused = || format!("{} could not be set aside", file.name);
+        let path = (file.path)(&self.places, file.name).ok_or_else(refused)?;
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        match crate::files::set_aside_numbered(&path, &stem, &crate::files::set_aside) {
+            // Where both names are one file, a write puts another in place of
+            // the old name alone (`files::write_replacing`).
+            Became::Moved(aside) | Became::Linked(aside) => {
+                Ok(aside.file_name().unwrap_or_default().to_string_lossy().into_owned())
+            }
+            Became::Left => Err(refused()),
+        }
     }
 }
 
@@ -108,7 +130,7 @@ impl Backend for Disk {
 #[cfg(any(test, target_arch = "wasm32"))]
 #[derive(Default)]
 pub struct Memory {
-    files: std::cell::RefCell<std::collections::BTreeMap<&'static str, String>>,
+    files: std::cell::RefCell<std::collections::BTreeMap<String, String>>,
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -118,7 +140,16 @@ impl Backend for Memory {
     }
 
     fn write(&self, file: &File, text: &str) -> Result<(), String> {
-        self.files.borrow_mut().insert(file.name, text.to_string());
+        self.files.borrow_mut().insert(file.name.to_string(), text.to_string());
         Ok(())
+    }
+
+    fn set_aside(&self, file: &File) -> Result<String, String> {
+        let aside = format!("{} set aside", file.name);
+        let mut files = self.files.borrow_mut();
+        if let Some(text) = files.remove(file.name) {
+            files.insert(aside.clone(), text);
+        }
+        Ok(aside)
     }
 }

@@ -3872,8 +3872,9 @@ all, on the thread that draws, each step within what a frame may cost
 but 81 syncs for one decision. So its moment changed with the port: the
 angle is set and owed at each degree, and written once when the number
 is let go or entered (`LensMessage::Kept`, `app/view_lens.rs`), at the
-next thing a person does, or at the close (`Hani::flush_settings`). One
-rule for when every setting is written is issue 451.
+next thing a person does, or at the close (`Hani::flush_settings`). Since
+2026-12-31 it is written too once it has been still for half a second
+(`app/still.rs`, issue 451): one write a pause, not one a degree.
 
 ### Marks that reach the crease stencil (2026-12-17, issue 508)
 

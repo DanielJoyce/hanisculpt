@@ -7,9 +7,9 @@
 //!
 //! | | What | Linux | macOS | Windows |
 //! |---|---|---|---|---|
-//! | **Settings** | Chosen once and expected to survive a reinstall: the printer, the slicer, the puck's buttons | `~/.config` | `~/Library/Application Support` | `%APPDATA%` |
+//! | **Settings** | Chosen once and expected to survive a reinstall: the printer, the slicer, the puck's buttons, the recent files | `~/.config` | `~/Library/Application Support` | `%APPDATA%` |
 //! | **Data** | Made by the user and worth sharing: brushes | `~/.local/share` | `~/Library/Application Support` | `%APPDATA%` |
-//! | **State** | Recovered from, not set: the autosave, the recent files | `~/.local/state` | `~/Library/Application Support` | `%LOCALAPPDATA%` |
+//! | **State** | Recovered from, not set: the autosave, the updater's own notes | `~/.local/state` | `~/Library/Application Support` | `%LOCALAPPDATA%` |
 //!
 //! each under a directory named for the application. `XDG_CONFIG_HOME`,
 //! `XDG_DATA_HOME` and `XDG_STATE_HOME` move them, on every platform, when
