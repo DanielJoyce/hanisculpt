@@ -8,13 +8,13 @@ use iced::Vector;
 use iced::keyboard::key::Named;
 
 use super::*;
-use crate::app::OutlinerMessage;
 use crate::app::ring_cut::CutWay;
 use crate::app::sketching::SketchSettings;
 use crate::app::test_support::{
     SIZE, app, escape, land_what_was_begun, press, release, tips_of, update,
 };
-use crate::message::{MeasureMessage, PointerEvent, Workspace};
+use crate::app::{MeasureMessage, OutlinerMessage, Workspace, WorkspaceMessage};
+use crate::message::PointerEvent;
 use hani_core::brush::MirrorAxis;
 
 fn at(x: f32, y: f32) -> Vector {
@@ -326,9 +326,9 @@ fn another_tool_puts_the_axis_away() {
 #[test]
 fn the_axis_put_up_takes_another_tools_sketch() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
-    update(&mut app, Message::RailChosen(crate::message::Rail::Part));
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
+    update(&mut app, Message::RailChosen(crate::app::Rail::Part));
+    update(&mut app, Message::Ring(crate::app::RingMessage::Way(CutWay::Line)));
     update(&mut app, Message::Sketch(SketchMessage::PartEdit(true)));
     draw(&mut app, &[(100.0, 300.0), (700.0, 300.0)]);
     assert_eq!(app.sketch.purpose, Some(CutDrag::Line), "the fixture drew no Line: {}", app.status);
@@ -341,14 +341,14 @@ fn the_axis_put_up_takes_another_tools_sketch() {
 #[test]
 fn another_workspace_puts_the_axis_away() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::Revolve(RevolveMessage::Armed(true)));
     moved(&mut app, 400.0, 300.0);
     let axis_x = app.revolve_axis_x().expect("on screen");
     let bodies = app.doc.body_count();
     draw(&mut app, &upright(axis_x, 60.0));
     assert!(app.sketch.sketcher.editing());
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     assert!(!app.revolve.armed);
     assert!(!app.sketch.sketcher.is_up(), "the profile outlived its workspace");
     key(&mut app, Named::Enter);
@@ -880,7 +880,7 @@ fn a_profile_refused_in_edit_stays_up() {
 fn the_revolve_armed_in_transform_makes_a_body() {
     for hidden in [false, true] {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         if hidden {
             // A second body, so that the first may be hidden, and the
             // hidden one chosen: there is then nothing for the gizmo.
@@ -892,8 +892,8 @@ fn the_revolve_armed_in_transform_makes_a_body() {
             let second = app.doc.active();
             update(&mut app, Message::Outliner(OutlinerMessage::ActiveVisibilityToggled));
             update(&mut app, Message::Outliner(OutlinerMessage::Selected(second)));
-            update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-            update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
             assert!(app.gizmo.is_none(), "the fixture left the gizmo up");
             assert!(app.measure.armed, "the fixture did not fall back to measuring");
         } else {
@@ -917,9 +917,9 @@ fn the_revolve_armed_in_transform_makes_a_body() {
 #[test]
 fn the_axis_put_up_says_another_tools_sketch_went() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
-    update(&mut app, Message::RailChosen(crate::message::Rail::Part));
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
+    update(&mut app, Message::RailChosen(crate::app::Rail::Part));
+    update(&mut app, Message::Ring(crate::app::RingMessage::Way(CutWay::Line)));
     update(&mut app, Message::Sketch(SketchMessage::PartEdit(true)));
     draw(&mut app, &[(100.0, 300.0), (700.0, 300.0)]);
     assert_eq!(app.sketch.purpose, Some(CutDrag::Line), "the fixture drew no Line: {}", app.status);

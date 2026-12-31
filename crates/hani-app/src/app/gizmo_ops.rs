@@ -1437,7 +1437,7 @@ pub(super) mod gizmo_tests {
             assert!(matches!(app.drag.map(|drag| drag.kind), Some(DragKind::Transforming(_))));
             moved(&mut app, grip + along * 200.0);
             // A menu that came up meanwhile is what the first press is for.
-            app.menu = Some(OpenMenu::Title(crate::message::TopMenu::Edit));
+            app.menu = Some(OpenMenu::Title(crate::app::TopMenu::Edit));
             escape(&mut app);
             assert!(app.menu.is_none() && app.drag.is_some(), "the drag went with the menu");
             escape(&mut app);
@@ -1490,7 +1490,7 @@ pub(super) mod gizmo_tests {
         // been seen before the key is pressed, or this would hold nothing
         // for that reason.
         moved(&mut app, grip);
-        update(&mut app, Message::SizingStarted(SizingTarget::Radius));
+        update(&mut app, Message::Brush(BrushMessage::SizingStarted(SizingTarget::Radius)));
         assert!(app.sizing.is_none(), "S held a size over the gizmo");
         assert!(app.gizmo.is_some(), "the gizmo did not come back after S");
 
@@ -1517,7 +1517,7 @@ pub(super) mod gizmo_tests {
         let (grip, along) = x_shaft_grip(&app);
         update(&mut app, Message::ToolChanged(Tool::Sculpt));
         moved(&mut app, grip);
-        update(&mut app, Message::SizingStarted(SizingTarget::Radius));
+        update(&mut app, Message::Brush(BrushMessage::SizingStarted(SizingTarget::Radius)));
         assert!(app.sizing.is_some(), "S held nothing in Sculpt");
         let radius = app.brush.radius;
 

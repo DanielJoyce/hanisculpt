@@ -23,7 +23,7 @@ use iced::{Element, Task};
 
 use super::Hani;
 use super::status::Status;
-use crate::message::{Message, ReferenceMessage};
+use crate::message::Message;
 use crate::theme;
 use crate::ui::Field;
 
@@ -131,6 +131,28 @@ const FLOOR_AXIS_ALPHA: f32 = 0.45;
 /// and its texels once it is decoded.
 fn held(file: &[u8], picture: Option<&ReferencePicture>) -> u64 {
     file.len() as u64 + picture.map_or(0, |picture| picture.rgba.len() as u64)
+}
+
+/// The reference pictures and the floor.
+#[derive(Debug, Clone)]
+pub enum ReferenceMessage {
+    /// Which plane the panel places.
+    Editing(hani_core::reference::Plane),
+    /// Ask for a picture for the plane being placed.
+    Load,
+    /// A picture read for a plane, or why not; `None` when the dialog was
+    /// closed.
+    Loaded(hani_core::reference::Plane, Option<Result<crate::app::ReferenceTaken, String>>),
+    Remove,
+    Shown(bool),
+    Flipped(bool),
+    Opacity(f32),
+    /// Millimetres.
+    Width(f32),
+    Across(f32),
+    Up(f32),
+    Depth(f32),
+    Floor(bool),
 }
 
 impl Hani {
@@ -437,7 +459,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{DocumentMessage, SizeMessage};
+    use crate::app::{DocumentMessage, SizeMessage, WorkbenchMessage};
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -640,7 +662,6 @@ mod tests {
     #[test]
     fn a_new_size_on_the_workbench_leaves_the_reference_pictures() {
         use crate::app::workbench::Piece;
-        use crate::message::WorkbenchMessage;
         let mut app = app();
         update(
             &mut app,

@@ -29,7 +29,6 @@ use super::sketch_cut_tests::{
 };
 use super::test_support::*;
 use super::*;
-use crate::message::SketchMessage;
 use crate::sketch::Shape;
 use iced::Vector;
 

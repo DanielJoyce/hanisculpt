@@ -28,7 +28,7 @@ use iced::widget::column;
 use super::refused_tools;
 use super::status::Status;
 use super::{BodyInHand, Hani};
-use crate::message::{FormMessage, Message};
+use crate::message::Message;
 use crate::theme;
 
 /// The sliders' ranges, which are also what a setting is clamped to.
@@ -59,6 +59,21 @@ impl Default for FormState {
 enum Reshape {
     Bulk,
     DetailGain,
+}
+
+/// One of the form tools' controls: thicken or thin a body, soften or
+/// exaggerate its detail. The three settings change nothing in a document;
+/// the two verbs rebuild the active body, each as one undo entry.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FormMessage {
+    /// What counts as detail, in millimetres.
+    DetailSizeChanged(f32),
+    /// How far a bulk moves the surface, in millimetres. Negative thins.
+    AmountChanged(f32),
+    /// What the detail is multiplied by.
+    GainChanged(f32),
+    BulkApplied,
+    DetailGainApplied,
 }
 
 impl Hani {
@@ -202,6 +217,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::BrushMessage;
     use crate::app::test_support::same_field;
     use crate::message::{PointerButton, PointerEvent};
     use glam::Vec3;
@@ -246,8 +262,8 @@ mod tests {
     /// model: a bump about two millimetres across, which is detail at a
     /// detail size of four.
     fn bump(app: &mut Hani) {
-        update(app, Message::BrushRadiusChanged(1.0));
-        update(app, Message::BrushStrengthChanged(0.6));
+        update(app, Message::Brush(BrushMessage::Radius(1.0)));
+        update(app, Message::Brush(BrushMessage::Strength(0.6)));
         let centre = iced::Vector::new(SIZE.x / 2.0, SIZE.y / 2.0);
         update(
             app,

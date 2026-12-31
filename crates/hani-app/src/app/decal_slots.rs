@@ -47,7 +47,8 @@ use iced::{Element, Length};
 use super::Hani;
 use super::layers::{Before, Metal};
 use super::status::Status;
-use crate::message::{DecalMessage, Message};
+use crate::app::DecalMessage;
+use crate::message::Message;
 use crate::theme;
 
 /// The settings file the built-in pictures' slots are kept in.
@@ -597,7 +598,11 @@ mod tests {
 #[cfg(test)]
 mod through_the_application {
     use super::*;
-    use crate::message::{PaintTouch, PaintingMessage, PointerButton, PointerEvent, RackMessage};
+
+    use crate::app::{
+        BrushMessage, LayersMessage, PaintTouch, PaintTouchMessage, PaintingMessage, RackMessage,
+    };
+    use crate::message::{PointerButton, PointerEvent};
     use glam::{IVec3, Vec2};
     use hani_core::paint::field::Rgba;
     use iced::Vector;
@@ -612,8 +617,8 @@ mod through_the_application {
 
     fn app() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Decal));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Decal)));
         app
     }
 
@@ -680,7 +685,8 @@ mod through_the_application {
         update(&mut app, Message::Decal(DecalMessage::SlotGiven(0)));
         assert_eq!(app.status, "slot 1 given the paint in hand");
         let own = app.painting.decal.own.iter().position(|held| held.name == "Two");
-        let own = crate::message::DecalPick::Own(own.expect("the picture is not among the decals"));
+        let own =
+            crate::app::decal::DecalPick::Own(own.expect("the picture is not among the decals"));
         update(&mut app, Message::Decal(DecalMessage::Chosen(own)));
         update(&mut app, Message::Decal(DecalMessage::SlotGiven(1)));
         assert_eq!(app.status, "slot 2 given the paint in hand");
@@ -794,7 +800,6 @@ mod through_the_application {
     /// plain and one metal.
     #[test]
     fn a_decal_metal_layer_turned_plain_by_hand_stays_plain() {
-        use crate::message::LayersMessage;
         let mut app = app();
         let gold = crate::paint_index::index()
             .iter()
@@ -883,7 +888,6 @@ mod through_the_application {
     /// neither to dab on nor to rename when its metal goes.
     #[test]
     fn a_decal_knows_its_layers_by_what_they_are_and_not_by_name() {
-        use crate::message::LayersMessage;
         let mut app = dabbed_in(Metal::Flakes);
         update(&mut app, Message::Layers(LayersMessage::Renamed(1, "Badge".into())));
         update(&mut app, Message::Layers(LayersMessage::Renamed(2, "Gold, metallic".into())));
@@ -916,7 +920,6 @@ mod through_the_application {
     /// a third layer.
     #[test]
     fn a_decals_metal_layer_changed_by_hand_is_called_what_it_is() {
-        use crate::message::LayersMessage;
         let mut app = dabbed_in(Metal::Chrome);
         update(&mut app, Message::Layers(LayersMessage::Chrome(2, false)));
         dab(&mut app);
@@ -941,7 +944,6 @@ mod through_the_application {
     /// so that the next dab lays on them, whatever they are called.
     #[test]
     fn a_decals_layers_are_its_own_when_the_document_is_opened() {
-        use crate::message::LayersMessage;
         use hani_core::project::{ProjectState, read, write};
         let mut app = dabbed_in(Metal::Flakes);
         update(&mut app, Message::Layers(LayersMessage::Renamed(1, "Badge".into())));
@@ -958,7 +960,6 @@ mod through_the_application {
     /// over it, and not used by a decal under it.
     #[test]
     fn a_decal_does_not_lay_its_metal_over_another_decals_own_layer() {
-        use crate::message::LayersMessage;
         let mut app = dabbed_in(Metal::Flakes);
         // The first decal's own, copied under it: the copy is over the
         // first, and so between that and the metal.
@@ -982,7 +983,7 @@ mod through_the_application {
         }));
         update(
             &mut app,
-            Message::Decal(DecalMessage::TakenIn(Some(Ok(crate::message::TakenPicture {
+            Message::Decal(DecalMessage::TakenIn(Some(Ok(crate::app::decal::TakenPicture {
                 name: "Photo".to_string(),
                 picture: picture.clone(),
                 kept: Ok(()),

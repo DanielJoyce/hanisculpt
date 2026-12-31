@@ -19,26 +19,26 @@ use super::super::takes::takes_tests::{Row, every_row, set_up_in};
 use super::super::test_support::{SIZE, app, centre_of_viewport, key_down, key_up, update};
 use super::super::{Hani, Tool};
 use super::{Own, Owner};
-use crate::app::DocumentMessage;
-use crate::message::{
-    AddMessage, MeasureMessage, Message, PaintTouch, PointerEvent, Rail, SketchMessage,
-    StudioMessage, Workspace,
+use crate::app::{
+    AddMessage, BrushMessage, DocumentMessage, MeasureMessage, PaintTouch, PaintTouchMessage, Rail,
+    SketchMessage, StudioMessage, Workspace, WorkspaceMessage,
 };
+use crate::message::{Message, PointerEvent};
 
 fn studio(app: &mut Hani, message: StudioMessage) {
     update(app, Message::Studio(message));
 }
 
 fn radius(app: &mut Hani, mm: f32) {
-    update(app, Message::BrushRadiusChanged(mm));
+    update(app, Message::Brush(BrushMessage::Radius(mm)));
 }
 
 fn falloff(app: &mut Hani, curve: FalloffCurve) {
-    update(app, Message::FalloffChanged(curve));
+    update(app, Message::Brush(BrushMessage::Falloff(curve)));
 }
 
 fn kind(app: &mut Hani, kind: BrushKind) {
-    update(app, Message::BrushKindChanged(kind));
+    update(app, Message::Brush(BrushMessage::Kind(kind)));
 }
 
 fn modifiers(app: &mut Hani, shift: bool, control: bool, alt: bool) {
@@ -49,14 +49,14 @@ fn modifiers(app: &mut Hani, shift: bool, control: bool, alt: bool) {
 /// left the window, by the messages a person's clicks send.
 pub(super) fn back_to_draw(app: &mut Hani) {
     for message in [
-        Message::WorkspaceChosen(Workspace::Sculpt),
+        Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)),
         Message::Measure(MeasureMessage::Armed(false)),
         Message::Sketch(SketchMessage::StrokeShape(None)),
         Message::Sketch(SketchMessage::MaskShape(None)),
         Message::RailChosen(Rail::Brush),
         Message::Add(AddMessage::Chosen(None)),
         Message::Studio(StudioMessage::StampToggled(false)),
-        Message::BrushKindChanged(BrushKind::Draw),
+        Message::Brush(BrushMessage::Kind(BrushKind::Draw)),
     ] {
         update(app, message);
     }
@@ -186,7 +186,7 @@ fn each_tool_finds_the_falloff_it_was_left_at() {
 /// falloff it was given when it is taken up again.
 ///
 /// Today's rule failed it: the brush came back with Sharp in place of
-/// Round, which `Message::FalloffChanged` put away whoever's it was.
+/// Round, which `BrushMessage::Falloff` put away whoever's it was.
 #[test]
 fn a_falloff_chosen_with_the_mask_leaves_the_brushs_round_shape() {
     let mut app = app();
@@ -240,7 +240,7 @@ fn shift_smooths_at_the_radius_in_hand_with_smooths_own_falloff() {
     kind(&mut app, BrushKind::Smooth);
     radius(&mut app, 2.0);
     falloff(&mut app, FalloffCurve::Sharp);
-    update(&mut app, Message::BrushStrengthChanged(0.4));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.4)));
     kind(&mut app, BrushKind::Draw);
     radius(&mut app, 6.0);
     falloff(&mut app, FalloffCurve::Wide);
@@ -394,11 +394,11 @@ fn a_kept_size_is_held_to_the_document_it_is_brought_out_on() {
 fn shift_in_paint_blends_with_the_smooth_touchs_own_numbers() {
     let mut app = app();
     kind(&mut app, BrushKind::Smooth);
-    update(&mut app, Message::BrushStrengthChanged(0.6));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.6)));
     falloff(&mut app, FalloffCurve::Sharp);
     kind(&mut app, BrushKind::Draw);
     falloff(&mut app, FalloffCurve::Wide);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     assert_eq!(app.brush.kind, BrushKind::Paint, "Paint opened on a sculpt brush");
     modifiers(&mut app, true, false, false);
     let brush = app.effective_brush();
@@ -410,16 +410,16 @@ fn shift_in_paint_blends_with_the_smooth_touchs_own_numbers() {
     modifiers(&mut app, false, false, false);
 
     let loaded = app.brush.strength;
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Smooth));
-    update(&mut app, Message::BrushStrengthChanged(0.8));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Smooth)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.8)));
     falloff(&mut app, FalloffCurve::Linear);
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Loaded)));
     assert_eq!(app.brush.strength, loaded, "Loaded took the Smooth touch's strength");
     modifiers(&mut app, true, false, false);
     let brush = app.effective_brush();
     assert_eq!((brush.falloff, brush.strength), (FalloffCurve::Linear, 0.8), "not the touch's own");
     modifiers(&mut app, false, false, false);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     assert_eq!(app.brush.kind, BrushKind::Draw);
     kind(&mut app, BrushKind::Smooth);
     assert_eq!((app.brush.falloff, app.brush.strength), (FalloffCurve::Sharp, 0.6));
@@ -462,7 +462,7 @@ fn with_the_mask_up_the_ring_under_shift_is_the_brush_it_blurs_with() {
     kind(&mut app, BrushKind::Smooth);
     radius(&mut app, 2.0);
     falloff(&mut app, FalloffCurve::Wide);
-    update(&mut app, Message::BrushStrengthChanged(0.7));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.7)));
     kind(&mut app, BrushKind::Draw);
     update(&mut app, Message::RailChosen(Rail::Mask));
     radius(&mut app, 4.0);
@@ -524,8 +524,9 @@ fn a_change_of_workspace_is_one_change_of_tool() {
                 continue;
             }
             let in_hand = (app.brush.radius, app.brush.falloff);
-            let (changed, first) =
-                owns_changed_by(&mut app, |app| update(app, Message::WorkspaceChosen(to)));
+            let (changed, first) = owns_changed_by(&mut app, |app| {
+                update(app, Message::Workspace(WorkspaceMessage::Chosen(to)))
+            });
             let said = format!("{row:?} into {to:?}");
             wrong.extend(changed.into_iter().map(|(_, changed)| format!("{said}: {changed}")));
             let live = app.owners();
@@ -588,7 +589,7 @@ fn a_message_is_one_change_of_tool() {
             let at = palette.iter().position(|(preset, _)| preset.name == name);
             Message::Studio(StudioMessage::PresetChosen(at.expect(name)))
         }))
-        .chain([Message::Rack(crate::message::RackMessage::Picked(0))])
+        .chain([Message::Rack(crate::app::RackMessage::Picked(0))])
         .collect();
     let mut wrong = Vec::new();
     for row in every_row() {
@@ -599,7 +600,7 @@ fn a_message_is_one_change_of_tool() {
                 continue;
             }
             if matches!(message, Message::Undo) {
-                update(&mut app, Message::Layers(crate::message::LayersMessage::Added));
+                update(&mut app, Message::Layers(crate::app::LayersMessage::Added));
             }
             app.unsaved = false;
             let in_hand = (app.brush.radius, app.brush.falloff);
@@ -653,12 +654,12 @@ fn a_tool_first_taken_up_starts_with_what_the_ring_showed() {
     // A cable asked for in Paint, which puts it down at once.
     let mut app = super::super::test_support::app();
     radius(&mut app, 2.0);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     radius(&mut app, 1.25);
     falloff(&mut app, FalloffCurve::Sharp);
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Hung))));
     assert_eq!(app.brush.radius, 1.25, "Paint's own moved");
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Hung))));
     assert!(app.inserting(), "no cable in hand");
     assert_eq!(app.brush.radius, 2.0, "the cable came up at Paint's size");
@@ -673,10 +674,10 @@ fn a_tool_first_taken_up_starts_with_what_the_ring_showed() {
 #[test]
 fn the_paint_brush_first_taken_up_in_sculpt_starts_with_sculpts_numbers() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     radius(&mut app, 1.25);
     falloff(&mut app, FalloffCurve::Sharp);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     let sculpts = (app.brush.radius, app.brush.falloff);
     assert_ne!(sculpts, (1.25, FalloffCurve::Sharp), "Sculpt came back at Paint's numbers");
     update(&mut app, Message::RailChosen(Rail::Paint));
@@ -686,9 +687,9 @@ fn the_paint_brush_first_taken_up_in_sculpt_starts_with_sculpts_numbers() {
     falloff(&mut app, FalloffCurve::Wide);
     update(&mut app, Message::RailChosen(Rail::Brush));
     assert_eq!((app.brush.radius, app.brush.falloff), sculpts, "Draw's own lost");
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     assert_eq!((app.brush.radius, app.brush.falloff), (1.25, FalloffCurve::Sharp), "Paint's");
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     update(&mut app, Message::RailChosen(Rail::Paint));
     assert_eq!((app.brush.radius, app.brush.falloff), (6.0, FalloffCurve::Wide), "Sculpt's");
 }

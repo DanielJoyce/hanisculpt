@@ -273,7 +273,10 @@ impl Hani {
         match &self.restart.install {
             Install::UnderWay { name } => return Some((format!("Installing {name}…"), None)),
             Install::InPlace { name, .. } => {
-                return Some((format!("Restart into {name}"), Some(Message::UpdateInstallPressed)));
+                return Some((
+                    format!("Restart into {name}"),
+                    Some(Message::Update(UpdateMessage::InstallPressed)),
+                ));
             }
             Install::Leaving => return Some(("Closing…".to_string(), None)),
             Install::None => {}
@@ -289,13 +292,13 @@ impl Hani {
         // its own.
         Some(if self.downloaded_update.is_some() {
             let label = format!("Install {} and restart", offer.name());
-            (label, Some(Message::UpdateInstallPressed))
+            (label, Some(Message::Update(UpdateMessage::InstallPressed)))
         } else {
             let fetched = offer.payload.is_some() && !offer.requires_reinstall;
             let action = if fetched {
-                Message::UpdateDownloadRequested
+                Message::Update(UpdateMessage::DownloadRequested)
             } else {
-                Message::LinkOpened(crate::links::RELEASE_PAGE.to_string())
+                Message::Link(LinkMessage::Opened(crate::links::RELEASE_PAGE.to_string()))
             };
             (format!("{}. Get it", offer.headline()), Some(action))
         })
@@ -401,7 +404,9 @@ impl Hani {
             let _until_it_is_over = under_way;
             put_in_place(swap)
         };
-        Task::perform(install, move |outcome| Message::UpdateInstalled(id, outcome))
+        Task::perform(install, move |outcome| {
+            Message::Update(UpdateMessage::Installed(id, outcome))
+        })
     }
 
     /// The file is in place, or was refused: step 3. No save is under way.

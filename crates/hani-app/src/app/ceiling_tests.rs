@@ -11,7 +11,6 @@
 
 use super::test_support::*;
 use super::*;
-use crate::message::{LayersMessage, PaintingMessage};
 use hani_core::BrushKind;
 
 /// The end of every refusal for paint layers: what a person can do.
@@ -22,7 +21,7 @@ const WHAT_TO_DO: &str =
 /// half way between what it is charged with the one layer and with both.
 fn painted_twice() -> (Hani, u64) {
     let mut app = with_ball(10.0);
-    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
     update(&mut app, Message::Painting(PaintingMessage::Colour([200, 0, 0])));
     update(&mut app, Message::Painting(PaintingMessage::Coated));
     let one = charged(&app);

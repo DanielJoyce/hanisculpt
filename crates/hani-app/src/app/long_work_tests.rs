@@ -19,12 +19,13 @@ use super::super::workbench::Piece;
 use super::super::{BrushKind, DragKind, Tool};
 use super::*;
 use crate::app::{
+    BrushMessage, LayersMessage, MeasureMessage, PaintingMessage, SmoothBodyMessage,
+    TitleBarMessage, ViewMessage, WorkbenchMessage,
+};
+use crate::app::{
     ConfirmChoice, DocumentMessage, MaskMessage, OutlinerMessage, SaveMessage, SizeMessage,
 };
-use crate::message::{
-    LayersMessage, MeasureMessage, Message, PaintingMessage, PointerButton, PointerEvent,
-    SmoothBodyMessage, WorkbenchMessage,
-};
+use crate::message::{Message, PointerButton, PointerEvent};
 use crate::viewport::DrawnForTests;
 
 /// The voxel the documents here are resampled to: twice their own, which is
@@ -38,12 +39,12 @@ pub(super) fn two_bodies() -> Hani {
     let mut app = with_ball(6.0);
     app.viewport_size = glam::Vec2::new(SIZE.x, SIZE.y);
     stroke(&mut app, 0.0);
-    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
     update(&mut app, Message::Painting(PaintingMessage::Coated));
     update(&mut app, Message::ToolChanged(Tool::Mask));
     stroke(&mut app, 0.0);
     update(&mut app, Message::ToolChanged(Tool::Sculpt));
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
     update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
     // The two are in one place, and there a press is the first body's.
     let first = another(&app);
@@ -294,7 +295,7 @@ fn what_a_body_keeps_of_its_mask_and_paint_is_right_when_it_lands() {
             update(&mut app, Message::ToolChanged(Tool::Mask));
             stroke(&mut app, -30.0);
             update(&mut app, Message::ToolChanged(Tool::Sculpt));
-            update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+            update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
             update(&mut app, Message::Painting(PaintingMessage::Colour([10, 200, 30])));
             stroke(&mut app, -30.0);
         }
@@ -315,7 +316,7 @@ fn a_change_to_any_body_while_it_runs_throws_the_resample_away() {
         ("an undo", |app| update(app, Message::Undo)),
         ("the mask alone", |app| update(app, Message::Mask(MaskMessage::AllApplied))),
         ("the paint alone", |app| {
-            update(app, Message::BrushKindChanged(BrushKind::Paint));
+            update(app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
             update(app, Message::Painting(PaintingMessage::Colour([10, 200, 30])));
             update(app, Message::Painting(PaintingMessage::Coated));
         }),
@@ -385,7 +386,7 @@ fn a_change_to_any_body_while_it_runs_throws_the_resample_away() {
 #[test]
 fn other_paint_that_comes_to_the_same_counts_is_a_change() {
     let mut app = two_bodies();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
     let counts = |app: &Hani| {
         app.doc.bodies().map(|(body, volume)| Content::of(body, volume)).collect::<Vec<_>>()
     };
@@ -434,7 +435,7 @@ fn looking_round_while_it_runs_does_not_lose_the_resample() {
     update(&mut app, Message::Outliner(OutlinerMessage::RenameBegan(chosen)));
     update(&mut app, Message::Outliner(OutlinerMessage::RenameEdited("Head".into())));
     update(&mut app, Message::Outliner(OutlinerMessage::RenameSubmitted));
-    update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Clay)));
     let_it_land(&mut app, hold);
 
     assert!(app.status.starts_with("resampled to 0.500 mm"), "{}", app.status);
@@ -725,7 +726,8 @@ fn a_close_does_not_wait_for_it() {
     let mut app = two_bodies();
     let _hold = resampling(&mut app);
     app.unsaved = false;
-    let task = app.update(Message::CloseRequested(iced::window::Id::unique()));
+    let task =
+        app.update(Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
     assert!(app.confirm.is_none(), "it asked");
     let closed = answers_of(task).into_iter().any(|action| {
         matches!(action, iced_runtime::Action::Window(iced_runtime::window::Action::Close(_)))
@@ -954,7 +956,7 @@ fn a_work_on_the_piece_stays_on_the_workbench() {
 /// document that went.
 #[test]
 fn new_open_and_close_from_the_workbench_ask_before_it_lands() {
-    let close = Message::CloseRequested(iced::window::Id::unique());
+    let close = Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique()));
     for (message, choice) in [
         (Message::Document(DocumentMessage::NewSculpt), ConfirmChoice::Cancel),
         (Message::Document(DocumentMessage::OpenRequested), ConfirmChoice::Cancel),
@@ -1186,7 +1188,7 @@ fn meshes_made_ahead_are_not_drawn_where_they_are_no_longer_right() {
         update(app, Message::Boolean(super::super::BooleanMessage::Combine(folder)));
         assert!(app.doc.has_booleans(), "{}", app.status);
     };
-    let creases = |app: &mut Hani| update(app, Message::ShowCavityToggled);
+    let creases = |app: &mut Hani| update(app, Message::View(ViewMessage::CavityToggled));
     type Change<'a> = &'a dyn Fn(&mut Hani);
     let changes: [(&str, Change<'_>); 2] = [("creases", &creases), ("a folder", &combined)];
     for (what, change) in changes {

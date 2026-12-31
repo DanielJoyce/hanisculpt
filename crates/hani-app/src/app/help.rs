@@ -31,7 +31,8 @@ use iced::{Alignment, Element, Length, Task};
 use super::Hani;
 use super::status::Status;
 use super::top_card::Page;
-use crate::message::{HelpMessage, Message, PanelSection};
+use crate::app::PanelSection;
+use crate::message::Message;
 use crate::theme;
 
 /// The pages, in the order of their tabs: the name a link uses, the tab's
@@ -129,7 +130,55 @@ fn page_named(link: &str) -> Option<usize> {
     PAGES.iter().position(|(slug, _, _)| *slug == name)
 }
 
+/// Help's card.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HelpMessage {
+    Opened,
+    /// A tab, or a search result, chose this page.
+    Page(usize),
+    /// What is typed in the search box.
+    Searched(String),
+    /// A link in a page was followed.
+    Link(String),
+    Closed,
+}
+
+/// A link opened in the browser, or not.
+#[derive(Debug, Clone)]
+pub enum LinkMessage {
+    /// Open the issue tracker in the browser. See `links.rs`.
+    Issues,
+    /// Open a link in the browser: the release page, from the update
+    /// button. The link is checked against the one page it may be before
+    /// anything is spawned -- see [`crate::links::open_in_browser`].
+    Opened(String),
+    /// The opener ended without opening a link: what the status line says.
+    Unopened(String),
+}
+
 impl Hani {
+    /// What a message of a link does.
+    pub(super) fn link_changed(&mut self, message: LinkMessage) -> Task<Message> {
+        match message {
+            LinkMessage::Opened(link) => {
+                // The screen stays up: reading the release page is not
+                // choosing what to do with the application, and coming back to
+                // a dismissed welcome screen would be a surprise.
+                return self.open_link(&link);
+            }
+            LinkMessage::Unopened(why) => self.status = Status::refused(why),
+            // Opened in the browser, and its address on the status line
+            // either way: a pop-up that is blocked says nothing.
+            LinkMessage::Issues => {
+                self.menu = None;
+                let issues = crate::links::ISSUES;
+                self.status = Status::told(format!("opened the issue tracker at {issues}"));
+                return self.open_link(issues);
+            }
+        }
+        Task::none()
+    }
+
     pub(super) fn help_changed(&mut self, message: HelpMessage) -> Task<Message> {
         match message {
             HelpMessage::Opened => {
@@ -169,7 +218,7 @@ impl Hani {
         unopened: fn(String) -> String,
     ) -> Task<Message> {
         match crate::links::open_in_browser(link) {
-            Ok(task) => task.map(move |why| Message::LinkUnopened(unopened(why))),
+            Ok(task) => task.map(move |why| Message::Link(LinkMessage::Unopened(unopened(why)))),
             Err(why) => {
                 self.status = Status::refused(unopened(why));
                 Task::none()

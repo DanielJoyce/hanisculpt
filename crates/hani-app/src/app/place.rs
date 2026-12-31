@@ -32,7 +32,8 @@ use hani_core::solid::End;
 use super::adding::{BLEND_SPEC, Insert, LIFT_SPEC, SAG_SPEC, SOFT_JOIN_TIP};
 use super::folds::Panel;
 use super::{Hani, Tool};
-use crate::message::{AddMessage, Message, PanelSection};
+use crate::app::{AddMessage, PanelSection};
+use crate::message::Message;
 use crate::theme;
 
 impl Hani {
@@ -49,7 +50,7 @@ impl Hani {
     /// brush's radius (`Hani::cable_point`), which Place's bar and the Space
     /// card show live there (`Hani::takes`).
     pub(super) fn placing_a_cable(&self) -> bool {
-        self.rail_lit() == crate::message::Rail::Place
+        self.rail_lit() == crate::app::Rail::Place
             && self.inserts.what.is_some_and(Insert::is_cable)
     }
 

@@ -20,8 +20,9 @@ use iced::{Alignment, Element, Length, Padding};
 
 use super::Hani;
 use super::at_pointer::OpenMenu;
+use crate::app::{BugReportMessage, PenButtonMessage, TitleBarMessage, TopMenu, ViewMessage};
 use crate::icon;
-use crate::message::{Message, TopMenu};
+use crate::message::Message;
 use crate::theme;
 use crate::ui::Surface;
 use crate::viewport::Viewport;
@@ -51,7 +52,7 @@ impl Hani {
             self.interface_scale(),
             Message::PenSample,
             self.pen_routing(),
-            Message::PenButton,
+            |button, press| Message::PenButton(PenButtonMessage::Pressed(button, press)),
         );
         self.phases.leave(timed);
         built
@@ -178,7 +179,7 @@ impl Hani {
 
         let grip = |width: Length, height: Length, direction: Direction| {
             mouse_area(space().width(width).height(height))
-                .on_press(Message::ResizeStarted(direction))
+                .on_press(Message::TitleBar(TitleBarMessage::ResizeStarted(direction)))
                 .interaction(match direction {
                     Direction::North | Direction::South => {
                         iced::mouse::Interaction::ResizingVertically
@@ -291,14 +292,24 @@ impl Hani {
             row![]
         } else {
             row![
-                control(icon::IconName::Minimise, "Minimise", false, Message::WindowMinimise),
+                control(
+                    icon::IconName::Minimise,
+                    "Minimise",
+                    false,
+                    Message::TitleBar(TitleBarMessage::Minimise)
+                ),
                 control(
                     icon::IconName::Maximise,
                     "Maximise",
                     false,
-                    Message::TitleBarDoubleClicked,
+                    Message::TitleBar(TitleBarMessage::DoubleClicked),
                 ),
-                control(icon::IconName::Close, "Close", true, Message::WindowClose),
+                control(
+                    icon::IconName::Close,
+                    "Close",
+                    true,
+                    Message::TitleBar(TitleBarMessage::Close)
+                ),
             ]
             .spacing(theme::S4)
         };
@@ -326,8 +337,8 @@ impl Hani {
             // capture, so a press that lands on one of the buttons above is
             // taken by the button and never starts a drag.
             mouse_area(bar)
-                .on_press(Message::TitleBarDragged)
-                .on_double_click(Message::TitleBarDoubleClicked),
+                .on_press(Message::TitleBar(TitleBarMessage::Dragged))
+                .on_double_click(Message::TitleBar(TitleBarMessage::DoubleClicked)),
         )
         .padding(Padding { top: theme::S2, bottom: theme::S2, left: theme::S4, right: theme::S3 })
         .width(Length::Fill)
@@ -360,7 +371,7 @@ impl Hani {
                 .drawing(crate::ui::Drawing::Chrome)
                 .fitted(theme::S2)
                 .lit(self.stats_open)
-                .on_press(Message::StatsToggled)
+                .on_press(Message::View(ViewMessage::StatsToggled))
                 .into();
 
         let mut stacked = column![toggle].spacing(theme::S2);
@@ -397,7 +408,7 @@ impl Hani {
             crate::ui::icon_button(icon::IconName::Bug, "Report a bug")
                 .drawing(crate::ui::Drawing::Chrome)
                 .fitted(theme::S2)
-                .on_press(Message::BugReportOpened),
+                .on_press(Message::BugReport(BugReportMessage::Opened)),
         )
         .width(Length::Fill)
         .height(Length::Fill)

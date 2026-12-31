@@ -6,7 +6,7 @@
 //! from it. Paint's palette at the pointer draws the rack and not this grid.
 
 use super::presets::{Place, Preset};
-use crate::message::{PanelSection, Workspace};
+use crate::app::{PanelSection, Workspace};
 
 /// The heading of the user's own brushes.
 pub(super) const YOURS: &str = "Yours";

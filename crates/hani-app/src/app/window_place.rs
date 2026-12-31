@@ -25,7 +25,7 @@
 use iced::{Point, Size, Task, window};
 
 use super::Hani;
-use crate::message::{Message, WindowMessage};
+use crate::message::Message;
 use crate::screens::Rect;
 use crate::settings::{Settings, Value, WINDOW};
 
@@ -166,6 +166,19 @@ fn brought_back(window: Rect, new: Size, scale: f32, screens: &[Rect]) -> Option
     })
 }
 
+/// The window itself.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WindowMessage {
+    /// It is there.
+    Opened(iced::window::Id),
+    /// It was moved or resized.
+    Changed(iced::window::Id),
+    /// How it stands, asked after that.
+    Stands(iced::window::Id, crate::app::window_place::Stands),
+    /// How it stands as it comes up where it was left.
+    CameUp(iced::window::Id, crate::app::window_place::Stands),
+}
+
 impl Hani {
     /// The window was moved or resized: what it is now is asked of it.
     pub(super) fn window_changed(&mut self, message: WindowMessage) -> Task<Message> {
@@ -276,7 +289,7 @@ impl Hani {
 mod tests {
     use super::super::test_support::*;
     use super::*;
-    use crate::app::{DocumentMessage, SaveMessage};
+    use crate::app::{DocumentMessage, SaveMessage, TitleBarMessage};
     use proptest::prelude::*;
 
     fn stands(width: f32, height: f32, at: (f32, f32)) -> Stands {
@@ -290,7 +303,7 @@ mod tests {
 
     /// The window the next start makes, after `app` is closed.
     fn next_window(app: &mut Hani) -> window::Settings {
-        update(app, Message::CloseRequested(window::Id::unique()));
+        update(app, Message::TitleBar(TitleBarMessage::CloseRequested(window::Id::unique())));
         let mut settings = window::Settings::default();
         as_kept(&Settings::load(&app.places), &mut settings);
         settings
@@ -494,7 +507,10 @@ mod tests {
             app.last_folder.used(&two.join("p.png"));
             say(&mut app, stands(1200.0, 900.0, (50.0, 40.0)));
             app.unsaved = true;
-            update(&mut app, Message::CloseRequested(window::Id::unique()));
+            update(
+                &mut app,
+                Message::TitleBar(TitleBarMessage::CloseRequested(window::Id::unique())),
+            );
             assert!(app.confirm.is_some());
             say(&mut app, moved);
             update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(choice)));
@@ -561,7 +577,10 @@ mod tests {
             let folder = app.places.data_file(name).expect("a data folder");
             std::fs::create_dir_all(&folder).expect("a folder");
             app.last_folder.used(&folder.join("a.hani"));
-            update(&mut app, Message::CloseRequested(window::Id::unique()));
+            update(
+                &mut app,
+                Message::TitleBar(TitleBarMessage::CloseRequested(window::Id::unique())),
+            );
             last = if kept { Some(folder) } else { last };
             let next = app_over(app.places.clone());
             assert_eq!(next.last_folder.there(), last, "after {name:?}");

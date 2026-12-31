@@ -16,10 +16,14 @@ use super::super::row_tests::{
 };
 use super::super::test_support::{digest, with_ball};
 use super::super::{Hani, brush_pictures};
-use crate::message::{LoadedStamp, Message, PaintTouch, Rail, StudioMessage, Workspace};
+use crate::app::{
+    BrushMessage, LoadedStamp, PaintTouch, PaintTouchMessage, Rail, StudioMessage, Workspace,
+    WorkspaceMessage,
+};
+use crate::message::Message;
 
 fn enter(app: &mut Hani, workspace: Workspace) {
-    update(app, Message::WorkspaceChosen(workspace));
+    update(app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
 }
 
 /// A short drag across the middle of the model.
@@ -97,7 +101,7 @@ fn a_picture_picked_in_one_workspace_is_not_the_others() {
     assert_eq!(*app.studio.alpha, *leaf.alpha);
 
     // And by Tab, which goes back.
-    update(&mut app, Message::WorkspaceBack);
+    update(&mut app, Message::Workspace(WorkspaceMessage::Back));
     assert_eq!(app.studio.built_in, Some(BuiltIn::Star));
 }
 
@@ -343,7 +347,7 @@ fn stamp_is_not_offered_in_paint_and_its_message_is_passed_over() {
     // Paint's own, whole (issue 296): the fixture sets it, so that what
     // is held is that Paint asks nothing of it however it came to be on.
     let mut app = self::app();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
     set(&mut app, StudioMessage::StampToggled(true));
     assert!(app.stamping());
     assert!(app.stamp_prompt().is_some());
@@ -374,7 +378,7 @@ fn no_touch_of_the_paint_brush_presses_a_stamp() {
             enter(&mut app, Workspace::Paint);
             app.studio.stamp_on = stamp;
             assert_eq!(app.brush.kind, BrushKind::Paint);
-            update(&mut app, Message::PaintTouchChosen(touch));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
             let (field, paint) = (digest(&app), paint_laid(&app));
             drag(&mut app, &across(), 1);
             assert_eq!(digest(&app), field, "{touch:?}: a drag in Paint moved the surface");
@@ -403,7 +407,7 @@ fn a_change_of_workspace_with_stamps_owed_finds_the_row_whole() {
         set(&mut app, StudioMessage::StampChosen(BuiltIn::Star));
         enter(&mut app, Workspace::Sculpt);
         if paint_brush {
-            update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+            update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
         }
         row_brush(&mut app, 1.0, 1.5);
         set(&mut app, StudioMessage::StampChosen(BuiltIn::Bolt));
@@ -479,7 +483,7 @@ fn the_lead_and_the_falloff_are_each_brushs_own() {
     enter(&mut app, Workspace::Sculpt);
     set(&mut app, StudioMessage::LazyChanged(24.0));
     set(&mut app, StudioMessage::SizeFromPressureChanged(0.5));
-    update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));
+    update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Sharp)));
     enter(&mut app, Workspace::Paint);
     assert_eq!(app.studio.lazy_px, 0.0);
     assert_eq!(app.studio.size_from_pressure, 0.0);

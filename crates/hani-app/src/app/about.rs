@@ -18,6 +18,7 @@ use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use super::top_card::Page;
+use crate::app::LinkMessage;
 use crate::message::Message;
 use crate::theme;
 
@@ -100,7 +101,7 @@ impl Hani {
                 link("AGPL-3.0-only", Message::Licence(true), "Read the licence"),
                 link(
                     "Third-party notices",
-                    Message::LinkOpened(crate::links::NOTICES.to_string()),
+                    Message::Link(LinkMessage::Opened(crate::links::NOTICES.to_string())),
                     "The licences of the crates, the fonts and the paint index, in the repository",
                 ),
             ]
@@ -118,7 +119,7 @@ impl Hani {
                 facts,
                 link(
                     crate::links::REPOSITORY.trim_start_matches("https://"),
-                    Message::LinkOpened(crate::links::REPOSITORY.to_string()),
+                    Message::Link(LinkMessage::Opened(crate::links::REPOSITORY.to_string())),
                     "The source, the releases and the issues",
                 ),
             ]

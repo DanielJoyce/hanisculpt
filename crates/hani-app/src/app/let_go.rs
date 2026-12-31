@@ -134,7 +134,6 @@ mod tests {
         Scratch, amount_step, app, app_with_unsaved_work, centre_of_viewport, digest, press,
         release, update, with_ball,
     };
-    use crate::message::{AfterFetch, ShelfMessage};
     use hani_core::PrimitiveKind;
 
     /// The ways from an answer to a document in the place of this one.

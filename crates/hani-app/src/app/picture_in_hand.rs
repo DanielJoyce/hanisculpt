@@ -69,7 +69,7 @@ use hani_core::brush::alpha::{Alpha, BuiltIn};
 use super::Hani;
 use super::status::Status;
 use super::studio::StudioState;
-use crate::message::{LoadedStamp, StudioMessage, Workspace};
+use crate::app::{LoadedStamp, StudioMessage, Workspace};
 
 /// Whose brushes a workspace's are: the ones that shape the model, or the
 /// ones that paint it.

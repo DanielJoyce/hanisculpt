@@ -117,8 +117,8 @@ mod tests {
     use iced::Vector;
 
     use crate::app::test_support::same_field;
-    use crate::app::{Hani, MODEL_RADIUS_MM};
-    use crate::message::{Message, PointerButton, PointerEvent, StudioMessage};
+    use crate::app::{BrushMessage, Hani, MODEL_RADIUS_MM, StudioMessage, WorkspaceMessage};
+    use crate::message::{Message, PointerButton, PointerEvent};
     use crate::tablet::{PenState, Tablet};
     use hani_core::BrushKind;
 
@@ -179,7 +179,7 @@ mod tests {
         choose(&mut app, brush);
         drop(app.update(Message::Studio(StudioMessage::BuildUpToggled(build_up))));
         if let Some(strength) = strength {
-            drop(app.update(Message::BrushStrengthChanged(strength)));
+            drop(app.update(Message::Brush(BrushMessage::Strength(strength))));
         }
         let at = |index: usize| Vector::new(path[index].x, path[index].y);
         if let Some(state) = pen(0) {
@@ -327,8 +327,10 @@ mod tests {
                 let gap = out.max(Vec3::ZERO).length() + out.max_element().min(0.0);
                 (gap / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
             });
-            drop(app.update(Message::WorkspaceChosen(crate::message::Workspace::Paint)));
-            drop(app.update(Message::BrushRadiusChanged(3.0)));
+            drop(app.update(Message::Workspace(WorkspaceMessage::Chosen(
+                crate::app::Workspace::Paint,
+            ))));
+            drop(app.update(Message::Brush(BrushMessage::Radius(3.0))));
             // Down the front face, a millimetre in from the edge of its
             // right side.
             let path: Vec<Vec2> = (150..450)
@@ -388,7 +390,7 @@ mod tests {
             (BrushKind::Clay, false),
             (BrushKind::Flatten, false),
         ] {
-            drop(app.update(Message::BrushKindChanged(kind)));
+            drop(app.update(Message::Brush(BrushMessage::Kind(kind))));
             let kept = app.stroke_lean(lean);
             assert_eq!(kept, if steered { lean } else { Vec3::ZERO }, "{kind:?}");
         }
@@ -396,7 +398,7 @@ mod tests {
         choose(&mut app, "Scrape");
         assert_eq!(app.stroke_lean(lean), Vec3::ZERO, "Scrape levels");
         // Shift is Smooth, whatever is in hand, and Smooth has no plane.
-        drop(app.update(Message::BrushKindChanged(BrushKind::Clay)));
+        drop(app.update(Message::Brush(BrushMessage::Kind(BrushKind::Clay))));
         app.shift = true;
         assert_eq!(app.stroke_lean(lean), lean, "Smooth under shift");
     }

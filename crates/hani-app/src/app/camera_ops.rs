@@ -9,7 +9,100 @@ use super::*;
 /// How long a click on the navigation cube takes to arrive.
 const FLIGHT_MS: f32 = 260.0;
 
+/// What the view shows, and what it is framed on. None of it changes the document.
+#[derive(Debug, Clone)]
+pub enum ViewMessage {
+    /// Put the camera back on the active body, keeping the angles.
+    ///
+    /// The recovery half of a free camera. A camera that can go anywhere can
+    /// end up anywhere, and the answer is one keystroke back rather than a
+    /// fence around where it may go.
+    FramedOnActive,
+    /// Draw paint as its own colour with no light on it, or lit like the
+    /// clay. View state: a painter has to be able to see the colour laid
+    /// without the viewport's light on top.
+    FlatPaintToggled,
+    /// Draw paint, or bare clay.
+    ///
+    /// View state on the mask toggle's terms: it changes no paint, dirties no
+    /// brick and does not dirty the document. See
+    /// [`hani_gpu::Uniforms::paint_shown`].
+    PaintToggled,
+    /// Draw creases darker and edges lighter than the light alone draws them,
+    /// or stop.
+    ///
+    /// View state like the two toggles above, with one difference the handler
+    /// has to honour: the signal is carried by the mesh, so switching it ON
+    /// remeshes every body with it and switching it OFF remeshes without. It
+    /// changes no voxel and does not dirty the document.
+    CavityToggled,
+    /// Show or hide the stats readout over the viewport. Collapsed it is one
+    /// icon in the corner; open it is seven lines of numbers.
+    StatsToggled,
+    /// Hand every brick back to the mesh pool and mesh them again, from the
+    /// button on the overflow banner.
+    ///
+    /// **User-pressed and never automatic**, which was the open question and is
+    /// now the answer: it is a synchronous whole-document remesh, and spending
+    /// seconds of one uninvited mid-gesture is a worse surprise than the banner
+    /// it would silence. See [`crate::app::Hani::rebuild_view`].
+    Rebuilt,
+}
+
+/// The model turned: from the cube's menu, or as an import's prompt offers.
+#[derive(Debug, Clone)]
+pub enum OrientMessage {
+    /// Turn the model so the face the cube menu was opened on becomes this
+    /// direction.
+    Face(hani_core::Facing),
+    /// Answer the "this looks like it came in lying down" prompt. `false`
+    /// leaves the model exactly as imported.
+    PromptAnswered(bool),
+}
+
 impl Hani {
+    /// What a message of a turn of the model does.
+    pub(super) fn orient_changed(&mut self, message: OrientMessage) {
+        match message {
+            OrientMessage::Face(to) => {
+                // Taken rather than read: the menu asked its question and has
+                // been answered, and leaving it open over a model that just
+                // moved would invite a second turn from a face that is no
+                // longer there.
+                if let Some(OpenMenu::Cube(menu)) = self.menu.take() {
+                    self.orient(hani_core::AxisRotation::taking(menu.facing, to));
+                }
+            }
+            OrientMessage::PromptAnswered(accept) => {
+                if let Some(Question::Orient(up)) = self.question.take()
+                    && accept
+                {
+                    self.orient(hani_core::AxisRotation::taking(up, hani_core::Facing::Up));
+                }
+            }
+        }
+    }
+
+    /// What a message of the view does.
+    pub(super) fn view_changed(&mut self, message: ViewMessage) {
+        match message {
+            ViewMessage::FramedOnActive => self.frame_active(),
+            ViewMessage::PaintToggled => self.show_paint = !self.show_paint,
+            // A remesh of everything, because the signal travels in the mesh:
+            // on, every brick has to be measured, and off, every brick has to
+            // stop paying for bytes nothing reads. No voxel changes, so no
+            // undo entry and no dirtied document.
+            ViewMessage::CavityToggled => {
+                self.show_cavity = !self.show_cavity;
+                self.doc.mark_everything_dirty();
+                self.remesh_dirty();
+            }
+            ViewMessage::FlatPaintToggled => self.flat_paint = !self.flat_paint,
+            ViewMessage::StatsToggled => self.stats_open = !self.stats_open,
+            ViewMessage::Rebuilt => self.rebuild_view(),
+        }
+    }
+
     /// A camera framing a sphere through the view's lens as it is set
     /// (`app/view_lens.rs`): what every fresh view starts from, so that a
     /// new document, an import or a frame keeps the field of view chosen.
@@ -752,7 +845,7 @@ mod free_camera_tests {
         app.camera.target = Vec3::new(-435.18, -12.09, 95.65);
         app.camera.distance = 0.3;
 
-        update(&mut app, Message::CameraFramedOnActive);
+        update(&mut app, Message::View(ViewMessage::FramedOnActive));
 
         let radius = app.doc.active_volume().content_radius().expect("the ball has bounds");
         // Within a voxel of the origin, not exactly on it: the framing centre
@@ -780,7 +873,7 @@ mod free_camera_tests {
     fn the_f_key_frames_the_active_body() {
         assert!(matches!(
             crate::viewport::shortcut("f", false, false, false),
-            Some(Message::CameraFramedOnActive)
+            Some(Message::View(ViewMessage::FramedOnActive))
         ));
         // And it must not fire as part of a chord meant for something else.
         assert!(crate::viewport::shortcut("f", true, false, false).is_none());

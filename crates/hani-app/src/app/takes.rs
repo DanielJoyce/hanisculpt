@@ -49,7 +49,7 @@ use hani_core::BrushKind;
 use super::context::{OPACITY_KEY, RADIUS_KEY, STRENGTH_KEY};
 use super::pattern_controls::{DEPTH_KEY, DEPTH_SPEC, FEATURE_KEY};
 use super::{Hani, SizingTarget, Tool};
-use crate::message::Workspace;
+use crate::app::{PaintTouch, Workspace};
 use crate::ui::Spec;
 
 /// How a surface shows a parameter, by the rule of issue 333: greyed when
@@ -513,7 +513,6 @@ impl Hani {
     /// and reads a radius, a single stamp would smooth at the brush's size
     /// and not at Smooth's own.
     pub(super) fn tool_in_hand_shift_aside(&self) -> ToolInHand {
-        use crate::message::PaintTouch;
         // Laid along the line on the strip, for each that can be
         // ([`ToolInHand::lays_along`]).
         let laid = self.stroke_shape_shown();

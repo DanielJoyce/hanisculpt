@@ -119,7 +119,7 @@ fn window_settings() -> iced::window::Settings {
         icon: logo::window_icon(),
         // The close button must not end the process on its own: unsaved work
         // needs a prompt first. `Hani::subscription` picks the request up as
-        // `Message::CloseRequested` and is the only thing that closes the
+        // `TitleBarMessage::CloseRequested` and is the only thing that closes the
         // window from here on, so the two must be changed together.
         exit_on_close_request: false,
         ..Default::default()

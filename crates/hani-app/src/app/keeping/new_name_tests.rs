@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use super::super::presets::{LONGEST_NAME, MAX_PRESETS, Preset, Presets};
 use super::super::test_support::{app_of_its_own, app_over};
 use super::*;
-use crate::message::{ModelsMessage, Rail, StudioMessage, Workspace};
+use crate::app::{ModelsMessage, Rail, WorkspaceMessage};
 
 fn update(app: &mut Hani, message: Message) {
     drop(app.update(message));
@@ -112,7 +112,7 @@ fn a_part_is_not_kept_over_draw_by_any_road() {
     for road in ROADS {
         for typed in ["Draw", "draw", "DRAW", "  Draw ", "Dr=aw#", "Draw\t"] {
             let mut app = app_of_its_own();
-            update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
             update(&mut app, Message::RailChosen(Rail::Place));
             assert!(app.inserting(), "Place took nothing up");
             refused(&mut app, road, typed, "Draw");

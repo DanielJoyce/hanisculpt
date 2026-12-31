@@ -41,10 +41,10 @@ fn the_stats_readout_starts_collapsed_and_the_icon_toggles_it() {
     let mut app = app();
     assert!(!app.stats_open, "the readout should not be over the model on launch");
 
-    update(&mut app, Message::StatsToggled);
+    update(&mut app, Message::View(ViewMessage::StatsToggled));
     assert!(app.stats_open, "pressing the info icon should show the numbers");
 
-    update(&mut app, Message::StatsToggled);
+    update(&mut app, Message::View(ViewMessage::StatsToggled));
     assert!(!app.stats_open, "pressing it again should put them away");
 }
 
@@ -129,7 +129,6 @@ fn an_eviction_that_takes_a_deleted_body_with_it_reaches_the_status_line() {
 /// after it, which adding a body, duplicating one and deforming one did.
 #[test]
 fn an_eviction_is_said_last_whatever_the_action_says_of_itself() {
-    use crate::message::DeformMessage;
     let actions = [
         ("a body duplicated", Message::Outliner(OutlinerMessage::Duplicated)),
         ("a body masked", Message::Mask(MaskMessage::AllApplied)),
@@ -151,7 +150,7 @@ fn an_eviction_is_said_last_whatever_the_action_says_of_itself() {
 #[test]
 fn an_eviction_is_said_once_and_of_its_own_document() {
     let mut masked = app();
-    update(&mut masked, Message::RailChosen(crate::message::Rail::Mask));
+    update(&mut masked, Message::RailChosen(crate::app::Rail::Mask));
     press(&mut masked, centre_of_viewport());
     release(&mut masked);
     with_a_deleted_body_next_to_go(&mut masked);
@@ -175,7 +174,7 @@ fn an_eviction_is_said_once_and_of_its_own_document() {
     update(&mut hidden, Message::PageHidden);
     assert_eq!(hidden.history.stats().dropped_bodies, 1, "the stroke was not ended");
     assert!(hidden.status.contains("deleted body"), "{}", hidden.status);
-    update(&mut hidden, Message::RailChosen(crate::message::Rail::Mask));
+    update(&mut hidden, Message::RailChosen(crate::app::Rail::Mask));
     assert!(hidden.status.starts_with("mask"), "said twice: {}", hidden.status);
 }
 
@@ -318,7 +317,7 @@ fn radial_symmetry_lays_a_copy_at_every_turn() {
 #[test]
 fn holding_shift_sculpts_with_smooth_without_changing_the_selection() {
     let mut app = app();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
     assert_eq!(app.effective_brush().kind, BrushKind::Draw);
 
     update(
@@ -364,9 +363,9 @@ fn shift_a_pen_button_and_the_smooth_brush_are_the_same_smoothing() {
     let untouched = digest(&app());
 
     let mut brush = app();
-    update(&mut brush, Message::BrushKindChanged(BrushKind::Smooth));
-    update(&mut brush, Message::BrushStrengthChanged(strength));
-    update(&mut brush, Message::BrushRadiusChanged(radius));
+    update(&mut brush, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
+    update(&mut brush, Message::Brush(BrushMessage::Strength(strength)));
+    update(&mut brush, Message::Brush(BrushMessage::Radius(radius)));
     let reach = hani_core::brush::reach::reach_voxels(brush.brush.radius / brush.doc.voxel_size());
     assert!(
         hani_core::brush::reach::coming_in(reach) >= 1.0,
@@ -377,10 +376,10 @@ fn shift_a_pen_button_and_the_smooth_brush_are_the_same_smoothing() {
     // Shift and the pen's button smooth at the Smooth brush's strength, set
     // by choosing Smooth; Draw keeps its own.
     let smooth_at = |app: &mut Hani| {
-        update(app, Message::BrushKindChanged(BrushKind::Smooth));
-        update(app, Message::BrushStrengthChanged(strength));
-        update(app, Message::BrushKindChanged(BrushKind::Draw));
-        update(app, Message::BrushRadiusChanged(radius));
+        update(app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
+        update(app, Message::Brush(BrushMessage::Strength(strength)));
+        update(app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
+        update(app, Message::Brush(BrushMessage::Radius(radius)));
     };
     let mut shift = app();
     smooth_at(&mut shift);
@@ -395,8 +394,14 @@ fn shift_a_pen_button_and_the_smooth_brush_are_the_same_smoothing() {
 
     let mut pen = app();
     smooth_at(&mut pen);
-    update(&mut pen, Message::PenButtonSet(PenButton::Upper, PenAction::Smooth));
-    update(&mut pen, Message::PenButton(PenButton::Upper, crate::pen::PenPress::Down));
+    update(
+        &mut pen,
+        Message::PenButton(PenButtonMessage::Set(PenButton::Upper, PenAction::Smooth)),
+    );
+    update(
+        &mut pen,
+        Message::PenButton(PenButtonMessage::Pressed(PenButton::Upper, crate::pen::PenPress::Down)),
+    );
     strokes(&mut pen);
 
     let smoothed = digest(&brush);
@@ -412,7 +417,7 @@ fn shift_a_pen_button_and_the_smooth_brush_are_the_same_smoothing() {
 fn shift_over_draw_smooths_at_the_smooth_brushs_strength() {
     // One stroke, from the middle of the view a little to the right.
     let stroke = |app: &mut Hani| {
-        update(app, Message::BrushRadiusChanged(12.0 * app.doc.voxel_size()));
+        update(app, Message::Brush(BrushMessage::Radius(12.0 * app.doc.voxel_size())));
         app.on_pointer(PointerEvent::Moved { position: centre_of_viewport(), size: SIZE });
         press(app, centre_of_viewport());
         let to = Vector::new(SIZE.x / 2.0 + 12.0, SIZE.y / 2.0 - 4.0);
@@ -424,10 +429,10 @@ fn shift_over_draw_smooths_at_the_smooth_brushs_strength() {
     let by_shift = |smooth: Option<f32>| -> (u64, f32) {
         let mut app = app();
         if let Some(strength) = smooth {
-            update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
-            update(&mut app, Message::BrushStrengthChanged(strength));
+            update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
+            update(&mut app, Message::Brush(BrushMessage::Strength(strength)));
         }
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
         let draws_at = app.brush.strength;
         update(
             &mut app,
@@ -441,9 +446,9 @@ fn shift_over_draw_smooths_at_the_smooth_brushs_strength() {
     // The Smooth brush in hand, at `strength` or as it opens.
     let by_brush = |strength: Option<f32>| -> u64 {
         let mut app = app();
-        update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
         if let Some(strength) = strength {
-            update(&mut app, Message::BrushStrengthChanged(strength));
+            update(&mut app, Message::Brush(BrushMessage::Strength(strength)));
         }
         stroke(&mut app);
         digest(&app)
@@ -469,7 +474,7 @@ fn holding_shift_actually_smooths_the_model_rather_than_drawing_on_it() {
         .expect("the centre of the viewport should hit the sphere");
     let flat = app.doc.active_volume().sample_world(probe);
 
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
     for _ in 0..4 {
         press(&mut app, centre_of_viewport());
         release(&mut app);
@@ -555,7 +560,7 @@ fn holding_the_sizing_key_and_dragging_scales_the_radius_reversibly() {
     app.on_pointer(PointerEvent::Moved { position: centre_of_viewport(), size: SIZE });
     let original = app.brush.radius;
 
-    update(&mut app, Message::SizingStarted(SizingTarget::Radius));
+    update(&mut app, Message::Brush(BrushMessage::SizingStarted(SizingTarget::Radius)));
     assert!(app.sizing.is_some(), "the gesture did not start");
 
     let at = |dx: f32| Vector::new(SIZE.x / 2.0 + dx, SIZE.y / 2.0);
@@ -574,7 +579,7 @@ fn holding_the_sizing_key_and_dragging_scales_the_radius_reversibly() {
         app.brush.radius
     );
 
-    update(&mut app, Message::SizingEnded(crate::app::SizingTarget::Radius));
+    update(&mut app, Message::Brush(BrushMessage::SizingEnded(crate::app::SizingTarget::Radius)));
     assert!(app.sizing.is_none());
     // ...and the pointer goes back to sculpting.
     app.on_pointer(PointerEvent::Moved { position: at(200.0), size: SIZE });
@@ -592,7 +597,7 @@ fn a_sizing_drag_does_not_sculpt() {
         .expect("the centre should hit the sphere");
     let before = app.doc.active_volume().sample_world(probe);
 
-    update(&mut app, Message::SizingStarted(SizingTarget::Radius));
+    update(&mut app, Message::Brush(BrushMessage::SizingStarted(SizingTarget::Radius)));
     press(&mut app, centre_of_viewport());
     for step in 1..=8 {
         app.on_pointer(PointerEvent::Moved {
@@ -622,7 +627,7 @@ fn the_sizing_gesture_stays_inside_the_slider_bounds() {
         for direction in [-1.0f32, 1.0] {
             let mut app = app();
             app.on_pointer(PointerEvent::Moved { position: centre_of_viewport(), size: SIZE });
-            update(&mut app, Message::SizingStarted(target));
+            update(&mut app, Message::Brush(BrushMessage::SizingStarted(target)));
             app.on_pointer(PointerEvent::Moved {
                 position: Vector::new(SIZE.x / 2.0 + direction * 5000.0, SIZE.y / 2.0),
                 size: SIZE,
@@ -643,10 +648,10 @@ fn the_sizing_gesture_stays_inside_the_slider_bounds() {
 #[test]
 fn each_brush_remembers_its_own_strength() {
     let mut app = app();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
     assert!((app.brush.strength - 0.15).abs() < 1.0e-6, "draw: {}", app.brush.strength);
 
-    update(&mut app, Message::BrushKindChanged(BrushKind::Move));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Move)));
     assert!(
         app.brush.strength > 0.9,
         "a grab tool at {} would follow a seventh of the drag",
@@ -655,10 +660,10 @@ fn each_brush_remembers_its_own_strength() {
 
     // A deliberate change sticks, and survives a round trip through another
     // brush.
-    update(&mut app, Message::BrushStrengthChanged(0.5));
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.5)));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
     assert!((app.brush.strength - 0.15).abs() < 1.0e-6, "draw was overwritten");
-    update(&mut app, Message::BrushKindChanged(BrushKind::Move));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Move)));
     assert!((app.brush.strength - 0.5).abs() < 1.0e-6, "move forgot its setting");
 }
 
@@ -676,8 +681,8 @@ fn a_move_drag_keeps_working_past_the_edge_of_the_model() {
     app.camera.yaw = 0.0;
     app.camera.pitch = 0.0;
     app.publish_camera();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Move));
-    update(&mut app, Message::BrushRadiusChanged(10.0));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Move)));
+    update(&mut app, Message::Brush(BrushMessage::Radius(10.0)));
 
     let probe = Vec3::new(0.0, 0.0, 30.0);
     let before = app.doc.active_volume().sample_world(probe);
@@ -708,9 +713,9 @@ fn a_move_drag_keeps_working_past_the_edge_of_the_model() {
 #[test]
 fn dragging_with_move_selected_actually_changes_the_model() {
     let mut app = app();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Move));
-    update(&mut app, Message::BrushStrengthChanged(1.0));
-    update(&mut app, Message::BrushRadiusChanged(10.0));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Move)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(1.0)));
+    update(&mut app, Message::Brush(BrushMessage::Radius(10.0)));
 
     app.on_pointer(PointerEvent::Moved { position: centre_of_viewport(), size: SIZE });
     let probe =
@@ -762,7 +767,7 @@ fn undoing_a_move_under_a_mask_puts_the_mask_back() {
         };
 
         update(&mut app, Message::ToolChanged(Tool::Mask));
-        update(&mut app, Message::BrushRadiusChanged(6.0));
+        update(&mut app, Message::Brush(BrushMessage::Radius(6.0)));
         drag(&mut app, centre - Vector::new(30.0, 0.0), Vector::new(15.0, 0.0), 4);
         let masked = mask_bytes(&app);
         assert!(masked.iter().any(|byte| *byte > 0), "the mask brush laid nothing");
@@ -771,8 +776,8 @@ fn undoing_a_move_under_a_mask_puts_the_mask_back() {
         }
 
         update(&mut app, Message::ToolChanged(Tool::Sculpt));
-        update(&mut app, Message::BrushKindChanged(BrushKind::Move));
-        update(&mut app, Message::BrushRadiusChanged(10.0));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Move)));
+        update(&mut app, Message::Brush(BrushMessage::Radius(10.0)));
         let entries = app.history.stats().undo_entries;
         drag(&mut app, centre, Vector::new(0.0, -4.0), 12);
         let carried = mask_bytes(&app);
@@ -802,17 +807,17 @@ fn measure_move_reach_and_cost() {
     {
         let mut app = app();
         aim_at_the_front(&mut app);
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
-        update(&mut app, Message::BrushRadiusChanged(radius.min(6.0)));
-        update(&mut app, Message::BrushStrengthChanged(0.8));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
+        update(&mut app, Message::Brush(BrushMessage::Radius(radius.min(6.0))));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.8)));
         for _ in 0..6 {
             press(&mut app, centre_of_viewport());
             release(&mut app);
         }
 
-        update(&mut app, Message::BrushKindChanged(BrushKind::Move));
-        update(&mut app, Message::BrushRadiusChanged(radius));
-        update(&mut app, Message::BrushStrengthChanged(strength));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Move)));
+        update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
+        update(&mut app, Message::Brush(BrushMessage::Strength(strength)));
 
         let before = bump_x(&app);
         app.on_pointer(PointerEvent::Moved { position: centre_of_viewport(), size: SIZE });
@@ -893,17 +898,17 @@ fn aim_at_the_front(app: &mut Hani) {
 fn the_surface_follows_the_pointer_through_the_application() {
     let mut app = app();
     aim_at_the_front(&mut app);
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
-    update(&mut app, Message::BrushRadiusChanged(6.0));
-    update(&mut app, Message::BrushStrengthChanged(0.8));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
+    update(&mut app, Message::Brush(BrushMessage::Radius(6.0)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.8)));
     for _ in 0..6 {
         press(&mut app, centre_of_viewport());
         release(&mut app);
     }
 
-    update(&mut app, Message::BrushKindChanged(BrushKind::Move));
-    update(&mut app, Message::BrushRadiusChanged(10.0));
-    update(&mut app, Message::BrushStrengthChanged(1.0));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Move)));
+    update(&mut app, Message::Brush(BrushMessage::Radius(10.0)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(1.0)));
 
     let before = bump_x(&app);
     app.on_pointer(PointerEvent::Moved { position: centre_of_viewport(), size: SIZE });
@@ -935,9 +940,9 @@ fn the_surface_follows_the_pointer_through_the_application() {
 fn a_drag_out_and_back_through_the_application_returns_the_form() {
     let mut app = app();
     aim_at_the_front(&mut app);
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
-    update(&mut app, Message::BrushRadiusChanged(6.0));
-    update(&mut app, Message::BrushStrengthChanged(0.8));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
+    update(&mut app, Message::Brush(BrushMessage::Radius(6.0)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.8)));
     for _ in 0..6 {
         press(&mut app, centre_of_viewport());
         release(&mut app);
@@ -948,9 +953,9 @@ fn a_drag_out_and_back_through_the_application_returns_the_form() {
     let before: Vec<f32> =
         probes.iter().map(|p| app.doc.active_volume().sample_world(*p)).collect();
 
-    update(&mut app, Message::BrushKindChanged(BrushKind::Move));
-    update(&mut app, Message::BrushRadiusChanged(10.0));
-    update(&mut app, Message::BrushStrengthChanged(1.0));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Move)));
+    update(&mut app, Message::Brush(BrushMessage::Radius(10.0)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(1.0)));
 
     press(&mut app, centre_of_viewport());
     let mut path: Vec<f32> = (1..=8).map(|step| step as f32 * 4.0).collect();
@@ -1510,11 +1515,11 @@ fn a_typed_radius_arrives_on_enter_and_still_clamps() {
     let set = |app: &mut Hani, carried: Message| {
         update(
             app,
-            Message::FieldSet(
+            Message::Field(FieldMessage::Set(
                 "brush.radius".into(),
                 Box::new(carried),
                 crate::ui::Release::Nothing,
-            ),
+            )),
         );
     };
     let before = app.brush.radius;
@@ -1522,7 +1527,7 @@ fn a_typed_radius_arrives_on_enter_and_still_clamps() {
         update(&mut app, typed_in("brush.radius", typed, before));
     }
     assert_ne!(app.brush.radius, 2.5, "typing alone moved the value");
-    set(&mut app, Message::BrushRadiusChanged(2.5));
+    set(&mut app, Message::Brush(BrushMessage::Radius(2.5)));
     assert!((app.brush.radius - 2.5).abs() < 1.0e-5, "the value never arrived");
     assert!(app.drafts.is_empty());
     // Out of range is held to the slider's range by the field, which
@@ -1538,7 +1543,7 @@ fn a_typed_radius_arrives_on_enter_and_still_clamps() {
                 "Radius",
                 app.brush.radius,
                 app.radius_spec(),
-                Message::BrushRadiusChanged,
+                |value| Message::Brush(BrushMessage::Radius(value)),
             )
             .submitted(),
             _ => crate::ui::number(
@@ -1547,7 +1552,7 @@ fn a_typed_radius_arrives_on_enter_and_still_clamps() {
                 "Strength",
                 app.brush.strength,
                 app.strength_spec(),
-                Message::BrushStrengthChanged,
+                |value| Message::Brush(BrushMessage::Strength(value)),
             )
             .submitted(),
         }
@@ -1665,11 +1670,11 @@ fn undoing_a_stroke_walks_the_brush_ring_back_onto_the_surface_it_restores() {
 fn the_radius_keys_stay_inside_the_range_the_slider_offers() {
     let mut app = app();
     for _ in 0..200 {
-        update(&mut app, Message::BrushRadiusScaled(1.5));
+        update(&mut app, Message::Brush(BrushMessage::RadiusScaled(1.5)));
     }
     assert_eq!(app.brush.radius, MAX_RADIUS_MM);
     for _ in 0..200 {
-        update(&mut app, Message::BrushRadiusScaled(1.0 / 1.5));
+        update(&mut app, Message::Brush(BrushMessage::RadiusScaled(1.0 / 1.5)));
     }
     assert_eq!(app.brush.radius, MIN_RADIUS_MM);
 }
@@ -1679,7 +1684,7 @@ fn the_radius_keys_stay_inside_the_range_the_slider_offers() {
 #[test]
 fn either_modifier_inverts_and_holding_both_is_not_a_double_negative() {
     let mut app = app();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
     assert_eq!(app.stroke_direction(), BrushDirection::Add);
 
     let modifiers = |app: &mut Hani, control, alt| {
@@ -1709,7 +1714,7 @@ fn either_modifier_inverts_and_holding_both_is_not_a_double_negative() {
 fn alt_combines_with_the_eraser_the_way_control_does() {
     for (control, alt) in [(true, false), (false, true)] {
         let mut app = app();
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
         app.tablet.simulate(pen(glam::Vec2::ZERO, true));
         assert_eq!(app.stroke_direction(), BrushDirection::Subtract, "the eraser alone");
 
@@ -1727,10 +1732,10 @@ fn control_does_not_invert_a_brush_that_has_no_opposite() {
     let mut app = app();
     app.control = true;
 
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
     assert_eq!(app.stroke_direction(), BrushDirection::Subtract);
 
-    update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
     assert_eq!(
         app.stroke_direction(),
         BrushDirection::Add,
@@ -1759,7 +1764,7 @@ fn the_eraser_end_inverts_the_brush() {
 #[test]
 fn the_eraser_does_nothing_to_a_brush_with_no_opposite() {
     let mut app = app();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
     app.tablet.simulate(pen(glam::Vec2::ZERO, true));
     assert_eq!(app.stroke_direction(), BrushDirection::Add);
 }
@@ -1858,8 +1863,8 @@ fn every_brush_can_be_driven_from_the_interface_without_panicking() {
     // once, which is where a bad plane or a zero normal would surface.
     for kind in BrushKind::ALL {
         let mut app = app();
-        update(&mut app, Message::BrushKindChanged(kind));
-        update(&mut app, Message::BrushStrengthChanged(0.6));
+        update(&mut app, Message::Brush(BrushMessage::Kind(kind)));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.6)));
         press(&mut app, centre_of_viewport());
         app.on_pointer(PointerEvent::Moved {
             position: centre_of_viewport() + Vector::new(30.0, 12.0),
@@ -1873,7 +1878,7 @@ fn every_brush_can_be_driven_from_the_interface_without_panicking() {
 /// A stroke of `kind` from `aside` and `up` pixels off the middle, four
 /// moves long, each move a frame of its own.
 fn a_stroke_of(app: &mut Hani, kind: BrushKind, aside: f32, up: f32) {
-    update(app, Message::BrushKindChanged(kind));
+    update(app, Message::Brush(BrushMessage::Kind(kind)));
     let from = Vector::new(SIZE.x / 2.0 + aside, SIZE.y / 2.0 + up);
     app.on_pointer(PointerEvent::Moved { position: from, size: SIZE });
     press(app, from);
@@ -1899,12 +1904,12 @@ fn smooth_after_draw_strokes_is_what_a_fresh_scratch_makes() {
         let run = |fresh: bool| {
             let mut app = app();
             let voxel = app.doc.voxel_size();
-            update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
-            update(&mut app, Message::BrushStrengthChanged(0.8));
-            update(&mut app, Message::BrushRadiusChanged(16.0 * voxel));
-            update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
-            update(&mut app, Message::BrushStrengthChanged(0.8));
-            update(&mut app, Message::BrushRadiusChanged(8.0 * voxel));
+            update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
+            update(&mut app, Message::Brush(BrushMessage::Strength(0.8)));
+            update(&mut app, Message::Brush(BrushMessage::Radius(16.0 * voxel)));
+            update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
+            update(&mut app, Message::Brush(BrushMessage::Strength(0.8)));
+            update(&mut app, Message::Brush(BrushMessage::Radius(8.0 * voxel)));
             a_stroke_of(&mut app, BrushKind::Smooth, 0.0, 0.0);
             if draw {
                 for _ in 0..3 {
@@ -1941,8 +1946,8 @@ fn smooth_after_draw_strokes_is_what_a_fresh_scratch_makes() {
 fn a_frame_whose_last_move_runs_off_the_model_is_ended() {
     let run = |off: bool| {
         let mut app = app();
-        update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
-        update(&mut app, Message::BrushStrengthChanged(0.8));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.8)));
         let from = centre_of_viewport();
         app.on_pointer(PointerEvent::Moved { position: from, size: SIZE });
         press(&mut app, from);

@@ -18,11 +18,12 @@ use super::super::workbench::Piece;
 use super::super::{BrushKind, Hani, Tool};
 use super::long_work_tests::*;
 use super::*;
-use crate::app::{DocumentMessage, MaskMessage, OutlinerMessage};
-use crate::message::{
-    AddMessage, Message, PaintingMessage, PointerEvent, RevolveMessage, RingMessage, SketchMessage,
-    SmoothBodyMessage, WorkbenchMessage, Workspace,
+use crate::app::{
+    AddMessage, BrushMessage, CoatsMessage, DocumentMessage, LayersMessage, MaskMessage,
+    OutlinerMessage, PaintingMessage, RevolveMessage, RingMessage, SketchMessage,
+    SmoothBodyMessage, WorkbenchMessage, Workspace, WorkspaceMessage,
 };
+use crate::message::{Message, PointerEvent};
 use crate::sketch::Shape;
 use crate::spacemouse::ButtonAction;
 
@@ -113,9 +114,9 @@ impl Work {
             Work::Cable | Work::CableOnPlace => {
                 let on_place = self == Work::CableOnPlace;
                 let workspace = if on_place { Workspace::Transform } else { Workspace::Sculpt };
-                update(app, Message::WorkspaceChosen(workspace));
+                update(app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
                 update(app, Message::Add(AddMessage::Chosen(Some(Insert::Laid))));
-                update(app, Message::BrushRadiusChanged(1.0));
+                update(app, Message::Brush(BrushMessage::Radius(1.0)));
                 update(app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Line))));
                 update(app, Message::Sketch(SketchMessage::StrokeEdit(false)));
                 assert_eq!(app.inserts.separate, on_place);
@@ -333,7 +334,7 @@ fn a_change_ends_a_long_cable_and_another_workspace_does_not() {
     type Change = fn(&mut Hani);
     let ends: [(&str, Change); 3] = [
         ("a stroke", |app| {
-            update(app, Message::BrushKindChanged(BrushKind::Draw));
+            update(app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
             update(app, Message::Sketch(SketchMessage::StrokeShape(None)));
             stroke(app, -30.0);
         }),
@@ -365,7 +366,7 @@ fn a_change_ends_a_long_cable_and_another_workspace_does_not() {
     }
     let (body, other) = (app.doc.active(), another(&app));
     let was = app.doc.volume(body).expect("it is there").duplicated(glam::IVec3::ZERO);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     update(&mut app, Message::Outliner(OutlinerMessage::Selected(other)));
     let_it_land(&mut app, hold);
     assert!(app.status.starts_with(Work::Cable.done()), "{}", app.status);
@@ -416,10 +417,10 @@ fn a_stroke_goes_on_whatever_lands() {
         let hold = app.long_work.hold_the_next();
         work.press(&mut app);
         // From Transform, where a parted line leaves the gizmo in hand.
-        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         update(&mut app, Message::ToolChanged(Tool::Sculpt));
         // Not another cable.
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
         update(&mut app, Message::Sketch(SketchMessage::StrokeShape(None)));
         let entries = app.history.stats().undo_entries;
         let middle = centre_of_viewport();
@@ -724,7 +725,7 @@ fn a_card_is_not_answered_with_a_plan_of_what_has_changed() {
     let sculpted: Change = |app| stroke(app, 0.0);
     let masked: Change = |app| update(app, Message::Mask(MaskMessage::AllApplied));
     let painted: Change = |app| {
-        update(app, Message::BrushKindChanged(BrushKind::Paint));
+        update(app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
         update(app, Message::Painting(PaintingMessage::Coated));
     };
     let renamed: Change = |app| {
@@ -916,7 +917,6 @@ fn walked(app: &mut Hani, entries: usize, before: &[u8], what: &str) -> Vec<Stri
 /// refused, and with it all that was under it.
 #[test]
 fn an_edit_of_a_hidden_body_is_undone_in_view() {
-    use crate::message::{CoatsMessage, LayersMessage};
     let edits = [
         Message::Coats(CoatsMessage::BaseCoat),
         Message::Coats(CoatsMessage::Zenithal),
@@ -994,7 +994,7 @@ fn an_undo_under_solo_says_what_solo_hides() {
 /// lands, and it and all before it is undone and redone to the byte.
 #[test]
 fn what_lands_on_a_body_hidden_meanwhile_is_undone_and_redone() {
-    let coat = Message::Coats(crate::message::CoatsMessage::Spongechop);
+    let coat = Message::Coats(crate::app::CoatsMessage::Spongechop);
     let smooth = Message::SmoothBody(SmoothBodyMessage::Applied);
     let works = OF_BODIES.into_iter().chain([Work::Cable, Work::CableOnPlace]);
     let presses: Vec<(Option<Work>, Option<Message>)> = works

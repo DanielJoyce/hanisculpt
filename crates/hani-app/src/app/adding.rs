@@ -54,10 +54,11 @@ use super::maps::{self, MapName, MapOf};
 use super::models::{Fineness, Model, Ready};
 use super::set_down::{Goes, OnItsWay};
 use super::status::Status;
-use crate::message::{AddMessage, MapsMessage, Message, PanelSection};
+use crate::message::Message;
 use crate::theme;
 
 mod fit;
+use crate::app::PanelSection;
 use fit::{Drape, Fit};
 
 /// How far off the surface a shape's middle may be held, in halves of its
@@ -621,6 +622,36 @@ pub(super) fn with_solids<R>(
     then(&all)
 }
 
+/// The maps a brush that adds can stamp. See `app/maps.rs`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MapsMessage {
+    /// Ask for a map file to take in.
+    Requested,
+    /// The file was read and kept, or why not, or the dialog was
+    /// dismissed.
+    Taken(Option<Result<crate::app::MapName, String>>),
+}
+
+/// The controls of the brushes that add.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AddMessage {
+    /// Take up something to add (a shape, a body lent as one, a cable), or
+    /// with `None` go back to an ordinary brush.
+    Chosen(Option<crate::app::Insert>),
+    /// Leave what is added as a body of its own, or bake it into the body
+    /// in hand.
+    SeparateToggled(bool),
+    /// How soft the join to the body is, in voxels.
+    BlendChanged(f32),
+    /// How far off the surface it is held.
+    LiftChanged(f32),
+    /// What is at the start of a cable, and at its end.
+    StartChosen(hani_core::solid::End),
+    EndChosen(hani_core::solid::End),
+    /// How far a hung cable sags, as a share of its span.
+    SagChanged(f32),
+}
+
 impl Hani {
     /// Take up a brush that adds, as a brush on the palette has it set up.
     /// The settings that mean nothing to its kind are left as they are in
@@ -641,7 +672,7 @@ impl Hani {
         (state.separate, state.blend, state.lift) = (setup.separate, setup.blend, setup.lift);
         // Baked in or a body of its own is the mode's to say: see
         // `app/workspace.rs`.
-        state.separate = self.desk.now == crate::message::Workspace::Transform;
+        state.separate = self.desk.now == crate::app::Workspace::Transform;
         if setup.what.is_cable() {
             (state.start, state.end) = (setup.start, setup.end);
         }
@@ -723,11 +754,11 @@ impl Hani {
                 state.what = Some(what);
                 // The next press is the part's, and not a point of a
                 // measurement.
-                self.measure_changed(crate::message::MeasureMessage::Armed(false));
+                self.measure_changed(crate::app::MeasureMessage::Armed(false));
                 let state = &mut self.inserts;
                 // Baked in in Sculpt, a body of its own in Transform: the
                 // mode says, whichever way it was chosen.
-                state.separate = self.desk.now == crate::message::Workspace::Transform;
+                state.separate = self.desk.now == crate::app::Workspace::Transform;
                 // A part is over the brush and does not change it: the
                 // brush is held under it, whole, for when it is put away
                 // (`app/brush_in_hand.rs`). Then one thing in hand at a
@@ -1544,7 +1575,8 @@ impl Hani {
 mod tests {
     use super::*;
     use crate::app::test_support::{same_field, solid_voxels};
-    use crate::message::{PointerButton, PointerEvent, Workspace};
+    use crate::app::{BrushMessage, StudioMessage, TurnMessage, Workspace, WorkspaceMessage};
+    use crate::message::{PointerButton, PointerEvent};
     use hani_core::testing::tally;
     use hani_core::{BrushKind, BrushScratch};
 
@@ -1626,7 +1658,6 @@ mod tests {
     /// `app/insert_turn.rs`.
     #[test]
     fn a_shape_goes_on_the_way_up_its_picture_says() {
-        use crate::message::TurnMessage;
         let mut app = app();
         choose(&mut app, Insert::Shape(Form::Cylinder));
         assert!(app.inserts.view.picture.is_some(), "a shape in hand has no picture");
@@ -1757,7 +1788,7 @@ mod tests {
             for workspace in [Workspace::Sculpt, Workspace::Transform] {
                 for far in [false, true] {
                     let mut app = app();
-                    update(&mut app, Message::WorkspaceChosen(workspace));
+                    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
                     choose(&mut app, Insert::Map(MapOf::BuiltIn(kind)));
                     press(&mut app, MIDDLE);
                     // Far off the model, or as many pixels as come to 32
@@ -2177,7 +2208,7 @@ mod tests {
     fn dragged_far_it_is_held_at_its_largest(kind: BuiltInMap, workspace: Workspace) {
         let said = format!("{kind:?} in {workspace:?}");
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(workspace));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
         update(&mut app, Message::SymmetryAxisToggled(hani_core::MirrorAxis::X));
         choose(&mut app, Insert::Map(MapOf::BuiltIn(kind)));
         let bodies = app.doc.body_count();
@@ -2726,7 +2757,7 @@ mod tests {
         for kind in BuiltInMap::ALL {
             let dragged = |workspace: Workspace| {
                 let mut app = app();
-                update(&mut app, Message::WorkspaceChosen(workspace));
+                update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
                 choose(&mut app, Insert::Map(MapOf::BuiltIn(kind)));
                 drag(&mut app, MIDDLE, to);
                 app
@@ -2791,7 +2822,7 @@ mod tests {
         let to = MIDDLE + Vec2::new(60.0, 0.0);
         let half = (on_the_ball(to).0 - point).length();
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         choose(&mut app, Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud)));
         app.control = true;
         drag(&mut app, MIDDLE, to);
@@ -3091,7 +3122,7 @@ mod tests {
             let set_down = |after: fn(&mut Hani)| {
                 let mut app = app();
                 choose(&mut app, what);
-                update(&mut app, Message::BrushRadiusChanged(2.0));
+                update(&mut app, Message::Brush(BrushMessage::Radius(2.0)));
                 smooth_kept_behind(&mut app, after);
                 lay(&mut app);
                 app
@@ -3123,7 +3154,7 @@ mod tests {
         choose(&mut app, Insert::Laid);
         assert_eq!(app.live_brush_name(), "CABLE");
         set(&mut app, AddMessage::LiftChanged(1.0));
-        update(&mut app, Message::BrushRadiusChanged(2.0));
+        update(&mut app, Message::Brush(BrushMessage::Radius(2.0)));
         drag(&mut app, from, to);
         let radius = super::super::MODEL_RADIUS_MM;
         // Along the drag the cable is there, resting on the ball: solid a
@@ -3174,7 +3205,7 @@ mod tests {
             choose(&mut app, Insert::Hung);
             set(&mut app, AddMessage::LiftChanged(1.0));
             set(&mut app, AddMessage::SagChanged(sag));
-            update(&mut app, Message::BrushRadiusChanged(1.5));
+            update(&mut app, Message::Brush(BrushMessage::Radius(1.5)));
             // Counted before the release, which hands the pieces to the
             // body the cable is placed as. See `app/placed.rs`.
             press(&mut app, from);
@@ -3256,7 +3287,7 @@ mod tests {
             drop(app.adding_library());
             drop(app.place_controls());
         }
-        update(&mut app, Message::Studio(crate::message::StudioMessage::StampToggled(true)));
+        update(&mut app, Message::Studio(crate::app::StudioMessage::StampToggled(true)));
         choose(&mut app, Insert::Shape(Form::Torus));
         assert!(app.inserting() && !app.stamping(), "the stamp stayed up");
         {
@@ -3275,13 +3306,13 @@ mod tests {
             }
             drop(app.view());
         }
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Clay));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Clay)));
         assert!(!app.inserting(), "a classic brush chosen left the shape in hand");
         choose(&mut app, Insert::Laid);
-        update(&mut app, Message::Studio(crate::message::StudioMessage::PresetChosen(0)));
+        update(&mut app, Message::Studio(crate::app::StudioMessage::PresetChosen(0)));
         assert!(!app.inserting(), "a brush from the palette left the cable in hand");
         choose(&mut app, Insert::Hung);
-        update(&mut app, Message::Studio(crate::message::StudioMessage::StampToggled(true)));
+        update(&mut app, Message::Studio(crate::app::StudioMessage::StampToggled(true)));
         assert!(!app.inserting(), "the stamp left the cable in hand");
 
         set(&mut app, AddMessage::BlendChanged(99.0));
@@ -3303,7 +3334,6 @@ mod tests {
     /// body, which is a document's, cannot be kept.
     #[test]
     fn a_brush_that_adds_is_a_brush_on_the_palette() {
-        use crate::message::StudioMessage;
         let mut app = app();
         let on_the_palette = |app: &Hani, name: &str| {
             let palette = app.studio.presets.palette();
@@ -3351,12 +3381,12 @@ mod tests {
         set(&mut app, AddMessage::SeparateToggled(true));
         set(&mut app, AddMessage::StartChosen(End::Ball));
         set(&mut app, AddMessage::EndChosen(End::Collar));
-        update(&mut app, Message::BrushRadiusChanged(1.25));
+        update(&mut app, Message::Brush(BrushMessage::Radius(1.25)));
         update(&mut app, Message::Studio(StudioMessage::PresetNamed("Washing line".to_string())));
         update(&mut app, Message::Studio(StudioMessage::PresetSaved));
         assert_eq!(app.status, "brush kept: Washing line");
         take(&mut app, "Draw");
-        update(&mut app, Message::BrushRadiusChanged(4.0));
+        update(&mut app, Message::Brush(BrushMessage::Radius(4.0)));
         take(&mut app, "Washing line");
         let state = &app.inserts;
         assert_eq!(state.what, Some(Insert::Hung));

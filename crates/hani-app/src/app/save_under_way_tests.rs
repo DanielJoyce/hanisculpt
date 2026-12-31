@@ -185,8 +185,8 @@ fn a_quit_and_an_open_wait_for_the_save() {
 
     let id = iced::window::Id::unique();
     for message in [
-        Message::CloseRequested(id),
-        Message::UpdateInstalled(id, Ok(2)),
+        Message::TitleBar(TitleBarMessage::CloseRequested(id)),
+        Message::Update(UpdateMessage::Installed(id, Ok(2))),
         Message::Document(DocumentMessage::OpenRecent(other.path.clone())),
         Message::Document(DocumentMessage::OpenChosen(Some(other.path.clone()))),
         Message::Document(DocumentMessage::NewSculpt),
@@ -207,7 +207,11 @@ fn a_quit_and_an_open_wait_for_the_save() {
 
         assert_eq!(in_file(&path), work, "{message:?} lost the work");
         assert!(it.app.confirm.is_none(), "{message:?} asked about work that is saved");
-        let closes = matches!(message, Message::CloseRequested(_) | Message::UpdateInstalled(..));
+        let closes = matches!(
+            message,
+            Message::TitleBar(TitleBarMessage::CloseRequested(_))
+                | Message::Update(UpdateMessage::Installed(..))
+        );
         assert_eq!(it.closed, closes, "{message:?}");
         assert_eq!(digest(&it.app) == work, closes, "{message:?} was forgotten");
     }
@@ -220,7 +224,10 @@ fn a_quit_and_an_open_do_not_follow_a_save_that_fails() {
     let other = Scratch::new("save-fails-then-open");
     let other = other.join("other.hani");
     app().save_project(&other);
-    for message in [Message::CloseRequested(id), Message::Document(DocumentMessage::NewSculpt)] {
+    for message in [
+        Message::TitleBar(TitleBarMessage::CloseRequested(id)),
+        Message::Document(DocumentMessage::NewSculpt),
+    ] {
         let mut it = Running::new("save-fails-then-go");
         let path = it.path.clone();
         let work = digest(&it.app);
@@ -254,7 +261,7 @@ fn an_update_in_place_asks_when_the_save_before_it_fails() {
     // As the press of Install does.
     it.app.let_the_document_go(super::let_go::LetGoFor::ARestart);
     it.app.restart.install = super::restart::Install::UnderWay { name: "build 2".to_string() };
-    it.send(Message::UpdateInstalled(id, Ok(2)));
+    it.send(Message::Update(UpdateMessage::Installed(id, Ok(2))));
     block_the_rename(&path);
     drop(held);
     it.run();
@@ -276,7 +283,7 @@ fn a_quit_asks_about_what_was_done_after_the_press() {
     let held = HeldBack::of(&it.app);
     it.save_to(&path);
     it.change();
-    it.send(Message::CloseRequested(id));
+    it.send(Message::TitleBar(TitleBarMessage::CloseRequested(id)));
     drop(held);
     it.run();
 
@@ -294,7 +301,7 @@ fn save_and_close_closes_after_the_save() {
     it.change();
     let work = digest(&it.app);
     let id = iced::window::Id::unique();
-    it.send(Message::CloseRequested(id));
+    it.send(Message::TitleBar(TitleBarMessage::CloseRequested(id)));
     let held = HeldBack::of(&it.app);
     it.send(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save)));
     it.send(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save)));
@@ -314,7 +321,7 @@ fn save_and_close_asks_about_what_came_after_the_press() {
     let mut it = Running::new("save-and-asked-again");
     let path = it.path.clone();
     let id = iced::window::Id::unique();
-    it.send(Message::CloseRequested(id));
+    it.send(Message::TitleBar(TitleBarMessage::CloseRequested(id)));
     let held = HeldBack::of(&it.app);
     it.send(Message::Save(SaveMessage::ThenContinue(Some(path.clone()))));
     // As work begun before the prompt and landing under it leaves it.
@@ -335,7 +342,7 @@ fn save_and_close_can_be_cancelled_and_can_fail() {
         let mut it = Running::new("save-and-not-close");
         let path = it.path.clone();
         let id = iced::window::Id::unique();
-        it.send(Message::CloseRequested(id));
+        it.send(Message::TitleBar(TitleBarMessage::CloseRequested(id)));
         let held = HeldBack::of(&it.app);
         it.send(Message::Save(SaveMessage::ThenContinue(Some(path.clone()))));
         if fails {
@@ -472,7 +479,7 @@ fn a_file_saved_after_all_is_not_said_to_have_failed() {
     it.save_to(&path);
     it.save_to(&path);
     let id = iced::window::Id::unique();
-    it.send(Message::CloseRequested(id));
+    it.send(Message::TitleBar(TitleBarMessage::CloseRequested(id)));
     block_the_rename(&path);
     drop(held);
     // The first is written, and the second not begun before it is answered.
@@ -572,7 +579,6 @@ fn an_autosave_waits_for_the_save_under_way() {
 #[test]
 fn the_answer_reaches_a_document_put_aside_by_the_workbench() {
     use super::workbench::Piece;
-    use crate::message::WorkbenchMessage;
     for fails in [false, true] {
         let mut it = Running::new("save-then-workbench");
         let path = it.path.clone();
@@ -658,7 +664,7 @@ fn a_change_with_no_room_beside_a_save_waits_for_it() {
             it.save_to(&second);
         }
         let id = iced::window::Id::unique();
-        it.send(Message::CloseRequested(id));
+        it.send(Message::TitleBar(TitleBarMessage::CloseRequested(id)));
         assert!(!waited_for.load(Ordering::Acquire), "the close waited for the save");
 
         // Room for a second body with none of the copies.

@@ -22,6 +22,7 @@ use iced::widget::{TextInput, text_input};
 use iced::{Element, Event, Rectangle, Size, mouse};
 
 use super::Field;
+use crate::app::FieldMessage;
 use crate::message::Message;
 
 type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
@@ -45,7 +46,7 @@ impl<'a> Entry<'a> {
         typed: Option<String>,
         entered: impl Fn(Option<&str>) -> Message + 'a,
     ) -> Self {
-        let input = input.on_submit(Message::FieldDropped(field));
+        let input = input.on_submit(Message::Field(FieldMessage::Dropped(field)));
         Self { input, field, entered: Box::new(entered), typed }
     }
 }
@@ -116,17 +117,17 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Entry<'_> {
         self.input.update(tree, event, layout, cursor, renderer, clipboard, &mut heard, viewport);
         let typed = RefCell::new(self.typed.take());
         shell.merge(heard, |message| match message {
-            Message::FieldEdited(field, draft) => {
+            Message::Field(FieldMessage::Edited(field, draft)) => {
                 *typed.borrow_mut() = Some(draft.typed.clone());
-                Message::FieldEdited(field, draft)
+                Message::Field(FieldMessage::Edited(field, draft))
             }
-            Message::FieldDropped(_) => (self.entered)(typed.take().as_deref()),
+            Message::Field(FieldMessage::Dropped(_)) => (self.entered)(typed.take().as_deref()),
             message => message,
         });
         self.typed = typed.into_inner();
         if left {
             self.typed = None;
-            shell.publish(Message::FieldDropped(self.field));
+            shell.publish(Message::Field(FieldMessage::Dropped(self.field)));
         }
     }
 

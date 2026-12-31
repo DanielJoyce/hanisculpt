@@ -12,7 +12,6 @@ use super::pressing::Screen;
 use super::takes::takes_tests::{every_row, set_up_in};
 use super::test_support::{app, typed_in, update};
 use super::*;
-use crate::message::{DockTab, Workspace};
 use crate::ui::{Drawn, Field, Surface, numbers_drawn_by};
 
 const GLOBAL: &str = "lighting.global";
@@ -51,7 +50,7 @@ fn no_two_numbers_on_the_screen_share_a_draft() {
                 _ => None,
             };
             for tab in DockTab::ALL {
-                update(&mut app, Message::DockTabChosen(tab));
+                update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(tab)));
                 let mut fields: Vec<Field> = seen(&app).iter().map(|drawn| drawn.field).collect();
                 fields.sort();
                 for pair in fields.windows(2) {
@@ -78,8 +77,8 @@ fn a_number_typed_in_one_place_is_not_typed_in_the_other() {
     assert_eq!(app.drafts.over(bar, radius), Some("4"));
     assert_eq!(app.drafts.over(card, radius), None);
     // Set from the card, it is not the number typed over on the bar.
-    let set = Box::new(Message::BrushRadiusChanged(radius + 1.0));
-    update(&mut app, Message::FieldSet(card, set, crate::ui::Release::Nothing));
+    let set = Box::new(Message::Brush(BrushMessage::Radius(radius + 1.0)));
+    update(&mut app, Message::Field(FieldMessage::Set(card, set, crate::ui::Release::Nothing)));
     assert_eq!(app.drafts.over(bar, app.brush.radius), None, "a draft of a radius that is gone");
 }
 
@@ -149,9 +148,9 @@ fn a_draft_goes_with_its_field() {
     }
     assert_eq!(app.drafts.get(bar), Some("4"));
     assert_eq!(app.drafts.get(GLOBAL), None, "typed over a value that is gone, and kept");
-    update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
     assert!(!seen(&app).iter().any(|drawn| drawn.field == bar), "the fixture: it is still there");
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     assert_eq!(app.drafts.get(bar), None);
 }
 
@@ -242,8 +241,8 @@ fn a_second_enter_sends_nothing_again() {
     let keys = [Key::Character("4".into()), enter.clone(), enter];
     let said = in_the_field(&app).type_keys(&keys, Modifiers::empty());
     let sets = said.iter().filter(|message| {
-        let Message::FieldSet(_, carried, _) = message else { return false };
-        !matches!(**carried, Message::FieldDropped(_))
+        let Message::Field(FieldMessage::Set(_, carried, _)) = message else { return false };
+        !matches!(**carried, Message::Field(FieldMessage::Dropped(_)))
     });
     assert_eq!(sets.count(), 1, "{said:?}");
 }
@@ -291,7 +290,6 @@ fn a_join_typed_for_a_row_is_that_row_s() {
 /// whose layers have the same numbers, nor under another layer.
 #[test]
 fn an_opacity_typed_for_a_layer_is_that_layer_s() {
-    use crate::message::LayersMessage;
     let mut app = all_open(app());
     let ball = app.doc.active();
     update(
@@ -299,7 +297,7 @@ fn an_opacity_typed_for_a_layer_is_that_layer_s() {
         Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
     );
     let cube = app.doc.active();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     let mut fields = Vec::new();
     for body in [ball, cube] {
         update(&mut app, Message::Outliner(OutlinerMessage::Selected(body)));
@@ -307,7 +305,7 @@ fn an_opacity_typed_for_a_layer_is_that_layer_s() {
             update(&mut app, Message::Layers(LayersMessage::Added));
             let mut drawn = Vec::new();
             for tab in DockTab::ALL {
-                update(&mut app, Message::DockTabChosen(tab));
+                update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(tab)));
                 drawn.extend(fields_named(&app, "layer.opacity"));
             }
             assert!(!drawn.is_empty(), "no layer's opacity is drawn");
@@ -330,19 +328,19 @@ fn a_draft_lasts_until_its_number_is_set() {
     drop(app.update(crate::app::test_support::typed_in("brush.radius", "4.", before)));
     assert_eq!(app.drafts.get("brush.radius"), Some("4."));
     assert_eq!(app.brush.radius, before, "typing alone set the radius");
-    drop(app.update(Message::FieldSet(
+    drop(app.update(Message::Field(FieldMessage::Set(
         "brush.radius".into(),
-        Box::new(Message::BrushRadiusChanged(4.0)),
+        Box::new(Message::Brush(BrushMessage::Radius(4.0))),
         crate::ui::Release::Nothing,
-    )));
+    ))));
     assert_eq!(app.brush.radius, 4.0);
     assert!(app.drafts.is_empty(), "the draft outlived the value it was typed against");
     drop(app.update(crate::app::test_support::typed_in("brush.radius", "nonsense", 4.0)));
-    drop(app.update(Message::FieldSet(
+    drop(app.update(Message::Field(FieldMessage::Set(
         "brush.radius".into(),
-        Box::new(Message::FieldDropped("brush.radius".into())),
+        Box::new(Message::Field(FieldMessage::Dropped("brush.radius".into()))),
         crate::ui::Release::Nothing,
-    )));
+    ))));
     assert_eq!(app.brush.radius, 4.0);
     assert!(app.drafts.is_empty());
 }

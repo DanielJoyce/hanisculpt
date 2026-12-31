@@ -72,9 +72,9 @@ fn a_close_that_waits_long_can_go_ahead() {
     let save = Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save));
     let discard = Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard));
     let roads: [(&str, Vec<Message>); 5] = [
-        ("a close", vec![Message::CloseRequested(id)]),
-        ("an update to put in place", vec![Message::UpdateInstallRequested(id)]),
-        ("an update in place", vec![Message::UpdateInstalled(id, Ok(2))]),
+        ("a close", vec![Message::TitleBar(TitleBarMessage::CloseRequested(id))]),
+        ("an update to put in place", vec![Message::Update(UpdateMessage::InstallRequested(id))]),
+        ("an update in place", vec![Message::Update(UpdateMessage::Installed(id, Ok(2)))]),
         ("the prompt, Save", vec![save]),
         ("the prompt, Discard", vec![discard]),
     ];
@@ -86,7 +86,7 @@ fn a_close_that_waits_long_can_go_ahead() {
         let held = HeldBack::of(&it.app);
         if road.starts_with("the prompt") {
             it.app.project_path = Some(path.clone());
-            it.send(Message::CloseRequested(id));
+            it.send(Message::TitleBar(TitleBarMessage::CloseRequested(id)));
             assert!(it.app.confirm.is_some(), "{road}: the fixture needs the prompt");
         }
         if road != "the prompt, Save" {
@@ -129,7 +129,7 @@ fn the_card_says_what_is_not_written() {
     let held = HeldBack::of(&it.app);
     it.save_to(&path);
     it.save_to(&second);
-    it.send(Message::CloseRequested(iced::window::Id::unique()));
+    it.send(Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
     assert!(it.app.wait_card().is_none());
     a_long_wait(&mut it);
     let not_written = it.app.saves.not_written();
@@ -163,9 +163,9 @@ fn a_press_beside_the_card_leaves_it_up() {
         let path = it.path.clone();
         let held = HeldBack::of(&it.app);
         it.save_to(&path);
-        it.send(Message::CloseRequested(iced::window::Id::unique()));
+        it.send(Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
         a_long_wait(&mut it);
-        for menu in [None, Some(crate::message::TopMenu::File)] {
+        for menu in [None, Some(crate::app::TopMenu::File)] {
             it.app.menu = menu.map(OpenMenu::Title);
             let mut window = Window::new(iced::Size::new(1280.0, 800.0));
             let update = |app: &mut Hani, message: Message| drop(app.update(message));
@@ -203,7 +203,7 @@ fn save_pressed_again_is_not_a_close_as_the_card_comes_up() {
     // the prompt's was. The folder is not there, so nothing is written.
     it.app.project_path = Some("/home/anna/Documents/cup.hani".into());
     let held = HeldBack::of(&it.app);
-    it.send(Message::CloseRequested(iced::window::Id::unique()));
+    it.send(Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
     let size = iced::Size::new(1600.0, 1000.0);
     let spot = {
         let mut screen = Screen::sized(it.app.view(), size);
@@ -261,7 +261,7 @@ fn the_card_tells_of_work_done_since_the_save() {
     let held = HeldBack::of(&it.app);
     it.save_to(&path);
     it.send(Message::Outliner(OutlinerMessage::Duplicated));
-    it.send(Message::CloseRequested(iced::window::Id::unique()));
+    it.send(Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
     until_the_card(&mut it);
     let words = Screen::of(it.app.view()).words();
     let told = |(word, _): &(String, _)| word.ends_with("Changes made since are not saved.");
@@ -279,7 +279,7 @@ fn a_close_told_to_wait_closes_once_the_save_is_down() {
         let held = HeldBack::of(&it.app);
         it.save_to(&path);
         let id = iced::window::Id::unique();
-        it.send(Message::CloseRequested(id));
+        it.send(Message::TitleBar(TitleBarMessage::CloseRequested(id)));
         a_long_wait(&mut it);
         if escape {
             let key = iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape);
@@ -292,7 +292,7 @@ fn a_close_told_to_wait_closes_once_the_save_is_down() {
         assert!(!it.app.offers_to_go_on(), "escape {escape}: it came back unasked");
         it.send(Message::Document(DocumentMessage::NewSculpt));
         assert!(!it.app.offers_to_go_on(), "escape {escape}: New closes nothing");
-        it.send(Message::CloseRequested(id));
+        it.send(Message::TitleBar(TitleBarMessage::CloseRequested(id)));
         assert!(it.app.offers_to_go_on(), "escape {escape}: asked again, it was not offered");
         drop(held);
         it.run();
@@ -308,7 +308,7 @@ fn the_prompt_is_there_again_once_told_to_wait() {
     let mut it = Running::new("close-prompt-again");
     it.app.project_path = Some(it.path.clone());
     let held = HeldBack::of(&it.app);
-    it.send(Message::CloseRequested(iced::window::Id::unique()));
+    it.send(Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
     it.send(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save)));
     a_long_wait(&mut it);
     assert!(!answered(&mut it, WaitChoice::Wait) && it.app.confirm.is_some());
@@ -331,7 +331,7 @@ fn the_answer_takes_the_card_away() {
     it.send(Message::Document(DocumentMessage::NewSculpt));
     let since = it.app.saves.waits;
     assert_ne!(since, SaveWaits::Not);
-    it.send(Message::CloseRequested(iced::window::Id::unique()));
+    it.send(Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
     assert_eq!(it.app.saves.waits, since);
     a_long_wait(&mut it);
     block_the_rename(&path);
@@ -353,8 +353,8 @@ fn a_close_makes_no_room_beside_a_save() {
     let no_room = charged(&it.app);
     with_ceiling(&mut it.app, no_room);
     // Not run: it asks the window which it is.
-    update(&mut it.app, Message::WindowClose);
-    it.send(Message::CloseRequested(iced::window::Id::unique()));
+    update(&mut it.app, Message::TitleBar(TitleBarMessage::Close));
+    it.send(Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
     a_long_wait(&mut it);
     assert!(answered(&mut it, WaitChoice::GoOn));
     assert!(!over.load(Ordering::Acquire), "the disk was waited for");
@@ -373,7 +373,10 @@ fn an_update_in_place_waits_for_the_autosave_of_unsaved_work() {
         std::thread::sleep(std::time::Duration::from_millis(500));
         drop(held);
     });
-    update(&mut it.app, Message::UpdateInstalled(iced::window::Id::unique(), Ok(2)));
+    update(
+        &mut it.app,
+        Message::Update(UpdateMessage::Installed(iced::window::Id::unique(), Ok(2))),
+    );
     assert!(it.app.confirm.is_some(), "it did not ask");
     let net = it.app.net.written().expect("an autosave file").to_path_buf();
     let task = it.app.update(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
@@ -410,7 +413,7 @@ fn a_close_gives_up_on_an_autosave_that_is_stuck() {
         drop(held);
     });
     let _ = it.app.begin_autosave();
-    it.send(Message::CloseRequested(iced::window::Id::unique()));
+    it.send(Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
     let task = it.app.update(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     assert!(net.is_file(), "the disk was waited for to its end");
     assert_eq!(answers_of(task).len(), 1, "the window did not close");

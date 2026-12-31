@@ -73,8 +73,8 @@ use std::sync::Arc;
 use iced::{Subscription, Task};
 use web_time::Instant;
 
-use super::Hani;
 use super::clock::{self, Clock};
+use super::{Hani, phases};
 use crate::message::Message;
 
 /// What this module keeps between messages.
@@ -188,6 +188,86 @@ impl Why {
 }
 
 impl Hani {
+    /// One frame: what is owed by it, in this order.
+    pub(super) fn frame(&mut self) -> Task<Message> {
+        let elapsed_ms = self.perf.record_frame();
+        // What a row of stamps had no time for in the frames
+        // before, as far as this one has. See `app/rows.rs`.
+        self.rows_frame();
+        // A finger held still on the model. See `app/touch.rs`.
+        self.touch_held();
+        // A body made since is given the pooling. See `app/pooling.rs`.
+        if self.keep_pooling() {
+            self.remesh_dirty();
+        }
+        // The shape read in the background: what arrived filed, and
+        // stamps and films that waited on it laid. See
+        // `app/shape_reading.rs`.
+        self.relief_frame();
+        // What undo holds, packed behind the window.
+        if self.history.is_packing() {
+            self.history.go_on_packing();
+        }
+        // Work on the document done on its own thread, put in
+        // place. See `app/long_work.rs`.
+        self.long_work_frame();
+        let exported = self.after_the_export();
+        // What was set and is still, written. See `app/still.rs`.
+        self.keep_what_is_still(Instant::now());
+        // **The update took.** Cleared on the first drawn frame, which
+        // is the earliest honest evidence that this build starts. A
+        // build that dies before here leaves the marker behind, and the
+        // next launch reverts. The cost is stated in the plan and is the
+        // right way round: a session killed inside its first frame --
+        // a broken driver, a headless run, a window closed instantly --
+        // reverts a good update, and being stuck on an older build
+        // beats being stuck with one that will not start.
+        if let Some(marker) = self.update_pending_marker.take() {
+            let _ = std::fs::remove_file(marker);
+        }
+        if !self.facts_recorded {
+            self.facts_recorded = true;
+            self.record_session_facts();
+        }
+        self.record_status_change();
+        if self.advance_flight(elapsed_ms) {
+            self.publish_camera();
+        }
+        // Explode's parts on their way apart or back. See
+        // `app/explode.rs`.
+        self.explode_frame(elapsed_ms);
+        self.drive_from_spacemouse(elapsed_ms);
+        // The airbrush, held, sprays by the frame. See
+        // `app/airbrush.rs`.
+        self.airbrush_frame();
+        let timed = self.phases.enter(phases::Phase::Save);
+        let autosaved = self.maybe_autosave();
+        self.phases.leave(timed);
+        self.request_a_thumbnail();
+        // The frame's timings are closed off, and a replay takes its
+        // next frame's worth. See `app/phases.rs` and `app/replay.rs`.
+        self.note_a_stroke();
+        let cost = self.shared.take_cost();
+        self.phases.add(phases::Phase::Upload, cost.prepare_ms);
+        self.phases.add(phases::Phase::Encode, cost.encode_ms);
+        self.phases.count(|frame| {
+            frame.uploaded += cost.uploaded;
+            frame.uploaded_bytes += cost.uploaded_bytes;
+        });
+        self.phases.end_frame();
+        // The monitor's size, once there is a window on one. See
+        // `app/ui_scale.rs`.
+        // And the compositor for the pen, as that is asked: once.
+        // See `app/pen.rs`.
+        Task::batch([
+            autosaved,
+            exported,
+            self.ask_the_monitor(),
+            self.ask_for_the_pen(),
+            self.replay_frame(),
+        ])
+    }
+
     /// Whether `why` is a reason for frames now.
     pub(super) fn frames_for(&self, why: Why) -> bool {
         match why {

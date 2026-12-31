@@ -17,6 +17,7 @@ use iced::widget::{column, row};
 
 use super::Hani;
 use super::takes::{Greyable, State};
+use crate::app::BrushMessage;
 use crate::icon::IconName;
 use crate::message::Message;
 use crate::theme;
@@ -59,7 +60,7 @@ impl Hani {
                     "Feature size",
                     self.pattern_feature_spec().held(pattern.scale_mm),
                     self.pattern_feature_spec(),
-                    Message::PatternScaleChanged,
+                    |value| Message::Brush(BrushMessage::PatternScale(value)),
                 )
                 .greyed(why),
                 crate::ui::number(
@@ -68,7 +69,7 @@ impl Hani {
                     "Depth",
                     pattern.depth,
                     DEPTH_SPEC,
-                    Message::PatternDepthChanged,
+                    |value| Message::Brush(BrushMessage::PatternDepth(value)),
                 )
                 .greyed(why),
             ]
@@ -94,7 +95,7 @@ impl Hani {
                         .label(kind.label())
                         .lit(kind == self.brush.pattern.kind)
                         .greyed(greyed)
-                        .on_press(Message::PatternChanged(kind)),
+                        .on_press(Message::Brush(BrushMessage::Pattern(kind))),
                 )
             });
         column![kinds].push(self.pattern_numbers(pattern.feature.on.dock)).spacing(theme::S2).into()
@@ -117,7 +118,7 @@ impl Hani {
                         .across()
                         .lit(kind == self.brush.pattern.kind)
                         .greyed(greyed)
-                        .on_press(Message::PatternChanged(kind)),
+                        .on_press(Message::Brush(BrushMessage::Pattern(kind))),
                 )
             });
         Some(

@@ -61,7 +61,8 @@ use iced::widget::{column, text};
 use super::folds::{Block, Panel};
 use super::takes::{Edge, Greyable};
 use super::{Hani, Tool};
-use crate::message::{Message, PanelSection, Workspace};
+use crate::app::{PanelSection, Workspace};
+use crate::message::Message;
 use crate::theme;
 
 /// What "scale with model" does, on hover (`Hani::rescale_radius`).

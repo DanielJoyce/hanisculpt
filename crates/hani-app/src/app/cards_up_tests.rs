@@ -8,7 +8,6 @@ use iced::{Point, Rectangle, Size};
 use super::pressing::{Screen, press_in_passes, stands_down};
 use super::test_support::{app, update};
 use super::*;
-use crate::message::{DockTab, TopMenu, Workspace};
 
 const WINDOW: Size = Size::new(1280.0, 800.0);
 
@@ -176,7 +175,7 @@ fn the_palette_is_placed_by_the_size_it_is() {
     let edges = [0.0, 0.5, 1.0];
     for space in [Workspace::Sculpt, Workspace::Transform, Workspace::Paint] {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(space));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(space)));
         for (across, down) in edges.iter().flat_map(|x| edges.iter().map(move |y| (*x, *y))) {
             let at = Point::new(view.width * across, view.height * down);
             app.menu = Some(OpenMenu::Palette(Vec2::new(at.x, at.y)));
@@ -203,7 +202,7 @@ fn the_palette_draws_what_is_offered() {
     }
     for space in [Workspace::Sculpt, Workspace::Transform] {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(space));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(space)));
         app.menu = Some(OpenMenu::Palette(Vec2::new(400.0, 300.0)));
         let palette = app.studio.presets.palette();
         let offered: Vec<usize> =

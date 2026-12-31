@@ -22,6 +22,7 @@ use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use super::status::Status;
+use crate::app::UpdateMessage;
 use crate::message::Message;
 use crate::palette::{Slot, SlotColour, SlotText};
 use crate::slicer::FILE as SLICER_FILE;
@@ -372,7 +373,7 @@ impl Hani {
         crate::ui::tip(
             iced::widget::checkbox(self.update_settings.when != crate::update::When::Never)
                 .label("Check for updates")
-                .on_toggle(Message::UpdateCheckSet)
+                .on_toggle(|value| Message::Update(UpdateMessage::CheckSet(value)))
                 .text_size(size),
             super::preferences::UPDATES_TIP,
         )
@@ -740,7 +741,7 @@ mod tests {
     /// had no control.
     #[test]
     fn no_printer_says_where_it_is_set() {
-        assert!(NO_PRINTER.contains(crate::message::PanelSection::SlicerAndPrinter.title()));
+        assert!(NO_PRINTER.contains(crate::app::PanelSection::SlicerAndPrinter.title()));
         assert!(NO_PRINTER.contains("Print"));
         assert!(!NO_PRINTER.contains(".conf"));
         let mut app = app_of_its_own();

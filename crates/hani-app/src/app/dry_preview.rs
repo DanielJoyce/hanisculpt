@@ -31,7 +31,7 @@ use hani_core::paint::stroke::Mode;
 
 use super::Hani;
 use super::takes::ToolInHand;
-use crate::message::PaintTouch;
+use crate::app::PaintTouch;
 
 /// The tint: the brush ring's own orange, so that it reads over any paint.
 const TINT: [f32; 3] = [1.0, 0.45, 0.1];
@@ -154,7 +154,11 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::message::{Message, TouchSetting};
+    use crate::app::{
+        BrushMessage, LayersMessage, PaintMode, PaintTouchMessage, PaintingMessage, Rail,
+        TouchSetting, Workspace, WorkspaceMessage,
+    };
+    use crate::message::Message;
     use glam::Vec3;
 
     fn update(app: &mut Hani, message: Message) {
@@ -167,8 +171,8 @@ mod tests {
     #[test]
     fn the_drybrush_shows_what_it_would_catch() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Drybrush)));
         // A box for a body, and the pointer on one of its edges: a smooth
         // ball stands up nowhere, and a drybrush rightly catches nothing on
         // it.
@@ -190,17 +194,23 @@ mod tests {
         };
         let mut last = 0;
         for catch in [0.2, 0.6, 1.0] {
-            update(&mut app, Message::PaintTouchChanged(TouchSetting::DryCatch(catch)));
+            update(
+                &mut app,
+                Message::PaintTouch(PaintTouchMessage::Changed(TouchSetting::DryCatch(catch))),
+            );
             let now = shown(&mut app);
             assert!(now >= last, "catch {catch} tinted {now}, less than {last}");
             last = now;
         }
         assert!(last > 0, "a drybrush at full catch tints nothing on a ball");
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Loaded)));
         assert_eq!(shown(&mut app), 0);
         app.hover = Some(Vec3::new(0.0, half, 0.0));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
-        update(&mut app, Message::PaintTouchChanged(TouchSetting::DryCatch(0.4)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Drybrush)));
+        update(
+            &mut app,
+            Message::PaintTouch(PaintTouchMessage::Changed(TouchSetting::DryCatch(0.4))),
+        );
         assert_eq!(shown(&mut app), 0, "the middle of a face was tinted");
     }
 
@@ -209,8 +219,8 @@ mod tests {
     #[test]
     fn nothing_is_kept_for_a_stamp_that_does_not_come() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Drybrush)));
         // A sheet with its edges and its back under the brush: what is behind it is
         // asked, and there is an edge to catch.
         let voxel = app.doc.voxel_size();
@@ -230,7 +240,7 @@ mod tests {
             app.dry_preview.scratch.held()
         };
         assert!(previewed(&mut app) > 0, "the fixture: the preview keeps nothing");
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Loaded)));
         assert_eq!(previewed(&mut app), 0, "kept, with no preview shown");
 
         use crate::message::{PointerButton, PointerEvent};
@@ -251,8 +261,8 @@ mod tests {
     #[test]
     fn the_sponge_shows_what_it_would_catch() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Sponge)));
         let voxel = app.doc.voxel_size();
         let half = 8.0;
         let mut body = hani_core::Volume::new(voxel);
@@ -273,7 +283,10 @@ mod tests {
         let light = app.catch.sponge.light;
         app.hover = Some(light * half);
         assert!(shown(&mut app) > 0, "the lit face showed nothing");
-        update(&mut app, Message::PaintTouchChanged(TouchSetting::SpongeLight(1.0)));
+        update(
+            &mut app,
+            Message::PaintTouch(PaintTouchMessage::Changed(TouchSetting::SpongeLight(1.0))),
+        );
         app.hover = Some(-light * half);
         assert_eq!(shown(&mut app), 0, "the face from the light was tinted");
         app.hover = Some(light * half);
@@ -285,11 +298,10 @@ mod tests {
     #[test]
     fn a_leaning_pen_is_shown_what_it_would_lay() {
         use super::super::test_support::{press, release, with_ball};
-        use crate::message::Workspace;
         let mut app = with_ball(10.0);
         app.viewport_size = glam::Vec2::new(800.0, 600.0);
-        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Sponge)));
         // No specks: what is shown is then what is laid, and not its mean.
         app.catch.sponge = hani_core::paint::catch::Sponge {
             foam: hani_core::paint::catch::Foam::Smooth,
@@ -335,10 +347,9 @@ mod tests {
     #[test]
     fn the_catch_shows_what_a_press_would_change() {
         use super::super::test_support::with_ball;
-        use crate::message::{LayersMessage, PaintMode, PaintingMessage, Workspace};
         let mut app = with_ball(10.0);
-        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Sponge)));
         app.catch.sponge = hani_core::paint::catch::Sponge {
             foam: hani_core::paint::catch::Foam::Smooth,
             density: 1.0,
@@ -425,15 +436,18 @@ mod tests {
     #[test]
     fn the_catch_is_shown_only_where_a_press_would_paint() {
         use super::super::test_support::app;
-        use crate::message::{PointerEvent, Rail, Workspace};
+        use crate::message::PointerEvent;
         let mut wrong = Vec::new();
         for workspace in Workspace::ALL {
             for rail in Rail::ALL {
                 for touch in [PaintTouch::Drybrush, PaintTouch::Sponge, PaintTouch::Loaded] {
                     let mut app = app();
-                    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
-                    update(&mut app, Message::PaintTouchChosen(touch));
-                    update(&mut app, Message::WorkspaceChosen(workspace));
+                    update(
+                        &mut app,
+                        Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)),
+                    );
+                    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
+                    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
                     update(&mut app, Message::RailChosen(rail));
                     app.hover = Some(Vec3::ZERO);
                     for shift in [false, true] {
@@ -465,8 +479,8 @@ mod tests {
     #[ignore = "a measurement, run by hand"]
     fn what_the_catch_costs() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Drybrush)));
         let voxel = app.doc.voxel_size();
         let half = 12.0;
         let mut body = hani_core::Volume::new(voxel);

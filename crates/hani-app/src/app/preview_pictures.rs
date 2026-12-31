@@ -19,9 +19,7 @@ use super::adding::Insert;
 use super::test_support::SIZE;
 use super::*;
 use crate::cursor::CursorMood;
-use crate::message::{
-    AddMessage, PaintMode, PaintTouch, PaintingMessage, PointerButton, PointerEvent, Workspace,
-};
+use crate::message::{PointerButton, PointerEvent};
 
 const WIDTH: u32 = 800;
 const HEIGHT: u32 = 600;
@@ -204,8 +202,8 @@ fn ball_with_horns() -> Hani {
 /// The catch preview at `hover` with `touch`, over the app's body, looked
 /// at from along the surface's normal there.
 fn preview_picture(name: &str, app: &mut Hani, hover: Vec3, radius: f32, touch: PaintTouch) {
-    update(app, Message::BrushKindChanged(BrushKind::Paint));
-    update(app, Message::PaintTouchChosen(touch));
+    update(app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
+    update(app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
     app.brush.radius = radius;
     app.hover = Some(hover);
     let mut overlay = OverlayBatch::default();
@@ -299,7 +297,7 @@ fn pictures_of_the_ring() {
 fn pictures_of_a_blend() {
     let middle = Vec2::new(400.0, 300.0);
     let mut app = test_support::app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     update(&mut app, Message::Painting(PaintingMessage::Opacity(1.0)));
     app.brush.radius = 5.0;
     for (colour, side) in [([178, 34, 34], -1.0), ([240, 200, 40], 1.0)] {
@@ -317,7 +315,7 @@ fn pictures_of_a_blend() {
         picture(name, app.doc.active_volume(), &OverlayBatch::default(), &camera);
     };
     shown("blend-before", &app);
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Smooth));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Smooth)));
     for pass in 0..5 {
         drag(&mut app, middle + Vec2::new(0.0, -70.0), middle + Vec2::new(0.0, 70.0));
         if pass == 0 {

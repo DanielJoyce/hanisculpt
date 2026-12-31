@@ -202,7 +202,7 @@ fn accepting_the_prompt_stands_the_model_up() {
     let turned = hani_core::AxisRotation::taking(hani_core::Facing::Back, hani_core::Facing::Up)
         .apply(Vec3::new(0.0, 20.0, 0.0));
 
-    update(&mut app, Message::OrientPromptAnswered(true));
+    update(&mut app, Message::Orient(OrientMessage::PromptAnswered(true)));
 
     assert!(app.question.is_none(), "the prompt stayed up after being answered");
     assert!(
@@ -218,7 +218,7 @@ fn declining_the_prompt_leaves_the_model_exactly_as_imported() {
     let above = Vec3::new(0.0, 20.0, 0.0);
     let before = app.doc.active_volume().sample_world(above);
 
-    update(&mut app, Message::OrientPromptAnswered(false));
+    update(&mut app, Message::Orient(OrientMessage::PromptAnswered(false)));
 
     assert!(app.question.is_none());
     assert_eq!(

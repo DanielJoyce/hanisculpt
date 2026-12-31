@@ -20,7 +20,8 @@ use iced::{Alignment, Element, Length};
 
 use super::takes::{Edge, Greyable, State};
 use super::{Hani, Tool};
-use crate::message::{Message, PaintTouch, Rail, StudioMessage};
+use crate::app::{BrushMessage, PaintTouch, Rail, StudioMessage};
+use crate::message::Message;
 use crate::theme;
 
 /// The radius's tip where the S drag moves it.
@@ -82,9 +83,9 @@ impl Hani {
             "Radius",
             self.brush.radius,
             self.radius_spec(),
-            Message::BrushRadiusChanged,
+            |value| Message::Brush(BrushMessage::Radius(value)),
         )
-        .on_release(Message::ToolNumberReleased)
+        .on_release(Message::Brush(BrushMessage::NumberReleased))
         // Live, the S drag moves it (issue 442).
         .tip(SIZE_DRAG_TIP)
         .greyed(self.greyed_why(greyed, Greyable::Radius));
@@ -115,9 +116,9 @@ impl Hani {
                 "Strength",
                 self.brush.strength,
                 self.strength_spec(),
-                Message::BrushStrengthChanged,
+                |value| Message::Brush(BrushMessage::Strength(value)),
             )
-            .on_release(Message::ToolNumberReleased)
+            .on_release(Message::Brush(BrushMessage::NumberReleased))
             .tip(WEIGHT_DRAG_TIP)
             .greyed(greyed),
         )
@@ -132,7 +133,7 @@ impl Hani {
             "Opacity",
             self.painting.opacity,
             super::painting::OPACITY_SPEC,
-            |opacity| Message::Painting(crate::message::PaintingMessage::Opacity(opacity)),
+            |opacity| Message::Painting(crate::app::PaintingMessage::Opacity(opacity)),
         )
         .greyed(greyed)
     }
@@ -148,7 +149,7 @@ impl Hani {
             return Some(crate::ui::segmented_unless(
                 curves,
                 self.brush.falloff,
-                Message::FalloffChanged,
+                |value| Message::Brush(BrushMessage::Falloff(value)),
                 greyed,
             ));
         }
@@ -159,7 +160,7 @@ impl Hani {
             shapes,
             live,
             |shape| match shape.curve() {
-                Some(curve) => Message::FalloffChanged(curve),
+                Some(curve) => Message::Brush(BrushMessage::Falloff(curve)),
                 None => Message::Studio(StudioMessage::RoundChosen),
             },
             greyed,
@@ -234,6 +235,7 @@ pub(crate) const FALLOFF_WIDTH: f32 = 236.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::WorkspaceMessage;
 
     fn app() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
@@ -262,13 +264,17 @@ mod tests {
         assert_eq!(numbers(&app), [(RADIUS_KEY, true), (STRENGTH_KEY, true)]);
         assert_eq!(app.takes().falloff.on.bar, State::Greyed);
         drop(app.update(Message::ToolChanged(Tool::Cut)));
-        drop(app.update(Message::WorkspaceChosen(crate::message::Workspace::Transform)));
+        drop(app.update(Message::Workspace(WorkspaceMessage::Chosen(
+            crate::app::Workspace::Transform,
+        ))));
         drop(app.update(Message::RailChosen(Rail::Place)));
         assert_eq!(numbers(&app), []);
         assert_eq!(app.context_bar_items().len(), 2, "the bar has more than the name and mirror");
-        drop(app.update(Message::WorkspaceChosen(crate::message::Workspace::Sculpt)));
+        drop(
+            app.update(Message::Workspace(WorkspaceMessage::Chosen(crate::app::Workspace::Sculpt))),
+        );
         // Paint, by colour: an opacity and a falloff.
-        drop(app.update(Message::BrushKindChanged(BrushKind::Paint)));
+        drop(app.update(Message::Brush(BrushMessage::Kind(BrushKind::Paint))));
         assert_eq!(numbers(&app), [(RADIUS_KEY, false), (OPACITY_KEY, false)]);
         assert_eq!(app.takes().falloff.offers, Edge::Curves);
     }

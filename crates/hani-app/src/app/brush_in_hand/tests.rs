@@ -25,11 +25,11 @@ use super::super::presets::{Preset, Presets};
 use super::super::row_tests::{CENTRE, app, drag, line, moved, pressed, released, set, update};
 use super::super::test_support::digest;
 use super::super::{Hani, Insert, MapName, Tool};
-use crate::app::{DocumentMessage, SizeMessage};
-use crate::message::{
-    AddMessage, KeepMessage, Message, Rail, RevolveMessage, StudioMessage, WorkbenchMessage,
-    Workspace,
+use crate::app::{
+    AddMessage, BrushMessage, DocumentMessage, Rail, RevolveMessage, SizeMessage, StudioMessage,
+    WorkbenchMessage, Workspace, WorkspaceMessage,
 };
+use crate::message::{KeepMessage, Message};
 
 /// A change made by name, so that a failure says which.
 type Named = (&'static str, fn(&mut Hani));
@@ -107,7 +107,7 @@ fn heights(alpha: &Alpha) -> u64 {
 }
 
 fn enter(app: &mut Hani, workspace: Workspace) {
-    update(app, Message::WorkspaceChosen(workspace));
+    update(app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
 }
 
 /// Where on the palette the brush called `name` is.
@@ -154,15 +154,15 @@ fn paint_laid(app: &Hani) -> u64 {
 /// falloff, the amounts and the stroke, the picture across its tip.
 fn clay_changed(app: &mut Hani) {
     choose(app, "Clay");
-    update(app, Message::BrushRadiusChanged(6.5));
-    update(app, Message::BrushStrengthChanged(0.61));
-    update(app, Message::FalloffChanged(FalloffCurve::Sharp));
+    update(app, Message::Brush(BrushMessage::Radius(6.5)));
+    update(app, Message::Brush(BrushMessage::Strength(0.61)));
+    update(app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Sharp)));
     set(app, StudioMessage::LazyChanged(17.0));
     set(app, StudioMessage::SizeFromPressureChanged(0.4));
     set(app, StudioMessage::DabsChanged(0.3));
-    update(app, Message::PatternChanged(PatternKind::Hair));
-    update(app, Message::PatternScaleChanged(3.5));
-    update(app, Message::PatternDepthChanged(0.4));
+    update(app, Message::Brush(BrushMessage::Pattern(PatternKind::Hair)));
+    update(app, Message::Brush(BrushMessage::PatternScale(3.5)));
+    update(app, Message::Brush(BrushMessage::PatternDepth(0.4)));
     set(app, StudioMessage::TipToggled(true));
     set(app, StudioMessage::StampChosen(BuiltIn::Scale));
     assert_eq!(app.live_brush_name(), "CLAY, CHANGED");
@@ -247,9 +247,9 @@ fn a_brush_taken_up_has_its_own_pattern_or_none() {
     let scales = Pattern { kind: PatternKind::Scales, scale_mm: 4.0, depth: 0.5 };
     let patterned = |app: &mut Hani| {
         choose(app, "Clay");
-        update(app, Message::PatternChanged(scales.kind));
-        update(app, Message::PatternScaleChanged(scales.scale_mm));
-        update(app, Message::PatternDepthChanged(scales.depth));
+        update(app, Message::Brush(BrushMessage::Pattern(scales.kind)));
+        update(app, Message::Brush(BrushMessage::PatternScale(scales.scale_mm)));
+        update(app, Message::Brush(BrushMessage::PatternDepth(scales.depth)));
         assert_eq!(app.live_brush_name(), "CLAY, CHANGED");
     };
     let mut app = app();
@@ -257,7 +257,7 @@ fn a_brush_taken_up_has_its_own_pattern_or_none() {
     save_as(&mut app, "Hide");
     for (road, taken_up) in [
         ("the palette", (|app| choose(app, "Draw")) as fn(&mut Hani)),
-        ("the kind", |app| update(app, Message::BrushKindChanged(BrushKind::Inflate))),
+        ("the kind", |app| update(app, Message::Brush(BrushMessage::Kind(BrushKind::Inflate)))),
         ("Move", |app| update(app, Message::RailChosen(Rail::Move))),
         ("Paint", |app| enter(app, Workspace::Paint)),
     ] {
@@ -279,9 +279,9 @@ fn the_paint_brush_changed_is_found_as_it_was_left() {
     clay_changed(&mut app);
     let sculpts = whole(&app);
     enter(&mut app, Workspace::Paint);
-    update(&mut app, Message::BrushRadiusChanged(9.0));
-    update(&mut app, Message::BrushStrengthChanged(0.33));
-    update(&mut app, Message::FalloffChanged(FalloffCurve::Wide));
+    update(&mut app, Message::Brush(BrushMessage::Radius(9.0)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.33)));
+    update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Wide)));
     set(&mut app, StudioMessage::LazyChanged(5.0));
     set(&mut app, StudioMessage::StampChosen(BuiltIn::Bolt));
     let paints = whole(&app);
@@ -296,23 +296,23 @@ fn the_paint_brush_changed_is_found_as_it_was_left() {
 /// Review of pull request 331, its third ticket: Paint's first brush was
 /// 3 mm whatever the model's size. On `main` the paint brush the first
 /// time Paint is opened is the brush in hand with the paint brush's kind
-/// taken up (`BrushKindChanged`), and so of the size of the shaping brush,
+/// taken up (`BrushMessage::Kind`), and so of the size of the shaping brush,
 /// which is the model's. It is again: here against that road itself, on a
 /// second application changed the same way.
 #[test]
 fn paints_first_brush_is_the_shaping_brush_made_the_paint_brush() {
     let changed = |app: &mut Hani| {
-        update(app, Message::BrushRadiusChanged(7.25));
-        update(app, Message::FalloffChanged(FalloffCurve::Wide));
+        update(app, Message::Brush(BrushMessage::Radius(7.25)));
+        update(app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Wide)));
         set(app, StudioMessage::LazyChanged(11.0));
-        update(app, Message::PatternChanged(PatternKind::Weave));
+        update(app, Message::Brush(BrushMessage::Pattern(PatternKind::Weave)));
     };
     let mut app = app();
     changed(&mut app);
     enter(&mut app, Workspace::Paint);
     let mut main = self::app();
     changed(&mut main);
-    update(&mut main, Message::BrushKindChanged(BrushKind::Paint));
+    update(&mut main, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
     assert_eq!(app.brush.radius, 7.25, "Paint's first brush is not the shaping brush's size");
     assert_eq!(whole(&app), whole(&main));
 }
@@ -401,7 +401,7 @@ fn a_part_in_hand_in_sculpt_is_in_hand_again() {
     set(&mut app, StudioMessage::PresetChosen(shape));
     let part = app.inserts.what;
     assert!(part.is_some());
-    update(&mut app, Message::BrushRadiusChanged(4.25));
+    update(&mut app, Message::Brush(BrushMessage::Radius(4.25)));
     let left = whole(&app);
     for between in [Workspace::Paint, Workspace::Transform, Workspace::Print] {
         enter(&mut app, between);
@@ -451,7 +451,7 @@ fn transform_and_print_share_sculpts_brush() {
             let left = whole(&app);
             enter(&mut app, there);
             assert_eq!(whole(&app), left, "{there:?}");
-            update(&mut app, Message::BrushRadiusChanged(3.75));
+            update(&mut app, Message::Brush(BrushMessage::Radius(3.75)));
             set(&mut app, StudioMessage::LazyChanged(2.0));
             set(&mut app, StudioMessage::StampChosen(BuiltIn::Bar));
             let changed = whole(&app);
@@ -573,7 +573,7 @@ fn a_kept_brush_forgotten_while_away() {
     let mut app = app();
     clay_changed(&mut app);
     save_as(&mut app, "My clay");
-    update(&mut app, Message::BrushRadiusChanged(5.5));
+    update(&mut app, Message::Brush(BrushMessage::Radius(5.5)));
     assert_eq!(changed_from(&app).as_deref(), Some("My clay"));
     let left = whole(&app);
     enter(&mut app, Workspace::Paint);
@@ -595,7 +595,7 @@ fn a_kept_brush_restored_while_away() {
     clay_changed(&mut app);
     update(&mut app, Message::Keep(KeepMessage::Save));
     assert_eq!(changed_from(&app), None, "saved, and not changed");
-    update(&mut app, Message::BrushRadiusChanged(5.5));
+    update(&mut app, Message::Brush(BrushMessage::Radius(5.5)));
     let left = whole(&app);
     enter(&mut app, Workspace::Paint);
     let clay = named(&app, "Clay");
@@ -617,7 +617,7 @@ fn a_kept_brush_written_over_while_away() {
     let mut app = app();
     clay_changed(&mut app);
     save_as(&mut app, "My clay");
-    update(&mut app, Message::BrushRadiusChanged(5.5));
+    update(&mut app, Message::Brush(BrushMessage::Radius(5.5)));
     let left = whole(&app);
     enter(&mut app, Workspace::Paint);
     let written = Preset { size_mm: Some(2.0), ..Preset::plain("My clay") };
@@ -648,8 +648,8 @@ fn a_new_sculpt_or_a_file_opened_while_away() {
         clay_changed(&mut app);
         let left = whole(&app);
         enter(&mut app, Workspace::Paint);
-        update(&mut app, Message::BrushRadiusChanged(2.25));
-        update(&mut app, Message::FalloffChanged(FalloffCurve::Wide));
+        update(&mut app, Message::Brush(BrushMessage::Radius(2.25)));
+        update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Wide)));
         update(&mut app, message);
         let radius = app.brush.radius;
         assert_ne!(radius, left.radius, "{}", app.status);
@@ -672,15 +672,15 @@ fn the_rail_takes_nothing_up_from_the_palette_on_the_way_back() {
     let kind = app.brush.kind;
     assert_ne!(kind, BrushKind::Clay);
     // A version of it that says its strength.
-    update(&mut app, Message::BrushStrengthChanged(0.31));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.31)));
     update(&mut app, Message::Keep(KeepMessage::Save));
     assert_eq!(app.studio.presets.palette()[0].0.strength, Some(0.31), "{}", app.status);
-    update(&mut app, Message::BrushStrengthChanged(0.73));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.73)));
     choose(&mut app, "Clay");
     enter(&mut app, Workspace::Paint);
     enter(&mut app, Workspace::Sculpt);
     assert_eq!(app.live_brush_name(), "CLAY");
-    update(&mut app, Message::BrushKindChanged(kind));
+    update(&mut app, Message::Brush(BrushMessage::Kind(kind)));
     assert_eq!(app.brush.strength, 0.73);
 }
 
@@ -697,11 +697,11 @@ fn longest(app: &Hani) -> f32 {
 fn the_model_resized_while_away_resizes_the_brush_kept() {
     let mut app = app();
     choose(&mut app, "Clay");
-    update(&mut app, Message::BrushRadiusChanged(8.0));
+    update(&mut app, Message::Brush(BrushMessage::Radius(8.0)));
     update(&mut app, Message::RailChosen(Rail::Move));
-    update(&mut app, Message::BrushRadiusChanged(6.0));
+    update(&mut app, Message::Brush(BrushMessage::Radius(6.0)));
     enter(&mut app, Workspace::Paint);
-    update(&mut app, Message::BrushRadiusChanged(4.0));
+    update(&mut app, Message::Brush(BrushMessage::Radius(4.0)));
     let half = longest(&app) * 0.5;
     update(&mut app, Message::Size(SizeMessage::Longest(half)));
     assert!((app.brush.radius - 2.0).abs() < 1.0e-3, "{}", app.status);
@@ -726,7 +726,7 @@ fn a_file_with_a_finer_lattice_opened_while_away_holds_the_brush_kept_to_it() {
     assert!(most < 4.0, "{most}");
 
     let mut app = app();
-    update(&mut app, Message::BrushRadiusChanged(20.0));
+    update(&mut app, Message::Brush(BrushMessage::Radius(20.0)));
     assert_eq!(app.brush.radius, 20.0);
     enter(&mut app, Workspace::Paint);
     update(&mut app, Message::Document(DocumentMessage::OpenRecent(path.clone())));
@@ -744,7 +744,7 @@ fn a_file_with_a_finer_lattice_opened_while_away_holds_the_brush_kept_to_it() {
 fn a_mesh_taken_in_sets_the_brush_kept_too() {
     let mut app = app();
     enter(&mut app, Workspace::Paint);
-    update(&mut app, Message::BrushRadiusChanged(1.5));
+    update(&mut app, Message::Brush(BrushMessage::Radius(1.5)));
     enter(&mut app, Workspace::Transform);
     let mut volume = hani_core::Volume::new(0.5);
     volume.seed_sphere(glam::Vec3::ZERO, 6.0);
@@ -952,9 +952,9 @@ fn the_round_the_stamps_height_and_the_strength_under_the_mask_come_back() {
         ("round", |app| set(app, StudioMessage::RoundChosen)),
         ("stamp height", |app| set(app, StudioMessage::StampHeightChanged(0.8))),
         ("strength under the mask", |app| {
-            update(app, Message::BrushStrengthChanged(0.27));
+            update(app, Message::Brush(BrushMessage::Strength(0.27)));
             update(app, Message::RailChosen(Rail::Mask));
-            update(app, Message::BrushStrengthChanged(0.9));
+            update(app, Message::Brush(BrushMessage::Strength(0.9)));
         }),
     ];
     for (name, change) in changes {
@@ -1006,7 +1006,7 @@ fn the_round_the_stamps_height_and_the_strength_under_the_mask_come_back() {
     let over: [(Named, bool); 3] = [
         (("round", |app| set(app, StudioMessage::RoundChosen)), false),
         (("stamp height", |app| set(app, StudioMessage::StampHeightChanged(0.8))), true),
-        (("strength", |app| update(app, Message::BrushStrengthChanged(0.27))), false),
+        (("strength", |app| update(app, Message::Brush(BrushMessage::Strength(0.27)))), false),
     ];
     for ((name, change), the_parts) in over {
         let mut app = app();
@@ -1267,11 +1267,11 @@ fn finds_its_brush_as_it_was_left(steps: Vec<Step>) -> TestCaseResult {
                     part = Some(app.inserts.what);
                 }
             }
-            Step::Radius(mm) => update(&mut app, Message::BrushRadiusChanged(mm)),
-            Step::Strength(of) => update(&mut app, Message::BrushStrengthChanged(of)),
+            Step::Radius(mm) => update(&mut app, Message::Brush(BrushMessage::Radius(mm))),
+            Step::Strength(of) => update(&mut app, Message::Brush(BrushMessage::Strength(of))),
             Step::Lazy(px) => set(&mut app, StudioMessage::LazyChanged(px)),
-            Step::Pattern(kind) => update(&mut app, Message::PatternChanged(kind)),
-            Step::Falloff(curve) => update(&mut app, Message::FalloffChanged(curve)),
+            Step::Pattern(kind) => update(&mut app, Message::Brush(BrushMessage::Pattern(kind))),
+            Step::Falloff(curve) => update(&mut app, Message::Brush(BrushMessage::Falloff(curve))),
             Step::Tip(on) => set(&mut app, StudioMessage::TipToggled(on)),
             Step::Stamp(on) => set(&mut app, StudioMessage::StampToggled(on)),
             Step::Picture(picture) => set(&mut app, StudioMessage::StampChosen(picture)),
@@ -1381,7 +1381,7 @@ fn the_rails_brush_is_never_move() {
             choose(&mut app, name);
             update(&mut app, Message::RailChosen(Rail::Move));
         } else {
-            update(&mut app, Message::BrushKindChanged(BrushKind::Move));
+            update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Move)));
         }
         // Transform's shape is Sculpt's to take up, over Move.
         enter(&mut app, Workspace::Transform);

@@ -11,7 +11,6 @@ use std::sync::Arc;
 use super::*;
 use crate::app::references::Taken;
 use crate::app::test_support::*;
-use crate::message::{HollowMessage, LayersMessage, PaintingMessage, ReferenceMessage};
 use hani_core::paint::layers::Blend;
 use hani_core::project::{charged_body, charged_mask};
 use hani_core::reference::Plane;
@@ -66,7 +65,7 @@ fn put_up(app: &mut Hani, plane: Plane, taken: Taken) {
 fn a_body_of_everything() -> Hani {
     let mut app = with_ball(10.0);
     app.page = None;
-    update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
+    update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
     update(&mut app, Message::Painting(PaintingMessage::Colour([200, 0, 0])));
     update(&mut app, Message::Painting(PaintingMessage::Coated));
     assert!(!app.doc.active_volume().paint().is_empty(), "nothing was coated: {}", app.status);
@@ -454,7 +453,7 @@ fn an_ordinary_painted_sculpt_goes_through_every_door() {
         let mut app = with_ball(12.0);
         app.page = None;
         with_ceiling(&mut app, crate::app::ceiling::bytes(crate::app::ceiling::FLOOR));
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
         for layer in 0..4 {
             if layer > 0 {
                 update(&mut app, Message::Layers(LayersMessage::Added));
@@ -476,7 +475,7 @@ fn an_ordinary_painted_sculpt_goes_through_every_door() {
         update(&mut app, Message::Layers(LayersMessage::Added));
         assert_eq!(app.doc.active_volume().layers().len(), 5, "{}", app.status);
         let grown = [
-            Message::Coats(crate::message::CoatsMessage::Spongechop),
+            Message::Coats(crate::app::CoatsMessage::Spongechop),
             Message::Mask(MaskMessage::AmountChanged(1.0)),
             Message::Mask(MaskMessage::AmountReleased),
             Message::Outliner(OutlinerMessage::Duplicated),

@@ -19,10 +19,11 @@ use super::super::test_support::{
 };
 use super::super::{Hani, Tool};
 use super::{Heeds, State};
-use crate::message::{
-    LayersMessage, MeasureMessage, Message, PaintTouch, PaintingMessage, PointerButton,
-    PointerEvent, StudioMessage, Workspace,
+use crate::app::{
+    BrushMessage, LayersMessage, MeasureMessage, PaintTouch, PaintTouchMessage, PaintingMessage,
+    StudioMessage, Workspace, WorkspaceMessage,
 };
+use crate::message::{Message, PointerButton, PointerEvent};
 use crate::tablet::PenState;
 
 /// A short stroke from `aside` pixels right of the middle, by the
@@ -79,15 +80,15 @@ fn press_once(app: &mut Hani, aside: f32) {
 fn sculpting(kind: BrushKind) -> Hani {
     let mut app = app();
     app.page = None;
-    update(&mut app, Message::BrushKindChanged(kind));
+    update(&mut app, Message::Brush(BrushMessage::Kind(kind)));
     app
 }
 
 fn painting(touch: PaintTouch) -> Hani {
     let mut app = app();
     app.page = None;
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
-    update(&mut app, Message::PaintTouchChosen(touch));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
     app
 }
 
@@ -123,8 +124,8 @@ fn the_mask_reads_the_tilt_for_its_pattern_alone() {
     let masked = |pattern: PatternKind, tilt: glam::Vec2| {
         let mut app = sculpting(BrushKind::Draw);
         update(&mut app, Message::ToolChanged(Tool::Mask));
-        update(&mut app, Message::BrushRadiusChanged(6.0));
-        update(&mut app, Message::PatternChanged(pattern));
+        update(&mut app, Message::Brush(BrushMessage::Radius(6.0)));
+        update(&mut app, Message::Brush(BrushMessage::Pattern(pattern)));
         let heeds = if pattern == PatternKind::None { Heeds::Refused } else { Heeds::Heeded };
         assert_eq!(app.takes().tilt.heeds, heeds, "the mask's tilt with {pattern:?}");
         let pen = PenState { in_proximity: true, pressure: 1.0, eraser: false, tilt };
@@ -177,7 +178,7 @@ fn an_armed_eyedropper_has_the_press_until_it_takes_a_colour() {
 fn move_reads_no_pattern() {
     let stroked = |kind: BrushKind, pattern: PatternKind| {
         let mut app = sculpting(kind);
-        update(&mut app, Message::PatternChanged(pattern));
+        update(&mut app, Message::Brush(BrushMessage::Pattern(pattern)));
         if kind == BrushKind::Move {
             let on = app.takes().pattern.choice.on;
             assert_eq!((on.card, on.dock), (State::Greyed, State::Greyed), "Move's pattern");
@@ -219,7 +220,7 @@ fn every_touch_is_refused_by_a_locked_or_hidden_layer() {
         for (hidden, said) in [(false, "is locked"), (true, "is hidden")] {
             let mut app = painting(PaintTouch::Loaded);
             stroke(&mut app, 0.0);
-            update(&mut app, Message::PaintTouchChosen(touch));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
             // A wash has a layer of its own, and it is the active one.
             let layers = app.doc.active_volume().layers();
             let (active, many) = (layers.active(), layers.len());
@@ -241,8 +242,8 @@ fn every_touch_is_refused_by_a_locked_or_hidden_layer() {
 fn a_fill_reads_no_radius() {
     let laid = |touch: PaintTouch, radius: f32| {
         let mut app = painting(PaintTouch::Loaded);
-        update(&mut app, Message::BrushRadiusChanged(radius));
-        update(&mut app, Message::PaintTouchChosen(touch));
+        update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
         if touch == PaintTouch::Fill {
             let on = app.takes().radius.number.on;
             assert_eq!([on.bar, on.card, on.dock], [State::Greyed; 3], "a Fill's radius");
@@ -273,8 +274,8 @@ fn a_fill_reads_no_radius() {
 fn a_single_stamp_reads_no_strength_and_no_radius() {
     let dragged = |stamp: bool, strength: f32, radius: f32| {
         let mut app = sculpting(BrushKind::Draw);
-        update(&mut app, Message::BrushStrengthChanged(strength));
-        update(&mut app, Message::BrushRadiusChanged(radius));
+        update(&mut app, Message::Brush(BrushMessage::Strength(strength)));
+        update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
         if stamp {
             update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
             update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(0.0)));
@@ -335,7 +336,7 @@ fn a_preset_chosen_under_a_greying_tool_is_kept_greyed_and_live_again() {
         .position(|preset| preset.name == "Fine crease")
         .expect("Fine crease came with the application");
     let strength = super::super::presets::core()[crease].strength.expect("a strength of its own");
-    update(&mut app, Message::BrushStrengthChanged(0.05));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.05)));
     assert_ne!(app.brush.strength, strength, "the fixture's strength is the preset's");
     update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
     assert_eq!(app.takes().weight.number.on.bar, State::Greyed, "Strength under Measure");

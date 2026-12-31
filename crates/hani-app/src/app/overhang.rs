@@ -36,7 +36,7 @@ use iced::widget::{checkbox, column};
 
 use super::Hani;
 use super::status::Status;
-use crate::message::{Message, OverhangMessage};
+use crate::message::Message;
 use crate::theme;
 
 /// How far past upright a face may lean before it is shown.
@@ -70,6 +70,15 @@ impl Default for OverhangState {
             finds: 0,
         }
     }
+}
+
+/// The overhang view.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OverhangMessage {
+    /// Show where the model, printed as it stands, would need support.
+    Shown(bool),
+    /// The steepest lean from upright the printer manages, in degrees.
+    Steepest(f32),
 }
 
 impl Hani {
@@ -171,9 +180,7 @@ pub(super) fn summary(bodies: &[hani_core::ExportedBody], steepest: f32) -> Stri
 mod tests {
     use super::*;
     use crate::app::workbench::Piece;
-    use crate::app::{ExportFormat, OutlinerMessage};
-    use crate::message::FormMessage;
-    use crate::message::WorkbenchMessage;
+    use crate::app::{ExportFormat, FormMessage, OutlinerMessage, ViewMessage, WorkbenchMessage};
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -269,7 +276,7 @@ mod tests {
         assert!((published(&mut app)[1] - before).abs() < 0.05, "a hidden body held the plate");
 
         // The crease view's two numbers still go beside the overhang's two.
-        update(&mut app, Message::ShowCavityToggled);
+        update(&mut app, Message::View(ViewMessage::CavityToggled));
         app.publish_mask_view();
         let [strength, gain, limit, _] = app.shared.cavity_view().packed();
         assert!(strength > 0.0 && gain > 0.0 && limit == overhang::limit(45.0));

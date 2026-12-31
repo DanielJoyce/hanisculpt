@@ -11,7 +11,8 @@ use super::super::row_tests::{
 };
 use super::super::test_support::digest;
 use super::*;
-use crate::message::{PointerButton, PointerEvent, StudioMessage};
+use crate::app::{BrushMessage, StudioMessage};
+use crate::message::{PointerButton, PointerEvent};
 use crate::spacemouse::ButtonAction;
 use hani_core::brush::alpha::BuiltIn;
 use hani_core::testing::same_bricks_and_field;
@@ -189,7 +190,7 @@ fn anything_but_the_frame_and_the_pointer_finishes_a_row_first() {
     // A number set, with the button still down: laid, and the stroke
     // goes on.
     let mut set = begun(false);
-    update(&mut set, Message::BrushStrengthChanged(0.5));
+    update(&mut set, Message::Brush(BrushMessage::Strength(0.5)));
     assert!(!set.rows_owed());
     assert!(set.doc.active_volume().is_recording(), "a stroke still down was ended");
     update(&mut set, released());

@@ -13,8 +13,8 @@ use iced::{Element, Length};
 
 use super::Hani;
 use super::status::Status;
-use crate::app::ExportMessage;
-use crate::message::{Message, PaintTouch, PanelSection, TouchSetting};
+use crate::app::{ExportMessage, PaintTouch, PaintTouchMessage, PanelSection, TouchSetting};
+use crate::message::Message;
 use crate::theme;
 
 /// The sizes a baked texture can be, in texels on a side. The middle one is
@@ -324,7 +324,7 @@ impl Hani {
                         } else {
                             theme::tool_button
                         })
-                        .on_press(Message::PaintTouchChosen(*kind)),
+                        .on_press(Message::PaintTouch(PaintTouchMessage::Chosen(*kind))),
                     super::tips::touch(*kind),
                 ))
             });
@@ -333,7 +333,8 @@ impl Hani {
         if !settings {
             return picker.into();
         }
-        let changed = |setting: TouchSetting| Message::PaintTouchChanged(setting);
+        let changed =
+            |setting: TouchSetting| Message::PaintTouch(PaintTouchMessage::Changed(setting));
         match in_hand {
             // No settings: the buttons alone. Wash and Contrast showed
             // Pooling and Pooling reach until issue 270, piece 4 made FILM,
@@ -492,8 +493,10 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::OutlinerMessage;
     use crate::app::test_support::covered_voxels;
+    use crate::app::{
+        BrushMessage, OutlinerMessage, RackMessage, ViewMessage, Workspace, WorkspaceMessage,
+    };
     use hani_core::BrushKind;
     use hani_core::paint::layers::CLAY;
     use hani_core::testing::Scratch;
@@ -517,7 +520,7 @@ mod tests {
     }
 
     fn set_up(mut app: Hani) -> Hani {
-        update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
         app
     }
 
@@ -549,11 +552,11 @@ mod tests {
         let mut app = app();
         app.unsaved = false;
         assert!(!app.shared.paint_view().flat, "paint starts lit");
-        update(&mut app, Message::FlatPaintToggled);
+        update(&mut app, Message::View(ViewMessage::FlatPaintToggled));
         assert!(app.shared.paint_view().flat, "the toggle did not reach the shared frame");
         assert!(app.shared.paint_view().shown);
         assert!(!app.unsaved, "a view toggle dirtied the document");
-        update(&mut app, Message::FlatPaintToggled);
+        update(&mut app, Message::View(ViewMessage::FlatPaintToggled));
         assert!(!app.shared.paint_view().flat);
     }
 
@@ -564,11 +567,12 @@ mod tests {
     /// brought back 0.5 whatever the streak had been (issue 269, item 8).
     #[test]
     fn bristle_marks_ticked_again_bring_back_the_streak() {
-        use crate::message::{RackMessage, Workspace};
         let mut app = app();
-        let set = |app: &mut Hani, setting| update(app, Message::PaintTouchChanged(setting));
-        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
+        let set = |app: &mut Hani, setting| {
+            update(app, Message::PaintTouch(PaintTouchMessage::Changed(setting)))
+        };
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Drybrush)));
         set(&mut app, TouchSetting::DryStreak(0.8));
         assert_ne!(0.8, Drybrush::default().streak, "the default would pass for the streak");
 
@@ -580,8 +584,8 @@ mod tests {
         // Off, then another paint taken up and another touch, then on.
         set(&mut app, TouchSetting::DryMarks(false));
         update(&mut app, Message::Rack(RackMessage::Picked(1)));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Sponge)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Drybrush)));
         set(&mut app, TouchSetting::DryMarks(true));
         assert_eq!(app.catch.dry.streak, 0.8, "a paint or a touch in between lost the streak");
 
@@ -590,8 +594,8 @@ mod tests {
         // when Paint is opened again, the box on or off.
         for on in [true, false] {
             set(&mut app, TouchSetting::DryMarks(on));
-            update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-            update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
             assert_eq!(app.catch.dry.streak, if on { 0.8 } else { 0.0 }, "box {on}");
             set(&mut app, TouchSetting::DryMarks(true));
             assert_eq!(app.catch.dry.streak, 0.8, "Sculpt and back lost the streak");
@@ -610,8 +614,8 @@ mod tests {
 
         // Never unticked, the box brings back the drybrush's default.
         let mut fresh = self::app();
-        update(&mut fresh, Message::WorkspaceChosen(Workspace::Paint));
-        update(&mut fresh, Message::PaintTouchChosen(PaintTouch::Drybrush));
+        update(&mut fresh, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
+        update(&mut fresh, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Drybrush)));
         for value in [0.8, 0.62, 0.41, 0.17, 0.03, 0.0] {
             set(&mut fresh, TouchSetting::DryStreak(value));
         }
@@ -634,7 +638,9 @@ mod tests {
     #[test]
     fn touch_settings_land_where_they_say_and_are_clamped() {
         let mut app = app();
-        let set = |app: &mut Hani, setting| update(app, Message::PaintTouchChanged(setting));
+        let set = |app: &mut Hani, setting| {
+            update(app, Message::PaintTouch(PaintTouchMessage::Changed(setting)))
+        };
         set(&mut app, TouchSetting::DryCatch(0.31));
         set(&mut app, TouchSetting::DryStreak(0.32));
         set(&mut app, TouchSetting::DryBristle(0.33));
@@ -664,7 +670,7 @@ mod tests {
 
         // The panel builds for each kind, with and without its sliders.
         for kind in PaintTouch::ALL {
-            update(&mut app, Message::PaintTouchChosen(kind));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(kind)));
             assert_eq!(app.catch.kind, kind);
             drop(app.touch_picker(true));
             drop(app.touch_picker(false));
@@ -705,10 +711,10 @@ mod tests {
         let path = directory.join("painted.ply");
         let mut app = app();
         let colour = [20, 140, 200];
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Colour(colour)));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Colour(colour)));
         // A broad full middle, so that much of the stroke is the colour
         // itself and not its soft edge.
-        update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Wide));
+        update(&mut app, Message::Brush(BrushMessage::Falloff(hani_core::FalloffCurve::Wide)));
         stroke(&mut app);
 
         crate::app::test_support::export_to(&mut app, crate::app::ExportFormat::Ply, &path);
@@ -729,10 +735,10 @@ mod tests {
         let path = directory.join("figure.obj");
         let mut app = app();
         let colour = [20, 140, 200];
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Colour(colour)));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Colour(colour)));
         // A broad full middle, so that much of the stroke is the colour
         // itself and not its soft edge.
-        update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Wide));
+        update(&mut app, Message::Brush(BrushMessage::Falloff(hani_core::FalloffCurve::Wide)));
         stroke(&mut app);
 
         // The size is one of those on offer, or it is not taken.
@@ -785,10 +791,7 @@ mod tests {
             .active_volume_mut()
             .add_layer("Glaze", hani_core::paint::layers::Blend::Glaze)
             .unwrap();
-        update(
-            &mut app,
-            Message::Painting(crate::message::PaintingMessage::Colour([240, 220, 60])),
-        );
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Colour([240, 220, 60])));
         stroke(&mut app);
         let seen = |app: &Hani| {
             let volume = app.doc.active_volume();
@@ -839,9 +842,9 @@ mod tests {
         update(&mut app, Message::TextureSizeChanged(512));
         update(
             &mut app,
-            Message::Coats(crate::message::CoatsMessage::Varnish(hani_core::paint::Finish::Gloss)),
+            Message::Coats(crate::app::CoatsMessage::Varnish(hani_core::paint::Finish::Gloss)),
         );
-        update(&mut app, Message::Coats(crate::message::CoatsMessage::VarnishCoat));
+        update(&mut app, Message::Coats(crate::app::CoatsMessage::VarnishCoat));
         crate::app::test_support::export_to(&mut app, crate::app::ExportFormat::Glb, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
 
@@ -878,10 +881,10 @@ mod tests {
         let mut app = app();
         let second = app.palette.slots[1].colour.swatch().into_rgba8();
         let colour = [second[0], second[1], second[2]];
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Colour(colour)));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Colour(colour)));
         // A broad full middle, so that much of the stroke is the colour
         // itself and not its soft edge.
-        update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Wide));
+        update(&mut app, Message::Brush(BrushMessage::Falloff(hani_core::FalloffCurve::Wide)));
         stroke(&mut app);
         assert!(covered_voxels(&app) > 0);
         crate::app::test_support::export_to(&mut app, crate::app::ExportFormat::ThreeMf, &path);
@@ -904,10 +907,10 @@ mod tests {
         let path = directory.join("figure.glb");
         let mut app = app();
         let colour = [20, 140, 200];
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Colour(colour)));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Colour(colour)));
         // A broad full middle, so that much of the stroke is the colour
         // itself and not its soft edge.
-        update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Wide));
+        update(&mut app, Message::Brush(BrushMessage::Falloff(hani_core::FalloffCurve::Wide)));
         stroke(&mut app);
         update(&mut app, Message::TextureSizeChanged(1024));
 

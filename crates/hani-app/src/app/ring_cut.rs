@@ -57,7 +57,7 @@ use super::part_tool::CutDrag;
 use super::refused_room;
 use super::status::Status;
 use super::{DragKind, Hani};
-use crate::message::{Message, RingMessage};
+use crate::message::Message;
 use crate::theme;
 
 /// How much of the body shows through while a ring is placed.
@@ -238,6 +238,24 @@ const BAND_PX: f32 = 5.0;
 
 const RING: [f32; 4] = [1.0, 0.55, 0.15, 0.9];
 const BAND: [f32; 4] = [1.0, 0.7, 0.2, 0.95];
+
+/// The ring cut.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RingMessage {
+    /// Read the cut tool's drag as a ring or a line.
+    Way(crate::app::CutWay),
+    /// Split the piece the proposed cut severs into a body of its own.
+    Split,
+    /// The same, with pegs and sockets between the two.
+    Part,
+    /// Drop the proposed cut.
+    Dropped,
+    /// How much of the rest of the model is screened while a cut is
+    /// proposed, 0..=1.
+    SeeThrough(f32),
+    /// Put a bent cut's points back on its plane.
+    Flat,
+}
 
 impl Hani {
     /// Whether Part is in hand and reads a drag as a ring. Sculpt's cut
@@ -1052,7 +1070,9 @@ fn contour(volume: &hani_core::Volume, disc: &Disc, width: f32) -> Vec<[Vec3; 4]
 pub(super) mod tests {
     use super::*;
     use crate::app::test_support::land_what_was_begun;
-    use crate::app::{DocumentMessage, ExplodeMessage};
+    use crate::app::{
+        DocumentMessage, ExplodeMessage, KeySetting, Rail, Workspace, WorkspaceMessage,
+    };
     use crate::message::{PointerButton, PointerEvent};
     use iced::Vector;
 
@@ -1086,8 +1106,8 @@ pub(super) mod tests {
     /// in Sculpt, which proposed the same ring.
     pub(in crate::app) fn take_up_part(app: &mut Hani) {
         app.page = None;
-        update(app, Message::WorkspaceChosen(crate::message::Workspace::Transform));
-        update(app, Message::RailChosen(crate::message::Rail::Part));
+        update(app, Message::Workspace(WorkspaceMessage::Chosen(crate::app::Workspace::Transform)));
+        update(app, Message::RailChosen(crate::app::Rail::Part));
         assert_eq!(app.tool, super::super::Tool::Part, "Part was not taken up: {}", app.status);
     }
 
@@ -1235,11 +1255,11 @@ pub(super) mod tests {
     /// was Sculpt's CUT (issue 270, piece 3a) until piece 3c.
     fn the_dock_s_cut_is_the_bar_s(app: &Hani) {
         let cut = app
-            .tool_tab(crate::message::Workspace::Transform)
+            .tool_tab(crate::app::Workspace::Transform)
             .into_iter()
             .find_map(|block| match block {
                 super::super::folds::Block::Panel(panel)
-                    if panel.which == crate::message::PanelSection::Part =>
+                    if panel.which == crate::app::PanelSection::Part =>
                 {
                     Some(panel)
                 }
@@ -1559,7 +1579,6 @@ pub(super) mod tests {
     /// seem to scale the pegs in the ring cut or change their shape".
     #[test]
     fn the_proposed_pegs_follow_their_size_and_shape() {
-        use crate::message::KeySetting;
         use hani_core::part::KeyShape;
         let mut app = armed_with_a_cut();
         app.key_spec = hani_core::part::KeySpec {
@@ -1699,7 +1718,6 @@ pub(super) mod tests {
     #[test]
     fn the_cut_tip_says_what_the_cut_then_does() {
         use super::super::test_support::{press, release};
-        use crate::message::Workspace;
         #[derive(Debug, Clone, Copy, PartialEq)]
         enum Across {
             Middle,
@@ -1735,7 +1753,7 @@ pub(super) mod tests {
                 }
                 let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
                 app.page = None;
-                update(&mut app, Message::WorkspaceChosen(workspace));
+                update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
                 let voxel = app.doc.voxel_size();
                 let mut figure = hani_core::Volume::new(voxel);
                 figure.edit_box(
@@ -1755,7 +1773,7 @@ pub(super) mod tests {
                 assert!(points.iter().all(|at| solid(&app, *at)), "the figure is not whole");
 
                 let tip = if workspace == Workspace::Transform {
-                    update(&mut app, Message::RailChosen(crate::message::Rail::Part));
+                    update(&mut app, Message::RailChosen(crate::app::Rail::Part));
                     update(&mut app, Message::Ring(RingMessage::Way(way)));
                     app.part_tip()
                 } else {
@@ -1843,7 +1861,6 @@ pub(super) mod tests {
     /// (issue 270, piece 3c, the lead's fifth decision).
     #[test]
     fn a_change_of_workspace_drops_a_ring_proposed() {
-        use crate::message::Workspace;
         for to in [Workspace::Sculpt, Workspace::Paint, Workspace::Print] {
             let mut app = armed_with_a_cut();
             update(&mut app, Message::Ring(RingMessage::SeeThrough(0.4)));
@@ -1851,14 +1868,14 @@ pub(super) mod tests {
             assert_eq!(app.shared.ghost_view().amount, 0.4, "the ring screens nothing");
             let undo = app.history.stats();
             let bricks = app.doc.active_volume().brick_count();
-            update(&mut app, Message::WorkspaceChosen(to));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(to)));
             assert!(app.ring_cut.proposal.is_none(), "{to:?} kept the ring proposed");
             assert!(app.ring_cut.press.is_none(), "{to:?} kept a ring's press");
             assert_eq!(app.shared.ghost_view().amount, 0.0, "{to:?} left the rest screened");
             assert_eq!(app.history.stats(), undo, "{to:?} wrote to the history");
             assert_eq!(app.doc.bodies().count(), 1, "{to:?} parted the body");
             assert_eq!(app.doc.active_volume().brick_count(), bricks);
-            update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
             assert_eq!(app.tool, super::super::Tool::Part, "Part was not taken up again");
             assert!(app.ring_cut.proposal.is_none(), "the ring came back from {to:?}");
             let mut batch = hani_gpu::OverlayBatch::default();
@@ -1973,7 +1990,6 @@ pub(super) mod tests {
     /// *Split in two* on it.
     #[test]
     fn putting_part_down_drops_the_ring_proposed() {
-        use crate::message::Rail;
         for other in [Rail::Transform, Rail::Place, Rail::Measure] {
             let mut app = armed_with_a_cut();
             assert!(app.ring_cut.proposal.is_some(), "no ring proposed to drop");
@@ -2120,7 +2136,6 @@ pub(super) mod tests {
     /// kept from one visit to Transform to the next (issue 270, piece 3c).
     #[test]
     fn the_way_is_part_s_alone() {
-        use crate::message::Workspace;
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         app.page = None;
         update(&mut app, Message::ToolChanged(super::super::Tool::Cut));
@@ -2132,9 +2147,9 @@ pub(super) mod tests {
         assert!(app.rings(), "Part does not ring after Sculpt's cut");
         update(&mut app, Message::Ring(RingMessage::Way(CutWay::Line)));
         assert!(!app.rings(), "Part was not set to Line");
-        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         update(&mut app, Message::Ring(RingMessage::Way(CutWay::Ring)));
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         assert_eq!(app.tool, super::super::Tool::Part);
         assert_eq!(app.ring_cut.way, CutWay::Line, "Part's way was not kept");
     }

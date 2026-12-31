@@ -16,11 +16,12 @@ use super::super::test_support::{
 use super::super::{DragKind, Hani, Tool};
 use crate::app::adding::Insert;
 use crate::app::maps::MapOf;
-use crate::app::{ConfirmChoice, DocumentMessage, SaveMessage};
-use crate::devices::spacemouse::ButtonAction;
-use crate::message::{
-    AddMessage, LensMessage, Message, PointerButton, PointerEvent, StudioMessage, Workspace,
+use crate::app::{
+    AddMessage, BrushMessage, ConfirmChoice, DocumentMessage, KeysMessage, PenButtonMessage,
+    SaveMessage, StudioMessage, ViewMessage, Workspace, WorkspaceMessage,
 };
+use crate::devices::spacemouse::ButtonAction;
+use crate::message::{LensMessage, Message, PointerButton, PointerEvent};
 use crate::pen::{PenAction, PenButton};
 use hani_core::BrushKind;
 use hani_core::solid::{BuiltInMap, Form};
@@ -120,16 +121,16 @@ impl Road {
                 }
                 return;
             }
-            Road::NumberKey => update(app, Message::LibraryKey(1)),
+            Road::NumberKey => update(app, Message::Keys(KeysMessage::Library(1))),
             Road::Tool => {
                 let other = if app.tool == Tool::Mask { Tool::Sculpt } else { Tool::Mask };
                 update(app, Message::ToolChanged(other));
             }
-            Road::Brush => update(app, Message::BrushKindChanged(BrushKind::Clay)),
+            Road::Brush => update(app, Message::Brush(BrushMessage::Kind(BrushKind::Clay))),
             Road::Workspace => {
                 let painting = app.desk.now == Workspace::Paint;
                 let to = if painting { Workspace::Sculpt } else { Workspace::Paint };
-                update(app, Message::WorkspaceChosen(to));
+                update(app, Message::Workspace(WorkspaceMessage::Chosen(to)));
             }
             Road::Shortcuts => update(app, Message::ShortcutsOpened),
             Road::Preferences => update(app, Message::PreferencesOpened),
@@ -148,25 +149,25 @@ fn down(button: PointerButton, at: [f32; 2]) -> Message {
 /// A small ball with `with` in hand, and nothing unsaved.
 fn holding(with: With) -> Hani {
     let mut app = with_ball(8.0);
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
-    update(&mut app, Message::BrushRadiusChanged(1.0));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
+    update(&mut app, Message::Brush(BrushMessage::Radius(1.0)));
     match with {
         With::Brush(kind) => {
-            update(&mut app, Message::BrushKindChanged(kind));
-            update(&mut app, Message::BrushRadiusChanged(1.0));
+            update(&mut app, Message::Brush(BrushMessage::Kind(kind)));
+            update(&mut app, Message::Brush(BrushMessage::Radius(1.0)));
         }
         With::Mask => {
             update(&mut app, Message::ToolChanged(Tool::Mask));
-            update(&mut app, Message::BrushRadiusChanged(1.0));
+            update(&mut app, Message::Brush(BrushMessage::Radius(1.0)));
         }
         With::Paint => {
-            update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
-            update(&mut app, Message::BrushRadiusChanged(1.0));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
+            update(&mut app, Message::Brush(BrushMessage::Radius(1.0)));
             assert_eq!(app.brush.kind, BrushKind::Paint);
         }
         With::Blend => {
-            update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
-            update(&mut app, Message::BrushRadiusChanged(1.0));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
+            update(&mut app, Message::Brush(BrushMessage::Radius(1.0)));
             let middle = CENTRE[0] + 30.0;
             drag(&mut app, &line([middle, CENTRE[1] - 40.0], [middle, CENTRE[1] + 50.0], 5), 1);
             shift(&mut app, true);
@@ -180,7 +181,7 @@ fn holding(with: With) -> Hani {
             update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
             update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(along)));
             // Small, so that a row has several in the drag.
-            update(&mut app, Message::BrushRadiusChanged(0.5));
+            update(&mut app, Message::Brush(BrushMessage::Radius(0.5)));
             assert!(app.stamping());
         }
         With::Insert(insert) => take_up(&mut app, insert),
@@ -249,13 +250,13 @@ fn the_next_stroke_is_its_own(app: &mut Hani, case: &str) {
     update(app, Message::ShortcutsClosed);
     assert!(!app.modal_open(), "{case}: a card is still up");
     shift(app, false);
-    update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     if app.tool != Tool::Sculpt {
         update(app, Message::ToolChanged(Tool::Sculpt));
     }
     update(app, Message::Studio(StudioMessage::StampToggled(false)));
-    update(app, Message::BrushKindChanged(BrushKind::Draw));
-    update(app, Message::BrushRadiusChanged(1.0));
+    update(app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
+    update(app, Message::Brush(BrushMessage::Radius(1.0)));
     let before = left(app);
     drag(app, &line([CENTRE[0] - 20.0, CENTRE[1] - 40.0], [CENTRE[0] - 50.0, CENTRE[1]], 3), 1);
     let after = left(app);
@@ -450,8 +451,20 @@ impl By {
             By::Pen => {
                 // Bound without a message, which would end the drag itself.
                 app.pen_buttons.bindings.set(PenButton::Upper, PenAction::Run(action));
-                update(app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::Down));
-                update(app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::Up));
+                update(
+                    app,
+                    Message::PenButton(PenButtonMessage::Pressed(
+                        PenButton::Upper,
+                        crate::pen::PenPress::Down,
+                    )),
+                );
+                update(
+                    app,
+                    Message::PenButton(PenButtonMessage::Pressed(
+                        PenButton::Upper,
+                        crate::pen::PenPress::Up,
+                    )),
+                );
             }
         }
     }
@@ -544,7 +557,7 @@ fn undo_and_redo_with_a_part_in_hand_only_drop_it() {
 fn a_body_moved(let_go: bool) -> Hani {
     let mut app = holding(With::STROKES[0]);
     drag(&mut app, &across(), 1);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     if app.tool != Tool::Transform {
         update(&mut app, Message::ToolChanged(Tool::Transform));
     }
@@ -635,7 +648,7 @@ fn a_number_key_held_through_a_stroke_does_not_end_it() {
         let none = iced::keyboard::Modifiers::empty();
         let press = super::super::key_event(key_window_event("2", none), status, window);
         update(&mut app, press.expect("a key pressed is a message"));
-        update(&mut app, Message::BrushRadiusChanged(1.0));
+        update(&mut app, Message::Brush(BrushMessage::Radius(1.0)));
         let path = across();
         for at in 1..path.len() {
             // `held` presses at its first point, so the rest are moves.
@@ -668,11 +681,11 @@ fn a_number_key_held_through_a_stroke_does_not_end_it() {
 fn a_stroke_goes_on_past_what_a_hand_does_in_it() {
     let mid = || {
         [
-            Message::BrushRadiusScaled(1.1),
-            Message::BrushRadiusChanged(1.2),
-            Message::BrushStrengthChanged(0.5),
+            Message::Brush(BrushMessage::RadiusScaled(1.1)),
+            Message::Brush(BrushMessage::Radius(1.2)),
+            Message::Brush(BrushMessage::Strength(0.5)),
             Message::SymmetryAxisToggled(hani_core::MirrorAxis::X),
-            Message::CameraFramedOnActive,
+            Message::View(ViewMessage::FramedOnActive),
             Message::Lens(LensMessage::FieldOfView(40.0)),
             Message::Frame,
         ]
@@ -719,11 +732,11 @@ fn a_smoothing_after_a_dropped_part_is_kept() {
             let mut app = holding(With::Insert(insert));
             if dropped_first {
                 held(&mut app, &across(), 1);
-                update(&mut app, Message::LibraryKey(1));
+                update(&mut app, Message::Keys(KeysMessage::Library(1)));
                 update(&mut app, released());
                 take_up(&mut app, insert);
             }
-            update(&mut app, Message::BrushRadiusChanged(1.0));
+            update(&mut app, Message::Brush(BrushMessage::Radius(1.0)));
             shift(&mut app, true);
             held(&mut app, &across(), 1);
             assert!(app.smooths_over(), "{insert:?}: not a smoothing");
@@ -765,7 +778,7 @@ fn a_turn_of_the_view_ends_as_the_workspace_changes() {
         let mut app = holding(With::STROKES[0]);
         update(&mut app, down(button, CENTRE));
         assert!(app.drag.is_some(), "{button:?}: no drag of the view");
-        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
         assert!(app.drag.is_none(), "{button:?}: still held in the other workspace");
     }
 }

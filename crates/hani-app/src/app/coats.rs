@@ -26,7 +26,8 @@ use iced::{Alignment, Element, Length};
 use super::Hani;
 use super::long_work::{Of, Words, made_then_meshed};
 use super::status::Status;
-use crate::message::{CoatColour, CoatsMessage, Message, PanelSection};
+use crate::app::PanelSection;
+use crate::message::Message;
 use crate::theme;
 
 /// How wide a zenithal's cone may be, in degrees.
@@ -74,6 +75,42 @@ impl CoatsState {
     fn light(&self) -> glam::Vec3 {
         light_from(self.azimuth, self.height)
     }
+}
+
+/// Which colour of a coat a swatch is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoatColour {
+    Dark,
+    Middle,
+    Bright,
+    ChopDark,
+    ChopMiddle,
+    ChopBright,
+    Contrast,
+}
+
+/// A change to the one-click coats.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CoatsMessage {
+    /// The light from above, or from where the camera is.
+    Above,
+    FromView,
+    Azimuth(f32),
+    Height(f32),
+    /// Give this colour of a coat the colour in hand.
+    Take(CoatColour),
+    /// A zenithal's middle primer, on or off.
+    Middle(bool),
+    Cone(f32),
+    Shadows(bool),
+    /// A spongechop's contrast, on or off.
+    Contrast(bool),
+    BaseCoat,
+    Zenithal,
+    Spongechop,
+    /// The finish a varnish lays.
+    Varnish(hani_core::paint::Finish),
+    VarnishCoat,
 }
 
 impl Hani {
@@ -508,9 +545,10 @@ type BesideTheWindow = Box<dyn FnOnce(&mut Volume, Stretch<'_>) -> Option<bool> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::OutlinerMessage;
     use crate::app::test_support::settle_long_work;
-    use crate::message::LayersMessage;
+    use crate::app::{
+        BrushMessage, LayersMessage, OutlinerMessage, PaintTouchMessage, WorkspaceMessage,
+    };
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -532,8 +570,11 @@ mod tests {
     }
 
     fn set_up(mut app: Hani) -> Hani {
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-        update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+        update(
+            &mut app,
+            Message::Workspace(WorkspaceMessage::Chosen(crate::app::Workspace::Paint)),
+        );
         app
     }
 
@@ -671,13 +712,16 @@ mod tests {
         assert_eq!(names(&app), ["Paint", "Varnish: Gloss"]);
         // An ordinary touch or Paint chosen leaves the Varnish layer be, its
         // strokes laying the finish (`suit_the_layer_to_the_brush`).
-        update(&mut app, Message::PaintTouchChosen(crate::message::PaintTouch::Loaded));
-        let paint = crate::message::PaintingMessage::Mode(crate::message::PaintMode::Paint);
+        update(
+            &mut app,
+            Message::PaintTouch(PaintTouchMessage::Chosen(crate::app::PaintTouch::Loaded)),
+        );
+        let paint = crate::app::PaintingMessage::Mode(crate::app::PaintMode::Paint);
         update(&mut app, Message::Painting(paint));
         assert_eq!(names(&app), ["Paint", "Varnish: Gloss"]);
         let pigment = app.pigment(hani_core::BrushDirection::Add);
         assert_eq!((pigment.finish, app.lays_a_finish()), (Finish::Gloss, true));
-        update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
+        update(&mut app, Message::Layers(crate::app::LayersMessage::Chosen(0)));
         let pigment = app.pigment(hani_core::BrushDirection::Add);
         assert_eq!((pigment.colour, app.lays_a_finish()), (app.painting.colour, false));
         update(&mut app, Message::Undo);
@@ -689,7 +733,7 @@ mod tests {
     #[test]
     fn a_swatch_takes_the_colour_and_the_light_follows_the_view() {
         let mut app = app();
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Colour([1, 2, 3])));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Colour([1, 2, 3])));
         coats(&mut app, CoatsMessage::Take(CoatColour::Bright));
         assert_eq!(app.painting.coats.zenithal.bright, [1, 2, 3]);
         coats(&mut app, CoatsMessage::Take(CoatColour::Middle));

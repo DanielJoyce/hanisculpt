@@ -10,7 +10,6 @@
 
 use super::test_support::tips_of;
 use super::*;
-use crate::message::{DockTab, PaintMode, PaintTouch, PaintingMessage, Rail, Workspace};
 
 /// The three numbers FILM holds, and nothing else draws.
 const FILM: [&str; 3] = ["paint.pooling", "paint.pooling_reach", "paint.sparkle"];
@@ -70,12 +69,12 @@ fn weight_of(touch: PaintTouch) -> &'static str {
 #[test]
 fn no_number_is_drawn_twice_on_a_tab_of_paint() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     open_everything(&mut app);
     for mode in PaintMode::ALL {
         update(&mut app, Message::Painting(PaintingMessage::Mode(mode)));
         for touch in PaintTouch::ALL {
-            update(&mut app, Message::PaintTouchChosen(touch));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
             for tab in DockTab::of(Workspace::Paint) {
                 let keys = tab_keys(&app, *tab);
                 assert!(twice(&keys).is_empty(), "{mode:?}, {touch:?}, {tab:?}: twice {keys:?}");
@@ -100,7 +99,7 @@ fn no_number_is_drawn_twice_on_a_tab_of_paint() {
 #[test]
 fn the_opacity_is_sizes_alone() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     open_everything(&mut app);
     let keys = tab_keys(&app, DockTab::Tool);
     assert_eq!(keys.iter().filter(|key| **key == "paint.opacity").count(), 1, "{keys:?}");
@@ -115,7 +114,7 @@ fn the_opacity_is_sizes_alone() {
 fn coat_the_bodys_opacity_is_drawn_with_the_mask_in_hand() {
     let mut app = crate::app::test_support::with_ball(10.0);
     app.page = None;
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     open_everything(&mut app);
     update(&mut app, Message::RailChosen(Rail::Mask));
     let opacity = |app: &Hani| -> Vec<bool> {
@@ -132,11 +131,11 @@ fn coat_the_bodys_opacity_is_drawn_with_the_mask_in_hand() {
     let most = crate::app::test_support::most_covered(&crate::app::test_support::painted(&app));
     assert!((127..=128).contains(&most), "laid by {most} of 255, and not by half");
 
-    update(&mut app, Message::Layers(crate::message::LayersMessage::Added));
+    update(&mut app, Message::Layers(crate::app::LayersMessage::Added));
     let varnish = hani_core::paint::layers::Blend::Varnish;
-    update(&mut app, Message::Layers(crate::message::LayersMessage::Blended(1, varnish)));
+    update(&mut app, Message::Layers(crate::app::LayersMessage::Blended(1, varnish)));
     assert_eq!(opacity(&app), [true], "live on a Varnish layer, where nothing reads it");
-    update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
+    update(&mut app, Message::Layers(crate::app::LayersMessage::Chosen(0)));
     assert_eq!(opacity(&app), [false]);
     app.catch.kind = PaintTouch::Smooth;
     assert_eq!(opacity(&app), [true], "live under Smooth, with the coat greyed");
@@ -149,9 +148,8 @@ fn coat_the_bodys_opacity_is_drawn_with_the_mask_in_hand() {
 #[test]
 fn a_varnish_greys_the_opacity_it_does_not_read() {
     use super::takes::{Heeds, State, why};
-    use crate::message::LayersMessage;
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     let weight = |app: &Hani| {
         let weight = app.takes().weight;
         (weight.number.on.bar, weight.number.on.dock, weight.drag)
@@ -186,9 +184,9 @@ fn the_films_numbers_are_drawn_in_film_alone() {
     let mut app = app();
     open_everything(&mut app);
     for now in Workspace::ALL {
-        update(&mut app, Message::WorkspaceChosen(now));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
         for touch in PaintTouch::ALL {
-            update(&mut app, Message::PaintTouchChosen(touch));
+            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
             for tab in DockTab::of(now) {
                 let keys = tab_keys(&app, *tab);
                 let wanted = usize::from(now == Workspace::Paint && *tab == DockTab::Model);
@@ -200,7 +198,7 @@ fn the_films_numbers_are_drawn_in_film_alone() {
         }
     }
     assert_eq!(keys_of(|| app.film_block()), FILM, "FILM does not draw its three");
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     app.menu = Some(OpenMenu::Palette(glam::Vec2::new(300.0, 200.0)));
     let elsewhere = [
         ("Preferences", keys_of(|| app.preferences_card())),
@@ -218,9 +216,9 @@ fn the_films_numbers_are_drawn_in_film_alone() {
 #[test]
 fn the_space_card_and_the_paints_menu_are_as_they_were() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     for touch in PaintTouch::ALL {
-        update(&mut app, Message::PaintTouchChosen(touch));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
         // Up at the pointer, as P puts it.
         app.menu = Some(OpenMenu::Palette(glam::Vec2::new(300.0, 200.0)));
         assert!(app.palette_popup().is_some(), "the PAINTS menu is not up");
@@ -239,13 +237,13 @@ fn the_space_card_and_the_paints_menu_are_as_they_were() {
 #[test]
 fn touch_draws_the_settings_of_the_touch_chosen() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     open_everything(&mut app);
     for touch in [PaintTouch::Loaded, PaintTouch::Wash, PaintTouch::Contrast, PaintTouch::Smooth] {
-        update(&mut app, Message::PaintTouchChosen(touch));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
         assert_eq!(keys_of(|| app.touch_block()), Vec::<&str>::new(), "{touch:?}");
     }
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Drybrush)));
     let keys = keys_of(|| app.touch_block());
     assert!(keys.contains(&"paints.catches"), "the drybrush's settings: {keys:?}");
 }
@@ -260,7 +258,7 @@ fn touch_draws_the_settings_of_the_touch_chosen() {
 fn the_layers_tab_has_each_control_once() {
     const APPLY: &str = "Varnish the whole body with this finish";
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     open_everything(&mut app);
     let count = |tips: &[String], wanted: &str| tips.iter().filter(|tip| *tip == wanted).count();
     let tab = tips_of(|| app.dock_blocks(Workspace::Paint, DockTab::Model));

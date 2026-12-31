@@ -21,7 +21,6 @@ use super::sketch_stroke::stroke_pixels;
 use super::sketch_stroke_tests::{ball, brushing, clicked, key, moved, pressed, released};
 use super::test_support::{self, escape, same_field, tips_of, update};
 use super::*;
-use crate::message::{AddMessage, SketchMessage, Workspace};
 use crate::pen::{PenAction, PenButton};
 use crate::sketch::Shape;
 use hani_core::MirrorAxis;
@@ -35,7 +34,7 @@ const RADIUS: f32 = 3.0;
 fn cabling(cable: Insert) -> Hani {
     let mut app = brushing(Workspace::Sculpt);
     update(&mut app, Message::Add(AddMessage::Chosen(Some(cable))));
-    update(&mut app, Message::BrushRadiusChanged(RADIUS));
+    update(&mut app, Message::Brush(BrushMessage::Radius(RADIUS)));
     assert_eq!(app.inserts.what, Some(cable), "the cable was not taken up");
     assert_eq!(app.tool, Tool::Sculpt, "no cable in hand");
     assert!((app.brush.radius - RADIUS).abs() < 1.0e-4, "the radius is {}", app.brush.radius);
@@ -45,9 +44,9 @@ fn cabling(cable: Insert) -> Hani {
 /// `cable` in hand on Transform's Place, at [`RADIUS`].
 fn placing(cable: Insert) -> Hani {
     let mut app = brushing(Workspace::Sculpt);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::Add(AddMessage::Chosen(Some(cable))));
-    update(&mut app, Message::BrushRadiusChanged(RADIUS));
+    update(&mut app, Message::Brush(BrushMessage::Radius(RADIUS)));
     assert!(app.placing_a_cable() && app.inserts.separate, "no cable on Place");
     assert!((app.brush.radius - RADIUS).abs() < 1.0e-4, "the radius is {}", app.brush.radius);
     app
@@ -362,7 +361,7 @@ fn a_closed_line_lays_a_loop() {
         );
     }
     let mut app = sketching(Insert::Hung, Shape::Polyline);
-    update(&mut app, Message::BrushRadiusChanged(0.5));
+    update(&mut app, Message::Brush(BrushMessage::Radius(0.5)));
     let points = [on_ball(&app, -0.8, 0.4), on_ball(&app, 0.0, -0.7), on_ball(&app, 0.8, 0.4)];
     draw_up(&mut app, Shape::Polyline, &points, true);
     let (last, first) = (centre_over(&app, points[2]), centre_over(&app, points[0]));
@@ -512,7 +511,7 @@ fn every_radial_copy_is_drawn() {
     for (radius, copies, off_by, drawn) in ways {
         let mut app = sketching(Insert::Laid, Shape::Polyline);
         if let Some(radius) = radius {
-            update(&mut app, Message::BrushRadiusChanged(radius));
+            update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
         }
         update(&mut app, Message::Radial(super::RadialMessage::Copies(copies)));
         update(&mut app, Message::Radial(super::RadialMessage::CopiesDone));
@@ -593,7 +592,7 @@ fn the_tube_follows_the_line_a_knot_dragged_and_the_view() {
 fn the_most_copies_of_a_cable_are_not_too_much_to_draw() {
     for (radius, turns, whole) in [(0.5, 6, true), (0.25, 40, false)] {
         let mut app = sketching(Insert::Laid, Shape::Freehand);
-        update(&mut app, Message::BrushRadiusChanged(radius));
+        update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
         let points: Vec<Vec2> = (0..=turns)
             .map(|step| {
                 let share = step as f32 / 40.0;
@@ -640,8 +639,12 @@ fn tube_is_fresh(app: &mut Hani) -> bool {
 fn the_tube_follows_each_setting_changed_with_the_line_up() {
     type Change = fn(&mut Hani);
     let cases: [(&str, Insert, Change); 13] = [
-        ("radius, laid", Insert::Laid, |app| update(app, Message::BrushRadiusChanged(5.0))),
-        ("radius, hung", Insert::Hung, |app| update(app, Message::BrushRadiusChanged(5.0))),
+        ("radius, laid", Insert::Laid, |app| {
+            update(app, Message::Brush(BrushMessage::Radius(5.0)))
+        }),
+        ("radius, hung", Insert::Hung, |app| {
+            update(app, Message::Brush(BrushMessage::Radius(5.0)))
+        }),
         ("radius by ]", Insert::Laid, |app| {
             test_support::key_down(app, "]");
             test_support::key_up(app, "]");
@@ -742,7 +745,13 @@ fn shift_held_draws_no_tube_and_let_go_draws_it_again() {
 fn shift_at_apply_smooths_along_the_line_and_adds_nothing() {
     fn smoothing(app: &mut Hani, pen: bool, down: bool) {
         if pen {
-            update(app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::of(down)));
+            update(
+                app,
+                Message::PenButton(PenButtonMessage::Pressed(
+                    PenButton::Upper,
+                    crate::pen::PenPress::of(down),
+                )),
+            );
         } else {
             let event = PointerEvent::Modifiers { shift: down, control: false, alt: false };
             update(app, Message::Pointer(event));
@@ -752,8 +761,8 @@ fn shift_at_apply_smooths_along_the_line_and_adds_nothing() {
         |app: &Hani| [on_ball(app, -0.6, 0.3), on_ball(app, 0.0, -0.5), on_ball(app, 0.6, 0.25)];
     // The Smooth brush itself laid along the line by the brush's road.
     let mut by_the_brush = brushing(Workspace::Sculpt);
-    update(&mut by_the_brush, Message::BrushKindChanged(BrushKind::Smooth));
-    update(&mut by_the_brush, Message::BrushRadiusChanged(RADIUS));
+    update(&mut by_the_brush, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
+    update(&mut by_the_brush, Message::Brush(BrushMessage::Radius(RADIUS)));
     update(&mut by_the_brush, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Polyline))));
     update(&mut by_the_brush, Message::Sketch(SketchMessage::StrokeEdit(true)));
     let points = line(&by_the_brush);
@@ -762,7 +771,10 @@ fn shift_at_apply_smooths_along_the_line_and_adds_nothing() {
     for (cable, pen) in [(Insert::Laid, false), (Insert::Hung, false), (Insert::Laid, true)] {
         let cable = (cable, if pen { "the pen's button" } else { "Shift" });
         let mut app = sketching(cable.0, Shape::Polyline);
-        update(&mut app, Message::PenButtonSet(PenButton::Upper, PenAction::Smooth));
+        update(
+            &mut app,
+            Message::PenButton(PenButtonMessage::Set(PenButton::Upper, PenAction::Smooth)),
+        );
         let points = line(&app);
         draw_up(&mut app, Shape::Polyline, &points, false);
         let (nodes, entries) = (app.doc.node_count(), app.history.stats().undo_entries);
@@ -801,7 +813,7 @@ fn the_tube_and_apply_keep_the_cables_own_thickness_past_another_tool() {
         let mut app = cabling(cable);
         update(&mut app, Message::Add(AddMessage::Chosen(None)));
         assert!(!app.cable_in_hand(), "{cable:?}: the cable was not put down");
-        update(&mut app, Message::BrushRadiusChanged(RADIUS * 3.0));
+        update(&mut app, Message::Brush(BrushMessage::Radius(RADIUS * 3.0)));
         update(&mut app, Message::Add(AddMessage::Chosen(Some(cable))));
         update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Polyline))));
         update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
@@ -937,7 +949,7 @@ fn on_place_a_line_lays_a_cable_that_is_a_body_of_its_own() {
 #[test]
 fn on_place_the_strip_is_shown_for_a_cable_alone() {
     let ball = AddMessage::Chosen(Some(Insert::Shape(hani_core::solid::Form::Ball)));
-    for away in [Message::Add(ball), Message::RailChosen(crate::message::Rail::Transform)] {
+    for away in [Message::Add(ball), Message::RailChosen(crate::app::Rail::Transform)] {
         let mut app = placing(Insert::Laid);
         assert!(app.stroke_strip_shown() && app.stroke_live(), "a cable has no live strip");
         update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Freehand))));
@@ -1078,7 +1090,7 @@ fn what_a_move_of_a_knot_costs() {
     for cable in [Insert::Laid, Insert::Hung] {
         for radius in [3.0, 12.0] {
             let mut app = sketching(cable, Shape::Curve);
-            update(&mut app, Message::BrushRadiusChanged(radius));
+            update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
             update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
             update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::Y));
             let points: Vec<Vec2> = (0..12)
@@ -1127,7 +1139,7 @@ fn what_a_long_freehand_cable_costs() {
     for cable in [Insert::Laid, Insert::Hung] {
         for radius in [0.25, 1.0] {
             let mut app = sketching(cable, Shape::Freehand);
-            update(&mut app, Message::BrushRadiusChanged(radius));
+            update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
             let at = |app: &Hani, step: usize| {
                 let share = step as f32 / 300.0;
                 let across = 0.75 * (share * 44.0).sin();
@@ -1373,7 +1385,7 @@ fn what_an_apply_of_a_long_cable_costs() {
             app.inserts.blend = blend.unwrap_or(app.inserts.blend);
             update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Freehand))));
             update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
-            update(&mut app, Message::BrushRadiusChanged(radius));
+            update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
             let from = at(&app, 0);
             pressed(&mut app, from);
             for step in 1..=300 {
@@ -1397,7 +1409,7 @@ fn what_an_apply_of_a_long_cable_costs() {
     }
     for radius in [0.25, 1.0] {
         let mut app = cabling(Insert::Laid);
-        update(&mut app, Message::BrushRadiusChanged(radius));
+        update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
         let whole = timed(&mut app, &|app| {
             let from = at(app, 0);
             pressed(app, from);
@@ -1412,7 +1424,7 @@ fn what_an_apply_of_a_long_cable_costs() {
     }
     for radius in [0.25, 3.0] {
         let mut app = sketching(Insert::Laid, Shape::Line);
-        update(&mut app, Message::BrushRadiusChanged(radius));
+        update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
         let (from, wide) = (on_ball(&app, 0.0, 0.0), app.viewport_size.x);
         let draw = |app: &mut Hani| {
             pressed(app, from);

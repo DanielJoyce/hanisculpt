@@ -113,13 +113,13 @@ fn a_sculpt_survives_a_save_and_a_reopen() {
 
     // Make something worth keeping, and move the camera and settings so the
     // session state has something to prove.
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
     for _ in 0..4 {
         press(&mut app, centre_of_viewport());
         release(&mut app);
     }
     update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::Y));
-    update(&mut app, Message::BrushRadiusChanged(5.5));
+    update(&mut app, Message::Brush(BrushMessage::Radius(5.5)));
     app.camera.yaw = 1.25;
     let sculpted = app.doc.active_volume().sample_world(probe);
     let expected_bricks: usize = app.doc.active_volume().brick_coords().count();
@@ -1066,7 +1066,7 @@ fn what_a_save_holds() {
     let mut app = painted_all_over();
     app.net = crate::app::net::Net::at(folder.join("autosave.hani"));
     app.recent = crate::recent::Recent::load_from(Some(folder.join("recent")));
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
     let dab = |app: &mut Hani| {
         let began = Instant::now();
         press(app, centre_of_viewport());

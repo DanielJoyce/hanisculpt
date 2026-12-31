@@ -56,7 +56,8 @@
 
 use super::status::Status;
 use super::{Hani, Insert, Tool};
-use crate::message::{Message, Workspace};
+use crate::app::Workspace;
+use crate::message::Message;
 use hani_core::BrushKind;
 
 /// What decides the prompt: while all of it is as it was when an action

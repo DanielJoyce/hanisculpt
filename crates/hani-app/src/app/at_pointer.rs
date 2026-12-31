@@ -71,7 +71,8 @@ use iced::widget::{column, container, text};
 use iced::{Element, Event, Length, Point, Rectangle, Size, Task, Vector, keyboard, mouse};
 
 use super::{CubeMenu, Hani};
-use crate::message::{Message, TopMenu};
+use crate::app::TopMenu;
+use crate::message::Message;
 use crate::theme;
 
 /// Where the top left corner of a card of `card` goes, for a pointer at
@@ -439,6 +440,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::BrushMessage;
     use crate::app::test_support::*;
     use crate::app::top_card::Page;
     use crate::message::{PointerButton, PointerEvent};
@@ -727,7 +729,7 @@ mod tests {
         assert_eq!(statuses, [iced::event::Status::Captured], "the field did not take Space");
         assert!(
             said.iter().any(
-                |message| matches!(message, Message::FieldEdited(_, draft) if draft.typed.contains(' '))
+                |message| matches!(message, Message::Field(crate::app::FieldMessage::Edited(_, draft)) if draft.typed.contains(' '))
             ),
             "the field did not type a space: {said:?}"
         );
@@ -797,7 +799,10 @@ mod tests {
         // A size dragged with S.
         let mut sizing = app();
         move_to(&mut sizing, 300.0, 300.0);
-        update(&mut sizing, Message::SizingStarted(crate::app::SizingTarget::Radius));
+        update(
+            &mut sizing,
+            Message::Brush(BrushMessage::SizingStarted(crate::app::SizingTarget::Radius)),
+        );
         assert!(sizing.sizing.is_some(), "the fixture holds no size");
         update(&mut sizing, space());
         assert!(sizing.menu.is_none(), "it came up under a size");
@@ -932,7 +937,7 @@ mod tests {
     #[test]
     fn space_is_inert_while_a_revolve_profile_is_drawn_or_a_finger_is_down() {
         let mut app = app();
-        update(&mut app, Message::Revolve(crate::message::RevolveMessage::Armed(true)));
+        update(&mut app, Message::Revolve(crate::app::RevolveMessage::Armed(true)));
         move_to(&mut app, 300.0, 300.0);
         app.on_pointer(PointerEvent::Pressed {
             button: PointerButton::Left,

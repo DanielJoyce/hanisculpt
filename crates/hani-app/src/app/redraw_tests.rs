@@ -21,8 +21,10 @@ use super::super::test_support::{
     SIZE, answers_of, app, app_with_unsaved_work, centre_of_viewport, coverage, update,
 };
 use super::*;
-use crate::app::{ExplodeMessage, SaveMessage};
-use crate::message::{PaintTouch, PointerButton, PointerEvent, TouchPhase};
+use crate::app::{
+    BrushMessage, ExplodeMessage, PaintTouch, PaintTouchMessage, SaveMessage, ViewMessage,
+};
+use crate::message::{PointerButton, PointerEvent, TouchPhase};
 
 /// A redraw of the window, as `iced_winit` broadcasts it to the
 /// subscriptions after drawing.
@@ -171,7 +173,7 @@ fn an_idle_second_builds_nothing_and_draws_nothing() {
 fn every_message_is_owed_one_frame_and_no_more() {
     let mut app = quiet();
     settle(&mut app);
-    update(&mut app, Message::StatsToggled);
+    update(&mut app, Message::View(ViewMessage::StatsToggled));
     assert_eq!(app.why_frames(), Some(Why::Owed));
     assert!(asks_for_frames(&app));
     update(&mut app, Message::Frame);
@@ -304,8 +306,8 @@ fn a_finger_held_still_becomes_a_stroke_by_frames() {
 #[test]
 fn the_airbrush_held_still_lays_paint_by_the_frames_it_asks_for() {
     let mut app = quiet();
-    update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Airbrush));
+    update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Airbrush)));
     settle(&mut app);
     press(&mut app, centre_of_viewport());
     for _ in 0..3 {
@@ -410,8 +412,8 @@ fn a_bodys_picture_is_asked_for_by_the_timer_and_drawn_by_frames() {
 fn the_shape_read_on_other_threads_is_taken_with_no_other_reason_for_frames() {
     use hani_core::paint::ball::set_relief_in_background;
     let mut app = quiet();
-    update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
+    update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Sponge)));
     settle(&mut app);
     set_relief_in_background(true);
     press(&mut app, centre_of_viewport());
@@ -755,7 +757,7 @@ fn a_body_smoothed_all_over_is_taken_with_no_other_reason_for_frames() {
     let mut app = quiet();
     settle(&mut app);
     let entries = app.history.stats();
-    update(&mut app, Message::SmoothBody(crate::message::SmoothBodyMessage::Applied));
+    update(&mut app, Message::SmoothBody(crate::app::SmoothBodyMessage::Applied));
     assert!(app.smooth_body.is_running(), "no smoothing was begun: {}", app.status);
     // The frame the click is owed.
     update(&mut app, Message::Frame);

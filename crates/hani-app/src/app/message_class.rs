@@ -34,31 +34,35 @@
 //! A message that carries a message of its own is matched inside where
 //! the answers differ there (the pointer's events, a finger's phases, the
 //! shelf's messages, the outliner's, the mask's, the document's, its saves'
-//! and its exports', the fit test's, an answer that comes back among a
-//! feature's messages): there every message inside is named, so that a new
-//! one is asked. The others are matched whole, for these reasons:
+//! and its exports', the fit test's, the brush's, the keys', the pen's
+//! buttons', the workspaces', the view's, the turn's from the cube, the paint
+//! touch's, the bug report's, a link's, the updater's, the title bar's, a
+//! number's field's, an answer that comes back among a feature's messages):
+//! there every message inside is named, so that a new one is asked. The
+//! others are matched whole, for these reasons:
 //!
 //! * `Lens`: every one is [`Class::Framing`], a change of the view.
 //! * `Explode`, `Size`, `Radial`, `Facing`, `Boolean`, `Kept`, `Lighting`,
-//!   `Form`, `Hollow`, `Deform`, `SmoothBody`, `Keep`, `DockWidth`, `Revolve`, `Add`,
-//!   `Workbench`, `Measure`, `Overhang`, `Painting`, `Layers`, `Rack`,
-//!   `Designer`, `Ceiling`, `Navigation`, `Autosave`, `Ring`, `Sketch`,
-//!   `Airbrush`, `Coats`: every one is a control of one panel or bar, used by a person now.
+//!   `Form`, `Hollow`, `Deform`, `SmoothBody`, `Keep`, `DockWidth`,
+//!   `Revolve`, `Add`, `Workbench`, `Measure`, `Overhang`, `Painting`,
+//!   `Layers`, `Rack`, `Designer`, `Ceiling`, `Navigation`, `Autosave`,
+//!   `Ring`, `Sketch`, `Airbrush`, `Coats`: every one is a control of one
+//!   panel or bar, used by a person now.
 //! * `Help` and `CloseAnswered`: the same, of a card.
 //!
 //! An answer that comes back later, put inside one of them, is what splits
-//! it. A key is asked whether it waits for the next key ([`waits_for_the_next_key`]),
-//! and whether it does nothing itself ([`does_nothing_itself`]).
+//! it. A key is asked whether it waits for the next key
+//! ([`waits_for_the_next_key`]), and whether it does nothing itself
+//! ([`does_nothing_itself`]).
 
 use crate::app::{
-    ConfirmChoice, DocumentMessage, ExportMessage, FitTestMessage, MaskMessage, OutlinerMessage,
-    SaveMessage,
+    AfterFetch, BrushMessage, BugReportMessage, ConfirmChoice, DecalMessage, DocumentMessage,
+    ExportMessage, FieldMessage, FitTestMessage, KeysMessage, LinkMessage, MapsMessage,
+    MaskMessage, ModelsMessage, OrientMessage, OutlinerMessage, PaintTouchMessage,
+    PenButtonMessage, ReferenceMessage, SaveMessage, ShelfMessage, SnipMessage, StudioMessage,
+    TitleBarMessage, TurnMessage, UpdateMessage, ViewMessage, WorkspaceMessage,
 };
-use crate::message::{
-    AfterFetch, CoresMessage, DecalMessage, MapsMessage, Message, ModelsMessage, PointerEvent,
-    ReferenceMessage, ScaleMessage, ShelfMessage, SnipMessage, StudioMessage, TouchPhase,
-    TurnMessage,
-};
+use crate::message::{CoresMessage, Message, PointerEvent, ScaleMessage, TouchPhase};
 
 /// What kind of message one is, for the guards of `update`: every kind that
 /// some guard answers in a way of its own. What the guards ask is the
@@ -365,7 +369,7 @@ impl Message {
             | Message::CardLost
             | Message::PageHidden
             | Message::CardBack
-            | Message::UpdateChecked(_)
+            | Message::Update(UpdateMessage::Checked(_))
             | Message::GraphicsNamed(_)
             // A picture's place seen, and a model made ready: `app/making.rs`.
             | Message::Models(ModelsMessage::PictureWanted(_) | ModelsMessage::Made { .. })
@@ -379,13 +383,13 @@ impl Message {
             // (`Hani::settled_for_a_history_step`); and the pointer coming
             // up over the turn picture, which the stroke's own release
             // follows.
-            Message::SizingStarted(..)
-            | Message::BrushRadiusScaled(..)
-            | Message::BrushRadiusChanged(..)
-            | Message::BrushStrengthChanged(..)
+            Message::Brush(BrushMessage::SizingStarted(..))
+            | Message::Brush(BrushMessage::RadiusScaled(..))
+            | Message::Brush(BrushMessage::Radius(..))
+            | Message::Brush(BrushMessage::Strength(..))
             | Message::Mask(MaskMessage::PeekStarted)
             | Message::SymmetryAxisToggled(..)
-            | Message::PenButton(..)
+            | Message::PenButton(PenButtonMessage::Pressed(..))
             | Message::Undo
             | Message::Redo
             | Message::Turn(TurnMessage::Pressed { .. } | TurnMessage::Released | TurnMessage::Stood(..) | TurnMessage::Reset) => Class::InAStroke,
@@ -410,10 +414,10 @@ impl Message {
             // a browser keeps, a picture of the window taken.
             Message::PrinterAnswered(..)
             | Message::PaletteSynced(..)
-            | Message::UpdateDownloaded(..)
-            | Message::UpdateInstalled(_, Err(_))
+            | Message::Update(UpdateMessage::Downloaded(..))
+            | Message::Update(UpdateMessage::Installed(_, Err(_)))
             | Message::FitTest(FitTestMessage::Chosen(..))
-            | Message::LinkUnopened(..)
+            | Message::Link(LinkMessage::Unopened(..))
             | Message::Cores(CoresMessage::Measured(_))
             | Message::Reference(ReferenceMessage::Loaded(..))
             | Message::Snip(SnipMessage::Captured(_) | SnipMessage::SaveChosen(_))
@@ -424,7 +428,7 @@ impl Message {
             ) => Class::Answer,
             // The end of an update asks about the document and closes the
             // window, as a close does, and waits for a save under way.
-            Message::UpdateInstalled(_, Ok(_)) => Class::UpdateInPlace,
+            Message::Update(UpdateMessage::Installed(_, Ok(_))) => Class::UpdateInPlace,
             // A save or an autosave is down, or is not, in a file or in a
             // browser. Its line is said over a prompt, and it comes in the
             // middle of whatever is being done, which goes on.
@@ -440,14 +444,14 @@ impl Message {
             | Message::Document(DocumentMessage::ImportLoaded(_))
             | Message::Shelf(ShelfMessage::Fetched { then: AfterFetch::Open { .. }, .. }) => Class::AnswerOpensAnother,
             Message::KeyPressed { .. }
-            | Message::SizingEnded(_)
+            | Message::Brush(BrushMessage::SizingEnded(_))
             | Message::Mask(MaskMessage::PeekEnded) => Class::RoundAGesture,
             // Framing the active body is how a user gets back to what they
             // are placing, and changes no document state at all: a stroke
             // goes on through it as through the other moves of the camera.
             // The lens changed does no more; what is drawn through it ends
             // (`Hani::project`), and the gizmo stays (issue 420).
-            Message::CameraFramedOnActive | Message::Lens(..) => Class::Framing,
+            Message::View(ViewMessage::FramedOnActive) | Message::Lens(..) => Class::Framing,
             // Changing the tool keeps a placement going, and ends a stroke
             // of the tool put down.
             Message::ToolChanged(_) => Class::ToolChange,
@@ -484,12 +488,12 @@ impl Message {
                 Class::AboutTheDocument
             }
             Message::Document(DocumentMessage::ResetSphere)
-            | Message::CloseRequested(_)
+            | Message::TitleBar(TitleBarMessage::CloseRequested(_))
             | Message::Shelf(ShelfMessage::Open(_))
             // Installing an update closes the window, as closing it does.
-            | Message::UpdateInstallRequested(_) => Class::LetsTheDocumentGo,
+            | Message::Update(UpdateMessage::InstallRequested(_)) => Class::LetsTheDocumentGo,
             // Asks only for the window's own close, which waits.
-            Message::WindowClose => Class::AboutTheDocument,
+            Message::TitleBar(TitleBarMessage::Close) => Class::AboutTheDocument,
             // The prompt answered with what lets the work go, which waits to
             // hear whether it is saved.
             Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)) => Class::Discards,
@@ -501,40 +505,40 @@ impl Message {
                 | ShelfMessage::Delete(_),
             ) => Class::Action,
             Message::PaletteSyncRequested
-            | Message::BugReportOpened
-            | Message::BugReportEdited(..)
-            | Message::BugReportDetailToggled(..)
-            | Message::BugReportSubmitted
-            | Message::BugReportCopied
-            | Message::BugReportDismissed
-            | Message::BrushKindChanged(..)
-            | Message::FalloffChanged(..)
-            | Message::PatternChanged(..)
-            | Message::PatternScaleChanged(..)
-            | Message::PatternDepthChanged(..)
+            | Message::BugReport(BugReportMessage::Opened)
+            | Message::BugReport(BugReportMessage::Edited(..))
+            | Message::BugReport(BugReportMessage::DetailToggled(..))
+            | Message::BugReport(BugReportMessage::Submitted)
+            | Message::BugReport(BugReportMessage::Copied)
+            | Message::BugReport(BugReportMessage::Dismissed)
+            | Message::Brush(BrushMessage::Kind(..))
+            | Message::Brush(BrushMessage::Falloff(..))
+            | Message::Brush(BrushMessage::Pattern(..))
+            | Message::Brush(BrushMessage::PatternScale(..))
+            | Message::Brush(BrushMessage::PatternDepth(..))
             | Message::Radial(..)
             | Message::DynamicRadiusToggled(..)
             | Message::PressedNothing
-            | Message::OrientFace(..)
+            | Message::Orient(OrientMessage::Face(..))
             | Message::Facing(..)
-            | Message::OrientPromptAnswered(..)
+            | Message::Orient(OrientMessage::PromptAnswered(..))
             | Message::TopMenuToggled(..)
-            | Message::DiagnosticsCopied
-            | Message::IssueOpened
-            | Message::FieldEdited(..)
-            | Message::FieldSet(..)
-            | Message::FieldReleased(..)
-            | Message::FieldDropped(..)
+            | Message::BugReport(BugReportMessage::DiagnosticsCopied)
+            | Message::Link(LinkMessage::Issues)
+            | Message::Field(FieldMessage::Edited(..))
+            | Message::Field(FieldMessage::Set(..))
+            | Message::Field(FieldMessage::Released(..))
+            | Message::Field(FieldMessage::Dropped(..))
             | Message::RailChosen(..)
-            | Message::WorkspaceChosen(..)
-            | Message::WorkspaceBack
-            | Message::DockTabChosen(..)
-            | Message::LibraryKey(..)
-            | Message::KeyMenuOpened(..)
-            | Message::KeyPut(..)
-            | Message::KeyMenuClosed
-            | Message::KeyCleared
-            | Message::KeysReset
+            | Message::Workspace(WorkspaceMessage::Chosen(..))
+            | Message::Workspace(WorkspaceMessage::Back)
+            | Message::Workspace(WorkspaceMessage::TabChosen(..))
+            | Message::Keys(KeysMessage::Library(..))
+            | Message::Keys(KeysMessage::MenuOpened(..))
+            | Message::Keys(KeysMessage::Put(..))
+            | Message::Keys(KeysMessage::MenuClosed)
+            | Message::Keys(KeysMessage::Cleared)
+            | Message::Keys(KeysMessage::Reset)
             | Message::PressedElsewhere
             | Message::PreferencesOpened
             | Message::PreferencesClosed
@@ -548,31 +552,31 @@ impl Message {
             | Message::Kept(..)
             | Message::Lighting(..)
             | Message::Snip(SnipMessage::Started | SnipMessage::Corner(..) | SnipMessage::Dragged(..) | SnipMessage::Chosen | SnipMessage::Ink(..) | SnipMessage::StrokeBegun(..) | SnipMessage::StrokeMoved(..) | SnipMessage::StrokeEnded | SnipMessage::Undone | SnipMessage::TitleTyped(..) | SnipMessage::Commented(..) | SnipMessage::PictureCopied | SnipMessage::PictureSaved | SnipMessage::IssueOpened | SnipMessage::Closed)
-            | Message::PenButtonSet(..)
+            | Message::PenButton(PenButtonMessage::Set(..))
             | Message::Pen(..)
             | Message::ResetPressurePeak
             | Message::Document(DocumentMessage::RecentCleared)
             | Message::Document(DocumentMessage::RecentForgotten(..))
             | Message::WelcomeOpened
-            | Message::UpdateDownloadRequested
-            | Message::UpdateRevertRequested
-            | Message::UpdateInstallPressed
-            | Message::UpdateCheckSet(..)
-            | Message::LinkOpened(..)
+            | Message::Update(UpdateMessage::DownloadRequested)
+            | Message::Update(UpdateMessage::RevertRequested)
+            | Message::Update(UpdateMessage::InstallPressed)
+            | Message::Update(UpdateMessage::CheckSet(..))
+            | Message::Link(LinkMessage::Opened(..))
             | Message::WelcomeOnStartupSet(..)
             | Message::Size(..)
-            | Message::TitleBarDragged
-            | Message::TitleBarDoubleClicked
-            | Message::WindowMinimise
-            | Message::ResizeStarted(..)
+            | Message::TitleBar(TitleBarMessage::Dragged)
+            | Message::TitleBar(TitleBarMessage::DoubleClicked)
+            | Message::TitleBar(TitleBarMessage::Minimise)
+            | Message::TitleBar(TitleBarMessage::ResizeStarted(..))
             | Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save | ConfirmChoice::Cancel))
             | Message::Save(SaveMessage::WaitAnswered(_))
             | Message::SpaceMouse(..)
             | Message::SectionToggled(..)
             | Message::PreferencesFolded(..)
-            | Message::StatsToggled
+            | Message::View(ViewMessage::StatsToggled)
             // The rebuild banner's button, pressed (issue 488).
-            | Message::ViewRebuilt
+            | Message::View(ViewMessage::Rebuilt)
             | Message::Outliner(OutlinerMessage::Selected(..))
             | Message::Outliner(OutlinerMessage::VisibilityToggled(..))
             | Message::Outliner(OutlinerMessage::ActiveVisibilityToggled)
@@ -621,9 +625,9 @@ impl Message {
             | Message::Workbench(..)
             | Message::Measure(..)
             | Message::TextureSizeChanged(..)
-            | Message::FlatPaintToggled
-            | Message::ShowPaintToggled
-            | Message::ShowCavityToggled
+            | Message::View(ViewMessage::FlatPaintToggled)
+            | Message::View(ViewMessage::PaintToggled)
+            | Message::View(ViewMessage::CavityToggled)
             | Message::Export(ExportMessage::DetailChanged(..))
             | Message::KeySettingChanged(..)
             | Message::Overhang(..)
@@ -637,15 +641,15 @@ impl Message {
             | Message::Airbrush(..)
             | Message::Coats(..)
             | Message::Decal(DecalMessage::Chosen(..) | DecalMessage::AsStamp(..) | DecalMessage::Soft(..) | DecalMessage::TakeIn | DecalMessage::SlotGiven(..) | DecalMessage::SlotsReset | DecalMessage::NameTyped(..) | DecalMessage::Renamed | DecalMessage::Removed)
-            | Message::PaintTouchChosen(..)
-            | Message::PaintTouchChanged(..)
+            | Message::PaintTouch(PaintTouchMessage::Chosen(..))
+            | Message::PaintTouch(PaintTouchMessage::Changed(..))
             | Message::Mask(MaskMessage::Cleared)
             | Message::Mask(MaskMessage::Inverted)
             | Message::Mask(MaskMessage::AllApplied)
             | Message::Mask(MaskMessage::FilterChosen(..))
             | Message::Mask(MaskMessage::AmountChanged(..))
             | Message::Mask(MaskMessage::AmountReleased)
-            | Message::ToolNumberReleased
+            | Message::Brush(BrushMessage::NumberReleased)
             | Message::Mask(MaskMessage::Generated(..))
             | Message::Mask(MaskMessage::FeatureChanged(..))
             | Message::Mask(MaskMessage::ThicknessChanged(..))

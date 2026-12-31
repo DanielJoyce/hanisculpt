@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
+use crate::app::AddMessage;
 use crate::app::read_room::{ROOMY, ReadRoom};
 use hani_core::testing::{Scratch, same_field};
 use proptest::prelude::*;
@@ -405,7 +406,7 @@ fn what_a_model_costs() {
 fn what_a_model_holds() {
     use crate::app::adding::Insert;
     use crate::app::test_support::{SIZE, answers_of, app_of_its_own, centre_of_viewport, press};
-    use crate::message::{AddMessage, Message, PointerButton, PointerEvent};
+    use crate::message::{Message, PointerButton, PointerEvent};
     let (stl, _, _) = a_bumpy_ball();
     let name = keep_file("Bumpy held.stl", &stl, ROOMY).expect("kept");
     let millis = |since: web_time::Instant| since.elapsed().as_secs_f64() * 1000.0;

@@ -24,7 +24,10 @@ use iced::touch;
 use iced::widget::shader;
 use iced::{Point, Rectangle, Vector};
 
-use crate::app::{MaskMessage, OutlinerMessage, SizingTarget, Tool};
+use crate::app::{
+    BrushMessage, KeysMessage, MaskMessage, OutlinerMessage, SizingTarget, Tool, ViewMessage,
+    WorkspaceMessage,
+};
 use crate::camera::OrbitCamera;
 use crate::message::{Message, PointerButton, PointerEvent, TouchPhase};
 use crate::navcube;
@@ -1081,13 +1084,13 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
             && !alt
             && let Ok(digit) = character.parse::<usize>()
             && let Some(which) =
-                digit.checked_sub(1).and_then(|index| crate::message::Workspace::ALL.get(index))
+                digit.checked_sub(1).and_then(|index| crate::app::Workspace::ALL.get(index))
         {
-            return Some(Message::WorkspaceChosen(*which));
+            return Some(Message::Workspace(WorkspaceMessage::Chosen(*which)));
         }
         // Snip and report: Ctrl and ?, or Ctrl and the slash under it. See `app/snip.rs`.
         if command && !alt && (character == "?" || character == "/") {
-            return Some(Message::Snip(crate::message::SnipMessage::Started));
+            return Some(Message::Snip(crate::app::SnipMessage::Started));
         }
         let undo_chord = command && !alt && character.eq_ignore_ascii_case("z");
         return undo_chord.then_some(if shift { Message::Redo } else { Message::Undo });
@@ -1101,14 +1104,14 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
         && let Some(index) = digit.checked_sub(1)
         && index < KEYED_BRUSHES
     {
-        return Some(Message::LibraryKey(index));
+        return Some(Message::Keys(KeysMessage::Library(index)));
     }
 
     match character.to_ascii_lowercase().as_str() {
         // ZBrush's own keys for these two sliders, taken rather than invented so
         // muscle memory carries over: S is Draw Size, U is Z Intensity.
-        "s" => Some(Message::SizingStarted(SizingTarget::Radius)),
-        "u" => Some(Message::SizingStarted(SizingTarget::Weight)),
+        "s" => Some(Message::Brush(BrushMessage::SizingStarted(SizingTarget::Radius))),
+        "u" => Some(Message::Brush(BrushMessage::SizingStarted(SizingTarget::Weight))),
         // Mask, and `m` rather than `8`. The digits pick from the open
         // workspace's palette or rack (`Hani::library_key`), and making the mask a `BrushKind` would force an arm in five exhaustive
         // matches inside `hani-core` for a variant that must never write the
@@ -1144,21 +1147,21 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
         // `app/studio.rs`.
         // The open mode's palette at the pointer. It was `b`; P for palette
         // since the modes each have one (`docs/WORKSPACES.md`).
-        "p" => Some(Message::Studio(crate::message::StudioMessage::PaletteToggled)),
+        "p" => Some(Message::Studio(crate::app::StudioMessage::PaletteToggled)),
         "h" => Some(Message::Mask(MaskMessage::PeekStarted)),
         // Blender's and Nomad's own key for this, taken rather than invented.
         // It is the one keystroke that recovers ANY camera, however lost, and
         // it is the other half of letting the camera move freely at all.
-        "f" => Some(Message::CameraFramedOnActive),
+        "f" => Some(Message::View(ViewMessage::FramedOnActive)),
         "x" => Some(Message::SymmetryAxisToggled(MirrorAxis::X)),
         "y" => Some(Message::SymmetryAxisToggled(MirrorAxis::Y)),
         "z" => Some(Message::SymmetryAxisToggled(MirrorAxis::Z)),
-        "[" => Some(Message::BrushRadiusScaled(1.0 / RADIUS_STEP)),
-        "]" => Some(Message::BrushRadiusScaled(RADIUS_STEP)),
+        "[" => Some(Message::Brush(BrushMessage::RadiusScaled(1.0 / RADIUS_STEP))),
+        "]" => Some(Message::Brush(BrushMessage::RadiusScaled(RADIUS_STEP))),
         // What the `?` in the title bar does (issue 269). `key_event` sends
         // the key that types it as "?", on any layout. The card of every key is in the Help
         // menu.
-        "?" => Some(Message::Help(crate::message::HelpMessage::Opened)),
+        "?" => Some(Message::Help(crate::app::HelpMessage::Opened)),
         _ => None,
     }
 }
@@ -1185,7 +1188,7 @@ pub(crate) fn acts_while_held(
     match key {
         Key::Character(character) => matches!(
             shortcut(character, modifiers.command(), modifiers.shift(), modifiers.alt()),
-            Some(Message::BrushRadiusScaled(_) | Message::Undo | Message::Redo)
+            Some(Message::Brush(BrushMessage::RadiusScaled(_)) | Message::Undo | Message::Redo)
         ),
         Key::Named(Named::Backspace) => true,
         Key::Named(_) | Key::Unidentified => false,
@@ -2460,7 +2463,7 @@ mod shortcut_tests {
         for index in 0..KEYED_BRUSHES {
             let key = (index + 1).to_string();
             assert!(
-                matches!(press(&key), Some(Message::LibraryKey(chosen)) if chosen == index),
+                matches!(press(&key), Some(Message::Keys(KeysMessage::Library(chosen))) if chosen == index),
                 "key {key} should choose the library's brush {index}"
             );
         }
@@ -2499,10 +2502,10 @@ mod shortcut_tests {
 
     #[test]
     fn the_bracket_keys_scale_the_radius_in_opposite_directions() {
-        let Some(Message::BrushRadiusScaled(down)) = press("[") else {
+        let Some(Message::Brush(BrushMessage::RadiusScaled(down))) = press("[") else {
             panic!("[ did not change the radius");
         };
-        let Some(Message::BrushRadiusScaled(up)) = press("]") else {
+        let Some(Message::Brush(BrushMessage::RadiusScaled(up))) = press("]") else {
             panic!("] did not change the radius");
         };
         assert!(down < 1.0, "[ should shrink the brush");

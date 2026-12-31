@@ -18,9 +18,9 @@
 //! bar ([`Hani::not_kept`]). The store knows what it is owed, so the close asks it and no
 //! feature on it needs a line here.
 //!
-//! **The releases.** A slider's step is sent inside `Message::FieldSet` with
+//! **The releases.** A slider's step is sent inside `FieldMessage::Set` with
 //! `Release::Owed`, and what it owes is held in `Hani::owed` under the
-//! number's key until `Message::FieldReleased` pays it. A number entered
+//! number's key until `FieldMessage::Released` pays it. A number entered
 //! sends `Release::Now`, which pays its release after the value: so an
 //! entered number is written, and makes its one undo entry, as a dragged
 //! one does. A slider pressed and let go without moving owes nothing and
@@ -115,7 +115,56 @@ impl PendingAction {
     }
 }
 
+/// A number's field and its slider, as `ui::number` makes them.
+#[derive(Debug, Clone)]
+pub enum FieldMessage {
+    /// Typing in a number's field, by the field `ui::number` made. Held
+    /// as a draft until it is submitted. See `ui.rs`.
+    Edited(crate::ui::Field, crate::ui::Draft),
+    /// A number's slider moved or its field was submitted: the draft under
+    /// the key goes, and then the message carried is acted on as if it had
+    /// come alone, and then what its release owes is owed or paid.
+    /// `Hani::update` unwraps it before anything else. See `ui.rs`.
+    Set(crate::ui::Field, Box<Message>, crate::ui::Release),
+    /// A number's slider let go: what its steps owe under the key is paid,
+    /// and nothing is done if they owe nothing.
+    Released(crate::ui::Field),
+    /// A field's draft is let go: it did not read as a number, or *Escape*
+    /// was pressed in the field.
+    Dropped(crate::ui::Field),
+}
+
 impl Hani {
+    /// What a message of a number's field does.
+    pub(super) fn field_changed(&mut self, message: FieldMessage) -> Task<Message> {
+        match message {
+            FieldMessage::Edited(key, typed) => {
+                self.drafts.typed(key, typed);
+            }
+            FieldMessage::Dropped(key) => {
+                self.drafts.drop_draft(key);
+            }
+            // Unwrapped in `update` before it reaches here. Kept as arms
+            // rather than `unreachable!`, so a test that dispatches one
+            // directly still sees the message it carries acted on, and what
+            // its release owes paid or owed as `update` would.
+            FieldMessage::Set(key, carried, release) => {
+                let then = self.field_set(key, release);
+                let task = self.dispatch(*carried);
+                return match then {
+                    Some(released) => Task::batch([task, self.dispatch(released)]),
+                    None => task,
+                };
+            }
+            FieldMessage::Released(key) => {
+                if let Some(owed) = self.owed.remove(&key) {
+                    return self.dispatch(owed);
+                }
+            }
+        }
+        Task::none()
+    }
+
     /// A number set under `key`: its draft let go, and what its release
     /// owes held for later or handed back to be paid now.
     pub(super) fn field_set(&mut self, key: Field, release: Release) -> Option<Message> {
@@ -214,10 +263,10 @@ impl Hani {
             return Task::none();
         }
         let own = match message {
-            Message::FieldSet(key, ..)
-            | Message::FieldReleased(key)
-            | Message::FieldEdited(key, _)
-            | Message::FieldDropped(key) => Some(*key),
+            Message::Field(FieldMessage::Set(key, ..))
+            | Message::Field(FieldMessage::Released(key))
+            | Message::Field(FieldMessage::Edited(key, _))
+            | Message::Field(FieldMessage::Dropped(key)) => Some(*key),
             _ => None,
         };
         self.pay_what_is_owed_but(own)

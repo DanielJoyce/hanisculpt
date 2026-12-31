@@ -6,7 +6,6 @@
 use super::status::Status;
 use super::test_support::*;
 use super::*;
-use crate::message::DesignerMessage;
 
 /// The words "could not" decided it: a refusal without them was not coloured
 /// as one, and a success with them would have been.
@@ -24,7 +23,7 @@ fn a_refusal_is_one_however_it_is_worded() {
 #[test]
 fn a_prompt_over_a_refusal_is_not_drawn_as_one() {
     let mut app = app();
-    update(&mut app, Message::Measure(crate::message::MeasureMessage::Armed(true)));
+    update(&mut app, Message::Measure(crate::app::MeasureMessage::Armed(true)));
     app.status = Status::refused("no room for b");
     let (shown, refused) = app.status_line();
     assert!(!shown.is_empty() && shown != "no room for b", "no prompt is up: {shown}");

@@ -60,7 +60,8 @@
 
 use super::picture_in_hand::Bench;
 use super::{DragKind, Hani, Tool};
-use crate::message::{Message, PaintTouch, PointerEvent, Workspace};
+use crate::app::{PaintTouch, PenButtonMessage, Workspace};
+use crate::message::{Message, PointerEvent};
 use hani_core::{BrushDirection, MaskOp};
 
 /// What a stroke is by the keys and the pen, taken at its press and held to
@@ -235,7 +236,9 @@ impl Hani {
         match message {
             Message::Pointer(PointerEvent::Moved { .. }) => true,
             Message::Pointer(PointerEvent::Modifiers { .. }) => stroking,
-            Message::PenButton(button, _) => stroking && self.pen_button_is_a_key(*button),
+            Message::PenButton(PenButtonMessage::Pressed(button, _)) => {
+                stroking && self.pen_button_is_a_key(*button)
+            }
             _ => false,
         }
     }

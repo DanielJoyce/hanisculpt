@@ -283,9 +283,10 @@ pub(super) fn modal_layer<'a>(card: impl Into<Element<'a, Message>>) -> Element<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::OutlinerMessage;
     use crate::app::test_support::escape;
-    use crate::message::{PanelSection, TopMenu};
+    use crate::app::{
+        KeysMessage, OutlinerMessage, PanelSection, TopMenu, Workspace, WorkspaceMessage,
+    };
 
     fn app() -> Hani {
         Hani::with_tablet(crate::tablet::Tablet::inert())
@@ -333,7 +334,7 @@ mod tests {
     fn question_mark_is_help() {
         assert!(matches!(
             crate::viewport::shortcut("?", false, true, false),
-            Some(Message::Help(crate::message::HelpMessage::Opened))
+            Some(Message::Help(crate::app::HelpMessage::Opened))
         ));
         assert!(matches!(
             crate::viewport::shortcut(",", true, false, false),
@@ -366,15 +367,14 @@ mod tests {
     /// brush" in all four (issue 269, item 4).
     #[test]
     fn the_number_keys_line_names_where_they_take_something_up() {
-        use crate::message::Workspace;
         let (_, says) = SHORTCUTS.iter().find(|(key, _)| *key == "1 to 8").expect("the line");
         for workspace in Workspace::ALL {
             let mut app = app();
             app.page = None;
-            update(&mut app, Message::WorkspaceChosen(workspace));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
             let in_hand = |app: &Hani| (app.lit(), app.painting.colour);
             let before = in_hand(&app);
-            update(&mut app, Message::LibraryKey(2));
+            update(&mut app, Message::Keys(KeysMessage::Library(2)));
             let took = in_hand(&app) != before;
             assert_eq!(
                 says.contains(workspace.label()),

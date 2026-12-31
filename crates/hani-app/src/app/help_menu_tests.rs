@@ -7,8 +7,6 @@
 use super::test_support::*;
 use super::*;
 use crate::links::Answer;
-use crate::message::TopMenu;
-use crate::message::{HelpMessage, SnipMessage};
 
 /// The issue message hands the opener the tracker's address, once, and
 /// closes the menu.
@@ -17,7 +15,7 @@ fn the_issue_tracker_is_handed_to_the_opener() {
     let mut app = app();
     drop(crate::links::opened());
     update(&mut app, Message::TopMenuToggled(TopMenu::Help));
-    update(&mut app, Message::IssueOpened);
+    update(&mut app, Message::Link(LinkMessage::Issues));
     assert_eq!(crate::links::opened(), [crate::links::ISSUES]);
     // A pop-up blocked says nothing, so the address is given even when it
     // is opened.
@@ -31,7 +29,7 @@ fn the_issue_tracker_is_handed_to_the_opener() {
 fn where_nothing_opens_it_the_address_is_said() {
     let mut app = app();
     crate::links::opener_answers(Answer::Fails("no handler"));
-    update(&mut app, Message::IssueOpened);
+    update(&mut app, Message::Link(LinkMessage::Issues));
     crate::links::opener_answers(Answer::Opened);
     assert_eq!(crate::links::opened(), [crate::links::ISSUES]);
     let said = format!("nothing would open {} (no handler)", crate::links::ISSUES);
@@ -46,23 +44,28 @@ fn every_road_to_a_link_says_that_it_was_not_opened() {
     use crate::links::{ISSUES, REPOSITORY};
     type Press = fn(&mut Hani) -> Task<Message>;
     let roads: [(&str, Press, &str, &str); 5] = [
-        ("a link", |app| app.update(Message::LinkOpened(REPOSITORY.into())), REPOSITORY, ""),
+        (
+            "a link",
+            |app| app.update(Message::Link(LinkMessage::Opened(REPOSITORY.into()))),
+            REPOSITORY,
+            "",
+        ),
         (
             "Help",
             |app| app.update(Message::Help(HelpMessage::Link(REPOSITORY.into()))),
             REPOSITORY,
             "",
         ),
-        ("the tracker", |app| app.update(Message::IssueOpened), ISSUES, ""),
+        ("the tracker", |app| app.update(Message::Link(LinkMessage::Issues)), ISSUES, ""),
         (
             "a bug report",
             |app| {
-                update(app, Message::BugReportOpened);
+                update(app, Message::BugReport(BugReportMessage::Opened));
                 let typed = std::sync::Arc::new("It broke.".to_string());
                 let paste = iced::widget::text_editor::Edit::Paste(typed);
                 let typing = iced::widget::text_editor::Action::Edit(paste);
-                update(app, Message::BugReportEdited(typing));
-                app.update(Message::BugReportSubmitted)
+                update(app, Message::BugReport(BugReportMessage::Edited(typing)));
+                app.update(Message::BugReport(BugReportMessage::Submitted))
             },
             ISSUES,
             "; the report is on the clipboard",

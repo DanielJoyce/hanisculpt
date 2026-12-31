@@ -67,8 +67,9 @@ use super::refused_tools;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
 use super::status::Status;
 use super::{Drag, DragKind, Hani, Tool};
+use crate::app::SketchMessage;
 use crate::camera::OrbitCamera;
-use crate::message::{Message, PointerButton, RevolveMessage, SketchMessage};
+use crate::message::{Message, PointerButton};
 use crate::sketch::{OpenBeside, Shape, Sketch};
 use crate::theme;
 
@@ -197,6 +198,13 @@ pub(super) fn off_the_axis_at_the_ends(profile: Vec<Vec2>) -> Vec<Vec2> {
 /// A line on the glass reflected across the upright axis at `axis_x`.
 pub(super) fn mirrored(line: &[Vec2], axis_x: f32) -> Vec<Vec2> {
     line.iter().map(|pixel| Vec2::new(2.0 * axis_x - pixel.x, pixel.y)).collect()
+}
+
+/// The revolve's controls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RevolveMessage {
+    /// Put the axis up for a line to be drawn, or away.
+    Armed(bool),
 }
 
 impl Hani {

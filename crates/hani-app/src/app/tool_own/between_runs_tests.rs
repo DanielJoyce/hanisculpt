@@ -28,10 +28,12 @@ use crate::app::test_support::{
     release, update, with_an_update,
 };
 use crate::app::workbench::Piece;
-use crate::app::{ConfirmChoice, DocumentMessage, ImportPayload, MIN_STRENGTH, SaveMessage};
-use crate::message::{
-    DockTab, KeepMessage, Message, PaintTouch, Rail, StudioMessage, WorkbenchMessage, Workspace,
+use crate::app::{
+    BrushMessage, ConfirmChoice, DockTab, DocumentMessage, FieldMessage, ImportPayload,
+    MIN_STRENGTH, PaintTouch, PaintTouchMessage, Rail, SaveMessage, StudioMessage, TitleBarMessage,
+    UpdateMessage, WorkbenchMessage, Workspace, WorkspaceMessage,
 };
+use crate::message::{KeepMessage, Message};
 use crate::paths::Places;
 use crate::ui::Release;
 
@@ -47,16 +49,19 @@ fn started(places: Places) -> Hani {
 /// The window closed, and the application started again.
 fn again(mut app: Hani) -> Hani {
     app.unsaved = false;
-    update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+    update(
+        &mut app,
+        Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+    );
     let places = app.places.clone();
     drop(app);
     started(places)
 }
 
 fn brush(app: &mut Hani, kind: BrushKind) {
-    update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     update(app, Message::RailChosen(Rail::Brush));
-    update(app, Message::BrushKindChanged(kind));
+    update(app, Message::Brush(BrushMessage::Kind(kind)));
 }
 
 fn file(app: &Hani) -> PathBuf {
@@ -126,16 +131,16 @@ fn set(app: Hani, row: Row, numbers: (f32, f32, usize, f32)) -> Hani {
     let mut app = set_up_in(app, row);
     // By way of another size: a number set to what it is already is no change,
     // and a tool with none is only taken up.
-    update(&mut app, Message::BrushRadiusChanged(if radius > 5.0 { 1.0 } else { 9.0 }));
-    update(&mut app, Message::BrushRadiusChanged(radius));
+    update(&mut app, Message::Brush(BrushMessage::Radius(if radius > 5.0 { 1.0 } else { 9.0 })));
+    update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
     // A share of the way its slider goes, which is all a control can send.
     let spec = app.strength_spec();
     let strength = spec.least() + share * (spec.most() - spec.least());
-    update(&mut app, Message::BrushStrengthChanged(strength));
+    update(&mut app, Message::Brush(BrushMessage::Strength(strength)));
     update(
         &mut app,
         match FalloffCurve::ALL.get(shape) {
-            Some(curve) => Message::FalloffChanged(*curve),
+            Some(curve) => Message::Brush(BrushMessage::Falloff(*curve)),
             None => Message::Studio(StudioMessage::RoundChosen),
         },
     );
@@ -167,8 +172,8 @@ fn every_tool_comes_back_as_it_was_left() {
     // And the paint brush in Sculpt, which is not the one in Paint.
     back_to_draw(&mut app);
     update(&mut app, Message::RailChosen(Rail::Paint));
-    update(&mut app, Message::BrushRadiusChanged(9.0));
-    update(&mut app, Message::BrushStrengthChanged(0.77));
+    update(&mut app, Message::Brush(BrushMessage::Radius(9.0)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.77)));
     let before = app.every_own();
     let of_brushes = |bench| Owner::Paint(bench, PaintTouch::Loaded);
     let [here, there] =
@@ -224,7 +229,7 @@ impl Sculpts {
         let kept = Self { folder: Scratch::new(name) };
         for (path, size) in [kept.first(), kept.second()].into_iter().zip(OF_THE_VIEW) {
             let mut app = app_of_its_own();
-            update(&mut app, Message::BrushRadiusChanged(size));
+            update(&mut app, Message::Brush(BrushMessage::Radius(size)));
             app.save_project(&path);
             assert!(path.exists(), "the fixture saved nothing: {}", app.status);
         }
@@ -253,9 +258,14 @@ const TOOLS: [BrushKind; 3] = [BrushKind::Clay, BrushKind::Smooth, BrushKind::Dr
 fn work(app: &mut Hani, by: f32) {
     for (at, kind) in TOOLS.into_iter().enumerate() {
         brush(app, kind);
-        update(app, Message::BrushRadiusChanged(1.0 + at as f32 + by));
-        update(app, Message::BrushStrengthChanged(0.2 + 0.1 * at as f32));
-        update(app, Message::FalloffChanged([FalloffCurve::Sharp, FalloffCurve::Linear][at % 2]));
+        update(app, Message::Brush(BrushMessage::Radius(1.0 + at as f32 + by)));
+        update(app, Message::Brush(BrushMessage::Strength(0.2 + 0.1 * at as f32)));
+        update(
+            app,
+            Message::Brush(BrushMessage::Falloff(
+                [FalloffCurve::Sharp, FalloffCurve::Linear][at % 2],
+            )),
+        );
     }
 }
 
@@ -423,7 +433,7 @@ fn a_run_that_sets_no_size_leaves_the_sculpt_its_sizes() {
             "another tool taken up and its strength set",
             |app, _| {
                 brush(app, BrushKind::Inflate);
-                update(app, Message::BrushStrengthChanged(0.33));
+                update(app, Message::Brush(BrushMessage::Strength(0.33)));
             },
             LEFT,
         ),
@@ -431,7 +441,7 @@ fn a_run_that_sets_no_size_leaves_the_sculpt_its_sizes() {
             "a size",
             |app, _| {
                 brush(app, BrushKind::Clay);
-                update(app, Message::BrushRadiusChanged(8.0));
+                update(app, Message::Brush(BrushMessage::Radius(8.0)));
             },
             [OF_THE_VIEW[0]; 3],
         ),
@@ -473,9 +483,9 @@ fn a_tool_only_worked_with_is_as_it_was_left_in_the_next_run() {
             let mut app = started(Places::of_its_own("588-worked-with-own"));
             open(&mut app, &kept.first());
             brush(&mut app, BrushKind::Clay);
-            update(&mut app, Message::BrushRadiusChanged(8.0));
-            update(&mut app, Message::BrushStrengthChanged(0.6));
-            update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));
+            update(&mut app, Message::Brush(BrushMessage::Radius(8.0)));
+            update(&mut app, Message::Brush(BrushMessage::Strength(0.6)));
+            update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Sharp)));
             pick(&mut app);
             press(&mut app, centre_of_viewport());
             release(&mut app);
@@ -501,7 +511,7 @@ fn a_tool_taken_up_while_the_sizes_are_owed_has_its_place_among_them() {
     let in_its_place = file(&app);
     std::fs::create_dir_all(&in_its_place).expect("a folder");
     brush(&mut app, BrushKind::Clay);
-    update(&mut app, Message::BrushRadiusChanged(2.0));
+    update(&mut app, Message::Brush(BrushMessage::Radius(2.0)));
     assert!(app.settings.is_owed(&crate::settings::TOOL_SIZES), "it was written");
     brush(&mut app, BrushKind::Smooth);
     std::fs::remove_dir(&in_its_place).expect("nothing in it");
@@ -565,7 +575,7 @@ fn a_size_set_on_the_ball_goes_to_no_sculpt() {
         work(&mut app, 0.0);
         let mut app = again(app);
         brush(&mut app, BrushKind::Inflate);
-        update(&mut app, Message::BrushRadiusChanged(8.0));
+        update(&mut app, Message::Brush(BrushMessage::Radius(8.0)));
         if a_run_later {
             app = again(app);
             assert_eq!(app.own(Owner::Brush(BrushKind::Inflate)).radius, 8.0, "on the ball");
@@ -587,7 +597,7 @@ fn a_size_set_on_the_workbench_is_the_sculpts_behind_it() {
     let mut app = started(Places::of_its_own("588-bench-own"));
     open(&mut app, &kept.first());
     update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
-    update(&mut app, Message::BrushRadiusChanged(1.5));
+    update(&mut app, Message::Brush(BrushMessage::Radius(1.5)));
     assert!(app.on_the_bench());
     // Not closed, which leaves the bench first.
     let mut app = started(app.places.clone());
@@ -648,7 +658,7 @@ fn a_tool_whose_size_is_gone_starts_at_the_size_in_hand_a_run_later() {
     app.unsaved = false;
     update(&mut app, Message::Document(DocumentMessage::NewSculpt));
     let mut app = again(app);
-    update(&mut app, Message::BrushRadiusChanged(7.0));
+    update(&mut app, Message::Brush(BrushMessage::Radius(7.0)));
     assert_eq!(sizes(&mut app, "a run later"), [7.0; 3]);
 }
 
@@ -662,9 +672,9 @@ fn a_size_that_comes_back_with_its_sculpt_is_no_change_of_the_brush() {
     open(&mut app, &kept.first());
     // Plain Clay is left at one size, and a kept brush of its kind has another.
     brush(&mut app, BrushKind::Clay);
-    update(&mut app, Message::BrushRadiusChanged(1.0));
+    update(&mut app, Message::Brush(BrushMessage::Radius(1.0)));
     keep_as(&mut app, "My clay");
-    update(&mut app, Message::BrushRadiusChanged(5.0));
+    update(&mut app, Message::Brush(BrushMessage::Radius(5.0)));
     update(&mut app, Message::Keep(KeepMessage::Save));
     let mut app = again(app);
     take(&mut app, "My clay");
@@ -737,7 +747,7 @@ fn sizes_left_with_scale_with_model_on_are_there_in_the_next_run() {
     // The first of them is not the size of the ball of a start.
     let mut large = app_of_its_own();
     grown(&mut large, 1.5);
-    update(&mut large, Message::BrushRadiusChanged(OF_THE_VIEW[0]));
+    update(&mut large, Message::Brush(BrushMessage::Radius(OF_THE_VIEW[0])));
     large.save_project(&kept.first());
     for (case, does, all) in cases {
         let mut app = started(Places::of_its_own("588-scaled-own"));
@@ -809,7 +819,10 @@ fn a_start_and_a_close_write_nothing() {
             path
         });
         app.unsaved = asks;
-        update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+        update(
+            &mut app,
+            Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+        );
         if asks {
             assert!(app.confirm.is_some(), "it did not ask");
             update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
@@ -843,9 +856,9 @@ fn the_save_that_answers_a_close_says_whose_the_sizes_are() {
         let id = iced::window::Id::unique();
         if restarts {
             app.restart.install = Install::UnderWay { name: "build 2".to_string() };
-            update(&mut app, Message::UpdateInstalled(id, Ok(2)));
+            update(&mut app, Message::Update(UpdateMessage::Installed(id, Ok(2))));
         } else {
-            update(&mut app, Message::CloseRequested(id));
+            update(&mut app, Message::TitleBar(TitleBarMessage::CloseRequested(id)));
         }
         assert!(app.confirm.is_some(), "it did not ask: {}", app.status);
         update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save)));
@@ -916,7 +929,7 @@ fn a_file_with_nonsense_in_it() {
     brush(&mut app, BrushKind::Clay);
     assert_eq!(app.brush.radius, app.fitted(f32::MAX));
 
-    update(&mut app, Message::BrushRadiusChanged(1.5));
+    update(&mut app, Message::Brush(BrushMessage::Radius(1.5)));
     let text = written(&app);
     for kept in ["brush.twist:3", "brush.twist.falloff = Sharp", "finch = 3"] {
         assert!(text.contains(kept), "{kept} is gone:\n{text}");
@@ -928,7 +941,7 @@ fn a_file_with_nonsense_in_it() {
     let mut app = again(app);
     open(&mut app, &kept.first());
     brush(&mut app, BrushKind::Clay);
-    update(&mut app, Message::BrushRadiusChanged(1.25));
+    update(&mut app, Message::Brush(BrushMessage::Radius(1.25)));
     let text = written(&app);
     assert!(text.contains("brush.clay:1.25") && text.contains("brush.twist:3"), "{text}");
     // They were of that sculpt, and another has none.
@@ -981,10 +994,10 @@ fn a_tool_with_a_line_has_only_what_is_set_written() {
     assert_eq!(of_the_others(&app), kept);
     for kind in [BrushKind::Draw, BrushKind::Clay] {
         brush(&mut app, kind);
-        update(&mut app, Message::BrushStrengthChanged(0.31));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.31)));
     }
     update(&mut app, Message::RailChosen(Rail::Mask));
-    update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));
+    update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Sharp)));
     let text = of_the_others(&again(app));
     let lines = "brush.draw.strength = 0.31\nbrush.clay.strength = 0.31\nmask.falloff = Sharp\n";
     assert_eq!(text, format!("{kept}{lines}"));
@@ -996,12 +1009,12 @@ fn a_tool_with_a_line_has_only_what_is_set_written() {
 #[test]
 fn a_tool_set_for_the_first_time_is_kept_whole() {
     let mut app = started(Places::of_its_own("588-whole"));
-    update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));
+    update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Sharp)));
     brush(&mut app, BrushKind::Clay);
     assert_eq!(app.brush.falloff, FalloffCurve::Sharp);
-    update(&mut app, Message::BrushStrengthChanged(0.31));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.31)));
     brush(&mut app, BrushKind::Draw);
-    update(&mut app, Message::FalloffChanged(FalloffCurve::Linear));
+    update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Linear)));
     let mut app = again(app);
     brush(&mut app, BrushKind::Clay);
     assert_eq!((app.brush.falloff, app.brush.strength), (FalloffCurve::Sharp, 0.31));
@@ -1024,11 +1037,11 @@ fn a_file_of_a_later_format_is_left_alone() {
 
 /// What a number's slider sends for a step: the step, and its release owed.
 fn step(key: &'static str, step: Message) -> Message {
-    Message::FieldSet(
+    Message::Field(FieldMessage::Set(
         key.into(),
         Box::new(step),
-        Release::Owed(Box::new(Message::ToolNumberReleased)),
-    )
+        Release::Owed(Box::new(Message::Brush(BrushMessage::NumberReleased))),
+    ))
 }
 
 /// The file is written once a slider, a drag of S or a value entered is done,
@@ -1040,22 +1053,31 @@ fn the_file_is_written_when_a_change_is_finished() {
     brush(&mut app, BrushKind::Clay);
     let mut last = written(&app);
     for (key, moves) in [
-        (RADIUS_KEY, [Message::BrushRadiusChanged(2.0), Message::BrushRadiusChanged(2.5)]),
-        (STRENGTH_KEY, [Message::BrushStrengthChanged(0.3), Message::BrushStrengthChanged(0.35)]),
+        (
+            RADIUS_KEY,
+            [Message::Brush(BrushMessage::Radius(2.0)), Message::Brush(BrushMessage::Radius(2.5))],
+        ),
+        (
+            STRENGTH_KEY,
+            [
+                Message::Brush(BrushMessage::Strength(0.3)),
+                Message::Brush(BrushMessage::Strength(0.35)),
+            ],
+        ),
     ] {
         for moved in moves {
             update(&mut app, step(key, moved));
             update(&mut app, Message::Frame);
             assert_eq!(written(&app), last, "{key}: a step wrote");
         }
-        update(&mut app, Message::FieldReleased(key.into()));
+        update(&mut app, Message::Field(FieldMessage::Released(key.into())));
         let now = written(&app);
         assert_ne!(now, last, "{key} let go was not written");
         assert_eq!(app.settings_due(), None, "{key} is to be written twice");
         last = now;
     }
     // A stroke pays what a wheel over a slider owes, and waits for no disk.
-    update(&mut app, step(RADIUS_KEY, Message::BrushRadiusChanged(3.0)));
+    update(&mut app, step(RADIUS_KEY, Message::Brush(BrushMessage::Radius(3.0))));
     press(&mut app, centre_of_viewport());
     release(&mut app);
     assert_eq!(app.brush.radius, 3.0);
@@ -1111,7 +1133,7 @@ fn a_tool_only_taken_up_is_written_once_it_is_still() {
         if other_copy {
             let mut other = started(app.places.clone());
             brush(&mut other, BrushKind::Smooth);
-            update(&mut other, Message::BrushStrengthChanged(0.15));
+            update(&mut other, Message::Brush(BrushMessage::Strength(0.15)));
         }
         still(&mut app);
         let own = numbers(app.places.clone());
@@ -1166,7 +1188,7 @@ fn a_close_gives_the_sizes_the_name_the_sculpt_was_saved_under() {
 #[test]
 fn each_slider_of_a_tools_numbers_owes_a_release() {
     let mut app = started(Places::of_its_own("588-owes"));
-    app.expanded = [true; crate::message::PanelSection::ALL.len()];
+    app.expanded = [true; crate::app::PanelSection::ALL.len()];
     let drawn = crate::ui::numbers_drawn_by(|| {
         (app.context_bar_items(), app.dock_blocks(app.desk.now, DockTab::Tool))
     });
@@ -1186,11 +1208,17 @@ fn two_copies_keep_what_each_changed() {
     let mut one = again(app);
     let mut two = started(one.places.clone());
     brush(&mut one, BrushKind::Clay);
-    update(&mut one, Message::BrushStrengthChanged(0.71));
+    update(&mut one, Message::Brush(BrushMessage::Strength(0.71)));
     brush(&mut two, BrushKind::Smooth);
-    update(&mut two, Message::BrushStrengthChanged(0.61));
-    update(&mut one, Message::CloseRequested(iced::window::Id::unique()));
-    update(&mut two, Message::CloseRequested(iced::window::Id::unique()));
+    update(&mut two, Message::Brush(BrushMessage::Strength(0.61)));
+    update(
+        &mut one,
+        Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+    );
+    update(
+        &mut two,
+        Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+    );
     let app = started(two.places.clone());
     let strength = |kind| app.own(Owner::Brush(kind)).strength;
     assert_eq!((strength(BrushKind::Clay), strength(BrushKind::Smooth)), (0.71, 0.61));
@@ -1201,10 +1229,13 @@ fn two_copies_keep_what_each_changed() {
     for copy in [&mut one, &mut two, &mut idle] {
         brush(copy, BrushKind::Clay);
     }
-    update(&mut one, Message::BrushStrengthChanged(0.51));
-    update(&mut two, Message::FalloffChanged(FalloffCurve::Wide));
+    update(&mut one, Message::Brush(BrushMessage::Strength(0.51)));
+    update(&mut two, Message::Brush(BrushMessage::Falloff(FalloffCurve::Wide)));
     for mut copy in [one, two, idle] {
-        update(&mut copy, Message::CloseRequested(iced::window::Id::unique()));
+        update(
+            &mut copy,
+            Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+        );
     }
     let clay = started(app.places.clone()).own(Owner::Brush(BrushKind::Clay));
     assert_eq!((clay.strength, clay.falloff), (0.51, FalloffCurve::Wide));
@@ -1225,13 +1256,16 @@ fn copies_that_take_up_a_new_tool_keep_what_each_set() {
             brush(copy, BrushKind::Clay);
             match at {
                 0 => {
-                    update(copy, Message::BrushRadiusChanged(2.0));
-                    update(copy, Message::BrushStrengthChanged(0.71));
+                    update(copy, Message::Brush(BrushMessage::Radius(2.0)));
+                    update(copy, Message::Brush(BrushMessage::Strength(0.71)));
                 }
-                1 => update(copy, Message::FalloffChanged(FalloffCurve::Wide)),
+                1 => update(copy, Message::Brush(BrushMessage::Falloff(FalloffCurve::Wide))),
                 _ => brush(copy, BrushKind::Smooth),
             }
-            update(copy, Message::CloseRequested(iced::window::Id::unique()));
+            update(
+                copy,
+                Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+            );
         }
         let next = started(places);
         let clay = next.own(Owner::Brush(BrushKind::Clay));
@@ -1249,7 +1283,10 @@ fn copies_that_take_up_a_new_tool_keep_what_each_set() {
 fn an_application_that_read_none_writes_none() {
     let mut app = app_of_its_own();
     work(&mut app, 0.0);
-    update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+    update(
+        &mut app,
+        Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+    );
     assert_eq!(written(&app), "");
 }
 
@@ -1270,7 +1307,10 @@ fn a_replay_and_a_recording_start_as_the_palette_has_it() {
         app.tools_at_start(|key| (key == asked).then(|| "strokes.txt".into()));
         assert_eq!(app.own(draw), bare.own(draw), "{asked}");
         work(&mut app, 4.0);
-        update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+        update(
+            &mut app,
+            Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+        );
         assert_eq!(written(&app), text, "{asked}");
     }
 }
@@ -1287,22 +1327,22 @@ fn a_kept_brush_in_hand_leaves_the_plain_tool_as_it_was() {
     ];
     for (case, leave) in left_by.into_iter().enumerate() {
         let mut app = started(Places::of_its_own("588-mine"));
-        update(&mut app, Message::BrushRadiusChanged(5.0));
-        update(&mut app, Message::BrushStrengthChanged(0.8));
-        update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));
+        update(&mut app, Message::Brush(BrushMessage::Radius(5.0)));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.8)));
+        update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Sharp)));
         update(&mut app, Message::Studio(StudioMessage::PlateauChanged(0.4)));
         keep_as(&mut app, "My draw");
         take(&mut app, "Draw");
-        update(&mut app, Message::BrushRadiusChanged(1.5));
-        update(&mut app, Message::BrushStrengthChanged(0.33));
-        update(&mut app, Message::FalloffChanged(FalloffCurve::Smooth));
+        update(&mut app, Message::Brush(BrushMessage::Radius(1.5)));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.33)));
+        update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Smooth)));
         update(&mut app, Message::Studio(StudioMessage::PlateauChanged(0.0)));
         update(&mut app, Message::Keep(KeepMessage::Save));
         take(&mut app, "My draw");
         assert_eq!((app.brush.radius, app.brush.strength), (5.0, 0.8));
         // Changed in hand, which is the kept brush's change and not Draw's.
-        update(&mut app, Message::BrushStrengthChanged(0.7));
-        update(&mut app, Message::BrushRadiusChanged(6.0));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.7)));
+        update(&mut app, Message::Brush(BrushMessage::Radius(6.0)));
         leave(&mut app);
         let app = again(app);
         let taken = app.taken_up().expect("Draw");
@@ -1320,22 +1360,22 @@ fn a_kept_brush_in_hand_leaves_the_plain_tool_as_it_was() {
 fn a_kept_brush_is_itself_in_the_next_run() {
     let mut app = started(Places::of_its_own("588-kept-brush"));
     brush(&mut app, BrushKind::Clay);
-    update(&mut app, Message::BrushRadiusChanged(2.5));
-    update(&mut app, Message::BrushStrengthChanged(0.42));
+    update(&mut app, Message::Brush(BrushMessage::Radius(2.5)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.42)));
     update(&mut app, Message::Studio(StudioMessage::RoundChosen));
     keep_as(&mut app, "My clay");
-    update(&mut app, Message::BrushStrengthChanged(0.77));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.77)));
     update(&mut app, Message::Keep(KeepMessage::Save));
     update(&mut app, Message::RailChosen(Rail::Mask));
-    update(&mut app, Message::BrushStrengthChanged(0.9));
-    update(&mut app, Message::FalloffChanged(FalloffCurve::Wide));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.9)));
+    update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Wide)));
     let mut app = again(app);
     let clay = (Profile { shape: Shape::Round, plateau: 0.0 }, 0.42);
     assert_eq!(app.own(Owner::Brush(BrushKind::Clay)).radius, 2.5);
     assert_eq!(shares(&app, Owner::Brush(BrushKind::Clay)), clay);
     // Its family's own button takes Clay up; the palette, the kept brush.
     brush(&mut app, BrushKind::Clay);
-    update(&mut app, Message::BrushStrengthChanged(0.11));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.11)));
     take(&mut app, "My clay");
     let taken = app.taken_up().expect("a kept brush");
     assert_eq!((taken.preset.name.as_str(), taken.changed), ("My clay", false));
@@ -1354,18 +1394,18 @@ fn the_tool_in_hand_at_a_start_is_as_it_was_left() {
     let mut app = started(Places::of_its_own("588-in-hand"));
     assert!(!in_hand(&app).2, "a first start says its brush is changed");
     // The palette's Draw says no size and no strength.
-    update(&mut app, Message::BrushRadiusChanged(2.5));
-    update(&mut app, Message::BrushStrengthChanged(0.13));
+    update(&mut app, Message::Brush(BrushMessage::Radius(2.5)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.13)));
     let mut app = again(app);
     assert_eq!(in_hand(&app), (2.5, 0.13, false));
     // And kept at another, it says both.
-    update(&mut app, Message::BrushRadiusChanged(1.5));
-    update(&mut app, Message::BrushStrengthChanged(0.33));
+    update(&mut app, Message::Brush(BrushMessage::Radius(1.5)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.33)));
     update(&mut app, Message::Keep(KeepMessage::Save));
     let mut app = again(app);
     assert_eq!(in_hand(&app), (1.5, 0.33, false));
-    update(&mut app, Message::BrushRadiusChanged(3.5));
-    update(&mut app, Message::BrushStrengthChanged(0.23));
+    update(&mut app, Message::Brush(BrushMessage::Radius(3.5)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.23)));
     let mut app = again(app);
     assert_eq!(in_hand(&app), (3.5, 0.23, true));
     update(&mut app, Message::Keep(KeepMessage::Revert));
@@ -1413,7 +1453,7 @@ fn a_tool_has_a_row_for_what_its_controls_set() {
     for touch in PaintTouch::ALL {
         let mut app = started(Places::of_its_own("588-controls-here"));
         update(&mut app, Message::RailChosen(Rail::Paint));
-        update(&mut app, Message::PaintTouchChosen(touch));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
         meet(&app);
     }
     for owner in Owner::every() {

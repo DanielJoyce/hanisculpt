@@ -45,7 +45,7 @@ use web_time::Instant;
 use super::Hani;
 use super::cards::{Reply, question_card};
 use super::saving::{self, WaitedFor};
-use crate::app::{ConfirmChoice, SaveMessage};
+use crate::app::{ConfirmChoice, SaveMessage, TitleBarMessage, UpdateMessage};
 use crate::message::Message;
 use crate::theme;
 
@@ -132,9 +132,9 @@ impl Hani {
     /// The window that `message` closes once no save is under way.
     pub(super) fn window_closed_by(&self, message: &Message) -> Option<Id> {
         match message {
-            Message::CloseRequested(id)
-            | Message::UpdateInstallRequested(id)
-            | Message::UpdateInstalled(id, _) => Some(*id),
+            Message::TitleBar(TitleBarMessage::CloseRequested(id))
+            | Message::Update(UpdateMessage::InstallRequested(id))
+            | Message::Update(UpdateMessage::Installed(id, _)) => Some(*id),
             Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)) => {
                 self.window_the_prompt_closes()
             }

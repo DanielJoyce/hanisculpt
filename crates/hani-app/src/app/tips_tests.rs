@@ -12,9 +12,6 @@ use super::takes::takes_tests::{every_row, set_up_in};
 use super::test_support::*;
 use super::top_card::TopCard;
 use super::*;
-use crate::message::{
-    DockTab, RackMessage, RevolveMessage, StudioMessage, TopMenu, WorkbenchMessage, Workspace,
-};
 
 /// Every screen: each tool with each tab of its dock, either card at the
 /// pointer, each menu of the bar and each card over the interface. Not every
@@ -29,7 +26,7 @@ fn on_every_screen(mut look: impl FnMut(&str, &Hani)) {
     for row in every_row() {
         let mut app = set_up_in(new(), row);
         for tab in DockTab::ALL {
-            update(&mut app, Message::DockTabChosen(tab));
+            update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(tab)));
             look(&format!("{row:?}, {tab:?}"), &app);
         }
         let at = Vec2::new(400.0, 300.0);
@@ -63,7 +60,7 @@ fn on_every_screen(mut look: impl FnMut(&str, &Hani)) {
     let mut app = app_of_its_own_over(6.0);
     app.page = None;
     let hold = super::exporting::exporting_tests::held_export(&mut app, ExportFormat::Stl, &folder);
-    update(&mut app, Message::CloseRequested(the_window()));
+    update(&mut app, Message::TitleBar(TitleBarMessage::CloseRequested(the_window())));
     app.offer_to_go_on(web_time::Instant::now() + super::save_waits::PATIENCE);
     assert_eq!(app.top_card_drawn().map(|(card, _)| card), Some(TopCard::StillSaving));
     look("StillSaving", &app);
@@ -73,7 +70,7 @@ fn on_every_screen(mut look: impl FnMut(&str, &Hani)) {
     // the workbench, a ring round a part, the revolve's axis.
     let combined = |app: &mut Hani| {
         let workspace = app.desk.now;
-        update(app, Message::WorkspaceChosen(Workspace::Transform));
+        update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         update(
             app,
             Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
@@ -83,7 +80,7 @@ fn on_every_screen(mut look: impl FnMut(&str, &Hani)) {
         update(app, below);
         let folder = app.doc.nodes().iter().find(|node| !node.is_body()).expect(&app.status).id;
         update(app, Message::Boolean(BooleanMessage::Joins(folder)));
-        update(app, Message::WorkspaceChosen(workspace));
+        update(app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
     };
     type State<'a> = (&'a str, &'a dyn Fn(&mut Hani));
     let states: [State; 7] = [
@@ -95,7 +92,7 @@ fn on_every_screen(mut look: impl FnMut(&str, &Hani)) {
             update(app, Message::Rack(RackMessage::Searching));
         }),
         ("a brush's key", &|app| {
-            update(app, Message::KeyMenuOpened(0));
+            update(app, Message::Keys(KeysMessage::MenuOpened(0)));
             app.stats_open = true;
         }),
         ("a brush to add", &|app| {
@@ -105,17 +102,17 @@ fn on_every_screen(mut look: impl FnMut(&str, &Hani)) {
             update(app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
         }),
         ("the revolve's axis", &|app| {
-            update(app, Message::WorkspaceChosen(Workspace::Transform));
+            update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
             update(app, Message::Revolve(RevolveMessage::Armed(true)));
         }),
     ];
     for (name, state) in states {
         for workspace in Workspace::ALL {
             let mut app = new();
-            update(&mut app, Message::WorkspaceChosen(workspace));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
             state(&mut app);
             for tab in DockTab::ALL {
-                update(&mut app, Message::DockTabChosen(tab));
+                update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(tab)));
                 look(&format!("{name}, {workspace:?}, {tab:?}"), &app);
             }
         }
