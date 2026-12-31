@@ -535,6 +535,7 @@ fn a_sculpt_is_one_by_whatever_road_it_is_opened() {
     let round = kept.folder.join("within").join("..").join("first.hani");
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut roads = vec![round];
+    #[cfg(unix)]
     let links = Scratch::new("588-links");
     #[cfg(unix)]
     for (name, to) in [("folder", kept.folder.join("")), ("link.hani", kept.first())] {
