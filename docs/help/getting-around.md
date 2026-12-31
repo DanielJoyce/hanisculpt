@@ -493,10 +493,13 @@ as it was. A number typed and not entered is not in use yet.
   - With **Ctrl** held when the line is finished, it masks instead of
     cutting. It never parts a body in two.
   - The status line says the shape, how many bricks were cut and how
-    deep, and how many loose pieces the cut left.
+    deep, and how many loose pieces the cut left. A crumb the cut leaves
+    by itself, of 64 voxels or fewer, goes with it and is not counted,
+    unless the mask protects it. What lay loose already stays, if the cut
+    did not touch it.
 - **Part**, in Transform (**C**, or its button on the rail), parts a body
-  and takes nothing away. Choose **Ring** or **Line** on the bar over the
-  view or in PART:
+  and takes nothing away but such crumbs. Choose **Ring** or **Line** on
+  the bar over the view or in PART:
   - with **Ring**, drag a ring round an arm, a head or a spur; a cut is
     fitted at its narrowest place and drawn as a band on the surface.
     Drag its handles to slide and tilt it, and the points on the band to

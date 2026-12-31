@@ -112,7 +112,8 @@ These stand, and `app/cutting.rs` is where each is done:
   went through*.
 - **Loose pieces are counted** after a cut (`CutAway::loose_pieces`, within a
   ceiling of bricks set from its measured cost) and appended to the status
-  line: *, 2 loose pieces*.
+  line: *, 2 loose pieces*. The crumbs it left, pieces of 64 voxels or fewer,
+  are off the body by then (issue 400, `cut/crumbs.rs`), and nothing says so.
 - **What the status line says, in this order**: the mask that blocked the
   cut and the body it is on; *the cut crossed 3 bodies and found nothing to
   remove*; *the cut missed the model*; and on success *cut 812 bricks*, with
@@ -507,16 +508,17 @@ cut), rewritten. Where it went otherwise than written here:
   The review measured the first round's fit 41.9 px astray at a square
   corner.
 - The loose pieces the review counted (44 after a U across the ball, 6
-  after a C) were looked for again: the U leaves none. The C leaves pieces
+  after a C) were looked for again: the U leaves none. The C left pieces
   of 5, 1, 1, 1 and 1 voxels on the ball's far surface along the straight
-  line through its ends, and a Line drawn there, one plane, leaves the very
-  same, so they are the plane's where it grazes the surface, not the
-  sketch's. A U whose ends are past the ball leaves the ball's sides beyond
-  its arms (3461 and 1967 voxels) and six fragments of their rims: outside
-  the U and below the straight line through its ends, so the rule keeps
-  them, and nothing joins them to the body below the U.
-  `the_pieces_an_open_line_leaves_are_the_planes_or_the_rules` pins all
-  three.
+  line through its ends, and so did a Line drawn there, one plane: they are
+  the plane's where it grazes the surface, not the sketch's. Such crumbs go
+  with the cut since issue 400
+  (`a_cut_leaves_no_crumbs_and_says_nothing_of_them`). A U whose ends are
+  past the ball leaves the ball's sides beyond its arms (3464 and 1967
+  voxels): outside the U and below the straight line through its ends, so
+  the rule keeps them, and nothing joins them to the body below the U. The
+  six fragments of their rims were crumbs
+  (`the_sides_a_u_leaves_stay_and_their_rims_go`).
 - Flip on a closed shape takes its outside, which always goes through:
   Through is greyed while Flip is on, and for a Line, and not hidden. Flip
   has no key: F is Frame. It is off each time the cut is taken up.

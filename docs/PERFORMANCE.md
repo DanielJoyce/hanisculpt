@@ -7378,6 +7378,31 @@ half the time a merge says 45 to 49 per cent, a drawn cut 48 to 53, a revolve 47
 to 51 and a straight cut 79, whose cutting is quicker than the drawn one's and
 is weighed with it.
 
+### The crumbs a cut leaves, taken off with it (issue 400, 2026-12-31)
+
+Not a change made for speed: a cut now looks for the pieces of 64 voxels or
+fewer that it made and takes them off (`cut/crumbs.rs`), in the bricks it
+changed and those beside them, beside the window with the rest of the cut.
+`what_a_sketched_cut_costs`, release, one build with the step switched off and
+on in turn, two runs of each, the worst of three cuts; 12 threads, load 6.9 to
+8.4. The step's own time is by a timer put in by hand and not kept, all six
+cuts:
+
+| Drawn | In place without, ms | In place with, ms | The step, ms |
+|---|---:|---:|---:|
+| A straight line | 36, 39 | 41, 41 | 1.9 to 5.8 |
+| The bowed drag | 43, 43 | 46, 56 | 2.2 to 6.4 |
+| A loop, to its depth | 57, 61 | 75, 48 | 2.6 to 9.2 |
+| The same loop, through | 80, 45 | 60, 59 | 2.6 to 7.7 |
+| A jagged loop of 4001 points, to its depth | 212, 221 | 248, 255 | 16 to 43 |
+| A jagged open line of 3600 | 563, 590 | 573, 554 | 18 to 44 |
+| A slanting hatch of 80 strokes, through | 667, 685 | 715, 737 | 69 to 84 |
+
+The last three left 3606, 5370 and 39987 loose pieces, and leave 0, 0 and 15.
+The release is what it was, 0.7 to 4.9 ms of the first four with and without.
+On one thread the step is 5.5 to 12 ms of the first four and 132 to 150 of the
+hatch, whose cut is then 2.3 s.
+
 ### A sketched cut's release, measured as the window sends it (issue 397, 2026-12-31)
 
 Not a change made for speed: the section above took the cut and the count of

@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8d05337199afc688f18d7ebf1204e91d836cf21dd3be8a9fd7847f891c9c858b # shrinks to blocks = [([0, 0, 0], [1, 1, 1]), ([0, 6, 9], [19, 8, 32])], cuts = [([0, 0, 1], [1, 7, 10])], masked_block = ([0, 0, 0], [1, 1, 1]), byte = 0
+cc db80bd9b89e4d27ef208100ce4d2da213ff8318fbffdedb91ed8b5b026a2ae4c # shrinks to blocks = [([7, 13, 25], [8, 14, 36])], cuts = [([0, 0, 22], [8, 14, 26])], masked_block = ([0, 0, 0], [1, 1, 1]), byte = 0

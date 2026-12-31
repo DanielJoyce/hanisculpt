@@ -115,6 +115,7 @@ use glam::IVec3;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+use super::crumbs::{Before, drop_crumbs, give};
 use crate::apart::{Division, TakingApart, Undivided};
 use crate::body::{Document, GrowthGuard, MAX_BODIES, MAX_NODES, NodeId};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
@@ -338,11 +339,22 @@ impl Sets {
         Self { parent: (0..count as u32).collect() }
     }
 
+    /// How many there are.
+    fn len(&self) -> usize {
+        self.parent.len()
+    }
+
     /// One more, by itself, and its id.
     fn add(&mut self) -> u32 {
         let id = self.parent.len() as u32;
         self.parent.push(id);
         id
+    }
+
+    /// `count` more, each by itself.
+    fn add_many(&mut self, count: usize) {
+        let first = self.parent.len() as u32;
+        self.parent.extend(first..first + count as u32);
     }
 
     pub(crate) fn find(&mut self, mut label: u32) -> u32 {
@@ -361,6 +373,180 @@ impl Sets {
         }
         let (low, high) = if one < other { (one, other) } else { (other, one) };
         self.parent[high as usize] = low;
+    }
+}
+
+/// Bricks of a body labelled, and joined to each other across their faces:
+/// passes A and B, over the bricks taken in so far.
+///
+/// [`TakingApart::walked`] takes them all in at once. What a cut leaves loose
+/// (`cut/crumbs.rs`) takes in those the cut went through, and then the ones
+/// beside them that it finds it needs.
+pub(super) struct Walk {
+    /// The bricks, in the order they were taken in. Every index below is into
+    /// this.
+    pub(super) coords: Vec<BrickCoord>,
+    locals: Vec<Local>,
+    /// The first global label of each brick.
+    offsets: Vec<u32>,
+    index_of: FxHashMap<BrickCoord, usize>,
+    sets: Sets,
+    tables: [Vec<(usize, usize)>; 6],
+}
+
+impl Walk {
+    pub(super) fn new() -> Self {
+        Self {
+            coords: Vec::new(),
+            locals: Vec::new(),
+            offsets: Vec::new(),
+            index_of: FxHashMap::default(),
+            sets: Sets::new(0),
+            tables: face_tables(),
+        }
+    }
+
+    /// Take in `more` bricks of `volume`, told in `told`. What there is of it
+    /// is not to be used once it has been stopped.
+    ///
+    /// The same bricks in the same order are the same labels. Hash order would
+    /// renumber the components on every run and the fragments sweep would take
+    /// a different set each time, so `more` is sorted.
+    #[contracts::debug_requires(more.is_sorted(), "the labels would go by a hash's order")]
+    #[contracts::debug_requires(
+        more.iter().all(|coord| volume.brick(*coord).is_some() && !self.has(*coord)),
+        "a brick that is not there, or that is in already"
+    )]
+    pub(super) fn take_in(&mut self, volume: &Volume, more: Vec<BrickCoord>, told: Told<'_>) {
+        let begun = self.coords.len();
+        let flooded = told.map(|(steps, of)| (steps, of * FLOODING / WALK_STEPS));
+        let joined = told.map(|(steps, of)| (steps, of - of * FLOODING / WALK_STEPS));
+        let flooding = Shared::of(flooded, more.len());
+        let tables = &self.tables;
+        let locals: Vec<Local> = more
+            .par_iter()
+            .filter(|_| goes_on(told))
+            .map_init(Scratch::default, |scratch, coord| {
+                let brick = volume.brick(*coord).expect("only bricks that are there are taken in");
+                let local = walk_brick(brick, tables, scratch);
+                if let Some(flooding) = &flooding {
+                    flooding.piece_done();
+                }
+                local
+            })
+            .collect();
+        if !goes_on(told) {
+            return;
+        }
+        for (at, local) in locals.iter().enumerate() {
+            self.offsets.push(self.sets.len() as u32);
+            self.sets.add_many(local.sizes.len());
+            self.index_of.insert(more[at], begun + at);
+        }
+        self.locals.extend(locals);
+        self.coords.extend(more);
+
+        // Pass B: the join. Each pair of touching bricks is visited exactly
+        // once: two that came together over the positive face of the one, and
+        // one that came to another over whichever it is.
+        let joining = Shared::of(joined, self.coords.len() - begun);
+        for index in begun..self.coords.len() {
+            if !goes_on(told) {
+                return;
+            }
+            for face in 0..6 {
+                if begun == 0 && face % 2 == 1 {
+                    continue;
+                }
+                let Some(other) = self.beside(index, face) else {
+                    continue;
+                };
+                if other >= begun && face % 2 == 1 {
+                    continue;
+                }
+                for slot in 0..FACE_VOXELS {
+                    let here = self.locals[index].faces.label(face, slot);
+                    if here == NO_LABEL {
+                        continue;
+                    }
+                    // `face ^ 1` is the opposite direction and the slot order
+                    // inside a face is shared: see `cavity::face_tables`.
+                    let there = self.locals[other].faces.label(face ^ 1, slot);
+                    if there != NO_LABEL {
+                        self.sets.union(
+                            self.offsets[index] + u32::from(here),
+                            self.offsets[other] + u32::from(there),
+                        );
+                    }
+                }
+            }
+            if let Some(joining) = &joining {
+                joining.piece_done();
+            }
+        }
+    }
+
+    /// Whether a brick has been taken in.
+    pub(super) fn has(&self, coord: BrickCoord) -> bool {
+        self.index_of.contains_key(&coord)
+    }
+
+    /// The brick across a face of one, if it has been taken in.
+    fn beside(&self, index: usize, face: usize) -> Option<usize> {
+        self.index_of.get(&BrickCoord(self.coords[index].0 + DIRECTIONS[face])).copied()
+    }
+
+    /// The piece each global label is of, by the lowest label of it, and how
+    /// many voxels have been found of it, by that same label.
+    pub(super) fn pieces(&mut self) -> (Vec<u32>, Vec<u64>) {
+        let count = self.sets.len();
+        let mut voxels = vec![0_u64; count];
+        let sizes = self.locals.iter().flat_map(|local| &local.sizes);
+        let piece_of = (0..count as u32)
+            .zip(sizes)
+            .map(|(label, size)| {
+                let root = self.sets.find(label);
+                voxels[root as usize] += u64::from(*size);
+                root
+            })
+            .collect();
+        (piece_of, voxels)
+    }
+
+    /// The global labels of a brick.
+    pub(super) fn labels_of(&self, index: usize) -> std::ops::Range<usize> {
+        let first = self.offsets[index] as usize;
+        first..first + self.locals[index].sizes.len()
+    }
+
+    /// The bricks of `volume` not taken in that solid of a label `wanted` may
+    /// go on into, in order.
+    pub(super) fn goes_on_into(
+        &self,
+        volume: &Volume,
+        wanted: impl Fn(usize) -> bool + Sync,
+    ) -> Vec<BrickCoord> {
+        let mut into: Vec<BrickCoord> = (0..self.coords.len())
+            .into_par_iter()
+            .filter(|index| self.labels_of(*index).any(&wanted))
+            .flat_map_iter(|index| {
+                let (first, wanted) = (self.offsets[index] as usize, &wanted);
+                (0..6).filter_map(move |face| {
+                    let coord = BrickCoord(self.coords[index].0 + DIRECTIONS[face]);
+                    let faces = &self.locals[index].faces;
+                    let goes_on = !self.has(coord)
+                        && volume.brick(coord).is_some()
+                        && (0..FACE_VOXELS).any(|slot| {
+                            let label = faces.label(face, slot);
+                            label != NO_LABEL && wanted(first + usize::from(label))
+                        });
+                    goes_on.then_some(coord)
+                })
+            })
+            .collect();
+        into.sort_unstable();
+        into.dedup();
+        into
     }
 }
 
@@ -587,89 +773,29 @@ impl TakingApart {
         let steps = Steps::new(telling, WALK_STEPS);
         let volume = &self.volume;
 
-        // Sorted, and everything downstream indexes into this vector rather
-        // than into a map. Hash order would renumber the components on every
-        // run and the fragments sweep would take a different set each time.
         let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
         coords.sort_unstable();
-
-        let tables = face_tables();
-        let flooding = Shared::new(&steps, FLOODING, coords.len());
-        let locals: Vec<Local> = coords
-            .par_iter()
-            .filter(|_| steps.goes_on())
-            .map_init(Scratch::default, |scratch, coord| {
-                let brick = volume.brick(*coord).expect("the coordinate came from the map");
-                let local = walk_brick(brick, &tables, scratch);
-                flooding.piece_done();
-                local
-            })
-            .collect();
+        let mut walk = Walk::new();
+        walk.take_in(volume, coords, Some((&steps, WALK_STEPS)));
         if !steps.goes_on() {
             return None;
         }
 
-        let mut offsets = Vec::with_capacity(coords.len());
-        let mut total = 0u32;
-        for local in &locals {
-            offsets.push(total);
-            total += local.sizes.len() as u32;
-        }
-        let index_of: FxHashMap<BrickCoord, usize> =
-            coords.iter().enumerate().map(|(index, coord)| (*coord, index)).collect();
-
-        // Pass B: the join, over the three positive faces only, so each pair of
-        // touching bricks is visited exactly once.
-        let mut sets = Sets::new(total as usize);
-        let joining = Shared::new(&steps, WALK_STEPS - FLOODING, coords.len());
-        for (index, coord) in coords.iter().enumerate() {
-            if !steps.goes_on() {
-                return None;
-            }
-            for face in [0usize, 2, 4] {
-                let Some(&other) = index_of.get(&BrickCoord(coord.0 + DIRECTIONS[face])) else {
-                    continue;
-                };
-                for slot in 0..FACE_VOXELS {
-                    let here = locals[index].faces.label(face, slot);
-                    if here == NO_LABEL {
-                        continue;
-                    }
-                    // `face + 1` is the opposite direction and the slot order
-                    // inside a face is shared: see `cavity::face_tables`.
-                    let there = locals[other].faces.label(face + 1, slot);
-                    if there != NO_LABEL {
-                        sets.union(
-                            offsets[index] + u32::from(here),
-                            offsets[other] + u32::from(there),
-                        );
-                    }
-                }
-            }
-            joining.piece_done();
-        }
-
         // Pass C: number the components in ascending global label order, which
         // is brick order, which is sorted coordinate order.
-        let mut sizes: Vec<u32> = Vec::with_capacity(total as usize);
-        for local in &locals {
-            sizes.extend_from_slice(&local.sizes);
-        }
-        let mut component_of = vec![u32::MAX; total as usize];
+        // A piece's lowest label is the first of its labels to be met.
+        let (piece_of, found) = walk.pieces();
+        let mut component_of = vec![u32::MAX; piece_of.len()];
         let mut voxels: Vec<u64> = Vec::new();
-        for label in 0..total {
-            let root = sets.find(label);
-            let id = if component_of[root as usize] == u32::MAX {
-                let id = voxels.len() as u32;
-                component_of[root as usize] = id;
-                voxels.push(0);
-                id
-            } else {
-                component_of[root as usize]
-            };
-            component_of[label as usize] = id;
-            voxels[id as usize] += u64::from(sizes[label as usize]);
+        for (label, root) in piece_of.into_iter().enumerate() {
+            let root = root as usize;
+            if root == label {
+                component_of[root] = voxels.len() as u32;
+                voxels.push(found[root]);
+            }
+            component_of[label] = component_of[root];
         }
+        let Walk { coords, locals, offsets, index_of, .. } = walk;
 
         let mm3_per_voxel = f64::from(volume.voxel_size()).powi(3);
         // Largest first, ties broken by the component id so that two runs over
@@ -854,6 +980,14 @@ impl TakingApart {
         }
         if halves.iter().any(|half| half.brick_count() == 0) {
             return Err(Undivided::Misses);
+        }
+        if goes_on(told) {
+            // A speck of mask is no body, and nothing is taken away here: it
+            // goes to the other half. One half after the other, so that what
+            // the first gives is of the second when its own are looked for.
+            let [protected, rest] = &mut halves;
+            give(rest, &drop_crumbs(protected, Before::Body(volume)), volume);
+            give(protected, &drop_crumbs(rest, Before::Body(volume)), volume);
         }
         finish(&mut halves, volume, share(told, 4));
         Ok(["masked", "rest"].map(String::from).into_iter().zip(halves).collect())

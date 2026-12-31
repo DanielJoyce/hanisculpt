@@ -65,10 +65,11 @@ pub mod coupon;
 
 use glam::{IVec3, Vec2, Vec3};
 
+use super::crumbs::{Before, drop_crumbs};
 use crate::apart::{Division, TakingApart, Undivided};
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::clip::ClipPlane;
-use crate::progress::{Stretch, Told};
+use crate::progress::{Stretch, Told, goes_on};
 use crate::volume::Volume;
 
 /// The narrowest key the lattice can hold, in voxels across.
@@ -817,6 +818,10 @@ impl Volume {
         let mut first = half(plan.plane);
         let mut second = half(reversed);
         put_keys(&mut first, &mut second, &plan.keys, voxel);
+        if goes_on(told) {
+            drop_crumbs(&mut first, Before::Body(self));
+            drop_crumbs(&mut second, Before::Body(self));
+        }
         (first, second)
     }
 }

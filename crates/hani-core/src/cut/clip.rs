@@ -138,6 +138,7 @@
 
 use glam::{IVec3, Vec3};
 
+use super::crumbs::{Before, drop_crumbs};
 use crate::apart::TakingApart;
 use crate::body::{Document, NodeId, Taken};
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
@@ -1079,6 +1080,11 @@ impl Cutting {
                 if !steps.goes_on() {
                     return None;
                 }
+            }
+            // Within the stroke, so that they are of the cut's own undo entry.
+            drop_crumbs(&mut volume, Before::Stroke);
+            if !steps.goes_on() {
+                return None;
             }
             let edit = volume.end_stroke();
             // Counted whatever else happened in this body: a cut that removed
