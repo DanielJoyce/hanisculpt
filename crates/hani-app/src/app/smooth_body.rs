@@ -24,11 +24,11 @@
 //! began here), and the status line says so. When it is done it takes the
 //! body's place and its undo entry is pushed. A second click while one runs
 //! is refused, and the status line says why. If the model changed while it ran
-//! (a stroke, an undo; not a name or an eye), or the body is hidden when it is
-//! done, the smoothing
-//! is thrown away and the status line says that too: it was made from a body
-//! that is no longer there. In the web build, which has no threads to start,
-//! the click smooths on the window's thread and the window waits for it.
+//! (a stroke, an undo; not a name or an eye), the smoothing is thrown away and
+//! the status line says that too: it was made from a body that is no longer
+//! there. So is it if the body is hidden when it is done, as undo changes no
+//! hidden body. In the web build, which has no threads to start, the click
+//! smooths on the window's thread and the window waits for it.
 //!
 //! # In a combining folder
 //!
