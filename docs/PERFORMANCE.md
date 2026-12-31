@@ -790,33 +790,53 @@ Not done:
 
 What a stamp of a brush of 100 voxels costs, and one of a row of stamps at 62, by
 `what_a_stamp_costs`. Milliseconds, the edit with its frame, old and new built first and run
-by turns, three of each, load 2 to 4, nothing else running:
+by turns, three of each, on four cores at a load of 2.2 to 2.5, all of it this:
 
 | Stamp | Before | After |
 |---|---:|---:|
-| Clay strips, a layer, first | 121, 112, 143 | 44, 42, 55 |
-| Clay strips, a layer, the rest | 130, 121, 144 | 52, 47, 57 |
-| Clay strips at 48, the rest | 17.6, 16.3, 22.7 | 9.4, 7.6, 10.0 |
-| A row of rivets, first | 90, 78, 81 | 50, 49, 45 |
-| A row of rivets, the rest | 46, 41, 41 | 44, 42, 38 |
-| Draw, first | 24.3, 25.9, 26.2 | 21.8, 22.4, 26.9 |
-| Draw, the rest | 22.2, 21.0, 20.5 | 18.9, 19.4, 22.7 |
-| Draw, painted and masked, first | 20.3, 22.8, 19.5 | 15.7, 15.2, 12.6 |
+| Clay strips, a layer, first | 109, 119, 111 | 40, 41, 40 |
+| Clay strips, a layer, the rest | 118, 126, 117 | 42, 46, 42 |
+| Clay strips at 48, the rest | 15.9, 16.0, 15.8 | 6.8, 8.6, 6.8 |
+| Clay strips at 12, the rest | 1.9, 2.0, 2.0 | 1.4, 1.5, 1.3 |
+| A row of rivets, first | 77, 84, 78 | 46, 48, 39 |
+| A row of rivets, the rest | 38, 43, 37 | 40, 40, 34 |
+| Mask, first | 36.9, 37.0, 37.7 | 29.8, 34.4, 30.6 |
+| Mask, the rest | 30.8, 30.6, 33.2 | 27.6, 32.4, 28.1 |
+| Draw, painted and masked, first | 18.0, 19.3, 18.4 | 12.6, 11.5, 11.9 |
+| Draw, the rest | 17.4, 17.6, 17.7 | 18.1, 19.4, 17.2 |
+| Smooth, the rest | 32.1, 30.4, 33.8 | 30.4, 36.7, 32.7 |
 
-The mask and Smooth were too close to tell from three runs, and were run eight times more,
-by turns. The middle of the eight, and the least:
+The second run of the new was slower throughout, for every brush. Draw, Clay, Ridge, Move,
+Smooth and Paint are as they were, within what they differ by from run to run: a Draw copies
+less, and it does not show in its time.
 
-| Stamp | Before | After |
+How much a layer gains is by the mix. Its edit alone, at 48 and at 100, the middle of three
+runs by turns:
+
+| A layer of | At 48 | At 100 |
 |---|---:|---:|
-| Mask, first | 46.1, 37.0 | 37.3, 31.5 |
-| Mask, the rest | 38.0, 32.4 | 34.7, 29.7 |
-| Mask at 48, the rest | 7.5, 6.0 | 7.4, 5.8 |
-| Smooth, first | 44.8, 39.0 | 45.8, 39.1 |
-| Smooth, the rest | 38.0, 35.7 | 41.6, 35.4 |
+| Clay | 15.1 to 5.0 | 139 to 44 |
+| Draw | 18.7 to 9.3 | 96 to 47 |
+| Gather | 15.2 to 10.2 | 77 to 47 |
+| Draw with smoothing | 44.8 to 36.8 | 269 to 174 |
 
-The others, Clay, Ridge, Move, Paint and Draw on a painted and masked body after its first
-stamp, are within what they differ by from run to run, and so is every brush at 12, but for
-the layer (2.2 to 2.9 before, 1.6 to 1.9 after).
+And the mask's brush by itself, Raise, the edit alone, the middle of nine runs by turns, in
+microseconds. Going over what is masked already is within a few in a hundred of the same:
+
+| Radius, voxels | One thread | Four threads |
+|---:|---:|---:|
+| 1 | 1.5 to 1.5 | 1.5 to 1.5 |
+| 2 | 3.7 to 4.1 | 3.8 to 4.1 |
+| 4 | 15.2 to 15.4 | 15.3 to 15.6 |
+| 6 | 39.8 to 40.8 | 38.5 to 41.2 |
+| 8 | 82 to 79 | 82 to 79 |
+| 24 | 1963 to 1418 | 1042 to 841 |
+| 48 | 13842 to 8994 | 4893 to 3883 |
+| 100 | 114431 to 70412 | 34573 to 23375 |
+
+Under 8 voxels it is a microsecond slower or less, and no way was found to have that back.
+Working out which voxels of a brick are in the ball, and weighing by rows, both cost a small
+stamp more than they save, so it does neither (`mask/stroke.rs`, `volume/mask_edit.rs`).
 
 What was dear, by the counters, thousands of voxels visited and megabytes copied a stamp:
 
@@ -840,19 +860,22 @@ What was dear, by the counters, thousands of voxels visited and megabytes copied
 - **A layer and the mask are asked about the ball they reach**, and not whole bricks, and
   weigh a row of voxels at a time (`brush/footprint.rs`), in loops the compiler does several
   at a time.
-- **A stamp set down once is not copied for a drag.** A press may grow, and copied its box
-  a quarter larger a side for that. A row's stamp and a swatch do not (`press_once`).
+- **A stamp set down once is not copied for a drag.** A press may move, and so copies all
+  its stamp may come to. A row's stamp and a swatch copy what the one press reads
+  (`press_once`), and write the box a press writes: a smaller one, tried first, moved less
+  of a wall across from the stamp.
 - **A buffer that grows is made anew**, and not grown and filled with noughts on one core.
 
-What is left is each brush's own arithmetic. A layer's stamp at 100 is 47 to 57 ms and the
-mask's 31 to 35, on this machine, over the 15 to 20 the house allows; a profile of the layer
+What is left is each brush's own arithmetic. A layer's stamp at 100 is 40 to 46 ms, one that
+smooths as well about 174, and the mask's 28 to 34, on this machine, over the 15 to 20 the house allows; a profile of the layer
 (callgrind) has a quarter in the weights and the rest spread over the blend, no line of it
 above 7 in a hundred. What would take it further is doing that blend several voxels at a
 time by hand, which was not done. A Smooth was not worked on.
 
 The same field, mask and paint, to the bit, in 2,580 strokes with the old engine and the new:
 every brush and mix of actions at 12, 40, 62 and 100, with mirrors, a mask, a pattern, a tip,
-a pen, and an undo in the middle. A layer holds the same bricks between stamps as before.
+a pen, and an undo in the middle. And the same field and mask in 2,961 strokes drawn at
+random, stamps set down once among them. A layer holds the same bricks between stamps as before.
 
 ### A shape's set-down, profiled at last, and a crash it found
 
