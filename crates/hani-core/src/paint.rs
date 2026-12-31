@@ -124,8 +124,7 @@ impl Finish {
 
     /// How rough and how metal it looks, each 0..=1: what the viewport
     /// shades by and what an export's roughness and metal picture holds.
-    /// The shader's `finish_of` is the other copy, and
-    /// `hani_gpu::lights::tests` reads it to hold the two together.
+    /// `hani-gpu`'s `shaders.rs` hands the shader the two metals' from here.
     ///
     /// Metallic's roughness was 0.35 until 2026-11-27, when the viewport
     /// drew a metal by a formula of its own; under the microfacet model
