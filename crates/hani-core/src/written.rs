@@ -231,8 +231,9 @@ mod tests {
     }
 
     /// A copy is put together as far as its body was, and goes on as the body
-    /// would have: with nothing left to do, with paint not put together yet, and
-    /// with a wash that waits for its relief from the background.
+    /// would have: with nothing left to do, with paint not put together yet, with
+    /// a wash that waits for its relief from the background, and with one that a
+    /// stroke left where no mesh reads it.
     #[test]
     fn a_copy_written_is_seen_as_the_body_would_have_been() {
         let done = |body: &mut Volume| body.drain_dirty(|_| {});
@@ -247,9 +248,25 @@ mod tests {
             set_relief_in_background(false);
             assert!(body.films_wait_for_relief());
         };
+        // A sculpt stroke ended, and nothing done since: what it left of the
+        // film is still to be put together (issue 238).
+        let sculpted = |body: &mut Volume| {
+            body.drain_dirty(|_| {});
+            set_relief_in_background(true);
+            body.begin_stroke();
+            body.edit_box(Vec3::splat(-2.0), Vec3::splat(2.0), |_, was| was + 0.4);
+            body.drain_dirty(|_| {});
+            drop(body.end_stroke());
+            set_relief_in_background(false);
+            assert!(body.films_wait_for_relief());
+        };
         type Lay<'a> = &'a dyn Fn(&mut Volume);
-        let states: [(&str, Lay<'_>); 3] =
-            [("all of it done", &done), ("painted since", &painted), ("a film waits", &waiting)];
+        let states: [(&str, Lay<'_>); 4] = [
+            ("all of it done", &done),
+            ("painted since", &painted),
+            ("a film waits", &waiting),
+            ("a stroke left some", &sculpted),
+        ];
         for (what, begin) in states {
             let mut body = a_washed_crease();
             begin(&mut body);

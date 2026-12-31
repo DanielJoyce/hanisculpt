@@ -8504,10 +8504,44 @@ brush, ms a frame:
 | Smooth, as it is | 13.0 (12.9 to 15.4) | 3.8 (3.4 to 4.2) | 135 (118 to 144) |
 | Smooth, films hidden | 11.1 (10.9 to 12.3) | 1.6 (1.6 to 1.8) | 114 (105 to 123) |
 
-**Tried and left out:** putting a film together, while the stroke is down, only at
-the voxels a mesh reads, 36 in a hundred of them (counted), took a frame of Draw
-from 5.1 to 4.4 ms and Smooth from 13.0 to 12.3, which was too little for a second
-way for a film to be put together.
+**While the stroke is down, only what a mesh reads.** A mesh reads the paint of the
+eight corners of each cell the surface is in, and of the voxels a stroke of Draw put
+together with a film in them those were 36 in a hundred (counted, on the figure). So
+in and beside the bricks a stroke has written, a film is put together there alone
+until the stroke ends (`mesh::lines_read`); its end has the whole of it put together
+again as before, since the relief under it is worked out anew. What is drawn is the
+same to the bit.
+
+The large project of #807, by the lead: release, 12 threads, load 8 to 12, a 3 mm
+brush, three runs of each by turns, ms, each run:
+
+| | Before | After |
+|---|---:|---:|
+| Draw, a frame, median | 21.5, 18.6, 20.8 | 11.6, 13.1, 10.1 |
+| Draw, on paint, median | 10.6, 8.5, 10.7 | 3.6, 4.1, 3.2 |
+| Draw, the longest frame | 106 to 112 | 89 to 94 |
+| Smooth, a frame, median | 39.6, 39.4, 43.3 | 30.4, 32.5, 32.6 |
+| Smooth, on paint, median | 9.8, 8.1, 9.9 | 3.0, 3.3, 3.3 |
+| Smooth, the longest frame | 265 to 266 | 247 to 255 |
+| Smooth, the stroke's end, its undo entry | 4.4, 4.6, 2.2 | 7.0, 7.2, 7.7 |
+
+The figure, on the 4 cores and by the five runs above, the middle and the span:
+
+| | Before | After |
+|---|---:|---:|
+| Draw, a frame, median | 5.1 (5.0 to 7.4) | 4.4 (4.1 to 5.5) |
+| Draw, on paint, median | 3.0 (3.0 to 4.5) | 2.3 (2.1 to 2.7) |
+| Smooth, a frame, median | 13.0 (12.9 to 15.4) | 12.3 (11.6 to 12.8) |
+| Smooth, on paint, median | 3.8 (3.4 to 4.2) | 2.6 (2.5 to 2.8) |
+| Smooth, the stroke's end, its undo entry | 5.6 (5.1 to 7.3) | 5.5 (4.9 to 6.7) |
+
+**The end of a stroke of Smooth is 3 to 5 ms longer on the large project, and why is
+not known:** nothing in it was changed, and on the figure it is what it was.
+
+**Issue 238 stays open.** On the large project what a frame spends on paint is within
+5 ms at the median and not at the 95th percentile, which is 7 to 11. After the stroke
+nothing changed: 224 to 229 frames until all is right, a median 8.2 to 8.8 ms and 21
+to 31 at the worst. The browser was not measured.
 
 ### What is behind the side a stamp is on (issues 706 and 773, 2026-12-29)
 
