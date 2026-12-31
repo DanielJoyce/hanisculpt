@@ -141,6 +141,7 @@ impl Hani {
         if self.drag.is_none() || !self.airbrushing() {
             self.painting.airbrush.held = None;
             self.painting.airbrush.last = None;
+            self.painting.airbrush.moved = false;
             return;
         }
         // A move has sprayed in this frame: what little time has gone since

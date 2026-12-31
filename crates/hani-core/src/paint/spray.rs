@@ -29,7 +29,8 @@
 //! Under a symmetry the spray is several, the one aimed and its twins, laid
 //! together (issue 448). A twin asks what the spray itself asks, at the voxel
 //! that is the mirror image (`paint/mirror.rs`), so that the two sides take
-//! the same paint to the bit. Where more than one reaches a voxel it takes
+//! the same paint: to the bit under the mirror planes of a body not turned,
+//! where a voxel's image is a voxel. Where more than one reaches a voxel it takes
 //! what the strongest gives it, and not all of them: a spray held on the
 //! plane is one spray, and lays what it lays with no mirror.
 

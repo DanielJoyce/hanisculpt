@@ -636,8 +636,8 @@ true of it too, and what it adds is this.
   on the model as you go, and it is pressed on, wrapping the surface it
   lands on, when you let go. With symmetry on it goes on every side, each
   the mirror image of the other. As a decal it keeps its own colours, at the
-  opacity set; as a stamp it is a stencil in the paint in hand. It goes on a decal layer of its
-  own, so you can paint over it or wash it. Six pictures come with the
+  opacity set; as a stamp it is a stencil in the paint in hand. It goes on
+  a decal layer of its own, so you can paint over it or wash it. Six pictures come with the
   application, and *Picture…* takes in a PNG or JPEG of up to 64 MB,
   8192 pixels a side and 256 MB once decoded and, on the desktop, keeps a copy, with a number after
   its name when a different picture has that name. The one chosen is renamed

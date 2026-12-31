@@ -1402,8 +1402,8 @@ surface draws (each number's key and whether it is greyed, each tip, and
 the tips of greyed controls) for every tool in every workspace, hold it
 to `Hani::takes`, and press the radius, the weight and each choice found
 by a tip on a renderer in the test. Those of `app/takes_reads_tests.rs`
-show a greyed control unread to the bit: Move with a pattern, Fill with a radius, a stamp pressed once with a
-strength and a radius, Move with *Stamp* on; and a preset chosen under
+show a greyed control unread to the bit: Move with a pattern, Fill with a
+radius, a stamp pressed once with a strength and a radius, Move with *Stamp* on; and a preset chosen under
 Measure is kept greyed and live again after.
 
 Tests: `each_of_add_s_controls_has_one_home` takes up each sort of part
