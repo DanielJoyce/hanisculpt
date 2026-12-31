@@ -66,22 +66,6 @@ pub enum FormError {
     NotFinite,
 }
 
-impl std::fmt::Display for FormError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            FormError::NoSuchLevel => {
-                f.write_str("the model has no form at that detail size: try a smaller one")
-            }
-            FormError::TooFar { most_mm } => write!(
-                f,
-                "that is further than this detail size can carry: {most_mm:.2} mm at most, or \
-                 choose a larger detail size"
-            ),
-            FormError::NotFinite => f.write_str("that is not a number"),
-        }
-    }
-}
-
 /// The level of a pyramid over a volume of `voxel_size` whose voxel is
 /// nearest `detail_mm`: level 0 is twice the voxel, level 1 four times.
 ///
@@ -794,12 +778,8 @@ mod tests {
         }
         let refused = ball.bulked(pyramid, 0, 2.0).err();
         assert_eq!(refused, Some(FormError::TooFar { most_mm: 0.5 }));
-        assert!(refused.unwrap().to_string().contains("0.50 mm"));
         assert!(ball.bulked(pyramid, 1, 4.0).is_ok(), "the most a scale allows was refused");
         assert!(ball.bulked(pyramid, 1, -4.01).is_err());
-        for error in [FormError::NoSuchLevel, FormError::NotFinite] {
-            assert!(!error.to_string().is_empty());
-        }
 
         // An empty volume is an empty volume.
         let empty = Volume::new(1.0);

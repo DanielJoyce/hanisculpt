@@ -25,6 +25,7 @@ use hani_core::{Change, Entry, FormPyramid, Volume};
 use iced::Element;
 use iced::widget::column;
 
+use super::refused_tools;
 use super::status::Status;
 use super::{BodyInHand, Hani};
 use crate::message::{FormMessage, Message};
@@ -88,7 +89,7 @@ impl Hani {
             // asked, and the status line says which was used.
             let Some(level) = pyramid.level_count().checked_sub(1).map(|last| wanted.min(last))
             else {
-                self.status = Status::refused(FormError::NoSuchLevel.to_string());
+                self.status = Status::refused(refused_tools::form(FormError::NoSuchLevel));
                 return;
             };
             let used_mm = voxel_size * (1_u32 << (level + 1)) as f32;
@@ -101,7 +102,7 @@ impl Hani {
         let (mut reshaped, used_mm) = match reshaped {
             Ok(done) => done,
             Err(why) => {
-                self.status = Status::refused(format!("not done: {why}"));
+                self.status = Status::refused(format!("not done: {}", refused_tools::form(why)));
                 return;
             }
         };

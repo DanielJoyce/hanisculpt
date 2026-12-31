@@ -63,6 +63,7 @@ use iced::{Element, Length, Point};
 
 use super::long_work::{Of, Words, made_then_meshed};
 use super::part_tool::CutDrag;
+use super::refused_tools;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
 use super::status::Status;
 use super::{Drag, DragKind, Hani, Tool};
@@ -229,7 +230,7 @@ impl Hani {
                 if armed {
                     self.status = Status::told(match whose {
                         Some(whose) => format!("revolve: {whose} put away; draw beside the axis"),
-                        None => "revolve: draw a line beside the axis".to_string(),
+                        None => format!("revolve: {}", refused_tools::BESIDE_THE_AXIS),
                     });
                 }
             }
@@ -344,7 +345,8 @@ impl Hani {
         let spinning = match hani_core::revolve::spinning(voxel_size, &how) {
             Ok(spinning) => spinning,
             Err(why) => {
-                self.status = Status::refused(format!("nothing revolved: {why}"));
+                self.status =
+                    Status::refused(format!("nothing revolved: {}", refused_tools::revolve(why)));
                 return false;
             }
         };

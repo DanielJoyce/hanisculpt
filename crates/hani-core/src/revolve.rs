@@ -110,20 +110,6 @@ pub enum RevolveError {
     CrossesAxis,
 }
 
-impl std::fmt::Display for RevolveError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            RevolveError::TooShort => write!(f, "draw a line beside the axis"),
-            RevolveError::TooThin => {
-                write!(f, "the line is too thin, or too close to the axis, to make a solid")
-            }
-            RevolveError::CrossesAxis => {
-                write!(f, "a closed line must stay on one side of the axis")
-            }
-        }
-    }
-}
-
 /// The closed outline of a profile's meridian section: the profile folded
 /// onto one side, then mirrored and walked back.
 fn outline(profile: &[Vec2]) -> Vec<Vec2> {

@@ -24,6 +24,7 @@ use hani_core::{Change, NodeId, Volume};
 use iced::Element;
 use iced::widget::{column, row};
 
+use super::refused_tools;
 use super::status::Status;
 use super::{BodyInHand, Hani};
 use crate::message::{HollowMessage, Message};
@@ -86,7 +87,8 @@ impl Hani {
         let shelled = match self.doc.active_volume().shelled(wall) {
             Ok(shelled) => shelled,
             Err(why) => {
-                self.status = Status::refused(format!("{name} not hollowed: {why}"));
+                self.status =
+                    Status::refused(format!("{name} not hollowed: {}", refused_tools::shell(why)));
                 return;
             }
         };
@@ -106,7 +108,10 @@ impl Hani {
         let plate = match self.doc.active_volume().extracted(self.hollow.extract) {
             Ok(plate) => plate,
             Err(why) => {
-                self.status = Status::refused(format!("nothing extracted from {name}: {why}"));
+                self.status = Status::refused(format!(
+                    "nothing extracted from {name}: {}",
+                    refused_tools::extract(why)
+                ));
                 return;
             }
         };

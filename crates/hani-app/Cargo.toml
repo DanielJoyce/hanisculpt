@@ -175,6 +175,8 @@ wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 # with a wrong ordering. Costs zero new crates: `pollster` is already a
 # workspace dependency and already compiled for `hani-gpu`'s own tests.
 [dev-dependencies]
+# The error of a broken XML part, to hold the words said of one.
+roxmltree.workspace = true
 # The core's own test helpers, `hani_core::testing`: the field compared a
 # brick at a time, where the tests here had six copies that read every
 # voxel (issue 195). The feature is on in tests alone.
