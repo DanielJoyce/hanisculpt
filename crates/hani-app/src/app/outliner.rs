@@ -1593,36 +1593,35 @@ impl Hani {
         };
         let mut kept = Vec::new();
         self.doc.saved_visibility(&mut kept);
-        let hidden = if kept[at] { self.solo_said(&[now]) } else { "" };
+        let hidden = if kept[at] && self.solo_hides(now) { ", hidden by solo" } else { "" };
         format!("; {} in hand{hidden}", self.body_name(now))
     }
 
     /// What a step of the history showed so that what it changed is seen, or hid
-    /// again, for the status line: the rows whose eyes it was, by name.
+    /// again, for the status line: the rows whose eyes it was, by name. Those that
+    /// solo hides all the same are said apart.
     pub(super) fn eyes_said(&self, step: &hani_core::Applied) -> String {
-        let said = |verb: &str, rows: &[NodeId]| {
+        let said = |verb: &str, rows: &[NodeId], after: &str| {
             let here = rows.iter().filter(|row| self.doc.node(**row).is_some());
             let names: Vec<String> = here.map(|row| self.body_name(*row)).collect();
             if names.is_empty() {
                 return String::new();
             }
-            format!("; {verb} {}", names.join(", "))
+            format!("; {verb} {}{after}", names.join(", "))
         };
-        let shown = said("showing", &step.opened);
-        let hidden = if shown.is_empty() { "" } else { self.solo_said(&step.opened) };
-        shown + hidden + &said("hiding", &step.closed)
+        let (behind, seen): (Vec<NodeId>, Vec<NodeId>) =
+            step.opened.iter().partition(|row| self.solo_hides(**row));
+        said("showing", &seen, "")
+            + &said("showing", &behind, ", hidden by solo")
+            + &said("hiding", &step.closed, "")
     }
 
-    /// What is said after rows whose eyes are open: that solo hides them, if no
-    /// body of theirs is drawn for it.
-    fn solo_said(&self, rows: &[NodeId]) -> &'static str {
+    /// Whether solo is on and draws no body of this row, a body or a folder.
+    fn solo_hides(&self, row: NodeId) -> bool {
         let mut drawn = Vec::new();
         self.doc.display_visibility(self.solo, &mut drawn);
-        let is_drawn = |row: &NodeId| {
-            let mut under = self.doc.subtree_of(*row).into_iter().flatten();
-            under.any(|at| drawn[at] && self.doc.nodes()[at].is_body())
-        };
-        if self.solo.is_none() || rows.iter().any(is_drawn) { "" } else { ", hidden by solo" }
+        let mut under = self.doc.subtree_of(row).into_iter().flatten();
+        self.solo.is_some() && !under.any(|at| drawn[at] && self.doc.nodes()[at].is_body())
     }
 
     /// Drop solo the moment the row it names stops existing.

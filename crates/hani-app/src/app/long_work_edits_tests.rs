@@ -975,6 +975,16 @@ fn an_undo_under_solo_says_what_solo_hides() {
         update(&mut app, Message::Redo);
         assert!(!app.status.contains("solo"), "{hidden:?}: {}", app.status);
     }
+
+    // A step may show several bodies, and solo hide some of them.
+    let mut app = two_bodies();
+    let (body, other) = (app.doc.active(), another(&app));
+    let step = hani_core::Applied { touched: body, opened: vec![body, other], closed: vec![] };
+    let (first, second) = (app.body_name(body), app.body_name(other));
+    assert_eq!(app.eyes_said(&step), format!("; showing {first}, {second}"));
+    update(&mut app, Message::SoloEntered(other));
+    let said = format!("; showing {second}; showing {first}, hidden by solo");
+    assert_eq!(app.eyes_said(&step), said);
 }
 
 /// A body named or hidden while a work on it runs does not end the work: it

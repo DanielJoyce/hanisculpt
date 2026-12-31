@@ -19,6 +19,6 @@ See also: brush, paint, formats.
 - **Look for earlier ones first.** One body made into several is `cut/apart.rs`; how it is divided, its neighbours.
 - **An undo entry's masks, paints and drifts are packed after it is filed**, by the frame (`undo/packing.rs`).
 - **An operation that changes the document returns its undo entry** in its outcome (`MergeOutcome::entry`). If it can put another body in hand, `Entry::with_hand_from`. Undo shows a hidden body it changes (`undo::to_show`).
-- **Contracts on what an entry needs and promises** (`debug_requires`, `debug_ensures`): a radius above 0, a finite centre.
-- **Tests:** `hani_core::testing` has a seeded generator, `assert_same_field`, `assert_same_bits`, `same_field`, readings of a body one lookup a brick (`testing/readings.rs`), `relief_round`, and `Marks` (an edit marks what reads what it changed, no less, no more); the application's by the feature `test-support`.
+- **Contracts on what an entry needs and gives** (`debug_requires`, `debug_ensures`): a radius above 0, a finite centre, a strength in its range.
+- **Tests:** `hani_core::testing` has a seeded generator, `assert_same_field`, `assert_same_bits`, `same_field`, readings of a body one lookup a brick (`testing/readings.rs`), `relief_round`, and `Marks` (an edit marks what reads what it changed, no less, no more); the application's by `test-support`.
 - **Speed is measured.** Quote before and after from `benches/budget.rs` or `what_a_stroke_costs` (`docs/PERFORMANCE.md`). A cost operations share is mended here (`what_the_operations_count`).
