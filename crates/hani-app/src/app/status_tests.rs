@@ -112,6 +112,18 @@ fn that_something_waits_is_taken_off_a_failure_and_leaves_it_one() {
     }
 }
 
+/// What was said since is not taken off with it.
+#[test]
+fn what_is_said_after_that_something_waits_is_left() {
+    let mut app = app();
+    app.status = Status::told("saved a.hani");
+    app.say_that_it_waits("waits for b.hani");
+    let since = Status::refused("no room for c");
+    app.status = since.clone();
+    app.take_back_that_it_waits();
+    assert!(app.status.is(&since), "{}", app.status);
+}
+
 /// Who asks the words of a status line in `code`: what comes after a read of them asks
 /// something.
 fn who_asks_the_words(code: &str) -> Vec<String> {
