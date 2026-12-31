@@ -5,9 +5,9 @@
 //! is read from the words and the tips on the screen ([`Screen::says`]), and
 //! a number by its draft key ([`crate::ui::numbers_drawn_by`]).
 
-use super::super::panel::SNIP_TIP;
 use super::super::pressing::{Screen, stands_down};
 use super::super::test_support::{Scratch, with_an_update};
+use super::super::top_menu::SNIP_TIP;
 use super::*;
 use crate::message::{DockTab, OverhangMessage, PanelSection, TopMenu, Workspace};
 use crate::pen::buttons::PenButton;

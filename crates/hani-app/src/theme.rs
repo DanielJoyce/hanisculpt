@@ -168,7 +168,7 @@ pub const ICON_CHROME: f32 = 14.0;
 /// taller than its window has already happened here once and put every
 /// SpaceMouse binding out of reach. Adding the mask as the eleventh button was
 /// paid for by two subtractions rather than by shrinking this: see
-/// `panel.rs`'s `tool_strip`.
+/// `tool_strip`.
 pub const ICON_TOOL: f32 = 18.0;
 /// Inline with a line of text: a section's collapse marker.
 pub const ICON_INLINE: f32 = 11.0;
@@ -430,7 +430,7 @@ pub fn key_badge(_theme: &iced::Theme) -> iced::widget::container::Style {
 ///
 /// **Decoration only.** This used to say its real job was swallowing presses,
 /// and that was simply false: a styled `container` forwards every event it is
-/// given. The widget that swallows them is `panel::modal_layer`'s `opaque`
+/// given. The widget that swallows them is `cards::modal_layer`'s `opaque`
 /// wrapper; this only makes the dead area look dead.
 pub fn scrim(_theme: &iced::Theme) -> iced::widget::container::Style {
     iced::widget::container::Style {
