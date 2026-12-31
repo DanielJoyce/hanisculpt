@@ -51,7 +51,7 @@ CASES = [
     ([], FREE),
     # Documents and the agents' tools.
     (["README.md", "docs/STUDIO-PLAN.md", "docs/images/hani-paint.jpg"], FREE),
-    ([".claude/skills/land/SKILL.md", ".claude/hooks/guard-bash.py", "LICENSE"], FREE),
+    ([".claude/skills/land/SKILL.md", ".claude/hooks/guard-bash.py"], FREE),
     (["scripts/test_cost.py", "scripts/test_cost_test.py", "scripts/yardstick.rs"], FREE),
     (["scripts/float_ranges.py", "scripts/float_ranges_test.py"], FREE),
     (["scripts/instruments_test.py"], FREE),
@@ -59,6 +59,7 @@ CASES = [
     (["scripts/draft_release.py", "scripts/draft_release_test.py"], FREE),
     # Read by the application from outside its crate.
     (["docs/help/paints.md"], APP),
+    (["LICENSE"], APP),
     (["docs/help/paints.md", "README.md"], APP),
     (["assets/paints/index.tsv"], APP),
     (["scripts/paint_overrides.tsv"], APP),
@@ -1011,6 +1012,15 @@ class TheGate(ARepository):
         self.assertEqual(status, 1, said)
         self.assertIn("  ok      tests  core::only: 1 ran", said)
         self.assertIn("FAILED  tests  panic: no test of that name ran", said)
+
+    def test_a_platform_that_is_there_is_not_fetched_however_slowly_it_is_said(self):
+        with open(os.path.join(self.top, "tools", "rustup"), "w", encoding="utf-8") as file:
+            file.write(
+                '#!/bin/sh\n[ "$2" = list ] || exit 1\n'
+                "echo x86_64-pc-windows-msvc\nsleep 0.2\necho aarch64-apple-darwin\n"
+            )
+        status, said, _ = self.gate("platforms")
+        self.assertEqual(status, 0, said)
 
     def test_no_flags_for_the_browser_fail_its_step_and_no_other_is_kept_from_running(self):
         self.write("scripts/web-flags.sh", "#!/bin/sh\nexit 3\n")

@@ -41,6 +41,8 @@ pub(crate) use census::voxels_of;
 pub use changes::{Boxes, Changed, Kept};
 pub use kept_meshes::{meshes_read, meshes_written};
 pub use kept_regions::{regions_read, regions_written};
+#[cfg(test)]
+pub(crate) use readings::same_mask;
 pub use readings::{
     Bytes, assert_file_holds, assert_same_bytes, digest_of, field_digest, mask_bytes,
     painted_cells, same_bricks_and_field, same_grids, side_under, solid_voxels, stored_mask,

@@ -44,6 +44,7 @@ use hani_core::written::Written;
 use iced::Element;
 
 use super::long_work::{Of, Ticket, Words, made_then_meshed};
+use super::status::Status;
 use super::{BodyInHand, Hani};
 use crate::message::{Message, SmoothBodyMessage};
 
@@ -108,11 +109,12 @@ impl Hani {
         let name = self.active_body_name();
         let volume = self.doc.active_volume();
         if volume.surface_bounds().is_none() {
-            self.status = format!("{name} not smoothed: it has no surface");
+            self.status = Status::refused(format!("{name} not smoothed: it has no surface"));
             return;
         }
         if volume.is_recording() {
-            self.status = format!("{name} not smoothed: a stroke on it is not finished");
+            self.status =
+                Status::refused(format!("{name} not smoothed: a stroke on it is not finished"));
             return;
         }
         let strength = self.smooth_body.strength;
@@ -138,7 +140,7 @@ impl Hani {
     fn put_smoothed_in_place(&mut self, smoothed: Smoothed, took: std::time::Duration) {
         let Smoothed { body, name, strength, written, all_over } = smoothed;
         let Some(edit) = all_over.edit else {
-            self.status = format!("{name} not smoothed: nothing there to smooth");
+            self.status = Status::refused(format!("{name} not smoothed: nothing there to smooth"));
             return;
         };
         let taken = self.doc.take_written(written);
@@ -151,8 +153,12 @@ impl Hani {
         );
         self.thumbs.geometry_changed(body);
         self.remesh_dirty();
-        self.status =
-            format!("smoothed {} at {:.2} ({:.0} ms)", name, strength, took.as_secs_f64() * 1000.0);
+        self.status = Status::told(format!(
+            "smoothed {} at {:.2} ({:.0} ms)",
+            name,
+            strength,
+            took.as_secs_f64() * 1000.0
+        ));
     }
 
     /// The row: the strength and the button.

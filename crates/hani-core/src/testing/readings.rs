@@ -164,7 +164,22 @@ pub fn same_grids(a: &Volume, b: &Volume) -> Result<(), String> {
     if !same_bricks_and_field(a, b) {
         return Err("the field differs".into());
     }
-    let (one, other) = (a.mask(), b.mask());
+    same_mask(a.mask(), b.mask())?;
+    if !a.drift.same_as(&b.drift) {
+        return Err("the drift of the paint differs".into());
+    }
+    let (one, other) = (a.layer_fields(), b.layer_fields());
+    if one.len() != other.len() {
+        return Err("one has more layers".into());
+    }
+    match one.iter().zip(&other).position(|(x, y)| x.bricks() != y.bricks()) {
+        Some(layer) => Err(format!("the paint of layer {layer} differs")),
+        None => Ok(()),
+    }
+}
+
+/// The mask's part of [`same_grids`].
+pub(crate) fn same_mask(one: &MaskField, other: &MaskField) -> Result<(), String> {
     if one.inverted() != other.inverted() {
         return Err("the mask is the other way up".into());
     }
@@ -179,17 +194,7 @@ pub fn same_grids(a: &Volume, b: &Volume) -> Result<(), String> {
             return Err(format!("the mask differs in {coord:?}"));
         }
     }
-    if !a.drift.same_as(&b.drift) {
-        return Err("the drift of the paint differs".into());
-    }
-    let (one, other) = (a.layer_fields(), b.layer_fields());
-    if one.len() != other.len() {
-        return Err("one has more layers".into());
-    }
-    match one.iter().zip(&other).position(|(x, y)| x.bricks() != y.bricks()) {
-        Some(layer) => Err(format!("the paint of layer {layer} differs")),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 /// How many voxels are inside `volume`: read below nought.

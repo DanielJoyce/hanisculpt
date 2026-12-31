@@ -29,6 +29,7 @@ use iced::widget::{button, column, container, markdown, row, scrollable, space, 
 use iced::{Alignment, Element, Length, Task};
 
 use super::Hani;
+use super::status::Status;
 use super::top_card::Page;
 use crate::message::{HelpMessage, Message, PanelSection};
 use crate::theme;
@@ -170,7 +171,7 @@ impl Hani {
         match crate::links::open_in_browser(link) {
             Ok(task) => task.map(move |why| Message::LinkUnopened(unopened(why))),
             Err(why) => {
-                self.status = unopened(why);
+                self.status = Status::refused(unopened(why));
                 Task::none()
             }
         }
@@ -202,38 +203,26 @@ impl Hani {
         );
         let page: Element<'_, Message> =
             if searching { self.help_results() } else { self.help_page() };
-        let card = container(
-            column![
-                row![
-                    // The mark, the simple icon, as the maintainer asked on
-                    // 2026-11-27; the lockup is About's. See `app/about.rs`.
-                    crate::logo::mark(32.0),
-                    text("Help").size(theme::TITLE_SIZE).color(theme::TEXT),
-                    space().width(Length::Fill),
-                    text_input("Search help", &self.help.query)
-                        .on_input(|query| Message::Help(HelpMessage::Searched(query)))
-                        .size(theme::LABEL_SIZE)
-                        .padding(theme::S2)
-                        .width(Length::Fixed(260.0)),
-                    crate::ui::close_button(Message::Help(HelpMessage::Closed)),
-                ]
-                .spacing(theme::S3)
-                .align_y(Alignment::Center),
-                tabs,
-                scrollable(
-                    container(page)
-                        .padding(iced::Padding { right: theme::S4, ..iced::Padding::ZERO })
-                )
-                .height(Length::Fill)
-                .width(Length::Fill),
+        let head = column![
+            row![
+                // The mark, the simple icon, as the maintainer asked on
+                // 2026-11-27; the lockup is About's. See `app/about.rs`.
+                crate::logo::mark(32.0),
+                text("Help").size(theme::TITLE_SIZE).color(theme::TEXT),
+                space().width(Length::Fill),
+                text_input("Search help", &self.help.query)
+                    .on_input(|query| Message::Help(HelpMessage::Searched(query)))
+                    .size(theme::LABEL_SIZE)
+                    .padding(theme::S2)
+                    .width(Length::Fixed(260.0)),
+                crate::ui::close_button(Message::Help(HelpMessage::Closed)),
             ]
-            .spacing(theme::S4),
-        )
-        .padding(theme::S5)
-        .max_width(980.0)
-        .max_height(720.0)
-        .style(theme::menu_card);
-        super::panel::modal_layer(card)
+            .spacing(theme::S3)
+            .align_y(Alignment::Center),
+            tabs,
+        ]
+        .spacing(theme::S4);
+        reader(head, page)
     }
 
     /// What the search found: a row a section, which opens its page.
@@ -289,6 +278,30 @@ impl Hani {
             None => space().into(),
         }
     }
+}
+
+/// A card to read from, over everything below it: `head` stays, and `page`
+/// scrolls under it. Help's pages and the licence (`app/licence.rs`).
+pub(super) fn reader<'a>(
+    head: impl Into<Element<'a, Message>>,
+    page: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let card = container(
+        column![
+            head.into(),
+            scrollable(
+                container(page).padding(iced::Padding { right: theme::S4, ..iced::Padding::ZERO })
+            )
+            .height(Length::Fill)
+            .width(Length::Fill),
+        ]
+        .spacing(theme::S4),
+    )
+    .padding(theme::S5)
+    .max_width(980.0)
+    .max_height(720.0)
+    .style(theme::menu_card);
+    super::panel::modal_layer(card)
 }
 
 /// What a block of the dock is for, shown when the pointer rests on its

@@ -35,6 +35,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
+use super::status::Status;
 // The colour control is shared with the Lighting block: `app/colour_field.rs`.
 use super::colour_field::{hex_of, swatch};
 use super::rack::RackPaint;
@@ -171,7 +172,7 @@ impl Hani {
         };
         let name = designer.name.trim().to_string();
         if name.is_empty() {
-            self.status = "give the paint a name first".to_string();
+            self.status = Status::refused("give the paint a name first");
             return;
         }
         let paint = RackPaint {
@@ -189,7 +190,7 @@ impl Hani {
         let (at, kept) = self.painting.rack.keep_paint(designer.editing, paint);
         self.painting.designer = None;
         self.rack_changed(crate::message::RackMessage::Picked(at));
-        self.status = format!("{name} is on the rack");
+        self.status = Status::told(format!("{name} is on the rack"));
         self.say_whether_the_racks_are_kept(kept);
     }
 

@@ -112,6 +112,27 @@ pub enum BrickVerdict {
     OnlyWithin(IVec3, IVec3),
 }
 
+impl BrickVerdict {
+    /// The part of the inclusive box `lo..=hi` of a brick that is to be
+    /// visited, for an edit that never answers
+    /// [`BrickVerdict::OnlyNearDifferentNeighbours`]: how much that leaves is
+    /// the plan's to work out, from the bricks round this one.
+    pub(crate) fn within(self, lo: IVec3, hi: IVec3) -> Option<(IVec3, IVec3)> {
+        debug_assert!(self != BrickVerdict::OnlyNearDifferentNeighbours, "asked of the plan");
+        match self {
+            BrickVerdict::Skip => None,
+            BrickVerdict::Whole | BrickVerdict::OnlyNearDifferentNeighbours => Some((lo, hi)),
+            BrickVerdict::OnlyWithin(near_lo, near_hi) => clipped(lo, hi, near_lo, near_hi),
+        }
+    }
+}
+
+/// What of the inclusive box `lo..=hi` is in the other, if anything is.
+fn clipped(lo: IVec3, hi: IVec3, near_lo: IVec3, near_hi: IVec3) -> Option<(IVec3, IVec3)> {
+    let (lo, hi) = (lo.max(near_lo), hi.min(near_hi));
+    lo.cmple(hi).all().then_some((lo, hi))
+}
+
 /// What the last edit's planning phase decided, brick by brick and voxel by
 /// voxel.
 ///
@@ -242,7 +263,7 @@ impl<V: Copy + PartialEq> Plan<V> {
         reach: Option<i32>,
         fill: impl Fn(BrickCoord) -> Option<V>,
         protection: impl Fn(BrickCoord) -> Option<u8>,
-        decide: impl Fn(&BrickPreview<V>) -> BrickVerdict,
+        mut decide: impl FnMut(&BrickPreview<V>) -> BrickVerdict,
     ) {
         let b_min = BrickCoord::containing(v_min).0;
         let b_max = BrickCoord::containing(v_max).0;
@@ -298,14 +319,13 @@ impl<V: Copy + PartialEq> Plan<V> {
                     let mask = protection(coord);
                     let verdict = decide(&BrickPreview { coord, lo, hi, uniform, mask });
                     let within = match verdict {
-                        BrickVerdict::Skip => None,
-                        BrickVerdict::Whole => Some((lo, hi)),
-                        BrickVerdict::OnlyWithin(near_lo, near_hi) => {
+                        BrickVerdict::Skip | BrickVerdict::Whole => verdict.within(lo, hi),
+                        BrickVerdict::OnlyWithin(..) => {
                             debug_assert!(
                                 uniform.is_some(),
                                 "a brick with detail in it has no constant to leave alone"
                             );
-                            Some((near_lo, near_hi))
+                            verdict.within(lo, hi)
                         }
                         BrickVerdict::OnlyNearDifferentNeighbours => match (uniform, reach) {
                             // `None` when nothing else is close enough to
@@ -329,9 +349,8 @@ impl<V: Copy + PartialEq> Plan<V> {
                             }
                         },
                     };
-                    let within = within
-                        .map(|(near_lo, near_hi)| (lo.max(near_lo), hi.min(near_hi)))
-                        .filter(|(near_lo, near_hi)| near_lo.cmple(*near_hi).all());
+                    let within =
+                        within.and_then(|(near_lo, near_hi)| clipped(lo, hi, near_lo, near_hi));
                     let Some((near_lo, near_hi)) = within else {
                         #[cfg(test)]
                         {

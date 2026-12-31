@@ -24,6 +24,7 @@ use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use super::long_work::{Of, Words, made_then_meshed};
+use super::status::Status;
 use crate::message::{CoatColour, CoatsMessage, Message, PanelSection};
 use crate::theme;
 
@@ -277,14 +278,14 @@ impl Hani {
         laid: bool,
     ) {
         if !laid {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "no room for the {name}: a body holds {} layers at most",
                 hani_core::paint::layers::MAX_LAYERS
-            );
+            ));
             return;
         }
         let done = format!("laid a {name}");
-        self.status = done.clone();
+        self.status = Status::told(done.clone());
         self.push_layers_entry(body, super::layers::Before::Added(had.0, had.1), None, &done);
         self.remesh_dirty();
     }

@@ -337,7 +337,7 @@ fn what_takes_nothing_is_not_refused_past_the_ceiling() {
     for grows in [LayersMessage::Metal(0, true), LayersMessage::Blended(0, Blend::Glaze)] {
         update(&mut app, Message::Layers(grows));
         assert!(app.status.starts_with("no room for the layer's setting: "), "{}", app.status);
-        app.status.clear();
+        app.status = Status::default();
     }
     update(&mut app, Message::Layers(LayersMessage::Added));
     assert!(app.status.starts_with("no room for a new layer: "), "{}", app.status);

@@ -36,6 +36,7 @@ use iced::widget::container;
 use super::cutting::Depth;
 use super::shift_smooths::Begun;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
+use super::status::Status;
 use super::takes::Greyable;
 use super::{BodyInHand, Hani, Tool};
 use crate::message::{Message, SketchMessage};
@@ -119,10 +120,12 @@ impl Hani {
         let where_ = region.map_or_else(|| format!("beside the {name}"), str::to_string);
         if changes.is_empty() {
             self.status = match (reached, op) {
-                (0, _) => "the mask gesture missed the model".to_string(),
-                (_, RegionOp::Add) => format!("already masked {where_}"),
-                (_, RegionOp::Erase) => format!("nothing to unmask {where_}"),
-                (_, RegionOp::Soften) => format!("no edge of the mask to soften {where_}"),
+                (0, _) => Status::refused("the mask gesture missed the model"),
+                (_, RegionOp::Add) => Status::told(format!("already masked {where_}")),
+                (_, RegionOp::Erase) => Status::refused(format!("nothing to unmask {where_}")),
+                (_, RegionOp::Soften) => {
+                    Status::refused(format!("no edge of the mask to soften {where_}"))
+                }
             };
             return;
         }
@@ -141,7 +144,7 @@ impl Hani {
         // only a closed shape says how deep.
         let how_deep = if region.is_some() { depth.words() } else { String::new() };
         self.commit(Entry::new(changes), BodyInHand::Stays, format!("{verb} {where_} on {on}"));
-        self.status = format!("{verb} {where_} on {on}{mirrored}{how_deep}");
+        self.status = Status::told(format!("{verb} {where_} on {on}{mirrored}{how_deep}"));
     }
 
     /// The mask's controls on the bar: the strip, with Brush chosen its

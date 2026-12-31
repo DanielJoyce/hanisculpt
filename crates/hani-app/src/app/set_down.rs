@@ -34,6 +34,7 @@ use super::adding::{Mirrors, Piece, with_solids};
 use super::long_work::{Of, Ticket, Words, made_then_meshed};
 use super::maps::MapName;
 use super::models;
+use super::status::Status;
 use super::{BodyInHand, Hani};
 use hani_core::mesh::MeshedAhead;
 
@@ -118,7 +119,9 @@ impl Hani {
                     Ok(made) => source = Some(made?),
                     Err(refused) => {
                         let why = format!("{}: {}", name.as_str(), refused.why);
-                        return Some(Box::new(move |app: &mut Hani, _| app.say(why)));
+                        return Some(Box::new(move |app: &mut Hani, _| {
+                            app.say(Status::refused(why))
+                        }));
                     }
                 }
             }
@@ -129,7 +132,7 @@ impl Hani {
                 })?;
             if made.world_bounds().is_none() {
                 let why = super::adding::too_small(held);
-                return Some(Box::new(move |app: &mut Hani, _| app.say(why.to_string())));
+                return Some(Box::new(move |app: &mut Hani, _| app.say(Status::refused(why))));
             }
             let drawn = match ahead {
                 Some(cavity) => {
@@ -177,7 +180,7 @@ impl Hani {
     /// Put a long cable laid beside the window in place, as one undo entry.
     fn put_cable_in_place(&mut self, body: NodeId, written: Written, edit: Option<StrokeEdit>) {
         let Some(edit) = edit else {
-            self.status = "cable not laid: it changes nothing there".to_string();
+            self.status = Status::refused("cable not laid: it changes nothing there");
             return;
         };
         let taken = self.doc.take_written(written);
@@ -185,7 +188,7 @@ impl Hani {
         self.commit(Entry::new(vec![Change::Bricks { body, edit }]), BodyInHand::Stays, LAID);
         self.thumbs.geometry_changed(body);
         self.remesh_dirty();
-        self.status = LAID.to_string();
+        self.status = Status::told(LAID);
     }
 
     /// What was `begun`, if it was, is drawn as `shown` until it lands.
@@ -216,7 +219,9 @@ impl Hani {
         let Goes { name, on, separate, .. } = &goes;
         let below = self.doc.index_of(*on).zip(self.doc.node(*on).map(hani_core::Node::depth));
         if !separate && below.is_none() {
-            self.say(format!("{name} not placed: the body it was set down on is gone"));
+            self.say(Status::refused(format!(
+                "{name} not placed: the body it was set down on is gone"
+            )));
             return;
         }
         // How far a drag may go is held to the room there is by one copy of
@@ -230,7 +235,7 @@ impl Hani {
         let growth = hani_core::project::charged_body(&made).total();
         let takes_away = goes.cut && !separate;
         if !takes_away && let Some(past) = self.room().past_the_ceiling(growth) {
-            self.say(super::ceiling::past_words(name, past));
+            self.say(Status::refused(super::ceiling::past_words(name, past)));
             return;
         }
         if !separate {
@@ -254,7 +259,7 @@ impl Hani {
         self.body_picked();
         let in_hand = BodyInHand::Was(active);
         self.commit(Entry::new(vec![Change::NodeAdded { at, id }]), in_hand, done);
-        self.status = format!("{name} added as a body of its own");
+        self.status = Status::told(format!("{name} added as a body of its own"));
         if let Some(drawn) = drawn {
             self.publish_meshed(drawn.named(&[id]));
         }

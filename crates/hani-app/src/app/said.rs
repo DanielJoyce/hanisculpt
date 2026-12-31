@@ -54,6 +54,7 @@
 //! offered, the graphics adapter named): "smoothing N%", written each
 //! frame by `app/smooth_body.rs`, does not win over a prompt.
 
+use super::status::Status;
 use super::{Hani, Insert, Tool};
 use crate::message::{Message, Workspace};
 use hani_core::BrushKind;
@@ -83,14 +84,17 @@ pub(super) struct InHand {
 /// What an action said, and what was in hand when it said it.
 #[derive(Debug, Default)]
 pub(super) struct Said {
-    words: Option<(String, InHand)>,
+    words: Option<(Status, InHand)>,
     /// The status line a press under a prompt took off the bar, kept until
     /// the gesture it began is over: put back if nothing said anything in
     /// its place, so that a press is never what erases it (the bug
     /// report's last message reads it). Taken off, and not left, so that
     /// the same words said again by the press or its release are seen as
     /// said again.
-    covered: Option<String>,
+    covered: Option<Status>,
+    /// The line that said that the settings could not be kept, for the write
+    /// that is kept to take it off (`Hani::keep_settings`).
+    pub(super) unkept: Option<Status>,
     /// How deep in `update` this is: a message one sends itself is part of
     /// the one that sent it, and only the outermost is judged.
     depth: u32,
@@ -121,7 +125,7 @@ fn is_held(prompt: &str) -> bool {
 
 /// What `update` keeps of the moment before an action, to judge it after.
 pub(super) struct Before {
-    status: String,
+    status: Status,
     hand: InHand,
     press: bool,
 }
@@ -152,7 +156,7 @@ impl Hani {
         self.said
             .words
             .as_ref()
-            .is_some_and(|(words, hand)| *words == self.status && *hand == self.in_hand())
+            .is_some_and(|(words, hand)| words.is(&self.status) && *hand == self.in_hand())
     }
 
     /// What the status bar shows, and whether it is the status line (and
@@ -165,13 +169,13 @@ impl Hani {
         }
         match self.prompt() {
             Some(prompt) if is_held(prompt) || !self.said_still() => (prompt, false),
-            _ => (&self.status, true),
+            _ => (self.status.words(), true),
         }
     }
 
     /// Write the status line as what an action said, from where the action
     /// is not a message of its own: long work that ends on the frame.
-    pub(super) fn say(&mut self, words: String) {
+    pub(super) fn say(&mut self, words: Status) {
         self.said.words = Some((words.clone(), self.in_hand()));
         self.status = words;
     }
@@ -193,7 +197,7 @@ impl Hani {
     pub(super) fn leave_it_to_the_prompt(&mut self) {
         self.unsay();
         self.said.covered = None;
-        self.status.clear();
+        self.status = Status::default();
     }
 
     /// Undo or redo: what was said of what is undone is no longer so.
@@ -227,9 +231,7 @@ impl Hani {
     /// Whether what a message wrote is what an action said.
     fn judge(&mut self, before: Before) {
         let hand = self.in_hand();
-        // Written since the press took the status line off, or changed.
-        let written = !self.status.is_empty()
-            && (self.status != before.status || self.said.covered.is_some());
+        let written = !self.status.is_none() && !self.status.is(&before.status);
         if written && (before.press || hand == before.hand) {
             self.said.words = Some((self.status.clone(), hand));
         } else if hand != before.hand {
@@ -244,7 +246,7 @@ impl Hani {
     /// back in the status line, under the prompt, if nothing was said in
     /// its place.
     fn put_back_what_was_covered(&mut self) {
-        if !self.status.is_empty() {
+        if !self.status.is_none() {
             self.said.covered = None;
         } else if self.drag.is_none()
             && let Some(covered) = self.said.covered.take()

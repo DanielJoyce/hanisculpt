@@ -1807,6 +1807,9 @@ pub enum Message {
     Help(HelpMessage),
     /// The About card, opened or closed. See `app/about.rs`.
     About(bool),
+    /// The licence, opened from the About card or closed back to it. See
+    /// `app/licence.rs`.
+    Licence(bool),
     /// A boolean group's controls. See `app/booleans.rs`.
     Boolean(crate::app::BooleanMessage),
     /// The graphics adapter's name, asked when About is first opened. See

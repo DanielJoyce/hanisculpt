@@ -97,6 +97,7 @@ use hani_core::{NodeId, Taken, Volume};
 use web_time::Instant;
 
 use super::in_browser::BROWSER;
+use super::status::Status;
 use super::{Hani, cores};
 
 /// What a finished work does to the application, on the window's thread, told
@@ -231,7 +232,9 @@ struct Running {
     of_the_piece: bool,
     /// The last line it wrote on the status line, and the only one it writes
     /// over.
-    said: String,
+    said: Status,
+    /// How far that line says it is, if it does.
+    percent: Option<u32>,
     progress: Arc<Progress>,
     answer: Answer,
     /// Held for as long as it runs. See [`Ticket`].
@@ -334,10 +337,10 @@ impl Hani {
             return false;
         };
         let doing = &running.words.doing;
-        self.status = match running.answer {
+        self.status = Status::told(match running.answer {
             Answer::Coming(_) => format!("still {doing}"),
             Answer::Here(_) => format!("{doing}: done, waiting for the model"),
-        };
+        });
         true
     }
 
@@ -393,15 +396,18 @@ impl Hani {
                 })
             });
             if !begun {
-                self.status = format!("{}: no thread could be started for it", words.not_done);
+                self.status = Status::refused(format!(
+                    "{}: no thread could be started for it",
+                    words.not_done
+                ));
                 return None;
             }
             Answer::Coming(answer)
         } else {
             Answer::Here(Done::of(work, &progress))
         };
-        let said = words.doing.clone();
-        self.status.clone_from(&said);
+        let said = Status::told(words.doing.clone());
+        self.status = said.clone();
         let ticket = Arc::new(());
         let theirs = Ticket(Arc::downgrade(&ticket));
         self.long_work.running = Some(Running {
@@ -410,6 +416,7 @@ impl Hani {
             began_with,
             of_the_piece: self.on_the_bench(),
             said,
+            percent: None,
             progress,
             answer,
             ticket,
@@ -481,10 +488,11 @@ impl Hani {
             return;
         };
         if matches!(running.answer, Answer::Here(None)) {
-            let why = running.words.stopped;
-            self.end_long_work(running, why);
+            let why = format!("{}: {}", running.words.not_done, running.words.stopped);
+            self.end_long_work(running, Status::refused(why));
         } else if let Some(why) = self.why_it_is_lost(&running) {
-            self.end_long_work(running, why);
+            let why = format!("{}: {why}", running.words.not_done);
+            self.end_long_work(running, Status::refused(why));
         } else if self.is_aside(&running) && matches!(running.answer, Answer::Here(_)) {
             debug_assert!(self.long_work.put_by.is_none(), "two works of the document");
             self.long_work.put_by = Some(running);
@@ -500,7 +508,9 @@ impl Hani {
         if self.long_work.may_be_stopped().is_some()
             && let Some(running) = self.long_work.running.take_if(stops)
         {
-            self.end_long_work(running, "stopped");
+            // By the person, so it is no refusal.
+            let ended = Status::told(format!("{}: stopped", running.words.not_done));
+            self.end_long_work(running, ended);
         }
     }
 
@@ -509,18 +519,15 @@ impl Hani {
     /// Work that is lost is said over a tool's prompt, as what an action says
     /// is (`app/said.rs`): how far it was is not. What the action that ended it
     /// has just said stays, before it.
-    fn end_long_work(&mut self, mut running: Running, why: &str) {
+    fn end_long_work(&mut self, mut running: Running, ended: Status) {
         running.progress.stop();
         // Now, and not when the rest is let go of: whoever began it may ask at
         // once whether it still runs.
         drop(std::mem::take(&mut running.ticket));
-        let lost = format!("{}: {why}", running.words.not_done);
-        let words = if self.status == running.said || self.status.is_empty() {
-            lost
-        } else {
-            format!("{}; {lost}", self.status)
-        };
-        self.say(words);
+        if self.status.is(&running.said) {
+            self.status = Status::default();
+        }
+        self.say(Status::joined([self.status.clone(), ended]));
         // What it made may have come a moment ago.
         cores::drop_beside(running);
     }
@@ -553,10 +560,13 @@ impl Hani {
             // The window asks for frames while it runs (`app/redraw.rs`).
             // Only over its own last line: what anything else said since, that
             // a save failed for one, stays.
-            if self.status == running.said {
+            if self.status.is(&running.said) {
                 let percent = running.progress.thousandths() / 10;
-                running.said = format!("{} {percent}%", running.words.doing);
-                self.status.clone_from(&running.said);
+                if running.percent != Some(percent) {
+                    running.percent = Some(percent);
+                    running.said = Status::told(format!("{} {percent}%", running.words.doing));
+                    self.status = running.said.clone();
+                }
             }
             return;
         }

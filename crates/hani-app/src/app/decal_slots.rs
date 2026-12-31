@@ -46,6 +46,7 @@ use iced::{Element, Length};
 
 use super::Hani;
 use super::layers::{Before, Metal};
+use super::status::Status;
 use crate::message::{DecalMessage, Message};
 use crate::theme;
 
@@ -325,11 +326,11 @@ impl Hani {
             DecalMessage::SlotGiven(at) => {
                 let Some(slot) = held.paints.get_mut(*at) else { return };
                 *slot = paint;
-                self.status = format!("slot {} given the paint in hand", at + 1);
+                self.status = Status::told(format!("slot {} given the paint in hand", at + 1));
             }
             DecalMessage::SlotsReset => {
                 held.paints = own_paints(held.slots.as_deref());
-                self.status = format!("{} in its own colours", held.name);
+                self.status = Status::told(format!("{} in its own colours", held.name));
             }
             _ => return,
         }
@@ -341,7 +342,7 @@ impl Hani {
             decal.built_in_file.as_deref(),
         );
         if let Err(why) = kept {
-            self.status = crate::files::not_kept("the slots", why);
+            self.status = Status::refused(crate::files::not_kept("the slots", why));
         }
     }
 
@@ -427,10 +428,10 @@ impl Hani {
                         id
                     }
                     None => {
-                        self.status = format!(
+                        self.status = Status::refused(format!(
                             "a body holds {} layers at most: the metal went on as colour",
                             hani_core::paint::layers::MAX_LAYERS
-                        );
+                        ));
                         own
                     }
                 },

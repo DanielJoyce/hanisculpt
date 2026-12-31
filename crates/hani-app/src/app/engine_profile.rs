@@ -957,7 +957,10 @@ fn what_the_operations_count() {
 }
 
 /// How long the same operations take, and how long of it is copying,
-/// visiting and meshing. Run alone, on a machine with nothing else to do:
+/// visiting and meshing. A pass over all the grids at once
+/// (`Volume::edit_together`, a Move's) is charged whole to the field, and not
+/// to the mask or the paint it writes beside it. Run alone, on a machine with
+/// nothing else to do:
 ///
 /// ```text
 /// cargo test --release -p hani-app -- --ignored --nocapture what_the_operations_take

@@ -155,7 +155,7 @@ fn the_gizmo_holds_to_the_charge() {
     let growth = charged_body(app.doc.active_volume()).total();
     let arm = |app: &mut Hani| {
         if let Err(why) = app.arm_gizmo() {
-            app.status = why;
+            app.status = Status::refused(why);
         }
     };
     holds_to_the_byte("the gizmo", app, growth, arm, |app| app.gizmo.is_some());
@@ -191,7 +191,7 @@ fn a_folders_gizmo_holds_to_the_charge_of_all_its_bodies() {
 
     let arm = move |app: &mut Hani| {
         if let Err(why) = app.arm_group_gizmo(folder) {
-            app.status = why;
+            app.status = Status::refused(why);
         }
     };
     holds_to_the_byte("a folder's gizmo", app, growth, arm, |app| app.gizmo.is_some());

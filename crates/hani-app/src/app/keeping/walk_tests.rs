@@ -313,7 +313,7 @@ proptest! {
             prop_assert_eq!(app.lit(), as_kept.then_some(now.taken.at));
             prop_assert!(changed || as_kept, "unchanged, and not as it is kept");
 
-            let status = app.status.as_str();
+            let status = app.status.words();
             let fresh = match step {
                 Step::Choose(name) => kept.name == name,
                 Step::Save => status.starts_with("brush saved"),
