@@ -782,6 +782,74 @@ Not done:
   written: this machine cannot run it.
 - **On every core** the gain was not measured brush by brush.
 
+### The largest brush (2026-12-31, issues 589, 53, 52, 290 and 314)
+
+What a stamp of a brush of 100 voxels costs, and one of a row of stamps at 62, by
+`what_a_stamp_costs`. Milliseconds, the edit with its frame, old and new built first and run
+by turns, three of each, load 2 to 4, nothing else running:
+
+| Stamp | Before | After |
+|---|---:|---:|
+| Clay strips, a layer, first | 121, 112, 143 | 44, 42, 55 |
+| Clay strips, a layer, the rest | 130, 121, 144 | 52, 47, 57 |
+| Clay strips at 48, the rest | 17.6, 16.3, 22.7 | 9.4, 7.6, 10.0 |
+| A row of rivets, first | 90, 78, 81 | 50, 49, 45 |
+| A row of rivets, the rest | 46, 41, 41 | 44, 42, 38 |
+| Draw, first | 24.3, 25.9, 26.2 | 21.8, 22.4, 26.9 |
+| Draw, the rest | 22.2, 21.0, 20.5 | 18.9, 19.4, 22.7 |
+| Draw, painted and masked, first | 20.3, 22.8, 19.5 | 15.7, 15.2, 12.6 |
+
+The mask and Smooth were too close to tell from three runs, and were run eight times more,
+by turns. The middle of the eight, and the least:
+
+| Stamp | Before | After |
+|---|---:|---:|
+| Mask, first | 46.1, 37.0 | 37.3, 31.5 |
+| Mask, the rest | 38.0, 32.4 | 34.7, 29.7 |
+| Mask at 48, the rest | 7.5, 6.0 | 7.4, 5.8 |
+| Smooth, first | 44.8, 39.0 | 45.8, 39.1 |
+| Smooth, the rest | 38.0, 35.7 | 41.6, 35.4 |
+
+The others, Clay, Ridge, Move, Paint and Draw on a painted and masked body after its first
+stamp, are within what they differ by from run to run, and so is every brush at 12, but for
+the layer (2.2 to 2.9 before, 1.6 to 1.9 after).
+
+What was dear, by the counters, thousands of voxels visited and megabytes copied a stamp:
+
+| Stamp | Visited before | After | Copied before | After |
+|---|---:|---:|---:|---:|
+| Clay strips, first | 17466 | 12416 | 103.7 | 9.2 |
+| Clay strips, the rest | 23836 | 15742 | 107.5 | 0.9 |
+| A row of rivets, first | 2064 | 2064 | 170.1 | 53.1 |
+| A row of rivets, the rest | 1935 | 1935 | 147.9 | 47.4 |
+| Draw, first | 1627 | 1627 | 43.4 | 31.8 |
+| Draw, the rest | 1992 | 1992 | 36.0 | 29.0 |
+| Draw, painted and masked, first | 716 | 716 | 36.0 | 15.2 |
+| Mask, the rest | 6777 | 4474 | 0 | 0 |
+
+- **A copy is of what will be read.** A brush that reads its neighbours copied its whole box
+  before it asked which bricks it would visit. It asks first, and copies those and as far
+  round them as it reads (`plan_edit`, `snapshot_for`, `write_planned` in `volume.rs`).
+- **A layer copies nothing it need not.** What a voxel held before the stroke is in the
+  stroke's own record, and is read there. A copy is made for the actions that read from
+  somewhere else.
+- **A layer and the mask are asked about the ball they reach**, and not whole bricks, and
+  weigh a row of voxels at a time (`brush/footprint.rs`), in loops the compiler does several
+  at a time.
+- **A stamp set down once is not copied for a drag.** A press may grow, and copied its box
+  a quarter larger a side for that. A row's stamp and a swatch do not (`press_once`).
+- **A buffer that grows is made anew**, and not grown and filled with noughts on one core.
+
+What is left is each brush's own arithmetic. A layer's stamp at 100 is 47 to 57 ms and the
+mask's 31 to 35, on this machine, over the 15 to 20 the house allows; a profile of the layer
+(callgrind) has a quarter in the weights and the rest spread over the blend, no line of it
+above 7 in a hundred. What would take it further is doing that blend several voxels at a
+time by hand, which was not done. A Smooth was not worked on.
+
+The same field, mask and paint, to the bit, in 2,580 strokes with the old engine and the new:
+every brush and mix of actions at 12, 40, 62 and 100, with mirrors, a mask, a pattern, a tip,
+a pen, and an undo in the middle. A layer holds the same bricks between stamps as before.
+
 ### A shape's set-down, profiled at last, and a crash it found
 
 The set-down of a shape being dragged out was the slowest thing measured
@@ -2979,7 +3047,9 @@ What it says:
   times as much spread over the cores as on one was not found: it takes
   no lock, and reads only. At 64 across and for Stud and Shingle there is
   no such difference. A release of 44 ms is once a move, not once a
-  frame. This is issue 314.
+  frame. This was issue 314, and is no more: measured again on 2026-12-31,
+  the Horn 281 voxels across is released in 0.4 to 0.7 ms on four threads
+  and 1.3 to 2.2 on one, and a move of it takes 27 to 34 against 93 to 103.
 - The table for these runs first committed on this branch was wrong:
   cargo did not rebuild copies whose files were older than its last
   build, and all three binaries held `origin/main`'s `lifted.rs`. The
@@ -3378,6 +3448,73 @@ were 3.4 million, which the overlay's one buffer cannot hold (256 MiB by wgpu's
 default, 28 bytes a vertex, and it grew to a power of two), and wgpu panicked,
 as the sweep's did from 477 mm. The buffer is held to the device's limit now
 as well, and says once in the log when it leaves something out.
+
+### A long cable, laid in one pass (2026-12-30, issue 586)
+
+A cable along a line is thousands of short runs, and each was joined on its own: for one
+scribble the bricks round a run planned, opened, copied and put back 2,589 times over 48
+bricks. That is copying and visiting and not the join's own arithmetic, so it is mended in
+`solid::Join`, which a cable, an insert and a body made of solids share:
+every brick is opened once, with the solids that reach it in their order
+(`solid/pass.rs`). What it leaves is the same to the bit, a mask's shares too.
+
+`what_an_apply_of_a_long_cable_costs` (`app/sketch_tube_tests.rs`, ignored), a Freehand
+scribble of 0.5 m over the ball, release, a container of 4 processors that nothing else
+used, 4 threads. Milliseconds of the thread that draws, at Apply:
+
+| | Before | After |
+|---|---:|---:|
+| Sculpt, laid, 0.25 mm | 496 | 62 |
+| Sculpt, laid, 1 mm | 294 | 64 |
+| Sculpt, laid, 0.25 mm, softest join (8 voxels) | 18,667 | 65, and in place after 4.8 s |
+| Sculpt, laid, 1 mm, softest join | 6,664 | 15, and in place after 2.0 s |
+| Sculpt, hung, 0.25 mm | 382 | 53 |
+| Sculpt, hung, 1 mm | 225 | 57 |
+| Place, laid, 0.25 mm | 429 | 54 |
+| Place, laid, 1 mm | 264 | 60 |
+| Place, hung, 0.25 mm | 352 | 51 |
+| Place, hung, 1 mm | 226 | 49 |
+| Sculpt, laid 0.25 mm, ending four windows outside | 538 | 75 |
+| Sculpt, laid 3 mm, ending four windows outside | 471 | 5, and in place after 0.15 s |
+
+**Past 100 ms it goes beside the window** (`app/long_work.rs`). Which it is is told by the
+voxels of the pieces' boxes (`Join::work_of`): 4 to 10 ns each on that machine, narrow join
+or wide, and from 10 million on, about 80 ms, it is a long work. In a browser, which has no
+thread to give it, it is done at once.
+
+**On one thread** (`RAYON_NUM_THREADS=1`, which `scripts/cargo-serial.sh nextest` sets by
+itself; the table is of 4) a cable done in the press takes 153 to 272 ms, and the thin one
+with the softest join 14.4 to 14.8 s, as the review of pull request 889 measured. A browser
+is nearest to that, and was not measured itself.
+
+**A wide join is still seconds.** Each run's part of it works the body's distance out over a
+box of its own, 580 million voxels in all for the thinnest scribble, and only the cores
+share that. One box for several runs would be less work and not the same bits.
+
+**The line dropped onto the model** was 5 to 7 ms of a move at the end of the scribble, for
+each pixel of the line was dropped at every move. A pixel that is in the line as it was in
+the move before is not dropped again: over the 300 moves 69,590 of 392,732 were, 18 in 100.
+It is not the end alone, because a Freehand line is fitted again at each move and now and
+then lies a little otherwise further back. A move costs, `what_a_long_freehand_cable_costs`,
+one run each, worst (and mean): laid, 0.25 mm, 21.1 ms (12.4) before and 19.8 (11.0) after;
+laid, 1 mm, 17.6 (8.2) and 9.6 (6.1). What is left of the thin one's is its surface, 11 ms.
+A hung line through space is not dropped, and its picture was not touched.
+
+**One shape alone costs a little more.** The pass lists what is to be done to each block
+before it writes, which for one solid is work for nothing. `insert_profile`, both versions
+built first and run in turn, three times each, milliseconds to set down a move:
+
+| Shape, voxels to its edge, join | Before | After |
+|---|---:|---:|
+| Ball, 12, 1 voxel | 0.54 to 0.62 | 0.73 to 0.79 |
+| Ball, 40, 1 voxel | 2.26 to 2.37 | 2.50 to 2.66 |
+| Box, 40, 1 voxel | 3.47 to 3.67 | 3.57 to 3.92 |
+| Ball, 40, 8 voxels | 28.3 to 31.4 | 27.8 to 30.7 |
+
+The field left is the same, by the sum it prints.
+
+**Not done:** a wide join of a long cable quicker than its runs one by one, above. What a
+hung cable costs when it is joined, at the next press, was not measured.
 
 ### A closed sketch shades what goes (2026-12-21, issue 399)
 
@@ -4411,6 +4548,77 @@ after another, so what is gained there does not show. Milliseconds, Stud / Horn
 **Dropped:** the sizes across the cores as well as the mirrors, all of them at
 once. With three mirrors at 64 it was 43 ms, since every size was still
 measured. **Not done:** sixteen copies and three mirrors, 64 stamps.
+
+### What is kept so as not to be made twice has a bound (2026-12-30, issue 460)
+
+Not a change made for speed. The memory of the process as each thing of a library is
+asked for once, by `what_the_caches_hold`, release, on the build machine to itself
+(load average over five minutes 6.6 before and 5.7 after), in MiB over what it began
+with. The maps are taken up for a brush, which builds every size of each; the tile of
+one builds less:
+
+| Once these are asked for | Before | After |
+|---|---:|---:|
+| the 3 maps that come with it | 35 | 36 |
+| 6 more, which lean three half-widths past their square | 735 | 415 |
+| 24 models and their pictures | 809 | 481 |
+| 100 brush pictures of 512 a side | 972 | 610 |
+| the brush palette, and a rack of 200 paints | 1189 | 772 |
+
+With twice the maps it would be 700 more before and the same after (arithmetic): the
+shapes of maps stop at 384 MiB, the brush pictures at 64, the models at 768 as before.
+Let go for the memory, 502 MiB of the 772 came free, the models 94, the maps 344 and
+the pictures 64, and 262 of it went back to the system there and then (load average 6.1
+over five minutes). The rest the allocator keeps for what is asked for next, so what the
+system says is spare is less than what is: Open counts what came free by the first.
+
+In a browser the three stop at 256, 128 and 24 MiB, 408 together where these come to
+1,216, a tenth of the 4 GiB a page has (arithmetic; not measured in one). The reasons
+are beside them in `app/cache/bounds.rs`.
+
+A frame, the middle of 200, milliseconds:
+
+| | Before | After |
+|---|---:|---:|
+| the brush palette, the view | 0.237 | 0.231 |
+| laid out too | 0.975 | 0.935 |
+| a rack of 200 paints, the view | 0.345 | 0.362 |
+| laid out too | 1.100 | 1.089 |
+
+An item's file is checked against its hash. The first view of a brush palette of 24
+brushes, each with a picture of its own of 1,041,563 bytes, milliseconds, by
+`what_the_first_view_of_the_palette_costs`: release, the build machine to itself, two
+runs of each by turns, the middle of 9 views and the least and the most:
+
+| The files are hashed | The first view | Load average, 1 and 5 minutes |
+|---|---:|---:|
+| as the view reads them | 333 (331 to 339) and 336 (333 to 356) | 5.0, 6.1 and 7.2, 7.4 |
+| beside the window | 265 (244 to 271) and 228 (223 to 247) | 6.6, 9.0 and 7.2, 6.5 |
+
+Hashing these 24 pictures alone is 104 to 127 (middles of the same runs). Beside the
+window it had ended when the view of them had.
+
+Large maps are read and drawn faster than they are hashed. What waited was at first the
+bytes read, and is now each file's path: the thread reads it again, a piece at a time.
+One view of 24 brushes, in the test profile, with the machine to itself, three views of
+each and the most of the three (load average 3.8 and 6.4 over 1 and 5 minutes after the
+paths, 3.7 and 4.4 after the bytes):
+
+| 24 files of | In all, MiB | Waiting as bytes, MiB | as paths | Resident after the view, bytes, MiB | paths | The view, bytes, ms | paths |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| maps 2048 a side, not packed | 1153 | 480 | 0 | 729 | 201 | 3159 | 3214 |
+| maps 1024 a side, not packed | 288 | 36 | 0 | 266 | 257 | 1241 | 1218 |
+| the same, packed | 52 | 2 | 0 | 233 | 230 | 2071 | 1993 |
+| pictures 2048 a side | 96 | 4 | 0 | 156 | 157 | 617 | 613 |
+| 16 MiB that is no picture | 384 | 304 | 0 | 462 | 150 | 464 | 382 |
+
+The hashing of the 24 largest maps ended 5.3 s after the view began, 2 s after the view
+did, with either. The first view of the 24 pictures of the table before, one run of
+each: 207 (205 to 244) with the bytes and 206 (204 to 213) with the paths (load average
+5.5 and 6.2).
+
+**Not done:** two maps of the largest kind (330 MiB, by arithmetic) looked at by turns
+are each made again when a brush of theirs is next taken up; their tiles are not.
 
 ### What hangs past an end is taken off (2026-12-30, issue 719)
 
@@ -8352,6 +8560,128 @@ over. Twenty of them, milliseconds a stamp, by a probe of the review of pull req
 Draw at 100, 33 and 77; Draw with half a smooth at 100, 45 and 103. In a row of spaced
 dabs at 100: Draw 61.8 and 62.8, Clay 61.9 and 67.8.
 
+### What the memory ceiling missed (issues 557, 661 and 679, 2026-12-30)
+
+Changes made for the memory, and one of them costs time. A release build with a
+counting allocator, 12 threads, load (`uptime`) 6 to 13, MB of 2^20 bytes. A ball in a
+coat with a wash over the whole of it.
+
+**A wash's relief** (`examples/what_a_relief_takes.rs -- VOXEL REACH RADIUS`), worked out
+in the background as entering Paint asks for it:
+
+| Ball, voxel, rolling ball (mm) | Most held, before | After | Kept, before | After | Until it is there, before | After | Longest frame, before | After |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 30, 0.1, 0.5 | 1,317 | 519 | 278 | 157 | 8.8 s | 13.1 to 13.6 s | 15.3 ms | 13.6 to 22.4 ms |
+| 30, 0.1, 1.0 | 369 | 293 | 69 | 40 | 2.3 s | 2.8 s | 6.2 ms | 5.0 ms |
+| 30, 0.05, 0.25 | 5,321 | 1,069 | 1,125 | 625 | 40 s | 58 s | 105.6 ms | 121.8 ms |
+
+The surface was flooded at once. It is flooded 2,048 chunks at a time, each part with
+the margin that its result depends on, stage by stage, so the relief is one flood's to
+the bit. What is held beyond what is kept is then 253 to 444 MB in the three rows,
+where it was 300 to 4,196; what is kept grows with the surface that pools, and is
+counted in `most_composed` as one dense brick of paint for each brick that pools. How
+many at a time, on the first row, worked out here and now:
+
+| Chunks at a time | Most held | Time |
+|---:|---:|---:|
+| 512 | 362 | 20.9 to 21.4 s |
+| 1,024 | 439 | 15.9 s |
+| **2,048** | 517 | 13.1 to 13.7 s |
+| 4,096 | 715 | 11.5 to 12.1 s |
+| all of them | 1,319 | 8.6 to 9.0 s |
+
+Several balls are worked out one after another and not at once. With those of three
+touches (0.63, 0.75 and 1 mm) besides the pooling's, the first row is 890 MB at the
+most, 528 kept, in 44.6 and 45.5 s, where it was 25.3 s.
+
+**A press while a drybrush's stamp waits.** A press, an undo or another brush chosen
+has the stamps that wait laid first, and that worked out everything asked for of every
+ball, all over the body, on the window's thread. It works out what those stamps and the
+films under them read (`PaintStroke::lay_waiting`), and the rest goes on in the
+background. The first row's ball, half a second after Paint is entered, stamps of a
+2 mm brush (a ball of 1 mm) on its far side; before, the engine's call alone; after,
+with the stamps laid and the films put together, two runs, load 7 to 18:
+
+| The brush's ball | Before issue 557 | With the relief in parts | After, one stamp | After, 20 stamps of one size over 19 mm |
+|---|---:|---:|---:|---:|
+| Never used on the body | 15.4 s | 21.0, 21.2 s | 0.43, 0.57 s | 0.98, 1.1 s |
+| Used before, asked for all over it | 19.2 s | 25.6 s | 0.52, 0.62 s | 1.4, 1.8 s |
+
+The pen's pressure changes the brush's size, and so the ball. Each ball the waiting
+stamps read is worked out once (`Tally::times_rolled`), so a pen that wavers costs
+little more than one that does not, and one pressed on steadily a flood for each of the
+balls it goes through. Twenty stamps, the first line of the table, after issue 557, six
+runs each, load 14 to 18, on a machine that others built on:
+
+| Brush | Size along the stroke | Least to most | Median |
+|---|---|---:|---:|
+| 2 mm | one | 0.71 to 1.45 s | 0.85 s |
+| 2 mm | pressed on, from half to all of it | 1.78 to 5.57 s | 1.89 s |
+| 4 mm | one | 1.41 to 2.27 s | 1.98 s |
+| 4 mm | to and fro between two balls | 1.46 to 3.05 s | 1.53 s |
+| 4 mm | within a hundredth | 1.10 to 2.04 s | 1.85 s |
+| 4 mm | pressed on, from half to all of it | 2.16 to 5.76 s | 2.91 s |
+
+A stamp asks for its ball a band (three voxels) past its own box, since the foot of a
+voxel at its edge lies out there. On ground whose shape nobody has read, 200 strokes of
+40 stamps with it and 200 without, turn about: 12.97 ms a stamp against 12.91 for a
+2 mm brush, 17.74 against 17.50 for a 4 mm one (medians).
+
+One stamp of a 10 mm brush holds the window 2.1 and 2.5 s. What is left is the flood: of one
+stamp 0.17 to 0.21 s for its ball and 0.33 to 0.47 for the 144 chunks under four bricks
+of film, beside a background that has every thread at work; finding the bricks is
+0.3 ms. A brick finished so is taken out of what is asked for and out of a copy being
+made; one already being worked out is worked out twice, and is the same.
+
+Who needs all of it: nobody. An export needs every film and no brush's ball
+(`Volume::finish_films`). A press, an undo, a save, a flatten, another brush, what a row
+owes and the end of a gesture need what waits, and no more.
+
+A wash's stroke is not slower. `shape_costs` with `HANI_SHAPE_ROUND_THREE=1`, the best
+of five, the worst frame:
+
+| | Before | After, two runs |
+|---|---:|---:|
+| A sculpt stamp while the whole wash waits for the relief | 6.91 ms | 7.06, 7.29 ms |
+| A frame on the relief meanwhile, the mean and the worst | 0.06, 0.20 ms | 0.06, 1.44 and 0.06, 0.37 ms |
+| The end of a stroke over a wash | 1.7 ms | 1.5, 1.7 ms |
+| The chunks under it ready | 137 ms | 137, 137 ms |
+| The worst frame that puts the wash together again | 10.9 ms | 6.7, 6.6 ms |
+| A drybrush of 1 mm and of 5 mm, never used, ready to lay | 50, 67 ms | 51, 69 and 67, 84 ms |
+
+**The copy a long work holds** (`Volume::to_write_aside`), of the 30 mm ball at 0.1 mm
+with two layers and a mask, charged 1,209 MB (these of 10^6 bytes): 239.2 MB of its own
+before, for it put the layers together anew in the press, and 2.7 after, for it shares
+what the body composed.
+
+**A file read** (`tests/what_a_read_takes.rs`, the test profile, 229,377 bricks of one
+value each), as multiples of what the file is charged:
+
+| | Most held, before | After | Kept, before | After |
+|---|---:|---:|---:|---:|
+| A body | 7.22 | 5.72 | 5.71 | 5.72 |
+| Eight bodies | 5.91 | 5.72 | 5.72 | 5.72 |
+| A mask | 9.35 | 7.76 | 7.84 | 7.76 |
+| Paint, a colour a brick | 6.82 | 3.27 | 3.76 | 2.69 |
+| Paint, a colour a voxel | 2.28 | 1.00 | 1.00 | 1.00 |
+
+Such a file is the worst there is: a brick of one value is charged little, and what is
+left is the maps' own room and the marks for the remesh, which the opened document
+holds.
+
+**Tried and dropped:** plain parts with the margin a stroke's few chunks have, of which
+up to 21 blocks in 278 differed from one flood; that margin made wider for every flood,
+which a wash's stroke would pay on each stamp; a job for each region, filed as it is
+done, with which the film arrives in patches; and two dense bricks charged for each
+that pools, which brings the 0.05 mm ball to 5,557 of the 6,144 MB there are where one
+brings it to 4,602 (arithmetic).
+
+**Not done:** the balls that a drybrush and a sponge ask for are at most four, and not in
+the charge: 371 MB for the three above. A body hollowed all over keeps up to 162 KB of
+relief a brick, against the 131 counted. Neither was looked at on a screen. Four balls
+share nothing: each has a reach of its own, and most a lattice of their own, so one
+part's flood does not serve another's. A press with 20 stamps waiting still holds the window past a second.
+
 ### An edit that reads from more than a brick away (2026-12-30, issue 874)
 
 Not a change made for speed. A brick of one value was asked about the 26 bricks beside
@@ -8388,70 +8718,21 @@ it was 129.9 to 134.7 ms at 100 and 0.8, and 105.0 to 105.5 as it is. It is out 
 0.96 of a voxel in those 400, by up to 2.17 in 16 of 40 strokes of twelve dabs whose size
 and pressure rise and fall together, and by 0.00001 where one dab is all there is.
 
-### The largest brush (2026-12-31, issues 589, 53, 52, 290 and 314)
+### A sweep of the airbrush in one pass (2026-12-31, issue 448)
 
-What a stamp of a brush of 100 voxels costs, and one of a row of stamps at 62, by
-`what_a_stamp_costs`. Milliseconds, the edit with its frame, old and new built first and run
-by turns, three of each, load 2 to 4, nothing else running:
+One move of the airbrush is up to sixteen sprays along its line. Each was a pass of its
+own over the voxels, with a write and a remesh, and the frame that delivered the move
+sprayed once more after it, for next to no time and at the full cost. The puffs of a
+move are now laid together (`Volume::spray` takes a list), and that frame leaves its
+time to the next. `what_painting_costs` in the test profile, on four cores at a load of
+about 3, a move of 25 pixels and its frame, mirrored in X, by three runs of each:
 
-| Stamp | Before | After |
-|---|---:|---:|
-| Clay strips, a layer, first | 121, 112, 143 | 44, 42, 55 |
-| Clay strips, a layer, the rest | 130, 121, 144 | 52, 47, 57 |
-| Clay strips at 48, the rest | 17.6, 16.3, 22.7 | 9.4, 7.6, 10.0 |
-| A row of rivets, first | 90, 78, 81 | 50, 49, 45 |
-| A row of rivets, the rest | 46, 41, 41 | 44, 42, 38 |
-| Draw, first | 24.3, 25.9, 26.2 | 21.8, 22.4, 26.9 |
-| Draw, the rest | 22.2, 21.0, 20.5 | 18.9, 19.4, 22.7 |
-| Draw, painted and masked, first | 20.3, 22.8, 19.5 | 15.7, 15.2, 12.6 |
-
-The mask and Smooth were too close to tell from three runs, and were run eight times more,
-by turns. The middle of the eight, and the least:
-
-| Stamp | Before | After |
-|---|---:|---:|
-| Mask, first | 46.1, 37.0 | 37.3, 31.5 |
-| Mask, the rest | 38.0, 32.4 | 34.7, 29.7 |
-| Mask at 48, the rest | 7.5, 6.0 | 7.4, 5.8 |
-| Smooth, first | 44.8, 39.0 | 45.8, 39.1 |
-| Smooth, the rest | 38.0, 35.7 | 41.6, 35.4 |
-
-The others, Clay, Ridge, Move, Paint and Draw on a painted and masked body after its first
-stamp, are within what they differ by from run to run, and so is every brush at 12, but for
-the layer (2.2 to 2.9 before, 1.6 to 1.9 after).
-
-What was dear, by the counters, thousands of voxels visited and megabytes copied a stamp:
-
-| Stamp | Visited before | After | Copied before | After |
+| Spot | Before | One remesh a move | One pass | And one spray a frame |
 |---|---:|---:|---:|---:|
-| Clay strips, first | 17466 | 12416 | 103.7 | 9.2 |
-| Clay strips, the rest | 23836 | 15742 | 107.5 | 0.9 |
-| A row of rivets, first | 2064 | 2064 | 170.1 | 53.1 |
-| A row of rivets, the rest | 1935 | 1935 | 147.9 | 47.4 |
-| Draw, first | 1627 | 1627 | 43.4 | 31.8 |
-| Draw, the rest | 1992 | 1992 | 36.0 | 29.0 |
-| Draw, painted and masked, first | 716 | 716 | 36.0 | 15.2 |
-| Mask, the rest | 6777 | 4474 | 0 | 0 |
+| 2 mm | 4.1 | 4.0 to 4.2 | 2.2 | 1.6 to 1.7 |
+| 5 mm | 18.4 to 19.5 | 17.5 to 18.8 | 14.5 to 15.3 | 8.6 to 8.8 |
+| 10 mm | 58.7 to 59.9 | 57.4 to 58.6 | 53.5 to 53.8 | 28.6 to 28.9 |
 
-- **A copy is of what will be read.** A brush that reads its neighbours copied its whole box
-  before it asked which bricks it would visit. It asks first, and copies those and as far
-  round them as it reads (`plan_edit`, `snapshot_for`, `write_planned` in `volume.rs`).
-- **A layer copies nothing it need not.** What a voxel held before the stroke is in the
-  stroke's own record, and is read there. A copy is made for the actions that read from
-  somewhere else.
-- **A layer and the mask are asked about the ball they reach**, and not whole bricks, and
-  weigh a row of voxels at a time (`brush/footprint.rs`), in loops the compiler does several
-  at a time.
-- **A stamp set down once is not copied for a drag.** A press may grow, and copied its box
-  a quarter larger a side for that. A row's stamp and a swatch do not (`press_once`).
-- **A buffer that grows is made anew**, and not grown and filled with noughts on one core.
-
-What is left is each brush's own arithmetic. A layer's stamp at 100 is 47 to 57 ms and the
-mask's 31 to 35, on this machine, over the 15 to 20 the house allows; a profile of the layer
-(callgrind) has a quarter in the weights and the rest spread over the blend, no line of it
-above 7 in a hundred. What would take it further is doing that blend several voxels at a
-time by hand, which was not done. A Smooth was not worked on.
-
-The same field, mask and paint, to the bit, in 2,580 strokes with the old engine and the new:
-every brush and mix of actions at 12, 40, 62 and 100, with mirrors, a mask, a pattern, a tip,
-a pen, and an undo in the middle. A layer holds the same bricks between stamps as before.
+The figures are ms. One remesh alone, tried first, was next to nothing: of a move at
+10 mm about 11 to 18 ms went on working out what each voxel takes, 7 to 8 on laying it
+and 4 to 8 on the remesh, by a clock put round each in one run.

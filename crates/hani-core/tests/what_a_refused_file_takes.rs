@@ -8,49 +8,23 @@
 //! what is being held to account. One test, in a binary of its own, since
 //! the allocator is the whole process's.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+mod counting;
 
+use counting::counted;
 use glam::Vec3;
 use hani_core::project::{ProjectState, Section, read_under, write};
 use hani_core::{Document, ProjectError, Volume};
 
-/// The system's allocator, counting the bytes out and the most there were.
-struct Counting;
-
-static OUT: AtomicU64 = AtomicU64::new(0);
-static MOST: AtomicU64 = AtomicU64::new(0);
-
-// SAFETY: every call is passed on to the system's allocator as it came; the
-// counting beside it allocates nothing.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let out = OUT.fetch_add(layout.size() as u64, Relaxed) + layout.size() as u64;
-        MOST.fetch_max(out, Relaxed);
-        // SAFETY: the caller's promises are this function's own.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
-        OUT.fetch_sub(layout.size() as u64, Relaxed);
-        // SAFETY: as above.
-        unsafe { System.dealloc(at, layout) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
-
 /// The refusal of `file` read under `ceiling`, and the most bytes the read
 /// had out at once.
 fn refused(file: &[u8], ceiling: u64) -> (ProjectError, u64) {
-    let before = OUT.load(Relaxed);
-    MOST.store(before, Relaxed);
-    let read = read_under(&mut &file[..], Some(file.len() as u64), ceiling);
-    let most = MOST.load(Relaxed) - before;
+    let (read, took) = counted(|| read_under(&mut &file[..], Some(file.len() as u64), ceiling));
     match read {
-        Err(why) => (why, most),
-        Ok(_) => panic!("read whole under a ceiling of {ceiling}, taking {most} bytes"),
+        Err(why) => {
+            assert!(took.kept < 64 << 10, "{} bytes were left behind", took.kept);
+            (why, took.most)
+        }
+        Ok(_) => panic!("read whole under a ceiling of {ceiling}, taking {} bytes", took.most),
     }
 }
 

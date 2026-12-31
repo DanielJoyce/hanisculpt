@@ -34,9 +34,12 @@
 //! (8) is a kind of metal and is written only beside metal (4), so a flags
 //! byte with 8 and not 4, or with a bit past 16, is refused.
 
+use std::io::Read;
+
 use super::layers::{Blend, LayerMeta, LayerState, MAX_LAYERS};
 use crate::io::project::ProjectError;
 use crate::io::project::charge::{BrickOf, Charge, Refused};
+use crate::io::project::piece::Piece;
 use crate::io::project::streams::Wanted;
 
 const SHOWN: u8 = 1;
@@ -101,7 +104,7 @@ pub(crate) fn encode_while(
 }
 
 /// Read a section back into a stack for each of `bodies` bodies, or `None` for
-/// one that had only the layer every body has.
+/// one that had only the layer every body has: all that is left of `piece`.
 ///
 /// Each layer's paint is charged to `charge` brick by brick as it is read
 /// ([`super::file::decode`]), and then the most each stack can be put
@@ -109,51 +112,42 @@ pub(crate) fn encode_while(
 /// the next stack is read: a stack of uniform bricks is a few bytes a brick
 /// here and 131,072 once put together (issue 529).
 pub(crate) fn decode(
-    bytes: &[u8],
+    piece: &mut Piece<'_>,
     bodies: usize,
     charge: &mut Charge,
 ) -> Result<Vec<Option<LayerState>>, Refused> {
-    let mut rest = bytes;
-    let mut take = |count: usize| -> Result<&[u8], Refused> {
-        if rest.len() < count {
-            return Err(Refused::Unreadable);
-        }
-        let (head, tail) = rest.split_at(count);
-        rest = tail;
-        Ok(head)
-    };
-    let word = |bytes: &[u8]| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    if word(take(4)?) as usize != bodies {
+    let word = |piece: &mut Piece<'_>| piece.array().map(u32::from_le_bytes);
+    if word(piece)? as usize != bodies {
         return Err(Refused::Unreadable);
     }
     let mut out = Vec::with_capacity(bodies);
     for _ in 0..bodies {
-        match take(1)?[0] {
-            0 => {
+        match piece.array()? {
+            [0] => {
                 out.push(None);
                 continue;
             }
-            1 => {}
+            [1] => {}
             _ => return Err(Refused::Unreadable),
         }
-        let active = word(take(4)?) as usize;
-        let count = word(take(4)?) as usize;
+        let active = word(piece)? as usize;
+        let count = word(piece)? as usize;
         if count == 0 || count > MAX_LAYERS || active >= count {
             return Err(Refused::Unreadable);
         }
         let mut metas = Vec::with_capacity(count);
         for _ in 0..count {
-            let id = word(take(4)?);
-            let length = take(2)?;
-            let length = u16::from_le_bytes([length[0], length[1]]) as usize;
-            let name =
-                String::from_utf8(take(length)?.to_vec()).map_err(|_| Refused::Unreadable)?;
-            let blend = Blend::from_code(take(1)?[0]).ok_or(Refused::Unreadable)?;
-            let opacity = f32::from_le_bytes(take(4)?.try_into().map_err(|_| Refused::Unreadable)?);
+            let id = word(piece)?;
+            let mut name = vec![0; usize::from(u16::from_le_bytes(piece.array()?))];
+            piece.read_exact(&mut name)?;
+            let name = String::from_utf8(name).map_err(|_| Refused::Unreadable)?;
+            let [blend] = piece.array()?;
+            let blend = Blend::from_code(blend).ok_or(Refused::Unreadable)?;
+            let opacity = f32::from_le_bytes(piece.array()?);
             if !(0.0..=1.0).contains(&opacity) {
                 return Err(Refused::Unreadable);
             }
-            let flags = take(1)?[0];
+            let [flags] = piece.array()?;
             if flags > SHOWN | LOCKED | METAL | CHROME | DECAL || flags & (METAL | CHROME) == CHROME
             {
                 return Err(Refused::Unreadable);
@@ -176,19 +170,18 @@ pub(crate) fn decode(
         if ids.len() != count {
             return Err(Refused::Unreadable);
         }
-        let length = take(8)?;
-        let length = u64::from_le_bytes(length.try_into().map_err(|_| Refused::Unreadable)?);
-        let length = usize::try_from(length).map_err(|_| Refused::Unreadable)?;
+        let length = u64::from_le_bytes(piece.array()?);
+        let mut paint = piece.within(length).ok_or(Refused::Unreadable)?;
         let fields = if length == 0 {
             vec![super::field::PaintField::default(); count]
         } else {
-            super::file::decode(take(length)?, count, charge)?
+            super::file::decode(&mut paint, count, charge)?
         };
         let stack = LayerState { metas, fields, active };
         charge.bricks(BrickOf::Paint, true, stack.most_composed())?;
         out.push(Some(stack));
     }
-    if !rest.is_empty() {
+    if piece.left() != 0 {
         return Err(Refused::Unreadable);
     }
     Ok(out)
@@ -201,7 +194,9 @@ mod tests {
     /// The section read under the document's ceiling, which no test here
     /// comes near: the charge has tests of its own in the project's.
     fn decode(bytes: &[u8], bodies: usize) -> Result<Vec<Option<LayerState>>, Refused> {
-        super::decode(bytes, bodies, &mut Charge::document())
+        let length = bytes.len() as u64;
+        let mut rest = bytes;
+        super::decode(&mut Piece::new(&mut rest, length, true), bodies, &mut Charge::document())
     }
     use crate::Volume;
     use crate::paint::field::PaintField;

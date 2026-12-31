@@ -116,9 +116,30 @@ pub struct Dab {
     /// How much of its size its edge fades over, 0 for a hard edge, up to
     /// a half.
     pub soft: f32,
-    /// `Some` for a stamp, in this paint; `None` for a decal, in its own
-    /// colours.
-    pub stamp: Option<Pigment>,
+    pub paint: DabPaint,
+}
+
+/// What a dab lays.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DabPaint {
+    /// A decal, in the picture's own colours or its slots', this opaque.
+    Own { opacity: f32 },
+    /// A stamp, a stencil in this paint.
+    Stamp(Pigment),
+}
+
+impl DabPaint {
+    /// The picture's own colours, whole.
+    pub const OWN: DabPaint = DabPaint::Own { opacity: 1.0 };
+
+    /// What is laid in the picture's shape. Of the picture's own colours,
+    /// all but the colour.
+    fn pigment(self) -> Pigment {
+        match self {
+            DabPaint::Own { opacity } => Pigment { opacity, ..Pigment::PLAIN },
+            DabPaint::Stamp(pigment) => pigment,
+        }
+    }
 }
 
 impl Dab {
@@ -176,16 +197,16 @@ impl Dab {
         (nearest / self.soft.min(0.5)).clamp(0.0, 1.0)
     }
 
-    /// What a point of the picture at `uv` lays, and how much of it, where
-    /// the surface faces the view `facing` squarely (0..=1): the stamp's
-    /// colour, or the picture's.
+    /// What a point of the picture at `uv` lays, and how much of it before
+    /// the paint's opacity, where the surface faces the view `facing`
+    /// squarely (0..=1): the stamp's colour, or the picture's.
     fn take(&self, picture: &Picture, uv: Vec2, facing: f32) -> ([u8; 3], f32) {
         let [r, g, b, a] = picture.sample(uv.x, uv.y);
         let edge = self.edge(uv) * facing;
-        match self.stamp {
+        match self.paint {
             // Dark is paint: the picture's darkness, where it is not
             // see-through.
-            Some(pigment) => {
+            DabPaint::Stamp(pigment) => {
                 let light = if a > 0.0 {
                     (0.2126 * r + 0.7152 * g + 0.0722 * b) / (255.0 * a)
                 } else {
@@ -193,7 +214,7 @@ impl Dab {
                 };
                 (pigment.colour, (1.0 - light).clamp(0.0, 1.0) * a * edge)
             }
-            None => {
+            DabPaint::Own { .. } => {
                 let colour = if a > 0.0 {
                     [r / a, g / a, b / a].map(|c| c.round().clamp(0.0, 255.0) as u8)
                 } else {
@@ -207,7 +228,13 @@ impl Dab {
     /// What a point of the picture at `uv` lays and how much of it, face
     /// on: what a preview of the dab draws there. See `app/decal.rs`.
     pub fn shows(&self, picture: &Picture, uv: Vec2) -> ([u8; 3], f32) {
-        self.take(picture, uv, 1.0)
+        let (colour, amount) = self.take(picture, uv, 1.0);
+        (colour, amount * self.opacity())
+    }
+
+    /// How opaque what it lays is, 0..=1.
+    fn opacity(&self) -> f32 {
+        self.paint.pigment().opacity.clamp(0.0, 1.0)
     }
 
     /// How much of the stamp's finish is seen at `uv` of the picture once it
@@ -216,12 +243,16 @@ impl Dab {
     /// the voxel: a stencil's grey was drawn there as though it laid some
     /// (issue 509).
     pub fn shows_finish(&self, picture: &Picture, uv: Vec2, before: Rgba, free: f32) -> f32 {
-        let (_, amount) = self.shows(picture, uv);
-        let Some(stamp) = self.stamp.filter(|_| amount * free > 0.0) else {
+        // Before the opacity, which `laid` weighs by.
+        let (_, amount) = self.take(picture, uv, 1.0);
+        let DabPaint::Stamp(stamp) = self.paint else {
             return 0.0;
         };
+        if amount * free <= 0.0 {
+            return 0.0;
+        }
         if stamp.mode == Mode::Erase {
-            return amount * free;
+            return amount * free * self.opacity();
         }
         let after = laid(before, stamp, Holds::Finish, (amount * free).min(1.0));
         if Finish::held(after) == Some(stamp.finish) { f32::from(after[3]) / 255.0 } else { 0.0 }
@@ -233,7 +264,7 @@ impl Dab {
     #[debug_requires(inks.len() >= slots.colours.len())]
     pub fn shows_slots(&self, slots: &Slots, inks: &[SlotInk], uv: Vec2) -> ([u8; 3], f32) {
         let weights = slots.sample(uv.x, uv.y);
-        let edge = self.edge(uv);
+        let shown = self.edge(uv) * self.opacity();
         let (mut sum, mut colour) = (0.0, [0.0_f32; 3]);
         for (weight, ink) in weights.iter().zip(inks) {
             sum += weight;
@@ -244,7 +275,7 @@ impl Dab {
         if sum <= 0.0 {
             return ([0, 0, 0], 0.0);
         }
-        (colour.map(|c| (c / sum).round().clamp(0.0, 255.0) as u8), sum * edge)
+        (colour.map(|c| (c / sum).round().clamp(0.0, 255.0) as u8), sum * shown)
     }
 
     /// The point `uv` of the picture on the plane through the point aimed
@@ -318,8 +349,7 @@ impl Volume {
             },
         );
         // Twins are of one paint.
-        let stamp = dabs[0].stamp;
-        let paint = stamp.unwrap_or(Pigment::PLAIN);
+        let paint = dabs[0].paint.pigment();
         let holds = self.layers().active_holds();
         let done = self.lay_takes((lo, hi), takes, |(colour, take), before, free| {
             if take <= 0.0 {
@@ -347,7 +377,9 @@ impl Volume {
     /// share the layers above it leave, `w / (1 - above)`, so that at a
     /// soft edge between a plain slot and a metallic one the plain layer is
     /// whole under the edge and the metal over it is as much as the edge is
-    /// metal. The mask's protection scales every share first. One stroke,
+    /// metal. The mask's protection and the opacity scale every share
+    /// first, so that a picture half opaque is that much of the picture on
+    /// every layer. One stroke,
     /// so one undo entry with each layer's own record, which
     /// [`Volume::begin_stroke`] opens on every layer there is: the layers
     /// must be made before it.
@@ -358,6 +390,8 @@ impl Volume {
         let (lo, hi) = reach_of_all(dabs, slots.aspect(), self.voxel_size());
         // Each slot's layer by its place in the stack, bottom first.
         let inks = &inks[..slots.colours.len()];
+        // Twins are of one paint.
+        let opacity = dabs[0].opacity();
         let mut places: Vec<usize> =
             inks.iter().filter_map(|ink| self.layers().index_of(ink.layer)).collect();
         places.sort_unstable();
@@ -385,9 +419,10 @@ impl Volume {
                 continue;
             }
             let lay = |(colour, here, above): SlotTake, before, free: f32| {
-                if here <= 0.0 {
+                if here <= 0.0 || opacity <= 0.0 {
                     return before;
                 }
+                let free = free * opacity;
                 let left = 1.0 - above * free;
                 let take = if left > 1e-4 { here * free / left } else { 1.0 };
                 let pigment = Pigment { colour, ..Pigment::PLAIN };
@@ -707,7 +742,7 @@ mod tests {
     }
 
     /// A dab from +z at the front of the ball.
-    fn front(size: f32, stamp: Option<Pigment>) -> Dab {
+    fn front(size: f32, paint: DabPaint) -> Dab {
         Dab {
             at: Vec3::new(0.0, 0.0, 10.0),
             along: -Vec3::Z,
@@ -716,7 +751,7 @@ mod tests {
             size,
             turn: 0.0,
             soft: 0.0,
-            stamp,
+            paint,
         }
     }
 
@@ -731,7 +766,7 @@ mod tests {
     fn a_decal_lays_its_colours_on_the_surface_it_meets() {
         let mut volume = ball();
         volume.begin_stroke();
-        volume.dab(&red_square(), &[front(6.0, None)], None);
+        volume.dab(&red_square(), &[front(6.0, DabPaint::OWN)], None);
         assert_eq!(volume.paint().at(MIDDLE), [200, 20, 20, 255]);
         assert_eq!(volume.paint().at(-MIDDLE), BARE, "the back of the ball");
         assert_eq!(volume.paint().at(IVec3::new(0, 14, 13)), BARE, "outside the square");
@@ -753,7 +788,7 @@ mod tests {
             Pigment { colour: [20, 40, 220], opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
         let mut volume = ball();
         volume.begin_stroke();
-        volume.dab(&half, &[front(8.0, Some(blue))], None);
+        volume.dab(&half, &[front(8.0, DabPaint::Stamp(blue))], None);
         assert_eq!(volume.paint().at(IVec3::new(-4, 0, 19)), [20, 40, 220, 255]);
         assert_eq!(volume.paint().at(IVec3::new(4, 0, 19)), BARE);
     }
@@ -771,7 +806,7 @@ mod tests {
             [grey, grey, grey, 255]
         });
         let varnish = |finish| Pigment { finish, ..Pigment::PLAIN };
-        let dab = front(8.0, Some(varnish(Finish::Gloss)));
+        let dab = front(8.0, DabPaint::Stamp(varnish(Finish::Gloss)));
         for under in [None, Some(Finish::Matte), Some(Finish::Gloss)] {
             let mut volume = ball();
             volume.add_layer("Varnish", Blend::Varnish).expect("room");
@@ -806,6 +841,24 @@ mod tests {
         }
     }
 
+    /// A picture in its own colours at half opacity lays half of itself, and
+    /// it and a stamp are drawn at what they lay (issue 448).
+    #[test]
+    fn a_dab_lays_and_shows_the_opacity_it_has() {
+        let picture = Picture::from_fn(8, 8, |_, _| [0, 0, 0, 255]);
+        let blue = Pigment { colour: [20, 40, 220], opacity: 0.5, ..Pigment::PLAIN };
+        for paint in [DabPaint::Own { opacity: 0.5 }, DabPaint::Stamp(blue)] {
+            let mut volume = ball();
+            volume.begin_stroke();
+            let dab = front(6.0, paint);
+            volume.dab(&picture, &[dab], None);
+            let laid = volume.paint().at(MIDDLE)[3];
+            assert!(laid.abs_diff(128) <= 1, "{paint:?} laid {laid}");
+            let (_, shown) = dab.shows(&picture, Vec2::splat(0.5));
+            assert_eq!(shown, 0.5, "{paint:?} is drawn otherwise");
+        }
+    }
+
     /// Dabbed again smaller within one stroke, the first dab's reach that
     /// the second does not reach is given its paint back.
     #[test]
@@ -813,9 +866,9 @@ mod tests {
         let mut volume = ball();
         let rim = IVec3::new(0, 6, 18);
         volume.begin_stroke();
-        let reached = volume.dab(&red_square(), &[front(10.0, None)], None);
+        let reached = volume.dab(&red_square(), &[front(10.0, DabPaint::OWN)], None);
         assert_ne!(volume.paint().at(rim), BARE);
-        volume.dab(&red_square(), &[front(4.0, None)], Some(reached));
+        volume.dab(&red_square(), &[front(4.0, DabPaint::OWN)], Some(reached));
         assert_eq!(volume.paint().at(rim), BARE, "the larger dab's rim stayed");
         assert_ne!(volume.paint().at(MIDDLE), BARE);
         let edit = volume.end_stroke().expect("a stroke");
@@ -830,7 +883,7 @@ mod tests {
         let (lo, hi) = (IVec3::splat(-30), IVec3::splat(30));
         volume.edit_mask(lo, hi, |_, at, _| if at.x > 0.0 { PROTECTED } else { 0 });
         volume.begin_stroke();
-        volume.dab(&red_square(), &[front(8.0, None)], None);
+        volume.dab(&red_square(), &[front(8.0, DabPaint::OWN)], None);
         assert_eq!(volume.paint().at(IVec3::new(4, 0, 19)), BARE);
         assert_ne!(volume.paint().at(IVec3::new(-4, 0, 19)), BARE);
     }
@@ -873,7 +926,7 @@ mod tests {
         /// picture is never faded by its edge.
         #[test]
         fn a_soft_edge_only_fades(u in 0.0f32..1.0, v in 0.0f32..1.0, soft in 0.0f32..0.5) {
-            let hard = front(4.0, None);
+            let hard = front(4.0, DabPaint::OWN);
             let softer = Dab { soft, ..hard };
             let uv = Vec2::new(u, v);
             prop_assert!(softer.edge(uv) <= hard.edge(uv));
@@ -889,7 +942,7 @@ mod tests {
             size in 0.5f32..20.0,
         ) {
             let picture = Picture::from_fn(8, 4, |_, _| [255, 0, 0, 255]);
-            let dab = Dab { turn, size, ..front(4.0, None) };
+            let dab = Dab { turn, size, ..front(4.0, DabPaint::OWN) };
             let point = dab.on_plane(&picture, Vec2::new(u, v));
             let back = dab.uv(&picture, point - dab.at).expect("on the picture");
             prop_assert!((back - Vec2::new(u, v)).length() < 1e-3, "{:?} came back {:?}", (u, v), back);
@@ -898,7 +951,7 @@ mod tests {
         #[test]
         fn a_full_turn_is_no_turn(x in -2.0f32..2.0, y in -2.0f32..2.0, turn in -3.0f32..3.0) {
             let picture = red_square();
-            let one = Dab { turn, ..front(4.0, None) };
+            let one = Dab { turn, ..front(4.0, DabPaint::OWN) };
             let round = Dab { turn: turn + std::f32::consts::TAU, ..one };
             let offset = Vec3::new(x, y, 0.0);
             match (one.uv(&picture, offset), round.uv(&picture, offset)) {

@@ -836,6 +836,10 @@ impl StampGesture {
             // in two twins' boxes may be moved by either, whichever's edit it
             // is, so each copy has what of its own stamp any of them visits.
             // Past the stamps nothing is read: it is as it was already.
+            // As wide as a press may read, and the bricks of every twin, though
+            // no case was found that needs either: a brick is visited when
+            // anything within a read of it differs, so what is past the
+            // visited is of one value on both sides of the border.
             let visited: Vec<BrickCoord> = self.twins[..self.count]
                 .iter()
                 .flat_map(|twin| {

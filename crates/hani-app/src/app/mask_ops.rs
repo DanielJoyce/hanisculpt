@@ -372,9 +372,8 @@ impl Hani {
         let volume = self.doc.active_volume();
         let (why, _coarser) = volume.mask().would_fit(
             charged_mask(volume.mask()),
-            self.charged(),
+            &self.room(),
             self.doc.voxel_size(),
-            self.ceiling,
         )?;
         Some(format!("could not {} the mask on {}: {why}", filter.verb(), self.active_body_name()))
     }
@@ -462,12 +461,8 @@ impl Hani {
     fn refuse_the_generator(&self, recipe: MaskRecipe) -> Option<String> {
         let volume = self.doc.active_volume();
         let extra = volume.generated_mask_demand(recipe);
-        let (why, _coarser) = volume.mask().would_fit(
-            extra as u64,
-            self.charged(),
-            self.doc.voxel_size(),
-            self.ceiling,
-        )?;
+        let (why, _coarser) =
+            volume.mask().would_fit(extra as u64, &self.room(), self.doc.voxel_size())?;
         Some(format!("could not {} on {}: {why}", recipe.verb(), self.active_body_name()))
     }
 
@@ -593,7 +588,7 @@ impl Hani {
             );
             return;
         }
-        if let Some(why) = self.doc.split_masked_guard(source, self.ceiling) {
+        if let Some(why) = self.doc.split_masked_guard(source, &self.room()) {
             self.status = format!("could not split {name}: {why}");
             return;
         }
@@ -646,7 +641,7 @@ impl Hani {
             );
             return;
         }
-        if let Some(why) = self.doc.split_guard(source, self.ceiling) {
+        if let Some(why) = self.doc.split_guard(source, &self.room()) {
             self.status = format!("could not part {name}: {why}");
             return;
         }

@@ -10,7 +10,8 @@
 //! Open and a recent file, the file opened again after an update, Recover
 //! and the browser's store (`Hani::read_project`), and a model of the
 //! library kept as a project, set down, taken up, pictured or taken in from
-//! a file (`app/models.rs`).
+//! a file (`app/models.rs`). A mesh imported is made as fine as the same
+//! room takes ([`ReadRoom::for_a_body_beside`], `app/document_io.rs`).
 //!
 //! What can be spared is asked afresh at each read (`web::spare_memory`).
 //! What this application holds already, the document in hand with it, is out
@@ -63,6 +64,9 @@ impl Machine {
 pub(crate) struct ReadRoom {
     ceiling: u64,
     machine: Machine,
+    /// What is known to be free whatever the machine says: see
+    /// [`ReadRoom::with_at_least`].
+    at_least: u64,
 }
 
 impl ReadRoom {
@@ -70,7 +74,16 @@ impl ReadRoom {
     /// what it can spare.
     #[cfg(test)]
     pub(crate) const fn under(ceiling: u64) -> Self {
-        Self { ceiling, machine: Machine::SILENT }
+        Self { ceiling, machine: Machine::SILENT, at_least: 0 }
+    }
+
+    /// The same, where `spare` bytes are known to be free though the machine
+    /// may say less: what it said before this application let some of its own
+    /// go, and that. A page's memory never shrinks, so in a browser the answer
+    /// does not move for what was let go, and elsewhere what was let go is not
+    /// all given back.
+    pub(super) fn with_at_least(self, spare: u64) -> Self {
+        Self { at_least: spare, ..self }
     }
 
     /// The memory ceiling, in bytes.
@@ -78,10 +91,11 @@ impl ReadRoom {
         self.ceiling
     }
 
-    /// The bytes a project may come to now, and what the machine said it can
-    /// spare where that is what holds it.
+    /// The bytes a project may come to now, and what the machine can spare
+    /// where that is what holds it.
     fn now(self) -> (u64, Option<u64>) {
-        match (self.machine.spare)().filter(|spare| *spare > 0) {
+        let said = (self.machine.spare)().unwrap_or(0);
+        match Some(said.max(self.at_least)).filter(|spare| *spare > 0) {
             Some(spare) if spare.max(LEAST) < self.ceiling => (spare.max(LEAST), Some(spare)),
             _ => (self.ceiling, None),
         }
@@ -97,6 +111,14 @@ impl ReadRoom {
     /// again and again, which would else read the file at every drawing.
     pub(super) fn is_more_than(self, limit: u64) -> bool {
         self.now().0.saturating_sub(limit) >= limit / 8
+    }
+
+    /// The bytes a body made of a mesh may come to now, in a document that
+    /// holds `pictures` bytes of reference pictures besides: under the ceiling
+    /// with them, and within what the machine can spare, which they are out
+    /// of already.
+    pub(super) fn for_a_body_beside(self, pictures: u64) -> u64 {
+        self.limit().min(self.ceiling.saturating_sub(pictures))
     }
 
     /// Read a project whole, held to the ceiling and to what the machine can
@@ -131,8 +153,8 @@ pub(crate) struct Refusal {
     limit: u64,
     /// How many bytes the file has, or nought where that is not known.
     length: u64,
-    /// What the machine said it can spare, where the read was held to that
-    /// and not to the ceiling.
+    /// What the machine can spare, where the read was held to that and not to
+    /// the ceiling.
     spare: Option<u64>,
     /// What the machine has in all, where it says.
     total: Option<u64>,
@@ -148,6 +170,12 @@ impl Refusal {
     /// The bytes it was held to, where it was refused for want of memory.
     pub(super) fn limit(&self) -> Option<u64> {
         self.for_want_of_memory().then_some(self.limit)
+    }
+
+    /// What the machine had to spare, where it was refused for that and not by
+    /// the ceiling: with more to spare the same file opens.
+    pub(super) fn held_by_the_machine(&self) -> Option<u64> {
+        self.spare.filter(|_| self.for_want_of_memory())
     }
 
     /// The words, after `could not read <file>: `. Held to the ceiling they
@@ -194,10 +222,20 @@ impl Refusal {
     }
 }
 
+/// Let go, for the memory, of what is kept only so as not to be made again: the
+/// models made ready, the shapes of maps and the brush pictures, each made
+/// again when it is next wanted. The panels' own pictures are not of a size to
+/// matter, and would be drawn again at once. How many bytes came free: what the
+/// hand or a thread holds still is not among them.
+pub(super) fn let_what_is_kept_go() -> u64 {
+    let gone = [super::models::let_go(), super::maps::let_go(), super::brush_pictures::let_go()];
+    gone.iter().sum::<usize>() as u64
+}
+
 impl Hani {
     /// What a project read now is held to.
     pub(super) fn read_room(&self) -> ReadRoom {
-        ReadRoom { ceiling: self.ceiling, machine: self.machine }
+        ReadRoom { ceiling: self.ceiling, machine: self.machine, at_least: 0 }
     }
 }
 

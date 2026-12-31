@@ -166,6 +166,7 @@ impl Hani {
     pub fn view(&self) -> Element<'_, Message> {
         let timed = self.phases.enter(super::phases::Phase::View);
         self.drafts.begin_view();
+        self.pictures.begin_view();
         let elsewhere = self.a_card_is_up().then_some(Message::PressedElsewhere);
         let built = crate::ui::presses::whole(self.build_view(), &self.press_kept, elsewhere);
         // While the dock's handle is held, what follows the pointer over

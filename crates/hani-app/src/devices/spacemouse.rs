@@ -1148,10 +1148,9 @@ mod backend {
 #[cfg(target_os = "windows")]
 mod backend {
     use super::{Axis, Shared};
-    use crate::raw_input::{self, PAGE_GENERIC};
+    use crate::raw_input::{self, PAGE_GENERIC, Preparsed};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use windows_sys::Win32::Devices::HumanInterfaceDevice::PHIDP_PREPARSED_DATA;
 
     pub const SUPPORTED: bool = true;
 
@@ -1203,22 +1202,22 @@ mod backend {
             .ok();
     }
 
-    fn decode(shared: &Arc<Shared>, data: PHIDP_PREPARSED_DATA, report: &[u8]) {
+    fn decode(shared: &Arc<Shared>, data: &Preparsed, report: &[u8]) {
         // A puck usually splits translation and rotation across two report
         // ids, so a report carrying only three of the six is normal and the
         // other three must be left alone rather than zeroed -- zeroing them
         // would make every translation cancel the rotation before it.
         let mut saw_an_axis = false;
         for (axis, usage) in USAGE_AXES {
-            if let Some(raw) = raw_input::value(data, report, PAGE_GENERIC, usage) {
-                shared.set_axis(axis as usize, sign_extend(data, raw, usage));
+            if let Some(read) = data.value(report, PAGE_GENERIC, usage) {
+                shared.set_axis(axis as usize, read.value);
                 saw_an_axis = true;
             }
         }
 
         // Buttons live on their own page and are numbered from one, while
         // `press` counts from zero.
-        if let Some(down) = raw_input::pressed(data, report, PAGE_BUTTON) {
+        if let Some(down) = data.pressed(report, PAGE_BUTTON) {
             for usage in down {
                 if usage >= 1 {
                     shared.press(usage as usize - 1);
@@ -1229,32 +1228,6 @@ mod backend {
         if saw_an_axis {
             SAW_A_REPORT.store(true, Ordering::Relaxed);
         }
-    }
-
-    /// Put the sign back on an axis Windows handed over as unsigned.
-    ///
-    /// **`HidP_GetUsageValue` does not sign extend.** A puck's axes are
-    /// centred on zero and swing both ways, so a device declaring -350..350
-    /// reports -1 as 0xFFFF and reading it raw gives 65535 -- the cap pushed
-    /// gently one way would come back as a violent shove the other. The
-    /// declared range is what says how wide the field is and whether it is
-    /// signed at all; `HidP_GetUsageValueArray` and friends have the same
-    /// property, so this is the correction and not a workaround.
-    fn sign_extend(data: PHIDP_PREPARSED_DATA, raw: i32, usage: u16) -> i32 {
-        let Some((minimum, maximum)) = raw_input::range(data, PAGE_GENERIC, usage) else {
-            return raw;
-        };
-        if minimum >= 0 {
-            return raw;
-        }
-        // The smallest power of two that holds the declared span, which is the
-        // field width the device actually reports in.
-        let span = (maximum - minimum) as u32;
-        let bits = u32::BITS - span.leading_zeros();
-        let half = 1i64 << (bits - 1);
-        let wrap = 1i64 << bits;
-        let value = raw as i64;
-        (if value >= half { value - wrap } else { value }) as i32
     }
 }
 

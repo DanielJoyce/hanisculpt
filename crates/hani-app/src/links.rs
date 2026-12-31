@@ -194,14 +194,14 @@ fn open_on_desktop(link: &str) -> Result<Task<String>, String> {
 /// How long after a press an opener that ends in failure is believed. An
 /// opener that found no browser running is the browser, and ends when it is
 /// closed or crashes, hours after it opened the link.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), any(not(test), unix)))]
 const OPENER_ANSWERS_IN: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Start `opener`, and the task that ends with why it did not open what it
 /// was given, if it says so before `believed` is over, and nothing waits
 /// for it. It is waited on to its end on a thread of its own, or it would
 /// stay a zombie until the application ends.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), any(not(test), unix)))]
 fn opened_by(
     mut opener: std::process::Command,
     believed: std::time::Duration,

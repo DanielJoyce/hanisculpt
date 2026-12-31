@@ -93,9 +93,12 @@ impl Run {
         let it = Running::new("any-order");
         let real = it.folder.join("real");
         std::fs::create_dir_all(&real).expect("a folder");
-        let link = it.folder.join("link");
         #[cfg(unix)]
-        std::os::unix::fs::symlink(&real, &link).expect("a link to it");
+        let link = {
+            let link = it.folder.join("link");
+            std::os::unix::fs::symlink(&real, &link).expect("a link to it");
+            link
+        };
         #[cfg(not(unix))]
         let link = real.clone();
         let names = [real.join("a.hani"), real.join("b.hani"), link.join("a.hani")];

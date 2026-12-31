@@ -16,7 +16,7 @@
 
 use glam::Vec3;
 use hani_core::paint::stroke::{Mode, PaintStroke, Pigment};
-use hani_core::{Brush, BrushDirection, PastCeiling, Stamp};
+use hani_core::{BrushDirection, PastCeiling, Stamp};
 use iced::widget::{button, checkbox, column, row, text};
 use iced::{Alignment, Element, Length};
 
@@ -272,7 +272,7 @@ impl Hani {
         self.catch.kind != PaintTouch::Smooth
             && matches!(
                 self.tool_in_hand_shift_aside(),
-                T::PaintStroke { .. } | T::Fill | T::Airbrush | T::Decal { .. }
+                T::PaintStroke { .. } | T::Fill | T::Airbrush | T::Decal
             )
     }
 
@@ -406,24 +406,21 @@ impl Hani {
     /// first stamp of the stroke.
     pub(super) fn lay_colour(
         &mut self,
-        brush: &Brush,
+        hand: &super::paint_hand::PaintHand,
         stamp: &Stamp,
-        direction: BrushDirection,
         first: bool,
     ) {
         if first {
             self.painting.stroke.begin();
         }
-        let pigment = self.pigment(direction);
-        let lay = self.catch.lay(pigment, stamp.centre, first);
-        let symmetry = self.framed_symmetry();
+        let lay = self.catch.lay(hand.pigment, stamp.centre, first);
         // Laid now, or kept until the shape under it is read. See
         // `app/shape_reading.rs`.
-        self.lay_or_keep(super::shape_reading::WaitingStamp {
-            brush: *brush,
+        self.lay_or_keep(hani_core::paint::stroke::WaitingStamp {
+            brush: hand.brush,
             stamp: *stamp,
             lay,
-            symmetry,
+            symmetry: hand.symmetry,
             centre: super::MIRROR_CENTRE,
         });
     }
@@ -671,7 +668,7 @@ impl Hani {
         // is made at the pixels the screen has.
         let swatch_button = match varnish {
             Some(finish) => crate::ui::picture_button(
-                super::paint_preview::of_paint(
+                self.pictures.paints.of_paint(
                     colour,
                     crate::paint_index::Kind::Varnish,
                     false,

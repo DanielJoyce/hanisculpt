@@ -17,6 +17,11 @@ rust-version = "1.90"
 [workspace.lints.rustdoc]
 private_intra_doc_links = "allow"
 
+# Each unsafe block says why it is sound (issue 192). The Windows and macOS code
+# is linted from Linux, by the gate's `platforms` step and CI's.
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
 [workspace.dependencies]
 hani-core = { path = "crates/hani-core" }
 hani-gpu = { path = "crates/hani-gpu" }

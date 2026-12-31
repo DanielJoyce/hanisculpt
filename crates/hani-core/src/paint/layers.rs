@@ -553,12 +553,24 @@ fn says_nothing(metas: &[LayerMeta]) -> bool {
     metas.is_empty() || *metas == [LayerMeta::implicit()]
 }
 
-/// The most bricks a stack of these layers can be put together into, colour
-/// and finish together, each a full array: what [`Layers::put_together`] can
+/// The most bricks a stack of these layers can be put together into, each a
+/// full array, and what is kept to do it: what [`Layers::put_together`] can
 /// make of them, with every layer shown, whatever is shown now.
 ///
-/// A brick of colour where a layer that is no varnish has paint, and a brick
-/// of finish where a varnish or a metal has paint; none for one plain layer.
+/// A brick of colour where a layer that is no varnish has paint, a brick of
+/// finish where a varnish or a metal has paint, and one more where a layer
+/// that reads the shape has: the relief it pools by, which is kept as long as
+/// the picture is (`ball.rs`). None for one plain layer.
+///
+/// The relief is a brick by measure and not by its layout: 91 KB of the 131 a
+/// brick of a wash over all of a ball of 30 mm at 0.1 mm, at the reach that
+/// takes the most (`what_a_relief_takes`), whatever the reach, so that moving
+/// the slider changes no charge. A body that is hollows all over keeps more:
+/// 137 to 162 KB a brick, measured over 50 to 200 balls of 4 to 6 mm run
+/// into each other. `tests/what_composing_takes.rs` holds a ball's stacks to
+/// the count. What is worked out ahead of need, over a body or for a brush's
+/// ball, is not counted: it is let go and worked out again.
+///
 /// Counted by coordinates alone, not by voxels, so that the project's reader
 /// can charge it before the stack is put together and its writer the same
 /// before a byte goes out (`io/project/charge.rs`, issue 529): a layer of
@@ -577,6 +589,7 @@ where
         return 0;
     }
     let (mut colour, mut finish) = (FxHashSet::default(), FxHashSet::default());
+    let mut pooled = FxHashSet::default();
     for (meta, coords) in metas.iter().zip(layers) {
         let coords = coords.into_iter();
         // The two conditions `composed` puts a brick together under.
@@ -584,10 +597,13 @@ where
             colour.extend(coords.clone());
         }
         if meta.blend == Blend::Varnish || meta.metal {
-            finish.extend(coords);
+            finish.extend(coords.clone());
+        }
+        if meta.blend.reads_the_shape() {
+            pooled.extend(coords);
         }
     }
-    (colour.len() + finish.len()) as u64
+    (colour.len() + finish.len() + pooled.len()) as u64
 }
 
 /// The coordinates of a field's bricks, as [`most_composed`] counts them.
@@ -1245,9 +1261,10 @@ impl Layers {
                 field.add_to_stats(stats);
             }
         }
-        // Its memory and no count: it is worked out again on open, and the
-        // count is of what a file holds.
+        // Their memory and no count: they are worked out again on open, and
+        // the count is of what a file holds.
         self.composite.add_memory_to_stats(stats);
+        self.finish.add_memory_to_stats(stats);
     }
 
     /// Forget the composite, so every brick is put together again.

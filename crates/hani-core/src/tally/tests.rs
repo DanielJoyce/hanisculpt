@@ -154,6 +154,26 @@ fn a_brick_put_back_from_the_strokes_record_is_copied() {
     assert_eq!(tally, Tally::default(), "it is as it was already");
 }
 
+/// A copy of the body made in the middle of the stroke shares the brick, as an
+/// autosave's does: it is put back by sharing the record's, and the one copy
+/// is the next write's (issue 661).
+#[test]
+fn a_brick_put_back_while_a_copy_shares_it_is_copied_once() {
+    let mut volume = one_brick();
+    volume.begin_stroke();
+    volume.edit_voxels(TEN.0, TEN.1, |_, _, _| 1.0);
+    let held = volume.duplicated(IVec3::ZERO);
+    let ((), tally) = counted(|| {
+        volume.restore_before(TEN.0, TEN.1);
+        volume.edit_voxels(TEN.0, TEN.1, |_, _, _| 2.0);
+    });
+    assert_eq!(tally, Tally { copied_bytes: FIELD, ..visited_field(1_000) });
+    assert_eq!(held.sample_voxel(TEN.0), 1.0, "the copy's voxels were written");
+    let edit = volume.end_stroke().expect("it changed the brick");
+    drop(volume.apply_edit(edit));
+    assert_eq!(volume.sample_voxel(TEN.0), one_brick().sample_voxel(TEN.0), "the record's were");
+}
+
 /// A field's box and a mask's are gathered with a voxel to spare on every
 /// side, and a paint's without: twelve a side, and ten.
 #[test]

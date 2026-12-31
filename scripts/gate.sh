@@ -12,7 +12,7 @@
 #                                   only those whose name holds a NAME, with
 #                                   nothing built that has none of them
 #
-# Steps: dashes guides floats instruments reach cost changelog draft fmt clippy wasm docs core gpu app release
+# Steps: dashes guides floats instruments reach cost changelog draft fmt clippy wasm platforms docs core gpu app release
 #
 # The gate before a merge is CI, green on the commit that is merged. Before a
 # pull request and on a further commit it is `--tests`, with the modules
@@ -112,6 +112,10 @@
 # The instruments step is `scripts/instruments_test.py`: each ignored test and
 # each bench is named in a document (issue 465).
 #
+# The platforms step is `scripts/clippy-platforms.sh`: clippy for Windows and
+# for macOS, whose code Linux's own clippy never sees (issue 192). It checks
+# types and lints, and links and runs nothing.
+#
 # The docs step builds the documents of every crate, private items and all, and
 # a warning fails it: a link to a thing that was renamed or taken away, most of
 # all (issue 545). A comment in a test module is not in them.
@@ -142,7 +146,7 @@ common=$(git rev-parse --path-format=absolute --git-common-dir)
 # `gate_reach.py` reads these two lines. The first are the steps that build
 # nothing: they take no place, and every gate but one of named steps runs them.
 free_steps="dashes guides floats instruments reach cost changelog draft fmt"
-build_steps="clippy wasm docs core gpu app release"
+build_steps="clippy wasm platforms docs core gpu app release"
 all_steps="$free_steps $build_steps"
 # The crates whose tests each step runs (`gate_reach_test.py` reads these too).
 declare -A crates_of=(
@@ -455,6 +459,7 @@ for step in $steps; do
         fmt) run fmt cargo fmt --all -- --check ;;
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
         wasm) run wasm clippy_for_the_browser ;;
+        platforms) RUSTFLAGS="-D warnings" run platforms scripts/clippy-platforms.sh "$serial" ;;
         docs) RUSTFLAGS="-D warnings" RUSTDOCFLAGS="-D warnings" run docs "$serial" doc --workspace --no-deps --document-private-items --keep-going ;;
         core | gpu | app) run "$step" "$serial" nextest run ${packages[$step]} ${wanted[@]+-- "${wanted[@]}"} ;;
         release) RUSTFLAGS="-D warnings" run release "$serial" check --release --workspace --tests ;;
