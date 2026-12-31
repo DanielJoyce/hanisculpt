@@ -627,6 +627,9 @@ fn the_status_line_says_how_far_it_is_and_what_came_of_it() {
     assert!(app.frames_for(Why::LongWork), "no frame would come to say it");
     update(&mut app, Message::Frame);
     assert_eq!(app.status, "resampling to 0.500 mm 0%");
+    let said = app.status.clone();
+    update(&mut app, Message::Frame);
+    assert!(app.status.is(&said), "said again with nothing new to say");
     assert_eq!(app.status_shown().0, prompt, "how far it is hides the prompt");
     hold.let_it_work();
     update(&mut app, Message::Frame);

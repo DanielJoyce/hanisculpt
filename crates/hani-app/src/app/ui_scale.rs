@@ -40,6 +40,7 @@ use iced::widget::{button, checkbox, column, container, row, slider, text};
 use iced::{Alignment, Element, Length, Task};
 
 use super::Hani;
+use super::status::Status;
 use crate::icon;
 use crate::message::{Message, ScaleMessage};
 use crate::settings::INTERFACE_SCALE;
@@ -210,11 +211,11 @@ impl Hani {
             return;
         }
         let factor = self.ui_scale.factor();
-        self.status = if self.ui_scale.auto {
+        self.status = Status::told(if self.ui_scale.auto {
             format!("interface size: auto, {:.0}%", factor * 100.0)
         } else {
             format!("interface size: {:.0}%", factor * 100.0)
-        };
+        });
     }
 
     /// The Preferences block: Auto, the slider, Apply, and the preview.

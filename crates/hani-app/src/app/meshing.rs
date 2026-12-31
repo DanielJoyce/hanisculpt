@@ -122,7 +122,7 @@ impl Hani {
         self.shared.request_pool_reset();
         self.doc.mark_everything_dirty();
         self.remesh_dirty();
-        self.status = "rebuilt the view; the pool is packed again".to_string();
+        self.status = Status::told("rebuilt the view; the pool is packed again");
     }
 
     /// Hand on the meshes of bodies that were meshed before they came into the

@@ -1229,11 +1229,13 @@ path is a working reference to check it against.
 
 ## Licence
 
-AGPL-3.0-only. See [LICENSE](LICENSE).
+AGPL-3.0-only. See [LICENSE](LICENSE), which the program shows too, from
+**Help, About HaniSculpt**.
 
-Every dependency is permissively licensed. Exactly one
-names the GPL at all: `self_cell` is `Apache-2.0 OR GPL-2.0-only`, a choice,
-and it is taken under Apache-2.0. Nothing about the AGPL here is inherited.
+Every dependency is permissively licensed but one, the `contracts` macro, which
+is MPL-2.0 and runs only while compiling. Exactly one names the GPL at all:
+`self_cell` is `Apache-2.0 OR GPL-2.0-only`, a choice, and it is taken under
+Apache-2.0. Nothing about the AGPL here is inherited.
 [NOTICE.md](NOTICE.md) has the full accounting and how to re-check it.
 
 Contributions are welcome under an inbound-relicensing grant; see

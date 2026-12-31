@@ -89,6 +89,7 @@ use web_time::Instant;
 
 use super::Hani;
 use super::colour_field;
+use super::status::Status;
 use crate::message::{DockTab, Message, PanelSection};
 use crate::theme;
 use crate::ui::Field;
@@ -785,7 +786,7 @@ impl Hani {
                     // has not).
                     forget_what_the_lights_had_open(state, &mut self.drafts);
                 }
-                self.status = format!("{} lights", preset.label());
+                self.status = Status::told(format!("{} lights", preset.label()));
             }
             LightingMessage::Chosen(at) => {
                 if at < setting.lamps.len() {
@@ -798,7 +799,7 @@ impl Hani {
             }
             LightingMessage::Added => {
                 if setting.lamps.len() >= MAX_LIGHTS {
-                    self.status = format!("{MAX_LIGHTS} lights at most");
+                    self.status = Status::refused(format!("{MAX_LIGHTS} lights at most"));
                     return;
                 }
                 setting.lamps.push(Lamp::added());
@@ -864,7 +865,8 @@ impl Hani {
                 setting.reset_lights();
                 state.chosen = 0;
                 forget_what_the_lights_had_open(state, &mut self.drafts);
-                self.status = format!("{} lights reset", state.setting.preset.label());
+                self.status =
+                    Status::told(format!("{} lights reset", state.setting.preset.label()));
             }
             LightingMessage::MaterialReset => {
                 setting.reset_material();
@@ -875,7 +877,7 @@ impl Hani {
                 if state.typed.as_ref().is_some_and(|(tint, _)| material(tint)) {
                     state.typed = None;
                 }
-                self.status = "material reset".to_string();
+                self.status = Status::told("material reset");
             }
         }
         if self.lighting.setting == before {
@@ -915,7 +917,7 @@ impl Hani {
             return;
         }
         if let Err(why) = self.lighting.setting.keep_in(self.places.config_file(FILE).as_deref()) {
-            self.status = crate::files::not_kept("the lighting", why);
+            self.status = Status::refused(crate::files::not_kept("the lighting", why));
         }
     }
 

@@ -53,6 +53,7 @@ use super::insert_brushes::Group;
 use super::maps::{self, MapName, MapOf};
 use super::models::{Fineness, Model, Ready};
 use super::set_down::{Goes, OnItsWay};
+use super::status::Status;
 use crate::message::{AddMessage, MapsMessage, Message, PanelSection};
 use crate::theme;
 
@@ -675,11 +676,11 @@ impl Hani {
                     // The copy and the box are found once, here, and not on
                     // every move of the pointer.
                     let Some(source) = self.doc.volume(id) else {
-                        self.status = "that body is not in the document any more".to_string();
+                        self.status = Status::refused("that body is not in the document any more");
                         return;
                     };
                     let Some(ready) = Ready::of(source.duplicated(glam::IVec3::ZERO), false) else {
-                        self.status = "that body has nothing in it to lend".to_string();
+                        self.status = Status::refused("that body has nothing in it to lend");
                         return;
                     };
                     lent = Some(Arc::new(ready));
@@ -696,7 +697,7 @@ impl Hani {
                         match super::models::ready(name, Fineness::Preview, room) {
                             Ok(ready) => lent = Some(ready),
                             Err(why) => {
-                                self.status = format!("{}: {why}", name.as_str());
+                                self.status = Status::refused(format!("{}: {why}", name.as_str()));
                                 return;
                             }
                         }
@@ -707,7 +708,7 @@ impl Hani {
                 if let Insert::Map(map) = what
                     && let Err(why) = state.shape_of(map)
                 {
-                    self.status = why;
+                    self.status = Status::refused(why);
                     return;
                 }
                 // One that is not ready yet itself is nothing to go back to.
@@ -785,7 +786,7 @@ impl Hani {
         // An insert brush with nothing in it has nothing to set down.
         if what == Insert::Nothing {
             if start {
-                self.status = "add a model to this insert brush first".to_string();
+                self.status = Status::refused("add a model to this insert brush first");
             }
             return;
         }
@@ -1191,7 +1192,7 @@ impl Hani {
             }
             MapsMessage::Taken(None) => {}
             MapsMessage::Taken(Some(Err(why))) => {
-                self.status = format!("that file cannot be a brush's map: {why}");
+                self.status = Status::refused(format!("that file cannot be a brush's map: {why}"));
             }
             MapsMessage::Taken(Some(Ok(name))) => {
                 if !self.inserts.maps.contains(&name) {
@@ -1234,7 +1235,7 @@ impl Hani {
             return;
         };
         if std::mem::take(&mut self.inserts.beside) {
-            self.status = OFF_THE_MODEL.to_string();
+            self.status = Status::refused(OFF_THE_MODEL);
         }
         if self.inserts.press.take().is_none() {
             return;
@@ -1280,7 +1281,8 @@ impl Hani {
         // small to leave a body is below.
         if self.inserts.pieces.is_empty() {
             let off = self.cursor.is_some_and(|at| self.surface_under(at).is_none());
-            self.status = if off { OFF_THE_MODEL } else { DRAG_FURTHER }.to_string();
+            self.status =
+                Status::refused(if off { OFF_THE_MODEL } else { DRAG_FURTHER }.to_string());
         }
         if !self.inserts.separate && !placed {
             return;
@@ -1359,12 +1361,14 @@ impl Hani {
             })
         });
         if made.world_bounds().is_none() {
-            self.status = match (only_lowers, self.inserts.cut) {
-                (false, _) => too_small(self.inserts.held),
-                (true, false) => ONLY_LOWERS,
-                (true, true) => TURNED_ONLY_RAISES,
-            }
-            .to_string();
+            self.status = Status::refused(
+                match (only_lowers, self.inserts.cut) {
+                    (false, _) => too_small(self.inserts.held),
+                    (true, false) => ONLY_LOWERS,
+                    (true, true) => TURNED_ONLY_RAISES,
+                }
+                .to_string(),
+            );
             return;
         }
         self.put_down(goes, made, None);

@@ -37,6 +37,7 @@ use hani_core::{Document, History, Volume};
 use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Length, Task};
 
+use super::status::Status;
 use super::{Hani, MODEL_RADIUS_MM};
 use crate::camera::OrbitCamera;
 use crate::message::{Message, WorkbenchMessage};
@@ -169,7 +170,7 @@ impl Hani {
             self.publish_camera();
         }
         self.swapped();
-        self.status = "on the workbench: nothing done here is kept, but the brush is".to_string();
+        self.status = Status::told("on the workbench: nothing done here is kept, but the brush is");
         paid
     }
 
@@ -198,7 +199,7 @@ impl Hani {
         self.inserts.placed = bench.placed;
         self.forget_what_does_not_wait();
         self.swapped();
-        self.status = "back at the model, with the brush in hand".to_string();
+        self.status = Status::told("back at the model, with the brush in hand");
         paid
     }
 

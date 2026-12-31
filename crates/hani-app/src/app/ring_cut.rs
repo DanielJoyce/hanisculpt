@@ -54,6 +54,7 @@ use iced::{Alignment, Element};
 use super::apart::Said;
 use super::long_work::Words;
 use super::part_tool::CutDrag;
+use super::status::Status;
 use super::{DragKind, Hani};
 use crate::message::{Message, RingMessage};
 use crate::theme;
@@ -317,7 +318,7 @@ impl Hani {
             }
         }
         let Some((body, hit)) = self.pick(pixel) else {
-            self.status = "start the ring on the model".to_string();
+            self.status = Status::refused("start the ring on the model");
             return;
         };
         let (_, along) = self.ray_through(pixel);
@@ -391,7 +392,7 @@ impl Hani {
         let px = self.ring_cut.radius_px;
         let first = px * self.world_per_pixel(press.at);
         let Some(near) = volume.disc_across(press.at, press.along, first) else {
-            self.status = "nothing solid under the ring".to_string();
+            self.status = Status::refused("nothing solid under the ring");
             self.refresh_overlay();
             return;
         };
@@ -401,7 +402,7 @@ impl Hani {
         let Some(disc) = volume.propose_cut(press.at, press.along, press.facing, radius) else {
             self.ring_cut.proposal = None;
             self.status =
-                "the ring is not round a part: draw it round a limb or a spur".to_string();
+                Status::refused("the ring is not round a part: draw it round a limb or a spur");
             self.refresh_overlay();
             return;
         };
@@ -421,7 +422,7 @@ impl Hani {
             points: Vec::new(),
         });
         self.fit_the_ring();
-        self.status = format!("a ring round {:.1} mm", radius * 2.0);
+        self.status = Status::told(format!("a ring round {:.1} mm", radius * 2.0));
         self.refresh_overlay();
     }
 
@@ -659,18 +660,19 @@ impl Hani {
             return;
         };
         let Some(disc) = proposal.disc else {
-            self.status = "not split: the ring is not round a part where it is".to_string();
+            self.status = Status::refused("not split: the ring is not round a part where it is");
             return;
         };
         let source = proposal.body;
         let name = self.doc.node(source).map(|node| node.name.clone()).unwrap_or_default();
         if let Some(why) = self.doc.split_guard(source, &self.room()) {
-            self.status = format!("could not split {name}: {why}");
+            self.status = Status::refused(format!("could not split {name}: {why}"));
             return;
         }
         let keys = if keyed { proposal.keys.clone() } else { Vec::new() };
         if keyed && keys.is_empty() {
-            self.status = format!("not parted: the cut across {name} has no room for a key");
+            self.status =
+                Status::refused(format!("not parted: the cut across {name} has no room for a key"));
             return;
         }
         let words = Words {

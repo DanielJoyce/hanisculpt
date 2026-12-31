@@ -227,7 +227,7 @@ fn a_refused_install_asks_nothing_and_can_be_pressed_again() {
     let refused = Message::UpdateInstalled(Id::unique(), Err("no".to_string()));
     assert!(!closes(&mut app, refused));
     assert!(app.confirm.is_none() && app.document_unsaved());
-    assert_eq!((app.status.as_str(), started.get()), ("no", 0));
+    assert_eq!((app.status.words(), started.get()), ("no", 0));
     let (label, _) = app.update_button().expect("a button");
     assert_eq!(label, "Install build 2 and restart");
 }

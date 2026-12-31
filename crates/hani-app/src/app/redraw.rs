@@ -382,7 +382,7 @@ impl Hani {
     /// window is idle and the next frame, whenever it comes, is not measured
     /// from this one.
     pub(super) fn frame_handled(&mut self) {
-        self.redraw.owed = self.status != self.crumbed_status;
+        self.redraw.owed = !self.status.is(&self.crumbed_status);
         self.redraw.framed = true;
         if !self.wants_frames() {
             self.perf.last_frame = None;

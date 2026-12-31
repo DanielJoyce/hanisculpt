@@ -18,6 +18,7 @@ use iced::Element;
 use iced::widget::{column, row};
 
 use super::Hani;
+use super::status::Status;
 use crate::message::{DeformMessage, Message};
 use crate::theme;
 
@@ -84,7 +85,7 @@ impl Hani {
         let body = self.doc.active();
         let name = self.active_body_name();
         if how.amount == how.kind.identity() {
-            self.status = format!("{name} not deformed: the amount does nothing");
+            self.status = Status::refused(format!("{name} not deformed: the amount does nothing"));
             return;
         }
         let mut deformed = match self.doc.active_volume().deformed(how) {
@@ -96,7 +97,7 @@ impl Hani {
                         format!("it is under a voxel long along {axis}")
                     }
                 };
-                self.status = format!("{name} not deformed: {why}");
+                self.status = Status::refused(format!("{name} not deformed: {why}"));
                 return;
             }
         };
@@ -114,11 +115,11 @@ impl Hani {
                 DeformKind::Bend => format!("bent {name} {:.0}°", how.amount),
                 DeformKind::Taper => format!("tapered {name} to {:.2}", how.amount),
             };
-            self.status = format!(
+            self.status = Status::told(format!(
                 "{what} along {} ({:.0} ms)",
                 how.axis,
                 started.elapsed().as_secs_f64() * 1000.0
-            );
+            ));
         }
     }
 

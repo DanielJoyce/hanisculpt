@@ -87,6 +87,7 @@ use super::brush_setup::{BrushSetup, settled_pattern};
 use super::maps::MapOf;
 use super::models::{MOST_MODELS, Model, SIMPLE_SHAPES, simple_shapes};
 use super::pattern_controls::{DEPTH_SPEC, KEPT_FEATURE_SPEC};
+use super::status::Status;
 use super::studio::{
     ALONG_SPEC, HEIGHT_SPEC, HOW_MUCH_SPEC, LAZY_SPEC, OUT_OR_IN_SPEC, PLATEAU_SPEC, SIZE_SPEC,
 };
@@ -1090,10 +1091,13 @@ impl Presets {
         Self::of(lines_of(text).collect())
     }
 
-    /// What there is to say of the files that were not read, if any.
-    pub fn unread_said(&self) -> Option<String> {
-        let (first, more) = self.unread.split_first()?;
-        Some(match more.len() {
+    /// What there is to say of the files that were not read: a refusal, or
+    /// nothing.
+    pub fn unread_said(&self) -> Status {
+        let Some((first, more)) = self.unread.split_first() else {
+            return Status::default();
+        };
+        Status::refused(match more.len() {
             0 => format!("brushes not read: {first}"),
             count => format!("brushes not read: {first}, and {count} more"),
         })
@@ -1957,7 +1961,8 @@ mod tests {
             std::fs::write(directory.join(name), bytes).expect("writing");
             let read = Presets::load_from(Some(&*directory));
             assert!(read.list.is_empty(), "{name} was read");
-            let said = read.unread_said().expect("it is said");
+            let said = read.unread_said();
+            assert!(said.is_a_refusal(), "{said}");
             assert!(said.starts_with(&format!("brushes not read: {name} {why}")), "{said}");
 
             let crease = made("Crease", Actions::CREASE);

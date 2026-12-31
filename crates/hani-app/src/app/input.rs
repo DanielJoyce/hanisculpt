@@ -183,7 +183,7 @@ impl Hani {
                 // The angles are the reset; the framing is `frame_active`'s,
                 // for the reason above.
                 self.frame_active();
-                self.status = "reset the view".to_string();
+                self.status = Status::told("reset the view");
             }
             ButtonAction::ToggleSymmetry => {
                 // Through the same gate the strip uses, and not a bare
@@ -319,7 +319,7 @@ impl Hani {
             SpaceMouseSetting::Save => {}
         }
         if persist && let Err(why) = self.spacemouse.config.save(&self.places) {
-            self.status = crate::files::not_kept("the SpaceMouse settings", why);
+            self.status = Status::refused(crate::files::not_kept("the SpaceMouse settings", why));
         }
     }
 
@@ -696,7 +696,7 @@ impl Hani {
                                     self.disarm_gizmo(true);
                                     self.select_body(body);
                                     if let Err(why) = self.arm_gizmo() {
-                                        self.status = why;
+                                        self.status = Status::refused(why);
                                         self.tool = Tool::Sculpt;
                                     }
                                     DragKind::Selecting

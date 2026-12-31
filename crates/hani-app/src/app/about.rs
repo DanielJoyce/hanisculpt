@@ -10,7 +10,8 @@
 //! at the foot of the Help menu, under its actions; they are here now,
 //! with the platform, the profile and the features it was compiled with,
 //! under the lockup. Opened from the Help menu, closed by its button or
-//! Escape.
+//! Escape. The licence is read from it, on a page of its own
+//! (`app/licence.rs`), and the crates' licences are a link beside that.
 
 use iced::widget::{button, column, container, row, space, text};
 use iced::{Alignment, Element, Length};
@@ -64,15 +65,21 @@ impl Hani {
 
     /// The card, over everything below it.
     pub(super) fn about_card(&self) -> Element<'_, Message> {
-        let line = |label: &'static str, value: String| {
-            row![
-                text(label)
-                    .size(theme::LABEL_SIZE)
-                    .color(theme::TEXT_DIM)
-                    .width(Length::Fixed(140.0)),
-                text(value).size(theme::LABEL_SIZE).color(theme::TEXT),
-            ]
-            .spacing(theme::S3)
+        let label = |label: &'static str| {
+            text(label).size(theme::LABEL_SIZE).color(theme::TEXT_DIM).width(Length::Fixed(140.0))
+        };
+        let line = |of: &'static str, value: String| {
+            row![label(of), text(value).size(theme::LABEL_SIZE).color(theme::TEXT)]
+                .spacing(theme::S3)
+        };
+        let link = |words: &'static str, pressed: Message, tip: &'static str| {
+            crate::ui::tip(
+                button(text(words).size(theme::LABEL_SIZE).color(theme::ACCENT_HOT))
+                    .padding(0)
+                    .style(theme::section_heading)
+                    .on_press(pressed),
+                tip,
+            )
         };
         let features = compiled_with()
             .into_iter()
@@ -88,7 +95,16 @@ impl Hani {
                 "The adapter the window is drawn with, and its backend",
             ),
             line("Compiled with", features),
-            line("Licence", "AGPL-3.0-only".to_string()),
+            row![
+                label("Licence"),
+                link("AGPL-3.0-only", Message::Licence(true), "Read the licence"),
+                link(
+                    "Third-party notices",
+                    Message::LinkOpened(crate::links::NOTICES.to_string()),
+                    "The licences of the crates, the fonts and the paint index, in the repository",
+                ),
+            ]
+            .spacing(theme::S3),
         ]
         .spacing(theme::S2);
         // Asked for by the maintainer on 2026-11-28: "Updates should just
@@ -100,15 +116,9 @@ impl Hani {
                 row![space().width(Length::Fill), crate::ui::close_button(Message::About(false))],
                 container(crate::logo::lockup(120.0)).center_x(Length::Fill),
                 facts,
-                crate::ui::tip(
-                    button(
-                        text(crate::links::REPOSITORY.trim_start_matches("https://"))
-                            .size(theme::LABEL_SIZE)
-                            .color(theme::ACCENT_HOT),
-                    )
-                    .padding(0)
-                    .style(theme::section_heading)
-                    .on_press(Message::LinkOpened(crate::links::REPOSITORY.to_string())),
+                link(
+                    crate::links::REPOSITORY.trim_start_matches("https://"),
+                    Message::LinkOpened(crate::links::REPOSITORY.to_string()),
                     "The source, the releases and the issues",
                 ),
             ]

@@ -318,11 +318,11 @@ impl Hani {
         if !self.active_is_drawn() {
             let active = self.doc.active();
             let name = self.doc.node(active).map_or("the active body", |node| node.name.as_str());
-            self.status = if self.in_solo_scope(active) {
+            self.status = Status::refused(if self.in_solo_scope(active) {
                 format!("{name} is hidden; show it before sculpting it")
             } else {
                 format!("{name} is outside the solo scope; escape leaves solo")
-            };
+            });
             return DragKind::Refused;
         }
         self.warn_if_masked(position);
@@ -364,9 +364,9 @@ impl Hani {
         }
         let active = self.doc.active();
         let name = self.doc.node(active).map_or("this body", |node| node.name.as_str()).to_string();
-        self.status = format!(
+        self.status = Status::refused(format!(
             "{name} is wholly masked here, so the brush does nothing; m, then ctrl drag, unmasks"
-        );
+        ));
     }
 
     /// Paint the mask along the stroke path up to the point under the cursor.
@@ -486,7 +486,7 @@ impl Hani {
         }
         let touch = self.stroke_touch();
         if touch == PaintTouch::Smooth && self.doc.active_volume().paint().is_empty() {
-            self.status = "nothing is painted on this layer to smooth".to_string();
+            self.status = Status::refused("nothing is painted on this layer to smooth");
             return;
         }
         self.arm_recorder();

@@ -33,6 +33,7 @@ use hani_core::paint::layers::MAX_LAYERS;
 use iced::Element;
 use iced::widget::{button, row, text};
 
+use super::status::Status;
 use super::{BodyInHand, Hani};
 use crate::message::{DockTab, Message, PanelSection};
 use crate::ui::Field;
@@ -121,9 +122,9 @@ impl Hani {
                 let on = !state.combines;
                 let change = self.doc.set_bool_state(folder, BoolState { combines: on, ..state });
                 self.status = match (&change, on) {
-                    (None, _) => "only a folder can combine its rows".to_string(),
-                    (Some(_), true) => "the folder combines its rows, top to bottom".to_string(),
-                    (Some(_), false) => "the folder is a plain folder again".to_string(),
+                    (None, _) => Status::refused("only a folder can combine its rows"),
+                    (Some(_), true) => Status::told("the folder combines its rows, top to bottom"),
+                    (Some(_), false) => Status::told("the folder is a plain folder again"),
                 };
                 change.into_iter().collect()
             }
@@ -132,7 +133,11 @@ impl Hani {
                 let op = state.op.next();
                 let change = self.doc.set_bool_state(id, BoolState { op, ..state });
                 if change.is_some() {
-                    self.status = format!("{}: {}", self.name_of(id), op.label().to_lowercase());
+                    self.status = Status::told(format!(
+                        "{}: {}",
+                        self.name_of(id),
+                        op.label().to_lowercase()
+                    ));
                 }
                 change.into_iter().collect()
             }
@@ -193,20 +198,20 @@ impl Hani {
     fn combine_with_below(&mut self, op: BoolOp) -> Vec<hani_core::Change> {
         let source = self.doc.active();
         let hani_core::MergeTarget::Body(below) = self.doc.merge_target(source) else {
-            self.status = "nothing to combine with: the row below is not a body".to_string();
+            self.status = Status::refused("nothing to combine with: the row below is not a body");
             return Vec::new();
         };
         if self.doc.node_count() >= hani_core::MAX_NODES {
             self.status =
-                "could not combine: the document holds as many rows as it can".to_string();
+                Status::refused("could not combine: the document holds as many rows as it can");
             return Vec::new();
         }
         let name = self.next_group_name();
         let Some((folder, mut changes)) = self.doc.group(below, name.clone()) else {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "could not combine: {} folders deep is as far as the panel goes",
                 hani_core::MAX_DEPTH
-            );
+            ));
             return Vec::new();
         };
         if let Some(moved) = self.doc.move_to_folder(source, Some(folder)) {
@@ -218,8 +223,12 @@ impl Hani {
         );
         changes
             .extend(self.doc.set_bool_state(source, BoolState { combines: false, op, blend: 0 }));
-        self.status =
-            format!("{name}: {} {} {}", self.name_of(below), op.symbol(), self.name_of(source));
+        self.status = Status::told(format!(
+            "{name}: {} {} {}",
+            self.name_of(below),
+            op.symbol(),
+            self.name_of(source)
+        ));
         changes
     }
 
@@ -230,7 +239,8 @@ impl Hani {
 
     fn bake_boolean(&mut self) -> Vec<hani_core::Change> {
         let Some(folder) = self.folder_in_hand() else {
-            self.status = "nothing to bake: the body in hand is in no combining folder".to_string();
+            self.status =
+                Status::refused("nothing to bake: the body in hand is in no combining folder");
             return Vec::new();
         };
         self.bake_folder(folder)
@@ -253,22 +263,25 @@ impl Hani {
                 let gone: Vec<NodeId> =
                     under.into_iter().filter(|id| self.doc.node(*id).is_none()).collect();
                 self.let_go_of(gone);
-                self.status = format!("baked {name} into one body");
+                self.status = Status::told(format!("baked {name} into one body"));
                 changes
             }
             Err(BakeRefusal::Hidden) => {
-                self.status = format!("not baked: a row in {name} is hidden; show it or delete it");
+                self.status = Status::refused(format!(
+                    "not baked: a row in {name} is hidden; show it or delete it"
+                ));
                 Vec::new()
             }
             Err(BakeRefusal::Layers(TooManyLayers(needed))) => {
-                self.status = format!(
+                self.status = Status::refused(format!(
                     "not baked: a body of {name} may need {needed} layers of paint, more than \
                      {MAX_LAYERS}; flatten its layers or merge some first"
-                );
+                ));
                 Vec::new()
             }
             Err(BakeRefusal::Empty | BakeRefusal::NotBoolean) => {
-                self.status = format!("not baked: {name} holds nothing to combine");
+                self.status =
+                    Status::refused(format!("not baked: {name} holds nothing to combine"));
                 Vec::new()
             }
         }

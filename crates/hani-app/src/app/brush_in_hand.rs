@@ -150,6 +150,7 @@ use hani_core::BrushKind;
 
 use super::brush_setup::BrushSetup;
 use super::picture_in_hand::{Bench, InHand};
+use super::status::Status;
 use super::tool_own::Owner;
 use super::{Hani, Insert};
 use crate::message::{AddMessage, Message, Workspace};
@@ -279,14 +280,9 @@ impl Hani {
             drop(self.studio_changed(crate::message::StudioMessage::PresetChosen(at)));
             self.status = status;
         }
-        if let Some(unread) = self.studio.presets.unread_said() {
-            // Beside what the start says already, which is said once: a crash,
-            // a body to recover, a rack that was not read.
-            if !self.status.is_empty() {
-                self.status += "; ";
-            }
-            self.status += &unread;
-        }
+        // Beside what the start says already, which is said once: a crash,
+        // a body to recover, a rack that was not read.
+        self.status = Status::joined([self.status.clone(), self.studio.presets.unread_said()]);
     }
 
     /// The part in hand, if there is one, put away: the brush under it comes

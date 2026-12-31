@@ -9,7 +9,8 @@
 //! website."* What is left is the release page the updater's button leads
 //! to, the repository, which the welcome screen and Help link to (asked for
 //! on 2026-11-26), its issue tracker and new-issue page, which Help and the
-//! bug report open, and the guard every link goes through.
+//! bug report open, its third-party notices, which About links to, and the
+//! guard every link goes through.
 
 use iced::Task;
 
@@ -41,6 +42,11 @@ pub const REPOSITORY: &str = repository!();
 
 /// The issue tracker, which Help's *Open the issue tracker* opens.
 pub const ISSUES: &str = concat!(repository!(), "/issues");
+
+/// What the program is built from and under which licences, which the About
+/// card links to beside its own: the crates' own texts are there and not in
+/// the program (issue 494).
+pub const NOTICES: &str = concat!(repository!(), "/blob/main/NOTICE.md");
 
 /// GitHub's page for a new issue on it, which Snip and report and the bug
 /// report open with a title and a body in its query.
@@ -76,8 +82,9 @@ pub(crate) fn new_issue(title: &str, body: &str) -> String {
 ///
 /// # The rule, which is an invariant and not a heuristic
 ///
-/// A link is admitted when it is exactly [`RELEASE_PAGE`], [`REPOSITORY`]
-/// or [`ISSUES`], or [`NEW_ISSUE`] with a query, and nothing else is. The welcome screen's links to TinkerAtlas, its articles and its
+/// A link is admitted when it is exactly [`RELEASE_PAGE`], [`REPOSITORY`],
+/// [`ISSUES`] or [`NOTICES`], or [`NEW_ISSUE`] with a query, and nothing
+/// else is. The welcome screen's links to TinkerAtlas, its articles and its
 /// sign-in were taken out on 2026-11-26 at the maintainer's word (*"Remove
 /// the links to the external website"*), and the prefix that admitted that
 /// site went with them. A link added later goes in as an exact page, or as a
@@ -87,6 +94,7 @@ pub(crate) fn may_be_opened(link: &str) -> bool {
     link == RELEASE_PAGE
         || link == REPOSITORY
         || link == ISSUES
+        || link == NOTICES
         || link.strip_prefix(NEW_ISSUE).is_some_and(|query| query.starts_with('?'))
 }
 
@@ -272,10 +280,13 @@ mod tests {
     /// admitted, and nothing else is: not the rest of GitHub, and not the
     /// site the welcome screen used to link to.
     #[test]
-    fn only_the_release_page_the_repository_and_its_issues_may_be_opened() {
+    fn only_the_projects_own_pages_may_be_opened() {
         assert!(may_be_opened(RELEASE_PAGE), "the update button would be refused: {RELEASE_PAGE}");
         assert!(may_be_opened(REPOSITORY), "the repository link would be refused");
         assert!(may_be_opened(ISSUES), "the issue tracker would be refused");
+        assert!(may_be_opened(NOTICES), "the notices would be refused");
+        assert!(!may_be_opened(&format!("{NOTICES}x")));
+        assert!(!may_be_opened("https://github.com/DanielJoyce/hanisculpt/blob/main/x.md"));
         assert!(!may_be_opened(&format!("{ISSUES}/../../x")));
         assert!(!may_be_opened("https://github.com/DanielJoyce/hanisculpt.example.net"));
         assert!(!may_be_opened("https://github.com/DanielJoyce/hanisculpt/../other"));

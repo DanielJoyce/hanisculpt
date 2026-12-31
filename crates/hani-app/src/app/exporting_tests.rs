@@ -234,7 +234,7 @@ fn one_export_at_a_time_and_the_second_is_told_so() {
         Message::FitTestChosen(Some(second.clone())),
         Message::Resample(1.0),
     ] {
-        app.status.clear();
+        app.status = Status::default();
         let what = format!("{asked:?}");
         update(&mut app, asked);
         assert_eq!(app.status, "still exporting model.stl", "{what}");
@@ -575,7 +575,9 @@ fn a_slow_write(app: &mut Hani, folder: &Path, past_stopping: bool) {
         }
         None
     };
-    app.begin_writing(words_for(String::new(), String::new()), &path, write, Hani::say);
+    app.begin_writing(words_for(String::new(), String::new()), &path, write, |app, said| {
+        app.say(Status::told(said))
+    });
     waited_for("the part", move || begun.recv()).expect("it was begun");
     assert!(!no_part_in(folder), "there is no part");
 }

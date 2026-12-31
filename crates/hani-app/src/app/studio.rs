@@ -69,6 +69,7 @@ use super::brush_in_hand::Held;
 use super::folds::Block;
 use super::picture_in_hand::Bench;
 use super::presets::{Arriving, Place, Preset, Presets, StampOf, brushes_of};
+use super::status::Status;
 use super::takes::Greyable;
 use crate::message::{LoadedStamp, Message, ModelsMessage, StudioMessage};
 use crate::theme;
@@ -319,7 +320,7 @@ impl StudioState {
     }
 
     /// Apply a change, and say what the status line should, if anything.
-    fn set(&mut self, message: StudioMessage) -> Option<String> {
+    fn set(&mut self, message: StudioMessage) -> Option<Status> {
         match message {
             StudioMessage::RoundChosen => self.round = true,
             StudioMessage::PlateauChanged(share) => self.plateau = plateau_within(share),
@@ -345,9 +346,9 @@ impl StudioState {
                 if on {
                     self.custom = None;
                     self.tip_on = false;
-                    return Some(
-                        "stamp: press where it goes, drag to size and turn it".to_string(),
-                    );
+                    return Some(Status::told(
+                        "stamp: press where it goes, drag to size and turn it",
+                    ));
                 }
             }
             StudioMessage::StampChosen(kind) => {
@@ -365,7 +366,9 @@ impl StudioState {
                     self.built_in = None;
                     self.own_in_hand = Some(label);
                 }
-                Err(why) => return Some(format!("that picture cannot be a stamp: {why}")),
+                Err(why) => {
+                    return Some(Status::refused(format!("that picture cannot be a stamp: {why}")));
+                }
             },
             StudioMessage::StampHeightChanged(share) => {
                 self.stamp_height = HEIGHT_SPEC.held(share);
@@ -387,10 +390,10 @@ impl StudioState {
                 if let Some(name) = loaded.own {
                     self.list_own(name);
                 }
-                return Some(format!("stamp image: {}", self.alpha_name));
+                return Some(Status::told(format!("stamp image: {}", self.alpha_name)));
             }
             StudioMessage::StampImageLoaded(Some(Err(why))) => {
-                return Some(format!("that picture cannot be a stamp: {why}"));
+                return Some(Status::refused(format!("that picture cannot be a stamp: {why}")));
             }
             // Kept as typed. It is made a name the file can hold when the
             // preset is saved, so that a space can be typed at all.
@@ -543,10 +546,8 @@ impl Hani {
                 self.pictures.forget_the_library();
                 self.inserts.forget_the_shape();
                 let read = &self.studio.presets;
-                self.status = format!("brushes read again: {} of your own", read.list.len());
-                if let Some(unread) = read.unread_said() {
-                    self.status += &format!("; {unread}");
-                }
+                let done = format!("brushes read again: {} of your own", read.list.len());
+                self.status = Status::joined([Status::told(done), read.unread_said()]);
                 self.take_the_model_up_again();
                 return Task::none();
             }
@@ -646,7 +647,8 @@ impl Hani {
             said += if came.is_empty() && there == 0 { ": " } else { "; but " };
             said += why;
         }
-        self.status = said;
+        let whole = refused.is_empty();
+        self.status = if whole { Status::told(said) } else { Status::refused(said) };
     }
 
     /// The brush's own strength, which with the mask tool up is not the
@@ -785,8 +787,8 @@ impl Hani {
                 self.in_hand_as(&preset.name);
                 self.numbers_taken_up();
                 self.status = match missing {
-                    Some(why) => format!("brush: {}, but {why}", preset.name),
-                    None => format!("brush: {}", preset.name),
+                    Some(why) => Status::refused(format!("brush: {}, but {why}", preset.name)),
+                    None => Status::told(format!("brush: {}", preset.name)),
                 };
                 self.kept_as.took_up();
                 // Taken up in Transform, it is Sculpt's brush too, with
@@ -814,16 +816,19 @@ impl Hani {
                     return;
                 };
                 if place == Place::Core {
-                    self.status = format!("{name} comes with the application, and stays");
+                    self.status =
+                        Status::refused(format!("{name} comes with the application, and stays"));
                     return;
                 }
                 self.studio.presets.remove(&name);
                 self.forget_the_gone();
                 let done = Presets::erase(&self.places, &name);
                 self.status = match (place, done) {
-                    (Place::Changed, Ok(())) => format!("{name} is back as it came"),
-                    (_, Ok(())) => format!("brush forgotten: {name}"),
-                    (_, Err(why)) => crate::files::not_kept(format!("{name} forgotten,"), why),
+                    (Place::Changed, Ok(())) => Status::told(format!("{name} is back as it came")),
+                    (_, Ok(())) => Status::told(format!("brush forgotten: {name}")),
+                    (_, Err(why)) => {
+                        Status::refused(crate::files::not_kept(format!("{name} forgotten,"), why))
+                    }
                 };
             }
             _ => {}

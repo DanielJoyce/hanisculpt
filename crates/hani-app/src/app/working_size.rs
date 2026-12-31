@@ -67,7 +67,7 @@ impl Hani {
         if finest < self.doc.voxel_size() * 0.98 {
             self.begin_the_resample(finest, Some(wanted));
         } else {
-            self.say(why);
+            self.say(Status::refused(why));
             log::warn!("{}", self.status);
         }
     }
@@ -132,19 +132,19 @@ impl Hani {
         let voxel_size = self.doc.voxel_size();
         // Said over a tool's prompt, as when the press itself said it.
         self.say(match capped {
-            Some(wanted) => format!(
+            Some(wanted) => Status::refused(format!(
                 "resampled to {voxel_size:.3} mm, the finest that fits \
                  ({wanted:.3} mm did not fit), {} dense bricks, {:.0} MB, {:.0} ms",
                 self.doc_stats.dense_bricks,
                 self.doc_stats.resident_bytes as f64 / (1024.0 * 1024.0),
                 took.as_secs_f64() * 1000.0
-            ),
-            None => format!(
+            )),
+            None => Status::told(format!(
                 "resampled to {voxel_size:.3} mm, {} dense bricks, {:.0} MB, {:.0} ms",
                 self.doc_stats.dense_bricks,
                 self.doc_stats.resident_bytes as f64 / (1024.0 * 1024.0),
                 took.as_secs_f64() * 1000.0
-            ),
+            )),
         });
         log::info!("{}", self.status);
     }
@@ -257,16 +257,16 @@ impl Hani {
     /// given printer. [`Hani::detail_advice`] is what tells the user that.
     pub(super) fn set_working_size(&mut self, longest_mm: f32) {
         if !(longest_mm.is_finite() && longest_mm > 0.0) {
-            self.status = "could not resize: that is not a length".into();
+            self.status = Status::refused("could not resize: that is not a length");
             return;
         }
         let Some((lo, hi)) = self.doc.active_volume().surface_bounds() else {
-            self.status = "could not resize: there is no model".into();
+            self.status = Status::refused("could not resize: there is no model");
             return;
         };
         let current = (hi - lo).max_element();
         if current <= 0.0 {
-            self.status = "could not resize: the model has no size".into();
+            self.status = Status::refused("could not resize: the model has no size");
             return;
         }
 
@@ -277,11 +277,11 @@ impl Hani {
         let wanted_voxel = self.doc.voxel_size() * factor;
         let clamped = Self::clamped_voxel_size(wanted_voxel);
         if (clamped - wanted_voxel).abs() > 1.0e-9 {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "could not resize to {longest_mm:.1} mm: that would put the voxel at {:.4} mm, \
                  outside the {FINEST_VOXEL_MM:.2}-{COARSEST_VOXEL_MM:.2} mm range",
                 wanted_voxel,
-            );
+            ));
             return;
         }
 
@@ -318,7 +318,8 @@ impl Hani {
         // which publishes the camera too.
         self.refresh_camera_lattice();
         self.refresh_overlay();
-        self.status = format!("working size {longest_mm:.1} mm, {}", self.detail_advice());
+        self.status =
+            Status::told(format!("working size {longest_mm:.1} mm, {}", self.detail_advice()));
         log::info!("{}", self.status);
     }
 

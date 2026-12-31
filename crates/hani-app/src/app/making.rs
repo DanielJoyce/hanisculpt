@@ -39,6 +39,7 @@ use super::adding::{AddState, Insert};
 use super::in_browser::BROWSER;
 use super::maps::MapName;
 use super::models::{self, Asking, Fineness, Model, Ready};
+use super::status::Status;
 use super::{Hani, long_work};
 use crate::message::{AddMessage, Message, ModelsMessage};
 
@@ -189,7 +190,7 @@ impl Hani {
                 if !self.makings.beside && self.inserts.waits_for() == Some(name) {
                     self.add_changed(AddMessage::Chosen(None));
                 }
-                self.say(format!("{}: {why}", name.as_str()));
+                self.say(Status::refused(format!("{}: {why}", name.as_str())));
             }
         }
     }

@@ -101,6 +101,7 @@ use hani_core::{Gigabytes, GrowthGuard, PastCeiling};
 use iced::Element;
 
 use super::Hani;
+use super::status::Status;
 use crate::message::{CeilingMessage, Message};
 use crate::settings::{Described, MEMORY_CEILING};
 
@@ -227,7 +228,7 @@ impl Hani {
         let growth = self.doc.active_volume().paint_growth(change);
         match self.room().past_the_ceiling(growth) {
             Some(past) => {
-                self.status = past_words(what, past);
+                self.status = Status::refused(past_words(what, past));
                 true
             }
             None => {
@@ -256,12 +257,12 @@ impl Hani {
         }
         match self.room().already_past() {
             Some(past) => {
-                self.status = format!(
+                self.status = Status::refused(format!(
                     "no stroke is taken: the document comes to about {}, past the {:.0} memory \
                      ceiling, until it is smaller{OR_RAISED}",
                     Gigabytes::rounded_up(past.bytes as f64),
                     Gigabytes(past.ceiling as f64)
-                );
+                ));
                 true
             }
             None => false,
@@ -293,12 +294,12 @@ impl Hani {
                     } else {
                         "what adds to it and a stroke"
                     };
-                    self.status = format!(
+                    self.status = Status::refused(format!(
                         "the document comes to about {}, past the {:.0} memory ceiling: {refused} \
                          are refused until it is smaller{OR_RAISED}",
                         Gigabytes::rounded_up(past.bytes as f64),
                         Gigabytes(past.ceiling as f64)
-                    );
+                    ));
                 }
             }
         }

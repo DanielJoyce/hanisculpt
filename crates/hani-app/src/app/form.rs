@@ -25,6 +25,7 @@ use hani_core::{Change, Entry, FormPyramid, Volume};
 use iced::Element;
 use iced::widget::column;
 
+use super::status::Status;
 use super::{BodyInHand, Hani};
 use crate::message::{FormMessage, Message};
 use crate::theme;
@@ -87,7 +88,7 @@ impl Hani {
             // asked, and the status line says which was used.
             let Some(level) = pyramid.level_count().checked_sub(1).map(|last| wanted.min(last))
             else {
-                self.status = FormError::NoSuchLevel.to_string();
+                self.status = Status::refused(FormError::NoSuchLevel.to_string());
                 return;
             };
             let used_mm = voxel_size * (1_u32 << (level + 1)) as f32;
@@ -100,7 +101,7 @@ impl Hani {
         let (mut reshaped, used_mm) = match reshaped {
             Ok(done) => done,
             Err(why) => {
-                self.status = format!("not done: {why}");
+                self.status = Status::refused(format!("not done: {why}"));
                 return;
             }
         };
@@ -120,10 +121,10 @@ impl Hani {
         if !self.swap_in(body, reshaped, done) {
             return;
         }
-        self.status = format!(
+        self.status = Status::told(format!(
             "{did}, keeping detail finer than {used_mm:.2} mm ({:.0} ms)",
             started.elapsed().as_secs_f64() * 1000.0
-        );
+        ));
     }
 
     /// Put `reshaped` in place of `body`'s field as one undo entry holding

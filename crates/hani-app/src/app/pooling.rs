@@ -35,6 +35,7 @@ use hani_core::paint::occlusion::{POOLING_RANGE, POOLING_REACH_RANGE};
 use hani_gpu::lights::FLAKE_SIZE_RANGE;
 
 use super::Hani;
+use super::status::Status;
 use crate::message::{Message, PaintingMessage};
 
 /// How fast films darken with depth, how far they pool, and how big a
@@ -133,7 +134,7 @@ impl Hani {
             sparkle: painting.sparkle,
         };
         if let Err(why) = keep(&self.places, kept) {
-            self.status = crate::files::not_kept("the pooling", why);
+            self.status = Status::refused(crate::files::not_kept("the pooling", why));
         }
     }
 

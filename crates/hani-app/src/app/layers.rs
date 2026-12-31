@@ -17,6 +17,7 @@ use hani_core::{Change, Entry, NodeId};
 use iced::widget::{button, checkbox, column, pick_list, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
+use super::status::Status;
 use super::{BodyInHand, Hani};
 use crate::icon;
 use crate::message::{LayersMessage, Message, PanelSection};
@@ -108,10 +109,10 @@ impl Hani {
                 .blends(self.doc.active_volume().layer_is_painted(*at))
                 .contains(&meta.blend)
         {
-            self.status = match metas[*at].holds() {
+            self.status = Status::refused(match metas[*at].holds() {
                 Holds::Colour => "a layer with paint on it cannot be made a Varnish".to_string(),
                 Holds::Finish => "a Varnish layer with a finish on it stays one".to_string(),
-            };
+            });
             return;
         }
         let before = match message {
@@ -143,10 +144,10 @@ impl Hani {
                     match volume.add_layer(name.clone(), Blend::Normal) {
                         Some(_) => Some(format!("added {name}")),
                         None => {
-                            self.status = format!(
+                            self.status = Status::refused(format!(
                                 "a body holds {} layers at most",
                                 hani_core::paint::layers::MAX_LAYERS
-                            );
+                            ));
                             return;
                         }
                     }
@@ -195,10 +196,10 @@ impl Hani {
                 }
                 LayersMessage::Duplicated(index) => {
                     if volume.duplicate_layer(index).is_none() {
-                        self.status = format!(
+                        self.status = Status::refused(format!(
                             "a body holds {} layers at most",
                             hani_core::paint::layers::MAX_LAYERS
-                        );
+                        ));
                         return;
                     }
                     Some("duplicated the layer".to_string())
@@ -215,7 +216,7 @@ impl Hani {
                              stays on its layer"
                         }
                         Err(why) => {
-                            self.status = match why {
+                            self.status = Status::refused(match why {
                                 MergeRefused::Varnish => {
                                     "a varnish does not merge with another layer"
                                 }
@@ -227,7 +228,7 @@ impl Hani {
                                      first"
                                 }
                             }
-                            .to_string();
+                            .to_string());
                             return;
                         }
                     };
@@ -251,11 +252,11 @@ impl Hani {
                     match volume.flatten_layers() {
                         Ok(()) => Some("flattened the layers".to_string()),
                         Err(hani_core::paint::flatten::TooManyLayers(needed)) => {
-                            self.status = format!(
+                            self.status = Status::refused(format!(
                                 "a flatten would need {needed} layers, more than {}: delete a \
                                  hidden varnish first",
                                 hani_core::paint::layers::MAX_LAYERS
-                            );
+                            ));
                             return;
                         }
                     }
@@ -264,7 +265,7 @@ impl Hani {
         };
         let name = status.clone().unwrap_or_else(|| "changed a layer's settings".to_string());
         if let Some(status) = status {
-            self.status = status;
+            self.status = Status::told(status);
         }
         self.push_layers_entry(body, before, gesture, &name);
         self.remesh_dirty();
@@ -507,11 +508,13 @@ impl Hani {
             }
             format!("new layer {name}, {}", blend.label())
         } else {
-            self.status =
-                format!("a body holds {} layers at most", hani_core::paint::layers::MAX_LAYERS);
+            self.status = Status::refused(format!(
+                "a body holds {} layers at most",
+                hani_core::paint::layers::MAX_LAYERS
+            ));
             return true;
         };
-        self.status = said.clone();
+        self.status = Status::told(said.clone());
         self.push_layers_entry(body, before, None, &said);
         self.remesh_dirty();
         false
@@ -535,7 +538,7 @@ impl Hani {
     pub(super) fn layer_refuses_paint(&mut self) -> bool {
         let why = self.why_no_paint();
         if let Some(why) = &why {
-            self.status.clone_from(why);
+            self.status = Status::refused(why.as_str());
         }
         why.is_some()
     }

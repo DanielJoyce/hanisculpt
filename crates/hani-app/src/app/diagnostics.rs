@@ -24,21 +24,20 @@ impl Hani {
     /// bug and is not one.
     /// Note the status line in the trail if it has changed since last frame.
     ///
-    /// Watching one string beat a `set_status` helper through two dozen call
+    /// Watching one line beat a `set_status` helper through two dozen call
     /// sites: this cannot be forgotten by the next person to add one, and the
-    /// per-frame cost is a string comparison that allocates only when something
-    /// actually happened.
+    /// per-frame cost is nothing unless something was written.
     ///
     /// The consequence to know about is that a status set and replaced within
     /// a single frame is not recorded. Nothing here does that -- a status is
     /// something a user reads -- and the alternative was a trail with holes in
     /// it nobody would notice.
     pub(super) fn record_status_change(&mut self) {
-        if self.status == self.crumbed_status {
+        if self.status.is(&self.crumbed_status) {
             return;
         }
-        self.crumbed_status.clone_from(&self.status);
-        self.breadcrumbs.crumb(&self.status);
+        self.crumbed_status = self.status.clone();
+        self.breadcrumbs.crumb(self.status.words());
     }
 
     /// Record the things that are true of this session rather than the things
@@ -154,7 +153,7 @@ impl Hani {
         );
         let _ = writeln!(out, "tablet: {}", self.tablet.describe());
         let _ = writeln!(out, "spacemouse: {}", self.spacemouse.diagnosis().explain());
-        if !self.status.is_empty() {
+        if !self.status.is_none() {
             let _ = writeln!(out, "last message: {}", self.status);
         }
         let trail = self.breadcrumbs.all();

@@ -96,7 +96,7 @@ fn every_road_to_a_link_says_that_it_was_not_opened() {
         assert_eq!(app.status, said, "{road}, at once");
 
         crate::links::opener_answers(Answer::FailsLater("no handler"));
-        app.status.clear();
+        app.status = Status::default();
         let task = press(&mut app);
         assert_ne!(app.status, said, "{road}: said before the opener ended");
         for answer in answers_of(task) {
