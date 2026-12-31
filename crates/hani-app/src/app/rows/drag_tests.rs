@@ -469,8 +469,8 @@ fn a_view_turned_after_a_drag_has_no_ring_at_the_material() {
 /// it takes a lock for each fifth of the radius and no more; and an undo lays
 /// none of it.
 ///
-/// Not that the wait is short: 1.2 s for 18 mm in release (the third review of
-/// pull request 848). Issue 860 is the quicker lock.
+/// Not that the wait is short: 0.3 s for 18 mm in release on all threads, and
+/// 0.7 s on the one thread a test has (`docs/PERFORMANCE.md`, issue 860).
 #[test]
 fn eight_copies_over_a_mask_end_where_the_hand_is_in_a_lock_a_fifth() {
     let behind = || {

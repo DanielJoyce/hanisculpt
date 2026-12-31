@@ -7809,7 +7809,8 @@ then doing the same work twice a frame. Three things were done:
 
 - **An edit says by the voxel what it leaves alone, and is told what the brick
   holds** (`Leave` in `volume.rs`), at the mask's and the paint's doors as at
-  the field's. Move is the first to use it there: the lock knows which blocks of
+  the field's (since issue 860 all three are asked in one pass, at the end of this
+  page). Move is the first to use it there: the lock knows which blocks of
   4 voxels held one value (`brush/locked_fills.rs`), and a block that comes from
   one value and holds it is passed over. Blocks of 8 were tried and are slower.
 - **Of the moves of one frame only the last drag is laid**, and any that uses
@@ -8309,3 +8310,75 @@ does anything else asks in full. Smooth by itself is left as it was, at a brick:
 it was 129.9 to 134.7 ms at 100 and 0.8, and 105.0 to 105.5 as it is. It is out by up to
 0.96 of a voxel in those 400, by up to 2.17 in 16 of 40 strokes of twelve dabs whose size
 and pressure rise and fall together, and by 0.00001 where one dab is all there is.
+
+### Where a Move's voxel comes from is worked out once (2026-12-30, issue 860)
+
+A lock of Move wrote the field, then the mask, then each layer of the paint, and each
+of these planned the bricks and worked out again where every voxel comes from: the
+falloff of every copy of the brush, the mask, the drag. Over a mask with *Radial* 8
+the mask's pass was 34 ms of a lock of 100. This is the engine's part, which one write
+of all the grids takes away (`Volume::edit_together` in `volume/together.rs`): one
+plan, one source a voxel, and each grid still visits only the voxels it asked for. And
+a copy of the brush that does not reach the box being written is no longer asked about
+at each voxel of it (`Warp::over`): most of eight round an axis do not. What a lock
+leaves is the same to the bit.
+
+One lock, radius 40 voxels, flat to 0.95 (the first row: not at all), the core alone, by
+a probe since taken out, release, both versions built first and run by turns, three
+times each, milliseconds, the lowest and the highest of three medians:
+
+| | One thread, before | after | All threads, before | after |
+|---|---:|---:|---:|---:|
+| One brush, no mask | 7.6 to 7.7 | 8.2 to 8.3 | 2.2 to 4.4 | 2.0 to 4.9 |
+| One brush, masked | 8.5 to 8.9 | 7.0 | 2.6 to 2.9 | 1.8 to 2.7 |
+| *Radial* 8, no mask | 118 to 119 | 73 to 75 | 42 to 49 | 18 to 27 |
+| *Radial* 8, masked | 143 | 78 to 79 | 56 to 71 | 22 to 26 |
+| Three mirrors, masked | 126 to 129 | 95 | 36 to 42 | 28 to 33 |
+| *Radial* 8, masked and painted | 260 to 261 | 173 to 177 | 126 to 175 | 67 to 117 |
+
+The load was 2.4 to 6.6 on one thread and 5.0 to 7.3 on all of them. One brush with no
+mask has nothing to share, and pays about 0.6 ms on one thread for the way the rest is
+shared, which is about 1 ms an event of the application on one thread; on all threads
+it cannot be told from the noise in either.
+
+In the application, a drag of 18 mm in events of 3 mm, a frame after each, a brush of
+8 mm on a lattice of 0.2, flat to 0.95 over a mask, all threads, the median of 13 runs
+by turns and the lowest and highest, load 5.2 to 8.8. "Waits" is how long another tool
+does, chosen as the pen is lifted, for what the drag is still owed:
+
+| | Before, ms | After, ms |
+|---|---:|---:|
+| One brush, an event | 18.4 (14.6 to 25.8) | 14.4 (12.9 to 23.7) |
+| One brush, the frames owed after it (5 to 8) | 120 (56 to 168) | 79 (54 to 103) |
+| One brush, another tool waits | 90 (44 to 137) | 68 (37 to 92) |
+| *Radial* 8, the worst frame | 117 (81 to 190) | 83 (76 to 140) |
+| *Radial* 8, another tool waits | 436 (330 to 612) | 306 (226 to 347) |
+| Three mirrors, the worst frame | 148 (122 to 214) | 97 (75 to 162) |
+| Three mirrors, another tool waits | 578 (476 to 724) | 408 (284 to 564) |
+| One brush, curve to the middle, no mask, an event | 7.4 (4.6 to 14.2) | 8.1 (5.1 to 14.9) |
+| The same, in events of 0.5 mm | 5.6 (3.1 to 7.6) | 5.4 (3.5 to 10.7) |
+
+The issue has 1,207 and 1,724 ms for these waits, and no change since brought them
+down: they are of one thread. The probe they are from ran under nextest, for which
+`scripts/cargo-serial.sh` gives rayon one thread, and a window has them all. The same
+probe as above on one thread (`RAYON_NUM_THREADS=1`), three runs of each by turns, load
+1.5 to 3.5:
+
+| On one thread | Before, ms | After, ms |
+|---|---:|---:|
+| *Radial* 8, another tool waits | 1,168 (1,159 to 1,177) | 730 (724 to 738) |
+| Three mirrors, another tool waits | 1,649 (1,633 to 1,683) | 1,172 (1,172 to 1,183) |
+| One brush, an event | 29.9 (29.7 to 30.3) | 25.4 (25.3 to 25.4) |
+| One brush, curve to the middle, no mask, an event | 16.0 (15.9 to 16.2) | 17.5 (15.2 to 17.7) |
+| The same, in events of 0.5 mm | 11.6 (11.5 to 12.0) | 12.6 (12.6 to 12.8) |
+
+**What is left of a lock,** with *Radial* 8 over a mask: 6 to 7 ms of 22 to 26 are the
+copies it reads from, and the rest is the warp itself. With paint the copies are 27 to
+43 ms and what the paint is out by, worked out as the lock is let go, 12 to 22.
+
+**Tried and dropped:** one warp for the whole drag in place of locks. Traced back
+through the drag at each voxel it was 2,779 ms an event over a mask, flat to 0.95; as a
+map carried from event to event 21.6 ms for one brush, with no undo, paint or remesh in
+it, about 1,040 ms for the drag with *Radial* 8 by arithmetic where the locks took at
+most 1,170, and slower than the locks on the plain curve. Writing a voxel at a time in
+place of a row was 7.7 ms against 7.5 for the warp of one brush.
