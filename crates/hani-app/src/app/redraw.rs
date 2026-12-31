@@ -279,14 +279,14 @@ impl Hani {
     ///
     /// **Each source must move on once it has woken the window**: the crash
     /// net begun (none is due while it is written), and then heard of or put
-    /// off (`last_autosave`, `last_activity`), the settings and the
-    /// lights written, or put off (`app/still.rs`), the card of what waits for a save up, and then answerable
-    /// (`app/save_waits.rs`), a sculpt to open again tried (`app/resume.rs`),
-    /// a lit row gone out (only rows still to come count), a
-    /// picture settled (then a frame's to ask for). The clock does not ring
-    /// twice for one deadline (`app/clock.rs`, `rung`), so a source that
-    /// stayed at a deadline already rung would hide every later one behind
-    /// it.
+    /// off (`last_autosave`, `last_activity`), the settings and the lights
+    /// written, or put off (`app/still.rs`), the card of what waits for a save
+    /// up, and then answerable (`app/save_waits.rs`), a sculpt to open again
+    /// tried (`app/resume.rs`), a lit row gone out (only rows still to come
+    /// count), a picture settled (then a frame's to ask for). The clock does
+    /// not ring twice for one deadline (`app/clock.rs`, `rung`), so a source
+    /// that stayed at a deadline already rung would hide every later one
+    /// behind it.
     pub(super) fn next_due(&self) -> Option<Instant> {
         self.next_due_at(Instant::now())
     }

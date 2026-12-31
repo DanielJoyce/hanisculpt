@@ -178,8 +178,11 @@ pub struct Settings {
     /// What there is to say of the files that was not said, a line each: one
     /// not read at the start, one set aside.
     said: Vec<String>,
-    /// A file there was at the start was not read and stands at its name.
-    not_read: bool,
+    /// The files whose trouble has been told, by the start or by a write
+    /// that failed, and none of whose writes has been kept since.
+    told: BTreeSet<&'static str>,
+    /// What the writes that failed say, for each file it was not told of.
+    untold: Vec<String>,
 }
 
 impl Settings {
@@ -193,6 +196,7 @@ impl Settings {
     pub fn over(backend: Rc<dyn Backend>) -> Self {
         let mut values = BTreeMap::new();
         let mut said = Vec::new();
+        let mut told = BTreeSet::new();
         for file in registry::files() {
             let found = backend.read(&file);
             let kept: BTreeMap<&str, &str> = match &found {
@@ -205,8 +209,12 @@ impl Settings {
             match &found {
                 Found::Text(text) if standing(text) == Standing::Newer => {
                     said.push(format!("settings not read: {}", unplaced(file.name)));
+                    told.insert(file.name);
                 }
-                Found::Unread(why) => said.push(format!("settings not read: {why}")),
+                Found::Unread(why) => {
+                    said.push(format!("settings not read: {why}"));
+                    told.insert(file.name);
+                }
                 Found::Text(_) | Found::Nothing => {}
             }
             for setting in registry::of(file) {
@@ -222,8 +230,9 @@ impl Settings {
             values,
             owed: BTreeSet::new(),
             times_set: 0,
-            not_read: !said.is_empty(),
             said,
+            told,
+            untold: Vec::new(),
         }
     }
 
@@ -261,17 +270,19 @@ impl Settings {
                 && standing(&text) == Standing::None
                 && let Err(why) = self.set_aside(file)
             {
-                self.not_read = true;
+                self.told.insert(file.name);
                 self.said.push(format!("settings not read: {why}"));
             }
         }
         self.take_said()
     }
 
-    /// Whether a file that the start found was not read and is as it was,
-    /// which the start says.
-    pub fn has_a_file_not_read(&self) -> bool {
-        self.not_read
+    /// What the writes that failed have to say since this was last asked,
+    /// a line a file, each once until a write of that file is kept: for a
+    /// write nobody asked for ([`Self::keep`]'s own answer is for one that
+    /// somebody did).
+    pub fn take_untold(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.untold)
     }
 
     /// What there is to say of the files since this was last asked.
@@ -297,10 +308,19 @@ impl Settings {
     pub fn keep(&mut self) -> Result<(), Unkept> {
         let mut failed = None;
         for file in registry::files() {
-            if self.owed.iter().any(|(name, _)| *name == file.name)
-                && let Err(unkept) = self.write(file)
-            {
-                failed.get_or_insert(unkept);
+            if !self.owed.iter().any(|(name, _)| *name == file.name) {
+                continue;
+            }
+            match self.write(file) {
+                Ok(()) => {
+                    self.told.remove(file.name);
+                }
+                Err(unkept) => {
+                    if self.told.insert(file.name) {
+                        self.untold.push(unkept.to_string());
+                    }
+                    failed.get_or_insert(unkept);
+                }
             }
         }
         failed.map_or(Ok(()), Err)

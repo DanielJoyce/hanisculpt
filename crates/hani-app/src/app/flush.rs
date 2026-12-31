@@ -152,7 +152,9 @@ impl Hani {
     /// Writes nothing when nothing is owed.
     pub(super) fn flush_settings(&mut self) -> Task<Message> {
         let paid = self.end_gestures();
-        self.keep_lighting();
+        if let Some(untold) = self.keep_lighting() {
+            self.status = untold;
+        }
         self.keep_held_dock_width();
         // Nothing owed is nothing written: the store's rule, not this one's.
         self.keep_settings();
@@ -182,20 +184,20 @@ impl Hani {
     pub(super) fn keep_settings(&mut self) -> bool {
         let kept = self.settings.keep();
         self.settings_tried(kept.is_ok());
-        let aside = self.settings.take_said();
+        // Told below, or told already.
+        let _ = self.settings.take_untold();
+        let aside = Status::refused(self.settings.take_said().join("; "));
         match kept {
             Ok(()) => {
-                if self.said.unkept.take().is_some_and(|said| said.is(&self.status)) {
-                    self.status = Status::default();
-                }
-                if !aside.is_empty() {
-                    self.status = Status::refused(aside.join("; "));
+                self.unsay_unkept();
+                if !aside.is_none() {
+                    self.status = aside;
                 }
                 true
             }
             Err(unkept) => {
-                self.status = Status::refused(unkept.to_string());
-                self.said.unkept = Some(self.status.clone());
+                let refusal = Status::refused(unkept.to_string());
+                self.say_unkept(Status::joined([aside, refusal]));
                 false
             }
         }

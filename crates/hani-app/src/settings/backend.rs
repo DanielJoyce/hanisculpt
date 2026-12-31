@@ -3,9 +3,9 @@
 //! Where the settings store's files are: the one seam between the store
 //! and a platform. See `settings.rs`.
 //!
-//! The store asks two things of a backend, what is at a file's name
-//! ([`Found`]) and the file replaced whole, and knows nothing of what
-//! answers. On the desktop it is the disk ([`Disk`]), under the
+//! The store asks three things of a backend, what is at a file's name
+//! ([`Found`]), the file replaced whole and the file given another name, and
+//! knows nothing of what answers. On the desktop it is the disk ([`Disk`]), under the
 //! application's places and through the one writer
 //! (`files::write_replacing`: a part beside the file, synced, renamed into
 //! place). A test of the store, and the browser, have memory

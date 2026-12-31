@@ -94,10 +94,20 @@ pub(super) struct Said {
     covered: Option<Status>,
     /// The line that said that the settings could not be kept, for the write
     /// that is kept to take it off (`Hani::keep_settings`).
-    pub(super) unkept: Option<Status>,
+    unkept: Option<Unkept>,
     /// How deep in `update` this is: a message one sends itself is part of
     /// the one that sent it, and only the outermost is judged.
     depth: u32,
+}
+
+/// A line that says that the settings could not be kept.
+#[derive(Debug)]
+struct Unkept {
+    line: Status,
+    /// What was there before it, which it was put after, and whether that
+    /// was what an action said.
+    under: Status,
+    was_said: bool,
 }
 
 /// Whether a message is somebody's action, whose status line may win over
@@ -178,6 +188,52 @@ impl Hani {
     pub(super) fn say(&mut self, words: Status) {
         self.said.words = Some((words.clone(), self.in_hand()));
         self.status = words;
+    }
+
+    /// Say that the settings could not be kept, to somebody who has just set
+    /// one.
+    pub(super) fn say_unkept(&mut self, refusal: Status) {
+        let (under, was_said) = match self.said.unkept.take() {
+            Some(before) if before.line.is(&self.status) => (before.under, before.was_said),
+            _ => (Status::default(), false),
+        };
+        self.said.unkept = Some(Unkept { line: refusal.clone(), under, was_said });
+        self.status = refusal;
+    }
+
+    /// Say `news`, which nobody asked for, after the line there is, over a
+    /// prompt too; and if it is that the settings could not be kept
+    /// (`unkept`), so that a write that is kept brings the line back alone.
+    pub(super) fn say_after(&mut self, news: Status, unkept: bool) {
+        // What a press has taken off the bar is the line there is.
+        let covered = self.status.is_none().then(|| self.said.covered.take()).flatten();
+        let was_said = self.said_still();
+        let there = covered.unwrap_or_else(|| self.status.clone());
+        let line = Status::joined([there.clone(), news]);
+        if unkept {
+            let (under, was_said) = match self.said.unkept.take() {
+                Some(before) if before.line.is(&there) => (before.under, before.was_said),
+                _ => (there, was_said),
+            };
+            self.said.unkept = Some(Unkept { line: line.clone(), under, was_said });
+        }
+        self.say(line);
+    }
+
+    /// The settings are kept: what said that they were not is no longer so,
+    /// and the line it was put after is the line again.
+    pub(super) fn unsay_unkept(&mut self) {
+        let Some(unkept) = self.said.unkept.take() else { return };
+        if self.said.covered.as_ref().is_some_and(|covered| covered.is(&unkept.line)) {
+            self.said.covered = Some(unkept.under);
+        } else if unkept.line.is(&self.status) {
+            if unkept.was_said && self.said_still() {
+                self.say(unkept.under);
+            } else {
+                self.said.words = None;
+                self.status = unkept.under;
+            }
+        }
     }
 
     /// A press on the model or the view that begins something: the prompt

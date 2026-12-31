@@ -2752,9 +2752,6 @@ impl Hani {
         if !settings.is_none() {
             log::warn!("{}", settings.words());
         }
-        if app.settings.has_a_file_not_read() {
-            app.store_still.said_at_start();
-        }
         app.status = Status::joined([unread, settings, crash, net]);
         app
     }

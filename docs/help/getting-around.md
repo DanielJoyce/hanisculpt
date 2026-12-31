@@ -763,8 +763,10 @@ maximised if it was; the file dialogs start in the folder you last opened
 from or saved to; and *scale with model* and LIGHTING are as you left them.
 On Wayland the system puts a window where it likes.
 
-What you set is kept as you set it, or half a second after you stop changing
-it, so a crash does not lose it. If the settings could not be read, the status
+What you set is kept as you set it, and a number you step with the arrow keys
+once you have let it rest for half a second, so a crash after that does not
+lose it. *Pooling* and the SpaceMouse's numbers, stepped so, are kept at the
+next thing you do. If the settings could not be read, the status
 line says so when HaniSculpt starts, and why, and the file is left as it is. A
 settings file with no `format` line is kept beside the new one under another
 name, which the status line gives.

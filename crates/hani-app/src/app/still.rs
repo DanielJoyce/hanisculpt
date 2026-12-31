@@ -7,7 +7,8 @@
 //! that says no end is written once it has been still for [`STILL_FOR`]: a
 //! slider stepped by the arrow keys or by Ctrl and the wheel, the window
 //! moved, LIGHTING brought up or put away. And a close writes what is still
-//! owed (`app/flush.rs`). So a crash loses half a second of settings at most.
+//! owed (`app/flush.rs`). So a crash loses what was
+//! changing in its last half second, and what no write would take.
 //!
 //! Nobody has to remember it: the store counts what is set in it, and that is
 //! looked at as each message ends. The lights, which have a file of their
@@ -18,9 +19,10 @@
 //! owes (`Hani::owed`), an undo entry among it, waits for the release.
 //!
 //! **A write that failed is tried again** after [`AGAIN_AFTER`], and with the
-//! next change. It is said once, by the start where that found a file no write
-//! goes over and else as it fails, and again only by what a person sets with
-//! a write of its own; those words go when a write is kept.
+//! next change. It is said once for each file, by the start where that found
+//! one no write goes over and else as it fails, and again only by what a
+//! person sets with a write of its own. The store's words go when its writes
+//! are kept.
 
 use std::time::Duration;
 
@@ -86,13 +88,6 @@ pub(super) struct StoreStill {
     seen: u64,
 }
 
-impl StoreStill {
-    /// The start has said that a file was not read, which no write goes over.
-    pub(super) fn said_at_start(&mut self) {
-        self.still.said = true;
-    }
-}
-
 impl Hani {
     /// The end of a message: whether it set anything that is not written.
     pub(super) fn note_what_was_set(&mut self, now: Instant) {
@@ -118,25 +113,24 @@ impl Hani {
     }
 
     /// From the frame, or the timer when no frames come. Nobody asked for
-    /// these writes, so what one that fails says goes after the line there
-    /// is, which may be the start's offer of recovered work.
+    /// these writes, so what they have to say goes after the line there is,
+    /// which may be the start's offer of recovered work.
     pub(super) fn keep_what_is_still(&mut self, now: Instant) {
-        let (before, unkept) = (self.status.clone(), self.said.unkept.clone());
         if self.store_still.still.is_due(now) {
-            let said = self.store_still.still.is_said();
-            if !self.keep_settings() {
-                if said {
-                    (self.status, self.said.unkept) = (before, unkept);
-                } else {
-                    self.status = Status::joined([before, self.status.clone()]);
-                    self.said.unkept = Some(self.status.clone());
-                }
+            let kept = self.settings.keep().is_ok();
+            self.settings_tried(kept);
+            if kept {
+                self.unsay_unkept();
+            }
+            for aside in self.settings.take_said() {
+                self.say_after(Status::refused(aside), false);
+            }
+            for untold in self.settings.take_untold() {
+                self.say_after(Status::refused(untold), true);
             }
         }
-        let before = self.status.clone();
-        self.keep_lighting_when_still(now);
-        if !self.status.is(&before) {
-            self.status = Status::joined([before, self.status.clone()]);
+        if let Some(untold) = self.keep_lighting_when_still(now) {
+            self.say_after(untold, false);
         }
     }
 }
