@@ -18,7 +18,7 @@
 //! [`Symmetry::keys`]; nothing else decides them.
 //!
 //! **What the surfaces draw is decided here too** (issue 443): the bar
-//! (`app/context.rs`), the Space card (`tool_menu` in `app/panel.rs`) and
+//! (`app/context.rs`), the Space card (`tool_menu` in `app/at_pointer.rs`) and
 //! the dock's Tool tab (`app/tool_tab.rs`, `stroke_panel` in
 //! `app/studio.rs`, `pattern_panel` in `app/pattern_controls.rs`,
 //! `symmetry_panel` in `app/radial.rs`) draw each control by the

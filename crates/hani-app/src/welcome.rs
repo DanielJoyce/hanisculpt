@@ -16,7 +16,7 @@
 //! **The remote pane.** SindriCAD's right column is a frame of a page on its
 //! own website. This one carries a welcome, a link to the repository, and the
 //! keys, which a first-time user cannot get anywhere else
-//! (`app/panel.rs`); it fetches nothing.
+//! (`app/welcome_card.rs`); it fetches nothing.
 //!
 //! **The account row.** SindriCAD offers a sign-in and shows an avatar. This
 //! application has no sign-in at all, and that is a decision rather than an

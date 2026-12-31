@@ -36,8 +36,8 @@ use std::sync::Arc;
 use iced::widget::{button, column, container, row, scrollable, space, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 
+use super::cards::{Reply, question_card};
 use super::let_go::LetGoFor;
-use super::panel::{Reply, question_card};
 use super::saving::SaveTo;
 use super::status::Status;
 use super::tool_own::Comes;
@@ -540,7 +540,7 @@ impl Hani {
         .max_width(640.0)
         .max_height(560.0)
         .style(theme::menu_card);
-        super::panel::modal_layer(card)
+        super::cards::modal_layer(card)
     }
 }
 

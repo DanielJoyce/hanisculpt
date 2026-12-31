@@ -1377,7 +1377,7 @@ pub enum PanelSection {
     /// DETAIL's voxel size.
     Resolution,
     /// FILAMENTS since issue 270, piece 5: the printer's slots, for a 3MF
-    /// in colour. See `app/panel.rs`.
+    /// in colour. See `app/export_panels.rs`.
     Filament,
     /// The lights. See `app/lighting.rs`.
     Lighting,
@@ -1403,7 +1403,7 @@ pub enum PanelSection {
     /// Paint's library. See `app/rack.rs` and `app/painting.rs`.
     Rack,
     PaintInHand,
-    /// Print's library. See `app/panel.rs`.
+    /// Print's library. See `app/export_panels.rs`.
     Files,
     WithThePaint,
     /// The Model tab's (issue 270, piece 2): BODIES' verbs, its booleans,

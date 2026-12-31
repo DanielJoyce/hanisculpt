@@ -8,6 +8,7 @@ paths:
   - crates/hani-app/src/files.rs
   - crates/hani-app/src/app/document_io.rs
   - crates/hani-app/src/app/exporting.rs
+  - crates/hani-app/src/app/export_panels.rs
   - crates/hani-app/src/app/autosave.rs
   - crates/hani-app/src/app/saving.rs
   - crates/hani-app/src/app/writer.rs

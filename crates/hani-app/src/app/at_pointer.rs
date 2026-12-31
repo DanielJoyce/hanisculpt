@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! A card that comes up at the pointer, and the key that raises the tool's.
+//! A card that comes up at the pointer; the tool's, `Hani::tool_menu`; and the
+//! key that raises it.
 //!
 //! Issue 240, the maintainer, 2026-11-30: "Right clicking brings up menu,
 //! icons inside don't respond to ui scale size. popup window always
@@ -60,19 +61,18 @@
 //! character it is (`text_input`'s own key handling), and a captured event
 //! never reaches `on_key` (`key_event` in `app.rs`), so typing a space in a
 //! field, and in a number's, types one.
-
+use glam::Vec2;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
 use iced::advanced::renderer;
 use iced::advanced::widget::{self, Tree, tree};
 use iced::advanced::{Clipboard, Shell, Widget};
-use iced::{Element, Event, Length, Point, Rectangle, Size, Vector, mouse};
-use iced::{Task, keyboard};
-
-use glam::Vec2;
+use iced::widget::{column, container, text};
+use iced::{Element, Event, Length, Point, Rectangle, Size, Task, Vector, keyboard, mouse};
 
 use super::{CubeMenu, Hani};
 use crate::message::{Message, TopMenu};
+use crate::theme;
 
 /// Where the top left corner of a card of `card` goes, for a pointer at
 /// `at`, in a window of `window`.
@@ -368,6 +368,67 @@ impl Hani {
             self.space_pressed();
         }
         Task::none()
+    }
+}
+
+impl Hani {
+    /// The current tool's own controls, at the cursor.
+    ///
+    /// This is ZBrush's QuickMenu: the documented point of it there is reaching
+    /// the brush numbers without moving the cursor to the edge of the screen,
+    /// and that is the point of it here. Nomad reaches the same place from the
+    /// other direction -- it has no radial menu at all, and its answer is a
+    /// bound key plus a drag, which is the `s` and `u` gesture.
+    ///
+    /// Radius and strength get a typed field as well as a slider, because that
+    /// is the thing a slider genuinely cannot do: name an exact 2.5 mm.
+    ///
+    /// What it draws, and whether live or greyed, is what [`Hani::takes`]
+    /// says of the card: the bar's controls in Sculpt and Paint, greyed as
+    /// the bar greys them, and in Transform and Print none of the brush's
+    /// but a cable's thickness on Place (issues 333, 350 and 443).
+    pub(super) fn tool_menu(&self, at: Vec2) -> Element<'_, Message> {
+        // As wide as the falloff's five choices are on the bar, and the
+        // card's padding either side. It was 210, which left those five 186
+        // and made "Smooth" run past its button (seen on a screen, issue 240).
+        const WIDTH: f32 = super::FALLOFF_WIDTH + 2.0 * theme::S4;
+
+        let takes = self.takes();
+        // The same controls as the context bar over the viewport, built by
+        // the same functions, so the two cannot drift: see `app/context.rs`.
+        let mut body =
+            column![text(self.live_tool_label()).size(theme::LABEL_SIZE).color(theme::TEXT_MUTE),]
+                .push(self.radius_number(false, takes.radius.number.on.card))
+                .spacing(theme::S3);
+        // The same substitution the panel makes: while painting the thing to
+        // offer beside the size is what is laid, which carries its own
+        // opacity. A menu that listed a strength under PAINT contradicted
+        // the panel beside it.
+        let weight = takes.weight.number.on.card;
+        if self.painting_now() && weight != super::takes::State::Absent {
+            body = body.push(self.colour_picker(weight));
+        } else {
+            body = body.push(self.weight_number(false, weight));
+        }
+        if let Some(falloff) = self.falloff_choice(takes.falloff.offers, takes.falloff.on.card) {
+            body = body.push(crate::ui::sub_label("Falloff")).push(falloff);
+        }
+        // The mask's block in the pattern's place: it carries a readout of
+        // the pattern. See `mask_block`.
+        if takes.mask.on.card != super::takes::State::Absent {
+            body = body.push(self.mask_block());
+        }
+        body = body.push(self.pattern_card());
+
+        // At the pointer, turned about it where it would run out of the
+        // viewport, by the size it comes out at: the head of this file
+        // says why a guess of that size put it at the top every time.
+        card(
+            container(body).padding(theme::S4).width(Length::Fixed(WIDTH)).style(theme::menu_card),
+            iced::Point::new(at.x, at.y),
+            corner,
+            &self.press_kept,
+        )
     }
 }
 

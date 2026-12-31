@@ -7,6 +7,7 @@ paths:
   - crates/hani-app/src/app/input.rs
   - crates/hani-app/src/app/pen.rs
   - crates/hani-app/src/app/pen_buttons.rs
+  - crates/hani-app/src/app/spacemouse_panel.rs
   - crates/hani-app/src/app/pen_strokes.rs
   - crates/hani-app/src/app/touch.rs
 ---
