@@ -2664,7 +2664,7 @@ impl Hani {
             renaming: None,
             row_drag: None,
         };
-        app.draw_the_starting_ball();
+        app.draw_the_starting_ball(ball_mm);
         app.perf.load_ms = app.perf.remesh_ms;
         app.perf.remesh_ms = 0.0;
         app.perf.dirty_bricks = 0;

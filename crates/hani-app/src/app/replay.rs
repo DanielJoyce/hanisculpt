@@ -824,7 +824,9 @@ mod tests {
             ]);
             steps
         };
-        for (hand, once) in [("mouse", by_mouse()), ("finger", by_finger())] {
+        // A finger is put down on a clear screen twice in a round, for the
+        // stroke and for the first of the two.
+        for (hand, once, presses) in [("mouse", by_mouse(), 1), ("finger", by_finger(), 2)] {
             let directory = hani_core::testing::Scratch::new("replay-settings");
             let path = directory.join("strokes.txt");
             let mut made = app();
@@ -858,6 +860,8 @@ mod tests {
             );
 
             let recording = Recording::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let views = recording.steps.iter().filter(|step| matches!(step, Step::Camera { .. }));
+            assert_eq!(views.count(), 3 * presses, "{hand}: a view for each press, and no other");
             let mut played = app();
             drop(played.replay_now(recording));
             let (differing, near) = fields_differ(&made, &played);
