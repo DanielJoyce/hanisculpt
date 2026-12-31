@@ -13,7 +13,8 @@ use super::*;
 
 /// *Import*, of files of this text, and what the status line says.
 fn import(app: &mut Hani, files: &[&str]) -> String {
-    let read = files.iter().map(|text| Ok(("a.brush".to_string(), text.to_string()))).collect();
+    let headed = |text: &&str| Ok(("a.brush".to_string(), format!("format = 1\n{text}")));
+    let read = files.iter().map(headed).collect();
     drop(app.update(Message::Studio(StudioMessage::BrushImported(Some(read)))));
     app.status.clone()
 }

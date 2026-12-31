@@ -34,8 +34,9 @@
 //!   (`app/tool_own.rs`, issue 446): with the mask up or not, since under
 //!   the mask the numbers in hand are the mask's and the brush's wait
 //!   with it.
-//! - **What it does and how its stroke goes:** the amounts of its own,
-//!   building up, the dabs, the lead and the size from pressure.
+//! - **What it does and how its stroke goes** ([`BrushSetup`], which a kept
+//!   brush has too): the amounts of its own, the pattern, building up, the
+//!   dabs, the lead and the size from pressure.
 //!   The lead and the size from pressure were one setting in every
 //!   workspace until this; a brush file keeps them, so they are the
 //!   brush's now, and Paint's brush has its own.
@@ -51,15 +52,17 @@
 //! Paint's brush, the first time Paint is opened, is the shaping brush made
 //! the paint brush, as `BrushKindChanged(Paint)` made it before there were
 //! two: the shaping brush's lead, size from pressure and stamp height and
-//! spacing, and what is the paint brush's alone put away
+//! spacing, with no pattern, and what is the paint brush's alone put away
 //! ([`Held::paint_from`]). Its size and falloff are a paint tool's own, and
 //! the first time one is in hand they are the ones in hand, the shaping
 //! brush's (`app/tool_own.rs`). So a mesh taken in before Paint is first
 //! opened sizes Paint's first brush too.
 //!
-//! Not the brush's, and kept as they were: the pattern multiplied into
-//! every brush's weight; the numbers each tool was last used at; and a
-//! part in hand. A part is the workspace's: Transform keeps its own for
+//! The pattern was every brush's until issue 445, and is the brush's now: one
+//! taken up has its own, or none.
+//!
+//! Not the brush's, and kept as they were: the numbers each tool was last
+//! used at; and a part in hand. A part is the workspace's: Transform keeps its own for
 //! Place, and Sculpt now keeps its own, a shape baked in, the same way
 //! (`workspace::Memory::insert`), taken up again on the way back over the
 //! brush it is a brush of. A brush taken up from the palette in Transform
@@ -145,6 +148,7 @@ use std::sync::Arc;
 
 use hani_core::BrushKind;
 
+use super::brush_setup::BrushSetup;
 use super::picture_in_hand::{Bench, InHand};
 use super::tool_own::Owner;
 use super::{Hani, Insert};
@@ -156,11 +160,7 @@ pub(super) struct Held {
     /// And with it its size, strength and falloff, which are its kind's
     /// own (`app/tool_own.rs`).
     pub kind: BrushKind,
-    pub custom: Option<hani_core::brush::compound::Actions>,
-    pub build_up: bool,
-    pub dabs: f32,
-    pub lazy_px: f32,
-    pub size_from_pressure: f32,
+    pub setup: BrushSetup,
     pub stamp_on: bool,
     pub stamp_height: f32,
     pub stamp_along: f32,
@@ -185,9 +185,11 @@ impl Held {
     pub(super) fn paint_from(shaping: &Held) -> Self {
         Self {
             kind: BrushKind::Paint,
-            custom: None,
-            build_up: true,
-            dabs: 0.0,
+            setup: BrushSetup {
+                lazy_px: shaping.setup.lazy_px,
+                size_from_pressure: shaping.setup.size_from_pressure,
+                ..BrushSetup::default()
+            },
             stamp_on: false,
             picture: InHand::default(),
             from: None,
@@ -203,11 +205,7 @@ impl Hani {
         let studio = &self.studio;
         Held {
             kind: self.brush.kind,
-            custom: studio.custom,
-            build_up: studio.build_up,
-            dabs: studio.dabs,
-            lazy_px: studio.lazy_px,
-            size_from_pressure: studio.size_from_pressure,
+            setup: self.setup_in_hand(),
             stamp_on: studio.stamp_on,
             stamp_height: studio.stamp_height,
             stamp_along: studio.stamp_along,
@@ -222,12 +220,8 @@ impl Hani {
     /// they wait with it, as the brush's do (`app/tool_own.rs`).
     pub(super) fn take_back(&mut self, held: &Held) {
         self.retool(|app| app.brush.kind = held.kind);
+        self.set_up_as(held.setup);
         let studio = &mut self.studio;
-        studio.custom = held.custom;
-        studio.build_up = held.build_up;
-        studio.dabs = held.dabs;
-        studio.lazy_px = held.lazy_px;
-        studio.size_from_pressure = held.size_from_pressure;
         studio.stamp_on = held.stamp_on;
         studio.stamp_height = held.stamp_height;
         studio.stamp_along = held.stamp_along;
@@ -284,6 +278,14 @@ impl Hani {
             let status = std::mem::take(&mut self.status);
             drop(self.studio_changed(crate::message::StudioMessage::PresetChosen(at)));
             self.status = status;
+        }
+        if let Some(unread) = self.studio.presets.unread_said() {
+            // Beside what the start says already, which is said once: a crash,
+            // a body to recover, a rack that was not read.
+            if !self.status.is_empty() {
+                self.status += "; ";
+            }
+            self.status += &unread;
         }
     }
 

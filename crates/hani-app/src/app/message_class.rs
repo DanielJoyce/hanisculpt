@@ -536,9 +536,7 @@ impl Message {
             | Message::Lighting(..)
             | Message::Snip(SnipMessage::Started | SnipMessage::Corner(..) | SnipMessage::Dragged(..) | SnipMessage::Chosen | SnipMessage::Ink(..) | SnipMessage::StrokeBegun(..) | SnipMessage::StrokeMoved(..) | SnipMessage::StrokeEnded | SnipMessage::Undone | SnipMessage::TitleTyped(..) | SnipMessage::Commented(..) | SnipMessage::PictureCopied | SnipMessage::PictureSaved | SnipMessage::IssueOpened | SnipMessage::Closed)
             | Message::PenButtonSet(..)
-            | Message::PressureToggled(..)
-            | Message::PressureCurveChanged(..)
-            | Message::TiltToggled(..)
+            | Message::Pen(..)
             | Message::ResetPressurePeak
             | Message::RecentCleared
             | Message::RecentForgotten(..)

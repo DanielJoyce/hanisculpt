@@ -55,7 +55,8 @@ enum Doing {
 /// What the buttons are set to, and what is held.
 #[derive(Debug, Default)]
 pub(super) struct PenButtonsState {
-    /// What each is set to, as kept in `pen.conf`. See `pen/buttons.rs`.
+    /// What each is set to, as the settings store has it. See
+    /// `pen/buttons.rs`.
     pub bindings: crate::pen::PenButtons,
     /// The buttons down, each with what its press began.
     held: Vec<(PenButton, Doing)>,
@@ -210,14 +211,10 @@ impl Hani {
 
     /// A row's choice: kept at once.
     pub(super) fn pen_button_set(&mut self, button: PenButton, action: PenAction) {
-        self.pen_buttons.bindings.set(button, action);
-        self.status = match self.pen_buttons.bindings.keep() {
-            Ok(()) => format!("{}: {}", button.label(), action.label()),
-            Err(why) => {
-                let set = format!("{}: {},", button.label(), action.label());
-                crate::files::not_kept(set, why)
-            }
-        };
+        self.pen_buttons.bindings.set_in(&mut self.settings, button, action);
+        if self.keep_settings() {
+            self.status = format!("{}: {}", button.label(), action.label());
+        }
     }
 
     /// The buttons with a row: the two on every pen, a third once one has
