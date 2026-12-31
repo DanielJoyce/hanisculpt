@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Edit, Preferences: five panels that fold (issue 270, piece 5).
+//! Edit, Preferences: six panels that fold (issue 270, piece 5).
 //!
-//! PEN, TABLET BUTTONS, SPACEMOUSE, INTERFACE SIZE and THIS APPLICATION.
+//! PEN, TABLET BUTTONS, SPACEMOUSE, NAVIGATION, INTERFACE SIZE and THIS APPLICATION.
 //! TABLET BUTTONS is the pen's buttons block, out of PEN. PRINTER and
 //! SLICER were here, and are Print's SLICER AND PRINTER on the Export tab
 //! (`app/kept_settings.rs`); the paint's three numbers were here, and are
@@ -11,11 +11,11 @@
 //! The folds are this card's own and not blocks of the dock
 //! ([`PanelSection`](crate::app::PanelSection)): the card is the same
 //! in every workspace, and what is open is held for the session, in
-//! memory, and kept in no file, as the dock's is. All five start open.
+//! memory, and kept in no file, as the dock's is. All six start open.
 //! The heading is the dock's, `crate::ui::heading`.
 //!
 //! In the browser build a panel with nothing that works there is not drawn
-//! (`app/in_browser.rs`): of the five, INTERFACE SIZE alone is.
+//! (`app/in_browser.rs`).
 
 use iced::widget::{Column, checkbox, column, container, row, scrollable, space, text};
 use iced::{Alignment, Element, Length};
@@ -200,14 +200,8 @@ impl Hani {
     }
 
     /// THIS APPLICATION: the update check, and a build skipped; the welcome
-    /// screen; the worker threads. Each only where it does something
-    /// (`app/in_browser.rs`).
-    ///
-    /// While none of the three is drawn in a browser, [`PreferencesPanel::listed`]
-    /// leaves the whole panel out there and the checks below decide nothing.
-    /// They are kept so that the day one of the three works in a browser
-    /// (the worker threads, say), the panel is listed for it and the other
-    /// two still stay out.
+    /// screen; the worker threads; the memory ceiling; the autosave's times.
+    /// Each only where it does something (`app/in_browser.rs`).
     fn this_application(&self, browser: bool) -> Element<'_, Message> {
         let mut block = column![].spacing(theme::S2);
         if drawn(Control::CheckForUpdates, browser) {

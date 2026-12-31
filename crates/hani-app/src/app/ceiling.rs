@@ -92,8 +92,7 @@
 //! with one coat (measured, `docs/PERFORMANCE.md`), so one gibibyte makes
 //! and saves it with room over. Where the platform does not say what it
 //! has, the most is the shipped ceiling; in a browser it is the four
-//! gibibytes a 32-bit address space holds, where nothing is kept and the
-//! control is not drawn.
+//! gibibytes a 32-bit address space holds.
 
 use crate::ui::Spec;
 use hani_core::paint::growth::PaintChange;
@@ -131,11 +130,13 @@ pub(crate) fn most() -> u64 {
     bytes(machine().max(FLOOR))
 }
 
-/// What a person can do about a document past the ceiling besides making
-/// it smaller, said after "until it is smaller": raise the ceiling, where
-/// it can be set. In a browser it cannot (`in_browser.rs`).
-pub(crate) const OR_RAISED: &str =
-    if super::in_browser::BROWSER { "" } else { " or the ceiling raised in Preferences" };
+/// What a person can do about a document past a ceiling of `ceiling` bytes
+/// besides making it smaller, said after "until it is smaller": raise it,
+/// unless it is as high as it goes here, as a browser's is until it is set
+/// lower.
+pub(crate) fn or_raised(ceiling: u64) -> &'static str {
+    if ceiling < most() { " or the ceiling raised in Preferences" } else { "" }
+}
 
 /// The ceiling of `gibibytes`, in bytes.
 pub(crate) const fn bytes(gibibytes: usize) -> u64 {
@@ -148,9 +149,10 @@ pub(crate) const fn bytes(gibibytes: usize) -> u64 {
 pub(crate) fn past_words(what: &str, past: PastCeiling) -> String {
     format!(
         "no room for {what}: the document would come to about {}, past the {:.0} memory ceiling, \
-         until it is smaller{OR_RAISED}",
+         until it is smaller{}",
         Gigabytes::rounded_up(past.bytes as f64),
-        Gigabytes(past.ceiling as f64)
+        Gigabytes(past.ceiling as f64),
+        or_raised(past.ceiling)
     )
 }
 
@@ -260,9 +262,10 @@ impl Hani {
             Some(past) => {
                 self.status = Status::refused(format!(
                     "no stroke is taken: the document comes to about {}, past the {:.0} memory \
-                     ceiling, until it is smaller{OR_RAISED}",
+                     ceiling, until it is smaller{}",
                     Gigabytes::rounded_up(past.bytes as f64),
-                    Gigabytes(past.ceiling as f64)
+                    Gigabytes(past.ceiling as f64),
+                    or_raised(past.ceiling)
                 ));
                 true
             }
@@ -295,9 +298,10 @@ impl Hani {
                     };
                     self.status = Status::refused(format!(
                         "the document comes to about {}, past the {:.0} memory ceiling: {refused} \
-                         are refused until it is smaller{OR_RAISED}",
+                         are refused until it is smaller{}",
                         Gigabytes::rounded_up(past.bytes as f64),
-                        Gigabytes(past.ceiling as f64)
+                        Gigabytes(past.ceiling as f64),
+                        or_raised(past.ceiling)
                     ));
                 }
             }

@@ -361,3 +361,28 @@ fn the_window_s_place_is_written_once_still() {
     let kept = Settings::load(&app.places).get(&WINDOW).expect("a place");
     assert_eq!(kept.size, size);
 }
+
+/// In the application: a page hidden before a change has been still for half a
+/// second writes it, and a refusal is at the foot of the window until it is
+/// kept.
+#[test]
+fn a_hidden_page_writes_what_was_set_and_a_refusal_is_at_the_foot() {
+    use crate::settings::backend::NotInPage;
+    use crate::settings::tests::in_page::{Page, tab};
+
+    let page = std::rc::Rc::new(Page::default());
+    let mut app = app_of_its_own();
+    app.settings = tab(&page);
+    update(&mut app, Message::Lens(LensMessage::FieldOfView(51.0)));
+    assert_eq!(tab(&page).get(&FIELD_OF_VIEW), *FIELD_OF_VIEW.default(), "written already");
+    update(&mut app, Message::PageHidden);
+    assert_eq!(tab(&page).get(&FIELD_OF_VIEW), 51.0, "a hidden page did not write it");
+    *page.says.borrow_mut() = Some(NotInPage::ShutOff);
+    update(&mut app, Message::Lens(LensMessage::Perspective(false)));
+    let said = app.not_kept().expect("nothing is at the foot");
+    assert_eq!(said, "settings not kept: the browser lets this page keep nothing");
+    *page.says.borrow_mut() = None;
+    update(&mut app, Message::PageHidden);
+    assert_eq!(app.not_kept(), None);
+    assert!(!tab(&page).get(&PERSPECTIVE));
+}

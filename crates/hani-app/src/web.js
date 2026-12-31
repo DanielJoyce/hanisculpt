@@ -66,6 +66,24 @@ export function hani_store_list() {
       })));
   });
 }
+const KEPT = "hanisculpt/";
+// Asked for each time. Where a page may keep nothing, naming it throws a
+// SecurityError, and some webviews have none.
+function kept() {
+  const storage = window.localStorage;
+  if (!storage) { throw new DOMException("there is no storage", "SecurityError"); }
+  return storage;
+}
+export function hani_kept_get(name) {
+  const text = kept().getItem(KEPT + name);
+  // Half a character would come across as another, and be written back so.
+  if (text !== null && text.isWellFormed && !text.isWellFormed()) {
+    throw new Error("it is not text");
+  }
+  return text === null ? undefined : text;
+}
+export function hani_kept_put(name, text) { kept().setItem(KEPT + name, text); }
+export function hani_kept_remove(name) { kept().removeItem(KEPT + name); }
 export function hani_download(name, bytes) {
   const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
   const link = document.createElement("a");

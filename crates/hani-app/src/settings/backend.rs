@@ -8,13 +8,11 @@
 //! knows nothing of what answers. On the desktop it is the disk ([`Disk`]), under the
 //! application's places and through the one writer
 //! (`files::write_replacing`: a part beside the file, synced, renamed into
-//! place). A test of the store, and the browser, have memory
-//! (`Memory`): the browser keeps no file, so what is set there lasts
-//! until the page is closed and no write is refused, which is what its
-//! dock and its lens did before the store. Issue 453 is to give the
-//! browser a backend that keeps (`localStorage`): it is a third `impl` of
-//! [`Backend`] and one line of [`of`], the one place here that knows a
-//! platform.
+//! place). In a browser it is the page's own storage (`InPage`, issue 453),
+//! a text under each file's name, behind a seam of its own (`PageStorage`),
+//! so that what it does when that is shut off or full is tested on the
+//! desktop. A test of the store has memory (`Memory`). [`of`] is the one
+//! place here that knows a platform.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -27,8 +25,7 @@ use crate::paths::Places;
 #[derive(Clone, Copy)]
 pub struct File {
     /// `Places::config_file`, `Places::data_file` or `Places::state_file`.
-    /// Memory keeps by name, so the browser's build asks no path of a file
-    /// until it has a backend that keeps (issue 453).
+    /// A page's storage keeps by name, and asks no path.
     #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
     pub path: fn(&Places, &str) -> Option<PathBuf>,
     pub name: &'static str,
@@ -45,10 +42,8 @@ pub enum Found {
     Text(String),
     /// Something is there and was not read as text: a file that is not
     /// UTF-8, one this user may not read, a folder at the name, a fault of
-    /// the disk. Why, in words for a status line, naming the file. Memory
-    /// finds none, so the browser's build makes none until it has a
-    /// backend that keeps (issue 453).
-    #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
+    /// the disk. Why, in words for a status line, naming the file, unless it
+    /// is so of every file.
     Unread(String),
 }
 
@@ -58,11 +53,11 @@ pub trait Backend {
     fn read(&self, file: &File) -> Found;
 
     /// Replace `file` whole with `text`: all of it or none of it. A
-    /// failure says why in words for a status line, naming the file.
+    /// failure says why as [`Found::Unread`] does.
     fn write(&self, file: &File, text: &str) -> Result<(), String>;
 
     /// Give what is at `file`'s name another, where it stays: that name. Or
-    /// why not, in words for a status line, naming the file.
+    /// why not, as [`Found::Unread`] says it.
     fn set_aside(&self, file: &File) -> Result<String, String>;
 }
 
@@ -75,7 +70,7 @@ pub fn of(places: &Places) -> Rc<dyn Backend> {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = places;
-        Rc::new(Memory::default())
+        Rc::new(InPage(crate::web::LocalStorage))
     }
 }
 
@@ -123,17 +118,91 @@ impl Backend for Disk {
     }
 }
 
-/// Files that are only remembered, by name: gone with the last store over
-/// them. A name is held as text or not at all, so memory has no
-/// [`Found::Unread`]; the browser's backend that keeps (issue 453) will
-/// have one where its storage is there and refuses to be read.
+/// What a page keeps between visits: a text under a name. The browser's is
+/// `web::LocalStorage`.
 #[cfg(any(test, target_arch = "wasm32"))]
+pub trait PageStorage {
+    fn text(&self, name: &str) -> Result<Option<String>, NotInPage>;
+    /// All of `text` or, refused, what was there before.
+    fn put(&self, name: &str, text: &str) -> Result<(), NotInPage>;
+    fn remove(&self, name: &str) -> Result<(), NotInPage>;
+}
+
+/// Why a page's storage did not do as asked.
+#[cfg(any(test, target_arch = "wasm32"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotInPage {
+    /// The browser lets the page keep nothing: its storage is turned off, for
+    /// this site or for all of them.
+    ShutOff,
+    /// It is full, or a private window that takes nothing.
+    NoRoom,
+    /// Anything else, in the browser's own words.
+    Other(String),
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+impl NotInPage {
+    /// In words for a status line, of `file`.
+    fn of(self, file: &File) -> String {
+        match self {
+            NotInPage::ShutOff => "the browser lets this page keep nothing".into(),
+            NotInPage::NoRoom => format!("{}: the browser has no room for it", file.name),
+            NotInPage::Other(why) => format!("{}: {why}", file.name),
+        }
+    }
+}
+
+/// Files in the storage of the page, each a text under its name. Every tab
+/// of the page has the one storage, as two copies on a desktop have the one
+/// folder.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub struct InPage<S>(pub S);
+
+#[cfg(any(test, target_arch = "wasm32"))]
+impl<S: PageStorage> Backend for InPage<S> {
+    fn read(&self, file: &File) -> Found {
+        match self.0.text(file.name) {
+            Ok(text) => text.map_or(Found::Nothing, Found::Text),
+            Err(why) => Found::Unread(why.of(file)),
+        }
+    }
+
+    fn write(&self, file: &File, text: &str) -> Result<(), String> {
+        self.0.put(file.name, text).map_err(|why| why.of(file))
+    }
+
+    /// Under the names the disk gives, and the new before the old goes. One
+    /// that holds this very text is a copy an earlier try left.
+    fn set_aside(&self, file: &File) -> Result<String, String> {
+        let refused = |why: NotInPage| why.of(file);
+        let Some(text) = self.0.text(file.name).map_err(refused)? else {
+            return Err(format!("{} could not be set aside", file.name));
+        };
+        for aside in crate::files::aside_names(std::path::Path::new(file.name)) {
+            let there = self.0.text(&aside).map_err(refused)?;
+            if there.as_ref().is_some_and(|there| *there != text) {
+                continue;
+            }
+            if there.is_none() {
+                self.0.put(&aside, &text).map_err(refused)?;
+            }
+            self.0.remove(file.name).map_err(refused)?;
+            return Ok(aside);
+        }
+        Err(format!("{} could not be set aside", file.name))
+    }
+}
+
+/// Files that are only remembered, by name: gone with the last store over
+/// them.
+#[cfg(test)]
 #[derive(Default)]
 pub struct Memory {
     files: std::cell::RefCell<std::collections::BTreeMap<String, String>>,
 }
 
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(test)]
 impl Backend for Memory {
     fn read(&self, file: &File) -> Found {
         self.files.borrow().get(file.name).cloned().map_or(Found::Nothing, Found::Text)

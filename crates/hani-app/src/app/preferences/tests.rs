@@ -137,17 +137,22 @@ fn the_card_draws_each_control_once_and_none_of_a_shut_panel() {
     }
 }
 
-/// The browser build's card is NAVIGATION and INTERFACE SIZE: nothing else
-/// in it does anything there (`app/in_browser.rs`).
+/// The browser build's card is NAVIGATION, INTERFACE SIZE and, of THIS
+/// APPLICATION, the welcome tick and the memory ceiling: nothing else in it
+/// does anything there (`app/in_browser.rs`).
 #[test]
-fn the_browser_s_card_is_navigation_and_the_interface_size() {
-    if stands_down("the_browser_s_card_is_navigation_and_the_interface_size") {
+fn the_browser_s_card_has_what_does_something_there() {
+    if stands_down("the_browser_s_card_has_what_does_something_there") {
         return;
     }
     let mut app = app();
     update(&mut app, Message::PreferencesOpened);
     app.settings.set(&crate::settings::UPDATE_SKIP, Some(42));
-    let in_a_browser = [PreferencesPanel::Navigation, PreferencesPanel::InterfaceSize];
+    let in_a_browser = [
+        PreferencesPanel::Navigation,
+        PreferencesPanel::InterfaceSize,
+        PreferencesPanel::ThisApplication,
+    ];
     let tips = said_by([app.preferences_card_in(true)]);
     for panel in PreferencesPanel::ALL {
         let wanted = usize::from(in_a_browser.contains(&panel));
@@ -156,9 +161,16 @@ fn the_browser_s_card_is_navigation_and_the_interface_size() {
         assert!(panel.listed(false), "{panel:?} is not drawn on the desktop");
     }
     for (panel, tip) in ONE_OF_EACH {
-        let wanted = usize::from(in_a_browser.contains(&panel));
-        assert_eq!(count(&tips, tip), wanted, "{tip:?} in the browser");
+        let wanted = if panel == PreferencesPanel::ThisApplication {
+            tip == "Welcome screen on startup"
+        } else {
+            in_a_browser.contains(&panel)
+        };
+        assert_eq!(count(&tips, tip), usize::from(wanted), "{tip:?} in the browser");
     }
+    use crate::settings::Described as _;
+    let numbers = keys_of(|| app.this_application(true));
+    assert_eq!(numbers, [crate::settings::MEMORY_CEILING.key()]);
     let offer = "Offer it again";
     assert_eq!(count(&tips, offer), 0, "Offer it again in the browser");
     assert_eq!(count(&said_by([app.preferences_card_in(false)]), offer), 1);
@@ -198,7 +210,8 @@ fn the_printer_and_the_slicer_are_on_the_export_tab_once() {
 
 /// The two ticks off Preferences, the welcome screen's and the Help menu's,
 /// and the File menu's slicer and printer, are drawn on the desktop and not
-/// in the browser, where they do nothing (`app/in_browser.rs`).
+/// in the browser, where they do nothing (`app/in_browser.rs`). The welcome
+/// screen's own is in both.
 #[test]
 fn the_welcome_screen_and_the_menus_draw_nothing_inert_in_the_browser() {
     if stands_down("the_welcome_screen_and_the_menus_draw_nothing_inert_in_the_browser") {
@@ -213,7 +226,7 @@ fn the_welcome_screen_and_the_menus_draw_nothing_inert_in_the_browser() {
         let welcome = said_by([app.welcome_card_in(browser)]);
         assert_eq!(
             count(&welcome, "Show this screen on startup"),
-            wanted,
+            1,
             "welcome's own tick, browser {browser}"
         );
         assert_eq!(

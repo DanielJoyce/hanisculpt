@@ -559,6 +559,20 @@ pub enum Became {
     Left,
 }
 
+/// The name the file at `path` has set aside, its own stem being `stem`.
+fn aside_name(path: &Path, stem: &str, number: u32) -> String {
+    let ending = path.extension().unwrap_or_default().to_string_lossy();
+    format!("{stem}-unreadable-{number}.{ending}")
+}
+
+/// The names [`set_aside_numbered`] tries for the file at `path`, in turn: for
+/// what keeps files by name and has no folders (`settings/backend.rs`).
+#[cfg(any(test, target_arch = "wasm32"))]
+pub fn aside_names(path: &Path) -> impl Iterator<Item = String> {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    (1..=ASIDE_NAMES).map(move |number| aside_name(path, &stem, number))
+}
+
 /// Set the file at `path` aside under the first free `STEM-unreadable-N`
 /// beside it, with its own ending, by `set_aside`. Named by number rather than
 /// by time, so that a test can say the name it lands on. A name that already
@@ -571,8 +585,7 @@ pub fn set_aside_numbered(
     stem: &str,
     set_aside: &impl Fn(&Path, &Path) -> std::io::Result<SetAside>,
 ) -> Became {
-    let ending = path.extension().unwrap_or_default().to_string_lossy();
-    let aside = |number: u32| path.with_file_name(format!("{stem}-unreadable-{number}.{ending}"));
+    let aside = |number: u32| path.with_file_name(aside_name(path, stem, number));
     if let Some(copy) = (1..=ASIDE_NAMES).map(aside).find(|copy| same_file(path, copy)) {
         log::warn!("{} is kept already as {}", path.display(), copy.display());
         return Became::Linked(copy);

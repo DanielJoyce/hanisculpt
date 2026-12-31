@@ -62,8 +62,8 @@ give is in `docs/PERFORMANCE.md`.
   each function that used them has a browser twin that refuses with a reason.
   The updater reads as inert, as it does on any build that is not a release.
 - **No folders.** `dir_spec` does not build for a browser; `paths.rs` answers
-  `None` for every folder there, so a setting is not kept and nothing is
-  looked for, as on a machine with no home directory.
+  `None` for every folder there, as on a machine with no home directory. The
+  settings are kept without one ("What is kept between visits", below).
 - **No paths for picked files.** `rfd`'s dialogs work in a browser, but a file
   picked there has no path. Every dialog of the application is in
   `files.rs`, below. A sculpt to open or a mesh to import is held there
@@ -98,15 +98,56 @@ says it for each, and a desktop test asks it both ways (issue 270, piece
 | Preferences' SPACEMOUSE | the same: the browser build has no reader for it |
 | *Check for updates* and *Offer it again*, in Preferences, the Help menu and on the welcome screen, and the Help menu's offer of a build | the updater is inert there, as above |
 | The Help menu's *Snip and report...*, and its key on the shortcuts card | WebGPU gives iced no screenshot to mark up |
-| *Welcome screen on startup*, and the welcome screen's *Show this screen on startup* | no setting is kept, and it is read only at startup |
-| *Worker threads* and *Measure* | one core, and the count is read only at the next start |
-| THIS APPLICATION | the three above are all it holds |
-| Print's SLICER AND PRINTER, and the File menu's *Open in OrcaSlicer* and *Check the printer* | no socket to ask the printer, no slicer to open, nothing kept |
+| *Worker threads* and *Measure* | one core |
+| *Autosave every* and *After a pause of* | no autosave |
+| Print's SLICER AND PRINTER, and the File menu's *Open in OrcaSlicer* and *Check the printer* | no socket to ask the printer, no slicer to open |
 | FILAMENTS' *Sync filaments from printer* | no socket |
 
-Drawn: Preferences' INTERFACE SIZE, which lasts the visit, so a
-browser's Preferences is that panel alone; FILAMENTS' slots, which go
-into the 3MF a browser downloads; CHECK, as on the desktop.
+Drawn: Preferences' NAVIGATION and INTERFACE SIZE, and of THIS APPLICATION
+*Welcome screen on startup* and *Memory ceiling*, which goes from 1 GB to the 4
+a page can hold and comes at 4; FILAMENTS' slots, which go into the 3MF a
+browser downloads; CHECK, as on the desktop.
+
+## What is kept between visits
+
+What you set is (issue 453): everything on the settings store
+(`crates/hani-app/src/settings.rs`), which is the interface's size, the dock's
+width, the lens, the navigation, the welcome tick, the memory ceiling, the
+sketch's and the film's numbers, the numbers each tool was left at and the rest
+of the registry's rows that a browser has a control for.
+
+- **Where.** In the page's `localStorage`, a text for each of the desktop's
+  files, with the lines that file has, under `hanisculpt/` and its name:
+  `hanisculpt/settings.conf`, `hanisculpt/tools.conf`. `localStorage` and not
+  the IndexedDB the sculpts are in: it is a few kilobytes of text, and it is
+  read before the first picture and written before the page goes, both without
+  waiting. The storage is the site's, and other pages on it have it too, hence
+  the `hanisculpt/`.
+- **When.** By the desktop's rule: as a change is finished, half a second after
+  one that says no end, and when the page is hidden or left.
+- **Two tabs** are two copies of the application: each changes the lines of
+  what was set in it and no other, and shows what another set at its next
+  start.
+- **Refused**, the foot of the window says so and why, as for a full disk, for
+  as long as it is so: *the browser lets this page keep nothing* where storage
+  is blocked, which the start says too, and *the browser has no room for it*
+  where it is full. A private window keeps the settings until it is closed.
+- Clearing the site's data in the browser clears them, and the sculpts too.
+
+The backend is `InPage` in `settings/backend.rs`, over a seam
+(`PageStorage`) whose browser side is `web.rs` and `web.js`. What it does is
+tested on the desktop over a stand-in that can refuse and be full, and `web.js`
+in a browser by `scripts/web_store_test.py`.
+
+Seen in headless Chromium 159 on 2026-12-31, the site from
+`scripts/web-build.sh`: the welcome tick, a brush's size and the dock's width as
+they were left, after a reload; the size stepped with `[` and the page reloaded
+or its tab closed at once, inside the half second, kept each of six times;
+the dock dragged in a second tab, and the size changed in the first after it,
+both kept; and the two refusals at the foot of the window, with the storage made
+to throw what Chrome throws. That Chromium's screenshots leave a WebGPU canvas
+out, so the pictures were read back from the canvas (`toDataURL` after each
+`GPUQueue.submit`).
 
 ## Seen running
 
@@ -293,13 +334,14 @@ code on that target only; natively every item in them is used.
 
 ## Not done
 
-- **Brushes are not kept** in a browser: brush files are read there, and
-  the brushes in them are in hand until the page is closed, but writing
-  them out fails for want of a data directory.
+- **What has a file of its own off the settings store is not kept** in a
+  browser: the brushes, the racks, the filaments, the number keys, the lights
+  and the decals' slots. Brush files are read there, and the brushes in them
+  are in hand until the page is closed, but writing them out fails for want of
+  a data directory.
 - **A sculpt opened or a mesh imported** is held twice for a moment in a
   browser: the bytes picked, and what is read from them.
-- **No autosave** in a browser, and no settings kept between visits. The
-  warning on leaving is what there is.
+- **No autosave** in a browser. The warning on leaving is what there is.
 - **One core.** Threads in a browser need `SharedArrayBuffer`, which needs
   the page served with cross-origin isolation headers, which GitHub Pages
   cannot set, and a nightly compiler for the atomics. Strokes on a large

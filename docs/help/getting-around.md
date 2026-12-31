@@ -765,7 +765,8 @@ APPLICATION (*Check for updates*, *Welcome screen on startup*,
 *Worker threads*, with *Measure* to find the fastest count, *Memory
 ceiling*, below, and when your work is saved aside). Which are
 open is remembered until the application closes. In a browser only
-NAVIGATION and INTERFACE SIZE are there: the rest would do nothing in a page.
+NAVIGATION, INTERFACE SIZE, *Welcome screen on startup* and *Memory ceiling*
+are there: the rest would do nothing in a page.
 
 **NAVIGATION** is how fast a drag turns the view and the wheel zooms it,
 from a quarter to four times the speed they come at, and *Reverse orbit* and
@@ -791,6 +792,13 @@ one that cannot be kept is said on the status line. If the settings could not
 be read, the status line says so when HaniSculpt starts, and why, and the file
 is left as it is. A settings file with no `format` line is kept beside the new
 one under another name, which the status line gives.
+
+In a browser the settings are kept too, in the browser itself, for the next time
+you open the page in it; the brushes, the racks, the filaments, the number
+keys, the lights and the decals' slots last until the page is closed. A browser that
+lets the page keep nothing, or has no room, is told of at the foot of the window
+like a full disk. Clearing the site's data in the browser clears the settings,
+and the sculpts kept there.
 
 ## Interface size
 
@@ -956,7 +964,7 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
 - Setting the ceiling under the sculpt you have loses nothing: the status
   line says so, and the sculpt stays as it is, with what adds to it, a
   stroke and Save refused until it is smaller or the ceiling higher. In a
-  browser the ceiling is 4 GB and cannot be set.
+  browser the ceiling starts at 4 GB, the most a page can hold.
 - In a browser, **Save** keeps the sculpt in the browser, and *Save to
   computer* downloads it. The browser asks before you leave with work not
   saved. **Save** asks before it replaces another sculpt of the same name.
