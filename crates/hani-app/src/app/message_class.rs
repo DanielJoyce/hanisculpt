@@ -41,7 +41,7 @@
 //! * `Radial`, `Facing`, `Boolean`, `Kept`, `Lighting`, `Form`, `Hollow`,
 //!   `Deform`, `SmoothBody`, `Keep`, `DockWidth`, `Revolve`, `Add`,
 //!   `Workbench`, `Measure`, `Overhang`, `Painting`, `Layers`, `Rack`,
-//!   `Designer`, `Ceiling`, `Ring`, `Sketch`, `Airbrush`, `Coats`: every one
+//!   `Designer`, `Ceiling`, `Navigation`, `Autosave`, `Ring`, `Sketch`, `Airbrush`, `Coats`: every one
 //!   is a control of one panel or bar, used by a person now.
 //! * `Help` and `CloseAnswered`: the same, of a card.
 //!
@@ -364,6 +364,7 @@ impl Message {
             | Message::GraphicsNamed(_)
             // A picture's place seen, and a model made ready: `app/making.rs`.
             | Message::Models(ModelsMessage::PictureWanted(_) | ModelsMessage::Made { .. })
+            | Message::Window(..)
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left) => Class::ByItself,
             // The brush's size and strength set, by a key or a number: the
@@ -609,6 +610,8 @@ impl Message {
             | Message::Keep(..)
             | Message::Scale(ScaleMessage::AutoToggled(..) | ScaleMessage::Previewed(..) | ScaleMessage::Applied | ScaleMessage::Reset)
             | Message::Ceiling(..)
+            | Message::Navigation(..)
+            | Message::Autosave(..)
             | Message::DockWidth(..)
             | Message::Revolve(..)
             | Message::Add(..)

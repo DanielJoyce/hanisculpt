@@ -478,7 +478,7 @@ impl Hani {
         if message == StudioMessage::StampImageRequested {
             // Read and kept among the user's own. See
             // `app/brush_pictures.rs`.
-            return Task::perform(super::brush_pictures::pick(), |taken| {
+            return Task::perform(super::brush_pictures::pick(self.last_folder.clone()), |taken| {
                 let loaded = taken.map(|taken| {
                     taken.map(|(name, alpha)| LoadedStamp {
                         name: name.as_str().to_string(),
@@ -519,7 +519,11 @@ impl Hani {
                 return Task::none();
             }
             StudioMessage::BrushImportRequested => {
-                let picked = crate::files::pick_several("Import brushes", BRUSH_FILE);
+                let picked = crate::files::pick_several(
+                    self.last_folder.clone(),
+                    "Import brushes",
+                    BRUSH_FILE,
+                );
                 return Task::perform(picked, |picked| {
                     let read = picked.map(|all| all.into_iter().map(brush_text).collect());
                     Message::Studio(StudioMessage::BrushImported(read))

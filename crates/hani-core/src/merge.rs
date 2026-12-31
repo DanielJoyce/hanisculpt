@@ -686,8 +686,8 @@ mod tests {
         let (mesh, report) = into.export_mesh();
         assert!(
             report.is_printable(),
-            "the join left the model unprintable: {} ({} triangles)",
-            report.summary(),
+            "the join left the model unprintable: {:?} ({} triangles)",
+            report,
             mesh.triangles.len()
         );
     }

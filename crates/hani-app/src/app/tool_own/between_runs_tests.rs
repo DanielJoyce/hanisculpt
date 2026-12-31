@@ -5,7 +5,9 @@
 //! started over the same folders. What another document does to a kept brush
 //! put by is in `app/names_that_outlive_tests.rs`.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use hani_core::brush::compound::{Profile, Shape};
 use hani_core::testing::Scratch;
@@ -19,15 +21,16 @@ use super::{Comes, SizesFor};
 use crate::app::MIN_STRENGTH;
 use crate::app::context::{RADIUS_KEY, STRENGTH_KEY};
 use crate::app::net::Net;
+use crate::app::restart::Install;
 use crate::app::takes::takes_tests::{Row, every_row, set_up_in};
 use crate::app::takes::{Edge, State, Surfaces, Weighs};
 use crate::app::test_support::{
     app_of_its_own, app_over, centre_of_viewport, drag_holding, imported_with, key_down, press,
-    release, update,
+    release, update, with_an_update,
 };
 use crate::app::workbench::Piece;
 use crate::message::{
-    DockTab, ImportPayload, KeepMessage, Message, PaintTouch, Rail, StudioMessage,
+    ConfirmChoice, DockTab, ImportPayload, KeepMessage, Message, PaintTouch, Rail, StudioMessage,
     WorkbenchMessage, Workspace,
 };
 use crate::paths::Places;
@@ -616,6 +619,165 @@ fn scale_with_model_leaves_a_size_that_came_with_the_model() {
     import(&mut app);
     app.remesh_dirty();
     assert_eq!(app.brush.radius, 12.0 / 20.0);
+}
+
+/// The model in place made `by` times as large, measured as a frame does.
+fn grown(app: &mut Hani, by: f32) {
+    let was = app.model_radius;
+    let volume = app.doc.active_volume_mut();
+    volume.seed_sphere(glam::Vec3::ZERO, crate::app::MODEL_RADIUS_MM * by);
+    volume.mark_everything_dirty();
+    app.remesh_dirty();
+    assert!((app.model_radius / was - by).abs() < 0.01, "{} from {was}", app.model_radius);
+}
+
+/// *Scale with model* is kept as well (issue 454), so it is on from the first
+/// measure of a start: no size is made another by the ball of the start, by
+/// the sculpt that comes in its place, or by the ball that goes.
+#[test]
+fn sizes_left_with_scale_with_model_on_are_there_in_the_next_run() {
+    let cases: [(&str, Does, Option<f32>); 5] = [
+        ("nothing", |_, _| {}, None),
+        ("the same sculpt", |app, kept| open(app, &kept.first()), None),
+        (
+            "the same sculpt after an update",
+            |app, kept| app.resume(kept.first(), web_time::Instant::now()),
+            None,
+        ),
+        ("another", |app, kept| open(app, &kept.second()), Some(OF_THE_VIEW[1])),
+        (
+            "another, and the same again",
+            |app, kept| {
+                open(app, &kept.second());
+                open(app, &kept.first());
+            },
+            Some(OF_THE_VIEW[0]),
+        ),
+    ];
+    let kept = Sculpts::new("588-scaled");
+    // The first of them is not the size of the ball of a start.
+    let mut large = app_of_its_own();
+    grown(&mut large, 1.5);
+    update(&mut large, Message::BrushRadiusChanged(OF_THE_VIEW[0]));
+    large.save_project(&kept.first());
+    for (case, does, all) in cases {
+        let mut app = started(Places::of_its_own("588-scaled-own"));
+        update(&mut app, Message::DynamicRadiusToggled(true));
+        open(&mut app, &kept.first());
+        work(&mut app, 0.0);
+        let mut app = again(app);
+        assert!(app.settings.get(&crate::settings::DYNAMIC_RADIUS), "it is not kept");
+        app.remesh_dirty();
+        does(&mut app, &kept);
+        app.remesh_dirty();
+        assert_eq!(sizes(&mut app, case), all.map_or(LEFT, |size| [size; 3]), "{case}");
+    }
+}
+
+/// Of a model that grew, the sizes grown with it are what the next run has.
+#[test]
+fn sizes_that_grew_with_the_model_are_kept_as_they_became() {
+    let kept = Sculpts::new("588-grown");
+    let path = kept.first();
+    let mut app = started(Places::of_its_own("588-grown-own"));
+    update(&mut app, Message::DynamicRadiusToggled(true));
+    open(&mut app, &path);
+    work(&mut app, 0.0);
+    grown(&mut app, 1.5);
+    let became = sizes(&mut app, "grown");
+    for (now, was) in became.into_iter().zip(LEFT) {
+        assert!((now / was - 1.5).abs() < 0.01, "{was} became {now}");
+    }
+    app.save_project(&path);
+    let mut app = again(app);
+    open(&mut app, &path);
+    app.remesh_dirty();
+    assert_eq!(sizes(&mut app, "a run later"), became);
+}
+
+/// A tool that was never set starts at one size whether *Scale with model* is
+/// on or not: the ball of a start is no model that grew.
+#[test]
+fn a_start_with_scale_with_model_on_scales_nothing() {
+    let sizes_of = |scales: bool| {
+        let mut app = started(Places::of_its_own("588-first"));
+        if scales {
+            update(&mut app, Message::DynamicRadiusToggled(true));
+        }
+        let mut app = again(app);
+        app.remesh_dirty();
+        let of_each: Vec<f32> = app.every_own().into_iter().map(|(_, own)| own.radius).collect();
+        (app.brush.radius, app.model_radius, of_each)
+    };
+    assert_eq!(sizes_of(true), sizes_of(false));
+}
+
+/// A start and a close with nothing done between write no file, with *Scale
+/// with model* on as well, and with the question of a close answered.
+#[test]
+fn a_start_and_a_close_write_nothing() {
+    for asks in [false, true] {
+        let mut app = started(Places::of_its_own("588-quiet"));
+        update(&mut app, Message::DynamicRadiusToggled(true));
+        work(&mut app, 0.0);
+        let mut app = again(app);
+        app.remesh_dirty();
+        let files = ["tools.conf", "settings.conf"].map(|name| {
+            let path = app.places.config_file(name).expect("a settings folder");
+            std::fs::remove_file(&path).expect("kept by the run before");
+            path
+        });
+        app.unsaved = asks;
+        update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+        if asks {
+            assert!(app.confirm.is_some(), "it did not ask");
+            update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+        }
+        assert!(app.is_leaving());
+        for path in files {
+            assert!(!path.exists(), "{} was written, asks: {asks}", path.display());
+        }
+    }
+}
+
+/// A sculpt's first save, where it is the answer to the question of a close,
+/// is what gives it a name: the sizes are that file's in the next run. A new
+/// build reads them as it starts, while this window is still there, and finds
+/// them so.
+#[test]
+fn the_save_that_answers_a_close_says_whose_the_sizes_are() {
+    for restarts in [false, true] {
+        let scratch = Scratch::new("588-answer");
+        let path = scratch.join("first.hani");
+        let mut app = started(Places::of_its_own("588-answer-own"));
+        with_an_update(&mut app, &scratch);
+        let at_the_start = Rc::new(RefCell::new(None));
+        let (read, conf) = (Rc::clone(&at_the_start), file(&app));
+        app.restart.start = Box::new(move |_| {
+            *read.borrow_mut() = Some(std::fs::read_to_string(&conf).expect("the sizes"));
+            Ok(())
+        });
+        work(&mut app, 0.0);
+        app.unsaved = true;
+        let id = iced::window::Id::unique();
+        if restarts {
+            app.restart.install = Install::UnderWay { name: "build 2".to_string() };
+            update(&mut app, Message::UpdateInstalled(id, Ok(2)));
+        } else {
+            update(&mut app, Message::CloseRequested(id));
+        }
+        assert!(app.confirm.is_some(), "it did not ask: {}", app.status);
+        update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Save));
+        update(&mut app, Message::SavedThenContinue(Some(path.clone())));
+        drop(app.settle_saves());
+        assert!(app.is_leaving(), "{}", app.status);
+        let started_with = at_the_start.take();
+        assert_eq!(started_with, restarts.then(|| written(&app)), "restarts: {restarts}");
+
+        let mut app = started(app.places.clone());
+        open(&mut app, &path);
+        assert_eq!(sizes(&mut app, "named at the close"), LEFT, "restarts: {restarts}");
+    }
 }
 
 /// What cannot be used of the file is as if it were not there, a number out

@@ -430,8 +430,13 @@ impl Hani {
 
     /// Ask where the picture goes; in a browser it is a download.
     fn save_picture(&mut self) -> Task<Message> {
-        let picked =
-            crate::files::pick_save("Save the picture".into(), "PNG", "png", "snip.png".into());
+        let picked = crate::files::pick_save(
+            self.last_folder.clone(),
+            "Save the picture".into(),
+            "PNG",
+            "png",
+            "snip.png".into(),
+        );
         Task::perform(picked, |path| Message::Snip(SnipMessage::SaveChosen(path)))
     }
 

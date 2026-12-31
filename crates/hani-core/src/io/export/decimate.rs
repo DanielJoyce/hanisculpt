@@ -288,7 +288,7 @@ impl DecimateSpec {
     }
 }
 
-/// What a decimation did, for the status line.
+/// What a decimation did.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct DecimateReport {
     pub triangles_before: usize,
@@ -328,35 +328,6 @@ pub struct DecimateReport {
     /// True when the decimated mesh failed validation and the dense one was
     /// returned in its place. See [`Volume::export_mesh_decimated`].
     pub fell_back: bool,
-}
-
-impl DecimateReport {
-    /// One line for the status bar.
-    pub fn summary(&self) -> String {
-        if self.fell_back {
-            return format!(
-                "decimation gave a mesh that would not print, so the full {} triangles were kept",
-                self.triangles_before
-            );
-        }
-        if self.dense_deviation_mm > self.tolerance_mm {
-            // Said outright, because otherwise the two numbers read as a
-            // broken promise: the result is further out than the tolerance,
-            // and it is so only where the full mesh already was.
-            return format!(
-                "{} to {} triangles, within {:.3} mm of the sculpt except where the full mesh \
-                 is already further (up to {:.3} mm)",
-                self.triangles_before,
-                self.triangles_after,
-                self.tolerance_mm,
-                self.dense_deviation_mm
-            );
-        }
-        format!(
-            "{} to {} triangles, within {:.3} mm of the sculpt (measured {:.3} mm)",
-            self.triangles_before, self.triangles_after, self.tolerance_mm, self.max_deviation_mm
-        )
-    }
 }
 
 impl Volume {
@@ -415,7 +386,7 @@ impl crate::body::Document {
 }
 
 impl DecimateReport {
-    /// Several bodies' reports as one, for a status line about a whole
+    /// Several bodies' reports as one, for what is said of a whole
     /// export: the counts added, the deviations at their worst.
     pub fn summed(reports: &[DecimateReport]) -> DecimateReport {
         let mut total = DecimateReport::default();
@@ -1603,12 +1574,8 @@ mod tests {
         let tolerance = 0.2;
         let (mesh, mesh_report, report) =
             volume.export_mesh_decimated(DecimateSpec::within(tolerance));
-        assert!(
-            !report.fell_back,
-            "the decimated ball did not validate: {}",
-            mesh_report.summary()
-        );
-        assert!(mesh_report.is_printable(), "{}", mesh_report.summary());
+        assert!(!report.fell_back, "the decimated ball did not validate: {:?}", mesh_report);
+        assert!(mesh_report.is_printable(), "{:?}", mesh_report);
         assert_eq!(report.triangles_after, mesh.triangles.len());
         assert!(
             mesh.triangles.len() * 4 < dense.triangles.len(),
@@ -1674,7 +1641,7 @@ mod tests {
         let tolerance = 0.3;
         let (mesh, mesh_report, report) =
             volume.export_mesh_decimated(DecimateSpec::within(tolerance));
-        assert!(mesh_report.is_printable(), "{}", mesh_report.summary());
+        assert!(mesh_report.is_printable(), "{:?}", mesh_report);
         assert!(
             mesh.triangles.len() <= 24,
             "{} triangles from {}: the faces of a cube are flat",
@@ -1739,7 +1706,6 @@ mod tests {
         // the field than the tolerance asked for, on those edges.
         assert!(report.dense_deviation_mm > 0.1, "{}", report.dense_deviation_mm);
         assert!(report.max_deviation_mm <= report.dense_deviation_mm);
-        assert!(report.summary().contains("already further"), "{}", report.summary());
     }
 
     #[test]
@@ -1753,7 +1719,7 @@ mod tests {
         for tolerance in [0.05, 0.25, 1.0] {
             let (mesh, mesh_report, report) =
                 volume.export_mesh_decimated(DecimateSpec::within(tolerance));
-            assert!(mesh_report.is_printable(), "at {tolerance}: {}", mesh_report.summary());
+            assert!(mesh_report.is_printable(), "at {tolerance}: {:?}", mesh_report);
             assert!(!report.fell_back);
             assert!(mesh.triangles.len() < dense.triangles.len(), "at {tolerance} nothing went");
             // A triangle a voxel across is already this far from a rough
@@ -1868,7 +1834,7 @@ mod tests {
         assert_eq!(euler(&dense), 0, "the fixture is not a ball with one hole through it");
 
         let (mesh, mesh_report, report) = volume.export_mesh_decimated(DecimateSpec::within(0.5));
-        assert!(mesh_report.is_printable(), "{}", mesh_report.summary());
+        assert!(mesh_report.is_printable(), "{:?}", mesh_report);
         assert!(mesh.triangles.len() * 3 < dense.triangles.len());
         assert_eq!(euler(&mesh), 0, "the hole was closed or pinched");
         assert!(report.refused_by_topology + report.refused_by_field + report.refused_by_shape > 0);
@@ -2038,8 +2004,8 @@ mod tests {
             let mesh_report = mesh.validate();
             assert!(
                 mesh_report.is_printable(),
-                "a rod of radius {radius} came back unprintable: {}",
-                mesh_report.summary()
+                "a rod of radius {radius} came back unprintable: {:?}",
+                mesh_report
             );
             assert_eq!(euler(&mesh), 2, "a rod of radius {radius} changed its topology");
             assert_eq!(mesh_report.zero_area_triangles, 0);
@@ -2107,7 +2073,7 @@ mod tests {
         assert_eq!(bodies.len(), 2);
         assert_eq!(reports.len(), 2);
         for ((meta, mesh, mesh_report), report) in bodies.iter().zip(&reports) {
-            assert!(mesh_report.is_printable(), "{}: {}", meta.name, mesh_report.summary());
+            assert!(mesh_report.is_printable(), "{}: {:?}", meta.name, mesh_report);
             assert_eq!(report.triangles_after, mesh.triangles.len());
             assert!(report.triangles_after * 4 < report.triangles_before, "{}", meta.name);
             assert!(report.max_deviation_mm <= 0.3);
@@ -2123,7 +2089,6 @@ mod tests {
 
         let total = DecimateReport::summed(&reports);
         assert_eq!(total.triangles_after, bodies.iter().map(|(_, m, _)| m.triangles.len()).sum());
-        assert!(total.summary().contains("triangles"));
 
         // And a hidden body is left out, exactly as the plain export does.
         let only_first: Vec<bool> = doc.nodes().iter().map(|node| node.id == first).collect();
@@ -2172,7 +2137,6 @@ mod tests {
         assert!(mesh_report.is_printable());
         assert!(report.fell_back);
         assert_eq!(report.triangles_after, 4, "the report still claims the decimated count");
-        assert!(report.summary().contains("would not print"));
 
         // And the control: one that does print is the one returned.
         let (mesh, _, report) =

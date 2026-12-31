@@ -10,8 +10,8 @@
 // The rig and the model's material: `hani_gpu::LightBlock`, field for field.
 // `uniform_tests.rs` holds it, and `Uniforms` below, to the Rust.
 struct Lights {
-    direction: array<vec4<f32>, 4>,
-    colour: array<vec4<f32>, 4>,
+    direction: array<vec4<f32>, MAX_LIGHTS>,
+    colour: array<vec4<f32>, MAX_LIGHTS>,
     wrap: vec4<f32>,
     falloff: vec4<f32>,
     sky: vec4<f32>,
@@ -90,45 +90,11 @@ struct Surface {
     room: f32,
 }
 
-// Luminance of the matcap's BASE clay colour in linear light, which is what a
-// painted pixel divides its shading by: `luma / MATCAP_BASE_LUMA` recovers the
-// lighting term the matcap multiplied into the clay, near enough, and the
-// paint's colour is then lit the way the clay was. One fact in two places;
-// `matcap::tests::the_base_luma_the_shader_divides_by_is_the_clays` pins it.
-const MATCAP_BASE_LUMA: f32 = 0.384;
-// A paint's colour is drawn a little under its full value. The lit side of
-// the matcap runs to about 1.4x BASE's luminance, so a white paint still
-// clips at the specular peak -- as white plastic does -- while the rest of the
-// lit quarter keeps its gradient rather than flattening to one value. Only
-// the matcap path reads this; the lit path has `lights.paint.x`, the same
-// number, from `hani_gpu::lights::PAINT_EXPOSURE`.
-const PAINT_EXPOSURE: f32 = 0.8;
-// The shading model's constants. `hani_gpu::lights` has the other copy of
-// each, and `lights::tests::the_shaders_constants_are_these` reads these lines.
-const LIGHT_SIZE: f32 = 0.05;
-const HORIZON: f32 = 0.75;
-const THIN_GLOW: f32 = 0.6;
-const ROOM: f32 = 0.7;
-// What a clear coat reflects head on. `hani_gpu::lights::CLEAR_COAT_F0`.
-const CLEAR_COAT_F0: f32 = 0.04;
-const ROOM_POWER: f32 = 3.0;
-const RIM_POWER: f32 = 3.5;
-const PI: f32 = 3.14159265;
-// How far a metallic paint's flake leans from the surface it lies in. How big
-// each is comes in `uniforms.sparkle.x`, a setting (until 2026-11-28 a
-// constant here, 0.2 mm, which is still its default).
-const FLAKE_TILT: f32 = 0.35;
-// How rough a metallic paint's metal is, and chrome's. A metal between the
-// two (where chrome is feathered into a metallic) is between them by how
-// much of it is flakes. `hani_core::paint::Finish::roughness_and_metal` is
-// the other copy, and `lights::tests` reads these lines.
-const METALLIC_ROUGHNESS: f32 = 0.5;
-const CHROME_ROUGHNESS: f32 = 0.05;
-// The largest curvature the cavity byte carries, in 1/voxel. One fact in two
-// places: `hani_core::signals::CAVITY_RANGE` is the other, and
-// `renderer::tests::the_shader_decodes_cavity_the_way_the_engine_encodes_it`
-// reads this line to hold them together.
-const CAVITY_RANGE: f32 = 2.0;
+// The numbers the shading model shares with the Rust are not declared here:
+// `src/shaders.rs` puts them before this file's first line, each from the one
+// place it is written and explained in (`hani_gpu::lights` for most of them).
+// Below are those only the shader has.
+
 // How far a full crease is darkened and a full edge is lifted, as fractions of
 // the pixel's own colour. Uneven on purpose: a crease in shadow can go most of
 // the way to black and still read as a crease, and an edge lifted that far
@@ -305,7 +271,7 @@ fn shade(s: Surface, n: vec3<f32>, nw: vec3<f32>, glint: vec3<f32>, thin: f32) -
     var specular = vec3<f32>(0.0);
     var behind = hemisphere;
     var room = vec3<f32>(0.0);
-    for (var i = 0u; i < 4u; i = i + 1u) {
+    for (var i = 0u; i < MAX_LIGHTS; i = i + 1u) {
         let colour = uniforms.lights.colour[i];
         // A light that is off costs nothing past this: the same for every
         // pixel, so the branch is free.
@@ -334,7 +300,8 @@ fn shade(s: Surface, n: vec3<f32>, nw: vec3<f32>, glint: vec3<f32>, thin: f32) -
         // A light that casts no highlight (the default fill) skips both.
         if (colour.w > 0.0) {
             specular = specular + colour.rgb * colour.w * microfacet(glint, l, alpha) * fresnel(s.f0, l);
-            // ROOM_POWER, 3, as a cube: a power is an exp2 and a log2.
+            // `hani_gpu::lights::ROOM_POWER`, 3, as a cube: a power is an
+            // exp2 and a log2.
             let toward = max(dot(r, l) * 0.5 + 0.5, 0.0);
             room = room + colour.rgb * colour.w * (toward * toward * toward);
         }
@@ -525,7 +492,7 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
         // its colour times how brightly the clay is lit here.
         let uv = vec2<f32>(normal.x * 0.5 + 0.5, 0.5 - normal.y * 0.5);
         colour = textureSample(matcap_texture, matcap_sampler, uv).rgb;
-        let brightness = dot(colour, vec3<f32>(0.2126, 0.7152, 0.0722)) / MATCAP_BASE_LUMA;
+        let brightness = dot(colour, LUMA) / MATCAP_BASE_LUMA;
         if (coated) {
             let coat = select(in.paint.rgb * brightness * PAINT_EXPOSURE, in.paint.rgb, uniforms.paint_shown == 2u);
             colour = colour * (1.0 - in.paint.a) + coat;
@@ -609,14 +576,14 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
         let down = -normalize(in.world_normal).y;
         let over = smoothstep(uniforms.cavity.z, uniforms.cavity.z + OVERHANG_SOFT, down);
         // Lit as the pixel was, so that the tint has the model's form in it.
-        let lit = dot(colour, vec3<f32>(0.2126, 0.7152, 0.0722)) / MATCAP_BASE_LUMA;
+        let lit = dot(colour, LUMA) / MATCAP_BASE_LUMA;
         colour = mix(colour, OVERHANG_TINT * clamp(lit, 0.35, 1.3), OVERHANG_COVER * over);
     }
 
     // A boolean row that cuts drawn reddened, one that keeps bluer, lit as
     // the pixel was. `hani_gpu::tint`.
     if (in.tint != 0u) {
-        let luma = dot(colour, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let luma = dot(colour, LUMA);
         let hue = select(vec3<f32>(0.35, 0.65, 1.25), vec3<f32>(1.3, 0.4, 0.35), in.tint == 1u);
         colour = mix(colour, luma * hue, 0.6);
     }
@@ -648,7 +615,7 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
         let over = clamp((m - 0.5) / max(mask_footprint, 1.0e-4) + 0.5, 0.0, 1.0);
         let lifted = 1.0 - (1.0 - m) * (1.0 - m);
         let s = lifted * mix(MASK_UNDER_HALF, 1.0, over) * uniforms.mask_tint;
-        let luma = dot(colour, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let luma = dot(colour, LUMA);
         colour = mix(colour, luma * vec3<f32>(0.345, 0.529, 1.15), s);
     }
 

@@ -36,6 +36,7 @@ pub enum PreferencesPanel {
     Pen,
     TabletButtons,
     SpaceMouse,
+    Navigation,
     InterfaceSize,
     ThisApplication,
 }
@@ -44,10 +45,11 @@ impl PreferencesPanel {
     /// Every one, in the order the card reads, down the first column and
     /// then the second. Each one's place here is its index into what is
     /// open.
-    pub const ALL: [PreferencesPanel; 5] = [
+    pub const ALL: [PreferencesPanel; 6] = [
         PreferencesPanel::Pen,
         PreferencesPanel::TabletButtons,
         PreferencesPanel::SpaceMouse,
+        PreferencesPanel::Navigation,
         PreferencesPanel::InterfaceSize,
         PreferencesPanel::ThisApplication,
     ];
@@ -57,6 +59,7 @@ impl PreferencesPanel {
             PreferencesPanel::Pen => "PEN",
             PreferencesPanel::TabletButtons => "TABLET BUTTONS",
             PreferencesPanel::SpaceMouse => "SPACEMOUSE",
+            PreferencesPanel::Navigation => "NAVIGATION",
             PreferencesPanel::InterfaceSize => "INTERFACE SIZE",
             PreferencesPanel::ThisApplication => "THIS APPLICATION",
         }
@@ -73,12 +76,14 @@ impl PreferencesPanel {
             PreferencesPanel::Pen => &[Control::Pen],
             PreferencesPanel::TabletButtons => &[Control::TabletButtons],
             PreferencesPanel::SpaceMouse => &[Control::SpaceMouse],
+            PreferencesPanel::Navigation => &[Control::Navigation],
             PreferencesPanel::InterfaceSize => &[Control::InterfaceSize],
             PreferencesPanel::ThisApplication => &[
                 Control::CheckForUpdates,
                 Control::WelcomeOnStartup,
                 Control::WorkerThreads,
                 Control::MemoryCeiling,
+                Control::Autosave,
             ],
         }
     }
@@ -141,7 +146,7 @@ impl Hani {
         };
         let columns = [
             stack(&[P::Pen, P::TabletButtons]),
-            stack(&[P::SpaceMouse, P::InterfaceSize, P::ThisApplication]),
+            stack(&[P::SpaceMouse, P::Navigation, P::InterfaceSize, P::ThisApplication]),
         ];
         let body = iced::widget::Row::with_children(columns.into_iter().flatten())
             .spacing(theme::S5)
@@ -185,6 +190,8 @@ impl Hani {
             // See `app/pen_buttons.rs`.
             PreferencesPanel::TabletButtons => self.pen_buttons_block(),
             PreferencesPanel::SpaceMouse => self.spacemouse_panel(),
+            // See `app/navigation.rs`.
+            PreferencesPanel::Navigation => self.navigation_block(),
             // See `app/ui_scale.rs`.
             PreferencesPanel::InterfaceSize => self.scale_block(),
             PreferencesPanel::ThisApplication => self.this_application(browser),
@@ -231,6 +238,10 @@ impl Hani {
         if drawn(Control::MemoryCeiling, browser) {
             // See `app/ceiling.rs`.
             block = block.push(self.ceiling_row());
+        }
+        if drawn(Control::Autosave, browser) {
+            // See `app/autosave.rs`.
+            block = block.push(self.autosave_rows());
         }
         block.into()
     }

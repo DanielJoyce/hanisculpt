@@ -17,9 +17,11 @@
 //! ```
 //!
 //! **What a recording holds**: the pointer events of the viewport, where the
-//! frames fell between them, and at every press of the left button the
-//! camera, its lens among it, and the brush in hand by its name, its size
-//! and its strength.
+//! frames fell between them, and at every press of the left button, and of a
+//! finger with no other down, the camera, its lens among it, and the brush in
+//! hand by its name, its size and its strength. So a stroke is played as it
+//! was made whatever *Scale with model* and the speeds of orbit and zoom are
+//! where it is played (issue 454).
 //! Events a frame are kept as they were, because how many events arrive
 //! between two frames is part of what is being measured.
 //!
@@ -497,32 +499,42 @@ impl Hani {
             Some(Player { steps: recording.steps.into_iter(), settle, began: None, then_quit });
     }
 
+    /// Whether `event` is a press that a stroke may come of.
+    fn may_begin_a_stroke(&self, event: PointerEvent) -> bool {
+        match event {
+            PointerEvent::Pressed { button, .. } => button == PointerButton::Left,
+            PointerEvent::Touch { phase, .. } => {
+                phase == crate::message::TouchPhase::Down && !self.touches.any()
+            }
+            _ => false,
+        }
+    }
+
     /// A pointer event came in: into the recording, if there is one.
     pub(super) fn record_pointer(&mut self, event: PointerEvent) {
         if self.replay.recorder.is_none() {
             return;
         }
         // What a press is made with, so that a replay makes it with the same.
-        let before: Vec<Step> =
-            if matches!(event, PointerEvent::Pressed { button: PointerButton::Left, .. }) {
-                vec![
-                    Step::Camera {
-                        target: self.camera.target,
-                        distance: self.camera.distance,
-                        yaw: self.camera.yaw,
-                        pitch: self.camera.pitch,
-                        roll: self.camera.roll,
-                        lens: self.camera.lens(),
-                    },
-                    Step::Brush {
-                        radius: self.brush.radius,
-                        strength: self.brush.strength,
-                        name: self.live_brush_name(),
-                    },
-                ]
-            } else {
-                Vec::new()
-            };
+        let before: Vec<Step> = if self.may_begin_a_stroke(event) {
+            vec![
+                Step::Camera {
+                    target: self.camera.target,
+                    distance: self.camera.distance,
+                    yaw: self.camera.yaw,
+                    pitch: self.camera.pitch,
+                    roll: self.camera.roll,
+                    lens: self.camera.lens(),
+                },
+                Step::Brush {
+                    radius: self.brush.radius,
+                    strength: self.brush.strength,
+                    name: self.live_brush_name(),
+                },
+            ]
+        } else {
+            Vec::new()
+        };
         if let Some(recorder) = &mut self.replay.recorder {
             for step in &before {
                 recorder.write(step);
@@ -779,6 +791,79 @@ mod tests {
             "{:?}",
             kept.steps
         );
+    }
+
+    /// Strokes recorded with *Scale with model* on, after the first of which
+    /// the model is measured larger than before it, with the view zoomed
+    /// between them, by the mouse and by a finger: played with it off and at
+    /// another speed of zoom, they leave the same field.
+    #[test]
+    fn a_replay_does_not_go_by_the_settings_of_where_it_is_played() {
+        use crate::message::{NavigationMessage, TouchPhase};
+        let size = SIZE;
+        let points = [[400.0, 300.0], [412.0, 300.0], [430.0, 306.0], [448.0, 312.0]];
+        let by_mouse = || {
+            let mut steps = Recording::drag(&points, size, 1).steps;
+            steps.push(Step::Pointer(Pointed::Scrolled { amount: 2.0, at: points[0], size }));
+            steps.push(Step::Frame);
+            steps
+        };
+        let touch = |finger, phase, at| Step::Pointer(Pointed::Touch { finger, phase, at, size });
+        let by_finger = || {
+            let mut steps = vec![touch(1, TouchPhase::Down, points[0])];
+            steps.extend(points[1..].iter().map(|at| touch(1, TouchPhase::Moved, *at)));
+            steps.extend([touch(1, TouchPhase::Up, points[3]), Step::Frame]);
+            // Two fingers drawn apart.
+            steps.extend([
+                touch(1, TouchPhase::Down, [380.0, 300.0]),
+                touch(2, TouchPhase::Down, [420.0, 300.0]),
+                touch(2, TouchPhase::Moved, [470.0, 300.0]),
+                touch(2, TouchPhase::Up, [470.0, 300.0]),
+                touch(1, TouchPhase::Up, [380.0, 300.0]),
+                Step::Frame,
+            ]);
+            steps
+        };
+        for (hand, once) in [("mouse", by_mouse()), ("finger", by_finger())] {
+            let directory = hani_core::testing::Scratch::new("replay-settings");
+            let path = directory.join("strokes.txt");
+            let mut made = app();
+            for message in [
+                Message::DynamicRadiusToggled(true),
+                Message::Navigation(NavigationMessage::ZoomSpeed(2.0)),
+                Message::BrushRadiusChanged(9.0),
+                Message::BrushStrengthChanged(1.0),
+            ] {
+                drop(made.update(message));
+            }
+            // The bounds are whole bricks, which so few stamps do not add to.
+            made.model_radius = 40.0;
+            made.replay.recorder = Some(Recorder::create(&path).unwrap());
+            let mut sizes = Vec::new();
+            for step in once.iter().chain(&once).chain(&once) {
+                match step {
+                    Step::Frame => drop(made.update(Message::Frame)),
+                    Step::Pointer(pointed) => {
+                        drop(made.update(Message::Pointer((*pointed).into())));
+                    }
+                    _ => unreachable!("strokes are pointer events and frames"),
+                }
+                sizes.push(made.brush.radius);
+            }
+            made.replay.recorder = None;
+            let (first, last) = (sizes[0], made.brush.radius);
+            assert!(
+                last > first * 1.01,
+                "{hand}: the size did not go with the model, {first} to {last}"
+            );
+
+            let recording = Recording::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let mut played = app();
+            drop(played.replay_now(recording));
+            let (differing, near) = fields_differ(&made, &played);
+            assert!(near > 1000, "{hand}: the points compared miss the surface");
+            assert_eq!(differing, 0, "{hand}: a replay left a different field");
+        }
     }
 
     /// A replay does to the document what the hand did: the same field, to

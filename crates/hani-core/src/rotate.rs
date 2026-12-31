@@ -267,11 +267,7 @@ mod tests {
         assert_eq!(after.positions.len(), before.positions.len());
         assert_eq!(after.triangles.len(), before.triangles.len());
         assert!(before_report.is_printable(), "the fixture is not printable");
-        assert!(
-            after_report.is_printable(),
-            "turning the model broke it: {}",
-            after_report.summary()
-        );
+        assert!(after_report.is_printable(), "turning the model broke it: {:?}", after_report);
     }
 
     #[test]

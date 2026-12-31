@@ -151,7 +151,7 @@ fn a_sculpt_survives_a_save_and_a_reopen() {
         "the reopened model was never meshed, so it would load into an empty screen"
     );
     let (_, report) = reopened.doc.active_volume().export_mesh();
-    assert!(report.is_printable(), "the reopened model is not printable: {}", report.summary());
+    assert!(report.is_printable(), "the reopened model is not printable: {:?}", report);
 
     // History belongs to the model that went away.
     assert!(!reopened.history.can_undo(), "undo outlived the model it belonged to");

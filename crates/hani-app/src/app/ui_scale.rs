@@ -26,7 +26,7 @@
 //! how many lines it has at the system's own density, and draws at that
 //! over 1080, in eighths, never smaller than 1 and never larger than 2: a
 //! 4K screen at a system factor of 1 is drawn at 2, a 1440-line one at
-//! 1.25, and one whose system already doubles is left as it is.
+//! 1.375, and one whose system already doubles is left as it is.
 //!
 //! # Choosing, and seeing before choosing
 //!
