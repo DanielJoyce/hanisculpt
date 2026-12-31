@@ -2481,6 +2481,66 @@ mod tests {
             }
         }
 
+        /// The ball after one stamp of a brush of these amounts, in a
+        /// stroke that builds up or in one layer. The stamp's normal leans
+        /// off the ball's, so that there is something on both sides of its
+        /// plane.
+        fn on_a_slope(
+            actions: Actions,
+            radius: f32,
+            direction: BrushDirection,
+            in_a_layer: bool,
+        ) -> Volume {
+            let compound = Compound {
+                actions,
+                radius,
+                strength: 0.6,
+                profile: Profile::default(),
+                pattern: Pattern::default(),
+            };
+            let towards = stroke()[0];
+            let at = CENTRE + towards * RADIUS;
+            let normal = (towards + Vec3::new(0.2, 0.5, -0.3)).normalize();
+            let stamp = Stamp::new(at, normal, direction).with_tangent(Vec3::Z);
+            let scratch = &mut BrushScratch::new();
+            let mut volume = ball();
+            if in_a_layer {
+                volume.begin_stroke();
+                compound.lay_symmetric(
+                    &mut volume,
+                    &stamp,
+                    None,
+                    Symmetry::OFF,
+                    Vec3::ZERO,
+                    &mut Layer::default(),
+                    scratch,
+                );
+            } else {
+                compound.apply(&mut volume, &stamp, None, scratch);
+            }
+            volume
+        }
+
+        /// A brush that fills to a plane held 2.4 voxels under the surface,
+        /// where the ball falls 2.0 inside the brush, has nothing to fill. A
+        /// layer holds its plane there and leaves the ball as it was, either
+        /// way. A stamp that builds up holds it a voxel under and no further
+        /// (`brush/build_up.rs`), which the ball does fall below, and fills.
+        /// With the plane at 1.8 voxels the layer fills too.
+        #[test]
+        fn a_layer_has_nothing_to_level_to_a_plane_below_all_of_the_surface() {
+            let changed = |plane: f32, direction: BrushDirection, in_a_layer: bool| {
+                let actions = Actions { level: 0.3, plane, side: Side::Fill, ..Actions::default() };
+                let after = on_a_slope(actions, 6.0, direction, in_a_layer);
+                crate::testing::voxels_that_differ(&ball(), &after).0
+            };
+            for direction in DIRECTIONS {
+                assert_eq!(changed(-0.4, direction, true), 0, "{direction:?}");
+            }
+            assert_ne!(changed(-0.4, BrushDirection::Add, false), 0);
+            assert_ne!(changed(-0.3, BrushDirection::Add, true), 0);
+        }
+
         proptest! {
             // Each case stamps a ball: fewer of them.
             #![proptest_config(ProptestConfig::with_cases(32))]
@@ -2491,12 +2551,15 @@ mod tests {
             /// the same to the bit where it says not. In stamps that build
             /// up, and in one layer (issue 440). An amount too small to
             /// show is not drawn, nor a plane so far off the surface that
-            /// there is nothing between the two to level.
+            /// there is nothing between the two to level: the ball falls
+            /// 0.33 of the smallest radius drawn below the stamp's centre,
+            /// and more of a larger one, so a plane is drawn to 0.3. See
+            /// [`a_layer_has_nothing_to_level_to_a_plane_below_all_of_the_surface`].
             #[test]
             fn the_invert_key_turns_what_says_it_turns(
                 parts in proptest::array::uniform6(prop_oneof![Just(0.0_f32), 0.3_f32..=1.0]),
                 turned in proptest::array::uniform4(any::<bool>()),
-                plane in prop_oneof![Just(0.0_f32), float_in(0.1..=0.4), float_in(-0.4..=-0.1)],
+                plane in prop_oneof![Just(0.0_f32), float_in(0.1..=0.3), float_in(-0.3..=-0.1)],
                 side in prop_oneof![Just(Side::Both), Just(Side::Fill), Just(Side::Cut)],
                 radius in 6.0_f32..12.0,
             ) {
@@ -2513,39 +2576,9 @@ mod tests {
                     side,
                 }
                 .legal();
-                let compound = Compound {
-                    actions,
-                    radius,
-                    strength: 0.6,
-                    profile: Profile::default(),
-                    pattern: Pattern::default(),
-                };
-                let towards = stroke()[0];
-                let at = CENTRE + towards * RADIUS;
-                // The normal leans off the ball's, so that there is
-                // something on both sides of the plane.
-                let normal = (towards + Vec3::new(0.2, 0.5, -0.3)).normalize();
                 for in_a_layer in [false, true] {
-                    let [added, taken] = DIRECTIONS.map(|direction| {
-                        let mut volume = ball();
-                        let stamp = Stamp::new(at, normal, direction).with_tangent(Vec3::Z);
-                        let scratch = &mut BrushScratch::new();
-                        if in_a_layer {
-                            volume.begin_stroke();
-                            compound.lay_symmetric(
-                                &mut volume,
-                                &stamp,
-                                None,
-                                Symmetry::OFF,
-                                Vec3::ZERO,
-                                &mut Layer::default(),
-                                scratch,
-                            );
-                        } else {
-                            compound.apply(&mut volume, &stamp, None, scratch);
-                        }
-                        volume
-                    });
+                    let [added, taken] = DIRECTIONS
+                        .map(|direction| on_a_slope(actions, radius, direction, in_a_layer));
                     prop_assert_eq!(
                         crate::testing::voxels_that_differ(&added, &taken).0 != 0,
                         actions.is_directional(),
