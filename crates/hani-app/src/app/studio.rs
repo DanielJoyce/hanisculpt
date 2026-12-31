@@ -531,11 +531,14 @@ impl Hani {
                 // The models made ready, which are made again from their
                 // exemplars when next wanted. See `app/models.rs`.
                 super::models::forget_made();
+                self.pictures.forget_the_library();
+                self.inserts.forget_the_shape();
                 let read = &self.studio.presets;
                 self.status = format!("brushes read again: {} of your own", read.list.len());
                 if let Some(unread) = read.unread_said() {
                     self.status += &format!("; {unread}");
                 }
+                self.take_the_model_up_again();
                 return Task::none();
             }
             _ => {}
@@ -1424,11 +1427,19 @@ impl Hani {
     }
 
     /// A brush's picture, at the pixels its tile has on the screen.
-    /// `of` is how many brushes the palette has.
-    pub(super) fn tile_picture(&self, preset: &Preset, of: usize) -> iced::widget::image::Handle {
+    pub(super) fn tile_picture(&self, preset: &Preset) -> super::swatch::Shown {
         #[cfg(test)]
         TILES_BUILT.with(|built| built.set(built.get() + 1));
-        super::swatch::handle(preset, self.asking(), self.picture_pixels(SWATCH_HEIGHT), of)
+        self.tile_picture_of(preset, &self.asking())
+    }
+
+    /// [`Hani::tile_picture`], of a brush whose model may be in `asking`.
+    pub(super) fn tile_picture_of(
+        &self,
+        preset: &Preset,
+        asking: &super::models::Asking,
+    ) -> super::swatch::Shown {
+        self.pictures.tiles.shown(preset, asking, self.picture_pixels(SWATCH_HEIGHT))
     }
 
     /// The brushes at these places of the palette, a button each, the one in
@@ -1451,14 +1462,17 @@ impl Hani {
             };
             // A picture of a stroke of it, made by the brush itself, over
             // its name. See `app/swatch.rs`.
-            let picture = iced::widget::image(self.tile_picture(preset, palette.len()))
+            let shown = self.tile_picture(preset);
+            let picture = iced::widget::image(shown.handle)
                 .width(Length::Fill)
                 .height(Length::Fixed(SWATCH_HEIGHT as f32))
                 .content_fit(iced::ContentFit::Contain);
             let model = preset.add.and_then(|setup| super::Model::of_kind(setup.what));
+            // A model is asked for by a picture that is without it, and not
+            // by one that has it, though the model has been let go since.
             let picture = match model {
-                Some(model) => self.asks_for_its_model(model, picture.into()),
-                None => picture.into(),
+                Some(model) if shown.waits => self.asks_for_its_model(model, picture.into()),
+                _ => picture.into(),
             };
             let face =
                 column![picture, text(name).size(theme::LABEL_SIZE).width(Length::Fill).center(),]

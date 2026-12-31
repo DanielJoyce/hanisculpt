@@ -50,6 +50,7 @@
 //! leaves at most a file nothing names, which [`Library::open`] sweeps away
 //! once it is an hour old.
 
+mod doubts;
 mod index;
 mod moving;
 
@@ -65,6 +66,7 @@ pub use index::{Item, Kind};
 
 use crate::app::MapName;
 use crate::sha256::Hash;
+use doubts::{Doubts, Stamp};
 use index::Index;
 
 /// The library's directory, under the data directory.
@@ -146,8 +148,9 @@ pub enum Where {
 }
 
 impl Where {
-    /// The bytes, read if they are in a file.
-    pub fn bytes(&self) -> Result<Arc<[u8]>, String> {
+    /// The bytes, read if they are in a file, whatever they are now: an item's
+    /// are read by [`Located::bytes`].
+    fn bytes(&self) -> Result<Arc<[u8]>, String> {
         match self {
             Where::Held(bytes) => Ok(bytes.clone()),
             Where::File(path) => std::fs::read(path)
@@ -163,7 +166,80 @@ impl Where {
 pub struct Located {
     pub hash: Hash,
     pub label: MapName,
-    pub at: Where,
+    at: Where,
+    doubts: Arc<Doubts>,
+}
+
+/// What an item is read for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wanted {
+    /// To be taken in hand: its file is hashed as it is read.
+    InHand,
+    /// For a picture of it: its file is hashed after, beside the window
+    /// (`app/library/doubts.rs`).
+    ByAView,
+}
+
+impl Located {
+    /// Its bytes. A file that is not what was taken in, changed on the disk
+    /// since, is refused as a missing one is: what is made of an item is kept
+    /// under its hash, and would be another's.
+    #[debug_ensures(ret.as_ref().is_err() || Hash::of(ret.as_ref().unwrap()) == self.hash)]
+    pub fn bytes(&self) -> Result<Arc<[u8]>, String> {
+        let bytes = self.at.bytes().and_then(|bytes| match &self.at {
+            Where::File(path) if Hash::of(&bytes) != self.hash => {
+                Err(format!("{}: changed on the disk since it was taken in", path.display()))
+            }
+            _ => Ok(bytes),
+        });
+        match &bytes {
+            Ok(_) => self.doubts.settle(self.hash),
+            Err(_) => self.refuse(),
+        }
+        bytes
+    }
+
+    /// Its bytes for what they are `wanted`. For a view they are those of the
+    /// file as it is, unless it was refused.
+    pub fn bytes_for(&self, wanted: Wanted) -> Result<Arc<[u8]>, String> {
+        if wanted == Wanted::InHand {
+            return self.bytes();
+        }
+        if self.doubts.is_refused(self.hash) {
+            return Err(format!("{} was refused", self.label.as_str()));
+        }
+        let Where::File(path) = &self.at else {
+            return self.at.bytes();
+        };
+        // Before it is read: one written while it was is another.
+        let stamp = Stamp::of(path).map_err(|why| format!("{}: {why}", path.display()));
+        let read = stamp.and_then(|stamp| Ok((stamp, self.at.bytes()?)));
+        let (stamp, bytes) = read.inspect_err(|_| self.refuse())?;
+        self.doubts.hash_beside(self.hash, path, stamp);
+        Ok(bytes)
+    }
+
+    /// Whether what is kept of it is not to be used for what it is `wanted`: it
+    /// may be of a file that was changed.
+    pub fn is_in_doubt(&self, wanted: Wanted) -> bool {
+        match wanted {
+            Wanted::InHand => self.doubts.is_any(self.hash),
+            Wanted::ByAView => self.doubts.is_to_be_read_again(self.hash),
+        }
+    }
+
+    /// Its file cannot be used, and no view is to try it again.
+    pub fn refuse(&self) {
+        self.doubts.refuse(self.hash);
+    }
+}
+
+/// What a picture is made of: another item, or the same one put right since,
+/// is another picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    hash: Hash,
+    times_put_right: u64,
 }
 
 /// Where an item's bytes come from as it is taken in.
@@ -188,6 +264,8 @@ pub struct Library {
     /// The folders used before, taken in at the start and when brushes
     /// are read again. Only [`open_at_start`] names any.
     old: Vec<moving::OldFolder>,
+    /// The items whose files may have been changed.
+    doubts: Arc<Doubts>,
 }
 
 impl Library {
@@ -200,6 +278,7 @@ impl Library {
             frozen: None,
             note: moving::Note::default(),
             old: Vec::new(),
+            doubts: Arc::default(),
         }
     }
 
@@ -325,6 +404,7 @@ impl Library {
                 (self.index.items.len() - 1, true)
             }
         };
+        self.doubts.settle(hash);
         let gone = self.index.give(name, at, hash);
         let label =
             self.index.items[self.index.by_hash(hash).unwrap_or(at)].label().unwrap_or(name);
@@ -332,7 +412,7 @@ impl Library {
     }
 
     /// Keep an item's bytes: its file written by the one writer
-    /// (`files/replacing.rs`), unless one of that name and size is there;
+    /// (`files/replacing.rs`), unless it is there;
     /// or, held for the session, held.
     fn write_file(
         &mut self,
@@ -344,7 +424,14 @@ impl Library {
             if let std::collections::hash_map::Entry::Vacant(slot) = self.held.entry(hash) {
                 slot.insert(match source {
                     Source::Bytes(bytes) => Arc::from(bytes),
-                    Source::File(path) => Where::File(path.to_path_buf()).bytes()?,
+                    Source::File(path) => {
+                        let bytes = Where::File(path.to_path_buf()).bytes()?;
+                        if Hash::of(&bytes) != hash {
+                            let path = path.display();
+                            return Err(format!("{path} changed while it was being read"));
+                        }
+                        bytes
+                    }
                 });
             }
             return Ok(());
@@ -357,7 +444,14 @@ impl Library {
             }
         };
         if std::fs::metadata(&path).is_ok_and(|kept| kept.is_file() && kept.len() == length) {
-            return Ok(());
+            // Changed on the disk to as many bytes, it is written again.
+            let same = std::fs::read(&path).is_ok_and(|kept| match source {
+                Source::Bytes(bytes) => kept == bytes,
+                Source::File(_) => Hash::of(&kept) == hash,
+            });
+            if same {
+                return Ok(());
+            }
         }
         moving::interruption()?;
         std::fs::create_dir_all(&items).map_err(|why| format!("{}: {why}", items.display()))?;
@@ -447,7 +541,34 @@ impl Library {
             Some(items) => Where::File(items.join(item.file_name())),
             None => Where::Held(self.held.get(&item.hash)?.clone()),
         };
-        Some(Located { hash: item.hash, label: item.label().unwrap_or(name), at })
+        let (label, doubts) = (item.label().unwrap_or(name), self.doubts.clone());
+        Some(Located { hash: item.hash, label, at, doubts })
+    }
+
+    /// Which item of `kind` a picture of `name` is of: none if there is none,
+    /// or its file was refused.
+    pub fn to_show(&self, kind: Kind, name: MapName) -> Option<Shown> {
+        let hash = self.find(kind, name)?.hash;
+        let times_put_right = self.doubts.times_put_right(hash);
+        (!self.doubts.is_refused(hash)).then_some(Shown { hash, times_put_right })
+    }
+
+    /// Wait until what the views read is hashed.
+    #[cfg(test)]
+    pub fn wait_until_hashed(&self) {
+        self.doubts.wait();
+    }
+
+    /// As if the thread that hashes never came to what the views read.
+    #[cfg(test)]
+    pub fn hash_nothing_beside(&self) {
+        self.doubts.hash_nothing();
+    }
+
+    /// Hash what the views read here and now, and nothing after it.
+    #[cfg(test)]
+    pub fn hash_now(&self) {
+        self.doubts.hash_now();
     }
 
     /// Sweep away what an interruption left in `items`: a file nothing
@@ -570,6 +691,7 @@ pub(super) fn open_at_start() {
 pub(super) fn read_again() {
     let mut library = library();
     library.reload();
+    library.doubts = Arc::default();
     library.take_in_old();
 }
 

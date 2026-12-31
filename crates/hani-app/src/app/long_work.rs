@@ -310,7 +310,7 @@ impl LongWork {
 
 /// Start `worker` on a thread of its own, named so that a panic of it is
 /// reported as what it is (`crash.rs`). Whether it could be.
-fn start(worker: impl FnOnce() + Send + 'static) -> bool {
+pub(super) fn start(worker: impl FnOnce() + Send + 'static) -> bool {
     std::thread::Builder::new().name(crate::crash::OUTLIVED.to_string()).spawn(worker).is_ok()
 }
 

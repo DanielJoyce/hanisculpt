@@ -497,11 +497,11 @@ pub enum ModelsMessage {
     /// The place for the picture of a model that is not made ready came into
     /// view (`app/making.rs`).
     PictureWanted(crate::app::MapName),
-    /// A making of that number is over: the model is ready, or why not.
+    /// A making of that number is over: the model made ready, or why not.
     Made {
         name: crate::app::MapName,
         number: u64,
-        made: Result<(), String>,
+        made: Result<std::sync::Arc<crate::app::ReadyModel>, String>,
     },
     /// Take the model in hand out of the insert brush in hand.
     Removed,
