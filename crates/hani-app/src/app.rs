@@ -87,10 +87,11 @@ mod sketch_tube;
 // The hierarchy's Explode and Solo active. See `app/explode.rs`.
 mod explode;
 pub use ring_cut::CutWay;
-// How many worker threads, and a measurement of it. See `app/cores.rs`.
+// How much memory a sculpt may take. See `app/ceiling.rs`.
 pub(crate) mod ceiling;
-// How fast the view is turned and zoomed by hand. See `app/navigation.rs`.
+// How many worker threads, and a measurement of it. See `app/cores.rs`.
 pub(crate) mod cores;
+// How fast the view is turned and zoomed by hand. See `app/navigation.rs`.
 mod navigation;
 // Where the window was left. See `app/window_place.rs`.
 pub(crate) mod window_place;
@@ -871,9 +872,6 @@ pub struct Hani {
     /// [`hani_core::Volume::content_radius`] walks the brick map, so it is not something
     /// to call per frame.
     model_radius: f32,
-    /// Whether the window has been looked for on the screens. See
-    /// `app/window_place.rs`.
-    window_looked_at: bool,
     /// The folder the next file dialog starts in. See `last_folder.rs`.
     last_folder: LastFolder,
     /// Which body `model_radius` was last measured on.
@@ -2011,6 +2009,9 @@ fn key_event(
             Some(Message::Scale(crate::message::ScaleMessage::SystemMeasured(factor)))
         }
         // See `app/window_place.rs`.
+        iced::Event::Window(iced::window::Event::Opened { .. }) if !in_browser::BROWSER => {
+            Some(Message::Window(crate::message::WindowMessage::Opened(window)))
+        }
         iced::Event::Window(iced::window::Event::Moved(_) | iced::window::Event::Resized(_))
             if !in_browser::BROWSER =>
         {
@@ -2525,7 +2526,6 @@ impl Hani {
             document: 0,
             history_steps: 0,
             stats_open: false,
-            window_looked_at: false,
             last_folder: LastFolder::of(settings.get(&crate::settings::LAST_FOLDER)),
             overlay: hani_gpu::OverlayBatch::default(),
             hover: None,
@@ -3327,7 +3327,6 @@ impl Hani {
                     autosaved,
                     exported,
                     self.ask_the_monitor(),
-                    self.look_where_the_window_is(),
                     self.ask_for_the_pen(),
                     self.replay_frame(),
                 ]);
@@ -3383,7 +3382,6 @@ impl Hani {
             Message::DockTabChosen(tab) => {
                 if crate::message::DockTab::of(self.desk.now).contains(&tab) {
                     self.desk.memory[self.desk.now as usize].tab = tab;
-                    self.keep_whether_lighting_is_shown();
                 }
             }
             Message::LibraryKey(index) => return self.library_key(index),
@@ -4159,9 +4157,6 @@ impl Hani {
             Message::SectionToggled(section) => {
                 let open = &mut self.expanded[section as usize];
                 *open = !*open;
-                if section == PanelSection::Lighting {
-                    self.keep_whether_lighting_is_shown();
-                }
             }
             Message::StatsToggled => self.stats_open = !self.stats_open,
             Message::ViewRebuilt => self.rebuild_view(),

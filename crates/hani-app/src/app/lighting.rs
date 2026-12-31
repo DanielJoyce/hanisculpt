@@ -766,18 +766,14 @@ impl Hani {
             && self.expanded[PanelSection::Lighting as usize]
     }
 
-    /// Keep whether it is, if that is another than is kept: asked by the
-    /// three that bring it up and put it away, View > Lighting, its heading
-    /// and the dock's tabs (issue 454).
+    /// Whether it is on the screen as the application closes is whether it
+    /// is at the next start (issue 454): asked there alone, since the tabs,
+    /// the headings and every change of workspace put it up or away.
     pub(super) fn keep_whether_lighting_is_shown(&mut self) {
-        let shown = self.lighting_shown();
-        if shown != self.settings.get(&LIGHTING_SHOWN) {
-            self.settings.set(&LIGHTING_SHOWN, shown);
-            self.keep_settings();
-        }
+        self.settings.set(&LIGHTING_SHOWN, self.lighting_shown());
     }
 
-    /// On the screen at the start, if it was when it was last kept.
+    /// On the screen at the start, if it was at the last close.
     pub(super) fn lighting_shown_as_kept(&mut self) {
         if self.settings.get(&LIGHTING_SHOWN) {
             self.desk.memory[self.desk.now as usize].tab = DockTab::Scene;
@@ -795,7 +791,6 @@ impl Hani {
                     self.desk.memory[self.desk.now as usize].tab = DockTab::Scene;
                 }
                 self.expanded[PanelSection::Lighting as usize] = shown;
-                self.keep_whether_lighting_is_shown();
                 return;
             }
             LightingMessage::Preset(preset) => {

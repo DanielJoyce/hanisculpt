@@ -153,6 +153,7 @@ impl Hani {
         let paid = self.end_gestures();
         self.keep_lighting();
         self.keep_held_dock_width();
+        self.keep_whether_lighting_is_shown();
         // Nothing owed is nothing written: the store's rule, not this one's.
         self.keep_settings();
         if let Some(kept) = self.painting.rack.write_if_owed() {

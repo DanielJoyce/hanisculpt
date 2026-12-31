@@ -245,7 +245,8 @@ impl Hani {
             crate::crash::report_a_lost_card(&self.places, "it was lost again at once", kept);
             return paid.chain(self.leave());
         }
-        paid.chain(window::latest().and_then(open_again))
+        let interface = self.interface_scale();
+        paid.chain(window::latest().and_then(move |id| open_again(id, interface)))
     }
 
     /// The window is open again: whatever the card had is sent anew, and what
@@ -259,8 +260,8 @@ impl Hani {
 }
 
 /// Close the window, which lets its device go, and open one like it.
-fn open_again(id: window::Id) -> Task<Message> {
-    super::window_place::ask(id).then(move |stands| {
+fn open_again(id: window::Id, interface: f32) -> Task<Message> {
+    super::window_place::ask(id, interface).then(move |stands| {
         let mut settings = crate::window_settings();
         settings.size = stands.size;
         settings.maximized = stands.maximized;

@@ -872,10 +872,12 @@ pub enum AutosaveMessage {
 /// The window itself. See `app/window_place.rs`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WindowMessage {
+    /// It is there.
+    Opened(iced::window::Id),
     /// It was moved or resized.
     Changed(iced::window::Id),
     /// How it stands, asked after that.
-    Stands(crate::app::window_place::Stands),
+    Stands(iced::window::Id, crate::app::window_place::Stands),
     /// How it stands as it comes up where it was left.
     CameUp(iced::window::Id, crate::app::window_place::Stands),
 }

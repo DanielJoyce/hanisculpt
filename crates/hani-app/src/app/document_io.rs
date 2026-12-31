@@ -515,6 +515,7 @@ impl Hani {
     pub(super) fn open_project(&mut self, path: &std::path::Path) {
         if let Ok((doc, state)) = self.read_project(path) {
             self.adopt_project(path, doc, state);
+            self.last_folder.used(path);
         }
     }
 
@@ -602,7 +603,6 @@ impl Hani {
         self.project_path = Some(path.to_path_buf());
         self.unsaved = false;
         self.recent.record(path);
-        self.last_folder.used(path);
         self.publish_camera();
         self.rebuild_everything();
         self.refresh_overlay();
