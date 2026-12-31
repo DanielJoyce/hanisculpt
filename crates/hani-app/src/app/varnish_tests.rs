@@ -413,7 +413,7 @@ fn the_fills_likeness_says_what_it_is_on_a_varnish_layer() {
     let tips = crate::ui::tips_drawn_by(|| {
         drop(app.fill_likeness(iced::widget::Column::new()));
     });
-    assert!(tips.iter().any(|tip| tip.contains("On a Varnish layer")), "{tips:?}");
+    assert!(tips.iter().any(|tip| tip.contains("over every finish")), "{tips:?}");
 }
 
 /// A paint of the rack taken up in the Decal touch, over the Varnish layer

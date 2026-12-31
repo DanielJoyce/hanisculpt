@@ -88,8 +88,8 @@ pub(super) const DEFAULT_BLEND: f32 = 1.0;
 
 /// What the Soft join number says when it is hovered, in PLACE. It was on the
 /// context bar too until issue 270, piece 3b.
-pub(super) const SOFT_JOIN_TIP: &str = "How far the shape is rounded where it meets the body. \
-     Shapes nearer each other than this are drawn together, touching or not";
+pub(super) const SOFT_JOIN_TIP: &str = "How far it is rounded where it meets the body; \
+     shapes nearer than this are drawn together";
 
 /// What the status line says while a map or a picture stamp is dragged out
 /// past the largest it can be set down at, and is held there (issue 277).
@@ -1334,7 +1334,7 @@ impl Hani {
                     .padding(theme::PAD_CHOICE)
                     .style(if live { theme::tool_button_active } else { theme::tool_button })
                     .on_press(changed(AddMessage::Chosen((!live).then_some(what)))),
-                "Take it in hand and drag it out on the model; pressed again, put it away",
+                "Drag it out on the model; press again to put it away",
             )
         };
         let mut panels = Vec::new();

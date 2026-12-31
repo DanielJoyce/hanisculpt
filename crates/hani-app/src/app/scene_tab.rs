@@ -37,46 +37,47 @@ impl Hani {
 
     /// DISPLAY: what the View menu switches, as controls.
     fn display_panel(&self) -> Element<'_, Message> {
-        let switch = |label: &'static str, on: bool, message: Message, tip: &'static str| {
-            crate::ui::tip(
-                checkbox(on)
-                    .label(label)
-                    .on_toggle(move |_| message.clone())
-                    .text_size(theme::LABEL_SIZE),
-                tip,
-            )
-        };
+        let switch =
+            |label: &'static str, on: bool, message: Message, tip: Option<&'static str>| {
+                crate::ui::tip_maybe(
+                    checkbox(on)
+                        .label(label)
+                        .on_toggle(move |_| message.clone())
+                        .text_size(theme::LABEL_SIZE),
+                    tip,
+                )
+            };
         column![
             switch(
                 "Paint",
                 self.show_paint,
                 Message::ShowPaintToggled,
-                "Draw the paint, or the bare material"
+                Some("Draw the paint, or the bare material")
             ),
             switch(
                 "Creases",
                 self.show_cavity,
                 Message::ShowCavityToggled,
-                "Darken the creases and hollows"
+                Some("Darken the creases and hollows")
             ),
             switch(
                 "Overhangs",
                 self.overhang.shown,
                 Message::Overhang(OverhangMessage::Shown(!self.overhang.shown)),
-                "Mark what would print over air"
+                Some("Mark what would print over air")
             ),
-            switch("Mask", self.show_mask, Message::ShowMaskToggled, "Draw the mask on the model"),
+            switch("Mask", self.show_mask, Message::ShowMaskToggled, None),
             switch(
                 "Pictures in the bodies list",
                 self.thumbnails,
                 Message::ThumbnailsToggled,
-                "A small picture of each body in BODIES"
+                None
             ),
             switch(
                 "Frame stats",
                 self.stats_open,
                 Message::StatsToggled,
-                "How long each frame takes to draw"
+                Some("How long each frame takes to draw")
             ),
         ]
         .spacing(theme::S2)

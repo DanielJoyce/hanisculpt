@@ -17,7 +17,7 @@
 //! *Check for updates* in Preferences' THIS APPLICATION; the slots in
 //! FILAMENTS, on the Export tab (`app/panel.rs`).
 
-use iced::widget::{button, column, row, text, text_input};
+use iced::widget::{column, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
@@ -316,14 +316,6 @@ impl Hani {
         let field = |placeholder: &'static str, value: &str| {
             text_input(placeholder, value).size(theme::LABEL_SIZE).padding(theme::PAD_FIELD)
         };
-        let action = |words: &'static str, message: Message, tip: &'static str| {
-            crate::ui::tip(
-                button(text(words).size(theme::LABEL_SIZE))
-                    .style(theme::tool_button)
-                    .on_press(message),
-                tip,
-            )
-        };
         column![
             crate::ui::tip(
                 row![
@@ -359,16 +351,8 @@ impl Hani {
                 "The slicer's settings folder, when it is not found by itself; Enter keeps it",
             ),
             row![
-                action(
-                    "Check the printer",
-                    Message::PrinterChecked,
-                    "Ask the printer kept above whether it answers",
-                ),
-                action(
-                    "Open in OrcaSlicer",
-                    Message::OpenInSlicer,
-                    "Export the bodies and open them in OrcaSlicer",
-                ),
+                crate::ui::button_secondary("Check the printer", Some(Message::PrinterChecked)),
+                crate::ui::button_secondary("Open in OrcaSlicer", Some(Message::OpenInSlicer)),
             ]
             .spacing(theme::S2),
         ]
@@ -391,7 +375,7 @@ impl Hani {
                         "Offer it again",
                         Some(Message::Kept(KeptMessage::SkipCleared))
                     ),
-                    "Stop skipping this build: the update check offers it again",
+                    "Stops skipping this build",
                 ),
             ]
             .spacing(theme::S2)

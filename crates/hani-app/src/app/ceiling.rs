@@ -282,10 +282,7 @@ impl Hani {
         .step(1.0)
         .shown(format!("{gibibytes}"))
         .unit(" GB")
-        .tip(
-            "The most a document may cost in memory, bodies and paint together: \
-             what would take it past is refused, and so is a file that comes to more",
-        )
+        .tip("For bodies and paint together; what would take it past is refused")
         .into()
     }
 }

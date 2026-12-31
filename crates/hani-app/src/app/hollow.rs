@@ -232,10 +232,7 @@ impl Hani {
         .step(0.1)
         .shown(format!("{:.2}", self.hollow.wall_mm))
         .unit(" mm")
-        .trailing(crate::ui::tip(
-            crate::ui::button_secondary("Apply", Some(changed(HollowMessage::ShellApplied))),
-            "Hollow the body to this wall",
-        ))
+        .trailing(crate::ui::button_secondary("Apply", Some(changed(HollowMessage::ShellApplied))))
         .into()
     }
 
@@ -291,16 +288,9 @@ impl Hani {
                 self.hollow.peel,
                 move |peel| changed(HollowMessage::PeelChosen(peel)),
             ),
-            row![crate::ui::tip(
-                crate::ui::button_secondary(
-                    "Extract",
-                    Some(changed(HollowMessage::ExtractApplied))
-                ),
-                if self.hollow.peel {
-                    "The masked area as a new body, taken out of this one"
-                } else {
-                    "The masked area as a new body, this one left as it is"
-                },
+            row![crate::ui::button_secondary(
+                "Extract",
+                Some(changed(HollowMessage::ExtractApplied))
             )],
         ]
         .spacing(theme::S2)

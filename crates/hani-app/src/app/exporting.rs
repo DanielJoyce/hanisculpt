@@ -800,4 +800,4 @@ impl Write for Part<'_> {
 
 #[cfg(test)]
 #[path = "exporting_tests.rs"]
-mod exporting_tests;
+pub(super) mod exporting_tests;

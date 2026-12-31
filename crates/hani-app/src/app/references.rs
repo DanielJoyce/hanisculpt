@@ -135,12 +135,9 @@ impl Hani {
         let mut block = column![floor, planes].spacing(theme::S2);
         let Some(reference) = references.on(plane) else {
             return block
-                .push(crate::ui::tip(
-                    crate::ui::button_secondary(
-                        "Load picture…",
-                        Some(Message::Reference(ReferenceMessage::Load)),
-                    ),
-                    "Stand a picture on this plane, to sculpt against",
+                .push(crate::ui::button_secondary(
+                    "Load picture…",
+                    Some(Message::Reference(ReferenceMessage::Load)),
                 ))
                 .into();
         };
@@ -227,19 +224,13 @@ impl Hani {
             )
             .push(
                 row![
-                    crate::ui::tip(
-                        crate::ui::button_secondary(
-                            "Replace…",
-                            Some(Message::Reference(ReferenceMessage::Load))
-                        ),
-                        "Stand another picture here in its place"
+                    crate::ui::button_secondary(
+                        "Replace…",
+                        Some(Message::Reference(ReferenceMessage::Load))
                     ),
-                    crate::ui::tip(
-                        crate::ui::button_secondary(
-                            "Remove",
-                            Some(Message::Reference(ReferenceMessage::Remove))
-                        ),
-                        "Take the picture off this plane"
+                    crate::ui::button_secondary(
+                        "Remove",
+                        Some(Message::Reference(ReferenceMessage::Remove))
                     ),
                 ]
                 .spacing(theme::S2),
