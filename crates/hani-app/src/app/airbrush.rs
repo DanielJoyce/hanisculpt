@@ -112,14 +112,16 @@ impl Hani {
         let from = was.unwrap_or(pixel);
         let brush = self.studio.sized(self.effective_brush(), self.pen_pressure());
         let half_spot = |at: Vec3| (self.spot_at(&brush, at).radius * 0.5).max(1e-3);
-        // Where one end is off the body, by what a pixel is at the other.
+        // Where one end is off the body, by what a pixel is at the other; and
+        // where both are, at what the view turns about, for a sweep across
+        // the whole of it.
         let spots = match (self.surface_under(from), self.surface_under(pixel)) {
             (Some(from), Some(to)) => from.distance(to) / half_spot(from).min(half_spot(to)),
-            (Some(at), None) | (None, Some(at)) => {
+            (one, other) => {
+                let at = one.or(other).unwrap_or(self.camera.target);
                 let moved = from.distance(pixel);
                 moved * self.camera.world_per_pixel(at, self.viewport_size.y) / half_spot(at)
             }
-            (None, None) => 1.0,
         };
         let steps = (spots.ceil() as usize).clamp(1, MOST_STEPS);
         for step in 1..=steps {
@@ -327,6 +329,32 @@ mod tests {
         update(app, Message::Frame);
     }
 
+    /// A move that begins or ends off the model, or both, lays its line over
+    /// what of the model it crosses.
+    #[test]
+    fn a_sweep_onto_off_and_across_the_model_lays_a_line() {
+        let (left, right) = (Vector { x: 2.0, y: 300.0 }, Vector { x: 798.0, y: 300.0 });
+        // Between the middle and the edge, a spot or more from both.
+        let between = Vector { x: 500.0, y: 300.0 };
+        for (from, to) in [(CENTRE, right), (right, CENTRE), (left, right)] {
+            let mut app = app();
+            press(&mut app);
+            move_to(&mut app, from);
+            let before = coverage(&app);
+            // A tenth of a second since it last sprayed, whatever the machine.
+            app.painting.airbrush.last =
+                Instant::now().checked_sub(std::time::Duration::from_millis(100));
+            move_to(&mut app, to);
+            assert!(coverage(&app) > before, "from {from:?} to {to:?} nothing was sprayed");
+            let at = app.surface_under(Vec2::new(between.x, between.y)).expect("the ball");
+            let voxel = app.doc.voxel_size();
+            let laid = crate::app::test_support::painted_cells(&app)
+                .iter()
+                .any(|(cell, _)| (cell.as_vec3() * voxel).distance(at) < voxel * 2.0);
+            assert!(laid, "from {from:?} to {to:?} there is a gap");
+        }
+    }
+
     /// The pointer gone off the model, the airbrush sprays nothing, and come
     /// back it sprays again. It went on spraying where the pointer had last
     /// been on the model (issue 448).
@@ -440,8 +468,20 @@ mod tests {
             }
             let stroke = started.elapsed().as_secs_f64() * 100.0;
             release(&mut app);
+            // And a quick sweep of the airbrush, mirrored, by its moves.
+            update(&mut app, Message::PaintTouchChosen(PaintTouch::Airbrush));
+            let body = app.doc.active();
+            let _ = app.doc.set_symmetry_settings(body, hani_core::Symmetry::X);
+            press(&mut app);
+            let started = web_time::Instant::now();
+            for step in 1..=10 {
+                move_to(&mut app, Vector { x: CENTRE.x + step as f32 * 25.0, y: CENTRE.y });
+            }
+            let sweep = started.elapsed().as_secs_f64() * 100.0;
+            release(&mut app);
             eprintln!(
-                "radius {radius} mm: airbrush {spray:.1} ms a frame, brush {stroke:.1} ms a move"
+                "radius {radius} mm: airbrush {spray:.1} ms a frame, brush {stroke:.1} ms a \
+                 move, airbrush mirrored {sweep:.1} ms a move"
             );
         }
     }

@@ -684,7 +684,8 @@ moving them all onto the rail is one change, not six.
 - ***Size from pressure*** sizes the spot as it sizes every brush; the flow
   goes by the pressure either way (issue 448).
 - **Symmetry**: the mirrors and the radial copies spray with it, each side
-  the image of the other to the bit where the model is. Where two of them
+  the image of the other: to the bit where the model is and the copy takes
+  voxels to voxels, as a mirror or a quarter turn does. Where two of them
   reach one place it takes the stronger and not both, so a spray held on the
   plane is one spray (issue 448).
 - Off the model it sprays nothing, and goes on when the pointer is back.

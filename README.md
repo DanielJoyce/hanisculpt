@@ -583,9 +583,10 @@ true of it too, and what it adds is this.
   runs over a panel until a crease, an edge or a different paint stops it;
   or sprayed with the *Airbrush*, which builds up while it is held, by its
   flow and the pen's pressure, sprays wider on what is further away, goes on
-  every side with symmetry on, and can be given a faint overspray. *Smooth*, or Shift with any other touch,
-  blends the paint already there and leaves the shape alone. Five brush sizes, from *Detail* to
-  *Large*, and the drybrush's own three, set the radius in one press.
+  every side with symmetry on, and can be given a faint overspray. *Smooth*,
+  or Shift with any other touch, blends the paint already there and leaves
+  the shape alone. Five brush sizes, from *Detail* to *Large*, and the
+  drybrush's own three, set the radius in one press.
   A stroke is at most one coat however often it crosses itself (where
   it overlaps itself the soft edges add up to a coat, with no paler
   seam), and a second stroke is a second coat. *Pick from model* takes a colour back off the
@@ -634,8 +635,8 @@ true of it too, and what it adds is this.
   model along the view: drag to size it and turn it, seeing it drawn
   on the model as you go, and it is pressed on, wrapping the surface it
   lands on, when you let go. With symmetry on it goes on every side, each
-  the mirror image of the other. As a decal it keeps its own colours, at the opacity set; as a stamp
-  it is a stencil in the paint in hand. It goes on a decal layer of its
+  the mirror image of the other. As a decal it keeps its own colours, at the
+  opacity set; as a stamp it is a stencil in the paint in hand. It goes on a decal layer of its
   own, so you can paint over it or wash it. Six pictures come with the
   application, and *Picture…* takes in a PNG or JPEG of up to 64 MB,
   8192 pixels a side and 256 MB once decoded and, on the desktop, keeps a copy, with a number after
