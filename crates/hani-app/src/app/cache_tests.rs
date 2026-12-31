@@ -19,6 +19,7 @@ use super::pictures::Pictures;
 use super::presets::{self, Preset, StampOf};
 use super::pressing::{self, Screen};
 use super::read_room::{ROOMY, let_what_is_kept_go};
+use super::status::Status;
 use super::swatch::{MOST_TILES, Tiles};
 use super::test_support::{app, app_of_its_own, press, release, update};
 use super::{Hani, Message, brush_pictures, library};
@@ -325,7 +326,7 @@ fn a_changed_file_leaves_the_palette_and_comes_back_taken_in_again() {
 
         assert_eq!(taken_in(&mut app, is_map), name);
         assert!(pixels_of(&tile(&app)) == pixels_of(&right), "{file}: added again");
-        app.status.clear();
+        app.status = Status::default();
         update(&mut app, choose.clone());
         assert!(!app.status.contains("changed on the disk"), "{file}: {}", app.status);
 
@@ -414,7 +415,7 @@ fn a_tile_of_a_changed_file_goes_when_the_item_is_put_right() {
             AddedAgain => assert_eq!(take_in(), name),
             BackAndChosen => {
                 written(&path, &was, 2);
-                app.status.clear();
+                app.status = Status::default();
                 update(&mut app, choose);
                 assert!(!app.status.contains("changed"), "{way:?}: {}", app.status);
             }

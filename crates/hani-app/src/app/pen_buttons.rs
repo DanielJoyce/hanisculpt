@@ -36,6 +36,7 @@ use iced::{Element, Length};
 use web_time::Instant;
 
 use super::Hani;
+use super::status::Status;
 use super::top_card::Page;
 use crate::message::Message;
 use crate::pen::{DeviceButtons, PenAction, PenButton, PenPress};
@@ -212,10 +213,10 @@ impl Hani {
     pub(super) fn pen_button_set(&mut self, button: PenButton, action: PenAction) {
         self.pen_buttons.bindings.set(button, action);
         self.status = match self.pen_buttons.bindings.keep() {
-            Ok(()) => format!("{}: {}", button.label(), action.label()),
+            Ok(()) => Status::told(format!("{}: {}", button.label(), action.label())),
             Err(why) => {
                 let set = format!("{}: {},", button.label(), action.label());
-                crate::files::not_kept(set, why)
+                Status::refused(crate::files::not_kept(set, why))
             }
         };
     }

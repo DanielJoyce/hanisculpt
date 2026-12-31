@@ -215,7 +215,7 @@ impl Hani {
         self.camera.distance =
             framed.distance.clamp(self.camera.min_distance(), self.camera.max_distance());
         self.publish_camera();
-        self.status = "framed the active body".to_string();
+        self.status = Status::told("framed the active body");
     }
 
     /// The world point a wheel notch should zoom about.
@@ -387,10 +387,10 @@ impl Hani {
         self.rebuild_everything();
         self.refresh_overlay();
 
-        self.status = format!(
+        self.status = Status::told(format!(
             "turned the model, {:.0} ms; turn it back the same way to undo",
             started.elapsed().as_secs_f64() * 1000.0
-        );
+        ));
         log::info!("{}", self.status);
     }
 }
@@ -1092,7 +1092,7 @@ mod free_camera_tests {
         );
 
         let view = app.current_view();
-        app.status = "opened".to_string();
+        app.status = Status::told("opened");
         app.apply_view(&view);
 
         assert!(
@@ -1126,7 +1126,7 @@ mod free_camera_tests {
         );
 
         let view = app.current_view();
-        app.status = "opened".to_string();
+        app.status = Status::told("opened");
         app.apply_view(&view);
 
         assert!(

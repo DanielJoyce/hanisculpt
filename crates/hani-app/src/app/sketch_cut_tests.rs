@@ -1502,7 +1502,7 @@ fn what_a_sketched_cut_costs() {
             let started = web_time::Instant::now();
             release(&mut app);
             best = best.min(started.elapsed().as_secs_f32() * 1000.0);
-            status = app.status.clone();
+            status = app.status.to_string();
         }
         eprintln!("{name}: {best:.1} ms ({status})");
     }

@@ -394,7 +394,7 @@ impl Hani {
         // Said before the work starts, because the work can take a minute and a
         // button that does nothing visible is indistinguishable from a broken
         // one, which is how this was reported.
-        self.status = format!("installing {}…", offer.name());
+        self.status = Status::told(format!("installing {}…", offer.name()));
         let swap = Swap { staged, offer, target };
         let under_way = self.restart.installs.begin();
         let install = async move {
@@ -489,7 +489,7 @@ impl Hani {
     /// installed one.
     pub(super) fn say_it_is_in_place(&mut self) {
         if let Some(name) = self.update_in_place() {
-            self.status = format!("{name} is in place, and the next start uses it");
+            self.status = Status::told(format!("{name} is in place, and the next start uses it"));
         }
     }
 
@@ -560,10 +560,10 @@ impl Hani {
             self.offer = None;
             self.downloaded_update = None;
         }
-        self.status = match in_place {
+        self.status = Status::told(match in_place {
             Some((_, name)) => format!("went back from {name}, and the next start uses this build"),
             None => format!("went back from build {build}: restart HaniSculpt to use it"),
-        };
+        });
     }
 
     /// Steps 4 and 5: leave this window for the build in place, or stay and

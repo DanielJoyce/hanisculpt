@@ -15,7 +15,7 @@ use super::*;
 fn import(app: &mut Hani, files: &[&str]) -> String {
     let read = files.iter().map(|text| Ok(("a.brush".to_string(), text.to_string()))).collect();
     drop(app.update(Message::Studio(StudioMessage::BrushImported(Some(read)))));
-    app.status.clone()
+    app.status.to_string()
 }
 
 /// Every file of the brushes' directory, and what is in it.

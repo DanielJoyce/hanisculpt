@@ -198,7 +198,7 @@ impl Hani {
     pub(super) fn clear_mask(&mut self) {
         let body = self.doc.active();
         if self.doc.active_volume().mask().is_free() {
-            self.status = format!("{} carries no mask", self.active_body_name());
+            self.status = Status::refused(format!("{} carries no mask", self.active_body_name()));
             return;
         }
         let volume = self.doc.active_volume_mut();
@@ -223,7 +223,7 @@ impl Hani {
         // attribute, so there is deliberately nothing to remesh. The thumbnail
         // is a different matter -- see `geometry_changed`'s caller list.
         self.thumbs.geometry_changed(body);
-        self.status = done;
+        self.status = Status::told(done);
     }
 
     /// Protect the whole body: clear, then invert, as ONE change.
@@ -235,7 +235,8 @@ impl Hani {
     pub(super) fn mask_all(&mut self) {
         let body = self.doc.active();
         if self.doc.active_volume().mask().protects_everything() {
-            self.status = format!("{} is already fully masked", self.active_body_name());
+            self.status =
+                Status::told(format!("{} is already fully masked", self.active_body_name()));
             return;
         }
         let volume = self.doc.active_volume_mut();
@@ -248,7 +249,7 @@ impl Hani {
     /// Push the entry a whole-mask change produced, say what was `done`, and
     /// put the picture back in step with it.
     fn commit_whole_mask(&mut self, body: NodeId, previous: MaskField, done: String) {
-        self.status = done.clone();
+        self.status = Status::told(done.clone());
         self.commit(
             Entry::new(vec![Change::WholeMask { body, mask: Box::new(previous) }]),
             BodyInHand::Stays,
@@ -310,7 +311,7 @@ impl Hani {
         let filter = self.mask_filter;
         if self.mask_grab.is_none() {
             if let Some(why) = self.refuse_the_filter(filter) {
-                self.status = why;
+                self.status = Status::refused(why);
                 log::warn!("{}", self.status);
                 self.mask_amount = 0.0;
                 return;
@@ -425,7 +426,7 @@ impl Hani {
         let name = self.active_body_name();
 
         if let Some(why) = self.refuse_the_generator(recipe) {
-            self.status = why;
+            self.status = Status::refused(why);
             log::warn!("{}", self.status);
             return;
         }
@@ -437,7 +438,7 @@ impl Hani {
             // No entry, no `unsaved`, no remesh. A generator that found nothing
             // has not changed the document, and pushing an entry for it would
             // spend the undo budget on putting back what is already there.
-            self.status = format!("{}: nothing on {name} matches", recipe.verb());
+            self.status = Status::refused(format!("{}: nothing on {name} matches", recipe.verb()));
             return;
         }
 
@@ -533,7 +534,7 @@ impl Hani {
         }
 
         if changes.is_empty() {
-            self.status = "the mask gesture missed the model".to_string();
+            self.status = Status::refused("the mask gesture missed the model");
             return;
         }
         self.remesh_dirty();
@@ -555,10 +556,10 @@ impl Hani {
             None => format!("masked that half of {where_}"),
             Some(what) => format!("masked {what} on {where_}"),
         };
-        self.status = match region {
+        self.status = Status::told(match region {
             None => done.clone(),
             Some(_) => format!("{done}: {}", split_advice(touched_active, touched)),
-        };
+        });
         self.commit(Entry::new(changes), BodyInHand::Stays, done);
     }
 
@@ -583,13 +584,13 @@ impl Hani {
             .and_then(|index| self.shown.get(index).copied())
             .unwrap_or(true);
         if !visible {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "could not split {name}: it is not on screen, and its halves would not be either"
-            );
+            ));
             return;
         }
         if let Some(why) = self.doc.split_masked_guard(source, &self.room()) {
-            self.status = format!("could not split {name}: {why}");
+            self.status = Status::refused(format!("could not split {name}: {why}"));
             return;
         }
 
@@ -636,13 +637,13 @@ impl Hani {
             .and_then(|index| self.shown.get(index).copied())
             .unwrap_or(true);
         if !visible {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "could not part {name}: it is not on screen, and its halves would not be either"
-            );
+            ));
             return;
         }
         if let Some(why) = self.doc.split_guard(source, &self.room()) {
-            self.status = format!("could not part {name}: {why}");
+            self.status = Status::refused(format!("could not part {name}: {why}"));
             return;
         }
 
@@ -1293,7 +1294,7 @@ mod mask_tool_tests {
         update(&mut app, Message::ToolChanged(Tool::Mask));
         assert_eq!(app.tool, Tool::Sculpt, "the fixture did not go back to sculpting");
 
-        app.status.clear();
+        app.status = Status::default();
         press(&mut app, centre_of_viewport());
         release(&mut app);
         assert!(

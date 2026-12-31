@@ -21,6 +21,7 @@ use iced::widget::{column, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
+use super::status::Status;
 use crate::message::Message;
 use crate::palette::{Slot, SlotColour, SlotText};
 use crate::theme;
@@ -218,15 +219,15 @@ impl Hani {
     /// Keep the updater's settings, and say so if they could not be.
     pub(super) fn keep_update_settings(&mut self) {
         if let Err(why) = crate::update::store(&self.update_settings) {
-            self.status = crate::files::not_kept("the update settings", why);
+            self.status = Status::refused(crate::files::not_kept("the update settings", why));
         }
     }
 
     /// Keep the filament slots, and say `said` if they were.
     fn keep_slots(&mut self, said: String) {
         self.status = match self.palette.save(&self.places) {
-            Ok(()) => said,
-            Err(why) => crate::files::not_kept("the filaments", why),
+            Ok(()) => Status::told(said),
+            Err(why) => Status::refused(crate::files::not_kept("the filaments", why)),
         };
     }
 
@@ -238,9 +239,9 @@ impl Hani {
                 self.status = match printer_file(&self.kept.host, &self.kept.port)
                     .and_then(|body| write(crate::printer::config_path(), &body))
                 {
-                    Ok(()) if self.kept.host.trim().is_empty() => "no printer set".to_string(),
-                    Ok(()) => format!("printer set to {}", self.kept.host.trim()),
-                    Err(why) => crate::files::not_kept("the printer", why),
+                    Ok(()) if self.kept.host.trim().is_empty() => Status::told("no printer set"),
+                    Ok(()) => Status::told(format!("printer set to {}", self.kept.host.trim())),
+                    Err(why) => Status::refused(crate::files::not_kept("the printer", why)),
                 };
             }
             KeptMessage::Datadir(datadir) => self.kept.datadir = datadir,
@@ -249,15 +250,18 @@ impl Hani {
                     .and_then(|body| write(self.places.config_file(SLICER_FILE), &body))
                 {
                     Ok(()) if self.kept.datadir.trim().is_empty() => {
-                        "the slicer's presets will be looked for".to_string()
+                        Status::told("the slicer's presets will be looked for")
                     }
-                    Ok(()) => format!("the slicer's presets are in {}", self.kept.datadir.trim()),
-                    Err(why) => crate::files::not_kept("the slicer's folder", why),
+                    Ok(()) => Status::told(format!(
+                        "the slicer's presets are in {}",
+                        self.kept.datadir.trim()
+                    )),
+                    Err(why) => Status::refused(crate::files::not_kept("the slicer's folder", why)),
                 };
             }
             KeptMessage::SkipCleared => {
                 self.update_settings.skip_build = None;
-                self.status = "a skipped build will be offered again".to_string();
+                self.status = Status::told("a skipped build will be offered again");
                 self.keep_update_settings();
             }
             KeptMessage::SlotName(index, name) if index < self.palette.slots.len() => {
@@ -287,7 +291,7 @@ impl Hani {
                 });
             }
             KeptMessage::SlotsKept => match slots_kept(&self.palette.slots, &self.kept.slots) {
-                Err(why) => self.status = why,
+                Err(why) => self.status = Status::refused(why),
                 Ok(slots) => {
                     // The fields show what was kept, cleaned, from here on.
                     self.palette.slots = slots;
@@ -730,7 +734,7 @@ mod tests {
         );
         let mut app = app();
         for asked in [Message::PrinterChecked, Message::PaletteSyncRequested] {
-            app.status.clear();
+            app.status = Status::default();
             update(&mut app, asked.clone());
             assert_eq!(app.status, NO_PRINTER, "{asked:?}");
         }

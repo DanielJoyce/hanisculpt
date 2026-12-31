@@ -29,6 +29,7 @@ use iced::widget::{button, column, container, markdown, row, scrollable, space, 
 use iced::{Alignment, Element, Length, Task};
 
 use super::Hani;
+use super::status::Status;
 use super::top_card::Page;
 use crate::message::{HelpMessage, Message, PanelSection};
 use crate::theme;
@@ -170,7 +171,7 @@ impl Hani {
         match crate::links::open_in_browser(link) {
             Ok(task) => task.map(move |why| Message::LinkUnopened(unopened(why))),
             Err(why) => {
-                self.status = unopened(why);
+                self.status = Status::refused(unopened(why));
                 Task::none()
             }
         }

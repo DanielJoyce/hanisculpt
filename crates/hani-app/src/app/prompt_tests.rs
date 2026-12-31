@@ -64,7 +64,7 @@ fn new_shows_the_new_ball_and_nothing_of_the_last_sculpt() {
     app.camera.distance *= 1.5;
     app.camera.yaw += 1.0;
     app.publish_camera();
-    app.status = "the last sculpt's words".to_string();
+    app.status = Status::told("the last sculpt's words");
     // As the panel asks, so that there is one to be left behind.
     app.detail_advice();
     app.unsaved = false;
@@ -550,7 +550,7 @@ fn a_second_install_press_during_a_swap_does_not_wipe_what_the_card_is_saying() 
     let mut app = app();
     app.restart.install = super::restart::Install::UnderWay { name: "build 1042".to_string() };
     app.update_failure = Some("installing build 1042…".to_string());
-    app.status = "installing build 1042…".to_string();
+    app.status = Status::told("installing build 1042…");
 
     let _ = app.go_on_with_the_restart(iced::window::Id::unique());
 

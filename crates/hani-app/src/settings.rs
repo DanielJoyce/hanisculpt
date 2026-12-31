@@ -74,7 +74,7 @@
 //!   [`Value::written`], and never rounded for the file.
 //! - *A write that fails* is one error, [`Unkept`], with one wording. The
 //!   application shows it on the status line (`Hani::keep_settings`), and
-//!   takes it off when a later write is kept ([`Settings::unkept`]). What
+//!   takes it off when a later write is kept. What
 //!   was owed stays owed, and the next write tries it again.
 //! - *Two copies that set the same key:* the last to write wins, and the
 //!   other goes on showing its own value until its next start, since a
@@ -162,8 +162,6 @@ pub struct Settings {
     /// What has been set since its file was last written: what a write
     /// owes. Issue 451's policy asks this.
     owed: BTreeSet<Id>,
-    /// Why the last [`Settings::keep`] left something owed, if it did.
-    unkept: Option<Unkept>,
 }
 
 impl Settings {
@@ -193,7 +191,7 @@ impl Settings {
                 values.insert(id(setting), value);
             }
         }
-        Self { backend, values, owed: BTreeSet::new(), unkept: None }
+        Self { backend, values, owed: BTreeSet::new() }
     }
 
     /// What `setting` is: a value within its range, since what is read and
@@ -219,18 +217,10 @@ impl Settings {
         !self.owed.is_empty()
     }
 
-    /// Why the last [`Settings::keep`] left something owed, until a keep
-    /// leaves nothing: what a status line was last told, for whoever would
-    /// take it back.
-    pub fn unkept(&self) -> Option<&Unkept> {
-        self.unkept.as_ref()
-    }
-
     /// Write every file that is owed a write. One that fails is still owed;
     /// the others are written all the same, and the first failure is what
     /// is said.
     #[contracts::debug_ensures(ret.is_ok() -> !self.owes())]
-    #[contracts::debug_ensures(ret.as_ref().err() == self.unkept())]
     pub fn keep(&mut self) -> Result<(), Unkept> {
         let mut failed = None;
         for file in registry::files() {
@@ -240,7 +230,6 @@ impl Settings {
                 failed.get_or_insert(unkept);
             }
         }
-        self.unkept = failed.clone();
         failed.map_or(Ok(()), Err)
     }
 
