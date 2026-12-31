@@ -425,34 +425,12 @@ mod tests {
 
     use super::*;
     use crate::body::Document;
-    use crate::brick::INSIDE;
     use crate::clip::ClipPlane;
     use crate::part::PartPlan;
     use crate::progress::{Progress, Steps};
     use crate::sever::Disc;
     use crate::sweep::{Cutter, Frame, Projection, Side, Sweep};
-    use crate::testing::{assert_same_bits, solid_voxels};
-
-    /// A box of voxels, from the first to the one past the last.
-    type Block = ([i32; 3], [i32; 3]);
-
-    /// How far a voxel stands from the face of a box, below nought inside it.
-    fn from_the_face(at: Vec3, (first, past): Block) -> f32 {
-        let (first, past) = (IVec3::from(first).as_vec3(), IVec3::from(past).as_vec3());
-        (first - 0.5 - at).max(at - past + 0.5).max_element()
-    }
-
-    /// A body of boxes, a voxel to a millimetre.
-    fn body_of(blocks: &[Block]) -> Volume {
-        let mut volume = Volume::new(1.0);
-        for block in blocks {
-            let (first, past) = (IVec3::from(block.0).as_vec3(), IVec3::from(block.1).as_vec3());
-            volume.edit_box(first - 4.0, past + 4.0, |at, value| {
-                value.min(from_the_face(at, *block).clamp(INSIDE, OUTSIDE))
-            });
-        }
-        volume
-    }
+    use crate::testing::{Block, assert_same_bits, body_of, solid_voxels};
 
     /// The planes that take a box, and it alone.
     fn taking((first, past): Block) -> [ClipPlane; 6] {

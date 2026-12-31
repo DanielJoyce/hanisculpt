@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc ccf4350dab5800b9a9aa8467bf952762a5b22a0dcc0b63d74cbe328d134aa2ed # shrinks to x = 7.0, tilt = (0.48554304, 0.42508787)
+cc d289747f9ba69a2682b1c96d8a188cd103caccaad5dd19f97a7e44fe9dbd0783 # shrinks to blocks = [((15, 3, 25), (1, 1, 1))], radius = 9.0, height = 0.05, tilt = (0.10030036, -0.111267775), heights = []

@@ -802,8 +802,18 @@ impl Volume {
     /// [`Volume::parted`], half of the steps for each cut. Stopped, what it
     /// gives is not to be used.
     fn parted_telling(&self, plan: &PartPlan, told: Told<'_>) -> (Volume, Volume) {
-        let voxel = self.voxel_size();
-        let reversed = ClipPlane { point: plan.plane.point, normal: -plan.plane.normal };
+        let (mut first, mut second) = self.halved(plan.plane, told);
+        put_keys(&mut first, &mut second, &plan.keys, self.voxel_size());
+        if goes_on(told) {
+            drop_crumbs(&mut first, Before::Body(self), told);
+            drop_crumbs(&mut second, Before::Body(self), told);
+        }
+        (first, second)
+    }
+
+    /// What is behind `plane` and what is in front of it, by the plane alone:
+    /// between them they have every solid voxel, whatever it hangs from.
+    pub(crate) fn halved(&self, plane: ClipPlane, told: Told<'_>) -> (Volume, Volume) {
         let half = |plane: ClipPlane| {
             let mut volume = self.duplicated(IVec3::ZERO);
             // Cleared to NORMAL polarity, which `take_mask` does not do: it
@@ -815,14 +825,7 @@ impl Volume {
             volume.clip_convex_telling(&[plane], told.map(|(steps, of)| (steps, of / 2)));
             volume
         };
-        let mut first = half(plan.plane);
-        let mut second = half(reversed);
-        put_keys(&mut first, &mut second, &plan.keys, voxel);
-        if goes_on(told) {
-            drop_crumbs(&mut first, Before::Body(self), told);
-            drop_crumbs(&mut second, Before::Body(self), told);
-        }
-        (first, second)
+        (half(plane), half(ClipPlane { point: plane.point, normal: -plane.normal }))
     }
 }
 
