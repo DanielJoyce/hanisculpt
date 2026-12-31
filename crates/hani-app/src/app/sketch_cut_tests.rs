@@ -1505,7 +1505,10 @@ fn what_a_sketched_cut_costs() {
                 app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
             }
             let started = web_time::Instant::now();
-            app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
+            update(
+                &mut app,
+                Message::Pointer(PointerEvent::Released { button: PointerButton::Left }),
+            );
             released = released.max(ms(started));
             assert!(app.long_work.is_running(), "{name}: nothing was begun: {}", app.status);
             while app.long_work.is_running() {

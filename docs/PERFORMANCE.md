@@ -4875,11 +4875,12 @@ Not done, for tickets:
 
 - The loose pieces' count is 12 to 22 ms of every sketched cut, a straight
   line's too, and is now the dearest part of a loop. It does not depend on
-  the outline. (Beside the window since issue 679, and 5 to 9 ms of these
-  cuts: "A sketched cut's release, measured as the window sends it".)
+  the outline. (Beside the window since issue 679, and 5 to 9 ms of the
+  ordinary ones: "A sketched cut's release, measured as the window sends it".)
 - The ring of 50 mm at 144 ms is one hitch at Revolve, and grows with the
   bricks it makes; a line of thousands of wiggles still takes 0.15 to 0.4 s
-  to cut. Making the body off the interface's thread would hide both.
+  to cut. Making the body off the interface's thread would hide both. (Both
+  are made beside the window since issue 679.)
 - A box behind the eye still measures every edge.
 - A tight scribble over a ball still takes near half a second, as many edges
   being near every voxel of it. (Beside the window since issue 679.)
@@ -7359,18 +7360,18 @@ its loose pieces out of the release, and `what_a_sketched_cut_costs`
 (`app/sketch_cut_tests.rs`, ignored) went on timing the whole of it, since the
 tests' helper for a release waits for the cut. It sends the release alone now,
 and then frames until the cut is in place. Release, two runs one after the
-other, each the worst of three; a cloud container of four processors, load 3.0
-and 2.8 after:
+other, each the worst of three; a cloud container of four processors, load 3.2
+and 3.3 after:
 
 | Drawn | The release, ms | Longest frame, ms | In place after, ms |
 |---|---:|---:|---:|
-| A straight line | 0.8, 1.2 | 0.2, 0.2 | 24, 24 |
-| The bowed drag | 0.5, 0.5 | 0.2, 0.3 | 37, 37 |
-| A loop, to its depth | 2.8, 3.2 | 0.2, 0.2 | 45, 47 |
-| The same loop, through | 0.7, 0.9 | 0.2, 0.2 | 36, 38 |
-| A jagged loop of 4001 points, to its depth | 12.5, 12.6 | 1.7, 0.3 | 191, 177 |
-| A jagged open line of 3600 | 3.5, 3.0 | 2.7, 0.3 | 418, 425 |
-| A slanting hatch of 80 strokes, through | 1.3, 2.0 | 1.2, 0.2 | 559, 559 |
+| A straight line | 1.0, 1.0 | 0.2, 0.2 | 26, 23 |
+| The bowed drag | 0.5, 0.5 | 0.2, 0.2 | 38, 35 |
+| A loop, to its depth | 2.8, 2.7 | 0.2, 0.2 | 50, 46 |
+| The same loop, through | 1.0, 0.8 | 0.2, 0.2 | 39, 36 |
+| A jagged loop of 4001 points, to its depth | 12.4, 12.5 | 0.3, 0.5 | 189, 181 |
+| A jagged open line of 3600 | 3.1, 3.1 | 0.3, 0.4 | 431, 439 |
+| A slanting hatch of 80 strokes, through | 1.2, 1.2 | 0.2, 0.3 | 545, 556 |
 
 The count of loose pieces, by a timer put in by hand and not kept, three runs
 at load 3.2: 5.1 to 9.1 ms of the first four, 7.4 to 12.2 of the jagged two and
