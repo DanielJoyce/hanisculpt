@@ -58,7 +58,8 @@ pub(super) struct Waiting {
     /// laid.
     ends: bool,
     /// The status line has said [`READING`] for this wait, and what it
-    /// said before.
+    /// said before. Kept until nothing waits, though the line may say
+    /// something else by then: one wait says it once.
     said: Option<String>,
 }
 
@@ -90,8 +91,12 @@ impl Hani {
         if shaped && relief_in_background() {
             let ready = self.painting.stroke.ready_to_lay(self.doc.active_volume(), &waiting);
             if !ready || !self.painting.waiting.stamps.is_empty() {
+                // The first to wait says so, whatever has been said since the
+                // films began to: it is this stroke that is not seen yet.
+                if self.painting.waiting.stamps.is_empty() {
+                    self.say_the_shape_is_read();
+                }
                 self.painting.waiting.stamps.push_back(waiting);
-                self.say_the_shape_is_read();
                 return;
             }
         }
@@ -125,7 +130,9 @@ impl Hani {
             self.remesh_dirty();
         }
         if films_wait {
-            self.say_the_shape_is_read();
+            if self.painting.waiting.said.is_none() {
+                self.say_the_shape_is_read();
+            }
         } else if self.painting.waiting.stamps.is_empty() {
             self.done_reading_the_shape();
         }
@@ -167,7 +174,13 @@ impl Hani {
         self.painting.stroke.lay_waiting(self.doc.active_volume_mut(), &waiting);
         self.end_a_stroke_all_laid();
         self.remesh_dirty();
+        let films_wait = self.doc.bodies().any(|(_, volume)| volume.films_wait_for_relief());
         self.done_reading_the_shape();
+        if films_wait {
+            // Films elsewhere go on waiting, and that has been said: what the
+            // message that ended this stroke is about to say stays.
+            self.painting.waiting.said = Some(self.status.clone());
+        }
     }
 
     /// Finish every body's films, here and now: what an export does first.
@@ -220,10 +233,10 @@ impl Hani {
     }
 
     fn say_the_shape_is_read(&mut self) {
-        if self.painting.waiting.said.is_some() {
-            return;
+        if self.status != READING {
+            let before = std::mem::replace(&mut self.status, READING.to_string());
+            self.painting.waiting.said = Some(before);
         }
-        self.painting.waiting.said = Some(std::mem::replace(&mut self.status, READING.to_string()));
     }
 
     fn done_reading_the_shape(&mut self) {
@@ -383,7 +396,7 @@ mod tests {
 
     /// The next press, an undo and another brush while a sponge's stroke
     /// waits: each works out what is under that stroke, and nothing of what
-    /// is asked for all over the body, which held the window 15 to 26 seconds
+    /// is asked for all over the body, which held the window 15 to 19 seconds
     /// on a ball of 30 mm at 0.1. Whether the sponge's ball was never
     /// used on the body, or is asked for all over it.
     #[test]
@@ -433,6 +446,33 @@ mod tests {
                 assert!(app.doc.active_volume().relief_busy(), "{case}: the rest was given up");
             }
         }
+    }
+
+    /// What a message says stays on the status line, though films away from
+    /// the stroke it finished go on waiting for the shape: that they do was
+    /// said, once, and is not written over it by the next frame. A stroke that
+    /// waits after it says so again.
+    #[test]
+    fn what_an_undo_says_is_not_written_over_while_films_still_wait() {
+        let mut app = washed();
+        set_relief_in_background(true);
+        app.remesh_dirty();
+        stroke(&mut app);
+        assert!(!app.painting.waiting.is_empty(), "no stamp waited");
+        assert_eq!(app.status, READING);
+        update(&mut app, Message::Undo);
+        let said = app.status.clone();
+        assert_ne!(said, READING, "the undo said nothing");
+        update(&mut app, Message::Frame);
+        assert!(app.doc.active_volume().films_wait_for_relief(), "the fixture");
+        assert_eq!(app.status, said, "written over by a frame");
+        update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
+        app.camera.yaw += std::f32::consts::PI;
+        stroke(&mut app);
+        assert!(!app.painting.waiting.is_empty(), "no stamp waited");
+        let again = app.status.clone();
+        set_relief_in_background(false);
+        assert_eq!(again, READING, "the next stroke waits and does not say so");
     }
 
     /// A stroke taken from the hand while its stamps wait is whole before

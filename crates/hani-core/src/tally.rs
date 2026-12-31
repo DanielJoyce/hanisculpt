@@ -38,6 +38,8 @@
 //! - **Chunks of the relief worked out**: what the rolling ball works out
 //!   (`paint/ball.rs`), each time. On the thread that is counted and not in the
 //!   background, whose threads have no tally: so this is what a press waits for.
+//!   And the times it set about it, whatever the chunks: each works a margin out
+//!   that it shares with no other, and there is one at least for every ball.
 //!
 //! How many voxels *changed* is not counted here. A body before and a body
 //! after say it, and say it whatever road the change came by, so a writer that
@@ -132,6 +134,8 @@ mod on {
         pub marked: u64,
         /// Chunks of the relief worked out.
         pub rolled: u64,
+        /// How many times some of them were, together.
+        pub times_rolled: u64,
     }
 
     impl Tally {
@@ -150,6 +154,7 @@ mod on {
         visited: [AtomicU64; 3],
         marked: AtomicU64,
         rolled: AtomicU64,
+        times_rolled: AtomicU64,
     }
 
     impl Counters {
@@ -159,6 +164,7 @@ mod on {
                 visited: [const { AtomicU64::new(0) }; 3],
                 marked: AtomicU64::new(0),
                 rolled: AtomicU64::new(0),
+                times_rolled: AtomicU64::new(0),
             }
         }
 
@@ -168,6 +174,7 @@ mod on {
                 visited: [0, 1, 2].map(|grid| self.visited[grid].swap(0, Ordering::Relaxed)),
                 marked: self.marked.swap(0, Ordering::Relaxed),
                 rolled: self.rolled.swap(0, Ordering::Relaxed),
+                times_rolled: self.times_rolled.swap(0, Ordering::Relaxed),
             }
         }
     }
@@ -215,6 +222,7 @@ mod on {
     pub(crate) fn rolled(chunks: impl FnOnce() -> usize) {
         with(|counters| {
             counters.rolled.fetch_add(chunks() as u64, Ordering::Relaxed);
+            counters.times_rolled.fetch_add(1, Ordering::Relaxed);
         });
     }
 

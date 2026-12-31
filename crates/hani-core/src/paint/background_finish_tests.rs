@@ -4,18 +4,21 @@
 //! what they and the films under them read is worked out there and then, and
 //! nothing away from them, which goes on in the background. The paint is the
 //! same to the bit as with all of it worked out there and then, which held
-//! the window 15 to 26 seconds on a washed ball 60 mm across at 0.1 mm.
+//! the window 15 to 19 seconds on a washed ball 60 mm across at 0.1 mm.
+
+use std::collections::BTreeSet;
 
 use glam::{IVec3, Vec3};
 
 use super::background_tests::{VOXEL, in_background};
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::brush::{Brush, BrushDirection, BrushKind, Stamp, Symmetry};
-use crate::paint::ball::relief_in_background;
-use crate::paint::catch::{Drybrush, ball_for};
-use crate::paint::field::Rgba;
+use crate::paint::ball::{quantised, relief_in_background};
+use crate::paint::catch::{CatchScratch, Dab, Drybrush, ball_for};
+use crate::paint::field::{PaintField, Rgba};
 use crate::paint::layers::Blend;
 use crate::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment, WaitingStamp};
+use crate::surface;
 use crate::testing::tally::counted_here;
 use crate::testing::{Patience, painted_cells};
 use crate::volume::Volume;
@@ -246,4 +249,107 @@ fn finishing_the_films_works_out_no_brush_s_ball() {
         assert!(alone > 0, "nothing was counted");
         assert_eq!(beside_a_ball, alone, "the ball was worked out as well");
     });
+}
+
+/// Each ball is worked out once for the stamps that wait, however the pen's
+/// pressure went from one of them to the next: sizes that read by one kept
+/// ball are one, two taken in turns are two, and more than a body keeps at
+/// once are still one each. (The one more is the films' own.) And what is laid
+/// is what the stamps lay one by one.
+#[test]
+fn every_ball_of_the_waiting_stamps_is_worked_out_once() {
+    let (body, rod) = (slab(SHORT), rod_of(SHORT));
+    let cases = [
+        ("one size", [1.2, 1.2, 1.2, 1.2], 1),
+        ("a hair apart", [1.2, 1.201, 1.202, 1.203], 1),
+        ("to and fro", [1.2, 1.5, 1.2, 1.5], 2),
+        ("pressing on", [1.2, 1.35, 1.5, 1.7], 4),
+    ];
+    for (case, sizes, balls) in cases {
+        let mut stamps = stamps(rod, Symmetry::OFF);
+        for (stamp, size) in stamps.iter_mut().zip(sizes) {
+            stamp.brush.radius = size;
+        }
+        let kept: BTreeSet<u32> =
+            sizes.iter().map(|size| quantised(ball_for(VOXEL, *size)).to_bits()).collect();
+        assert_eq!(kept.len(), balls, "{case}: the fixture");
+        let (mut one_by_one, mut stroke) = waiting((&body, rod), Before::Nothing, &stamps);
+        for stamp in &stamps {
+            stroke.lay(&mut one_by_one, stamp);
+        }
+        in_background(|| {
+            let (mut volume, mut stroke) = waiting((&body, rod), Before::Nothing, &stamps);
+            let ((), did) = counted_here(|| stroke.lay_waiting(&mut volume, &stamps));
+            assert_eq!(did.times_rolled, balls as u64 + 1, "{case}");
+            let laid = |volume: &Volume| painted_cells(volume, volume.paint());
+            assert!(laid(&volume) == laid(&one_by_one), "{case}: other paint was laid");
+        });
+    }
+}
+
+/// What is asked for under a stamp and ahead of need all over the body is
+/// asked for once, whichever was asked first: twice, it came home by the one
+/// and was worked out again by the other.
+#[test]
+fn what_is_asked_for_now_is_not_asked_for_ahead_as_well() {
+    let (body, rod) = (slab(SHORT), rod_of(SHORT));
+    let stamps = stamps(rod, Symmetry::OFF);
+    in_background(|| {
+        let (volume, _) = waiting((&body, rod), Before::Asked, &stamps);
+        assert_eq!(volume.relief_asked_for_twice(), 0, "ahead of need, and then now");
+        let (volume, _) = waiting((&body, rod), Before::Nothing, &stamps);
+        volume.ask_relief_ahead();
+        assert_eq!(volume.relief_asked_for_twice(), 0, "now, and then ahead of need");
+        assert!(volume.relief_busy(), "the fixture");
+    });
+}
+
+/// A touch reads the ball at the surface a voxel is paint for, up to a band
+/// from the voxel and so outside the box of the stamp. The ball is worked out
+/// there as well: where it was not, what was read hung on what else had been.
+/// Of a stamp laid, and of what is shown under the ring.
+#[test]
+fn a_touch_reads_the_ball_nowhere_that_it_was_not_worked_out() {
+    let body = slab(6.0);
+    let (mut outside, mut scratch) = (0, CatchScratch::default());
+    for step in 0..30 {
+        let radius = 0.6 + 0.01 * (step % 7) as f32;
+        let ball = ball_for(VOXEL, radius);
+        let at = Vec3::new(-3.0 + 0.19 * step as f32, 0.5, 0.07 * (step % 5) as f32);
+        let mut stamp = stamps(0.0, Symmetry::OFF)[0];
+        stamp.stamp.centre = at;
+        stamp.brush.radius = radius;
+        let mut laid = body.duplicated(IVec3::ZERO);
+        laid.begin_stroke();
+        PaintStroke::new().lay(&mut laid, &stamp);
+        let shown = body.duplicated(IVec3::ZERO);
+        let WaitingStamp { brush, stamp, lay, symmetry, centre } = stamp;
+        let dab = Dab { brush, stamp, pigment: lay.pigment, symmetry, centre };
+        drop(shown.drybrush_would_catch(&dab, Drybrush::default(), &mut scratch));
+        let (lo, hi) = body.voxel_bounds(at - radius, at + radius);
+        for (z, y, x) in (lo.z..=hi.z)
+            .flat_map(|z| (lo.y..=hi.y).map(move |y| (z, y)))
+            .flat_map(|(z, y)| (lo.x..=hi.x).map(move |x| (z, y, x)))
+        {
+            let voxel = IVec3::new(x, y, z);
+            if !PaintField::paintable(body.sample_voxel(voxel)) {
+                continue;
+            }
+            let Some(foot) = surface::foot(|voxel| body.sample_voxel(voxel), voxel) else {
+                continue;
+            };
+            let off = foot.at.cmplt(lo.as_vec3()).any() || foot.at.cmpgt(hi.as_vec3()).any();
+            outside += usize::from(off);
+            let read = foot.at * VOXEL;
+            for (which, volume) in [("laid", &laid), ("shown", &shown)] {
+                let relief = volume.relief_as_kept();
+                assert!(
+                    relief.covers(ball, read, read),
+                    "{which} at {at}, {radius} mm: {voxel} reads {} outside {lo} to {hi}",
+                    foot.at
+                );
+            }
+        }
+    }
+    assert!(outside > 100, "the fixture: {outside} read outside their stamp's box");
 }

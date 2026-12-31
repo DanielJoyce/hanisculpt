@@ -61,7 +61,7 @@ use crate::mask::free;
 use crate::paint::field::{Rgba, bricks_between};
 use crate::volume::plan::Visit;
 
-use crate::paint::ball::field_read_within;
+use crate::paint::ball::{MOST_BALLS, field_read_within, quantised, touch_region};
 use crate::paint::catch::{Drybrush, Frame, Sponge, ball_for, raised, shut};
 use crate::paint::far_field::Region;
 use crate::paint::layers::Holds;
@@ -671,34 +671,34 @@ pub struct WaitingStamp {
 }
 
 impl WaitingStamp {
-    /// The ball its touch reads the shape by; `None` of one that reads none
-    /// or lays nothing.
+    /// The ball its touch reads the shape by, as it is kept, so that two
+    /// stamps that read one closing say the same; `None` of one that reads
+    /// none or lays nothing.
     fn ball(&self, voxel: f32) -> Option<f32> {
         if self.brush.radius <= 0.0 || self.lay.pigment.opacity <= 0.0 {
             return None;
         }
         match self.lay.catch {
             Catch::All => None,
-            Catch::Raised(_) | Catch::Specks(_) => Some(ball_for(voxel, self.brush.radius)),
+            Catch::Raised(_) | Catch::Specks(_) => {
+                Some(quantised(ball_for(voxel, self.brush.radius)))
+            }
         }
     }
 
-    /// The boxes it and each of its mirrors are laid over, swept from `from`,
-    /// or from itself if it is its stroke's first.
-    fn boxes(&self, from: Option<End>, volume: &Volume) -> impl Iterator<Item = Region> + use<> {
-        let (voxel, radius) = (volume.voxel_size(), self.brush.radius.max(0.0));
+    /// The boxes of the voxels it and each of its mirrors are laid over, swept
+    /// from `from`, or from itself if it is its stroke's first.
+    fn boxes(&self, from: Option<End>, volume: &Volume) -> Vec<(IVec3, IVec3)> {
+        let radius = self.brush.radius.max(0.0);
         let from = from.unwrap_or(End::of(&self.stamp));
-        let boxes: Vec<Region> = self
-            .symmetry
+        self.symmetry
             .twins(self.centre)
             .stamps(&self.stamp)
             .map(|twin| {
                 let path = Sweep::between(from.carried_as(&twin), End::of(&twin), radius);
-                let (lo, hi) = path.bounds(volume);
-                Region { lo: lo.as_vec3() * voxel, hi: hi.as_vec3() * voxel }
+                path.bounds(volume)
             })
-            .collect();
-        boxes.into_iter()
+            .collect()
     }
 }
 
@@ -758,7 +758,8 @@ impl PaintStroke {
         // Every box asked for, so that all of them are worked out together.
         let mut ready = true;
         for box_ in next.boxes(self.last, volume) {
-            ready &= volume.relief_ready(ball, box_.lo, box_.hi);
+            let read = touch_region(box_, volume.voxel_size());
+            ready &= volume.relief_ready(ball, read.lo, read.hi);
         }
         ready
     }
@@ -777,21 +778,40 @@ impl PaintStroke {
     pub fn lay_waiting(&mut self, volume: &mut Volume, waiting: &[WaitingStamp]) {
         let voxel = volume.voxel_size();
         let mut under = Vec::new();
-        // Those of one ball together. (The pen's pressure can change the ball
-        // along a stroke, and a body keeps no more than a few.)
-        for run in waiting.chunk_by(|a, b| a.ball(voxel) == b.ball(voxel)) {
-            let began = under.len();
+        let mut rest = waiting;
+        while !rest.is_empty() {
+            // The pen's pressure changes the ball along a stroke, and may go to
+            // and fro between two. So as many stamps at a time as read no more
+            // balls than a body keeps, one spared for the pooling's, and each
+            // ball worked out once under all of them that read it.
+            let mut balls: Vec<(f32, Vec<Region>)> = Vec::new();
             let mut from = self.last;
-            for next in run {
-                under.extend(next.boxes(from, volume));
+            let mut many = 0;
+            for next in rest {
+                let boxes = next.boxes(from, volume);
+                if let Some(ball) = next.ball(voxel) {
+                    let held = balls.iter().position(|(held, _)| *held == ball);
+                    if held.is_none() && balls.len() == MOST_BALLS - 1 {
+                        break;
+                    }
+                    let held = held.unwrap_or_else(|| {
+                        balls.push((ball, Vec::new()));
+                        balls.len() - 1
+                    });
+                    balls[held].1.extend(boxes.iter().map(|box_| touch_region(*box_, voxel)));
+                }
+                under.extend(boxes.into_iter().map(|box_| Region::round(box_, voxel)));
                 from = Some(End::of(&next.stamp));
+                many += 1;
             }
-            if let Some(ball) = run[0].ball(voxel) {
-                volume.finish_relief_over(ball, &under[began..]);
+            for (ball, over) in &balls {
+                volume.finish_relief_over(*ball, over);
             }
-            for next in run {
+            let (now, later) = rest.split_at(many);
+            for next in now {
                 self.lay(volume, next);
             }
+            rest = later;
         }
         // After them: what they laid on a film's own layer pools as well.
         volume.finish_films_over(&under);
@@ -910,17 +930,13 @@ impl PaintStroke {
         };
         let relief = ball.map(|ball| {
             // Worked out under the stamp and no further: see `paint/ball.rs`.
-            let over = |lo: IVec3, hi: IVec3| Region {
-                lo: lo.as_vec3() * voxel_size,
-                hi: hi.as_vec3() * voxel_size,
-            };
             let mut read = Vec::with_capacity(2);
             if images.iter().any(|image| !image) {
-                read.push(over(lo, hi));
+                read.push(touch_region((lo, hi), voxel_size));
             }
             if images.iter().any(|image| *image) {
                 // The very box the stamp itself read.
-                read.push(over(asked.0, asked.1));
+                read.push(touch_region(asked, voxel_size));
             }
             (ball, volume.relief_over(ball, &read))
         });

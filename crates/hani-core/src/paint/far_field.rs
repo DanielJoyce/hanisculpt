@@ -150,6 +150,11 @@ pub(crate) struct Region {
 }
 
 impl Region {
+    /// The box round the voxels from `lo` to `hi`, `voxel` mm apart.
+    pub(crate) fn round((lo, hi): (IVec3, IVec3), voxel: f32) -> Self {
+        Self { lo: lo.as_vec3() * voxel, hi: hi.as_vec3() * voxel }
+    }
+
     /// The box `by` mm larger every way.
     pub(crate) fn grown(self, by: f32) -> Self {
         Self { lo: self.lo - Vec3::splat(by), hi: self.hi + Vec3::splat(by) }

@@ -126,7 +126,7 @@ fn a_mirrored_stroke_waits_for_no_relief_between_its_sides() {
     in_background(|| {
         let ready_at = |volume: &Volume, x: f32| {
             let at = Vec3::new(x, 0.0, 0.0);
-            volume.relief_ready(ball, at - 0.5, at + 0.5)
+            volume.relief_ready(ball, at - 0.8, at + 0.8)
         };
         let patience = Patience::with("the relief under a stamp and its mirror");
         while !(ready_at(&volume, 15.0) & ready_at(&volume, -15.0)) {

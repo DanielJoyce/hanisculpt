@@ -215,8 +215,9 @@ pub(crate) fn lattice_of(voxel: f32, radius_mm: f32) -> Lattice {
     Lattice::new(voxel, spacing, reach_for(radius_mm, spacing))
 }
 
-/// `radius_mm` to the nearest of [`STEPS_AN_OCTAVE`].
-fn quantised(radius_mm: f32) -> f32 {
+/// `radius_mm` to the nearest of [`STEPS_AN_OCTAVE`]: the ball that one of that
+/// size is read by, and is kept as.
+pub(crate) fn quantised(radius_mm: f32) -> f32 {
     ((radius_mm.max(1e-3).log2() * STEPS_AN_OCTAVE).round() / STEPS_AN_OCTAVE).exp2()
 }
 
@@ -603,8 +604,17 @@ impl Work {
     fn ask(&mut self, radius: f32, chunks: impl IntoIterator<Item = IVec3>, urgent: bool) {
         let running: Option<&FxHashSet<IVec3>> =
             self.running.iter().find(|(held, _)| *held == radius).map(|(_, chunks)| chunks);
-        let chunks: Vec<IVec3> =
-            chunks.into_iter().filter(|chunk| running.is_none_or(|r| !r.contains(chunk))).collect();
+        // What is asked for now is not asked for ahead of need as well: it
+        // comes home by the one, and would be worked out again by the other.
+        let now = self
+            .asked
+            .iter()
+            .find(|asked| asked.radius == radius && asked.urgent && !urgent)
+            .map(|asked| &asked.chunks);
+        let chunks: Vec<IVec3> = chunks
+            .into_iter()
+            .filter(|chunk| ![running, now].into_iter().flatten().any(|held| held.contains(chunk)))
+            .collect();
         if chunks.is_empty() {
             return;
         }
@@ -958,7 +968,8 @@ impl Volume {
     }
 
     /// How many chunks are asked for or being copied to be sent off though
-    /// they are worked out and fresh.
+    /// they are worked out and fresh, or asked for ahead of need though they
+    /// are asked for now or sent off.
     #[cfg(test)]
     pub(super) fn relief_asked_for_twice(&self) -> usize {
         let relief = self.relief_cache().take().expect("a relief");
@@ -968,7 +979,17 @@ impl Volume {
         let twice = |radius: f32, chunk: &IVec3| {
             relief.closing_for(radius).is_some_and(|closing| closing.holds_fresh(*chunk))
         };
-        asked.map(|(ball, chunks)| chunks.iter().filter(|c| twice(ball, c)).count()).sum::<usize>()
+        let coming = |radius: f32, chunk: &IVec3| {
+            work.asked.iter().any(|a| a.urgent && a.radius == radius && a.chunks.contains(chunk))
+                || work.running.iter().any(|(held, r)| *held == radius && r.contains(chunk))
+        };
+        let ahead = work.asked.iter().filter(|asked| !asked.urgent);
+        ahead
+            .map(|asked| asked.chunks.iter().filter(|c| coming(asked.radius, c)).count())
+            .sum::<usize>()
+            + asked
+                .map(|(ball, chunks)| chunks.iter().filter(|c| twice(ball, c)).count())
+                .sum::<usize>()
             + copied
                 .map(|job| job.chunks.iter().filter(|c| twice(job.radius, c)).count())
                 .sum::<usize>()
@@ -1444,6 +1465,15 @@ fn brick_region(coord: BrickCoord, voxel: f32) -> (Vec3, Vec3) {
     let lo = coord.origin().as_vec3() * voxel;
     let hi = (coord.origin() + IVec3::splat(BRICK_DIM as i32)).as_vec3() * voxel;
     (lo - Vec3::splat(band), hi + Vec3::splat(band))
+}
+
+/// The box that a touch on the voxels from `lo` to `hi` reads its ball over: a
+/// voxel is paint for the surface at its foot, less than the band from it, which
+/// in a dent is outside the box of the voxels. Asked over that box alone, a
+/// voxel at its edge read the ball where nobody had said to work it out, and
+/// what it read hung on what else had been.
+pub(crate) fn touch_region(voxels: (IVec3, IVec3), voxel: f32) -> Region {
+    Region::round(voxels, voxel).grown(crate::brick::NARROW_BAND * voxel)
 }
 
 /// [`brick_region`] as a box to ask the relief over.

@@ -76,7 +76,7 @@ use crate::brick::{BrickCoord, NARROW_BAND};
 use crate::brush::behind::Twins;
 use crate::brush::{Brush, Stamp, Symmetry};
 use crate::mask::free;
-use crate::paint::ball::{Rolled, field_read_within};
+use crate::paint::ball::{Rolled, field_read_within, touch_region};
 use crate::paint::far_field::Region;
 use crate::paint::field::{PaintField, Rgba, bricks_between};
 use crate::paint::stroke::{Pigment, Pressed, dab_box};
@@ -780,10 +780,7 @@ impl Volume {
         let read: Vec<Region> = twins
             .iter()
             .filter(|twin| !twin.image)
-            .map(|twin| Region {
-                lo: twin.lo.as_vec3() * voxel_size,
-                hi: twin.hi.as_vec3() * voxel_size,
-            })
+            .map(|twin| touch_region((twin.lo, twin.hi), voxel_size))
             .collect();
         let mut ready = true;
         for over in &read {
