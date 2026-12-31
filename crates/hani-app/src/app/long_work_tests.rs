@@ -213,6 +213,22 @@ fn the_document_is_the_one_a_resample_in_one_go_leaves() {
     }
 }
 
+/// In the browser a work is done in its press, and a click made while that
+/// held the page comes before the frame after it: the work is in place when
+/// the click is acted on, and the click does to it what it does to any model
+/// (issue 679). Until then the stroke threw the work away.
+#[test]
+fn a_click_before_the_frame_finds_what_was_done_at_once_in_place() {
+    let mut app = two_bodies();
+    app.long_work.threads = false;
+    update(&mut app, Message::Resample(COARSER));
+    assert!(app.long_work.is_running(), "it was not begun: {}", app.status);
+    stroke(&mut app, 0.0);
+    assert!(!app.long_work.is_running(), "it waits: {}", app.status);
+    assert_eq!(app.doc.voxel_size(), COARSER, "thrown away: {}", app.status);
+    assert!(app.history.can_undo(), "the stroke is not the new model's");
+}
+
 /// A mesh of the old model that no frame has uploaded yet when the new one
 /// lands is not drawn after it. It is one at a place where the new model has
 /// no brick, as a model of some size has them; on this small one it is queued

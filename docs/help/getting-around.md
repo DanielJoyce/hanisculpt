@@ -26,21 +26,24 @@ Extract, the voxel size, the print size) is on the Model tab of Sculpt,
 Transform and Print, below; Print leaves out Bulk, Detail gain, Deform and
 Smooth.
 
-Smoothing a whole body, making the voxels finer or coarser, merging two
-bodies, splitting one into its loose parts or along the mask, a cut, a part, a
-ring's cut and a revolve are worked out while you go on, one at a time: the
-status line says how far it is, and **Stop** beside it gives it up and leaves
-the model as it was. Changing the model before it is done, or while *Split*
-asks whether to go on, gives it up too, and the status line says so. A revolve is given up only if the whole model is
-replaced, turned or scaled: its new body comes beside whatever else you did
-meanwhile. An export, the fit test's and *Open in OrcaSlicer* among them, is
-written while you go on too, one at a time with the others. The file is of the
-model as it was when you asked for it, whatever you change, open or begin
-meanwhile. Nothing is put in place of an older file until every file of the
-export is written, its pictures too: stopped before that, or with the disk full,
-it leaves the older ones as they were. A line drawn for a cut or a revolve that
-is given up is gone; one kept up by *Edit* stays while another work has to end
-first. In the browser each is done at once, and there is no Stop.
+Smoothing a whole body, making the voxels finer or coarser, merging two bodies,
+splitting one into its loose parts or along the mask, a cut, a part, a ring's
+cut, a revolve and a very long or very softly joined cable are worked out while
+you go on, one at a time: the status line says how far it is, and **Stop**
+beside it gives it up and leaves the model as it was. Changing the model before
+it is done, or while *Split* asks whether to go on, gives it up too, and the
+status line says so. A cable laid into a model is given up when that model, or
+anything undo knows of, changes. A revolve, and a cable that hangs or is a body
+of its own, are given up only if the whole model is replaced, turned or scaled:
+the new body comes beside whatever else you did meanwhile. An export, the fit
+test's and *Open in OrcaSlicer* among them, is written while you go on too, one
+at a time with the others. The file is of the model as it was when you asked for
+it, whatever you change, open or begin meanwhile. Nothing is put in place of an
+older file until every file of the export is written, its pictures too: stopped
+before that, or with the disk full, it leaves the older ones as they were. A
+line drawn for a cut, a revolve or a cable that is given up is gone; one kept up
+by *Edit* stays while another work has to end first. In the browser each is done
+at once, and there is no Stop.
 
 Rest the pointer on a button to see what it does.
 
@@ -241,10 +244,8 @@ as it was. A number typed and not entered is not in use yet.
   - The mask: *Lazy*, *Size from pressure* and *Stamp*.
   - Fill: the size, the falloff, the pattern, *Size from pressure* and
     the mirror planes.
-  - The airbrush: the falloff, the pattern, *Size from pressure* and the
-    mirror planes.
-  - A decal: the falloff, the pattern and *Size from pressure*, and the
-    opacity unless it lays the paint in hand.
+  - The airbrush: the falloff and the pattern.
+  - A decal: the falloff, the pattern and *Size from pressure*.
   - A stamp pressed once: it is its picture's own size, so the size,
     strength, falloff, pattern, *Lazy* and *Size from pressure*. Pressed
     along the stroke, the strength, falloff, pattern and *Size from
@@ -866,23 +867,23 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   write in, even over a file it could write, and a file you marked
   read-only is left as it is.
 - **The memory ceiling.** A sculpt may come to at most the *Memory
-  ceiling* in memory, bodies and paint together: 6 GB to start with, or
-  what the computer has where that is less, set in Edit, *Preferences…*,
-  THIS APPLICATION, in whole gigabytes from 1 to what the computer has.
-  Paint is what takes a sculpt toward it while you work: each paint layer
-  laid all over a fine body is a copy of the surface's colours. What would
-  take the sculpt past it is refused as you do it, and the status line
-  says how much the sculpt would come to and what the ceiling is: a new or
-  copied layer, a layer's blend or metal changed where that would put the
-  layers together, a coat, a Fill and a decal's own layer. A change that
-  adds nothing is never refused. A spongechop is asked as if all four of
-  its layers covered the sculpt, so it is refused a little early, by about a
-  quarter of what it adds.
+  ceiling* in memory, bodies, paint and reference pictures together: 6 GB
+  to start with, or what the computer has where that is less, set in Edit,
+  *Preferences…*, THIS APPLICATION, in whole gigabytes from 1 to what the
+  computer has. Paint is what takes a sculpt toward it while you work: each
+  paint layer laid all over a fine body is a copy of the surface's colours.
+  What would take the sculpt past it is refused as you do it, and the status
+  line says how much the sculpt would come to and what the ceiling is: a new
+  or copied layer, a layer's blend or metal changed where that would put the
+  layers together, a coat, a Fill, a decal's own layer and a reference
+  picture. A change that adds nothing is never refused. A spongechop is asked
+  as if all four of its layers covered the sculpt, so it is refused a little
+  early, by about a quarter of what it adds.
 - A finer working size that would come to more than the ceiling is made at the
   finest size that fits, and the status line says which. A copy of a body, a
-  mask made or filtered over the whole body, and an import that would pass the
-  ceiling are refused, with the sculpt and its undo as they were. *Transform*
-  makes a body no larger than fits.
+  mask made or filtered over the whole body, an import, and an insert whose
+  mirrored copies together would pass the ceiling are refused, with the sculpt
+  and its undo as they were. *Transform* makes a body no larger than fits.
 - A stroke, of paint or of a sculpting brush, is asked when it begins. A
   stroke begun under the ceiling is finished, so one stroke can take a
   sculpt over it. Past the ceiling no stroke is taken, the eraser and
@@ -894,13 +895,15 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   layers, or, where the computer has the memory for it, raise the ceiling in
   Preferences, which lets the next Save through at once (of the saving aside
   it says so once, until the sculpt has been saved again or another is
-  opened). A file or a model that comes to more
-  than the ceiling is not opened, and the status line says both numbers.
+  opened). A file or a model that comes to more than the ceiling is not
+  opened, and the status line says both numbers. The reference pictures are
+  not counted here: a sculpt is saved and opened whatever they come to.
 - **What the computer can spare.** A file or a model that comes to more than
   the memory the computer has free as you open it is not opened either: the
   status line says how much is free, and closing other programs makes room.
   One that comes to about 1 GB or less is opened however little is free. The
-  sculpt you have stays as it is, and so does the file.
+  sculpt you have stays as it is, and so does the file. A mesh you import is
+  made into a sculpt no finer than the same memory holds.
 - Setting the ceiling under the sculpt you have loses nothing: the status
   line says so, and the sculpt stays as it is, with what adds to it, a
   stroke and Save refused until it is smaller or the ceiling higher. In a

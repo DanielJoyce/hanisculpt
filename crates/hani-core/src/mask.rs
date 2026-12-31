@@ -74,6 +74,7 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::body::{Gigabytes, GrowthGuard};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, Voxels, brick_index};
 use crate::orientation::AxisRotation;
 use crate::progress::{Shared, Steps, Told};
@@ -619,13 +620,9 @@ impl MaskField {
 
     /// Put one brick's stored entry back exactly as it was.
     ///
-    /// The undo side of [`MaskField::edit_brick`], and the writer the project
-    /// reader uses too -- those two are the only callers that hand over a whole
-    /// brick, and they want the same thing: bytes that were stored somewhere
-    /// else, put back untouched. Polarity is NOT applied: an entry recorded
-    /// from this map is stored bytes, and the polarity it was read under is
-    /// carried separately -- by the undo entry in one case and by the file's
-    /// `mask_flags` in the other.
+    /// The undo side of [`MaskField::edit_brick`]. Polarity is NOT applied: an
+    /// entry recorded from this map is stored bytes, and the polarity it was
+    /// read under is carried separately, by the undo entry.
     pub(crate) fn restore_brick(&mut self, coord: BrickCoord, brick: Option<MaskBrick>) {
         self.touch();
         match brick {
@@ -759,7 +756,7 @@ impl MaskField {
     /// two masks byte for byte instead of sampling the cells it happened to
     /// think of -- which is exactly the difference between catching an undo
     /// that restores most of a mask and not catching it.
-    pub fn brick_coords(&self) -> impl Iterator<Item = BrickCoord> + '_ {
+    pub fn brick_coords(&self) -> impl ExactSizeIterator<Item = BrickCoord> + '_ {
         self.bricks.keys().copied()
     }
 
@@ -795,8 +792,8 @@ impl MaskField {
     ///
     /// # The two parameters the plan did not have
     ///
-    /// `charged` is what the whole DOCUMENT is charged
-    /// ([`crate::project::charged`]), not this body: the ceiling is
+    /// `room` is what the whole DOCUMENT is held to
+    /// ([`crate::Document::growth_guard`]), not this body: the ceiling is
     /// document-wide, and a mask that fits beside its own body can still be the
     /// thing that pushes a five-body document over. `voxel_size` is the
     /// document's too. **A `MaskField` can derive neither** -- it holds bricks
@@ -805,28 +802,19 @@ impl MaskField {
     /// whole shell, mask included, by `k * k`), so it cannot be produced from
     /// `&self` alone. Recorded as a deviation from the four-signature API rather
     /// than worked around.
-    ///
-    /// `ceiling` is the application's (issue 557), the one bodies and paint
-    /// are held to.
     pub fn would_fit(
         &self,
         extra: u64,
-        charged: u64,
+        room: &GrowthGuard,
         voxel_size: f32,
-        ceiling: u64,
     ) -> Option<(String, f32)> {
-        let wanted = charged as f64 + extra as f64;
-        let ceiling = ceiling as f64;
-        if wanted <= ceiling {
-            return None;
-        }
-        let gigabyte = 1024.0 * 1024.0 * 1024.0;
-        let coarser = voxel_size * (wanted / ceiling).sqrt() as f32 * MARGIN;
+        let (wanted, over) = room.over_the_ceiling(extra as f64)?;
+        let coarser = voxel_size * over.sqrt() as f32 * MARGIN;
         let why = format!(
-            "it needs about {:.1} GB of memory against a {:.0} GB ceiling. {coarser:.3} mm is \
-             the finest voxel that fits",
-            wanted / gigabyte,
-            ceiling / gigabyte,
+            "it needs about {} of memory against a {:.0} ceiling. {coarser:.3} mm is the finest \
+             voxel that fits",
+            Gigabytes::rounded_up(wanted),
+            Gigabytes(room.ceiling()),
         );
         Some((why, coarser))
     }
@@ -1118,7 +1106,7 @@ impl MaskField {
     /// The revision is carried forward and not reset, so that a resample or a
     /// rotation cannot hand a body a fresh mask wearing a stamp its cache has
     /// already seen. See the field.
-    fn successor(&self, bricks: impl Into<KeptBricks<MaskBrick>>) -> MaskField {
+    pub(crate) fn successor(&self, bricks: impl Into<KeptBricks<MaskBrick>>) -> MaskField {
         MaskField { bricks: bricks.into(), inverted: self.inverted, revision: self.revision + 1 }
     }
 
@@ -1526,7 +1514,7 @@ mod tests {
     #[test]
     fn a_mask_that_fits_the_ceiling_says_nothing() {
         let mask = MaskField::default();
-        assert_eq!(mask.would_fit(1024, 1024 * 1024, 0.25, MAX_DOCUMENT_BYTES), None);
+        assert_eq!(mask.would_fit(1024, &GrowthGuard::of(1024.0 * 1024.0, 0.0), 0.25), None);
     }
 
     #[test]
@@ -1535,7 +1523,7 @@ mod tests {
         // Four times the ceiling, so the square law wants twice the voxel size.
         let charged = MAX_DOCUMENT_BYTES * 4;
         let (why, coarser) = mask
-            .would_fit(0, charged, 0.25, MAX_DOCUMENT_BYTES)
+            .would_fit(0, &GrowthGuard::of(charged as f64, 0.0), 0.25)
             .expect("four times the ceiling has to refuse");
         assert!(why.contains("24.0 GB"), "the message should name the cost: {why}");
         assert!(why.contains("0.515 mm"), "the message should name a coarser voxel: {why}");
@@ -2022,16 +2010,17 @@ mod tests {
         // What a fully painted mask on that field costs, and what `charged`
         // already counts one copy of.
         let painted = field / 4;
+        let held = GrowthGuard::of((field + painted) as f64, 0.0);
 
         assert_eq!(
-            mask.would_fit(painted, field + painted, 0.0565, MAX_DOCUMENT_BYTES),
+            mask.would_fit(painted, &held, 0.0565),
             None,
             "1.5 x 4 GiB is exactly the ceiling, so it has to be allowed through"
         );
         let (why, coarser) = mask
-            .would_fit(painted + 1, field + painted, 0.0565, MAX_DOCUMENT_BYTES)
+            .would_fit(painted + 1, &held, 0.0565)
             .expect("one byte past the ceiling has to refuse");
-        assert!(why.contains("6.0 GB"), "the refusal should name the cost: {why}");
+        assert!(why.contains("6.1 GB"), "the refusal should name the cost: {why}");
         assert!(coarser > 0.0565, "the suggestion has to be COARSER: {coarser}");
     }
 

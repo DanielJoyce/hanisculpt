@@ -8,7 +8,7 @@ use super::super::adding::Insert;
 use super::super::long_work::Hold;
 use super::super::test_support::{
     SIZE, app_of_its_own, centre_of_viewport, press, release, settle_long_work, solid_voxels,
-    update,
+    update, with_ceiling,
 };
 use super::*;
 use crate::message::{AddMessage, Message, ModelsMessage, PointerButton, PointerEvent, Workspace};
@@ -75,14 +75,14 @@ fn a_model_refused_at_one_size_keeps_its_picture() {
     let mut app = with_a_gear("Gear by a plate");
     app.inserts.group.as_mut().expect("in hand").models.push(models::Model::Kept(kept));
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Model(kept)))));
-    assert!(models::ready_to_picture(kept, app.asking()).is_ok(), "{}", app.status);
+    assert!(models::ready_to_picture(kept, &app.asking()).is_ok(), "{}", app.status);
     let before = app.doc.node_count();
     dragged_out(&mut app, 5.0);
     let held = let_go(&mut app);
     land(&mut app, held);
     assert_eq!(app.doc.node_count(), before, "it was not too small: {}", app.status);
     assert!(app.status.contains("too thin"), "{}", app.status);
-    assert!(models::ready_to_picture(kept, app.asking()).is_ok(), "its picture is gone");
+    assert!(models::ready_to_picture(kept, &app.asking()).is_ok(), "its picture is gone");
 }
 
 /// The soft join is the one there was as the button was let go.
@@ -326,4 +326,24 @@ fn a_model_is_the_same_with_no_threads() {
         made.shape_only()
     };
     assert!(same_field(&set_down(true), &set_down(false)));
+}
+
+/// What a model comes to is held to the room there is as it lands, and not to
+/// what there was as it was let go (issue 277).
+#[test]
+fn a_model_there_is_no_longer_room_for_is_not_set_down() {
+    for workspace in [Workspace::Sculpt, Workspace::Transform] {
+        let mut app = with_a_gear(&format!("Gear with no room in {workspace:?}"));
+        let gear = app.inserts.what;
+        update(&mut app, Message::WorkspaceChosen(workspace));
+        update(&mut app, Message::Add(AddMessage::Chosen(gear)));
+        dragged_out(&mut app, 40.0);
+        let before = (app.doc.node_count(), app.charged());
+        let held = let_go(&mut app);
+        with_ceiling(&mut app, before.1);
+        land(&mut app, held);
+        assert!(app.status.contains("memory ceiling"), "{workspace:?}: {}", app.status);
+        assert_eq!((app.doc.node_count(), app.charged()), before, "{workspace:?}");
+        assert!(app.inserts.on_its_way.is_none(), "{workspace:?}: it is drawn still");
+    }
 }

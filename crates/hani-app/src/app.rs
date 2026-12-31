@@ -97,12 +97,18 @@ mod insert_preview;
 // A paint shown on a slapchopped ball. See `app/paint_preview.rs`.
 #[cfg(test)]
 mod paint_charts;
+mod paint_hand;
 mod paint_preview;
 // How strongly washes and contrasts pool. See `app/pooling.rs`.
 mod pooling;
 mod rail;
 mod workspace;
 pub use adding::Insert;
+// What was made and is kept to be asked for again, with a bound:
+// `app/cache.rs`; and the pictures of the panels, kept so:
+// `app/pictures.rs`.
+mod cache;
+mod pictures;
 // Vector displacement maps, for the brushes that add: `app/maps.rs`.
 mod maps;
 pub use maps::MapName;
@@ -168,7 +174,7 @@ mod insert_turn;
 // An insert brush: a named group of models, one in hand. Issue 218.
 mod insert_brushes;
 mod models;
-pub use models::Model;
+pub use models::{Model, Ready as ReadyModel};
 pub use references::Taken as ReferenceTaken;
 mod form;
 // A line drawn beside an axis, spun into a body. See `app/revolve.rs`.
@@ -1200,6 +1206,8 @@ pub struct Hani {
     /// The work being done beside the window. See `app/long_work.rs`.
     long_work: long_work::LongWork,
     makings: making::Makings,
+    /// The pictures the panels show, kept. See `app/pictures.rs`.
+    pictures: pictures::Pictures,
     /// The export among it. See `app/exporting.rs`.
     exports: exporting::Exports,
     /// The whole-body Smooth. See `app/smooth_body.rs`.
@@ -2626,6 +2634,7 @@ impl Hani {
             facing: facing::FacingChoice::default(),
             long_work: long_work::LongWork::default(),
             makings: making::Makings::default(),
+            pictures: pictures::Pictures::default(),
             exports: exporting::Exports::default(),
             smooth_body: smooth_body::SmoothBodyState::default(),
             references: hani_core::reference::References::default(),
@@ -2945,6 +2954,7 @@ impl Hani {
     /// Handle one message, and keep what it said if it is an action. See
     /// `app/said.rs`, and [`Hani::update_once`] for the rest.
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        self.land_what_was_done_at_once();
         let message = self.a_release_unheard(message);
         let before = self.before_a_message(&message);
         let task = self.update_once(message);
@@ -4364,10 +4374,10 @@ impl Hani {
                 // written for, but still twelve dropped frames if it ran on the
                 // thread that draws, and a scan or a fine voxel size scales it
                 // straight past that.
-                let ceiling = self.ceiling;
+                let (room, pictures) = (self.read_room(), self.pictures_held());
                 return Task::perform(
                     async move {
-                        let read = document_io::mesh_to_import(path, voxel_size, ceiling);
+                        let read = document_io::mesh_to_import(path, voxel_size, room, pictures);
                         crate::message::ImportPayload::new(read)
                     },
                     Message::ImportLoaded,
@@ -4461,6 +4471,10 @@ impl Hani {
 mod both_views_tests;
 #[cfg(test)]
 mod camera_tests;
+// What is kept to be asked for again has a bound (issue 460). See
+// `app/cache_tests.rs`.
+#[cfg(test)]
+mod cache_tests;
 #[cfg(test)]
 mod cards_up_tests;
 // A brush does what its ring shows (issue 440). See
@@ -4528,6 +4542,10 @@ mod ceiling_preference_tests;
 // held to (issue 607). See `app/ceiling_doors_tests.rs`.
 #[cfg(test)]
 mod ceiling_doors_tests;
+// A model of the library dragged far as an insert (issue 277). See
+// `app/model_drag_tests.rs`.
+#[cfg(test)]
+mod model_drag_tests;
 #[cfg(test)]
 mod row_tests;
 #[cfg(test)]

@@ -3,10 +3,11 @@
 //! The airbrush: paint sprayed along the view rather than laid by a
 //! stamp. Stage 3 of `docs/PAINT-RACK.md`, section 5.
 //!
-//! One call is one moment of spraying. The application calls it every
+//! One [`Puff`] is one moment of spraying. The application asks for one every
 //! frame the button is held, with how much paint that frame's time and
 //! the pen's pressure let through, so paint builds where the nozzle
-//! dwells and a quick pass barely tints.
+//! dwells and a quick pass barely tints. A quick move is several, a line of
+//! them, laid in one pass.
 //!
 //! A voxel takes `amount * spot * facing * free` of the pigment, where:
 //!
@@ -24,14 +25,26 @@
 //! further back along the same line that a real spray could not reach
 //! through it. Paint is laid as the colour brush lays it,
 //! [`crate::paint::stroke::laid`], so an Erase sprays too.
+//!
+//! Under a symmetry the spray is several, the one aimed and its twins, laid
+//! together (issue 448). A twin asks what the spray itself asks, at the voxel
+//! that is the mirror image (`paint/mirror.rs`), so that the two sides take
+//! the same paint: to the bit under the mirror planes of a body not turned,
+//! where a voxel's image is a voxel. Where more than one reaches a voxel it takes
+//! what the strongest gives it, and not all of them: a spray held on the
+//! plane is one spray, and lays what it lays with no mirror.
 
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
 use super::field::{PaintField, bricks_between};
+use super::mirror::Asks;
 use super::stroke::{Pigment, laid};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
+use crate::brush::{BrushDirection, Stamp, Symmetry};
 use crate::mask::free;
+use crate::surface::gradient;
 use crate::volume::Volume;
 use crate::volume::plan::Visit;
 
@@ -44,6 +57,23 @@ pub struct Spray {
     pub radius: f32,
     /// A faint wide halo round the spot.
     pub overspray: bool,
+}
+
+/// One moment of spraying.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Puff {
+    /// A point on the surface.
+    pub at: Vec3,
+    /// From the nozzle toward the surface.
+    pub direction: Vec3,
+    /// How many times [`Spray::radius`] its spot is: a spray is wider on
+    /// what is further away.
+    pub spread: f32,
+    /// How many coats' worth of paint leaves for the middle of the spot,
+    /// before the pigment's own opacity. What is laid of it is
+    /// `1 - exp(-amount)` of a coat, so that it is the same however it is
+    /// cut up into frames.
+    pub amount: f32,
 }
 
 impl Spray {
@@ -64,22 +94,94 @@ impl Spray {
     }
 }
 
+/// A puff, or a twin of it: what it asks, and the voxels it can reach.
+struct Reaching {
+    asks: Asks,
+    /// Which puff it is, or is a twin of; its spray, as wide as it is, and
+    /// its amount.
+    puff: usize,
+    spray: Spray,
+    amount: f32,
+    /// The point aimed at and the way back up the spray, as it asks.
+    at: Vec3,
+    back: Vec3,
+    lo: IVec3,
+    hi: IVec3,
+}
+
+impl Reaching {
+    #[inline]
+    fn holds(&self, voxel: IVec3) -> bool {
+        voxel.cmpge(self.lo).all() && voxel.cmple(self.hi).all()
+    }
+
+    /// How far from its axis the voxel is, squared, where it reaches so far
+    /// and the voxel is no further than a spot's radius along it.
+    #[inline]
+    fn off_squared(&self, voxel: IVec3, voxel_size: f32) -> Option<f32> {
+        let position = self.asks.position(voxel, voxel.as_vec3() * voxel_size, voxel_size);
+        let offset = position - self.at;
+        let along = offset.dot(self.back);
+        let reach = self.spray.reach();
+        (along.abs() <= self.spray.radius)
+            .then(|| (offset - self.back * along).length_squared())
+            .filter(|off| *off <= reach * reach)
+    }
+
+    /// How squarely the surface faces the nozzle, by the field's slope.
+    #[inline]
+    fn facing(&self, slope: Vec3) -> f32 {
+        self.asks.slope(slope).normalize_or_zero().dot(self.back).max(0.0)
+    }
+}
+
 impl Volume {
-    /// Spray `amount` of `spray` at `at`, a point on the surface, along
-    /// `direction`, from the nozzle toward the surface. `amount` is how many
-    /// coats' worth of paint leaves for the middle of the spot, before the
-    /// pigment's own opacity: what is laid of it is `1 - exp(-amount)` of a
-    /// coat, so that it is the same however it is cut up into frames.
+    /// Lay `puffs` of `spray`, and as much at each one's twins under
+    /// `symmetry` about `centre`: a voxel takes of a puff what the strongest
+    /// of it and its twins gives, and of several puffs the sum.
     /// Returns how many voxels took paint.
-    pub fn spray(&mut self, at: Vec3, direction: Vec3, spray: &Spray, amount: f32) -> usize {
-        let direction = direction.normalize_or_zero();
-        if direction == Vec3::ZERO || amount <= 0.0 || spray.radius <= 0.0 {
-            return 0;
-        }
+    ///
+    /// The puffs of a line overlap, and in one pass a voxel is walked to,
+    /// asked its slope and written once for all of them.
+    pub fn spray(
+        &mut self,
+        puffs: &[Puff],
+        spray: &Spray,
+        symmetry: Symmetry,
+        centre: Vec3,
+    ) -> usize {
         let voxel_size = self.voxel_size();
-        let reach = spray.reach();
-        let lo = ((at - Vec3::splat(reach)) / voxel_size).floor().as_ivec3();
-        let hi = ((at + Vec3::splat(reach)) / voxel_size).ceil().as_ivec3();
+        let box_of = |at: Vec3, reach: f32| {
+            (
+                ((at - Vec3::splat(reach)) / voxel_size).floor().as_ivec3(),
+                ((at + Vec3::splat(reach)) / voxel_size).ceil().as_ivec3(),
+            )
+        };
+        let copies = symmetry.twins(centre);
+        // In the order of the puffs, which the walk below sums by.
+        let mut twins: Vec<Reaching> = Vec::new();
+        for (index, puff) in puffs.iter().enumerate() {
+            let direction = puff.direction.normalize_or_zero();
+            let spray = Spray { radius: spray.radius * puff.spread, ..*spray };
+            if direction == Vec3::ZERO || puff.amount <= 0.0 || spray.radius <= 0.0 {
+                continue;
+            }
+            // A stamp that looks back up the spray, for its twins.
+            let stamp = Stamp::new(puff.at, -direction, BrushDirection::Add);
+            twins.extend(copies.stamps(&stamp).map(|twin| {
+                let asks = Asks::of(&stamp, &twin, voxel_size);
+                let (at, back) = (asks.stamp.centre, asks.stamp.normal);
+                let (lo, hi) = asks.covers(box_of(at, spray.reach()));
+                Reaching { asks, puff: index, spray, amount: puff.amount, at, back, lo, hi }
+            }));
+        }
+        let mut near: FxHashMap<BrickCoord, Vec<&Reaching>> = FxHashMap::default();
+        for twin in &twins {
+            let (first, last) = (BrickCoord::containing(twin.lo), BrickCoord::containing(twin.hi));
+            for coord in bricks_between(first.0, last.0) {
+                near.entry(coord).or_default().push(twin);
+            }
+        }
 
         // What each voxel the spray reaches takes, worked out first, a
         // brick at a time and the bricks across every core: the facing
@@ -87,22 +189,19 @@ impl Volume {
         // empty space, or solid or empty throughout, holds no paint and is
         // passed over whole; the first version asked every voxel of the box,
         // 35 ms a frame for a 10 mm spot, measured by `what_painting_costs`.
-        let reach_squared = reach * reach;
-        let coords: Vec<BrickCoord> =
-            bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0).collect();
-        let takes: Vec<(BrickCoord, Vec<f32>)> = coords
+        let mut visits: Vec<Visit<(Vec<f32>, usize)>> = near
             .into_par_iter()
-            .filter_map(|coord| {
+            .filter_map(|(coord, near)| {
+                let alone = near.len() == 1;
                 let values = match self.brick(coord)? {
                     Brick::Uniform(value) if !PaintField::paintable(*value) => return None,
                     brick => brick,
                 };
                 let origin = coord.origin();
-                let from = lo.max(origin);
-                let to = hi.min(coord.max_voxel());
-                if from.cmpgt(to).any() {
-                    return None;
-                }
+                let (lo, hi) = near
+                    .iter()
+                    .fold((near[0].lo, near[0].hi), |(lo, hi), at| (lo.min(at.lo), hi.max(at.hi)));
+                let (from, to) = (lo.max(origin), hi.min(coord.max_voxel()));
                 let mut take = vec![0.0_f32; BRICK_VOXELS];
                 let mut any = false;
                 for z in from.z..=to.z {
@@ -119,39 +218,43 @@ impl Volume {
                             if !PaintField::paintable(distance) {
                                 continue;
                             }
-                            let offset = voxel.as_vec3() * voxel_size - at;
-                            let along = offset.dot(direction);
-                            if along.abs() > spray.radius {
-                                continue;
+                            // Of the stored field, six voxels, where the
+                            // trilinear gradient blends forty-eight. Asked
+                            // once, and only of a voxel a spray reaches.
+                            let mut slope = None;
+                            let mut amount = 0.0_f32;
+                            // The puff being asked, and its strongest yet.
+                            let (mut puff, mut strongest) = (0, 0.0_f32);
+                            for twin in &near {
+                                // Alone, its box is the one walked.
+                                if !alone && !twin.holds(voxel) {
+                                    continue;
+                                }
+                                if let Some(off) = twin.off_squared(voxel, voxel_size) {
+                                    let slope = *slope.get_or_insert_with(|| {
+                                        gradient(|at| self.sample_voxel(at), voxel)
+                                    });
+                                    let spot = twin.spray.spot(off.sqrt());
+                                    let takes = twin.amount * spot * twin.facing(slope);
+                                    if twin.puff != puff {
+                                        amount += strongest;
+                                        (puff, strongest) = (twin.puff, 0.0);
+                                    }
+                                    strongest = strongest.max(takes.min(1.0));
+                                }
                             }
-                            let across = offset - direction * along;
-                            let off_squared = across.length_squared();
-                            if off_squared > reach_squared {
-                                continue;
-                            }
-                            // The normal by central differences of the stored
-                            // field: six voxels, where the trilinear gradient
-                            // blends forty-eight.
-                            let sample = |step: IVec3| self.sample_voxel(voxel + step);
-                            let normal = Vec3::new(
-                                sample(IVec3::X) - sample(-IVec3::X),
-                                sample(IVec3::Y) - sample(-IVec3::Y),
-                                sample(IVec3::Z) - sample(-IVec3::Z),
-                            )
-                            .normalize_or_zero();
-                            let facing = (-normal.dot(direction)).max(0.0);
-                            let amount = amount * spray.spot(off_squared.sqrt()) * facing;
+                            amount += strongest;
                             if amount > 1e-4 {
-                                take[index] = amount.min(1.0);
+                                take[index] = amount;
                                 any = true;
                             }
                         }
                     }
                 }
-                any.then_some((coord, take))
+                any.then_some(Visit { coord, lo: from, hi: to, state: (take, 0) })
             })
             .collect();
-        if takes.is_empty() {
+        if visits.is_empty() {
             return 0;
         }
         // The opacity is in the share below, with the rest of what thins it.
@@ -161,13 +264,6 @@ impl Volume {
         // Laid a brick at a time across every core, as the stroke lays it
         // (`Volume::edit_paint_bricks`): each brick's amounts, and a
         // count of what it laid on.
-        let mut visits: Vec<Visit<(Vec<f32>, usize)>> = takes
-            .into_iter()
-            .map(|(coord, take)| {
-                let origin = coord.origin();
-                Visit { coord, lo: lo.max(origin), hi: hi.min(coord.max_voxel()), state: (take, 0) }
-            })
-            .collect();
         self.edit_paint_bricks(&mut visits, |state, _, index, _, held, _, protection| {
             let amount = state.0[index];
             if amount <= 0.0 {
@@ -218,6 +314,13 @@ mod tests {
         Spray { pigment: RED, radius, overspray: false }
     }
 
+    /// Sprayed at the middle of the +x side, from +x, with no mirror.
+    fn sprayed(volume: &mut Volume, spray: &Spray, amount: f32) {
+        let at = Vec3::new(10.0, 0.0, 0.0);
+        let puff = Puff { at, direction: -Vec3::X, spread: 1.0, amount };
+        volume.spray(&[puff], spray, Symmetry::OFF, Vec3::ZERO);
+    }
+
     /// A light spray of gloss held over a whole matte coat turns it gloss,
     /// satin at no time, once as much is laid as covers it, and that at one
     /// amount of paint whatever the frame rate. It stayed matte for ever
@@ -233,7 +336,7 @@ mod tests {
             volume.coat(varnish(Finish::Matte));
             let gloss = Spray { pigment: varnish(Finish::Gloss), ..spray(3.0) };
             for frame in 1..=(8.0 / a_frame) as i32 {
-                volume.spray(Vec3::new(10.0, 0.0, 0.0), -Vec3::X, &gloss, a_frame);
+                sprayed(&mut volume, &gloss, a_frame);
                 match Finish::held(volume.paint().at(middle())) {
                     Some(Finish::Matte) => {}
                     Some(Finish::Gloss) => return frame as f32 * a_frame,
@@ -261,7 +364,7 @@ mod tests {
             let gloss = Pigment { finish: Finish::Gloss, ..Pigment::PLAIN };
             let gloss = Spray { pigment: gloss, ..spray(3.0) };
             for _ in 0..frames {
-                volume.spray(Vec3::new(10.0, 0.0, 0.0), -Vec3::X, &gloss, 0.4 / frames as f32);
+                sprayed(&mut volume, &gloss, 0.4 / frames as f32);
             }
             volume.paint().at(middle())[3]
         };
@@ -278,10 +381,10 @@ mod tests {
     #[test]
     fn paint_builds_where_the_nozzle_dwells() {
         let mut quick = ball();
-        quick.spray(Vec3::new(10.0, 0.0, 0.0), -Vec3::X, &spray(3.0), 0.05);
+        sprayed(&mut quick, &spray(3.0), 0.05);
         let mut held = ball();
         for _ in 0..40 {
-            held.spray(Vec3::new(10.0, 0.0, 0.0), -Vec3::X, &spray(3.0), 0.05);
+            sprayed(&mut held, &spray(3.0), 0.05);
         }
         let (a, b) = (quick.paint().at(middle()), held.paint().at(middle()));
         assert!(a[3] > 0 && a[3] < 40, "a quick pass laid {a:?}");
@@ -294,7 +397,7 @@ mod tests {
     fn the_far_side_takes_nothing() {
         let mut volume = ball();
         for _ in 0..20 {
-            volume.spray(Vec3::new(10.0, 0.0, 0.0), -Vec3::X, &spray(4.0), 0.2);
+            sprayed(&mut volume, &spray(4.0), 0.2);
         }
         assert_eq!(volume.paint().at(-middle()), BARE);
         assert_ne!(volume.paint().at(middle()), BARE);
@@ -307,7 +410,7 @@ mod tests {
         let (lo, hi) = (IVec3::splat(-30), IVec3::splat(30));
         volume.edit_mask(lo, hi, |_, at, _| if at.y > 0.0 { PROTECTED } else { 0 });
         for _ in 0..20 {
-            volume.spray(Vec3::new(10.0, 0.0, 0.0), -Vec3::X, &spray(4.0), 0.2);
+            sprayed(&mut volume, &spray(4.0), 0.2);
         }
         assert_eq!(volume.paint().at(IVec3::new(19, 4, 0)), BARE, "paint under the stencil");
         assert_ne!(volume.paint().at(IVec3::new(19, -4, 0)), BARE);
@@ -320,13 +423,8 @@ mod tests {
         let mut clean = ball();
         let mut misty = ball();
         for _ in 0..30 {
-            clean.spray(Vec3::new(10.0, 0.0, 0.0), -Vec3::X, &spray(3.0), 0.3);
-            misty.spray(
-                Vec3::new(10.0, 0.0, 0.0),
-                -Vec3::X,
-                &Spray { overspray: true, ..spray(3.0) },
-                0.3,
-            );
+            sprayed(&mut clean, &spray(3.0), 0.3);
+            sprayed(&mut misty, &Spray { overspray: true, ..spray(3.0) }, 0.3);
         }
         assert_eq!(clean.paint().at(far), BARE);
         assert_ne!(misty.paint().at(far), BARE);

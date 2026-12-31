@@ -25,6 +25,9 @@ pub(crate) mod pen;
 // them on Linux. Both the pen and the puck come through whichever applies.
 #[cfg(target_os = "macos")]
 pub(crate) mod raw_hid;
+// The arithmetic of a report, tested on every platform and used on one.
+#[cfg(any(target_os = "windows", test))]
+mod hid;
 #[cfg(target_os = "windows")]
 pub(crate) mod raw_input;
 pub(crate) mod spacemouse;

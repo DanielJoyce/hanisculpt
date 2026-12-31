@@ -17,7 +17,9 @@
 //!   its picture is wanted; and a picture's gives way to the one in hand, and
 //!   is begun again after it.
 //! * **What is made** goes where every made model is held
-//!   (`models::forget_made`), within the same bytes.
+//!   (`models::forget_made`), within the same bytes. One too large to be held
+//!   there is handed to what waits for it: the brush in hand, which holds it,
+//!   and the pictures, drawn as it comes ([`Hani::model_made`]).
 //!
 //! The finer making, as a model is set down, is a long work
 //! (`Hani::set_down_beside`): it changes the document, and there is one writer
@@ -36,7 +38,7 @@ use iced::futures::channel::oneshot;
 use super::adding::{AddState, Insert};
 use super::in_browser::BROWSER;
 use super::maps::MapName;
-use super::models::{self, Asking, Fineness};
+use super::models::{self, Asking, Fineness, Model, Ready};
 use super::{Hani, long_work};
 use crate::message::{AddMessage, Message, ModelsMessage};
 
@@ -87,7 +89,11 @@ impl AddState {
 impl Hani {
     /// What a picture of a model is asked for with.
     pub(super) fn asking(&self) -> Asking {
-        Asking { room: self.read_room(), beside: self.makings.beside }
+        Asking {
+            room: self.read_room(),
+            beside: self.makings.beside,
+            holding: self.inserts.lent.clone(),
+        }
     }
 
     /// The place for a picture of `name` came into view, and there is none.
@@ -105,9 +111,10 @@ impl Hani {
         if in_hand.is_none() && wanted.is_empty() && under_way.is_none() {
             return None;
         }
-        let room = self.read_room();
+        let asking = self.asking();
+        let room = asking.room;
         // Made or refused meanwhile, by a set-down or by a file taken in.
-        self.makings.wanted.retain(|name| models::is_yet_to_be_made(*name, room));
+        self.makings.wanted.retain(|name| models::is_yet_to_be_made(*name, &asking));
         let next = in_hand.or_else(|| self.makings.wanted.first().copied());
         if let Some(under_way) = &self.makings.under_way {
             if next == Some(under_way.name) {
@@ -126,7 +133,11 @@ impl Hani {
         let begun = long_work::beside_the_window(move || {
             let made = models::made_ready(name, Fineness::Preview, room, telling.whole());
             // Nobody waits for one that was ended.
-            let _ = say.send(made.map(drop).map_err(|refused| refused.why));
+            let _ = say.send(match made {
+                Ok(Some(ready)) => Ok(ready),
+                Ok(None) => Err("its making was ended".to_string()),
+                Err(refused) => Err(refused.why),
+            });
         });
         if !begun {
             let why = "no thread could be started".to_string();
@@ -138,18 +149,35 @@ impl Hani {
     }
 
     /// A model was made ready, or could not be.
-    pub(super) fn model_made(&mut self, name: MapName, number: u64, made: Result<(), String>) {
+    pub(super) fn model_made(
+        &mut self,
+        name: MapName,
+        number: u64,
+        made: Result<Arc<Ready>, String>,
+    ) {
         if self.makings.under_way.take_if(|under_way| under_way.number == number).is_none() {
             return;
         }
-        self.makings.wanted.retain(|wanted| *wanted != name);
-        if self.inserts.waits_for() != Some(name) {
+        // Another by now, or over the ceiling: still wanted, and begun again.
+        let ceiling = self.read_room().ceiling();
+        if made.as_ref().is_ok_and(|ready| !ready.is_still(name, ceiling)) {
             return;
         }
+        self.makings.wanted.retain(|wanted| *wanted != name);
+        let waits = self.inserts.waits_for() == Some(name);
         match made {
-            Ok(()) => {
-                // Not here is one thrown away since: begun again.
-                self.inserts.lent = models::held(name, self.read_room());
+            Ok(ready) if !waits => self.picture_while_it_is_there(name, ready),
+            Err(_) if !waits => {}
+            made => self.what_waits_was_made(name, made),
+        }
+    }
+
+    /// The model kept as `name`, which is in hand and waits, is ready; or it
+    /// cannot be, and is put away again with the reason.
+    fn what_waits_was_made(&mut self, name: MapName, made: Result<Arc<Ready>, String>) {
+        match made {
+            Ok(ready) => {
+                self.inserts.lent = Some(ready);
                 self.refresh_turn_picture();
             }
             Err(why) => {
@@ -157,13 +185,57 @@ impl Hani {
                 let before = self.makings.before.take();
                 let before = before.filter(|what| self.inserts.group_holds(*what));
                 self.add_changed(AddMessage::Chosen(before));
+                // That one was refused too, where it is made at once.
+                if !self.makings.beside && self.inserts.waits_for() == Some(name) {
+                    self.add_changed(AddMessage::Chosen(None));
+                }
                 self.say(format!("{}: {why}", name.as_str()));
+            }
+        }
+    }
+
+    /// The library was read again, and the name of the model in hand may find
+    /// another file, or none: it is taken up again, as a press would make it,
+    /// and one that is what it was stays in hand.
+    pub(super) fn take_the_model_up_again(&mut self) {
+        // What is being made may be of the file from before. If it is wanted
+        // still, it is begun again after this message.
+        if let Some(under_way) = self.makings.under_way.take() {
+            under_way.progress.stop();
+        }
+        let Some(Insert::Model(name)) = self.inserts.what else {
+            return;
+        };
+        let room = self.read_room();
+        if self.inserts.lent.as_ref().is_some_and(|ready| ready.is_still(name, room.ceiling())) {
+            return;
+        }
+        self.inserts.lent = None;
+        if !self.makings.beside {
+            let made = models::ready(name, Fineness::Preview, room);
+            self.what_waits_was_made(name, made);
+        }
+    }
+
+    /// `ready`, the model kept as `name`, was made for its pictures. One too
+    /// large to be kept is gone before the next view draws them, so they are
+    /// drawn now.
+    fn picture_while_it_is_there(&self, name: MapName, ready: Arc<Ready>) {
+        if !models::is_yet_to_be_made(name, &self.asking()) {
+            return;
+        }
+        let asking = Asking { holding: Some(ready), ..self.asking() };
+        let model = Model::Kept(name);
+        let _ = self.model_picture_of(model, &asking);
+        for (preset, _) in self.studio.presets.palette() {
+            if preset.add.and_then(|setup| Model::of_kind(setup.what)) == Some(model) {
+                let _ = self.tile_picture_of(preset, &asking);
             }
         }
     }
 }
 
-fn made(name: MapName, number: u64, made: Result<(), String>) -> Message {
+fn made(name: MapName, number: u64, made: Result<Arc<Ready>, String>) -> Message {
     Message::Models(ModelsMessage::Made { name, number, made })
 }
 

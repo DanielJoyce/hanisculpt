@@ -4,6 +4,7 @@
 //! keeps, open, import, save and its check, export and the slicer. Moved
 //! out of `app.rs` (issue 189).
 
+use super::read_room::ReadRoom;
 use super::*;
 
 /// How often a mesh is made into a body at most, for one that comes to more
@@ -12,8 +13,10 @@ const TRIES: usize = 4;
 
 /// The mesh of a file made into a body, for the document that is to be it:
 /// what an import does off the thread that draws. It is made at the size that
-/// suits the mesh, or at the finest that keeps to `ceiling` bytes.
-/// `voxel_size` is the document's, for a mesh that suggests none.
+/// suits the mesh, or at the finest that keeps to what `room` has for a body:
+/// the ceiling, beside the `pictures` held in bytes that stay, and what the
+/// machine can spare now (`app/read_room.rs`). `voxel_size` is the document's,
+/// for a mesh that suggests none.
 ///
 /// What a size comes to is worked out from the mesh's surface before it is
 /// made, and is a guess: one that comes to more is made again, coarser by the
@@ -22,12 +25,16 @@ const TRIES: usize = 4;
 pub(super) fn mesh_to_import(
     path: std::path::PathBuf,
     voxel_size: f32,
-    ceiling: u64,
+    room: ReadRoom,
+    pictures: u64,
 ) -> Result<crate::message::Imported, hani_core::import::ImportError> {
     use hani_core::voxelise::{VoxeliseOptions, voxel_for_mesh, voxelise};
     let started = Instant::now();
     // A file picked in a browser is held by name. See `files.rs`.
     let mesh = crate::files::read_mesh(&path)?;
+    // Asked once the mesh is held, which is out of the machine's answer then,
+    // and once: a body made is out of it too.
+    let most = room.for_a_body_beside(pictures);
     // Measured on the mesh, because by the time there is a volume the mesh is
     // gone and its bounding box has been centred on the origin -- which
     // destroys the one tell there is.
@@ -38,7 +45,7 @@ pub(super) fn mesh_to_import(
     // runs is not competing with the one being built. An import that JOINS a
     // document has to pass the pool's watermark here instead, or the two will
     // overflow it between them with nothing reporting it.
-    let options = VoxeliseOptions::at(voxel_size).within(ceiling);
+    let options = VoxeliseOptions::at(voxel_size).within(most);
     // Asked of the MESH, not of the document. The document's size is whatever
     // the last thing on screen was built at -- 0.25 mm for the starting ball --
     // and inheriting it meant a three million triangle model was voxelised at
@@ -48,10 +55,10 @@ pub(super) fn mesh_to_import(
     let (mut volume, mut report) = voxelise(&mesh, &options)?;
     for _ in 1..TRIES {
         let bytes = hani_core::project::charged_body(&volume).total();
-        if bytes <= ceiling {
+        if bytes <= most {
             break;
         }
-        let over = bytes as f64 / ceiling.max(1) as f64;
+        let over = bytes as f64 / most.max(1) as f64;
         options.voxel_size = volume.voxel_size() * over.sqrt() as f32 * 1.03;
         // Let go first: there is room for one of them.
         drop(volume);
@@ -547,12 +554,24 @@ impl Hani {
                 return Err(NotOpened::Unopenable);
             }
         };
-        self.read_room().read(&mut reader, length).map_err(|refused| {
+        let mut read = self.read_room().read(&mut reader, length);
+        // Before it is refused for what the machine has left, what is kept
+        // here only to save its making is let go, and it is tried once more,
+        // held to no less than there was and what came free.
+        if let Some(spare) =
+            read.as_ref().err().and_then(super::read_room::Refusal::held_by_the_machine)
+            && let freed @ 1.. = super::read_room::let_what_is_kept_go()
+            && let Ok((mut reader, length)) = crate::files::open(path)
+        {
+            let room = self.read_room().with_at_least(spare.saturating_add(freed));
+            read = room.read(&mut reader, length);
+        }
+        read.map_err(|refused| {
             // The message says what was expected as well as what was found,
             // because "a file from a different build" and "a partial
             // download" look identical without it.
             let no_room = refused.limit();
-            let in_hand = no_room.map_or(0, |_| hani_core::project::charged(&self.doc));
+            let in_hand = no_room.map_or(0, |_| self.charged());
             let why = refused.words_beside(in_hand);
             self.status = format!("could not read {}: {why}", crate::files::shown_path(path));
             if let Some(limit) = no_room {
@@ -598,9 +617,12 @@ impl Hani {
     /// is past the memory ceiling: Save would refuse it, and the one in hand
     /// would be gone for it (issue 607). It was made to fit the ceiling by an
     /// estimate ([`mesh_to_import`]), so this is for where that fell short, or
-    /// the ceiling was lowered meanwhile.
+    /// the ceiling was lowered meanwhile. What the machine can spare is not
+    /// asked again: the body is held by now, and to refuse it would spare
+    /// nothing that taking it in does not.
     pub(super) fn no_room_to_import(&self, imported: &crate::message::Imported) -> Option<String> {
         let bytes = hani_core::project::charged_body(&imported.volume).total();
+        let bytes = bytes.saturating_add(self.pictures_held());
         (bytes > self.ceiling).then(|| {
             // "could not" is what the header colours a refusal by.
             format!(

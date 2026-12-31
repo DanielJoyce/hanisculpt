@@ -95,8 +95,9 @@ impl Hani {
         let Some((low, high)) = volume.world_bounds() else {
             return Err("there is nothing in this body to move".to_string());
         };
-        // Undo is held to what an entry holds, and the ceiling to what the
-        // document is charged (issue 607).
+        // Undo is held to what an entry holds, which is what it counts its own
+        // by (`Entry::reclaim_bytes`), and the ceiling to what the document is
+        // charged (issue 607).
         let resident = volume.stats().resident_bytes;
         let entry_bytes = size_of::<hani_core::Volume>() + resident;
 
@@ -127,7 +128,7 @@ impl Hani {
         let Some(past) = self.room().past_the_ceiling(bytes) else {
             return Ok(());
         };
-        let over = past.bytes as f64 / past.ceiling.max(1) as f64;
+        let over = self.room().times_over((self.bodies_charged() + bytes) as f64);
         Err(format!(
             "moving {what} needs about {} while the gizmo is up, against a {:.0} ceiling; {:.3} \
              mm is the finest voxel that would fit",

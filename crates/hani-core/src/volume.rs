@@ -28,8 +28,9 @@ pub use settled::Settled;
 // Which bricks of a box an edit opens, for the field, the mask and the paint
 // alike. See `volume/plan.rs`.
 pub(crate) mod plan;
+pub(crate) use plan::Visit;
 pub use plan::{BrickPreview, BrickVerdict};
-use plan::{PARALLEL_VOXEL_THRESHOLD, Plan, Visit};
+use plan::{PARALLEL_VOXEL_THRESHOLD, Plan};
 
 // What a write changed of a brick, which is what is marked for the remesh.
 // See `volume/altered.rs`.
@@ -1422,6 +1423,7 @@ impl Volume {
     /// `mask` is a parameter and never `self.mask`, which is what lets this
     /// iterate one field while dirtying the volume that is about to hold it.
     fn mark_mask_bricks_dirty(&mut self, mask: &MaskField) {
+        self.dirty.expect(mask.brick_coords().len());
         for coord in mask.brick_coords() {
             self.dirty.mesh_alone(coord.origin(), coord.max_voxel());
         }
@@ -1542,6 +1544,25 @@ impl Volume {
     pub(crate) fn duplicated_as_seen(&self) -> Volume {
         let mut copy = self.duplicated(IVec3::ZERO);
         copy.layers.put_together_as(&self.layers);
+        copy
+    }
+
+    /// [`Volume::duplicated_as_seen`] to be gone on with where this one is:
+    /// the relief its films are put together from is shared with it, and
+    /// marked is only what is still to be put together here. Nothing is put
+    /// together for it, and so nothing kept that this body does not keep too.
+    pub(crate) fn duplicated_to_go_on(&self) -> Volume {
+        let mut copy = self.duplicated_as_seen();
+        copy.dirty = self.dirty.to_put_together();
+        // Unless a layer reads the shape there is no film to put together.
+        if self.layers_read_the_shape() {
+            copy.field_generation = self.field_generation;
+            copy.field_touched = self.field_touched.clone();
+            copy.relief = self.relief.for_a_copy(self.pooling_reach);
+            for coord in self.relief.films_waiting() {
+                copy.dirty.brick_alone(coord);
+            }
+        }
         copy
     }
 
@@ -2033,6 +2054,7 @@ impl Volume {
     /// This is a load time operation, used after seeding or opening a model.
     /// It is proportional to the whole volume and so must never run per frame.
     pub fn mark_everything_dirty(&mut self) {
+        self.dirty.expect(self.bricks.len());
         for coord in self.bricks.keys() {
             self.dirty.unwritten(coord.origin(), coord.max_voxel());
         }
@@ -2414,6 +2436,37 @@ impl Volume {
     ) {
         let (none, given) = (Settled::NONE, Some(&leave as &Leave<'_>));
         self.edit_voxels_skipping(v_min, v_max, 0, use_mask, none, given, decide, edit);
+    }
+
+    /// [`Volume::edit_voxels_since`] of the bricks `visits` lists, strictly
+    /// ascending in z, y and x, for an edit that has worked out for itself
+    /// which it may change and where in each. `asked` is about how many voxels
+    /// that is, or how many times one is asked of something, which says
+    /// whether it is worth the other cores.
+    ///
+    /// For an edit whose bricks lie along a line, where a plan of the box they
+    /// are in is a plan of the empty space beside it.
+    pub(crate) fn edit_visits_since(
+        &mut self,
+        visits: &[Visit],
+        asked: i64,
+        leave: impl Fn(BrickCoord, Held<'_>, &mut [u32; BRICK_DIM * BRICK_DIM]) + Sync,
+        edit: &impl VoxelEdit,
+    ) {
+        let _visiting = tally::during(Part::Visiting(Grid::Field));
+        let mut taken = std::mem::take(&mut self.scratch.taken);
+        let mask = std::mem::take(&mut self.mask);
+        let skips = Skips::Given(&leave);
+        #[cfg(test)]
+        let skips = if settled::off() { Skips::None } else { skips };
+        let pass = Pass { edit, voxel_size: self.voxel_size, mask: Some(&mask), skips, ball: None };
+        if asked >= PARALLEL_VOXEL_THRESHOLD {
+            self.edit_planned_across_cores(visits, &mut taken, &pass);
+        } else {
+            self.edit_planned_on_one_core(visits, &pass);
+        }
+        self.mask = mask;
+        self.scratch.taken = taken;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2987,17 +3040,17 @@ impl Volume {
                     // back too.
                     let altered = Altered::of_field(coord, bricks.get(&coord), prior.as_ref());
                     match (prior, bricks.get_mut(&coord)) {
-                        (Some(Brick::Dense(was)), Some(brick @ Brick::Dense(_))) => {
+                        (Some(Brick::Dense(was)), Some(Brick::Dense(voxels))) => {
                             // The very voxels the record holds, or a copy of
                             // them that nothing has changed.
                             if altered.is_none() {
                                 continue;
                             }
-                            // Into the 128 KB it has, with no new ones. A
-                            // share of the record's was tried, and the next
-                            // edit then allocates every brick again.
-                            brick.open().copy_from_slice(was.as_slice());
-                            tally::copied(|| size_of_val(was.as_slice()));
+                            // Into the 128 KB it has, with no new ones, unless
+                            // a copy of the body shares them. A share of the
+                            // record's every time was tried, and the next edit
+                            // then allocates every brick again.
+                            voxels.put_back(was);
                         }
                         (Some(was), _) => {
                             bricks.insert(coord, was.clone());
@@ -3300,6 +3353,12 @@ impl Volume {
             Some(Brick::Uniform(value)) => Some(*value),
             Some(Brick::Dense(_)) => None,
         }
+    }
+
+    /// Room for `count` more bricks, taken at once: a map grown as they come
+    /// is held twice over at its last doubling.
+    pub(crate) fn expect_bricks(&mut self, count: usize) {
+        self.bricks.reserve(count);
     }
 
     /// Put a brick in directly. Used when building a volume from another one.
