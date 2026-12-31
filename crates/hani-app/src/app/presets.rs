@@ -54,19 +54,21 @@
 //!
 //! **A setting this module cannot make sense of is left at its default and
 //! the rest of the line is kept**, and a number out of range is brought
-//! into it. A file whose first line of settings is not `format = 1` is of
-//! another version, or no brush file: it is not read, the status line says
-//! so, and it is not written over. The file is the user's to edit by hand, and the failure worth
+//! into it. The file is the user's to edit by hand, and the failure worth
 //! avoiding is a typo in one setting throwing away a brush, or a typed
 //! `size:900` costing a second a stamp.
+//!
+//! A file whose first line of settings is not `format = 1` is of another
+//! version, or no brush file: it is not read, the status line says so, and it
+//! is not written over.
 //!
 //! # What a brush does not hold
 //!
 //! * **A stamp picture's file.** A brush kept with one of the user's own
 //!   pictures names it, and the picture is kept beside the brushes, as a
 //!   map is (`app/brush_pictures.rs`). The pictures that come with the
-//!   application are held by name too. Only a brush written by hand, or
-//!   from before pictures were kept, says "the picture in hand".
+//!   application are held by name too. Only a brush written by hand says
+//!   "the picture in hand".
 //! * **The paint brush's colour and touch**, which belong to the paint
 //!   rack.
 
@@ -1072,6 +1074,7 @@ impl Presets {
 
     /// These brushes, as a file's: a name used twice is one brush, the
     /// later line's.
+    #[cfg(test)]
     fn of(brushes: Vec<Preset>) -> Self {
         let mut presets = Self::default();
         for preset in brushes {
@@ -1097,15 +1100,7 @@ impl Presets {
 
     /// The text of a file that holds these brushes.
     pub fn to_config(&self) -> String {
-        let mut text = format!(
-            "# A HaniSculpt brush: its name, then its settings.\n\
-             # Safe to edit by hand, and to hand to somebody else.\n\
-             {FORMAT_KEY} = {FORMAT}\n",
-        );
-        for preset in &self.list {
-            text.push_str(&preset.line());
-        }
-        text
+        config_of(&self.list)
     }
 
     /// Keep a brush: in place of the one with its name, or where its name
@@ -1217,12 +1212,26 @@ const FORMAT: u32 = 1;
 /// files (`settings.rs`). A brush may have the name: it is not the first.
 const FORMAT_KEY: &str = "format";
 
+/// The text of a file that holds `brushes`, in that order.
+fn config_of(brushes: &[Preset]) -> String {
+    let mut text = format!(
+        "# A HaniSculpt brush: its name, then its settings.\n\
+         # Safe to edit by hand, and to hand to somebody else.\n\
+         {FORMAT_KEY} = {FORMAT}\n",
+    );
+    for preset in brushes {
+        text.push_str(&preset.line());
+    }
+    text
+}
+
 /// Why a brush file is not read, said after its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Unread {
-    /// Its `format` is a later build's, or is no number.
+    /// Its `format` is a later build's.
     Newer,
-    /// Its first entry is no `format` line, or an older build's.
+    /// Its first entry is no `format` line, or one that is no number or an
+    /// older build's.
     NotOurs,
     /// It is not text, or could not be opened.
     Failed(String),
@@ -1246,8 +1255,8 @@ pub(super) fn brushes_of(text: &str) -> Result<Vec<Preset>, Unread> {
         entries.next().filter(|(key, _)| *key == FORMAT_KEY).ok_or(Unread::NotOurs)?;
     match format.parse::<u32>() {
         Ok(FORMAT) => Ok(brushes(entries).collect()),
-        Ok(older) if older < FORMAT => Err(Unread::NotOurs),
-        _ => Err(Unread::Newer),
+        Ok(newer) if newer > FORMAT => Err(Unread::Newer),
+        _ => Err(Unread::NotOurs),
     }
 }
 
@@ -1324,20 +1333,23 @@ fn strike_but(directory: &Path, name: &str, kept: Option<&Path>) -> Result<(), S
             continue;
         }
         // One that is not read is not written over.
-        let Ok(held) = read(&file) else {
+        let Ok(mut held) = read(&file) else {
             continue;
         };
-        let mut held = Presets::of(held);
-        if held.remove(name).is_none() {
+        // Every other brush of the file, though it has more than the palette
+        // shows ([`MAX_PRESETS`]).
+        let all = held.len();
+        held.retain(|preset| preset.name != name);
+        if held.len() == all {
             continue;
         }
-        if held.list.is_empty() {
+        if held.is_empty() {
             std::fs::remove_file(&file).map_err(|why| {
                 let called = file.file_name().unwrap_or_default().to_string_lossy();
                 format!("could not take away {called}: {why}")
             })?;
         } else {
-            crate::files::write_replacing(&file, held.to_config().as_bytes())?;
+            crate::files::write_replacing(&file, config_of(&held).as_bytes())?;
         }
     }
     Ok(())
@@ -1935,7 +1947,7 @@ mod tests {
         let directory = Scratch::new("brush-not-read");
         let foreign: [(&str, &[u8], &str); 5] = [
             ("crease.brush", b"format = 2\nCrease = shape:Clay\n", "is from a newer version"),
-            ("b.brush", b"format = soon\nCrease = brush:Clay\n", "is from a newer version"),
+            ("b.brush", b"format = soon\nCrease = brush:Clay\n", "does not begin with format = 1"),
             ("c.brush", b"Crease = brush:Clay\n", "does not begin with format = 1"),
             ("d.brush", b"Crease = brush:Clay\nformat = 1\n", "does not begin with format = 1"),
             ("e.brush", &[0xff, 0xfe, 0x00], "could not be read: "),
@@ -1955,6 +1967,26 @@ mod tests {
             std::fs::remove_file(directory.join(name)).expect("the fixture's own");
         }
         assert_eq!(Presets::load_from(Some(&*directory)), Presets::default());
+    }
+
+    /// A pack of more brushes than the palette shows loses the one that is
+    /// forgotten, or kept again in a file of its own, and no other. It was cut
+    /// to as many as the palette shows.
+    #[test]
+    fn a_long_pack_loses_one_brush_and_no_more() {
+        let directory = Scratch::new("brush-long-pack");
+        let file = directory.join("pack.brush");
+        let named = |at: usize| format!("Pack {at:02}");
+        let pack: Vec<Preset> =
+            (0..MAX_PRESETS + 6).map(|at| Preset::plain(&named(at)).settled()).collect();
+        std::fs::write(&file, config_of(&pack)).expect("writing");
+        strike(&directory, &named(3)).expect("forgetting");
+        write_in(&directory, &Preset::plain(&named(5))).expect("keeping");
+        let left = read(&file).expect("a pack");
+        let gone = [named(3), named(5)];
+        let expected: Vec<Preset> =
+            pack.into_iter().filter(|preset| !gone.contains(&preset.name)).collect();
+        assert_eq!(left, expected);
     }
 
     /// The heading is the first entry and no other, so a brush may be called

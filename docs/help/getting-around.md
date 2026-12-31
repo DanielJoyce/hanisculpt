@@ -379,10 +379,9 @@ as it was. A number typed and not entered is not in use yet.
 - **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere, on the 3D view or on a control, puts them away, and the control does what it does. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
 - A brush changed from the one on the palette says so beside its name,
   which goes on being the name of the brush *Save* writes over: Draw with
-  *Stamp* turned on is *Draw, changed*.
-  A brush's pattern is its own, and a brush with none is taken up with none.
-  *Save* keeps the change in it, *Save as new…* keeps it under a new name,
-  and *Revert* puts the brush back as it was kept. Most brushes that come
+  *Stamp* turned on is *Draw, changed*. *Save* keeps the change in it,
+  *Save as new…* keeps it under a new name, and *Revert* puts the brush
+  back as it was kept. A brush's pattern is its own, and a brush with none is taken up with none. Most brushes that come
   with the application say nothing of their size or strength, and take up
   the ones in hand. Change either after taking such a brush up and it is a
   change like any other: *Save* gives the brush that size or strength as its

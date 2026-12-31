@@ -280,7 +280,12 @@ impl Hani {
             self.status = status;
         }
         if let Some(unread) = self.studio.presets.unread_said() {
-            self.status = unread;
+            // Beside what the start says already, which is said once: a crash,
+            // a body to recover, a rack that was not read.
+            if !self.status.is_empty() {
+                self.status += "; ";
+            }
+            self.status += &unread;
         }
     }
 

@@ -414,6 +414,27 @@ fn the_application_starts_with_its_brush_as_it_was_saved() {
     assert_eq!((app.brush.radius, save_over(&app).as_deref()), (4.0, Some("Draw")));
 }
 
+/// A brush file that is not read is said at the start and when the brushes
+/// are read again, beside what else there is to say: a crash is said once,
+/// and the notice stood in its place.
+#[test]
+fn an_unread_brush_file_is_said_beside_the_rest() {
+    let mut app = app_of_its_own();
+    save_as(&mut app, "Mine");
+    let kept = app.places.data_file("brushes").expect("a data directory");
+    std::fs::write(kept.join("old.brush"), "Old = brush:Clay\n").expect("writing");
+    let unread = "brushes not read: old.brush does not begin with format = 1";
+    let mut app = app_over(app.places.clone());
+    app.status = "the last session crashed".to_string();
+    app.palette_at_start();
+    assert_eq!(app.status, format!("the last session crashed; {unread}"));
+    app.status.clear();
+    app.palette_at_start();
+    assert_eq!(app.status, unread);
+    studio(&mut app, StudioMessage::BrushesReloaded);
+    assert_eq!(app.status, format!("brushes read again: 1 of your own; {unread}"));
+}
+
 /// A brush whose file says another size since, read again, and one whose
 /// first size is restored: what is in hand is not that, says so, and
 /// Revert takes it up. In hand or put by, and a file opened after it.

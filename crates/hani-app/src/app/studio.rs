@@ -742,9 +742,8 @@ impl Hani {
                 // falloff and strength are set last, when what it is in
                 // hand as is settled.
                 self.retool(|app| app.brush.kind = preset.kind);
-                // The rest through the studio block's own setters, which
-                // is what keeps "amounts of its own or the stamp, not
-                // both" in one place.
+                // The rest over a hand with nothing in it, so that no brush
+                // is left with what the one before it had.
                 self.studio.put_away();
                 self.set_up_as(preset.setup);
                 // The picture, for the stamp or for the tip: one of the
