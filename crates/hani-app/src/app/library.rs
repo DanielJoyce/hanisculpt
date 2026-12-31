@@ -66,7 +66,7 @@ pub use index::{Item, Kind};
 
 use crate::app::MapName;
 use crate::sha256::Hash;
-use doubts::Doubts;
+use doubts::{Doubts, Stamp};
 use index::Index;
 
 /// The library's directory, under the data directory.
@@ -208,10 +208,14 @@ impl Located {
         if self.doubts.is_refused(self.hash) {
             return Err(format!("{} was refused", self.label.as_str()));
         }
-        let bytes = self.at.bytes().inspect_err(|_| self.refuse())?;
-        if matches!(self.at, Where::File(_)) {
-            self.doubts.hash_beside(self.hash, bytes.clone());
-        }
+        let Where::File(path) = &self.at else {
+            return self.at.bytes();
+        };
+        // Before it is read: one written while it was is another.
+        let stamp = Stamp::of(path).map_err(|why| format!("{}: {why}", path.display()));
+        let read = stamp.and_then(|stamp| Ok((stamp, self.at.bytes()?)));
+        let (stamp, bytes) = read.inspect_err(|_| self.refuse())?;
+        self.doubts.hash_beside(self.hash, path, stamp);
         Ok(bytes)
     }
 
@@ -220,7 +224,7 @@ impl Located {
     pub fn is_in_doubt(&self, wanted: Wanted) -> bool {
         match wanted {
             Wanted::InHand => self.doubts.is_any(self.hash),
-            Wanted::ByAView => self.doubts.is_refused(self.hash),
+            Wanted::ByAView => self.doubts.is_to_be_read_again(self.hash),
         }
     }
 
@@ -228,6 +232,14 @@ impl Located {
     pub fn refuse(&self) {
         self.doubts.refuse(self.hash);
     }
+}
+
+/// What a picture is made of: another item, or the same one put right since,
+/// is another picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    hash: Hash,
+    times_put_right: u64,
 }
 
 /// Where an item's bytes come from as it is taken in.
@@ -535,9 +547,10 @@ impl Library {
 
     /// Which item of `kind` a picture of `name` is of: none if there is none,
     /// or its file was refused.
-    pub fn to_show(&self, kind: Kind, name: MapName) -> Option<Hash> {
+    pub fn to_show(&self, kind: Kind, name: MapName) -> Option<Shown> {
         let hash = self.find(kind, name)?.hash;
-        (!self.doubts.is_refused(hash)).then_some(hash)
+        let times_put_right = self.doubts.times_put_right(hash);
+        (!self.doubts.is_refused(hash)).then_some(Shown { hash, times_put_right })
     }
 
     /// Wait until what the views read is hashed.
@@ -550,6 +563,12 @@ impl Library {
     #[cfg(test)]
     pub fn hash_nothing_beside(&self) {
         self.doubts.hash_nothing();
+    }
+
+    /// Hash what the views read here and now, and nothing after it.
+    #[cfg(test)]
+    pub fn hash_now(&self) {
+        self.doubts.hash_now();
     }
 
     /// Sweep away what an interruption left in `items`: a file nothing

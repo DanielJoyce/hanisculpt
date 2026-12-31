@@ -398,11 +398,33 @@ fn what_a_view_reads_is_hashed_after_it() {
     assert!(located.bytes_for(Wanted::ByAView).is_err(), "a view tries a refused file again");
     library.take_in(Kind::Height, name("Long"), &was, "png").unwrap();
     assert_eq!(doubted(), [false, false]);
-    assert_eq!(library.to_show(Kind::Height, name("Long")), Some(located.hash));
+    assert!(library.to_show(Kind::Height, name("Long")).is_some_and(|it| it.hash == located.hash));
 
     std::fs::remove_file(path).unwrap();
     assert!(located.bytes_for(Wanted::ByAView).is_err());
     assert_eq!(doubted(), [true, true], "every view looks for a file that is gone");
+}
+
+/// The files a view reads wait to be hashed as paths: none of their bytes are
+/// kept for it, however many files there are.
+#[test]
+fn what_waits_to_be_hashed_holds_no_file() {
+    let scratch = Scratch::new("what-waits");
+    let mut library = Library::open(scratch.library());
+    library.doubts.hash_nothing();
+    let mut read = Vec::new();
+    for which in 0..24_u8 {
+        let called = name(&format!("Many {which}"));
+        library.take_in(Kind::Height, called, &[which; 1000], "png").unwrap();
+        let located = library.locate(Kind::Height, called).unwrap();
+        read.push((located.bytes_for(Wanted::ByAView).unwrap(), located));
+    }
+    let held = read.iter().filter(|(bytes, _)| Arc::strong_count(bytes) > 1);
+    assert_eq!(held.map(|(bytes, _)| bytes.len()).sum::<usize>(), 0, "bytes held");
+    let doubted = || read.iter().filter(|(_, it)| it.is_in_doubt(Wanted::InHand)).count();
+    assert_eq!(doubted(), 24);
+    library.doubts.hash_now();
+    assert_eq!(doubted(), 0);
 }
 
 /// The folders used before, with a brush file naming what is in them.

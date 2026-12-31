@@ -5,6 +5,7 @@
 
 use hani_core::testing::Scratch;
 use iced::widget::image::Handle;
+use proptest::prelude::*;
 
 use super::adding::{Insert, Kind, Setup};
 use super::cache::Cache;
@@ -311,23 +312,18 @@ fn a_changed_file_leaves_the_palette_and_comes_back_taken_in_again() {
         let hash = crate::sha256::Hash::of(&files[0]);
         let file = format!("library/items/{}.{extension}", hash.hex());
         std::fs::write(scratch.join(&file), &files[1]).expect("changed");
-        let read_anew = |app: &Hani| {
-            brush_pictures::forget_kept();
-            maps::forget_kept();
-            app.pictures.forget_the_library();
-        };
         read_anew(&app);
         drop(app.view());
         library::library().wait_until_hashed();
         let without = tile(&app);
-        assert_ne!(pixels_of(&without), pixels_of(&right), "{file}: the changed file's");
+        assert!(pixels_of(&without) != pixels_of(&right), "{file}: the changed file's");
         drop(app.view());
         assert_eq!(tile(&app).id(), without.id(), "{file}: drawn again at every view");
         update(&mut app, choose.clone());
         assert!(app.status.contains("changed on the disk"), "{file}: {}", app.status);
 
         assert_eq!(taken_in(&mut app, is_map), name);
-        assert_eq!(pixels_of(&tile(&app)), pixels_of(&right), "{file}: added again");
+        assert!(pixels_of(&tile(&app)) == pixels_of(&right), "{file}: added again");
         app.status.clear();
         update(&mut app, choose.clone());
         assert!(!app.status.contains("changed on the disk"), "{file}: {}", app.status);
@@ -340,7 +336,7 @@ fn a_changed_file_leaves_the_palette_and_comes_back_taken_in_again() {
         drop(app.view());
         update(&mut app, choose);
         assert!(app.status.contains("changed on the disk"), "{file}: {}", app.status);
-        assert_eq!(pixels_of(&tile(&app)), pixels_of(&without), "{file}: refused in hand");
+        assert!(pixels_of(&tile(&app)) == pixels_of(&without), "{file}: refused in hand");
 
         // Another file under its name is another picture.
         let other = if is_map {
@@ -352,6 +348,171 @@ fn a_changed_file_leaves_the_palette_and_comes_back_taken_in_again() {
         let other = pixels_of(&tile(&app));
         assert!(other != pixels_of(&right) && other != pixels_of(&without), "{file}: another");
         library::read_again();
+    }
+}
+
+/// Everything read of the library's files and drawn of them is made again.
+fn read_anew(app: &Hani) {
+    brush_pictures::forget_kept();
+    maps::forget_kept();
+    app.pictures.forget_the_library();
+}
+
+/// Write the file at `path`, `at` so many seconds: two writings are told apart
+/// however near they were.
+fn written(path: &std::path::Path, bytes: &[u8], at: u64) {
+    std::fs::write(path, bytes).expect("written");
+    let file = std::fs::File::options().write(true).open(path).expect("opened");
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at);
+    file.set_modified(at).expect("a time");
+}
+
+/// A tile drawn of a changed file that was not hashed yet does not outlast the
+/// file: added again, or put back by the other program and then chosen or found
+/// right beside the window, its brush has its own picture again.
+#[test]
+fn a_tile_of_a_changed_file_goes_when_the_item_is_put_right() {
+    #[derive(Debug, Clone, Copy)]
+    enum PutRight {
+        AddedAgain,
+        BackAndChosen,
+        BackAndHashed,
+    }
+    use PutRight::{AddedAgain, BackAndChosen, BackAndHashed};
+    let (scratch, mut app) = at_the_palette_of_files("put-right");
+    library::library().hash_nothing_beside();
+    let ways = [AddedAgain, BackAndChosen, BackAndHashed];
+    let each = [false, true].into_iter().flat_map(|is_map| ways.map(|way| (is_map, way)));
+    for (which, (is_map, way)) in each.enumerate() {
+        let [was, now] = [which, which + 9]
+            .map(|which| if is_map { a_wide_map(which, 65) } else { a_picture_file(which, 64) });
+        let take_in = || {
+            if is_map {
+                maps::take_in(&format!("right {which}.exr"), &was).expect("a map")
+            } else {
+                brush_pictures::take_in(&format!("right {which}.png"), &was).expect("one").0
+            }
+        };
+        let name = take_in();
+        let (brush, choose) = if is_map {
+            let of = MapOf::Named(name);
+            (a_brush_of(of), Message::Add(AddMessage::Chosen(Some(Insert::Map(of)))))
+        } else {
+            (a_brush_of_picture(name), Message::Studio(StudioMessage::OwnPictureChosen(name)))
+        };
+        let tile = |app: &Hani| pixels_of(&app.tile_picture(&brush).handle);
+        let right = tile(&app);
+        let extension = if is_map { "exr" } else { "png" };
+        let hash = crate::sha256::Hash::of(&was).hex();
+        let path = scratch.join(format!("library/items/{hash}.{extension}"));
+
+        written(&path, &now, 1);
+        read_anew(&app);
+        assert!(tile(&app) != right, "{way:?}, map {is_map}: the changed file's");
+        match way {
+            AddedAgain => assert_eq!(take_in(), name),
+            BackAndChosen => {
+                written(&path, &was, 2);
+                app.status.clear();
+                update(&mut app, choose);
+                assert!(!app.status.contains("changed"), "{way:?}: {}", app.status);
+            }
+            BackAndHashed => {
+                written(&path, &was, 2);
+                library::library().hash_now();
+            }
+        }
+        assert!(tile(&app) == right, "{way:?}, map {is_map}: put right");
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    /// The file written by another program, as it was taken in or not.
+    Written {
+        right: bool,
+    },
+    /// One of two tiles of the item comes into sight.
+    Viewed(usize),
+    /// What waits is hashed.
+    Hashed,
+    Chosen,
+    AddedAgain,
+    /// The picture read is let go for room, and with it a tile or none.
+    LetGo(Option<usize>),
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        3 => any::<bool>().prop_map(|right| Step::Written { right }),
+        4 => (0..2_usize).prop_map(Step::Viewed),
+        2 => Just(Step::Hashed),
+        1 => Just(Step::Chosen),
+        1 => Just(Step::AddedAgain),
+        2 => proptest::option::of(0..2_usize).prop_map(Step::LetGo),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
+
+    /// Whatever another program does to an item's file and whenever it is
+    /// hashed: what is taken in hand is the item, and once what was read is
+    /// hashed, no tile is of anything else.
+    #[test]
+    fn a_changed_file_is_never_had_and_is_not_shown_for_long(
+        steps in proptest::collection::vec(step(), 1..24),
+    ) {
+        let scratch = Scratch::new("in-any-order");
+        *library::library() = library::Library::open(scratch.join("library"));
+        library::library().hash_nothing_beside();
+        brush_pictures::forget_kept();
+        let [is, is_not] = [3, 4].map(|which| a_picture_file(which, 8));
+        let (name, right) = brush_pictures::take_in("one.png", &is).expect("a picture");
+        let hash = crate::sha256::Hash::of(&is).hex();
+        let path = scratch.join(format!("library/items/{hash}.png"));
+        // As `Tiles` keeps one: by what is to be shown, and what it was then.
+        let mut tiles = [None, None];
+        let view = |tile: &mut Option<_>| {
+            let shown = library::library().to_show(library::Kind::Height, name);
+            if tile.as_ref().is_none_or(|(was, _)| *was != shown) {
+                *tile = Some((shown, brush_pictures::alpha(name).ok()));
+            }
+        };
+        let mut file_is_right = true;
+        for (at, step) in steps.into_iter().enumerate() {
+            match step {
+                Step::Written { right } => {
+                    written(&path, if right { &is } else { &is_not }, at as u64);
+                    file_is_right = right;
+                }
+                Step::Viewed(tile) => view(&mut tiles[tile]),
+                Step::Hashed => library::library().hash_now(),
+                Step::Chosen => match brush_pictures::found(name) {
+                    Ok((_, had)) => prop_assert!(had == right, "another was taken in hand"),
+                    Err(why) => prop_assert!(!file_is_right, "refused: {why}"),
+                },
+                Step::AddedAgain => {
+                    brush_pictures::take_in("one.png", &is).expect("a picture");
+                    file_is_right = true;
+                }
+                Step::LetGo(tile) => {
+                    brush_pictures::forget_kept();
+                    if let Some(tile) = tile {
+                        tiles[tile] = None;
+                    }
+                }
+            }
+        }
+        // Twice: what was overtaken is read again, and hashed again.
+        for _ in 0..2 {
+            tiles.iter_mut().for_each(view);
+            library::library().hash_now();
+        }
+        tiles.iter_mut().for_each(view);
+        for (_, shown) in tiles.into_iter().flatten() {
+            prop_assert!(shown.is_none_or(|shown| shown == right), "a changed file is shown");
+        }
     }
 }
 

@@ -324,8 +324,9 @@ Nothing breaks when it is gone
 it was taken in is refused as a missing one is, and taken in again it is put
 right. What is taken in hand is checked as it is read, and so is a model
 whatever it is read for. A brush's tile is drawn at once with its picture or map
-as the file is, the file is hashed after it, beside the window, and if it was
-changed the tile is drawn again without it (`app/library/doubts.rs`).
+as the file is, the file is read again and hashed after it, beside the window,
+and if it was changed the tile is drawn again without it, or with it where it was
+put right meanwhile (`app/library/doubts.rs`).
 
 **Not super large.** An exemplar over the limit is refused when it is
 added, with its size and the limit on the status line: 256 MiB for a body's

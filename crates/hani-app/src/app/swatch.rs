@@ -75,7 +75,6 @@ use super::library;
 use super::maps::MapOf;
 use super::models::{Asking, Without};
 use super::presets::{Preset, StampOf};
-use crate::sha256::Hash;
 
 /// How big the slab in a picture is, in voxels, and the shape of the
 /// picture.
@@ -214,7 +213,7 @@ fn alpha_of(picture: StampOf) -> Alpha {
 /// The user's own files a preset's picture is made with, its map, stamp and
 /// tip, by what they are: none for one that is not to be had, and is left out
 /// of the picture ([`alpha_of`], [`stroked`]). Models are [`Without`]'s.
-fn own_files(preset: &Preset) -> [Option<Hash>; 3] {
+fn own_files(preset: &Preset) -> [Option<library::Shown>; 3] {
     let map = match preset.add.map(|setup| setup.what) {
         Some(Kind::Map(MapOf::Named(name))) => Some((library::Kind::Vector, name)),
         _ => None,
@@ -538,7 +537,7 @@ pub(super) struct Tile {
     slab: Arc<FieldRegion>,
     tall: usize,
     handle: Handle,
-    files: [Option<Hash>; 3],
+    files: [Option<library::Shown>; 3],
     without: Option<Without>,
 }
 

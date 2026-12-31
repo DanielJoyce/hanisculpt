@@ -8356,8 +8356,27 @@ runs of each by turns, the middle of 9 views and the least and the most:
 | as the view reads them | 333 (331 to 339) and 336 (333 to 356) | 5.0, 6.1 and 7.2, 7.4 |
 | beside the window | 265 (244 to 271) and 228 (223 to 247) | 6.6, 9.0 and 7.2, 6.5 |
 
-Hashing the 24 alone is 104 to 127 (middles of the same runs). Beside the window it had
-ended when the view had.
+Hashing these 24 pictures alone is 104 to 127 (middles of the same runs). Beside the
+window it had ended when the view of them had.
+
+Large maps are read and drawn faster than they are hashed. What waited was at first the
+bytes read, and is now each file's path: the thread reads it again, a piece at a time.
+One view of 24 brushes, in the test profile, with the machine to itself, three views of
+each and the most of the three (load average 3.8 and 6.4 over 1 and 5 minutes after the
+paths, 3.7 and 4.4 after the bytes):
+
+| 24 files of | In all, MiB | Waiting as bytes, MiB | as paths | Resident after the view, bytes, MiB | paths | The view, bytes, ms | paths |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| maps 2048 a side, not packed | 1153 | 480 | 0 | 729 | 201 | 3159 | 3214 |
+| maps 1024 a side, not packed | 288 | 36 | 0 | 266 | 257 | 1241 | 1218 |
+| the same, packed | 52 | 2 | 0 | 233 | 230 | 2071 | 1993 |
+| pictures 2048 a side | 96 | 4 | 0 | 156 | 157 | 617 | 613 |
+| 16 MiB that is no picture | 384 | 304 | 0 | 462 | 150 | 464 | 382 |
+
+The hashing of the 24 largest maps ended 5.3 s after the view began, 2 s after the view
+did, with either. The first view of the 24 pictures of the table before, one run of
+each: 207 (205 to 244) with the bytes and 206 (204 to 213) with the paths (load average
+5.5 and 6.2).
 
 **Not done:** two maps of the largest kind (330 MiB, by arithmetic) looked at by turns
 are each made again when a brush of theirs is next taken up; their tiles are not.
