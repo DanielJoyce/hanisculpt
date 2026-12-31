@@ -14,7 +14,9 @@ set -uo pipefail
 cargo=${1:-cargo}
 failed=0
 for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
-    rustup target list --installed | grep -qx "$target" || rustup target add "$target" || failed=1
+    # Not `grep -q`: it ends at the first match, and what is still being written
+    # then ends on the closed pipe, which `pipefail` takes for no match.
+    rustup target list --installed | grep -x "$target" >/dev/null || rustup target add "$target" || failed=1
     "$cargo" clippy --workspace --all-targets --target "$target" || failed=1
 done
 exit "$failed"

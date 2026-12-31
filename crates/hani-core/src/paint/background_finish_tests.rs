@@ -221,7 +221,10 @@ fn finishing_the_stamps_works_nothing_out_away_from_them() {
                 assert!(did.rolled > 0, "{before:?}: nothing was counted");
             }
             assert_eq!(volume.relief_asked_for_twice(), 0, "{before:?}");
-            assert!(volume.relief_busy(), "{before:?}: the rest of the body was given up");
+            // What was all sent off may be done by now: that it was not given up
+            // is the test above's, which reads the whole of it in the end.
+            let may_be_done = before == Before::Running;
+            assert!(volume.relief_busy() || may_be_done, "{before:?}: the rest was given up");
         });
     }
 }

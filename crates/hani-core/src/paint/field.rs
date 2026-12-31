@@ -77,10 +77,8 @@ use crate::tally::{self, Grid, Part};
 use crate::volume::corners::{corner_weights, corners_at_cells};
 use crate::volume::kept::KeptBricks;
 use crate::volume::plan::{Plan, Visit};
-use crate::volume::side_write::{GridBrick, Opened, Recorded, write_bricks};
-use crate::volume::{
-    Altered, Bits, BrickPreview, BrickVerdict, Held, Leave, Volume, VolumeStats, voxels,
-};
+use crate::volume::side_write::{GridBrick, Lifted, Opened, Recorded, write_bricks};
+use crate::volume::{Altered, Bits, BrickPreview, BrickVerdict, Held, Volume, VolumeStats, voxels};
 use glam::{IVec3, Vec3};
 
 /// One voxel's paint: sRGB red, green and blue, and coverage.
@@ -357,6 +355,29 @@ impl PaintField {
             self.touch();
         }
         altered
+    }
+
+    /// Lift the brick at `coord` out, for an edit that writes it beside the
+    /// other grids' (`volume/together.rs`) and hands it to
+    /// [`PaintField::put_back`].
+    pub(crate) fn lift(
+        &mut self,
+        recorder: Option<&Recorded<PaintBrick>>,
+        coord: BrickCoord,
+    ) -> Lifted<PaintBrick> {
+        Lifted::out_of(&mut self.bricks, recorder, coord)
+    }
+
+    pub(crate) fn put_back(
+        &mut self,
+        recorder: Option<&mut Recorded<PaintBrick>>,
+        coord: BrickCoord,
+        lifted: Lifted<PaintBrick>,
+    ) {
+        if lifted.changed() {
+            self.touch();
+        }
+        lifted.put_back(&mut self.bricks, recorder, coord);
     }
 
     /// `Some(rgba)` when every voxel of the brick at `coord` holds `rgba`: a
@@ -660,20 +681,6 @@ impl Volume {
         decide: impl Fn(&BrickPreview<Rgba>) -> BrickVerdict,
         edit: impl Fn(IVec3, Vec3, Rgba, u8) -> Rgba + Sync,
     ) {
-        self.edit_paint_leaving(lo, hi, decide, None, edit);
-    }
-
-    /// [`Volume::edit_paint_where`], for an edit that can say for itself which
-    /// voxels of a brick it would leave as they are, as
-    /// [`Volume::edit_voxels_leaving`] is of the field.
-    pub(crate) fn edit_paint_leaving(
-        &mut self,
-        lo: IVec3,
-        hi: IVec3,
-        decide: impl Fn(&BrickPreview<Rgba>) -> BrickVerdict,
-        leave: Option<&Leave<'_, Rgba>>,
-        edit: impl Fn(IVec3, Vec3, Rgba, u8) -> Rgba + Sync,
-    ) {
         let every = crate::volume::shortcuts_off();
         let mut plan = Plan::default();
         plan.make(
@@ -692,13 +699,9 @@ impl Volume {
                 }
             },
         );
-        self.write_paint(
-            &mut plan.visits,
-            leave,
-            |(), voxel, _, position, held, _, protection, _| {
-                edit(voxel, position, held, protection)
-            },
-        );
+        self.edit_paint_bricks(&mut plan.visits, |(), voxel, _, position, held, _, protection| {
+            edit(voxel, position, held, protection)
+        });
     }
 
     /// Edit the paint of the bricks of `visits`, each at most once, over the
@@ -741,15 +744,6 @@ impl Volume {
         visits: &mut [Visit<T>],
         edit: impl Fn(&mut T, IVec3, usize, Vec3, Rgba, Rgba, u8, Slope<'_>) -> Rgba + Sync,
     ) {
-        self.write_paint(visits, None, edit);
-    }
-
-    fn write_paint<T: Send>(
-        &mut self,
-        visits: &mut [Visit<T>],
-        leave: Option<&Leave<'_, Rgba>>,
-        edit: impl Fn(&mut T, IVec3, usize, Vec3, Rgba, Rgba, u8, Slope<'_>) -> Rgba + Sync,
-    ) {
         let _visiting = tally::during(Part::Visiting(Grid::Paint));
         let voxel_size = self.voxel_size();
         let PaintParts { bricks, mask, paint, recorder } = self.paint_parts();
@@ -759,8 +753,7 @@ impl Volume {
                 return Altered::NONE;
             };
             let slab = mask.slab(*coord);
-            let left = brick.left(*coord, leave);
-            brick.each_voxel_but(&left, *coord, *lo, *hi, |brick, voxel, index| {
+            brick.each_voxel(*coord, *lo, *hi, |brick, voxel, index| {
                 if let Brick::Dense(values) = field
                     && !PaintField::paintable(values[index])
                 {

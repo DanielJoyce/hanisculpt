@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a13e922ecef5c8ed372d1886f506994b4bd2588c4dd553d778415679219c0ee1 # shrinks to masking = Tiles, inverted = false, at = Vec3(78.0, 64.0, 48.0), symmetry = (Symmetry { enabled: [false, false, false], radial: 0, radial_axis: Y, frame: SymmetryFrame { origin: Vec3(0.0, 0.0, 0.0), rotation: Quat(0.0, 0.0, 0.0, 1.0) } }, Vec3(0.0, 0.0, 0.0)), radius = 27.47422, out = [0.0, 0.0, -6.0669646], back = 0.32214588, earlier = [0.0, 0.0, 0.0]
