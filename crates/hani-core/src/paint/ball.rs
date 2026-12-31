@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The rolling ball: what of the surface a ball of a given size can reach,
-//! and how convex the surface is at that size. The one shape signal every paint that reads
-//! the shape reads: the pooling of a glaze, a wash and a contrast, the wash
+//! and how convex the surface is at that size. The one reading every paint that
+//! reads the shape takes its signals from: the pooling of a glaze, a wash and a contrast, the wash
 //! touch, the drybrush, the sponge, and the pictures of them.
 //!
 //! # Why
@@ -44,6 +44,12 @@
 //!   radius, where the ball touches: nought on a flat whatever fine lines
 //!   are cut in it (the small ball bridges them), about `R/r` on a crest of
 //!   radius `r`, held to one. A form thinner than the ball has crests too.
+//! * **A crest.** The same by a shorter stencil, for what is pressed on the
+//!   surface and not laid over it (the drybrush, the sponge): forms closer
+//!   together than the first stencil is long have crests, and so have the
+//!   lips of a line that the small ball closes. By a ball up to
+//!   `NO_CRESTS_FROM_MM` of `far_field.rs`, on a voxel finer than
+//!   `NO_CRESTS_FROM_A_VOXEL_OF`; past either it is what the convexity is.
 //!
 //!   Round one of the rolling ball read what stands up by the ball rolled
 //!   inside (the opening). Seen on the paint charts, round two: a flat strip
@@ -1755,7 +1761,7 @@ mod tests {
             for z in tubes {
                 let (at, _) = on_surface(&volume, Vec3::new(0.3, 0.9, z));
                 let crest = relief.rolled(at, 2.0);
-                assert!(raised(crest) > 0.9, "the crest at {z} reads {crest:?}");
+                assert!(raised(crest) > 0.6, "the crest at {z} reads {crest:?}");
             }
             for z in &tubes[..4] {
                 let (at, _) = on_surface(&volume, Vec3::new(0.3, 0.05, z + 0.7));
@@ -1767,7 +1773,7 @@ mod tests {
 
     /// A ball rolled over a dome touches all of it, and a row of nodes is no
     /// nearer than another: nowhere on it is out of a sponge's reach, however
-    /// coarse the lattice, and a drybrush finds it as convex all over. Read
+    /// coarse the lattice, and all of it is convex to a drybrush. Read
     /// up to 0.079 mm deep, a sponge of 8 mm left holes in it (issues 239 and
     /// 240).
     #[test]
@@ -1793,7 +1799,8 @@ mod tests {
     /// The lips of a line finer than the ball's small one stand up into a
     /// brush pressed on them, wherever the line falls on the lattice, and the
     /// flat a little way off does not (issue 239: 1 mm and 2 mm drybrushes
-    /// skipped the edges of a line 0.15 mm wide).
+    /// skipped the edges of a line 0.15 mm wide). Over 0.4 is what a drybrush
+    /// catches as it comes.
     #[test]
     fn the_lips_of_a_fine_line_are_crests() {
         let voxel = 0.05;
@@ -1813,7 +1820,7 @@ mod tests {
                         raised(rolled_at(&volume, ball, at))
                     };
                     let (lip, flat) = (read(0.05), read(ball));
-                    assert!(lip > 0.6, "a ball of {ball}, the line at {off}: the lip reads {lip}");
+                    assert!(lip > 0.4, "a ball of {ball}, the line at {off}: the lip reads {lip}");
                     assert!(flat < 0.05, "a ball of {ball}, the line at {off}: the flat {flat}");
                 }
             }
@@ -1847,6 +1854,54 @@ mod tests {
             }
         }
         assert!(read > 4000 && caught * 100 < read, "{caught} of {read} are crests");
+    }
+
+    /// The flat 0.4 mm and more off a line 0.15 mm wide has nothing for a
+    /// drybrush to catch, by any ball: one line and a close row, straight and
+    /// at 20 degrees to the lattice, on a level slab and a tilted one, and the
+    /// slab wider than the ball reads. By a ball of 4 mm it had, up to a
+    /// millimetre off, when that ball read crests too.
+    #[test]
+    fn the_flat_off_a_fine_line_is_no_crest_at_any_size() {
+        let asked = [Region { lo: Vec3::splat(-2.0), hi: Vec3::splat(2.0) }];
+        for (voxel, turn, apart, tilt) in [
+            (0.1_f32, 0.0_f32, 90.0_f32, 0.0_f32),
+            (0.1, 0.35, 90.0, 0.0),
+            (0.1, 0.35, 1.3, 0.0),
+            (0.1, 0.35, 1.3, 0.3),
+            (0.25, 0.35, 1.3, 0.3),
+        ] {
+            let up = Vec3::new(0.8 * tilt.sin(), tilt.cos(), 0.6 * tilt.sin()).normalize();
+            let along = up.cross(Vec3::Z).normalize();
+            let across = along.cross(up);
+            let off = move |x: f32, z: f32| {
+                let from = x * turn.cos() + z * turn.sin() + 0.03;
+                (from - (from / apart).round() * apart).abs() - 0.075
+            };
+            let mut volume = Volume::new(voxel);
+            volume.edit_box(Vec3::splat(-10.0), Vec3::splat(10.0), move |p, _| {
+                let high = p.dot(up);
+                let line = off(p.dot(along), p.dot(across)).max(-0.3 - high);
+                (high.max(-line) / voxel).clamp(INSIDE, OUTSIDE)
+            });
+            volume.take_dirty(&mut Vec::new());
+            for ball in [1.2_f32, 1.4, 2.8, 4.0] {
+                let relief = volume.relief_over(ball, &asked);
+                for index in 0..1600 {
+                    let (x, z) = ((index % 40 - 20) as f32 * 0.09, (index / 40 - 20) as f32 * 0.09);
+                    if off(x, z) < 0.4 {
+                        continue;
+                    }
+                    let read = raised(relief.rolled(along * x + across * z, ball));
+                    assert!(
+                        read <= 0.4,
+                        "a ball of {ball} at {voxel}, turned {turn}, {apart} apart, tilted {tilt}: \
+                         {read} at {x}, {z}, {} off",
+                        off(x, z)
+                    );
+                }
+            }
+        }
     }
 
     /// A form thinner than the ball has crests: a rod 2 mm thick standing

@@ -230,7 +230,8 @@ fn the_end_of_a_sculpt_stroke_sends_its_relief_off_and_it_comes_back_fresh() {
             let at = Vec3::new(x as f32 * 0.1, 0.6, z);
             let at = at - volume.gradient_world(at) * volume.sample_world(at) * VOXEL;
             let (a, b) = (kept.rolled(at, 1.0), whole.rolled(at, 1.0));
-            worst = worst.max((a.shut_mm - b.shut_mm).abs()).max((a.convex - b.convex).abs());
+            let bent = (a.convex - b.convex).abs().max((a.crest - b.crest).abs());
+            worst = worst.max((a.shut_mm - b.shut_mm).abs()).max(bent);
         }
     }
     assert_eq!(worst, 0.0, "sent off and worked out whole differ by {worst}");
