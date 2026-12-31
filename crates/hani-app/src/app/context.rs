@@ -13,6 +13,7 @@
 //! the menu's typed fields were its own. Whether each is drawn, and live
 //! or greyed, on each surface is [`Hani::takes`]'s to say (issue 443).
 
+use crate::ui::Spec;
 use hani_core::{BrushKind, FalloffCurve, MirrorAxis};
 use iced::widget::{container, row, text};
 use iced::{Alignment, Element, Length};
@@ -59,6 +60,18 @@ impl Hani {
             && (self.catch.kind != PaintTouch::Decal || self.stamps_a_finish())
     }
 
+    /// What the radius can be, on every surface and from any sender: as far
+    /// as the voxel lets a brush reach ([`Hani::max_radius`]).
+    pub(super) fn radius_spec(&self) -> Spec {
+        Spec::millimetres(super::MIN_RADIUS_MM..=self.max_radius())
+    }
+
+    /// What the strength of the tool in hand can be, a range a kind
+    /// ([`Hani::max_strength`]): Move and Paint start at 1, and go back to it.
+    pub(super) fn strength_spec(&self) -> Spec {
+        Spec::share(super::MIN_STRENGTH..=self.max_strength())
+    }
+
     /// The tool's size, as a number, drawn as `on` says (`Hani::takes`).
     /// `inline` for the bar.
     pub(super) fn radius_number(&self, inline: bool, on: State) -> Option<Element<'_, Message>> {
@@ -68,12 +81,9 @@ impl Hani {
             RADIUS_KEY,
             "Radius",
             self.brush.radius,
-            super::MIN_RADIUS_MM..=self.max_radius(),
+            self.radius_spec(),
             Message::BrushRadiusChanged,
         )
-        .step(0.05)
-        .shown(format!("{:.2}", self.brush.radius))
-        .unit(" mm")
         // Live, the S drag moves it (issue 442).
         .tip(SIZE_DRAG_TIP)
         .greyed(self.greyed_why(greyed, Greyable::Radius));
@@ -103,11 +113,9 @@ impl Hani {
                 STRENGTH_KEY,
                 "Strength",
                 self.brush.strength,
-                super::MIN_STRENGTH..=self.max_strength(),
+                self.strength_spec(),
                 Message::BrushStrengthChanged,
             )
-            .step(0.01)
-            .shown(format!("{:.2}", self.brush.strength))
             .tip(WEIGHT_DRAG_TIP)
             .greyed(greyed),
         )
@@ -121,10 +129,9 @@ impl Hani {
             OPACITY_KEY,
             "Opacity",
             self.painting.opacity,
-            super::painting::OPACITY_RANGE,
+            super::painting::OPACITY_SPEC,
             |opacity| Message::Painting(crate::message::PaintingMessage::Opacity(opacity)),
         )
-        .shown(format!("{:.2}", self.painting.opacity))
         .greyed(greyed)
     }
 

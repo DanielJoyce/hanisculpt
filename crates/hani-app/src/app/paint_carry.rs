@@ -108,7 +108,7 @@ mod tests {
         assert!(painted[3] > 0 && painted[0] > painted[1], "the coat: {painted:?}");
 
         update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
-        update(&mut app, Message::BrushStrengthChanged(1.0));
+        update(&mut app, Message::BrushStrengthChanged(0.8));
         let band = NARROW_BAND * app.doc.voxel_size();
         let mut strokes = 0;
         while under_the_middle(&app).0.distance(before) < band * 2.0 {

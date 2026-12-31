@@ -174,7 +174,7 @@ pub(super) fn pulled(profile: Profile, radius: f32, masked: bool) -> Hani {
     update(&mut app, Message::RailChosen(Rail::Brush));
     update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
     update(&mut app, Message::BrushRadiusChanged(2.0));
-    update(&mut app, Message::BrushStrengthChanged(1.0));
+    update(&mut app, Message::BrushStrengthChanged(0.8));
     for _ in 0..4 {
         drag(&mut app, &[CENTRE], 1);
     }

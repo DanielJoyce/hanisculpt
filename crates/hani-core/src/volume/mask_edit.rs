@@ -6,11 +6,12 @@
 
 use glam::{IVec3, Vec3};
 
-use crate::brick::BrickCoord;
+use crate::brick::{BRICK_DIM as DIM, BrickCoord};
 use crate::tally::{self, Grid, Part};
 
 use super::Volume;
 use super::plan::{BrickPreview, BrickVerdict, Plan, Visit};
+use super::settled::Ball;
 
 impl Volume {
     /// Apply `edit` to the protection of every voxel in an inclusive voxel box.
@@ -45,7 +46,7 @@ impl Volume {
         edit: impl Fn(IVec3, Vec3, u8) -> u8 + Sync,
     ) {
         let mut visits = self.plan_mask(lo, hi, reach, decide);
-        self.edit_mask_bricks(&mut visits, |(), voxel, _, position, protection| {
+        self.write_mask(&mut visits, None, |(), voxel, _, position, protection| {
             edit(voxel, position, protection)
         });
     }
@@ -74,16 +75,35 @@ impl Volume {
     ///
     /// `edit` is handed the state the visit carries, which is that brick's
     /// alone and so may be written, the voxel, its index in its brick, its
-    /// world position and its resolved protection.
+    /// world position and its resolved protection. It changes nothing outside
+    /// the ball `within`, by its centre and radius in world units, and is not
+    /// asked about what is.
     pub(crate) fn edit_mask_bricks<T: Send>(
         &mut self,
         visits: &mut [Visit<T>],
+        (centre, radius): (Vec3, f32),
+        edit: impl Fn(&mut T, IVec3, usize, Vec3, u8) -> u8 + Sync,
+    ) {
+        // Working out a brick's thousand lines costs what asking about as many
+        // voxels does: a small stamp is quicker asked about each it has.
+        let voxels: i64 = visits.iter().map(Visit::voxels).sum();
+        let worth = voxels > visits.len() as i64 * (DIM * DIM) as i64;
+        let ball = worth.then(|| Ball::new(centre, radius, self.voxel_size));
+        self.write_mask(visits, ball, edit);
+    }
+
+    /// Write the bricks of `visits`, asking `edit` about the voxels that may
+    /// be in `within` where it is given, and otherwise about all.
+    fn write_mask<T: Send>(
+        &mut self,
+        visits: &mut [Visit<T>],
+        within: Option<Ball>,
         edit: impl Fn(&mut T, IVec3, usize, Vec3, u8) -> u8 + Sync,
     ) {
         let _visiting = tally::during(Part::Visiting(Grid::Mask));
         let voxel_size = self.voxel_size;
         let recorder = &mut self.mask_recorder;
-        for altered in self.mask.edit_bricks(recorder, visits, voxel_size, edit) {
+        for altered in self.mask.edit_bricks(recorder, visits, voxel_size, within, edit) {
             self.mask_altered(altered);
         }
     }

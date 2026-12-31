@@ -190,7 +190,8 @@ use super::super::skip::{Skipping, Stamped};
 use super::super::{BrushDirection, BrushScratch, PINCH_PULL_VOXELS, Stamp, Symmetry, admit};
 use super::{Compound, Frame, Side};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE, brick_index};
-use crate::volume::{BrickPreview, BrickVerdict, Volume};
+use crate::brush::footprint::Footprint;
+use crate::volume::{BrickPreview, BrickVerdict, Held, Volume, VoxelEdit};
 
 /// How far a push at full strength moves the surface in the middle of a
 /// layer, as a share of the brush's radius.
@@ -436,10 +437,11 @@ impl Reach {
         (self.index(coord), local_index(voxel, coord))
     }
 
-    /// Where the most a voxel has been given is kept.
+    /// Where the most each voxel of a brick has been given is kept, from the
+    /// one at `local` on.
     #[inline]
-    fn slot(&self, (brick, local): (usize, usize)) -> &AtomicU32 {
-        &self.bricks[brick].get_or_init(blank)[local]
+    fn slots(&self, (brick, local): (usize, usize)) -> &[AtomicU32] {
+        &self.bricks[brick].get_or_init(blank)[local..]
     }
 
     /// Keep what a stamp has laid on a voxel and how much of the way its
@@ -565,12 +567,33 @@ fn goes_before(one: (f32, f32), other: (f32, f32), before: f32) -> bool {
     key(one) > key(other)
 }
 
-/// The point of the step from `from` to `to` that is nearest `point`.
-#[inline]
-fn nearest_on(from: Vec3, to: Vec3, point: Vec3) -> Vec3 {
-    let step = to - from;
-    let along = ((point - from).dot(step) / step.length_squared()).clamp(0.0, 1.0);
-    from + step * along
+/// A layer's edit: what it makes of a row of voxels from what each held before
+/// the stroke, a brick's row or part of one.
+struct Laying<F>(F);
+
+impl<F> VoxelEdit for Laying<F>
+where
+    F: Fn(IVec3, &mut [f32], Option<Held<'_>>, IVec3, f32) -> bool + Sync,
+{
+    const SINCE: bool = true;
+
+    fn voxel(&self, _: IVec3, _: Vec3, value: f32, _: f32) -> f32 {
+        debug_assert!(false, "a layer is laid from what a voxel held before the stroke");
+        value
+    }
+
+    #[inline]
+    fn since(
+        &self,
+        first: IVec3,
+        values: &mut [f32],
+        before: Option<Held<'_>>,
+        local: IVec3,
+        _voxel_size: f32,
+        free: f32,
+    ) -> bool {
+        (self.0)(first, values, before, local, free)
+    }
 }
 
 impl Compound {
@@ -726,9 +749,6 @@ impl Compound {
         let (lo, hi) = volume.voxel_bounds(box_lo - extent, box_hi + extent);
         let read_extent = extent + Vec3::splat(reach);
         let (read_lo, read_hi) = volume.voxel_bounds(box_lo - read_extent, box_hi + read_extent);
-        volume.snapshot_before(read_lo, read_hi, &mut scratch.region);
-        let region = &scratch.region;
-
         // A brush that smooths lays its layer plain and smooths what was
         // laid, last: see the module documentation. `margin` is how far a
         // change to what was laid shows through the blur, in voxels.
@@ -756,10 +776,11 @@ impl Compound {
         let verdict = Stamped {
             skipping,
             voxel_size,
-            // Further from both ends of the step than the brush reaches
-            // from anywhere on it.
+            // From the nearer end of the step, a point the brush reaches
+            // from anywhere on it: no part of the step is further from both
+            // ends than its middle.
             ends: [centre, start],
-            reach: within + stepped,
+            reach: within + stepped * 0.5,
             alone: actions.alone(direction),
             plane: None,
             layer: true,
@@ -798,59 +819,70 @@ impl Compound {
         } else {
             read_voxels
         };
-        let within_squared = within * within;
-        volume.edit_voxels_where(
-            lo,
-            hi,
-            near,
-            true,
-            verdict.settled(),
-            decide,
-            move |voxel, position, value, free| {
-                // The foot of the voxel on the stroke's line: the nearest
-                // point of this step of it, or for a dab, the stamp.
-                let foot = match came_from {
-                    Some(last) => nearest_on(last, centre, position),
-                    None => centre,
-                };
-                let from_foot = position - foot;
-                if from_foot.length_squared() >= within_squared {
-                    return value;
+        let planned = volume.plan_edit(lo, hi, near, true, decide);
+        // A copy of the field as it was before the stroke, for a brush that
+        // reads it from somewhere else. What the voxel itself held is in the
+        // stroke's record.
+        let warps = actions.push != 0.0 || actions.pinch != 0.0 || actions.gather != 0.0;
+        if warps {
+            let reads = reach_voxels.ceil() as i32 + 1;
+            volume.snapshot_before_for(&planned, read_lo, read_hi, reads, &mut scratch.region);
+        }
+        let region = &scratch.region;
+        let print = Footprint {
+            centre,
+            came_from,
+            normal,
+            within_squared: within * within,
+            inverse_radius,
+            slope,
+            gain,
+        };
+        let plain = pattern.is_off() && tip.is_none();
+        let lay = Laying(|first: IVec3, values: &mut [f32], held: Option<Held>, local, free| {
+            if free <= 0.0 {
+                return false;
+            }
+            let mut weights = [0.0_f32; BRICK_DIM];
+            let weights = &mut weights[..values.len()];
+            print.weights(first, voxel_size, weights);
+            if !plain {
+                for (step, weight) in weights.iter_mut().enumerate().filter(|(_, w)| **w > 0.0) {
+                    let position = (first + IVec3::X * step as i32).as_vec3() * voxel_size;
+                    *weight *= pattern.weight(position);
+                    if let Some(image) = tip {
+                        *weight *= frame.height(image, position - centre, inverse_radius);
+                    }
                 }
-                let from_centre = position - centre;
-                // Across the surface, and not from the centre: see the
-                // module documentation.
-                let across = from_foot - normal * from_foot.dot(normal);
-                let distance = across.length() * inverse_radius;
-                if distance >= 1.0 {
-                    return value;
-                }
-                let shaped = slope.weight(distance) * gain;
-                if shaped <= 0.0 {
-                    return value;
-                }
-                let mut patterned = shaped * pattern.weight(position);
-                if let Some(image) = tip {
-                    patterned *= frame.height(image, from_centre, inverse_radius);
-                }
-                if patterned <= 0.0 || free <= 0.0 {
-                    return value;
-                }
-                let weight = patterned * free;
+            }
+            // Before a brick of the layer is asked for: one is made for it.
+            if weights.iter().all(|weight| *weight <= 0.0) {
+                return false;
+            }
+            let (brick, row): (usize, usize) = covering.place(first);
+            let slots = &covering.slots((brick, row))[..weights.len()];
+            let mut changed = false;
+            for (step, &patterned) in
+                weights.iter().enumerate().filter(|(_, weight)| **weight > 0.0)
+            {
+                let voxel = first + IVec3::X * step as i32;
+                let position = voxel.as_vec3() * voxel_size;
+                let weight: f32 = patterned * free;
 
                 // Only a stamp that gives the voxel more than any before it
                 // writes it, and what it writes is made from the field as
                 // it was before the stroke.
-                let place = covering.place(voxel);
-                let most = covering.slot(place);
+                let most = &slots[step];
                 let given = f32::from_bits(most.load(RELAXED));
                 if if line { weight <= given + MORE } else { weight < given } {
-                    return value;
+                    continue;
                 }
-                let before = region.get(voxel);
+                let value = values[step];
+                let before = held.map_or(value, |held| held.at(local + IVec3::X * step as i32));
                 let mut held = before;
 
-                if actions.push != 0.0 || actions.pinch != 0.0 || actions.gather != 0.0 {
+                if warps {
+                    let (_, across) = print.off(position);
                     let mut from = position;
                     if actions.push != 0.0 {
                         from -= normal
@@ -916,18 +948,23 @@ impl Compound {
                 if weight == given {
                     let kept = if smooths { covering.laid(voxel) } else { Some((value, 0.0)) };
                     if kept.is_some_and(|kept| !goes_before((held, share), kept, before)) {
-                        return value;
+                        continue;
                     }
                 }
                 most.store(weight.to_bits(), RELAXED);
                 // What a brush that smooths has laid here, kept: the field
                 // will hold the smoothing of it.
                 if smooths {
-                    covering.lay(place, held, share);
+                    covering.lay((brick, row + step), held, share);
                 }
-                held
-            },
-        );
+                if held != value {
+                    values[step] = held;
+                    changed = true;
+                }
+            }
+            changed
+        });
+        volume.write_planned(planned, verdict.settled(), lay);
 
         // The smoothing, last, of what has been laid: where this stamp
         // changed it, and as far round that as the change shows through

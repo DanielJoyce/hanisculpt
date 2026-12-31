@@ -344,6 +344,7 @@ fn strokes_of_each_sculpting_brush() {
         for radius in [0.5_f32, 1.0, 2.0, 5.0] {
             let mut app = test_support::app();
             update(&mut app, Message::BrushKindChanged(kind));
+            // Held to the most the kind may have.
             update(&mut app, Message::BrushStrengthChanged(1.0));
             update(&mut app, Message::BrushRadiusChanged(radius));
             let mut over = Vec::new();

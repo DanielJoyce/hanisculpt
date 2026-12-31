@@ -47,6 +47,7 @@ use glam::{IVec3, Vec3};
 use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::brush::behind::Twins;
 use crate::brush::compound::{Profile, Slope};
+use crate::brush::footprint::{Footprint, RowAtHand};
 use crate::brush::{Brush, BrushScratch, Stamp, Symmetry};
 use crate::mask::one_side::{BESIDE, OneSide, Share, SharesRound};
 use crate::mask::{PROTECTED, UNMASKED};
@@ -203,13 +204,12 @@ impl MaskStroke {
             return;
         }
         let voxel_size = volume.voxel_size();
-        let inverse_radius = 1.0 / brush.radius;
         let gain = crate::brush::gain(brush.strength, stamp.pressure);
         let extent = Vec3::splat(brush.radius);
         let (lo, hi) = volume.voxel_bounds(stamp.centre - extent, stamp.centre + extent);
         let pattern = brush.pattern.prepare(voxel_size, stamp);
         let middle = stamp.centre;
-        let radius_squared = brush.radius * brush.radius;
+        let print = Footprint::ball(middle, brush.radius, slope, gain);
         // Each brick with what the stroke has done to it, taken out for the
         // stamp and put back after it, as a stroke of paint does with its
         // coverage. A brick out of the ball is not reached, and one that is
@@ -235,74 +235,131 @@ impl MaskStroke {
                 side.of_bricks(volume, &bricks)
             }
         };
-        let mut visits: Vec<Visit<(Option<Held>, Share)>> = planned
+        let mut visits: Vec<Visit<(Option<Held>, Share, RowAtHand)>> = planned
             .into_iter()
             .zip(shares)
             .filter(|(_, share)| *share != Share::All(0))
             .map(|(visit, share)| {
                 let held = self.held.remove(&visit.coord);
-                visit.with((held, share))
+                let row = RowAtHand::new(visit.hi);
+                visit.with((held, share, row))
             })
             .collect();
-        volume.edit_mask_bricks(&mut visits, |(held, share), _, index, position, protection| {
-            let offset = position - middle;
-            if offset.length_squared() >= radius_squared {
-                return protection;
-            }
-            let share = share.at(index);
-            if share == 0 {
-                return protection;
-            }
-            let weight = slope.weight(offset.length() * inverse_radius)
-                * gain
-                * pattern.weight(position)
-                * (f32::from(share) / 255.0);
-            let weight = (weight.clamp(0.0, 1.0) * 255.0).round() as u8;
-            if weight == 0 {
-                return protection;
-            }
-            let brick = held.get_or_insert_with(Held::new);
-            if brick.most[index] == 0 {
-                brick.before[index] = protection;
-            } else if weight <= brick.most[index] {
-                return protection;
-            }
-            brick.most[index] = brick.most[index].max(weight);
-            let before = f32::from(brick.before[index]);
-            let next = before + (target - before) * f32::from(brick.most[index]) / 255.0;
-            // **Toward the target only where it is within a level.** Eight
-            // bits cannot hold a proportional blend exactly, so the rounding
-            // has to go somewhere. To nearest alone can stop a level short
-            // of `PROTECTED`, and the planner's skip and the plane cut's
-            // spared-brick test both compare against `PROTECTED` exactly,
-            // so a mask a user had painted solid would still let a cut
-            // through. Toward the target everywhere would add a level to
-            // every voxel the brush touches at all, since a step of
-            // `(255 - before) * w` ceils to 1 however small `w` is, and
-            // stroke over stroke harden the feathered rim `crate::mask`
-            // requires. So Raise snaps in the last level alone.
-            //
-            // **Lower floors everywhere, because `UNMASKED` is not a value
-            // but the absent state.** [`crate::MaskField::collapse`] drops a
-            // brick only at exactly 0, so a residue of 2 left by a rounded
-            // erase is permanent: `is_free` stays false, the standing card
-            // goes on naming a body at 1%, Move's cap goes on being halved,
-            // and no amount of further erasing clears it. Falling short of
-            // 255 has no equivalent: it costs sparing at the rim of a cut
-            // and nothing else.
-            let next = match op {
-                MaskOp::Raise if target - next < 1.0 => next.ceil(),
-                MaskOp::Lower => next.floor(),
-                _ => next.round(),
-            };
-            next.clamp(f32::from(UNMASKED), f32::from(PROTECTED)) as u8
-        });
+        let ball = (middle, brush.radius);
+        let lay = Lay { op, target, pattern: &pattern };
+        // A stamp of a few voxels has rows too short to be worth weighing
+        // together (timed at 1 to 12 voxels of radius).
+        if hi.x - lo.x < 14 {
+            volume.edit_mask_bricks(
+                &mut visits,
+                ball,
+                |(held, share, _), _, index, position, was| {
+                    let weight = print.weight_in_ball(position);
+                    lay.given(held, share, index, was, weight, position)
+                },
+            );
+        } else {
+            volume.edit_mask_bricks(
+                &mut visits,
+                ball,
+                |(held, share, row), voxel, index, position, was| {
+                    let weight = row.at(&print, voxel, index, voxel_size);
+                    lay.given(held, share, index, was, weight, position)
+                },
+            );
+        }
         for visit in visits {
             if let Some(held) = visit.state.0 {
                 self.held.insert(visit.coord, held);
             }
         }
     }
+}
+
+/// What Raise and Lower lay, a voxel at a time.
+struct Lay<'a> {
+    op: MaskOp,
+    /// What the op takes a voxel toward.
+    target: f32,
+    pattern: &'a crate::brush::pattern::Prepared,
+}
+
+impl Lay<'_> {
+    /// What a voxel that held `protection` has of a stamp that has `weight` of
+    /// itself there, and `held`, what the stroke has given its brick.
+    #[inline(always)]
+    fn given(
+        &self,
+        held: &mut Option<Held>,
+        share: &Share,
+        index: usize,
+        protection: u8,
+        weight: f32,
+        position: Vec3,
+    ) -> u8 {
+        let share = share.at(index);
+        if weight <= 0.0 || share == 0 {
+            return protection;
+        }
+        let weight = weight * self.pattern.weight(position) * (f32::from(share) / 255.0);
+        let weight = byte_near(weight.clamp(0.0, 1.0) * 255.0);
+        if weight == 0 {
+            return protection;
+        }
+        let brick = held.get_or_insert_with(Held::new);
+        if brick.most[index] == 0 {
+            brick.before[index] = protection;
+        } else if weight <= brick.most[index] {
+            return protection;
+        }
+        brick.most[index] = brick.most[index].max(weight);
+        let before = f32::from(brick.before[index]);
+        let next = before + (self.target - before) * f32::from(brick.most[index]) / 255.0;
+        // **Toward the target only where it is within a level.** Eight
+        // bits cannot hold a proportional blend exactly, so the rounding
+        // has to go somewhere. To nearest alone can stop a level short
+        // of `PROTECTED`, and the planner's skip and the plane cut's
+        // spared-brick test both compare against `PROTECTED` exactly,
+        // so a mask a user had painted solid would still let a cut
+        // through. Toward the target everywhere would add a level to
+        // every voxel the brush touches at all, since a step of
+        // `(255 - before) * w` ceils to 1 however small `w` is, and
+        // stroke over stroke harden the feathered rim `crate::mask`
+        // requires. So Raise snaps in the last level alone.
+        //
+        // **Lower floors everywhere, because `UNMASKED` is not a value
+        // but the absent state.** [`crate::MaskField::collapse`] drops a
+        // brick only at exactly 0, so a residue of 2 left by a rounded
+        // erase is permanent: `is_free` stays false, the standing card
+        // goes on naming a body at 1%, Move's cap goes on being halved,
+        // and no amount of further erasing clears it. Falling short of
+        // 255 has no equivalent: it costs sparing at the rim of a cut
+        // and nothing else.
+        let next = match self.op {
+            MaskOp::Raise if self.target - next < 1.0 => byte_up(next),
+            MaskOp::Lower => next as u8,
+            _ => byte_near(next),
+        };
+        next.clamp(UNMASKED, PROTECTED)
+    }
+}
+
+/// `value.round()` as the byte it casts to. As with `floor`
+/// ([`crate::region::floor_parts`]), a rounding is no instruction of the
+/// processor a release is built for, and a cast is. Added and not chosen:
+/// which way a voxel rounds is anyone's guess, and a jump on it cost more than
+/// the rounding.
+#[inline(always)]
+fn byte_near(value: f32) -> u8 {
+    let whole = value as u8;
+    whole.saturating_add(u8::from(value - f32::from(whole) >= 0.5))
+}
+
+/// `value.ceil()`, the same way.
+#[inline(always)]
+fn byte_up(value: f32) -> u8 {
+    let whole = value as u8;
+    whole.saturating_add(u8::from(value > f32::from(whole)))
 }
 
 /// Whether no voxel of the brick that a stamp's box covers is within
@@ -380,9 +437,8 @@ impl Brush {
         // shape every field brush that reads its neighbours runs: copy the box
         // out, then write back using only the copy. Without it a voxel would
         // average a mixture of old and new values and the result would depend
-        // on visiting order.
-        volume.snapshot_mask(lo, hi, &mut scratch.region);
-        let region = &scratch.region;
+        // on visiting order. The copy is of what the plan visits, and so is
+        // made after it.
 
         let pattern = self.pattern.prepare(voxel_size, stamp);
 
@@ -417,7 +473,11 @@ impl Brush {
             })
             .filter(|visit| visit.state.as_ref().is_none_or(|around| *around.own != Share::All(0)))
             .collect();
-        volume.edit_mask_bricks(&mut visits, |around, voxel, index, position, protection| {
+        let parts = visits.iter().map(|visit| (visit.lo, visit.hi));
+        volume.snapshot_mask_round(lo, hi, &mut scratch.region, 1, parts);
+        let region = &scratch.region;
+        let ball = (centre, self.radius);
+        volume.edit_mask_bricks(&mut visits, ball, |around, voxel, index, position, protection| {
             let offset = position - centre;
             if offset.length_squared() >= radius_squared {
                 return protection;
@@ -456,8 +516,7 @@ impl Brush {
             // settled region dither one level either side of its own
             // neighbourhood average forever. Raise and Lower snap, and say
             // why, in `MaskStroke`.
-            let next = (held + (target - held) * weight).round();
-            next.clamp(UNMASKED as f32, PROTECTED as f32) as u8
+            byte_near(held + (target - held) * weight)
         });
     }
 }

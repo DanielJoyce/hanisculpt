@@ -672,13 +672,13 @@ fn the_rail_takes_nothing_up_from_the_palette_on_the_way_back() {
     update(&mut app, Message::BrushStrengthChanged(0.31));
     update(&mut app, Message::Keep(KeepMessage::Save));
     assert_eq!(app.studio.presets.palette()[0].0.strength, Some(0.31), "{}", app.status);
-    update(&mut app, Message::BrushStrengthChanged(0.93));
+    update(&mut app, Message::BrushStrengthChanged(0.73));
     choose(&mut app, "Clay");
     enter(&mut app, Workspace::Paint);
     enter(&mut app, Workspace::Sculpt);
     assert_eq!(app.live_brush_name(), "CLAY");
     update(&mut app, Message::BrushKindChanged(kind));
-    assert_eq!(app.brush.strength, 0.93);
+    assert_eq!(app.brush.strength, 0.73);
 }
 
 /// The longest side of the model, as the working size field takes it.

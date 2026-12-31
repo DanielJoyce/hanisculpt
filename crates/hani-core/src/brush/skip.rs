@@ -152,15 +152,19 @@ impl Stamped {
     /// What [`Self::of`] says of a brick holding one value, said of a voxel:
     /// wherever everything the stamp can read holds an end of the band the
     /// brush leaves alone, the voxel is not visited (`volume/settled.rs`).
-    /// Nothing with the skipping off, and nothing for a layer, whose bricks
-    /// are not all the field it reads from.
+    /// Nothing with the skipping off. For a layer, whose bricks are not all the
+    /// field it reads from, no more than the ball round its step.
     #[debug_requires(
         self.layer || self.ends[0] == self.ends[1],
         "a stamp set down once has one centre"
     )]
     pub fn settled(&self) -> Settled {
-        if self.skipping == Skipping::Off || self.layer {
+        if self.skipping == Skipping::Off {
             return Settled::NONE;
+        }
+        if self.layer {
+            let [one, other] = self.ends;
+            return Settled::NONE.inside_ball((one + other) * 0.5, self.reach);
         }
         Settled::ends(self.alone.inside, self.alone.outside).inside_ball(self.ends[0], self.reach)
     }
@@ -280,16 +284,19 @@ mod tests {
         assert_eq!(line.of(&brick(None, UNMASKED)), BrickVerdict::Whole);
     }
 
-    /// A layer is told of a brick what any brush is, and claims no voxel: its
-    /// bricks are not all the field it reads from.
+    /// A layer is told of a brick what any brush is, and claims no voxel for
+    /// what it holds: its bricks are not all the field it reads from. What it
+    /// claims is the ball round its step.
     #[test]
-    fn a_layer_leaves_out_bricks_and_claims_no_voxel() {
+    fn a_layer_leaves_out_bricks_and_claims_what_is_out_of_reach() {
         let layer = Stamped { layer: true, ..stamp() };
         for uniform in [Some(INSIDE), Some(OUTSIDE), None] {
             let brick = brick(uniform, UNMASKED);
             assert_eq!(layer.of(&brick), stamp().of(&brick));
         }
-        assert_eq!(layer.settled(), Settled::NONE);
+        let [one, other] = [Vec3::ZERO, Vec3::X * 8.0];
+        let line = Stamped { ends: [one, other], ..layer };
+        assert_eq!(line.settled(), Settled::NONE.inside_ball(Vec3::X * 4.0, layer.reach));
         assert_ne!(stamp().settled(), Settled::NONE);
     }
 

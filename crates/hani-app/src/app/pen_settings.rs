@@ -14,6 +14,12 @@
 use super::Hani;
 use crate::message::PenMessage;
 use crate::settings::{PEN_CURVE, PEN_PRESSURE, PEN_TILT};
+use crate::ui::Spec;
+
+/// What the curve can be: its setting's range.
+pub(super) fn curve_spec() -> Spec {
+    Spec::share(PEN_CURVE.range().clone())
+}
 
 impl Hani {
     /// The pen as the settings have it: at the start.

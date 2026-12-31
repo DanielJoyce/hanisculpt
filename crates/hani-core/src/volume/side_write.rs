@@ -27,15 +27,18 @@ use glam::IVec3;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::brick::{BRICK_VOXELS, Block, Brick, BrickCoord, OUTSIDE, Parts, brick_index};
+use crate::brick::{
+    BRICK_DIM, BRICK_VOXELS, Block, Brick, BrickCoord, OUTSIDE, Parts, brick_index,
+};
 use crate::mask::MaskBrick;
 use crate::paint::field::{BARE, PaintBrick, Rgba};
-use crate::tally::{Grid, Visited};
+use crate::tally::{self, Grid, Part, Visited};
 
 use super::Held;
 use super::altered::{Altered, Row, row_at};
 use super::kept::KeptBricks;
 use super::plan::Visit;
+use super::settled::{Bits, NO_BITS};
 
 /// A brick of one of a body's three grids, the field, the mask and the paint:
 /// a tile of one value, or a value a voxel.
@@ -366,6 +369,19 @@ impl<'a, B: GridBrick> Opened<'a, B> {
         coord: BrickCoord,
         lo: IVec3,
         hi: IVec3,
+        each: impl FnMut(&mut Self, IVec3, usize),
+    ) -> Altered {
+        self.each_voxel_but(&NO_BITS, coord, lo, hi, each)
+    }
+
+    /// [`Opened::each_voxel`], passing over the voxels with a bit in `left`.
+    #[inline]
+    pub(crate) fn each_voxel_but(
+        &mut self,
+        left: &Bits,
+        coord: BrickCoord,
+        lo: IVec3,
+        hi: IVec3,
         mut each: impl FnMut(&mut Self, IVec3, usize),
     ) -> Altered {
         let mut visited = Visited::of(B::GRID);
@@ -374,10 +390,19 @@ impl<'a, B: GridBrick> Opened<'a, B> {
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
                 let row = brick_index(0, (y - origin.y) as usize, (z - origin.z) as usize);
-                visited.add(|| (hi.x - lo.x + 1) as usize);
+                let left = left[row / BRICK_DIM];
+                let (from, count) = (lo.x - origin.x, hi.x - lo.x + 1);
+                let wanted = !left & (u32::MAX >> (BRICK_DIM as i32 - count)) << from;
+                if wanted == 0 {
+                    continue;
+                }
+                visited.add(|| wanted.count_ones() as usize);
                 let known = altered.holds(IVec3::new(lo.x, y, z), IVec3::new(hi.x, y, z));
                 let was = (!known).then(|| self.row(row));
                 for x in lo.x..=hi.x {
+                    if left >> (x - origin.x) & 1 != 0 {
+                        continue;
+                    }
                     let voxel = IVec3::new(x, y, z);
                     let local = voxel - origin;
                     let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
@@ -449,6 +474,7 @@ pub(crate) fn write_bricks<B: SideBrick, T: Send>(
         .zip(lifted.par_iter_mut())
         .map(|(visit, lifted)| write(visit, lifted, recorded))
         .collect();
+    let _marking = tally::during(Part::Marking);
     for (visit, lifted) in visits.iter().zip(lifted) {
         lifted.put_back(bricks, recorder.as_mut(), visit.coord);
     }

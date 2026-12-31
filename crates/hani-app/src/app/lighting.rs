@@ -75,7 +75,7 @@
 //! preset's name are not read. In a browser there is no file, and nothing
 //! is kept (`docs/WEB.md`).
 
-use std::ops::RangeInclusive;
+use crate::ui::Spec;
 
 use contracts::debug_ensures;
 use hani_gpu::lights::{
@@ -101,7 +101,7 @@ const FILE: &str = "lighting.conf";
 const STILL_FOR: f32 = 0.5;
 
 /// How strong the global light can be set.
-pub(super) const GLOBAL: RangeInclusive<f32> = 0.0..=2.0;
+pub(super) const GLOBAL: Spec = Spec::share(0.0..=2.0);
 
 /// A ready-made rig, each one press. See `hani_gpu::rigs`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,14 +257,14 @@ impl LampNumber {
         LampNumber::Highlight,
     ];
 
-    pub fn range(self) -> RangeInclusive<f32> {
+    pub const fn spec(self) -> Spec {
         match self {
-            LampNumber::Round => 0.0..=360.0,
-            LampNumber::Up => -90.0..=90.0,
-            LampNumber::Strength => 0.0..=3.0,
-            LampNumber::Wrap => 0.0..=1.0,
-            LampNumber::Falloff => 0.5..=4.0,
-            LampNumber::Highlight => 0.0..=1.0,
+            LampNumber::Round => Spec::degrees(0.0..=360.0),
+            LampNumber::Up => Spec::degrees(-90.0..=90.0),
+            LampNumber::Strength => Spec::share(0.0..=3.0),
+            LampNumber::Wrap => Spec::share(0.0..=1.0),
+            LampNumber::Falloff => Spec::share(0.5..=4.0),
+            LampNumber::Highlight => Spec::share(0.0..=1.0),
         }
     }
 
@@ -369,7 +369,7 @@ impl Lamp {
     }
 
     fn set(&mut self, which: LampNumber, value: f32) {
-        let value = value.clamp(*which.range().start(), *which.range().end());
+        let value = which.spec().held(value);
         match which {
             LampNumber::Round => self.round = value,
             LampNumber::Up => self.up = value,
@@ -602,11 +602,12 @@ impl Setting {
         let entries: std::collections::HashMap<&str, &str> = crate::paths::entries(text).collect();
         let mut setting = Self::default();
         let usual = setting.clone();
-        let number = |key: &str, range: RangeInclusive<f32>| {
+        let number = |key: &str, spec: Spec| {
             entries
                 .get(key)
                 .and_then(|value| value.parse::<f32>().ok())
-                .filter(|value| value.is_finite() && range.contains(value))
+                .filter(|value| value.is_finite())
+                .map(|value| spec.held(value))
         };
         let colour = |key: &str| {
             let parts: Vec<f32> = entries
@@ -642,7 +643,7 @@ impl Setting {
                     lamp.on = flag(&key("on")).unwrap_or(lamp.on);
                     lamp.with_camera = flag(&key("camera")).unwrap_or(lamp.with_camera);
                     for which in LampNumber::ALL {
-                        if let Some(value) = number(&key(file_name(which)), which.range()) {
+                        if let Some(value) = number(&key(file_name(which)), which.spec()) {
                             lamp.set(which, value);
                         }
                     }
@@ -833,7 +834,7 @@ impl Hani {
             }
             LightingMessage::Global(value) => {
                 if value.is_finite() {
-                    setting.global = value.clamp(*GLOBAL.start(), *GLOBAL.end());
+                    setting.global = GLOBAL.held(value);
                 }
             }
             LightingMessage::Colour(tint, rgb) => {
@@ -970,7 +971,6 @@ impl Hani {
                 GLOBAL,
                 |value| Message::Lighting(LightingMessage::Global(value)),
             )
-            .shown(format!("{:.2}", setting.global))
             .tip("The sky above and the ground below, all round"),
         );
         block = block
@@ -1062,17 +1062,10 @@ impl Hani {
         .align_y(Alignment::Center);
         let number = |which: LampNumber| {
             let value = lamp.number(which);
-            let (shown, unit) = match which {
-                LampNumber::Round | LampNumber::Up => (format!("{value:.0}"), "°"),
-                _ => (format!("{value:.2}"), ""),
-            };
             let field = Field::of(which.key(), at as u64);
-            crate::ui::number(&self.drafts, field, which.label(), value, which.range(), {
+            crate::ui::number(&self.drafts, field, which.label(), value, which.spec(), {
                 move |value| Message::Lighting(LightingMessage::Lamp(at, which, value))
             })
-            .step(if matches!(which, LampNumber::Round | LampNumber::Up) { 1.0 } else { 0.01 })
-            .shown(shown)
-            .unit(unit)
             .tip(which.tip())
         };
         let mut controls = column![
@@ -1536,7 +1529,7 @@ mod tests {
     /// a preset nobody knows is Studio as shipped, and a preset named is
     /// that preset as shipped. A preset's lights that cannot be read are
     /// that preset's as shipped, and a value that cannot be read is the
-    /// shipped light's.
+    /// shipped light's, one out of range the nearest in it (issue 444).
     #[test]
     fn lights_are_read_under_a_presets_name_only() {
         let own = "preset = own\nmaterial = pewter\nglobal = 0.5\nsky = 0.1 0.2 0.3\n\
@@ -1564,7 +1557,7 @@ mod tests {
         let shipped = Lights::shipped(Preset::Lightbox);
         assert_eq!(lightbox.lamps.len(), 1);
         assert_eq!(lightbox.lamps[0], Lamp { up: 12.0, ..shipped.lamps[0] });
-        assert_eq!(lightbox.global, shipped.global);
+        assert_eq!(lightbox.global, GLOBAL.least());
     }
 
     /// A light's two angles give the direction they should, with the
@@ -1654,7 +1647,7 @@ mod tests {
             LampNumber::Strength.key(),
             "Strength",
             1.0,
-            LampNumber::Strength.range(),
+            LampNumber::Strength.spec(),
             |value| Message::Lighting(LightingMessage::Lamp(0, LampNumber::Strength, value)),
         )
         .submitted();
