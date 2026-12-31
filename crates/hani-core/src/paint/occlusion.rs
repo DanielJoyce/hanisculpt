@@ -397,9 +397,9 @@ mod tests {
             pooling in 0.0f32..3.0,
         ) {
             prop_assert_eq!(crease_of(Rolled::default(), pooling), 0.0);
-            prop_assert_eq!(crease_of(Rolled { shut_mm: shut, convex }, 0.0), 0.0);
+            prop_assert_eq!(crease_of(Rolled { shut_mm: shut, convex, ..Rolled::default() }, 0.0), 0.0);
             let at = |shut_mm: f32, convex: f32, pooling: f32| {
-                crease_of(Rolled { shut_mm, convex: convex.min(1.0) }, pooling)
+                crease_of(Rolled { shut_mm, convex: convex.min(1.0), ..Rolled::default() }, pooling)
             };
             prop_assert!(at(shut + more, convex, pooling) >= at(shut, convex, pooling));
             prop_assert!(at(shut, convex + more, pooling) <= at(shut, convex, pooling));
