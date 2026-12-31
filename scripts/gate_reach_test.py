@@ -51,7 +51,7 @@ CASES = [
     ([], FREE),
     # Documents and the agents' tools.
     (["README.md", "docs/STUDIO-PLAN.md", "docs/images/hani-paint.jpg"], FREE),
-    ([".claude/skills/land/SKILL.md", ".claude/hooks/guard-bash.py", "LICENSE"], FREE),
+    ([".claude/skills/land/SKILL.md", ".claude/hooks/guard-bash.py"], FREE),
     (["scripts/test_cost.py", "scripts/test_cost_test.py", "scripts/yardstick.rs"], FREE),
     (["scripts/float_ranges.py", "scripts/float_ranges_test.py"], FREE),
     (["scripts/instruments_test.py"], FREE),
@@ -59,6 +59,7 @@ CASES = [
     (["scripts/draft_release.py", "scripts/draft_release_test.py"], FREE),
     # Read by the application from outside its crate.
     (["docs/help/paints.md"], APP),
+    (["LICENSE"], APP),
     (["docs/help/paints.md", "README.md"], APP),
     (["assets/paints/index.tsv"], APP),
     (["scripts/paint_overrides.tsv"], APP),

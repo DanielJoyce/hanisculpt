@@ -2,22 +2,25 @@
 
 # Third-Party Notices
 
-HaniSculpt is built on Rust crates. This file records their licensing and
-satisfies their attribution requirements.
+HaniSculpt is built on Rust crates. This file records their licensing, and
+that of the typeface and the paint index it ships. The program links here from
+**Help, About HaniSculpt**, beside its own licence.
 
 **Nothing here imposes a copyleft obligation on HaniSculpt.** The project is
 AGPL-3.0-only by its own choice, not because a dependency forced it. Every one
 of the **245 crates** compiled into a Linux build is permissively licensed
 (MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, 0BSD, Unlicense, CC0-1.0 or
 Unicode-3.0) but one, the `contracts` macro, which is MPL-2.0 and runs only
-while compiling (below). So is every one of the 206 in a Windows build,
+while compiling (below). So is every one of the 208 in a Windows build,
 which adds the Boost licence (`BSL-1.0`, for `clipboard-win` and
-`error-code`), and of the 198 in a macOS build. There is no GPL, no LGPL and no EUPL in the graph. That is worth stating plainly because it is unusual: it
-means nobody taking this code on inherits a linking question, a written offer,
-or a relinking obligation from us.
+`error-code`), of the 198 in a macOS build and of the 159 in the browser's.
+No crate is under the GPL, the LGPL or the EUPL alone. That is worth stating
+plainly because it is unusual: it means nobody taking this code on inherits a
+linking question, a written offer, or a relinking obligation from us.
 
-Full license texts are not vendored here. Each crate ships its own under
-`~/.cargo/registry/`, and every project below is linked to its source.
+The crates' own licence texts are not copied here. Most crates carry theirs in
+their package, which cargo unpacks under `~/.cargo/registry/src/`, and most of
+the projects named below are linked to their source.
 
 ## How this was compiled, and how to re-check it
 
@@ -29,8 +32,9 @@ distributed in a build of it. Re-run it whenever `Cargo.lock` changes.
 
 Counts by declared license expression, over those 245 crates (counted on
 2026-12-17, when `sysinfo` joined the build, workspace crates left out),
-by this line; for Windows and macOS, put `x86_64-pc-windows-msvc` or
-`aarch64-apple-darwin` in place of the target:
+by this line; for Windows, macOS and the browser (counted on 2026-12-30), put
+`x86_64-pc-windows-msvc`, `aarch64-apple-darwin` or `wasm32-unknown-unknown` in
+place of the target:
 
 ```sh
 for p in hani-core hani-gpu hani-app hani-evdev; do cargo tree -q -p $p -e normal,build --target x86_64-unknown-linux-gnu --prefix none -f '{p}|{l}'; done | grep -v ' (/' | sed 's/ (\*)$//' | sort -u | cut -d'|' -f2 | sort | uniq -c | sort -rn
@@ -177,9 +181,9 @@ link opened in the browser. `ureq`, `rustls`, `rustls-webpki` and
 
 ## Assets
 
-**Nothing here is third-party.** Every image and mark in this repository was
-made for it, and there are no third-party fonts, icons, textures or sample
-models to attribute.
+**Two things here are third-party: the typeface and the paint index**, both
+below. Every image and mark in this repository was made for it, and there are
+no third-party icons, textures or sample models to attribute.
 
 - `docs/images/*.jpg`: screenshots of the application, taken from it.
 - Haniko, HaniSculpt's mascot, in `assets/brand/haniko/`: the badge, the
@@ -192,10 +196,10 @@ models to attribute.
   because that is the same author's set too; no third-party icon library is
   used, vendored or traced.
 
-**No font files are shipped.** The lockups name a font *stack* and fall back
-through the system's own faces, so nothing here embeds a typeface. Converting
-the wordmark to outlines before it goes anywhere it must render identically is
-noted in the files themselves.
+**The typeface is Inter.** Three faces of Inter 4.0 (Regular, SemiBold and
+Italic), from <https://github.com/rsms/inter>, are compiled into the program.
+Copyright 2016-2023 The Inter Project Authors, under the SIL Open Font License
+1.1, whose text is beside them as `assets/fonts/OFL.txt`.
 
 The clay matcap the model is shaded with is *generated in code*
 (`hani-gpu/src/matcap.rs`) rather than shipped, which keeps the largest asset

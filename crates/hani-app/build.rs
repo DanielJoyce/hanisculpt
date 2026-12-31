@@ -22,7 +22,7 @@ use std::process::Command;
 /// in and that is under none of them, and for one of them with nothing in it
 /// that is compiled in. A `src` is whole, with its tests; what only a test
 /// includes from elsewhere is not here.
-pub const COMPILED_IN: [&str; 14] = [
+pub const COMPILED_IN: [&str; 15] = [
     "build.rs",
     "Cargo.toml",
     "src",
@@ -37,6 +37,7 @@ pub const COMPILED_IN: [&str; 14] = [
     "../../assets/fonts",
     "../../assets/paints",
     "../../docs/help",
+    "../../LICENSE",
 ];
 
 /// And on Linux, the one system that `hani-evdev` is built for.

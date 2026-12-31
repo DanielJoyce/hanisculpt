@@ -187,6 +187,8 @@ mod revolve;
 mod hollow;
 // Help: Markdown pages in a card. See `app/help.rs`.
 mod help;
+// The licence, read from the About card. See `app/licence.rs`.
+mod licence;
 mod measure;
 mod moving;
 mod overhang;
@@ -3378,6 +3380,7 @@ impl Hani {
             // See `app/help.rs`.
             Message::Help(message) => return self.help_changed(message),
             Message::About(open) => return self.about_changed(open),
+            Message::Licence(open) => self.licence_changed(open),
             // See `app/booleans.rs`.
             Message::Boolean(message) => {
                 let asked_for = matches!(message, BooleanMessage::Joins(_));
