@@ -4,10 +4,9 @@
 //! written by [`super::side_write`], recorded for undo and marked for the
 //! remesh here. The paint's are in `paint/field.rs`, and are the same.
 
-use crate::brick::BRICK_DIM as DIM;
 use glam::{IVec3, Vec3};
 
-use crate::brick::BrickCoord;
+use crate::brick::{BRICK_DIM as DIM, BrickCoord};
 use crate::tally::{self, Grid, Part};
 
 use super::Volume;

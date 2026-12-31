@@ -315,13 +315,13 @@ impl Lay<'_> {
         brick.most[index] = brick.most[index].max(weight);
         let before = f32::from(brick.before[index]);
         let next = before + (self.target - before) * f32::from(brick.most[index]) / 255.0;
-        // **Toward the self.target only where it is within a level.** Eight
+        // **Toward the target only where it is within a level.** Eight
         // bits cannot hold a proportional blend exactly, so the rounding
         // has to go somewhere. To nearest alone can stop a level short
         // of `PROTECTED`, and the planner's skip and the plane cut's
         // spared-brick test both compare against `PROTECTED` exactly,
         // so a mask a user had painted solid would still let a cut
-        // through. Toward the self.target everywhere would add a level to
+        // through. Toward the target everywhere would add a level to
         // every voxel the brush touches at all, since a step of
         // `(255 - before) * w` ceils to 1 however small `w` is, and
         // stroke over stroke harden the feathered rim `crate::mask`

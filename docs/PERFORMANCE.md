@@ -834,7 +834,8 @@ microseconds. Going over what is masked already is within a few in a hundred of 
 | 48 | 13842 to 8994 | 4893 to 3883 |
 | 100 | 114431 to 70412 | 34573 to 23375 |
 
-Under 8 voxels it is a microsecond slower or less, and no way was found to have that back.
+Under 8 voxels it is slower, by a microsecond or less but for the 2.7 at 6 on four threads,
+and no way was found to have that back.
 Working out which voxels of a brick are in the ball, and weighing by rows, both cost a small
 stamp more than they save, so it does neither (`mask/stroke.rs`, `volume/mask_edit.rs`).
 
