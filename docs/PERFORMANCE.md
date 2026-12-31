@@ -8486,11 +8486,14 @@ sculpt stroke over a wash:
 | Putting the wash together again, the longest frame | 17.5 ms | 3.5 to 4.6 ms |
 | The wash is whole again, after the stroke's end | 1010 ms | 703 to 733 ms |
 
+So the aim is met on that figure, and that says nothing of a larger model with more
+films over it.
+
 A frame of a stroke, by `what_a_stroke_on_paint_costs`. With no project named it
 now strokes a figure of its own (`testing::painted_figure`): 75 mm at 0.25 mm a
 voxel, 145 dense bricks, a light coat, two washes and a glaze. It is a smaller
 model than the project of the table above, so that the two tables are not a
-before and an after. The middle of five runs, and their span, load 2 to 3, a 3 mm
+before and an after. The middle of five runs, and their span, load 1.7 to 3.4, a 3 mm
 brush, ms a frame:
 
 | | Frame, median | On paint, median | Longest frame |
