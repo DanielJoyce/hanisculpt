@@ -239,35 +239,6 @@ impl PartPlan {
     pub fn cuts(&self) -> bool {
         !self.islands.is_empty()
     }
-
-    /// One line for the status bar: what was found and what could not be
-    /// keyed.
-    pub fn summary(&self) -> String {
-        if self.islands.is_empty() {
-            return "the plane misses the model".to_string();
-        }
-        let unkeyed = self.islands.iter().filter(|island| island.keys == 0).count();
-        let mut line = format!(
-            "{} cut face{}, {} key{}",
-            self.islands.len(),
-            if self.islands.len() == 1 { "" } else { "s" },
-            self.keys.len(),
-            if self.keys.len() == 1 { "" } else { "s" },
-        );
-        if unkeyed > 0 {
-            let narrowest = self
-                .islands
-                .iter()
-                .filter(|island| island.keys == 0)
-                .map(|island| island.inscribed_mm * 2.0)
-                .fold(f32::INFINITY, f32::min);
-            line += &format!(
-                "; {unkeyed} too small to key (the narrowest is {narrowest:.1} mm across): \
-                 glue only"
-            );
-        }
-        line
-    }
 }
 
 /// A frame on a plane: a point of it and two unit vectors across it.
@@ -1107,7 +1078,7 @@ mod tests {
         });
         let plane = ClipPlane { point: CENTRE + Vec3::Y * 0.2, normal: Vec3::Y };
         let plan = volume.part_plan(plane, KeySpec::peg());
-        assert_eq!(plan.islands.len(), 2, "{}", plan.summary());
+        assert_eq!(plan.islands.len(), 2, "{:?}", plan.islands);
         for island in &plan.islands {
             assert!(island.keys >= 1, "an island 18 mm across got no key: {island:?}");
             let nearest = island.widest.distance(left).min(island.widest.distance(right));
@@ -1127,7 +1098,6 @@ mod tests {
         for part in [&first, &second] {
             assert!(part.export_mesh().1.is_printable());
         }
-        assert!(plan.summary().contains("2 cut faces"), "{}", plan.summary());
     }
 
     #[test]
@@ -1152,7 +1122,6 @@ mod tests {
             }
             other => panic!("the rod was refused as {other:?}"),
         }
-        assert!(plan.summary().contains("too small to key"), "{}", plan.summary());
         // It still parts: two rods, flush, to be glued.
         let (first, second) = volume.parted(&plan);
         assert!(first.export_mesh().1.is_printable());
@@ -1323,7 +1292,6 @@ mod tests {
         let plan = volume.part_plan(plane, KeySpec::peg());
         assert!(!plan.cuts());
         assert!(plan.keys.is_empty());
-        assert_eq!(plan.summary(), "the plane misses the model");
         let mut doc = Document::from_volume(volume);
         let body = doc.active();
         assert!(doc.part(body, &plan).is_none(), "a plane that misses still parted the body");

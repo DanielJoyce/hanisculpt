@@ -4,6 +4,7 @@
 //! length, and what the resolution means for a print; and their panels.
 //! Moved out of `app.rs` (issue 189).
 
+use super::gigabytes::Gigabytes;
 use super::long_work::{Of, Words, made_then_meshed};
 use super::*;
 use crate::theme;
@@ -173,8 +174,8 @@ impl Hani {
         let mut why = format!(
             "could not resample to {wanted:.3} mm: it needs about {} of memory against a {:.0} \
              ceiling",
-            hani_core::Gigabytes::rounded_up(bytes),
-            hani_core::Gigabytes(self.ceiling as f64),
+            Gigabytes::rounded_up(bytes),
+            Gigabytes(self.ceiling as f64),
         );
         if wanted < self.doc.voxel_size() {
             why.push_str(&format!(". {finest:.3} mm is the finest that fits"));

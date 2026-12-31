@@ -5,6 +5,7 @@
 //! (issue 189). A folder's gizmo is `group_gizmo.rs`.
 
 use super::dropped_drag::Ending;
+use super::gigabytes::Gigabytes;
 use super::*;
 
 /// How much a scaled bake is assumed to overshoot the square law.
@@ -132,8 +133,8 @@ impl Hani {
         Err(format!(
             "moving {what} needs about {} while the gizmo is up, against a {:.0} ceiling; {:.3} \
              mm is the finest voxel that would fit",
-            hani_core::Gigabytes::rounded_up(past.bytes as f64),
-            hani_core::Gigabytes(past.ceiling as f64),
+            Gigabytes::rounded_up(past.bytes as f64),
+            Gigabytes(past.ceiling as f64),
             self.doc.voxel_size() * over.sqrt() as f32 * 1.03,
         ))
     }

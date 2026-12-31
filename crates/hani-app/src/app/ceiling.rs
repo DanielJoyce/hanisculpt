@@ -97,10 +97,11 @@
 
 use crate::ui::Spec;
 use hani_core::paint::growth::PaintChange;
-use hani_core::{Gigabytes, GrowthGuard, PastCeiling};
+use hani_core::{GrowthGuard, PastCeiling};
 use iced::Element;
 
 use super::Hani;
+use super::gigabytes::Gigabytes;
 use super::status::Status;
 use crate::message::{CeilingMessage, Message};
 use crate::settings::{Described, MEMORY_CEILING};

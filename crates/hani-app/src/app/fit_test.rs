@@ -20,6 +20,7 @@ use iced::Task;
 
 use super::Hani;
 use super::exporting::{CameTo, part, put_in_place, words_for};
+use super::refused_tools;
 use super::status::Status;
 use crate::message::Message;
 
@@ -57,7 +58,7 @@ fn write(
 ) -> Option<CameTo> {
     let made = match coupon(key, voxel_size) {
         Ok(made) => made,
-        Err(why) => return Some(Err(format!("no fit test: {why}"))),
+        Err(why) => return Some(Err(format!("no fit test: {}", refused_tools::coupon(why)))),
     };
     let meshes = meshes(&made, progress.stretch(0..900))?;
     // The same verdict an export of the model is held to: nothing is

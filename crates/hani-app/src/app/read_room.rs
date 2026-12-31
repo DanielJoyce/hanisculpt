@@ -26,9 +26,10 @@
 
 use std::io::Read;
 
-use hani_core::{Charged, Document, Gigabytes, ProjectError, ProjectState};
+use hani_core::{Charged, Document, ProjectError, ProjectState};
 
 use super::Hani;
+use super::gigabytes::Gigabytes;
 use super::in_browser::BROWSER;
 use super::refused_project::{section_words, words};
 
