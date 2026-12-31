@@ -1290,12 +1290,12 @@ impl Closing {
                 gap_weight += weight;
             }
             let bent = data.bent[slot];
-            if bent != NO_BLOCK {
-                if let Some((at_its_size, pressed)) = data.convex[bent as usize][index].read() {
-                    convex += weight * at_its_size;
-                    crest += weight * pressed;
-                    convex_weight += weight;
-                }
+            if bent != NO_BLOCK
+                && let Some((at_its_size, pressed)) = data.convex[bent as usize][index].read()
+            {
+                convex += weight * at_its_size;
+                crest += weight * pressed;
+                convex_weight += weight;
             }
         }
         if !any {
