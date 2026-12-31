@@ -925,7 +925,7 @@ mod tests {
         let (first, second) = volume.parted(&plan);
         for (part, what) in [(&first, "the first part"), (&second, "the second part")] {
             let (_, report) = part.export_mesh();
-            assert!(report.is_printable(), "{what} is not printable: {}", report.summary());
+            assert!(report.is_printable(), "{what} is not printable: {report:?}");
         }
 
         // Nothing is lost and nothing is made but the keys: the two parts

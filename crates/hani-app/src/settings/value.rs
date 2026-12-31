@@ -8,6 +8,7 @@
 //! control are held to one range and not to two that agree.
 
 use std::ops::RangeInclusive;
+use std::path::PathBuf;
 
 /// A type a setting can be.
 pub trait Value: Clone + PartialEq + std::fmt::Debug + 'static {
@@ -166,6 +167,29 @@ impl Value for usize {
     fn ends(most: &Self::Range) -> Option<(f32, f32)> {
         let counts = most.counts();
         Some((*counts.start() as f32, *counts.end() as f32))
+    }
+}
+
+/// A folder, by its whole path. One that is not text, or that a line of the
+/// file would not give back as it is, is not kept (`Hani::keep_the_folder`).
+impl Value for PathBuf {
+    type Range = ();
+
+    fn parsed(text: &str) -> Option<Self> {
+        Some(PathBuf::from(text)).filter(|path| path.is_absolute())
+    }
+
+    fn written(&self) -> String {
+        self.display().to_string()
+    }
+
+    fn held(self, (): &Self::Range) -> Self {
+        self
+    }
+
+    #[cfg(test)]
+    fn ends((): &Self::Range) -> Option<(f32, f32)> {
+        None
     }
 }
 

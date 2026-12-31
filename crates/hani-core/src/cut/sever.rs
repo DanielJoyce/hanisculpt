@@ -1373,7 +1373,7 @@ mod tests {
         assert!(rest.sample_world(Vec3::new(12.0, 0.0, 0.0)) > 0.0, "the arm is on the rest");
         for (part, what) in [(&piece, "the piece"), (&rest, "the rest")] {
             let (_, report) = part.export_mesh();
-            assert!(report.is_printable(), "{what} is not printable: {}", report.summary());
+            assert!(report.is_printable(), "{what} is not printable: {:?}", report);
         }
     }
 
@@ -1401,7 +1401,7 @@ mod tests {
         assert!(rest.sample_world(level) > 0.0, "the level side stayed with the rest");
         for (part, what) in [(&piece, "the piece"), (&rest, "the rest")] {
             let (_, report) = part.export_mesh();
-            assert!(report.is_printable(), "{what} is not printable: {}", report.summary());
+            assert!(report.is_printable(), "{what} is not printable: {:?}", report);
         }
     }
 
@@ -1446,7 +1446,7 @@ mod tests {
         let outcome = document.sever_keyed(source, &disc, &keys).expect("severed");
         for id in [outcome.bodies[0], outcome.bodies[1]] {
             let (_, report) = document.volume(id).expect("a body").export_mesh();
-            assert!(report.is_printable(), "not printable: {}", report.summary());
+            assert!(report.is_printable(), "not printable: {:?}", report);
         }
     }
 

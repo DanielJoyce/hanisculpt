@@ -747,14 +747,28 @@ the map is draped down it.
 
 ## Preferences
 
-Edit, *Preferences…*. Five blocks that fold, all open to start with:
+Edit, *Preferences…*. Six blocks that fold, all open to start with:
 PEN (what the pen reads, *Pressure*, *Curve*, *Tilt steers stroke*),
-TABLET BUTTONS (above), SPACEMOUSE, INTERFACE SIZE (below) and THIS
+TABLET BUTTONS (above), SPACEMOUSE, NAVIGATION, INTERFACE SIZE (below) and THIS
 APPLICATION (*Check for updates*, *Welcome screen on startup*,
-*Worker threads*, with *Measure* to find the fastest count, and *Memory
-ceiling*, below). Which are
+*Worker threads*, with *Measure* to find the fastest count, *Memory
+ceiling*, below, and when your work is saved aside). Which are
 open is remembered until the application closes. In a browser only
-INTERFACE SIZE is there: the rest would do nothing in a page.
+NAVIGATION and INTERFACE SIZE are there: the rest would do nothing in a page.
+
+**NAVIGATION** is how fast a drag turns the view and the wheel zooms it,
+from a quarter to four times the speed they come at, and *Reverse orbit* and
+*Reverse zoom* turn each the other way round. A finger that turns the view
+and two that pinch it go by the same; the SpaceMouse has speeds of its own.
+
+**Autosave every** is how long passes from one saving aside to the next, 120
+seconds to start with, and **After a pause of** how long the pointer has to
+be still before one begins, 3 seconds.
+
+The window comes up at the next start where you left it, as large, and
+maximised if it was; the file dialogs start in the folder you last opened
+from or saved to; and *scale with model* and LIGHTING are as you left them.
+On Wayland the system puts a window where it likes.
 
 ## Interface size
 

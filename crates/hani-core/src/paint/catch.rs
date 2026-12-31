@@ -113,7 +113,7 @@ pub fn ball_for(voxel: f32, radius: f32) -> f32 {
 /// round two, a form thinner than the ball had none).
 #[debug_ensures((0.0..=1.0).contains(&ret))]
 pub fn raised(rolled: Rolled) -> f32 {
-    rolled.convex.clamp(0.0, 1.0) * (1.0 - shut(rolled))
+    rolled.convex.clamp(0.0, 1.0) * (1.0 - out_of_reach(rolled.touch_mm))
 }
 
 /// How far out of a ball's reach a point lies, 0 where the ball touches it
@@ -122,7 +122,11 @@ pub fn raised(rolled: Rolled) -> f32 {
 /// further.
 #[debug_ensures((0.0..=1.0).contains(&ret))]
 pub fn shut(rolled: Rolled) -> f32 {
-    1.0 - (-rolled.shut_mm / SPONGE_DEPTH_MM).exp()
+    out_of_reach(rolled.shut_mm)
+}
+
+fn out_of_reach(depth_mm: f32) -> f32 {
+    1.0 - (-depth_mm / SPONGE_DEPTH_MM).exp()
 }
 
 /// The least a drybrush has to be asked for before it leaves anything. With

@@ -107,7 +107,7 @@ pub(super) enum Heeds {
 
 /// Where a parameter's value is kept between runs. What is the brush's is
 /// kept in a preset (`app/presets.rs`), what is the body's in the project,
-/// and what is the pen's in the settings.
+/// and what is the pen's or the application's in the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kept {
     /// In a brush preset.
@@ -117,7 +117,8 @@ pub(super) enum Kept {
     /// In a brush preset, and in the project's view as well, which sets it
     /// again when the project is opened (`apply_view`).
     PresetAndDocument,
-    /// In the settings, whatever brush is in hand (`app/pen_settings.rs`).
+    /// In the settings, whatever brush is in hand (`app/pen_settings.rs`,
+    /// and *scale with model*).
     Settings,
     /// Not kept: a new window starts from the default.
     Not,
@@ -680,7 +681,7 @@ impl Hani {
             kept: Kept::Preset,
         };
         // Drawn under the dock's radius (`size_section`), and greyed with it.
-        let scale_with_model = Choice { on: dock_only(radius_on.dock), kept: Kept::Not };
+        let scale_with_model = Choice { on: dock_only(radius_on.dock), kept: Kept::Settings };
         let heeded = |read: bool| if read { Heeds::Heeded } else { Heeds::Refused };
         let lazy_on = dock_only(only(docked, brush(reads.lazy)));
         let lazy = Lazy {

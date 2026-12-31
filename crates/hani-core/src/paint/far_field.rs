@@ -1234,13 +1234,24 @@ impl Closing {
                 * (if offset.z == 1 { f.z } else { 1.0 - f.z });
             let held = data.shut[at as usize][index];
             if held != NO_CENTRE {
-                // The node's own distance to its centre, carried to the
-                // point along the centre's normal: exact on a plane however
-                // far across the centre lies, which the distance from the
-                // point itself is not (it read a tilted flat 0.045 mm shut).
+                // The node's own distance to its centre, carried half way to
+                // the point along the centre's normal: exact on a plane
+                // however far across the centre lies, which the distance from
+                // the point itself is not (it read a tilted flat 0.045 mm
+                // shut).
+                //
+                // Half way, because blended over the cell the distances as
+                // they are read a curve too shallow, and carried the whole
+                // way too deep by as much: half the curvature times the
+                // square of the spacing times f (1 - f), either side. Their
+                // mean is right to the second order (arithmetic). Carried
+                // the whole way, a dome of 6 mm under a ball of 4 read up to
+                // 0.079 mm deep where nought is true, and a large sponge
+                // left holes in it (issue 240).
                 let seed = data.outside[held as usize];
                 let node = node.as_vec3() * spacing;
-                let reading = distance_to(seed, node, self.across) - seed.normal.dot(at_mm - node);
+                let reading =
+                    distance_to(seed, node, self.across) - 0.5 * seed.normal.dot(at_mm - node);
                 gap += weight * reading;
                 gap_weight += weight;
             }

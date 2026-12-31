@@ -229,7 +229,7 @@ mod tests {
         let peg = made.peg.as_ref().expect("a peg");
         for (name, volume) in [("plate", &made.plate), ("peg", peg)] {
             let (mesh, report) = volume.export_mesh();
-            assert!(report.is_printable(), "the {name} is not closed: {}", report.summary());
+            assert!(report.is_printable(), "the {name} is not closed: {:?}", report);
             let lowest = mesh.lowest().expect("a mesh");
             assert!(lowest.abs() < 0.3 * VOXEL, "the {name} stands at {lowest} mm");
         }

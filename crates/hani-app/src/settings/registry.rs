@@ -9,6 +9,9 @@
 //! the table makes the constant a feature asks by and its place in [`ALL`]
 //! in one go, so there is no second list to remember.
 
+use std::path::PathBuf;
+
+use crate::app::window_place::WindowPlace;
 use crate::paths::Places;
 
 use super::backend::File;
@@ -35,12 +38,9 @@ pub const PEN: File = File { path: Places::config_file, name: "pen.conf" };
 
 /// One setting: everything that is said of it, said once.
 ///
-/// Which control changes it is not said here. Only a number field is
-/// recorded as it is drawn today, so the id of a pick list, a slider or a
-/// handle would be a string nothing could check. Issue 452 records each
-/// control as it is drawn and asks that every setting of [`ALL`] had one;
-/// the one that is recorded today, the field of view's number, is drawn
-/// under its row's key.
+/// Which control changes it is said in a test and not here
+/// (`app/kept_controls_tests.rs`, issue 452): it works the control on a
+/// screen and reads the key back out of the file.
 pub struct Setting<T: Value> {
     file: File,
     key: &'static str,
@@ -246,6 +246,108 @@ registry! {
         file: SETTINGS,
         key: "view.perspective",
         default: true,
+        range: (),
+    }
+
+    /// How fast a drag turns the view, over the speed it comes at.
+    /// `app/navigation.rs`, as the three after it.
+    ORBIT_SPEED: f32 = {
+        file: SETTINGS,
+        key: "orbit.speed",
+        default: 1.0,
+        range: 0.25..=4.0,
+    }
+
+    /// Whether a drag turns the view the other way round.
+    ORBIT_REVERSED: bool = {
+        file: SETTINGS,
+        key: "orbit.reversed",
+        default: false,
+        range: (),
+    }
+
+    /// How fast the wheel and a pinch zoom, over the speed they come at.
+    ZOOM_SPEED: f32 = {
+        file: SETTINGS,
+        key: "zoom.speed",
+        default: 1.0,
+        range: 0.25..=4.0,
+    }
+
+    /// Whether they zoom the other way round.
+    ZOOM_REVERSED: bool = {
+        file: SETTINGS,
+        key: "zoom.reversed",
+        default: false,
+        range: (),
+    }
+
+    /// How long between one crash net and the next, in seconds.
+    ///
+    /// Two minutes was a compromise against the write itself, when the write
+    /// was on the thread that draws. That thread pays only for a copy now,
+    /// and the hand need not stop for the write (`app/autosave.rs`), so what
+    /// a shorter one costs is the disk: the whole file each time.
+    AUTOSAVE_EVERY: f32 = {
+        file: SETTINGS,
+        key: "autosave.every",
+        default: 120.0,
+        range: 30.0..=1800.0,
+    }
+
+    /// How long the pointer must have been still before the crash net is
+    /// begun, in seconds.
+    ///
+    /// This was here to hide a hitch: the write was on the thread that
+    /// draws, measured at **1.55 GB/s**, so a 159 MB model took 100 ms and the
+    /// 671 MB autosave seen from a real scan session about 430 ms -- some
+    /// twenty six dropped frames, every two minutes, in the middle of
+    /// sculpting. Waiting for a pause put the hitch where it was not seen.
+    ///
+    /// There is next to no hitch to hide now: a copy of the document, 2.5 to
+    /// 3.6 ms for a file of 350 MB (measured, `docs/PERFORMANCE.md`), and the
+    /// rest is another thread's (`app/autosave.rs`). The pause is kept, and
+    /// with it that a net is of work the hand had finished. What is done after
+    /// it began no longer gives it up.
+    AUTOSAVE_PAUSE: f32 = {
+        file: SETTINGS,
+        key: "autosave.pause",
+        default: 3.0,
+        range: 1.0..=60.0,
+    }
+
+    /// Whether the brush's radius is scaled with the model's size.
+    /// `Hani::rescale_radius`.
+    DYNAMIC_RADIUS: bool = {
+        file: SETTINGS,
+        key: "brush.scale_with_model",
+        default: false,
+        range: (),
+    }
+
+    /// Whether LIGHTING was last on the screen. `app/lighting.rs`.
+    LIGHTING_SHOWN: bool = {
+        file: SETTINGS,
+        key: "view.lighting",
+        default: false,
+        range: (),
+    }
+
+    /// Where the window was left, how large, and whether it was maximised; or
+    /// `auto`, for where the system puts it. `app/window_place.rs`.
+    WINDOW: Option<WindowPlace> = {
+        file: SETTINGS,
+        key: "window",
+        default: None,
+        range: (),
+    }
+
+    /// The folder a file was last opened from or saved to, or `auto` for
+    /// none. `last_folder.rs`.
+    LAST_FOLDER: Option<PathBuf> = {
+        file: SETTINGS,
+        key: "files.folder",
+        default: None,
         range: (),
     }
 

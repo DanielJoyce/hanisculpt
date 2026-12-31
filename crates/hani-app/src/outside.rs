@@ -68,10 +68,22 @@ mod tests {
         let stopped = |asked: &mut dyn FnMut()| {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(asked)).is_err()
         };
-        assert!(stopped(&mut || drop(pollster::block_on(pick("A picture", PICTURE)))));
-        assert!(stopped(&mut || drop(pollster::block_on(pick_several("Pictures", PICTURE)))));
-        assert!(stopped(&mut || drop(pollster::block_on(pick_to_open("Open", PICTURE)))));
-        let save = || pick_save("Save".into(), "PNG", "png", "a.png".into());
+        assert!(stopped(&mut || drop(pollster::block_on(pick(
+            Default::default(),
+            "A picture",
+            PICTURE
+        )))));
+        assert!(stopped(&mut || drop(pollster::block_on(pick_several(
+            Default::default(),
+            "Pictures",
+            PICTURE
+        )))));
+        assert!(stopped(&mut || drop(pollster::block_on(pick_to_open(
+            Default::default(),
+            "Open",
+            PICTURE
+        )))));
+        let save = || pick_save(Default::default(), "Save".into(), "PNG", "png", "a.png".into());
         assert!(stopped(&mut || drop(pollster::block_on(save()))));
     }
 }

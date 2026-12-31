@@ -1185,7 +1185,7 @@ impl Hani {
     pub(super) fn maps_changed(&mut self, message: MapsMessage) -> iced::Task<Message> {
         match message {
             MapsMessage::Requested => {
-                return iced::Task::perform(maps::pick(), |taken| {
+                return iced::Task::perform(maps::pick(self.last_folder.clone()), |taken| {
                     Message::Maps(MapsMessage::Taken(taken))
                 });
             }
