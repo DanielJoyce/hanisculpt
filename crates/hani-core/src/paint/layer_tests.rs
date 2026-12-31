@@ -271,11 +271,11 @@ fn a_change_to_the_stack_undoes() {
     doc.volume_mut(body).expect("a body").flatten_layers().expect("room");
     assert_eq!(doc.volume(body).expect("a body").layers().len(), 1);
     history.push(Entry::new(vec![Change::Layers { body, state: Box::new(before.clone()) }]));
-    history.undo(&mut doc, &[true]);
+    history.undo(&mut doc);
     let volume = doc.volume(body).expect("a body");
     assert_eq!(volume.layers().metas(), before.metas);
     assert_eq!(at(volume, ON), vec![RED, BLUE]);
-    history.redo(&mut doc, &[true]);
+    history.redo(&mut doc);
     assert_eq!(doc.volume(body).expect("a body").layers().len(), 1);
 }
 
@@ -361,8 +361,8 @@ fn a_bodys_only_layer_keeps_each_of_its_fields() {
         let body = doc.active();
         let mut history = History::new(1 << 30);
         history.push(Entry::new(vec![Change::Layers { body, state: Box::new(before) }]));
-        history.undo(&mut doc, &[true]);
-        history.redo(&mut doc, &[true]);
+        history.undo(&mut doc);
+        history.redo(&mut doc);
         keeps("a stack redone", doc.volume(body).expect("a body"));
 
         // A setting is a change of the same layer, so its id is the one it had.
@@ -374,8 +374,8 @@ fn a_bodys_only_layer_keeps_each_of_its_fields() {
             volume.set_layer_meta(0, meta.clone());
             let mut history = History::new(1 << 30);
             history.push(Entry::new(vec![Change::LayerSettings { body, metas, active }]));
-            history.undo(&mut doc, &[true]);
-            history.redo(&mut doc, &[true]);
+            history.undo(&mut doc);
+            history.redo(&mut doc);
             keeps("a setting redone", doc.volume(body).expect("a body"));
         }
 

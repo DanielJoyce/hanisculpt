@@ -169,6 +169,7 @@ pub(super) mod tests {
     /// the reason said where its spec is.
     const BY_ANOTHER_STEP: &[&str] = &[
         "add.blend",
+        "autosave.every",
         "boolean.soft",
         "mask.feather",
         "mask.amount",

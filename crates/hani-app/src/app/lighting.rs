@@ -91,6 +91,7 @@ use super::Hani;
 use super::colour_field;
 use super::status::Status;
 use crate::message::{DockTab, Message, PanelSection};
+use crate::settings::LIGHTING_SHOWN;
 use crate::theme;
 use crate::ui::Field;
 
@@ -763,6 +764,25 @@ impl Hani {
     pub(super) fn lighting_shown(&self) -> bool {
         self.desk.memory[self.desk.now as usize].tab == DockTab::Scene
             && self.expanded[PanelSection::Lighting as usize]
+    }
+
+    /// Whether it is on the screen as the application closes is whether it
+    /// is at the next start (issue 454): asked there alone, since the tabs,
+    /// the headings and every change of workspace put it up or away.
+    pub(super) fn keep_whether_lighting_is_shown(&mut self) {
+        let shown = self.lighting_shown();
+        // One that is as it was kept is not a reason to write the file.
+        if shown != self.settings.get(&LIGHTING_SHOWN) {
+            self.settings.set(&LIGHTING_SHOWN, shown);
+        }
+    }
+
+    /// On the screen at the start, if it was at the last close.
+    pub(super) fn lighting_shown_as_kept(&mut self) {
+        if self.settings.get(&LIGHTING_SHOWN) {
+            self.desk.memory[self.desk.now as usize].tab = DockTab::Scene;
+            self.expanded[PanelSection::Lighting as usize] = true;
+        }
     }
 
     pub(super) fn lighting_changed(&mut self, message: LightingMessage) {

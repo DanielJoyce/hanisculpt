@@ -102,8 +102,8 @@ pub use mask::{generate, stroke as mask_stroke};
 pub use apart::{Apart, Division, TakenApart, TakingApart, Undivided};
 pub use apron::ApronBuffer;
 pub use body::{
-    Document, DropRefusal, DropTarget, Gigabytes, GrowthGuard, MAX_BODIES, MAX_DEPTH, MAX_NODES,
-    Node, NodeId, NodeMeta, PastCeiling, Resampled, Taken, drop_refusal, drop_target,
+    Document, DropRefusal, DropTarget, GrowthGuard, MAX_BODIES, MAX_DEPTH, MAX_NODES, NoRoom, Node,
+    NodeId, NodeMeta, PastCeiling, Resampled, Shortfall, Taken, drop_refusal, drop_target,
     resolve_visibility, subtree,
 };
 pub use brick::{
@@ -115,10 +115,10 @@ pub use brush::{
     MoveStroke, Stamp, Symmetry, SymmetryFrame, lean_normal,
 };
 pub use clip::{ClipCounts, ClipPlane, CutAway, CutOutcome, Cutting};
-pub use export::{ExportMesh, ExportedBody, MeshReport, document_verdict};
+pub use export::{ExportMesh, ExportedBody, MeshReport, NotExported, document_verdict};
 pub use generate::{MAX_THICKNESS_VOXELS, MaskRecipe};
 pub use import::{ImportError, MESH_EXTENSIONS};
-pub use mask::{MaskBrick, MaskField, MaskFilter, MaskSlab, PROTECTED, UNMASKED};
+pub use mask::{MaskBrick, MaskField, MaskFilter, MaskPastCeiling, MaskSlab, PROTECTED, UNMASKED};
 pub use merge::{MergeOutcome, MergePlan, MergeTarget, Merged, Merging};
 pub use mesh::{BrickMesh, MeshScratch, Vertex};
 pub use orientation::{AxisRotation, Facing, from_print_space, resting_up, to_print_space};
@@ -132,13 +132,13 @@ pub use pyramid::FormPyramid;
 pub use raycast::{Hit, RayBody, SolidSpans, Span, raycast, raycast_with};
 pub use region::FieldRegion;
 pub use similarity::{Bake, Similarity};
-pub use split::{Part, SIGNIFICANT_MM3, SplitPlan};
+pub use split::{NotSplit, Part, SIGNIFICANT_MM3, SplitPlan};
 pub use stroke::{MAX_STAMPS_PER_EVENT, Stroke};
 pub use sweep::{Cutter, Frame, Projection, Side, Sweep};
 #[cfg(any(test, feature = "test-support"))]
 pub use transform::warps_made_on_this_thread;
 pub use undo::{
-    Change, DEFAULT_HISTORY_BUDGET, DEFAULT_RECLAIM_BUDGET, Entry, History, HistoryStats,
+    Applied, Change, DEFAULT_HISTORY_BUDGET, DEFAULT_RECLAIM_BUDGET, Entry, History, HistoryStats,
     StrokeEdit, UndoOutcome,
 };
 pub use volume::{

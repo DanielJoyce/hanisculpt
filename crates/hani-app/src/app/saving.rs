@@ -779,6 +779,7 @@ impl Hani {
         // The recent list is of files; the shelf lists a browser's.
         if let SaveTo::File(path) = to {
             self.recent.record(path);
+            self.last_folder.used(path);
             self.saves.not_reached.take_if(|(reached, _)| reached == path);
         }
         self.autosave.next_failure_is_news();
@@ -963,6 +964,11 @@ impl Hani {
     }
 
     /// The file the document is in, where the workbench has set it aside too.
+    pub(super) fn document_path(&self) -> Option<&Path> {
+        self.bench.as_ref().map_or(&self.project_path, |bench| &bench.project_path).as_deref()
+    }
+
+    /// The same, to be changed.
     fn document_file(&mut self) -> &mut Option<PathBuf> {
         match &mut self.bench {
             Some(bench) => &mut bench.project_path,

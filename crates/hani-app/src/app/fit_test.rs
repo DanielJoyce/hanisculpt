@@ -20,19 +20,20 @@ use iced::Task;
 
 use super::Hani;
 use super::exporting::{CameTo, part, put_in_place, words_for};
+use super::refused_tools;
 use super::status::Status;
 use crate::message::Message;
 
 /// Ask where the fit test goes. In a browser, a download of this name.
-async fn pick_fit_test_target() -> Option<std::path::PathBuf> {
+async fn pick_fit_test_target(near: crate::last_folder::LastFolder) -> Option<std::path::PathBuf> {
     let title = "Save a fit test to print".to_string();
-    crate::files::pick_save(title, "STL", "stl", "fit-test.stl".to_string()).await
+    crate::files::pick_save(near, title, "STL", "stl", "fit-test.stl".to_string()).await
 }
 
 impl Hani {
     /// The first half: ask for a path.
     pub(super) fn fit_test_requested(&self) -> Task<Message> {
-        Task::perform(pick_fit_test_target(), Message::FitTestChosen)
+        Task::perform(pick_fit_test_target(self.last_folder.clone()), Message::FitTestChosen)
     }
 
     /// The second half: make the test for the key as it is set, and write
@@ -57,7 +58,7 @@ fn write(
 ) -> Option<CameTo> {
     let made = match coupon(key, voxel_size) {
         Ok(made) => made,
-        Err(why) => return Some(Err(format!("no fit test: {why}"))),
+        Err(why) => return Some(Err(format!("no fit test: {}", refused_tools::coupon(why)))),
     };
     let meshes = meshes(&made, progress.stretch(0..900))?;
     // The same verdict an export of the model is held to: nothing is

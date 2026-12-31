@@ -356,7 +356,7 @@ impl Hani {
         let Some(grab) = self.mask_grab.take() else {
             return;
         };
-        let verb = grab.filter.done();
+        let verb = filter_done(grab.filter);
         let body = grab.body;
         let name = self.body_name(body);
         self.commit_whole_mask(body, grab.snapshot, format!("{verb} the mask on {name}"));
@@ -379,12 +379,17 @@ impl Hani {
     /// with a mask they cannot remove at exactly the moment they need to.
     fn refuse_the_filter(&self, filter: MaskFilter) -> Option<String> {
         let volume = self.doc.active_volume();
-        let (why, _coarser) = volume.mask().would_fit(
+        let why = volume.mask().would_fit(
             charged_mask(volume.mask()),
             &self.room(),
             self.doc.voxel_size(),
         )?;
-        Some(format!("could not {} the mask on {}: {why}", filter.verb(), self.active_body_name()))
+        Some(format!(
+            "could not {} the mask on {}: {}",
+            filter_verb(filter),
+            self.active_body_name(),
+            refused_room::mask(&why)
+        ))
     }
 
     // ------------------------------------------------- the generated masks
@@ -446,15 +451,16 @@ impl Hani {
             // No entry, no `unsaved`, no remesh. A generator that found nothing
             // has not changed the document, and pushing an entry for it would
             // spend the undo budget on putting back what is already there.
-            self.status = Status::refused(format!("{}: nothing on {name} matches", recipe.verb()));
+            self.status =
+                Status::refused(format!("{}: nothing on {name} matches", recipe_verb(recipe)));
             return;
         }
 
         self.make_room_to_change(charged_mask(&mask));
         let previous = self.doc.active_volume_mut().replace_mask(mask);
-        self.commit_whole_mask(body, previous, format!("{} on {name}", recipe.done()));
+        self.commit_whole_mask(body, previous, format!("{} on {name}", recipe_done(recipe)));
         if elapsed > SLOW {
-            log::info!("{} on {name} took {} ms", recipe.verb(), elapsed.as_millis());
+            log::info!("{} on {name} took {} ms", recipe_verb(recipe), elapsed.as_millis());
         }
     }
 
@@ -470,9 +476,13 @@ impl Hani {
     fn refuse_the_generator(&self, recipe: MaskRecipe) -> Option<String> {
         let volume = self.doc.active_volume();
         let extra = volume.generated_mask_demand(recipe);
-        let (why, _coarser) =
-            volume.mask().would_fit(extra as u64, &self.room(), self.doc.voxel_size())?;
-        Some(format!("could not {} on {}: {why}", recipe.verb(), self.active_body_name()))
+        let why = volume.mask().would_fit(extra as u64, &self.room(), self.doc.voxel_size())?;
+        Some(format!(
+            "could not {} on {}: {}",
+            recipe_verb(recipe),
+            self.active_body_name(),
+            refused_room::mask(&why)
+        ))
     }
 
     /// Protect the half of every visible body that a cut would have removed.
@@ -598,7 +608,10 @@ impl Hani {
             return;
         }
         if let Some(why) = self.doc.split_masked_guard(source, &self.room()) {
-            self.status = Status::refused(format!("could not split {name}: {why}"));
+            self.status = Status::refused(format!(
+                "could not split {name}: {}",
+                refused_room::split(&why, &name)
+            ));
             return;
         }
 
@@ -651,7 +664,10 @@ impl Hani {
             return;
         }
         if let Some(why) = self.doc.split_guard(source, &self.room()) {
-            self.status = Status::refused(format!("could not part {name}: {why}"));
+            self.status = Status::refused(format!(
+                "could not part {name}: {}",
+                refused_room::split(&why, &name)
+            ));
             return;
         }
 
@@ -670,7 +686,7 @@ impl Hani {
             if !plan.cuts() {
                 return Some(Err(format!("not parted: the line misses {name}")));
             }
-            let summary = plan.summary();
+            let summary = reports::parted(&plan);
             // The plan found a face and the cut left one side empty, which a
             // plane grazing the body can do.
             Some(
@@ -683,6 +699,46 @@ impl Hani {
                     .map_err(|_| format!("not parted: the line only grazes {name}")),
             )
         });
+    }
+}
+
+/// What a filter does, inside a refusal: "could not blur the mask".
+fn filter_verb(filter: MaskFilter) -> &'static str {
+    match filter {
+        MaskFilter::Blur => "blur",
+        MaskFilter::Sharpen => "sharpen",
+        MaskFilter::Grow => "grow",
+        MaskFilter::Shrink => "shrink",
+    }
+}
+
+/// What it did. Spelled out and not suffixed: two of the four are irregular.
+fn filter_done(filter: MaskFilter) -> &'static str {
+    match filter {
+        MaskFilter::Blur => "blurred",
+        MaskFilter::Sharpen => "sharpened",
+        MaskFilter::Grow => "grew",
+        MaskFilter::Shrink => "shrank",
+    }
+}
+
+/// What a recipe does, inside a refusal.
+fn recipe_verb(recipe: MaskRecipe) -> &'static str {
+    match recipe {
+        MaskRecipe::Cavity { .. } => "mask by cavity",
+        MaskRecipe::Smoothness { .. } => "mask by smoothness",
+        MaskRecipe::Thickness { .. } => "mask by thickness",
+        MaskRecipe::Halfspace { .. } => "mask that half",
+    }
+}
+
+/// What it did.
+fn recipe_done(recipe: MaskRecipe) -> &'static str {
+    match recipe {
+        MaskRecipe::Cavity { .. } => "masked the cavities",
+        MaskRecipe::Smoothness { .. } => "masked the smooth areas",
+        MaskRecipe::Thickness { .. } => "masked the thin material",
+        MaskRecipe::Halfspace { .. } => "masked that half",
     }
 }
 
@@ -2245,6 +2301,37 @@ mod mask_verb_tests {
     }
 }
 
+#[cfg(test)]
+mod mask_words_tests {
+    use super::*;
+
+    /// What each does to a mask and has done, as the status line has it.
+    #[test]
+    fn a_filter_and_a_recipe_have_their_verbs() {
+        let filters = MaskFilter::ALL.map(|filter| (filter_verb(filter), filter_done(filter)));
+        assert_eq!(
+            filters,
+            [("blur", "blurred"), ("sharpen", "sharpened"), ("grow", "grew"), ("shrink", "shrank")]
+        );
+        let plane = hani_core::ClipPlane { point: glam::Vec3::ZERO, normal: glam::Vec3::Y };
+        let recipes = [
+            MaskRecipe::Cavity { feature_mm: 1.0 },
+            MaskRecipe::Smoothness { feature_mm: 1.0 },
+            MaskRecipe::Thickness { voxels: 4 },
+            MaskRecipe::Halfspace { plane, feather_mm: 1.0 },
+        ];
+        assert_eq!(
+            recipes.map(|recipe| (recipe_verb(recipe), recipe_done(recipe))),
+            [
+                ("mask by cavity", "masked the cavities"),
+                ("mask by smoothness", "masked the smooth areas"),
+                ("mask by thickness", "masked the thin material"),
+                ("mask that half", "masked that half"),
+            ]
+        );
+    }
+}
+
 /// The GENERATED masks: cavity, smoothness, thickness, the half-space that
 /// rides the cut's own drag, and the split that ends the arc.
 ///
@@ -2490,6 +2577,26 @@ mod mask_generator_tests {
     }
 
     // --------------------------------------------------- splitting the mask off
+
+    /// A split with no mask, or with all of it masked, names the body.
+    #[test]
+    fn a_split_along_a_mask_that_does_not_divide_names_the_body() {
+        let mut app = app();
+        let id = app.doc.active();
+        let meta = hani_core::NodeMeta { name: "Head".into(), ..app.doc.meta(id).unwrap() };
+        app.doc.set_meta(&meta);
+        update(&mut app, Message::BodySplitMasked);
+        assert_eq!(app.status, "could not split Head: Head carries no mask to split along");
+
+        let all = app.doc.active_volume().mask().cleared(true);
+        app.doc.active_volume_mut().replace_mask(all);
+        update(&mut app, Message::BodySplitMasked);
+        assert_eq!(
+            app.status,
+            "could not split Head: the mask covers all of Head, so there is nothing on the other \
+             side of it"
+        );
+    }
 
     #[test]
     fn splitting_off_the_mask_makes_two_bodies_and_one_undo_puts_the_source_back() {

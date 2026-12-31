@@ -141,6 +141,9 @@ windows-sys.workspace = true
 same-file = "1.0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Where the screens are, asked of X (`src/screens.rs`). What winit itself asks
+# them with, at its version and with the features it has on, so no new crate.
+x11rb = { version = "0.13", features = ["dl-libxcb", "randr"] }
 # Our own, over libc, in place of the `evdev` crate. See `crates/hani-evdev`.
 hani-evdev.workspace = true
 # The pen from the compositor, on Wayland: position, pressure, tilt and which
@@ -172,6 +175,8 @@ wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 # with a wrong ordering. Costs zero new crates: `pollster` is already a
 # workspace dependency and already compiled for `hani-gpu`'s own tests.
 [dev-dependencies]
+# The error of a broken XML part, to hold the words said of one.
+roxmltree.workspace = true
 # The core's own test helpers, `hani_core::testing`: the field compared a
 # brick at a time, where the tests here had six copies that read every
 # voxel (issue 195). The feature is on in tests alone.

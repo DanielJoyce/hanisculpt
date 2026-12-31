@@ -99,6 +99,12 @@ fn masked_ball() -> Volume {
 /// One Move gesture inside a stroke, as the application runs it, and the
 /// undo entry it leaves.
 fn recorded_move(volume: &mut Volume, symmetry: Symmetry, through: &[Vec3]) -> StrokeEdit {
+    any_move(volume, symmetry, through).expect("a drag recorded nothing")
+}
+
+/// The same of a drag that may be too short to move anything, which leaves no
+/// entry.
+fn any_move(volume: &mut Volume, symmetry: Symmetry, through: &[Vec3]) -> Option<StrokeEdit> {
     volume.begin_stroke();
     let mut stroke = MoveStroke::new();
     stroke.begin(BrushScratch::new().settle(volume), &mover(), AT, symmetry, Vec3::ZERO);
@@ -106,7 +112,7 @@ fn recorded_move(volume: &mut Volume, symmetry: Symmetry, through: &[Vec3]) -> S
         stroke.drag_to(BrushScratch::new().settle(volume), *point, 1.0);
     }
     stroke.end(volume);
-    volume.end_stroke().expect("a drag recorded nothing")
+    volume.end_stroke()
 }
 
 /// Undo puts every byte of the mask back; redo carries it again, to the
@@ -251,7 +257,9 @@ fn undoing_a_move_that_ends_outside_the_body_puts_the_mask_back() {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 12, ..ProptestConfig::default() })]
 
-    /// For any drag and any ramp under it, undo restores every stored byte.
+    /// For any drag and any ramp under it, undo restores every stored byte. A
+    /// drag too short to be laid, and no other, records nothing and leaves
+    /// every byte.
     #[test]
     fn undo_restores_the_mask_after_any_drag(
         drag in (-8.0_f32..8.0, -8.0_f32..8.0, -8.0_f32..8.0),
@@ -264,9 +272,17 @@ proptest! {
             volume.flip_mask_polarity();
         }
         let before = mask_bytes(&volume);
-        let to = AT + Vec3::new(drag.0, drag.1, drag.2);
-        let edit = recorded_move(&mut volume, Symmetry::OFF, &[to]);
+        let drag = Vec3::new(drag.0, drag.1, drag.2);
+        let edit = any_move(&mut volume, Symmetry::OFF, &[AT + drag]);
         let after = mask_bytes(&volume);
+        // The place is a sum, so a drag at the very limit may go either way.
+        let past = drag.length() * mover().strength
+            - volume.voxel_size() * move_stroke::MOVE_SETTLE_VOXELS;
+        prop_assert!(past.abs() < 1e-4 || edit.is_some() == (past > 0.0), "{past} past the limit");
+        let Some(edit) = edit else {
+            prop_assert_eq!(differing(&before, &after), 0);
+            return Ok(());
+        };
         let redo = volume.apply_edit(edit);
         prop_assert_eq!(differing(&before, &mask_bytes(&volume)), 0);
         volume.apply_edit(redo);

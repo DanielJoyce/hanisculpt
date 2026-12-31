@@ -134,21 +134,6 @@ pub enum MapError {
     NoShape,
 }
 
-impl std::fmt::Display for MapError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            MapError::TooSmall => {
-                f.write_str("a displacement map needs at least three pixels a side")
-            }
-            MapError::WrongCount { expected, found } => {
-                write!(f, "a map of that size has {expected} displacements and {found} were given")
-            }
-            MapError::NotFinite => f.write_str("a map holds a displacement that is not a number"),
-            MapError::NoShape => f.write_str("the map displaces nothing"),
-        }
-    }
-}
-
 /// A square of displacements. At each texel, how far the surface there
 /// moves: `x` across the square, `y` up it, `z` out of it, in half-widths
 /// of the square, so that a `z` of 1 is as high as the square is half
@@ -826,12 +811,6 @@ fn go_on(values: &mut [f32], bare: &[bool]) {
 /// ([`crate::region::MAX_SAMPLES`]). The body is as it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TooBig;
-
-impl std::fmt::Display for TooBig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the map is too big to stamp at that size")
-    }
-}
 
 /// Where a stamp goes, and so how big it is: its square, the surface under
 /// it and which way out it is. The shape itself is not read, which is what

@@ -1296,8 +1296,7 @@ mod tests {
         refresh(&mut doc);
         let middle = Vec3::new(2.5, 0.0, 0.0);
         assert!(!inside(doc.boolean_result(folder).expect("result"), middle));
-        let visible = vec![true; doc.node_count()];
-        let _ = history.undo(&mut doc, &visible);
+        let _ = history.undo(&mut doc);
         refresh(&mut doc);
         assert_eq!(doc.bool_state(ids[2]).op, BoolOp::Add);
         assert!(inside(doc.boolean_result(folder).expect("result"), middle));
@@ -1369,8 +1368,7 @@ mod tests {
             .collect();
         assert_eq!(got, expected);
 
-        let visible = vec![true; doc.node_count()];
-        let _ = history.undo(&mut doc, &visible);
+        let _ = history.undo(&mut doc);
         refresh(&mut doc);
         assert_eq!(doc.node_count(), rows_before);
         assert!(doc.combines(folder));

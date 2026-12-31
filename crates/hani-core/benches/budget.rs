@@ -555,8 +555,7 @@ fn main() {
     // straight back out: `History::undo` takes the whole document because an
     // entry can span bodies, and this bench is the one-body case of that.
     let undo_start = Instant::now();
-    let shown = vec![true; doc.node_count()];
-    let undone = history.undo(&mut doc, &shown);
+    let undone = history.undo(&mut doc);
     let undo_time = undo_start.elapsed();
     let volume = doc.active_volume_mut();
     volume.take_dirty(&mut dirty);

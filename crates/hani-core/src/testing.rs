@@ -505,6 +505,30 @@ fn float_at(low: f32, high: f32, last: u32, step: u32) -> f32 {
     (low + (high - low) * along).clamp(low, most)
 }
 
+/// A box of voxels, from the first to the one past the last.
+#[cfg(test)]
+pub(crate) type Block = ([i32; 3], [i32; 3]);
+
+/// How far a voxel stands from the face of a box, below nought inside it.
+#[cfg(test)]
+pub(crate) fn from_the_face(at: Vec3, (first, past): Block) -> f32 {
+    let (first, past) = (IVec3::from(first).as_vec3(), IVec3::from(past).as_vec3());
+    (first - 0.5 - at).max(at - past + 0.5).max_element()
+}
+
+/// A body of boxes, a voxel to a millimetre.
+#[cfg(test)]
+pub(crate) fn body_of(blocks: &[Block]) -> Volume {
+    let mut volume = Volume::new(1.0);
+    for block in blocks {
+        let (first, past) = (IVec3::from(block.0).as_vec3(), IVec3::from(block.1).as_vec3());
+        volume.edit_box(first - 4.0, past + 4.0, |at, value| {
+            value.min(from_the_face(at, *block).clamp(INSIDE, OUTSIDE))
+        });
+    }
+    volume
+}
+
 /// Mask every voxel of `volume` whose world position `keep` accepts.
 pub fn mask_where(volume: &mut Volume, keep: impl Fn(Vec3) -> bool + Sync) {
     let coords: Vec<BrickCoord> = volume.brick_coords().collect();

@@ -65,10 +65,11 @@ pub mod coupon;
 
 use glam::{IVec3, Vec2, Vec3};
 
+use super::crumbs::{Before, drop_crumbs};
 use crate::apart::{Division, TakingApart, Undivided};
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::clip::ClipPlane;
-use crate::progress::{Stretch, Told};
+use crate::progress::{Stretch, Told, goes_on};
 use crate::volume::Volume;
 
 /// The narrowest key the lattice can hold, in voxels across.
@@ -237,35 +238,6 @@ impl PartPlan {
     /// Whether the plane passes through the solid at all.
     pub fn cuts(&self) -> bool {
         !self.islands.is_empty()
-    }
-
-    /// One line for the status bar: what was found and what could not be
-    /// keyed.
-    pub fn summary(&self) -> String {
-        if self.islands.is_empty() {
-            return "the plane misses the model".to_string();
-        }
-        let unkeyed = self.islands.iter().filter(|island| island.keys == 0).count();
-        let mut line = format!(
-            "{} cut face{}, {} key{}",
-            self.islands.len(),
-            if self.islands.len() == 1 { "" } else { "s" },
-            self.keys.len(),
-            if self.keys.len() == 1 { "" } else { "s" },
-        );
-        if unkeyed > 0 {
-            let narrowest = self
-                .islands
-                .iter()
-                .filter(|island| island.keys == 0)
-                .map(|island| island.inscribed_mm * 2.0)
-                .fold(f32::INFINITY, f32::min);
-            line += &format!(
-                "; {unkeyed} too small to key (the narrowest is {narrowest:.1} mm across): \
-                 glue only"
-            );
-        }
-        line
     }
 }
 
@@ -580,6 +552,12 @@ impl Key {
         both.max(Vec2::ZERO).length() + both.max_element().min(0.0) - round
     }
 
+    /// Whether a point is in the key, or no more than a voxel from the hole it
+    /// goes into: a solid voxel that is has the key on its own piece.
+    pub(super) fn is_beside(&self, at: Vec3, voxel: f32) -> bool {
+        self.solid(at, voxel) - self.clearance_mm <= voxel
+    }
+
     /// The box of world space the key and its clearance can reach.
     fn bounds(&self, voxel: f32) -> (Vec3, Vec3) {
         let reach = (self.radius_mm * self.shape.reach()).max(self.depth_mm)
@@ -801,8 +779,18 @@ impl Volume {
     /// [`Volume::parted`], half of the steps for each cut. Stopped, what it
     /// gives is not to be used.
     fn parted_telling(&self, plan: &PartPlan, told: Told<'_>) -> (Volume, Volume) {
-        let voxel = self.voxel_size();
-        let reversed = ClipPlane { point: plan.plane.point, normal: -plan.plane.normal };
+        let (mut first, mut second) = self.halved(plan.plane, told);
+        put_keys(&mut first, &mut second, &plan.keys, self.voxel_size());
+        if goes_on(told) {
+            drop_crumbs(&mut first, Before::Body(self, &plan.keys), told);
+            drop_crumbs(&mut second, Before::Body(self, &plan.keys), told);
+        }
+        (first, second)
+    }
+
+    /// What is behind `plane` and what is in front of it, by the plane alone:
+    /// between them they have every solid voxel, whatever it hangs from.
+    pub(crate) fn halved(&self, plane: ClipPlane, told: Told<'_>) -> (Volume, Volume) {
         let half = |plane: ClipPlane| {
             let mut volume = self.duplicated(IVec3::ZERO);
             // Cleared to NORMAL polarity, which `take_mask` does not do: it
@@ -814,10 +802,7 @@ impl Volume {
             volume.clip_convex_telling(&[plane], told.map(|(steps, of)| (steps, of / 2)));
             volume
         };
-        let mut first = half(plan.plane);
-        let mut second = half(reversed);
-        put_keys(&mut first, &mut second, &plan.keys, voxel);
-        (first, second)
+        (half(plane), half(ClipPlane { point: plane.point, normal: -plane.normal }))
     }
 }
 
@@ -920,7 +905,7 @@ mod tests {
         let (first, second) = volume.parted(&plan);
         for (part, what) in [(&first, "the first part"), (&second, "the second part")] {
             let (_, report) = part.export_mesh();
-            assert!(report.is_printable(), "{what} is not printable: {}", report.summary());
+            assert!(report.is_printable(), "{what} is not printable: {report:?}");
         }
 
         // Nothing is lost and nothing is made but the keys: the two parts
@@ -1093,7 +1078,7 @@ mod tests {
         });
         let plane = ClipPlane { point: CENTRE + Vec3::Y * 0.2, normal: Vec3::Y };
         let plan = volume.part_plan(plane, KeySpec::peg());
-        assert_eq!(plan.islands.len(), 2, "{}", plan.summary());
+        assert_eq!(plan.islands.len(), 2, "{:?}", plan.islands);
         for island in &plan.islands {
             assert!(island.keys >= 1, "an island 18 mm across got no key: {island:?}");
             let nearest = island.widest.distance(left).min(island.widest.distance(right));
@@ -1113,7 +1098,6 @@ mod tests {
         for part in [&first, &second] {
             assert!(part.export_mesh().1.is_printable());
         }
-        assert!(plan.summary().contains("2 cut faces"), "{}", plan.summary());
     }
 
     #[test]
@@ -1138,7 +1122,6 @@ mod tests {
             }
             other => panic!("the rod was refused as {other:?}"),
         }
-        assert!(plan.summary().contains("too small to key"), "{}", plan.summary());
         // It still parts: two rods, flush, to be glued.
         let (first, second) = volume.parted(&plan);
         assert!(first.export_mesh().1.is_printable());
@@ -1309,7 +1292,6 @@ mod tests {
         let plan = volume.part_plan(plane, KeySpec::peg());
         assert!(!plan.cuts());
         assert!(plan.keys.is_empty());
-        assert_eq!(plan.summary(), "the plane misses the model");
         let mut doc = Document::from_volume(volume);
         let body = doc.active();
         assert!(doc.part(body, &plan).is_none(), "a plane that misses still parted the body");
@@ -1405,8 +1387,7 @@ mod tests {
         assert!(names[0].ends_with(" A") && names[1].ends_with(" B"), "{names:?}");
         history.push(outcome.entry);
 
-        let visible = vec![true; doc.node_count()];
-        let undone = history.undo(&mut doc, &visible);
+        let undone = history.undo(&mut doc);
         assert!(matches!(undone, UndoOutcome::Applied(_)), "there was nothing to undo");
         assert_eq!(doc.body_count(), 1, "undoing left {} bodies", doc.body_count());
         assert_same_field(
@@ -1415,8 +1396,7 @@ mod tests {
             "the body after undoing a part",
         );
 
-        let visible = vec![true; doc.node_count()];
-        let redone = history.redo(&mut doc, &visible);
+        let redone = history.redo(&mut doc);
         assert!(matches!(redone, UndoOutcome::Applied(_)), "there was nothing to redo");
         assert_eq!(doc.body_count(), 2);
         assert!(doc.volume(outcome.bodies[0]).is_some() && doc.volume(outcome.bodies[1]).is_some());

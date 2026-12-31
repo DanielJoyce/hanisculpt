@@ -788,6 +788,7 @@ impl Hani {
                         self.phases.leave(timed);
                     }
                     Some(DragKind::Orbit) => {
+                        let delta = self.orbit_as_set(delta);
                         // About the surface the press landed on, so turning to
                         // look at the other side of a detail keeps the detail
                         // on screen instead of swinging it out of frame.
@@ -846,7 +847,7 @@ impl Hani {
                 // The anchor rule lives in `navigation_anchor`, and it is the
                 // whole of the fix for "I cannot zoom in to work on a detail"
                 // and for the drift that fixing it originally introduced.
-                let factor = OrbitCamera::zoom_factor(amount);
+                let factor = self.zoom_as_set(OrbitCamera::zoom_factor(amount));
                 let anchor = self.navigation_anchor(factor);
                 self.camera.zoom_by_about(factor, anchor);
                 self.publish_camera();

@@ -686,8 +686,8 @@ mod tests {
         let (mesh, report) = into.export_mesh();
         assert!(
             report.is_printable(),
-            "the join left the model unprintable: {} ({} triangles)",
-            report.summary(),
+            "the join left the model unprintable: {:?} ({} triangles)",
+            report,
             mesh.triangles.len()
         );
     }
@@ -1298,8 +1298,7 @@ mod tests {
 
             let mut history = History::new(crate::DEFAULT_HISTORY_BUDGET);
             history.push(outcome.entry);
-            let shown = vec![true; doc.nodes().len()];
-            history.undo(&mut doc, &shown);
+            history.undo(&mut doc);
 
             assert_eq!(fingerprint(&doc), before, "{what}: the undo did not restore both bodies");
         }
@@ -1317,10 +1316,8 @@ mod tests {
 
             let mut history = History::new(crate::DEFAULT_HISTORY_BUDGET);
             history.push(outcome.entry);
-            let shown = vec![true; doc.nodes().len()];
-            history.undo(&mut doc, &shown);
-            let shown = vec![true; doc.nodes().len()];
-            history.redo(&mut doc, &shown);
+            history.undo(&mut doc);
+            history.redo(&mut doc);
 
             assert_eq!(fingerprint(&doc), merged, "{what}: the redo did not put the merge back");
         }
@@ -1340,8 +1337,7 @@ mod tests {
 
         let mut history = History::new(crate::DEFAULT_HISTORY_BUDGET);
         history.push(outcome.entry);
-        let shown = vec![true; doc.nodes().len()];
-        history.undo(&mut doc, &shown);
+        history.undo(&mut doc);
         assert_eq!(doc.body_count(), 2, "the consumed body did not come back");
     }
 }

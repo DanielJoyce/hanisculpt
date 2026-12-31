@@ -27,23 +27,22 @@ Transform and Print, below; Print leaves out Bulk, Detail gain, Deform and
 Smooth.
 
 Smoothing a whole body, laying a spongechop, making the voxels finer or coarser,
-merging two bodies, splitting one into its loose parts or along the mask, a cut, a part, a ring's
-cut, a revolve and a very long or very softly joined cable are worked out while
-you go on, one at a time: the status line says how far it is, and **Stop**
-beside it gives it up and leaves the model as it was. Changing the model before
-it is done, or while *Split* asks whether to go on, gives it up too, and the
-status line says so. A name or an eye is no change. But a body that is hidden
-when it is done is not smoothed, sponged, cut or given its cable. A revolve, and a cable that hangs or is a body
-of its own, are given up only if the whole model is replaced, turned or scaled:
-the new body comes beside whatever else you did meanwhile. An export, the fit
-test's and *Open in OrcaSlicer* among them, is written while you go on too, one
-at a time with the others. The file is of the model as it was when you asked for
-it, whatever you change, open or begin meanwhile. Nothing is put in place of an
-older file until every file of the export is written, its pictures too: stopped
-before that, or with the disk full, it leaves the older ones as they were. A
-line drawn for a cut, a revolve or a cable that is given up is gone; one kept up
-by *Edit* stays while another work has to end first. In the browser each is done
-at once, and there is no Stop.
+merging two bodies, splitting one into its loose parts or along the mask, a cut,
+a part, a ring's cut, a revolve and a very long or very softly joined cable are
+worked out while you go on, one at a time: the status line says how far it is,
+and **Stop** beside it gives it up and leaves the model as it was. Changing the
+model before it is done, or while *Split* asks whether to go on, gives it up
+too, and the status line says so. A name or an eye is no change. A revolve, and
+a cable that hangs or is a body of its own, are given up only if the whole model
+is replaced, turned or scaled: the new body comes beside whatever else you did
+meanwhile. An export, the fit test's and *Open in OrcaSlicer* among them, is
+written while you go on too, one at a time with the others. The file is of the
+model as it was when you asked for it, whatever you change, open or begin
+meanwhile. Nothing is put in place of an older file until every file of the
+export is written, its pictures too: stopped before that, or with the disk full,
+it leaves the older ones as they were. A line drawn for a cut, a revolve or a
+cable that is given up is gone; one kept up by *Edit* stays while another work
+has to end first. In the browser each is done at once, and there is no Stop.
 
 Rest the pointer on a button to see what it does.
 
@@ -217,14 +216,25 @@ as it was. A number typed and not entered is not in use yet.
   brush's alone. A brush of the palette sets the size and falloff of the
   tool it becomes, and no other's. Amounts in EFFECT that make the brush
   another family's (Clay's turned to Draw's) bring out that family's
-  size, falloff and strength, and change no tool's. None of these are kept
-  when the application closes, and opening, beginning or importing another
-  sculpt starts every tool but the one in hand afresh, as one not used yet:
-  at the size in hand, which for a sculpt opened is the one it was saved
-  with. The tool in hand keeps its strength and falloff. A brush of the
-  palette that you put down for the mask, **Move** or Paint keeps its own
-  falloff through that too, and has the strength it was kept with, if it
-  was kept with one.
+  size, falloff and strength, and change no tool's.
+- **The next start brings each tool back as you left it**, on the desktop:
+  its size, falloff and strength, though you only picked it and worked with
+  what it had. The falloff and the strength stay whichever sculpt you go on
+  to. A size is in millimetres and goes with the sculpt it was set on: open
+  that sculpt first after a start, and the sizes are there. The sizes of one
+  sculpt are kept, the last one you worked on: once you open another, or set
+  a size on the ball a start begins with, the first one's are gone. Opening
+  another, beginning one, importing a mesh or recovering one after a crash
+  starts the size of every tool afresh, as one not used yet: at the size in
+  hand, which for a sculpt opened or recovered is the one it was saved with.
+  Opening again the sculpt that is open leaves every size as it is.
+- **What you set with a brush of the palette in hand is for *Save* to keep**
+  with that brush. A start begins with Draw, not with the brush you had in
+  hand. If the brush is still in hand when you quit, the tool of its kind is
+  as it was before you took the brush up; if you went on to that tool, it is
+  as you left it. The palette's Draw, Clay and others with a tool's own name
+  are that tool. One is shown as changed where it is not at the numbers it
+  was kept with, and *Revert* puts them back.
 - **[** and **]** change the brush size, and dragging with **S** or **U** held
   changes the size or the weight the bar shows: the strength, the mask's
   strength with the mask in hand, or the opacity in Paint. Each works
@@ -284,7 +294,9 @@ as it was. A number typed and not entered is not in use yet.
 - **M** picks the mask: masked parts are protected from brushes, and a softly
   painted mask protects softly. The line across a soft edge, where the
   tint steps, is where the mask is half: a *Fill* stops there, and
-  *Extract* and *Split off* cut there.
+  *Extract* and *Split off* cut there. *Split off* gives small specks to the
+  other body: a stray dab of mask, or a spot missed inside the mask, of 64
+  voxels or fewer is not a loose piece of its own.
 - **Masking both sides of a thin part, or one.** With the mask's **Brush**,
   **Through** on the bar is on to begin with: a stroke masks an ear, a wing
   or a cloak on both sides at once. Off, it masks the side the brush is on,
@@ -495,10 +507,15 @@ as it was. A number typed and not entered is not in use yet.
   - With **Ctrl** held when the line is finished, it masks instead of
     cutting. It never parts a body in two.
   - The status line says the shape, how many bricks were cut and how
-    deep, and how many loose pieces the cut left.
+    deep, and how many loose pieces the cut left. A crumb the cut leaves
+    by itself, of 64 voxels or fewer, goes with it and is not counted,
+    unless a part of it is masked. What was small before the cut, a rivet
+    or a bead of 512 voxels or fewer, leaves no crumbs: what the cut
+    does not take of it stays.
 - **Part**, in Transform (**C**, or its button on the rail), parts a body
-  and takes nothing away. Choose **Ring** or **Line** on the bar over the
-  view or in PART:
+  and takes nothing away but such crumbs, on either side, and none with a
+  key in it. Choose **Ring** or **Line** on the bar over the view or in
+  PART:
   - with **Ring**, drag a ring round an arm, a head or a spur; a cut is
     fitted at its narrowest place and drawn as a band on the surface.
     Drag its handles to slide and tilt it, and the points on the band to
@@ -741,14 +758,28 @@ the map is draped down it.
 
 ## Preferences
 
-Edit, *Preferences…*. Five blocks that fold, all open to start with:
+Edit, *Preferences…*. Six blocks that fold, all open to start with:
 PEN (what the pen reads, *Pressure*, *Curve*, *Tilt steers stroke*),
-TABLET BUTTONS (above), SPACEMOUSE, INTERFACE SIZE (below) and THIS
+TABLET BUTTONS (above), SPACEMOUSE, NAVIGATION, INTERFACE SIZE (below) and THIS
 APPLICATION (*Check for updates*, *Welcome screen on startup*,
-*Worker threads*, with *Measure* to find the fastest count, and *Memory
-ceiling*, below). Which are
+*Worker threads*, with *Measure* to find the fastest count, *Memory
+ceiling*, below, and when your work is saved aside). Which are
 open is remembered until the application closes. In a browser only
-INTERFACE SIZE is there: the rest would do nothing in a page.
+NAVIGATION and INTERFACE SIZE are there: the rest would do nothing in a page.
+
+**NAVIGATION** is how fast a drag turns the view and the wheel zooms it,
+from a quarter to four times the speed they come at, and *Reverse orbit* and
+*Reverse zoom* turn each the other way round. A finger that turns the view
+and two that pinch it go by the same; the SpaceMouse has speeds of its own.
+
+**Autosave every** is how long passes from one saving aside to the next, 120
+seconds to start with, and **After a pause of** how long the pointer has to
+be still before one begins, 3 seconds.
+
+The window comes up at the next start where you left it, as large, and
+maximised if it was; the file dialogs start in the folder you last opened
+from or saved to; and *scale with model* and LIGHTING are as you left them.
+On Wayland the system puts a window where it likes.
 
 ## Interface size
 
@@ -763,6 +794,9 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   another body in hand, as a *Delete* or a *Merge down* does, the undo puts
   the one from before it back in hand, and the status line names it. A folder
   in hand is then put down, as when you pick a body.
+- An undo that changes a body you have hidden shows it, with the folders it is
+  in, and the status line says so. The redo hides them again. Solo stays on, and
+  the status line says if it still hides the body.
 - A sculpt is saved as one `.hani` file holding everything: the bodies, the
   mask, the paint and its layers, and the reference pictures. A file made
   by an older build does not open, and nor does a file damaged in any part:

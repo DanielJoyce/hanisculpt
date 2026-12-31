@@ -14,7 +14,7 @@
 //! - A setting is described once, in the registry: the file it is kept in,
 //!   its key, its type, its default and its range ([`Setting`]). The
 //!   reader, the writer, the clamp and the control all ask that
-//!   description. The registry can be walked (`registry::ALL`), which is
+//!   description. The registry can be walked (`registry::every`), which is
 //!   how the rules below are tested for every setting at once.
 //! - A type that can be kept says how it is written, how it is read back
 //!   and how it is held to a range ([`Value`], `settings/value.rs`).
@@ -76,6 +76,10 @@
 //!   application shows it on the status line (`Hani::keep_settings`), and
 //!   takes it off when a later write is kept. What
 //!   was owed stays owed, and the next write tries it again.
+//! - *A value can be offered* ([`Settings::offer`]) where what is to be
+//!   written hangs on what the file has by then: what is made of the lines
+//!   found is written like one set, or nothing is. A file that is offered
+//!   nothing it takes is not written.
 //! - *Two copies that set the same key:* the last to write wins, and the
 //!   other goes on showing its own value until its next start, since a
 //!   store reads its files once. Nothing locks the file between the read
@@ -102,11 +106,13 @@ use std::rc::Rc;
 
 pub use backend::{Backend, File, Found};
 #[cfg(test)]
-pub use registry::ALL;
+pub use registry::every;
 pub use registry::{
-    DOCK_WIDTH, Described, FIELD_OF_VIEW, INTERFACE_SCALE, MASK_FEATHER, MASK_THROUGH,
-    MEMORY_CEILING, PAD_BUTTONS, PEN_CURVE, PEN_LOWER, PEN_PRESSURE, PEN_THIRD, PEN_TILT,
-    PEN_UPPER, PERSPECTIVE, PERSPECTIVE_KEY, Setting, WORKER_THREADS,
+    AUTOSAVE_EVERY, AUTOSAVE_PAUSE, DOCK_WIDTH, DYNAMIC_RADIUS, Described, FIELD_OF_VIEW,
+    INTERFACE_SCALE, LAST_FOLDER, LIGHTING_SHOWN, MASK_FEATHER, MASK_THROUGH, MEMORY_CEILING,
+    ORBIT_REVERSED, ORBIT_SPEED, PAD_BUTTONS, PEN_CURVE, PEN_LOWER, PEN_PRESSURE, PEN_THIRD,
+    PEN_TILT, PEN_UPPER, PERSPECTIVE, PERSPECTIVE_KEY, Setting, TOOL_SIZES, ToolRows, WINDOW,
+    WORKER_THREADS, ZOOM_REVERSED, ZOOM_SPEED, tool_rows,
 };
 pub use value::FreeLetter;
 #[cfg(test)]
@@ -154,6 +160,37 @@ impl std::fmt::Display for Unkept {
     }
 }
 
+/// The lines of a file, as a write finds it: none where it is not one of
+/// this build's.
+pub struct Lines<'a>(BTreeMap<&'a str, &'a str>);
+
+impl<'a> Lines<'a> {
+    fn of(found: &'a Found) -> Self {
+        Self(match found {
+            Found::Text(text) if standing(text) == Standing::Ours => {
+                crate::paths::entries(text).collect()
+            }
+            // Not ours, not there or not read.
+            Found::Text(_) | Found::Nothing | Found::Unread(_) => BTreeMap::new(),
+        })
+    }
+
+    /// Whether `setting`, of this file, has one, whatever this build makes of
+    /// it.
+    pub fn has(&self, setting: &dyn Described) -> bool {
+        self.0.contains_key(setting.key())
+    }
+
+    /// What `setting`, of this file, is by its line: its default with none.
+    pub fn get<T: Value>(&self, setting: &Setting<T>) -> T {
+        let read = self.0.get(setting.key()).and_then(|text| T::parsed(text));
+        read.unwrap_or_else(|| setting.default().clone()).held(setting.range())
+    }
+}
+
+/// What a value offered is by the lines its file has, as it is written.
+type Offer = Rc<dyn Fn(&Lines<'_>) -> Option<String>>;
+
 /// Every registered setting, as this run has it.
 #[derive(Clone)]
 pub struct Settings {
@@ -165,6 +202,9 @@ pub struct Settings {
     /// What has been set since its file was last written: what a write
     /// owes. Issue 451's policy asks this.
     owed: BTreeSet<Id>,
+    /// What has been offered, which a write owes too. What is set as well is
+    /// written as it was set.
+    offered: BTreeMap<Id, Offer>,
 }
 
 impl Settings {
@@ -179,22 +219,16 @@ impl Settings {
         let mut values = BTreeMap::new();
         for file in registry::files() {
             let found = backend.read(&file);
-            let kept: BTreeMap<&str, &str> = match &found {
-                Found::Text(text) if standing(text) == Standing::Ours => {
-                    crate::paths::entries(text).collect()
-                }
-                // Not ours, not there or not read: the defaults stand.
-                Found::Text(_) | Found::Nothing | Found::Unread(_) => BTreeMap::new(),
-            };
+            let kept = Lines::of(&found);
             for setting in registry::of(file) {
-                let value = match kept.get(setting.key()) {
+                let value = match kept.0.get(setting.key()) {
                     Some(text) => setting.read(text),
                     None => setting.default_text(),
                 };
                 values.insert(id(setting), value);
             }
         }
-        Self { backend, values, owed: BTreeSet::new() }
+        Self { backend, values, owed: BTreeSet::new(), offered: BTreeMap::new() }
     }
 
     /// What `setting` is: a value within its range, since what is read and
@@ -215,9 +249,39 @@ impl Settings {
         self.owed.insert(id(setting));
     }
 
-    /// Whether anything set has not been written yet.
+    /// Have `setting` be what `value` makes of the lines its file has when it
+    /// is written, or left as it is there for none: for a value that is to be
+    /// kept only where the file has none, whoever wrote it.
+    #[contracts::debug_requires(!self.is_owed(setting), "what was set is written whatever is there")]
+    #[contracts::debug_ensures(self.owes())]
+    pub fn offer<T: Value>(
+        &mut self,
+        setting: &Setting<T>,
+        value: impl Fn(&Lines<'_>) -> Option<T> + 'static,
+    ) {
+        let offer = move |lines: &Lines<'_>| Some(value(lines)?.written());
+        self.offered.insert(id(setting), Rc::new(offer));
+    }
+
+    /// Whether `setting` was set and is not written yet.
+    pub fn is_owed(&self, setting: &dyn Described) -> bool {
+        self.owed.contains(&id(setting))
+    }
+
+    /// [`Settings::set`], unless `setting` is this `value` already: for what
+    /// is asked again and again whether it has changed, and is to owe a write
+    /// only when it has. True where it had.
+    pub fn set_if_other<T: Value>(&mut self, setting: &Setting<T>, value: T) -> bool {
+        let other = setting.read(&value.written()) != self.values[&id(setting)];
+        if other {
+            self.set(setting, value);
+        }
+        other
+    }
+
+    /// Whether anything set or offered has not been written yet.
     pub fn owes(&self) -> bool {
-        !self.owed.is_empty()
+        !(self.owed.is_empty() && self.offered.is_empty())
     }
 
     /// Write every file that is owed a write. One that fails is still owed;
@@ -227,7 +291,7 @@ impl Settings {
     pub fn keep(&mut self) -> Result<(), Unkept> {
         let mut failed = None;
         for file in registry::files() {
-            if self.owed.iter().any(|(name, _)| *name == file.name)
+            if self.owed.iter().chain(self.offered.keys()).any(|(name, _)| *name == file.name)
                 && let Err(unkept) = self.write(file)
             {
                 failed.get_or_insert(unkept);
@@ -241,26 +305,36 @@ impl Settings {
     /// other. A file that was not read, or that has a `format` line not
     /// ours or older, is left as it is. Only where nothing is there, or the
     /// file has no `format` line or an older one, is it begun again from
-    /// its `format` line.
+    /// its `format` line. What was offered and not taken is no line of it.
     fn write(&mut self, file: File) -> Result<(), Unkept> {
         let found = self.backend.read(&file);
-        let owed: Vec<(&str, &str)> = registry::of(file)
-            .map(|setting| (id(setting), setting.key()))
-            .filter(|(id, _)| self.owed.contains(id))
-            .map(|(id, key)| (key, self.values[&id].as_str()))
+        let lines = Lines::of(&found);
+        let owed: Vec<(Id, String)> = registry::of(file)
+            .filter_map(|setting| {
+                let id = id(setting);
+                let set = self.owed.contains(&id).then(|| self.values[&id].clone());
+                let taken = || Some(setting.read(&self.offered.get(&id)?(&lines)?));
+                Some((id, set.or_else(taken)?))
+            })
             .collect();
+        let owed_lines: Vec<(&str, &str)> =
+            owed.iter().map(|((_, key), value)| (*key, value.as_str())).collect();
         let begun = format!("{FORMAT_KEY} = {FORMAT}\n");
         let text = match &found {
             Found::Unread(why) => return Err(Unkept::Unread(why.clone())),
-            Found::Nothing => with(&begun, &owed),
+            Found::Nothing => with(&begun, &owed_lines),
             Found::Text(found) => match standing(found) {
                 Standing::Newer => return Err(Unkept::Newer(file.name)),
-                Standing::Ours => with(found, &owed),
-                Standing::Other => with(&begun, &owed),
+                Standing::Ours => with(found, &owed_lines),
+                Standing::Other => with(&begun, &owed_lines),
             },
         };
-        self.backend.write(&file, &text).map_err(Unkept::Refused)?;
+        if !owed.is_empty() {
+            self.backend.write(&file, &text).map_err(Unkept::Refused)?;
+        }
+        self.values.extend(owed);
         self.owed.retain(|(name, _)| *name != file.name);
+        self.offered.retain(|(name, _), _| *name != file.name);
         Ok(())
     }
 }

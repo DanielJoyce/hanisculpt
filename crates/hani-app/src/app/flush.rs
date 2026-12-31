@@ -47,9 +47,10 @@
 //! the window is asked to close, before the question of unsaved work is
 //! asked (so an undo entry a release makes is asked about too): every
 //! release owed, the lights if they changed and have not been kept, the
-//! dock's width if its handle is held at a width it was not taken up at,
-//! and whatever the settings store and the racks (`app/rack.rs`) are still
-//! owed (a write that failed earlier is tried once more).
+//! dock's width if its handle is held at a width it was not taken up at, the
+//! tools' own numbers if they are other than was kept, and whatever the
+//! settings store and the racks (`app/rack.rs`) are still owed (a write that
+//! failed earlier is tried once more).
 //! With nothing owed it writes nothing. It is asked by `Hani::guard`, for
 //! the two actions that close the window (`PendingAction::closes`),
 //! by the restart once an update is installed, and by a replay that quits.
@@ -81,6 +82,7 @@ use iced::Task;
 use super::dropped_drag::Ending;
 use super::lost_card::Lendable;
 use super::status::Status;
+use super::tool_own::Comes;
 use super::{Document, DragKind, Hani, PendingAction};
 use crate::message::Message;
 use crate::ui::{Field, Release};
@@ -132,18 +134,48 @@ impl Hani {
         }
     }
 
+    /// The folder a file was last opened from or saved to, kept if it is
+    /// another. See `last_folder.rs`.
+    pub(super) fn keep_the_folder(&mut self) {
+        let gives_back = |folder: &std::path::PathBuf| {
+            folder.to_str().is_some_and(|text| {
+                crate::settings::Value::parsed(text.lines().next().unwrap_or("").trim())
+                    == Some(folder.clone())
+            })
+        };
+        if let Some(folder) = self.last_folder.news().filter(gives_back) {
+            self.settings.set(&crate::settings::LAST_FOLDER, Some(folder));
+            self.keep_settings();
+        }
+    }
+
     /// Write whatever a release or a debounce still owes: at a close.
     /// Writes nothing when nothing is owed.
     pub(super) fn flush_settings(&mut self) -> Task<Message> {
         let paid = self.end_gestures();
         self.keep_lighting();
         self.keep_held_dock_width();
+        // What the bracket keys set, and a sculpt opened since: see
+        // `app/tool_own/between_runs.rs`.
+        self.set_what_tools_have();
+        self.keep_whether_lighting_is_shown();
         // Nothing owed is nothing written: the store's rule, not this one's.
         self.keep_settings();
         if let Some(kept) = self.painting.rack.write_if_owed() {
             self.say_whether_the_racks_are_kept(kept);
         }
         paid
+    }
+
+    /// Keep what changed since a close was paid for
+    /// ([`Hani::flush_settings`]), while its question was up or its save was
+    /// written: the window moved, the folder of that save, and the sculpt the
+    /// tools' sizes are of, which has a name since. Each file once, and none
+    /// where nothing changed.
+    pub(super) fn keep_what_changed_since(&mut self) {
+        self.set_what_tools_have();
+        self.keep_the_folder();
+        self.keep_settings();
     }
 
     /// The page is out of sight in its browser. See the module documentation.
@@ -323,7 +355,12 @@ impl Hani {
     /// of the runtime (each writes a file or makes an undo entry, and
     /// returns no task), so there is nothing to hand on; the assertion says
     /// so, for the day one does.
-    pub(super) fn put_document(&mut self, doc: Document) {
+    ///
+    /// What `comes` is decides which size each tool has over it
+    /// (`app/tool_own/between_runs.rs`): whether the tool in hand has one of
+    /// its own there, and not the one in hand.
+    pub(super) fn put_document(&mut self, doc: Document, comes: Comes<'_>) -> bool {
+        let sizes = self.sizes_for(comes);
         // Nobody wants a crash net of what goes. See `app/autosave.rs`.
         self.give_up_autosave();
         // Nor the rest of a drag on it. See `app/rows.rs`.
@@ -335,11 +372,11 @@ impl Hani {
         self.let_a_body_go = false;
         // And so was what it is kept as, and a question about its name.
         self.shelf.another_document();
-        // The sizes and strengths the tools were left at were for it too. Not
-        // in `replace_document`: a visit to the workbench is to set brushes
-        // up, and what is set there is for the document that waits.
-        self.tools_start_afresh();
         debug_assert_eq!(paid.units(), 0, "a release paid at a swap asked for a task");
+        // And the sizes the tools were left at were for it. Not in
+        // `replace_document`: a visit to the workbench is to set brushes up,
+        // and what is set there is for the document that waits.
+        self.tools_go_on(sizes)
     }
 
     /// Whether a gesture that writes a body, or is about to, is in

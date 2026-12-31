@@ -247,6 +247,9 @@ fn a_size_the_application_set_is_not_a_change() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         size(&mut app, 5.0);
         app.save_project(&path);
+        // The document is another file's from here, so that the first is
+        // another sculpt and not the one that is open.
+        app.save_project(&path.with_file_name("another.hani"));
         choose(&mut app, name);
         size(&mut app, 2.0);
         choose(&mut app, name);
@@ -491,12 +494,11 @@ fn a_strength_said_since_is_not_the_one_in_hand() {
     Presets::write(&app.places, &file(0.75)).expect("the file is written");
     studio(&mut app, StudioMessage::BrushesReloaded);
     assert_eq!((app.brush.strength, save_over(&app).as_deref()), (0.5, Some("Gouge")));
-    // Put by, it starts over another document with what it says now, and is
-    // not changed from that.
+    // Put by over another document it is as it was.
     update(&mut app, Message::RailChosen(Rail::Mask));
     app.reset_sculpt_to(8.0);
     update(&mut app, Message::RailChosen(Rail::Brush));
-    assert_eq!((app.brush.strength, save_over(&app)), (0.75, None));
+    assert_eq!((app.brush.strength, save_over(&app).as_deref()), (0.5, Some("Gouge")));
     update(&mut app, Message::Keep(KeepMessage::Revert));
     assert_eq!((app.brush.strength, save_over(&app)), (0.75, None));
 }
@@ -606,7 +608,7 @@ fn a_brush_kept_at_its_whole_strength_comes_back_at_it() {
         let mut app = app_of_its_own();
         app.page = None;
         update(&mut app, Message::RailChosen(rail));
-        assert_eq!((app.brush.strength, app.max_strength()), (1.0, 1.0), "{rail:?}");
+        assert_eq!((app.brush.strength, app.strength_spec().most()), (1.0, 1.0), "{rail:?}");
         save_as(&mut app, "Tug");
         let mut app = app_over(app.places.clone());
         app.page = None;

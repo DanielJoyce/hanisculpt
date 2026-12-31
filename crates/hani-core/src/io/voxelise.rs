@@ -335,43 +335,6 @@ pub struct VoxeliseReport {
     pub refined_from_mm: f32,
 }
 
-impl VoxeliseReport {
-    pub fn summary(&self) -> String {
-        let mut out = format!(
-            "{} triangles, {:.1} mm across, {} dense + {} uniform bricks",
-            self.triangles, self.longest_mm, self.dense_bricks, self.uniform_bricks
-        );
-        if (self.rescaled_by - 1.0).abs() > 1.0e-6 {
-            out.push_str(&format!(", rescaled {:.4}x", self.rescaled_by));
-        }
-        if self.lost_triangles > 0 {
-            let percent = 100.0 * self.lost_triangles as f64 / self.triangles.max(1) as f64;
-            out.push_str(&format!(
-                ", {percent:.1}% of the surface was thinner than a voxel and was lost"
-            ));
-        }
-        if self.isolated_sign_flips > 0 {
-            out.push_str(&format!(", {} isolated sign flips", self.isolated_sign_flips));
-        }
-        if self.filled_voxels > 0 {
-            out.push_str(&format!(", filled a sealed cavity of {} voxels", self.filled_voxels));
-        }
-        if self.refined_from_mm > 0.0 {
-            out.push_str(&format!(
-                ", built at {:.3} mm instead of {:.3} to keep walls thinner than a voxel",
-                self.voxel_mm, self.refined_from_mm
-            ));
-        }
-        if self.coarsened_from_mm > 0.0 {
-            out.push_str(&format!(
-                ", voxel coarsened {:.3} -> {:.3} mm to fit",
-                self.coarsened_from_mm, self.voxel_mm
-            ));
-        }
-        out
-    }
-}
-
 /// Build a volume from a mesh.
 ///
 /// Returns a volume with every brick already marked dirty, exactly as
@@ -458,7 +421,7 @@ fn voxelise_once(
     }
     let voxel_size = options.voxel_size;
     if !(voxel_size.is_finite() && voxel_size > 0.0) {
-        return Err(ImportError::Malformed("the voxel size is not a positive number".into()));
+        return Err(ImportError::VoxelSize);
     }
 
     let mut report = VoxeliseReport { triangles: mesh.triangles.len(), ..Default::default() };
@@ -562,17 +525,12 @@ fn voxelise_once(
         // Note it still produces plenty of dense bricks, because a distance
         // field forms around the sheet; only the sign says it encloses nothing.
         // Refuse by name rather than swapping an empty model over the user's
-        // sculpt with a success message, and note that `is_printable` on the
-        // result would report "0 triangles, NOT watertight: 0 holes", which is
-        // actively misleading as an import failure.
-        return Err(ImportError::Malformed(
-            if is_closed(&corners) {
-                "it is too thin at this size: nothing would be left of it"
-            } else {
-                "there is no enclosed volume in it, only an open surface"
-            }
-            .into(),
-        ));
+        // sculpt with a success message.
+        return Err(if is_closed(&corners) {
+            ImportError::TooThin
+        } else {
+            ImportError::NotEnclosed
+        });
     }
 
     if options.repair_broken_scan_lines {
@@ -722,7 +680,7 @@ fn place(
     let extent = maximum - minimum;
     let longest = extent.max_element();
     if !longest.is_finite() || longest <= 0.0 {
-        return Err(ImportError::Malformed("the mesh has no size in any direction".into()));
+        return Err(ImportError::NoSize);
     }
 
     let scale = refit_scale(longest, options.refit_if_implausible);
@@ -899,7 +857,7 @@ pub(crate) fn estimated_vertices(area: f64, voxel_size: f32) -> f64 {
 /// for why those two differ and why the difference is the whole bug.
 ///
 /// The parameter is threaded rather than applied in [`preflight`] alone,
-/// because `preflight` only formats the refusal: the retry in
+/// because `preflight` only makes the refusal: the retry in
 /// [`voxelise_once`] calls this directly for the size it will actually import
 /// at, and a retry judging against an empty pool would coarsen to a size that
 /// still does not fit and then report success.
@@ -926,16 +884,12 @@ fn preflight(
     let area = surface_area(corners);
     if let Some(workable) = workable_voxel_for(area, voxel_size, options) {
         let extent = maximum - minimum;
-        return Err(ImportError::Malformed(format!(
-            "it is {:.0} x {:.0} x {:.0} mm, which at {:.3} mm would need about {:.1} GB: \
-             resample to {:.3} mm or coarser first",
-            extent.x,
-            extent.y,
-            extent.z,
-            voxel_size,
-            estimated_bytes(area, voxel_size) / (1024.0 * 1024.0 * 1024.0),
-            workable,
-        )));
+        return Err(ImportError::TooFine {
+            extent,
+            voxel_mm: voxel_size,
+            bytes: estimated_bytes(area, voxel_size),
+            workable_mm: workable,
+        });
     }
     Ok(())
 }
@@ -2493,8 +2447,8 @@ mod tests {
         let (exported, report) = volume.export_mesh();
         assert!(
             report.is_printable(),
-            "the union is not printable: {} ({} triangles)",
-            report.summary(),
+            "the union is not printable: {:?} ({} triangles)",
+            report,
             exported.triangles.len()
         );
     }
@@ -2539,7 +2493,7 @@ mod tests {
         original.seed_sphere(Vec3::ZERO, 30.0);
         original.mark_everything_dirty();
         let (mesh, report) = original.export_mesh();
-        assert!(report.is_printable(), "the fixture is not printable: {}", report.summary());
+        assert!(report.is_printable(), "the fixture is not printable: {:?}", report);
 
         let (rebuilt, rebuilt_report) = voxelise(
             &mesh,
@@ -2607,11 +2561,7 @@ mod tests {
         for mesh in [unit_cube(), cube(Vec3::new(-3.0, -7.0, -2.0), Vec3::new(9.0, 1.0, 6.0))] {
             let (volume, _) = build(&mesh);
             let (_, report) = volume.export_mesh();
-            assert!(
-                report.is_printable(),
-                "an imported cube is not printable: {}",
-                report.summary()
-            );
+            assert!(report.is_printable(), "an imported cube is not printable: {:?}", report);
         }
     }
 
@@ -2713,8 +2663,10 @@ mod tests {
         let Err(error) = outcome else {
             panic!("a five metre cube at 0.05 mm was accepted");
         };
-        let text = error.to_string();
-        assert!(text.contains("resample"), "the refusal does not say what to do: {text}");
+        assert!(
+            matches!(error, ImportError::TooFine { workable_mm, .. } if workable_mm > 0.05),
+            "the refusal does not say what would do: {error:?}"
+        );
     }
 
     #[test]
@@ -2731,7 +2683,7 @@ mod tests {
             slots: Vec::new(),
         };
         let refused = voxelise(&mesh, &VoxeliseOptions::at(VOXEL)).err().expect("a flat sheet");
-        assert!(refused.to_string().contains("only an open surface"), "{refused}");
+        assert!(matches!(refused, ImportError::NotEnclosed), "{refused:?}");
     }
 
     /// A closed plate between two layers of voxels is not called open.
@@ -2744,7 +2696,7 @@ mod tests {
             ..VoxeliseOptions::at(VOXEL)
         };
         let refused = voxelise(&plate, &options).err().expect("nothing is left of it");
-        assert!(refused.to_string().contains("too thin at this size"), "{refused}");
+        assert!(matches!(refused, ImportError::TooThin), "{refused:?}");
     }
 
     #[test]

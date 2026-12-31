@@ -16,12 +16,41 @@
 
 use glam::Vec3;
 
-use super::{ImportError, SoupWelder, finite};
+use super::{ImportError, Place, SoupWelder, finite};
 use crate::export::ExportMesh;
 
+/// What is wrong with an OBJ file. Lines are counted from one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ObjFault {
+    NotText,
+    /// A `v` without three numbers.
+    BadVertex {
+        line: usize,
+    },
+    /// A corner of an `f` that is no number.
+    NotAFaceIndex {
+        line: usize,
+        word: String,
+    },
+    /// An `f` of fewer than three corners.
+    TooFewCorners {
+        line: usize,
+        corners: usize,
+    },
+    /// Indices are counted from one.
+    IndexZero {
+        line: usize,
+    },
+    /// An index past the `vertices` declared above it, forward or back.
+    IndexOutside {
+        line: usize,
+        index: i64,
+        vertices: usize,
+    },
+}
+
 pub fn read(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| ImportError::Malformed("an OBJ file must be text, and this is not".into()))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| ObjFault::NotText)?;
 
     // The file's own vertex list, in file order. OBJ indices refer into this,
     // so it has to be kept whole even though the welder builds its own.
@@ -34,13 +63,14 @@ pub fn read(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
         let mut words = line.split_ascii_whitespace();
         match words.next() {
             Some("v") => {
-                let mut read_one = || -> Result<f32, ImportError> {
-                    words.next().and_then(|word| word.parse::<f32>().ok()).ok_or_else(|| {
-                        ImportError::Malformed(format!("line {}: bad vertex", number + 1))
-                    })
+                let mut read_one = || -> Result<f32, ObjFault> {
+                    words
+                        .next()
+                        .and_then(|word| word.parse::<f32>().ok())
+                        .ok_or_else(|| ObjFault::BadVertex { line: number + 1 })
                 };
                 let position = Vec3::new(read_one()?, read_one()?, read_one()?);
-                listed.push(finite(position, &format!("line {}", number + 1))?);
+                listed.push(finite(position, Place::Line(number + 1))?);
             }
             Some("f") => {
                 corners.clear();
@@ -50,19 +80,20 @@ pub fn read(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
                     // data this importer has no use for.
                     let field = word.split('/').next().unwrap_or("");
                     let Ok(index) = field.parse::<i64>() else {
-                        return Err(ImportError::Malformed(format!(
-                            "line {}: `{word}` is not a face index",
-                            number + 1
-                        )));
+                        return Err(ObjFault::NotAFaceIndex {
+                            line: number + 1,
+                            word: word.to_string(),
+                        }
+                        .into());
                     };
                     corners.push(resolve(index, &listed, number + 1)?);
                 }
                 if corners.len() < 3 {
-                    return Err(ImportError::Malformed(format!(
-                        "line {}: a face needs at least three corners, this one has {}",
-                        number + 1,
-                        corners.len()
-                    )));
+                    return Err(ObjFault::TooFewCorners {
+                        line: number + 1,
+                        corners: corners.len(),
+                    }
+                    .into());
                 }
                 // Fan from the first corner.
                 for corner in 1..corners.len() - 1 {
@@ -83,19 +114,17 @@ pub fn read(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
 /// still parses: an off-by-one silently shifts every face onto its neighbour's
 /// corners, which produces a mesh that looks like scrambled noise rather than
 /// an error.
-fn resolve(index: i64, listed: &[Vec3], line: usize) -> Result<Vec3, ImportError> {
+fn resolve(index: i64, listed: &[Vec3], line: usize) -> Result<Vec3, ObjFault> {
     let count = listed.len() as i64;
     let resolved = if index > 0 {
         index - 1
     } else if index < 0 {
         count + index
     } else {
-        return Err(ImportError::Malformed(format!("line {line}: index 0 is not valid in OBJ")));
+        return Err(ObjFault::IndexZero { line });
     };
     if resolved < 0 || resolved >= count {
-        return Err(ImportError::Malformed(format!(
-            "line {line}: index {index} is outside the {count} vertices declared so far"
-        )));
+        return Err(ObjFault::IndexOutside { line, index, vertices: listed.len() });
     }
     Ok(listed[resolved as usize])
 }
@@ -161,7 +190,10 @@ f 1/1/1 2/1/1 3//1
     fn an_index_past_the_end_is_refused_rather_than_wrapping() {
         let text = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 9\n";
         assert!(
-            matches!(read(text.as_bytes()), Err(ImportError::Malformed(_))),
+            matches!(
+                read(text.as_bytes()),
+                Err(ImportError::Obj(ObjFault::IndexOutside { line: 4, index: 9, vertices: 3 }))
+            ),
             "an out of range index was accepted, which would silently scramble the mesh"
         );
     }
@@ -169,7 +201,10 @@ f 1/1/1 2/1/1 3//1
     #[test]
     fn index_zero_is_refused() {
         let text = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 0 1 2\n";
-        assert!(matches!(read(text.as_bytes()), Err(ImportError::Malformed(_))));
+        assert!(matches!(
+            read(text.as_bytes()),
+            Err(ImportError::Obj(ObjFault::IndexZero { line: 4 }))
+        ));
     }
 
     #[test]
@@ -201,7 +236,7 @@ f 1 2 3
         volume.seed_sphere(Vec3::ZERO, 8.0);
         volume.mark_everything_dirty();
         let (exported, report) = volume.export_mesh();
-        assert!(report.is_printable(), "the fixture is not a good mesh: {}", report.summary());
+        assert!(report.is_printable(), "the fixture is not a good mesh: {:?}", report);
 
         let mut bytes = Vec::new();
         crate::export::obj::write(&exported, &mut bytes).unwrap();

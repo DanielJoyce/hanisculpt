@@ -87,9 +87,14 @@ mod sketch_tube;
 // The hierarchy's Explode and Solo active. See `app/explode.rs`.
 mod explode;
 pub use ring_cut::CutWay;
-// How many worker threads, and a measurement of it. See `app/cores.rs`.
+// How much memory a sculpt may take. See `app/ceiling.rs`.
 pub(crate) mod ceiling;
+// How many worker threads, and a measurement of it. See `app/cores.rs`.
 pub(crate) mod cores;
+// How fast the view is turned and zoomed by hand. See `app/navigation.rs`.
+mod navigation;
+// Where the window was left. See `app/window_place.rs`.
+pub(crate) mod window_place;
 pub use cores::ThreadsChoice;
 // The card a paint is made or changed in. See `app/designer.rs`.
 mod designer;
@@ -134,7 +139,7 @@ mod tool_tab;
 // What the tool in hand takes, on each surface (issue 441), which the
 // drags and the keys ask (issue 442).
 mod takes;
-mod tool_own;
+pub(crate) mod tool_own;
 // The S and U drags and the `[` and `]` keys (issue 442).
 mod sizing;
 // PLACE and MODELS, what was ADD, on the Tool tab while a part is in hand
@@ -153,6 +158,8 @@ mod making;
 mod exporting;
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
 mod smooth_body;
+// What the engine's reports are on the status line. See `app/reports.rs`.
+mod reports;
 // What a project may come to as it is opened: `app/read_room.rs`.
 mod read_room;
 // The sculpt open when an update was put in, opened again: `app/resume.rs`.
@@ -257,9 +264,18 @@ mod said;
 // The status line: its words, and whether they are a refusal. See
 // `app/status.rs`.
 mod status;
+use crate::last_folder::LastFolder;
 use status::Status;
 // The words for a refused project file. See `app/refused_project.rs`.
 mod refused_project;
+// The words for a mesh that is not imported. See `app/refused_mesh.rs`.
+pub(crate) mod refused_mesh;
+// And for a tool that did nothing. See `app/refused_tools.rs`.
+mod refused_tools;
+// And for want of room, and of a split. See `app/refused_room.rs`.
+mod refused_room;
+// A count of bytes, as the memory ceiling is quoted.
+mod gigabytes;
 // What the guards of `update` ask of a message, for every message, in one
 // place. See `app/message_class.rs`.
 mod message_class;
@@ -862,13 +878,12 @@ pub struct Hani {
     hover_body: Option<NodeId>,
     /// A hold-and-drag brush resize in progress.
     sizing: Option<sizing::Sizing>,
-    /// Whether the radius tracks the model's size rather than staying a fixed
-    /// number of millimetres.
-    dynamic_radius: bool,
     /// How big the active body is, refreshed on remesh.
     /// [`hani_core::Volume::content_radius`] walks the brick map, so it is not something
-    /// to call per frame.
+    /// to call per frame. 0 until the first, which scales no brush.
     model_radius: f32,
+    /// The folder the next file dialog starts in. See `last_folder.rs`.
+    last_folder: LastFolder,
     /// Which body `model_radius` was last measured on.
     ///
     /// **This is what makes "Dynamic never resizes the brush because the
@@ -1664,28 +1679,29 @@ pub const PROJECT_EXTENSION: &str = "hani";
 
 /// Ask for a sculpt to open. In a browser its bytes are held under its
 /// name, which is the path (`files::pick_to_open`).
-async fn pick_project_to_open() -> Option<std::path::PathBuf> {
-    crate::files::pick_to_open("Open sculpt", crate::files::SCULPT).await
+async fn pick_project_to_open(near: LastFolder) -> Option<std::path::PathBuf> {
+    crate::files::pick_to_open(near, "Open sculpt", crate::files::SCULPT).await
 }
 
 // Not in a browser, which keeps a save itself. See `app/shelf.rs`.
 #[cfg(not(target_arch = "wasm32"))]
-async fn pick_project_to_save() -> Option<std::path::PathBuf> {
+async fn pick_project_to_save(near: LastFolder) -> Option<std::path::PathBuf> {
     let name = format!("sculpt.{PROJECT_EXTENSION}");
-    crate::files::pick_save("Save sculpt".to_string(), "HaniSculpt", PROJECT_EXTENSION, name).await
+    crate::files::pick_save(near, "Save sculpt".to_string(), "HaniSculpt", PROJECT_EXTENSION, name)
+        .await
 }
 
 /// Ask where an export goes. In a browser the export is a download, and
 /// the browser asks where it goes, or puts it with the others.
-async fn pick_export_target(format: ExportFormat) -> Option<std::path::PathBuf> {
+async fn pick_export_target(near: LastFolder, format: ExportFormat) -> Option<std::path::PathBuf> {
     let (label, extension) = (format.label(), format.extension());
     let name = format!("sculpt.{extension}");
-    crate::files::pick_save(format!("Export {label}"), label, extension, name).await
+    crate::files::pick_save(near, format!("Export {label}"), label, extension, name).await
 }
 
 /// Ask for a mesh to import, as [`pick_project_to_open`] asks for a sculpt.
-async fn pick_mesh_to_import() -> Option<std::path::PathBuf> {
-    crate::files::pick_to_open("Import mesh", crate::files::MESH).await
+async fn pick_mesh_to_import(near: LastFolder) -> Option<std::path::PathBuf> {
+    crate::files::pick_to_open(near, "Import mesh", crate::files::MESH).await
 }
 
 /// What the standing mask overlay says, cached.
@@ -1973,7 +1989,7 @@ pub enum Tool {
 fn key_event(
     event: iced::Event,
     status: iced::event::Status,
-    _window: iced::window::Id,
+    window: iced::window::Id,
 ) -> Option<Message> {
     if status == iced::event::Status::Captured {
         return None;
@@ -2001,6 +2017,15 @@ fn key_event(
         // made again. See `Hani::picture_pixels`.
         iced::Event::Window(iced::window::Event::Rescaled(factor)) => {
             Some(Message::Scale(crate::message::ScaleMessage::SystemMeasured(factor)))
+        }
+        // See `app/window_place.rs`.
+        iced::Event::Window(iced::window::Event::Opened { .. }) if !in_browser::BROWSER => {
+            Some(Message::Window(crate::message::WindowMessage::Opened(window)))
+        }
+        iced::Event::Window(iced::window::Event::Moved(_) | iced::window::Event::Resized(_))
+            if !in_browser::BROWSER =>
+        {
+            Some(Message::Window(crate::message::WindowMessage::Changed(window)))
         }
         // An ignored LEFT press is a blur, and nothing else in the application
         // can see one. Left only, because that is the button `text_input`
@@ -2278,7 +2303,9 @@ impl Hani {
         app.studio.own = brush_pictures::kept();
         // And the brush presets, for the reason the palette is, after the
         // pictures and maps one of them may name.
-        app.palette_at_start();
+        // And with it each tool as the last run left it:
+        // `app/tool_own/between_runs.rs`.
+        app.tools_at_start(|key| std::env::var_os(key));
         // A recording or a replay asked for by the environment, after the
         // welcome flag it overrides: `app/replay.rs`.
         app.replay_from_environment();
@@ -2511,12 +2538,16 @@ impl Hani {
             document: 0,
             history_steps: 0,
             stats_open: false,
+            last_folder: LastFolder::of(settings.get(&crate::settings::LAST_FOLDER)),
             overlay: hani_gpu::OverlayBatch::default(),
             hover: None,
             hover_body: None,
             sizing: None,
-            dynamic_radius: false,
-            model_radius: ball_mm,
+            // Not measured yet, which the first remesh does. A number here,
+            // the ball's from its middle to its surface, was another than
+            // the measure's, from its box's middle to a corner, and *Scale
+            // with model*, kept on, took it for a model that grew.
+            model_radius: 0.0,
             longest_mm: std::cell::OnceCell::new(),
             press_kept: std::cell::Cell::new(false),
             breadcrumbs: crate::breadcrumbs::Breadcrumbs::new(),
@@ -2637,7 +2668,7 @@ impl Hani {
             renaming: None,
             row_drag: None,
         };
-        app.draw_the_starting_ball();
+        app.draw_the_starting_ball(ball_mm);
         app.perf.load_ms = app.perf.remesh_ms;
         app.perf.remesh_ms = 0.0;
         app.perf.dirty_bricks = 0;
@@ -2663,6 +2694,7 @@ impl Hani {
         // the lights, the pooling, the puck.
         app.lighting = lighting::LightingState::kept(&app.places);
         app.publish_lighting();
+        app.lighting_shown_as_kept();
         app.read_pooling();
         app.spacemouse.config = crate::devices::spacemouse::Config::load(&app.places);
         if let Some(said) = &unread {
@@ -2788,16 +2820,16 @@ impl Hani {
         if !self.settled_for_a_history_step() {
             return;
         }
-        let shown = self.saved_nodes();
         let (before, in_hand) = (self.body_ids(), self.doc.active());
-        match self.history.undo(&mut self.doc, &shown) {
-            UndoOutcome::Applied(_) => {
+        match self.history.undo(&mut self.doc) {
+            UndoOutcome::Applied(step) => {
                 self.after_history_step(&before, in_hand);
                 self.status = Status::told(
-                    step_said("undid", self.history.redo_name()) + &self.hand_said(in_hand),
+                    step_said("undid", self.history.redo_name())
+                        + &self.eyes_said(&step)
+                        + &self.hand_said(in_hand),
                 );
             }
-            UndoOutcome::Refused(node) => self.refuse_history_step("undo", node),
             UndoOutcome::Nothing => self.status = Status::refused("nothing to undo"),
         }
     }
@@ -2816,16 +2848,16 @@ impl Hani {
         if !self.settled_for_a_history_step() {
             return;
         }
-        let shown = self.saved_nodes();
         let (before, in_hand) = (self.body_ids(), self.doc.active());
-        match self.history.redo(&mut self.doc, &shown) {
-            UndoOutcome::Applied(_) => {
+        match self.history.redo(&mut self.doc) {
+            UndoOutcome::Applied(step) => {
                 self.after_history_step(&before, in_hand);
                 self.status = Status::told(
-                    step_said("redid", self.history.undo_name()) + &self.hand_said(in_hand),
+                    step_said("redid", self.history.undo_name())
+                        + &self.eyes_said(&step)
+                        + &self.hand_said(in_hand),
                 );
             }
-            UndoOutcome::Refused(node) => self.refuse_history_step("redo", node),
             UndoOutcome::Nothing => self.status = Status::refused("nothing to redo"),
         }
     }
@@ -2834,26 +2866,6 @@ impl Hani {
     /// step. Bodies only -- a folder owns no slots in the mesh pool.
     fn body_ids(&self) -> Vec<NodeId> {
         self.doc.nodes().iter().filter(|node| node.is_body()).map(|node| node.id).collect()
-    }
-
-    /// Which rows the FILE would keep, indexed by node position.
-    ///
-    /// Undo and redo are the two callers, and they use the saved answer rather
-    /// than the drawn one on purpose. **Solo must never veto a structural
-    /// operation.** The refusal these feed -- "undo would change X, which is
-    /// hidden" -- is about an eye the user set and can see in the panel; a
-    /// transient view mode turning ctrl+Z off, with a message calling a body
-    /// "hidden" whose eye is plainly open, is a different thing wearing the
-    /// same words.
-    ///
-    /// This is [`Document::saved_visibility`], and it is the allocating wrapper
-    /// the keystroke paths want: both are gestures rather than frames. The
-    /// resolver fills a buffer the application keeps, which is what a reader every
-    /// frame needs and what this must not become.
-    fn saved_nodes(&self) -> Vec<bool> {
-        let mut shown = Vec::new();
-        self.doc.saved_visibility(&mut shown);
-        shown
     }
 
     /// What undo and redo both do once something has actually moved.
@@ -2910,31 +2922,19 @@ impl Hani {
         }
     }
 
-    /// Say which body is in the way, and change nothing else.
-    ///
-    /// **Deliberately does not reveal or select it.** The eye bit is persisted,
-    /// undoable document state, so writing it from inside undo would destroy a
-    /// deliberate hide, set `unsaved` for a change the user never made, and
-    /// still not reveal the body if an ancestor folder were the one hiding it.
-    /// The user reveals it and presses again; the entry is untouched and costs
-    /// nothing while it waits.
-    fn refuse_history_step(&mut self, verb: &str, node: NodeId) {
-        let name = self.doc.node(node).map_or("a hidden body", |node| node.name.as_str());
-        self.status = Status::refused(format!("{verb} would change {name}, which is hidden"));
-        self.refresh_overlay();
-    }
-
     /// Handle one message, and keep what it said if it is an action. See
     /// `app/said.rs`, and [`Hani::update_once`] for the rest.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         self.land_what_was_done_at_once();
         let message = self.a_release_unheard(message);
         let before = self.before_a_message(&message);
+        let finishes = tool_own::finishes_a_change(&message);
         let task = self.update_once(message);
         // Each live radius, falloff and strength is the tool's in hand, put
-        // away and brought out on whatever changed the tool. See
-        // `app/tool_own.rs`.
+        // away and brought out on whatever changed the tool, and kept for the
+        // next run. See `app/tool_own.rs`.
         self.settle_own();
+        self.keep_tools_after(finishes);
         // The revolve's axis with another tool taken up goes, and its
         // profile with it. See `app/revolve.rs`.
         self.revolve_follows_the_tool();
@@ -2995,6 +2995,9 @@ impl Hani {
         if let Message::Pointer(PointerEvent::Released { .. }) = message {
             self.dock_let_go();
         }
+        // What a dialog answered with came from a folder. See
+        // `last_folder.rs`.
+        self.keep_the_folder();
         if let Message::Wake = message {
             return self.woken();
         }
@@ -3846,7 +3849,10 @@ impl Hani {
                     Tool::Sculpt => String::new(),
                 });
             }
-            Message::DynamicRadiusToggled(on) => self.dynamic_radius = on,
+            Message::DynamicRadiusToggled(on) => {
+                self.settings.set(&crate::settings::DYNAMIC_RADIUS, on);
+                self.keep_settings();
+            }
 
             // --- the body panel ----------------------------------------------
             Message::BodySelected(id) => {
@@ -4009,6 +4015,9 @@ impl Hani {
             // See `app/cores.rs`.
             Message::Cores(message) => return self.cores_changed(message),
             Message::Ceiling(message) => self.ceiling_changed(message),
+            Message::Window(message) => return self.window_changed(message),
+            Message::Navigation(message) => self.navigation_changed(message),
+            Message::Autosave(message) => self.autosave_changed(message),
             // See `app/ring_cut.rs`.
             Message::Ring(message) => self.ring_changed(message),
             Message::Sketch(message) => self.sketch_changed(message),
@@ -4067,6 +4076,9 @@ impl Hani {
             }
             Message::MaskAmountChanged(amount) => self.mask_amount_changed(amount),
             Message::MaskAmountReleased => self.mask_amount_released(),
+            // Nothing more is owed for it, and so the end of this update
+            // writes it: `Hani::keep_tools_after`.
+            Message::ToolNumberReleased => {}
             Message::MaskGenerated(which) => self.generate_mask(which),
             Message::MaskFeatureChanged(mm) => {
                 self.mask_feature_mm = MASK_FEATURE_SPEC.held(mm);
@@ -4117,9 +4129,10 @@ impl Hani {
                 if self.still_at_long_work() {
                     return Task::none();
                 }
-                return Task::perform(pick_export_target(format), move |path| {
-                    Message::ExportChosen(format, path)
-                });
+                return Task::perform(
+                    pick_export_target(self.last_folder.clone(), format),
+                    move |path| Message::ExportChosen(format, path),
+                );
             }
             Message::Resample(voxel_size) => self.resample(voxel_size),
             Message::WorkingSize(longest_mm) => self.set_working_size(longest_mm),
@@ -4254,7 +4267,10 @@ impl Hani {
                             .replace_now(LetGoFor::AFile, Some(PendingAction::ImportRead(read)));
                     }
                     Some(Err(error)) => {
-                        self.status = Status::refused(format!("could not import: {error}"));
+                        self.status = Status::refused(format!(
+                            "could not import: {}",
+                            refused_mesh::words(&error)
+                        ));
                         log::error!("{}", self.status);
                         return self.replace_now(LetGoFor::AFile, None);
                     }
@@ -4280,11 +4296,19 @@ impl Hani {
                 // Save over the file it came from; with no file yet this is a
                 // Save As, which is what a first Save should do.
                 Some(path) => return self.begin_save(path),
-                None => return Task::perform(pick_project_to_save(), Message::SaveChosen),
+                None => {
+                    return Task::perform(
+                        pick_project_to_save(self.last_folder.clone()),
+                        Message::SaveChosen,
+                    );
+                }
             },
             #[cfg(not(target_arch = "wasm32"))]
             Message::SaveAsRequested => {
-                return Task::perform(pick_project_to_save(), Message::SaveChosen);
+                return Task::perform(
+                    pick_project_to_save(self.last_folder.clone()),
+                    Message::SaveChosen,
+                );
             }
             Message::SaveChosen(path) => {
                 if let Some(path) = path {
@@ -4300,9 +4324,10 @@ impl Hani {
                 if self.still_at_long_work() {
                     return Task::none();
                 }
-                return Task::perform(pick_export_target(format), move |path| {
-                    Message::ExportChosen(format, path)
-                });
+                return Task::perform(
+                    pick_export_target(self.last_folder.clone(), format),
+                    move |path| Message::ExportChosen(format, path),
+                );
             }
             Message::ExportChosen(format, path) => {
                 if let Some(path) = path {

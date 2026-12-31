@@ -115,8 +115,9 @@ use glam::IVec3;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+use super::crumbs::{Before, drop_crumbs, give};
 use crate::apart::{Division, TakingApart, Undivided};
-use crate::body::{Document, GrowthGuard, MAX_BODIES, MAX_NODES, NodeId};
+use crate::body::{Document, GrowthGuard, MAX_BODIES, MAX_NODES, NodeId, Shortfall};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
 use crate::cavity::{DIRECTIONS, face_tables};
 use crate::mask::{MaskField, masked};
@@ -338,11 +339,22 @@ impl Sets {
         Self { parent: (0..count as u32).collect() }
     }
 
+    /// How many there are.
+    fn len(&self) -> usize {
+        self.parent.len()
+    }
+
     /// One more, by itself, and its id.
     fn add(&mut self) -> u32 {
         let id = self.parent.len() as u32;
         self.parent.push(id);
         id
+    }
+
+    /// `count` more, each by itself.
+    fn add_many(&mut self, count: usize) {
+        let first = self.parent.len() as u32;
+        self.parent.extend(first..first + count as u32);
     }
 
     pub(crate) fn find(&mut self, mut label: u32) -> u32 {
@@ -361,6 +373,185 @@ impl Sets {
         }
         let (low, high) = if one < other { (one, other) } else { (other, one) };
         self.parent[high as usize] = low;
+    }
+}
+
+/// Bricks of a body labelled, and joined to each other across their faces:
+/// passes A and B, over the bricks taken in so far.
+///
+/// [`TakingApart::walked`] takes them all in at once. What a cut leaves loose
+/// (`cut/crumbs.rs`) takes in those the cut went through, and then the ones
+/// beside them that it finds it needs.
+pub(super) struct Walk {
+    /// The bricks, in the order they were taken in. Every index below is into
+    /// this.
+    pub(super) coords: Vec<BrickCoord>,
+    locals: Vec<Local>,
+    /// The first global label of each brick.
+    offsets: Vec<u32>,
+    index_of: FxHashMap<BrickCoord, usize>,
+    sets: Sets,
+    tables: [Vec<(usize, usize)>; 6],
+}
+
+impl Walk {
+    pub(super) fn new() -> Self {
+        Self {
+            coords: Vec::new(),
+            locals: Vec::new(),
+            offsets: Vec::new(),
+            index_of: FxHashMap::default(),
+            sets: Sets::new(0),
+            tables: face_tables(),
+        }
+    }
+
+    /// Take in `more` bricks of the body whose bricks `held` finds, told in
+    /// `told`. What there is of it is not to be used once it has been stopped.
+    ///
+    /// The same bricks in the same order are the same labels. Hash order would
+    /// renumber the components on every run and the fragments sweep would take
+    /// a different set each time, so `more` is sorted.
+    #[contracts::debug_requires(more.is_sorted(), "the labels would go by a hash's order")]
+    #[contracts::debug_requires(
+        more.iter().all(|coord| held(*coord).is_some() && !self.has(*coord)),
+        "a brick that is not there, or that is in already"
+    )]
+    pub(super) fn take_in<'a>(
+        &mut self,
+        held: impl Fn(BrickCoord) -> Option<&'a Brick> + Sync,
+        more: Vec<BrickCoord>,
+        told: Told<'_>,
+    ) {
+        let begun = self.coords.len();
+        let flooded = told.map(|(steps, of)| (steps, of * FLOODING / WALK_STEPS));
+        let joined = told.map(|(steps, of)| (steps, of - of * FLOODING / WALK_STEPS));
+        let flooding = Shared::of(flooded, more.len());
+        let tables = &self.tables;
+        let locals: Vec<Local> = more
+            .par_iter()
+            .filter(|_| goes_on(told))
+            .map_init(Scratch::default, |scratch, coord| {
+                let brick = held(*coord).expect("only bricks that are there are taken in");
+                let local = walk_brick(brick, tables, scratch);
+                if let Some(flooding) = &flooding {
+                    flooding.piece_done();
+                }
+                local
+            })
+            .collect();
+        if !goes_on(told) {
+            return;
+        }
+        for (at, local) in locals.iter().enumerate() {
+            self.offsets.push(self.sets.len() as u32);
+            self.sets.add_many(local.sizes.len());
+            self.index_of.insert(more[at], begun + at);
+        }
+        self.locals.extend(locals);
+        self.coords.extend(more);
+
+        // Pass B: the join. Each pair of touching bricks is visited exactly
+        // once: two that came together over the positive face of the one, and
+        // one that came to another over whichever it is.
+        let joining = Shared::of(joined, self.coords.len() - begun);
+        for index in begun..self.coords.len() {
+            if !goes_on(told) {
+                return;
+            }
+            for face in 0..6 {
+                if begun == 0 && face % 2 == 1 {
+                    continue;
+                }
+                let Some(other) = self.beside(index, face) else {
+                    continue;
+                };
+                if other >= begun && face % 2 == 1 {
+                    continue;
+                }
+                for slot in 0..FACE_VOXELS {
+                    let here = self.locals[index].faces.label(face, slot);
+                    if here == NO_LABEL {
+                        continue;
+                    }
+                    // `face ^ 1` is the opposite direction and the slot order
+                    // inside a face is shared: see `cavity::face_tables`.
+                    let there = self.locals[other].faces.label(face ^ 1, slot);
+                    if there != NO_LABEL {
+                        self.sets.union(
+                            self.offsets[index] + u32::from(here),
+                            self.offsets[other] + u32::from(there),
+                        );
+                    }
+                }
+            }
+            if let Some(joining) = &joining {
+                joining.piece_done();
+            }
+        }
+    }
+
+    /// Whether a brick has been taken in.
+    pub(super) fn has(&self, coord: BrickCoord) -> bool {
+        self.index_of.contains_key(&coord)
+    }
+
+    /// The brick across a face of one, if it has been taken in.
+    fn beside(&self, index: usize, face: usize) -> Option<usize> {
+        self.index_of.get(&BrickCoord(self.coords[index].0 + DIRECTIONS[face])).copied()
+    }
+
+    /// The piece each global label is of, by the lowest label of it, and how
+    /// many voxels have been found of it, by that same label.
+    pub(super) fn pieces(&mut self) -> (Vec<u32>, Vec<u64>) {
+        let count = self.sets.len();
+        let mut voxels = vec![0_u64; count];
+        let sizes = self.locals.iter().flat_map(|local| &local.sizes);
+        let piece_of = (0..count as u32)
+            .zip(sizes)
+            .map(|(label, size)| {
+                let root = self.sets.find(label);
+                voxels[root as usize] += u64::from(*size);
+                root
+            })
+            .collect();
+        (piece_of, voxels)
+    }
+
+    /// The global labels of a brick.
+    pub(super) fn labels_of(&self, index: usize) -> std::ops::Range<usize> {
+        let first = self.offsets[index] as usize;
+        first..first + self.locals[index].sizes.len()
+    }
+
+    /// The bricks not taken in that solid of a label `wanted` may go on into,
+    /// in order, of the body whose bricks `held` finds.
+    pub(super) fn goes_on_into<'a>(
+        &self,
+        held: impl Fn(BrickCoord) -> Option<&'a Brick> + Sync,
+        wanted: impl Fn(usize) -> bool + Sync,
+    ) -> Vec<BrickCoord> {
+        let mut into: Vec<BrickCoord> = (0..self.coords.len())
+            .into_par_iter()
+            .filter(|index| self.labels_of(*index).any(&wanted))
+            .flat_map_iter(|index| {
+                let (first, wanted, held) = (self.offsets[index] as usize, &wanted, &held);
+                (0..6).filter_map(move |face| {
+                    let coord = BrickCoord(self.coords[index].0 + DIRECTIONS[face]);
+                    let faces = &self.locals[index].faces;
+                    let goes_on = !self.has(coord)
+                        && held(coord).is_some()
+                        && (0..FACE_VOXELS).any(|slot| {
+                            let label = faces.label(face, slot);
+                            label != NO_LABEL && wanted(first + usize::from(label))
+                        });
+                    goes_on.then_some(coord)
+                })
+            })
+            .collect();
+        into.sort_unstable();
+        into.dedup();
+        into
     }
 }
 
@@ -454,6 +645,24 @@ impl SplitPlan {
     }
 }
 
+/// Why a body cannot be split as things stand. The application words it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NotSplit {
+    /// It carries no mask to split along.
+    NoMask,
+    /// The mask covers all of it, so there is nothing on the other side.
+    AllMasked,
+    /// The document holds this many bodies, and a split needs two rows free.
+    NoBodiesLeft { held: usize, most: usize },
+    /// The document holds this many rows, folders with them. Apart from the
+    /// bodies because a folder deleted answers this one.
+    NoRowsLeft { held: usize, most: usize },
+    /// The body and its parts do not fit together. `coarser_mm` is the voxel
+    /// size at which they would, or `None` where that is one nobody is
+    /// offered.
+    TooBig { short: Shortfall, coarser_mm: Option<f32> },
+}
+
 impl Document {
     /// Why this body cannot be split right now, worked out from cached stats
     /// and **without walking a single voxel**.
@@ -468,7 +677,7 @@ impl Document {
     /// debug build a panic out of [`Document::insert_body`] on a real gesture.
     ///
     /// The second is memory, and it is the real one: see the module doc for why
-    /// a split's peak is twice the body it splits. The message names the coarser
+    /// a split's peak is twice the body it splits. The refusal names the coarser
     /// voxel size the document would have to be at, because the established
     /// pattern in this codebase is that a refusal names the size that WOULD
     /// work, and a resample is the only lever there is.
@@ -481,7 +690,7 @@ impl Document {
     ///
     /// `room` is what the application holds the document to, as every other
     /// door is asked against.
-    pub fn split_guard(&self, source: NodeId, room: &GrowthGuard) -> Option<String> {
+    pub fn split_guard(&self, source: NodeId, room: &GrowthGuard) -> Option<NotSplit> {
         let bytes = charged_body(self.volume(source)?).total() as f64;
         if self.rank_cap() == 0 {
             return Some(no_room_for_a_split(self.body_count(), self.node_count()));
@@ -551,27 +760,19 @@ impl Document {
     /// the leaving out of the mask, each one edit away from an out-of-memory
     /// kill on a document with unsaved work, are pinned at the boundary by
     /// a budget stated outright.
-    pub fn split_masked_guard(&self, source: NodeId, room: &GrowthGuard) -> Option<String> {
+    pub fn split_masked_guard(&self, source: NodeId, room: &GrowthGuard) -> Option<NotSplit> {
         let volume = self.volume(source)?;
         if volume.mask().is_free() {
-            return Some(format!("{} carries no mask to split along", self.name_of(source)));
+            return Some(NotSplit::NoMask);
         }
         if volume.mask().protects_everything() {
-            return Some(format!(
-                "the mask covers all of {}, so there is nothing on the other side of it",
-                self.name_of(source)
-            ));
+            return Some(NotSplit::AllMasked);
         }
         if self.rank_cap() == 0 {
             return Some(no_room_for_a_split(self.body_count(), self.node_count()));
         }
         let field = charged_body(volume).without_its_mask() as f64;
         split_refusal(room, 2.0 * field, self.voxel_size())
-    }
-
-    /// One body's name, for a refusal that has to say which body it is about.
-    fn name_of(&self, body: NodeId) -> String {
-        self.node(body).map_or_else(|| "this body".to_string(), |node| node.name.clone())
     }
 }
 
@@ -587,89 +788,29 @@ impl TakingApart {
         let steps = Steps::new(telling, WALK_STEPS);
         let volume = &self.volume;
 
-        // Sorted, and everything downstream indexes into this vector rather
-        // than into a map. Hash order would renumber the components on every
-        // run and the fragments sweep would take a different set each time.
         let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
         coords.sort_unstable();
-
-        let tables = face_tables();
-        let flooding = Shared::new(&steps, FLOODING, coords.len());
-        let locals: Vec<Local> = coords
-            .par_iter()
-            .filter(|_| steps.goes_on())
-            .map_init(Scratch::default, |scratch, coord| {
-                let brick = volume.brick(*coord).expect("the coordinate came from the map");
-                let local = walk_brick(brick, &tables, scratch);
-                flooding.piece_done();
-                local
-            })
-            .collect();
+        let mut walk = Walk::new();
+        walk.take_in(|coord| volume.brick(coord), coords, Some((&steps, WALK_STEPS)));
         if !steps.goes_on() {
             return None;
         }
 
-        let mut offsets = Vec::with_capacity(coords.len());
-        let mut total = 0u32;
-        for local in &locals {
-            offsets.push(total);
-            total += local.sizes.len() as u32;
-        }
-        let index_of: FxHashMap<BrickCoord, usize> =
-            coords.iter().enumerate().map(|(index, coord)| (*coord, index)).collect();
-
-        // Pass B: the join, over the three positive faces only, so each pair of
-        // touching bricks is visited exactly once.
-        let mut sets = Sets::new(total as usize);
-        let joining = Shared::new(&steps, WALK_STEPS - FLOODING, coords.len());
-        for (index, coord) in coords.iter().enumerate() {
-            if !steps.goes_on() {
-                return None;
-            }
-            for face in [0usize, 2, 4] {
-                let Some(&other) = index_of.get(&BrickCoord(coord.0 + DIRECTIONS[face])) else {
-                    continue;
-                };
-                for slot in 0..FACE_VOXELS {
-                    let here = locals[index].faces.label(face, slot);
-                    if here == NO_LABEL {
-                        continue;
-                    }
-                    // `face + 1` is the opposite direction and the slot order
-                    // inside a face is shared: see `cavity::face_tables`.
-                    let there = locals[other].faces.label(face + 1, slot);
-                    if there != NO_LABEL {
-                        sets.union(
-                            offsets[index] + u32::from(here),
-                            offsets[other] + u32::from(there),
-                        );
-                    }
-                }
-            }
-            joining.piece_done();
-        }
-
         // Pass C: number the components in ascending global label order, which
         // is brick order, which is sorted coordinate order.
-        let mut sizes: Vec<u32> = Vec::with_capacity(total as usize);
-        for local in &locals {
-            sizes.extend_from_slice(&local.sizes);
-        }
-        let mut component_of = vec![u32::MAX; total as usize];
+        // A piece's lowest label is the first of its labels to be met.
+        let (piece_of, found) = walk.pieces();
+        let mut component_of = vec![u32::MAX; piece_of.len()];
         let mut voxels: Vec<u64> = Vec::new();
-        for label in 0..total {
-            let root = sets.find(label);
-            let id = if component_of[root as usize] == u32::MAX {
-                let id = voxels.len() as u32;
-                component_of[root as usize] = id;
-                voxels.push(0);
-                id
-            } else {
-                component_of[root as usize]
-            };
-            component_of[label as usize] = id;
-            voxels[id as usize] += u64::from(sizes[label as usize]);
+        for (label, root) in piece_of.into_iter().enumerate() {
+            let root = root as usize;
+            if root == label {
+                component_of[root] = voxels.len() as u32;
+                voxels.push(found[root]);
+            }
+            component_of[label] = component_of[root];
         }
+        let Walk { coords, locals, offsets, index_of, .. } = walk;
 
         let mm3_per_voxel = f64::from(volume.voxel_size()).powi(3);
         // Largest first, ties broken by the component id so that two runs over
@@ -793,10 +934,11 @@ impl TakingApart {
 
     /// Divide it in two along its mask. `None` if it was stopped.
     ///
-    /// **The main 3D-printing payoff of masking, and it needs no connectivity
-    /// walk at all**: which side a voxel goes to is a question its own
-    /// protection answers, so the whole operation is one parallel pass over the
-    /// bricks.
+    /// **The main 3D-printing payoff of masking, and it needs no walk of the
+    /// body**: which side a voxel goes to is a question its own protection
+    /// answers, in one parallel pass over the bricks. Only a crumb of either
+    /// side is walked for, in the bricks the two differ in, and goes to the
+    /// other whatever its mask (`cut/crumbs.rs`).
     ///
     /// [`Undivided::Misses`] when the mask does not actually divide it: an
     /// all-or-nothing mask would produce one body holding everything and one
@@ -854,6 +996,14 @@ impl TakingApart {
         }
         if halves.iter().any(|half| half.brick_count() == 0) {
             return Err(Undivided::Misses);
+        }
+        if goes_on(told) {
+            // A speck of mask is no body, and nothing is taken away here: it
+            // goes to the other half. One half after the other, so that what
+            // the first gives is of the second when its own are looked for.
+            let [protected, rest] = &mut halves;
+            give(rest, &drop_crumbs(protected, Before::Masked(volume), told), volume);
+            give(protected, &drop_crumbs(rest, Before::Masked(volume), told), volume);
         }
         finish(&mut halves, volume, share(told, 4));
         Ok(["masked", "rest"].map(String::from).into_iter().zip(halves).collect())
@@ -1089,23 +1239,13 @@ fn emit_brick(
     out
 }
 
-/// Why a document with no row budget left cannot be split, and what to do.
-///
-/// Names whichever of the two ceilings is the one that has run out, because
-/// "you are out of bodies" and "you are out of rows" send a reader to different
-/// remedies: the second can be answered by deleting a folder.
-fn no_room_for_a_split(bodies: usize, nodes: usize) -> String {
-    let (held, ceiling, what) =
-        if MAX_BODIES.saturating_sub(bodies) <= MAX_NODES.saturating_sub(nodes) {
-            (bodies, MAX_BODIES, "bodies")
-        } else {
-            (nodes, MAX_NODES, "rows")
-        };
-    format!(
-        "this document holds {held} of its {ceiling} {what}, and a split holds the source row \
-         while it builds the parts, so it needs two free rows before it can make even two \
-         bodies. Delete or merge a row first"
-    )
+/// Which of the two ceilings on rows has run out.
+fn no_room_for_a_split(bodies: usize, nodes: usize) -> NotSplit {
+    if MAX_BODIES.saturating_sub(bodies) <= MAX_NODES.saturating_sub(nodes) {
+        NotSplit::NoBodiesLeft { held: bodies, most: MAX_BODIES }
+    } else {
+        NotSplit::NoRowsLeft { held: nodes, most: MAX_NODES }
+    }
 }
 
 /// Why a body of `bytes` cannot be split against this guard, and what to do.
@@ -1114,23 +1254,18 @@ fn no_room_for_a_split(bodies: usize, nodes: usize) -> String {
 /// against cannot be reached by building a document -- six gigabytes of
 /// resident bricks is six gigabytes of real allocation -- so the only way to
 /// test the refusal is to state the numbers.
-fn split_refusal(guard: &GrowthGuard, bytes: f64, voxel_size: f32) -> Option<String> {
+fn split_refusal(guard: &GrowthGuard, bytes: f64, voxel_size: f32) -> Option<NotSplit> {
     // Zero vertices asks for the memory ceiling alone, so the mesh pool's
     // headroom is never read.
-    let why = guard.no_room_for_a_copy(bytes, 0.0)?;
-    let (_, workable) = guard.no_room_for(bytes, 0.0)?;
+    let refused = guard.no_room_for(bytes, 0.0)?;
     // `workable` is a LINEAR fraction and a body's cost is a shell over a
     // surface, so a body at that fraction of the size costs what this one costs
     // at `voxel_size / workable`. The same square law the resample guard runs,
     // read the other way round. With next to no room left that is a size nobody
     // is offered, and it is left out.
-    let coarser = voxel_size / workable.max(f32::MIN_POSITIVE);
-    let first = if coarser <= COARSEST_VOXEL_MM {
-        format!(", so resampling to about {coarser:.3} mm first is what would fit")
-    } else {
-        String::new()
-    };
-    Some(format!("{why}. A split holds the original and the parts at the same time{first}"))
+    let coarser = voxel_size / refused.workable.max(f32::MIN_POSITIVE);
+    let coarser_mm = (coarser <= COARSEST_VOXEL_MM).then_some(coarser);
+    Some(NotSplit::TooBig { short: refused.short, coarser_mm })
 }
 
 #[cfg(test)]
@@ -1621,8 +1756,8 @@ mod tests {
             assert!(!mesh.triangles.is_empty(), "a part came out with no surface");
             assert!(
                 report.is_printable(),
-                "a part that shared its bricks with another did not come out closed: {}",
-                report.summary()
+                "a part that shared its bricks with another did not come out closed: {:?}",
+                report
             );
         }
     }
@@ -1779,7 +1914,7 @@ mod tests {
                 let why = doc
                     .split_guard(id, &doc.growth_guard(0, MAX_DOCUMENT_BYTES))
                     .expect("a document at the ceiling has to refuse");
-                assert!(why.contains("two free rows"), "the refusal does not say why: {why}");
+                assert_eq!(why, NotSplit::NoBodiesLeft { held, most: MAX_BODIES });
                 assert!(doc.split(plan).is_none(), "a document at the ceiling split anyway");
                 assert_eq!(doc.body_count(), held, "a refused split changed the document");
             } else {
@@ -1796,6 +1931,16 @@ mod tests {
         }
     }
 
+    /// Whichever has fewer left is the one named, and a folder deleted
+    /// answers only the rows.
+    #[test]
+    fn a_split_with_no_rows_names_the_ceiling_that_has_run_out() {
+        let rows = NotSplit::NoRowsLeft { held: MAX_NODES - 1, most: MAX_NODES };
+        assert_eq!(no_room_for_a_split(2, MAX_NODES - 1), rows);
+        let bodies = NotSplit::NoBodiesLeft { held: MAX_BODIES - 1, most: MAX_BODIES };
+        assert_eq!(no_room_for_a_split(MAX_BODIES - 1, MAX_BODIES + 3), bodies);
+    }
+
     #[test]
     fn a_body_too_big_to_hold_twice_is_refused_with_the_size_that_would_fit() {
         // Everything but a gigabyte of the ceiling is already spoken for, and
@@ -1803,12 +1948,14 @@ mod tests {
         let guard = GrowthGuard::of(MAX_VOLUME_BYTES - 1024.0 * 1024.0 * 1024.0, 0.0);
         let wanted = 4.0 * 1024.0 * 1024.0 * 1024.0;
         let why = split_refusal(&guard, wanted, 0.0565).expect("4 GB does not fit in 1 GB");
-        assert!(why.contains("GB of memory"), "the memory ceiling is not named: {why}");
-        assert!(why.contains("6 GB ceiling"), "the ceiling itself is not in the message: {why}");
-        assert!(why.contains("mm first"), "the refusal does not name a voxel size: {why}");
+        let NotSplit::TooBig { short, coarser_mm: Some(coarser) } = why else {
+            panic!("the refusal does not name a voxel size: {why:?}");
+        };
+        let left = 1024.0 * 1024.0 * 1024.0;
+        assert_eq!(short, Shortfall::Memory { needs: wanted, left, ceiling: MAX_VOLUME_BYTES });
         // A quarter of the cost is half the linear size, so the size named has
-        // to be about twice as coarse -- and it must itself be admitted.
-        assert!(why.contains("0.11"), "0.0565 mm should double to about 0.113 mm: {why}");
+        // to be about twice as coarse, and a little over for the margin.
+        assert!((coarser - 0.1165).abs() < 0.0001, "0.0565 mm should double, not {coarser}");
     }
 
     /// With no room left at all no size would fit, and none is named.
@@ -1818,8 +1965,13 @@ mod tests {
         for room in [0.0, 1024.0] {
             let guard = GrowthGuard::of(MAX_VOLUME_BYTES - room, 0.0);
             let why = split_refusal(&guard, wanted, 0.25).expect("there is no room");
-            assert!(why.contains("GB of memory"), "{why}");
-            assert!(why.ends_with("at the same time"), "{why}");
+            assert!(
+                matches!(
+                    why,
+                    NotSplit::TooBig { short: Shortfall::Memory { .. }, coarser_mm: None }
+                ),
+                "{why:?}"
+            );
         }
     }
 
@@ -2068,8 +2220,7 @@ mod tests {
         let outcome = doc.split_masked(id).expect("a half masked sphere divides");
         let mut history = History::new(crate::DEFAULT_HISTORY_BUDGET);
         history.push(outcome.entry);
-        let shown = vec![true; doc.node_count()];
-        history.undo(&mut doc, &shown);
+        history.undo(&mut doc);
 
         assert_eq!(doc.node_count(), nodes, "undo left the outputs behind");
         assert_eq!(checksum(doc.active_volume()), before, "undo did not restore the source");
@@ -2089,7 +2240,7 @@ mod tests {
         let why = doc
             .split_masked_guard(id, &doc.growth_guard(0, MAX_DOCUMENT_BYTES))
             .expect("an unmasked body cannot be split by mask");
-        assert!(why.contains("no mask"), "the refusal does not say what is wrong: {why}");
+        assert_eq!(why, NotSplit::NoMask);
 
         let mut volume = Volume::new(VOXEL);
         volume.seed_sphere(Vec3::ZERO, 8.0);
@@ -2099,23 +2250,7 @@ mod tests {
         let why = doc
             .split_masked_guard(id, &doc.growth_guard(0, MAX_DOCUMENT_BYTES))
             .expect("a fully masked body cannot be split by mask");
-        assert!(why.contains("covers all"), "the refusal does not say what is wrong: {why}");
-    }
-
-    /// What a refusal at a realistic scale SAYS, at numbers a fixture cannot
-    /// reach: four gigabytes against one.
-    ///
-    /// This one calls [`split_refusal`] directly and so pins the wording and
-    /// nothing else. The arithmetic that decides WHEN it is reached lives in
-    /// `Document::split_masked_guard` and is pinned by the test below, which
-    /// goes through the guard.
-    #[test]
-    fn a_masked_split_too_big_to_hold_the_field_twice_is_refused_with_a_coarser_voxel() {
-        let guard = GrowthGuard::of(MAX_VOLUME_BYTES - 1024.0 * 1024.0 * 1024.0, 0.0);
-        let field = 2.0 * 1024.0 * 1024.0 * 1024.0;
-        let why = split_refusal(&guard, 2.0 * field, 0.0565).expect("4 GB does not fit in 1 GB");
-        assert!(why.contains("GB of memory"), "the memory ceiling is not named: {why}");
-        assert!(why.contains("mm first"), "the refusal does not name a voxel size: {why}");
+        assert_eq!(why, NotSplit::AllMasked);
     }
 
     /// The prediction is over the FIELD twice and not over the source twice,
@@ -2143,8 +2278,16 @@ mod tests {
         let why = doc
             .split_masked_guard(id, &tight)
             .expect("twice the field does not fit in 1.75 times it");
-        assert!(why.contains("GB of memory"), "the memory ceiling is not named: {why}");
-        assert!(why.contains("mm first"), "the refusal does not name a voxel size: {why}");
+        assert!(
+            matches!(
+                why,
+                NotSplit::TooBig {
+                    short: Shortfall::Memory { needs, .. },
+                    coarser_mm: Some(_)
+                } if needs == 2.0 * field
+            ),
+            "{why:?}"
+        );
 
         let roomy = GrowthGuard::of(MAX_VOLUME_BYTES - 2.0 * field - margin, 0.0);
         assert_eq!(
@@ -2169,8 +2312,7 @@ mod tests {
 
         let mut history = History::new(crate::DEFAULT_HISTORY_BUDGET);
         history.push(outcome.entry);
-        let shown = vec![true; doc.node_count()];
-        history.undo(&mut doc, &shown);
+        history.undo(&mut doc);
 
         assert_eq!(doc.node_count(), nodes, "undo did not put the document back");
         assert_eq!(doc.index_of(id), Some(0), "the source did not come back where it was");
@@ -2180,8 +2322,7 @@ mod tests {
             "the source came back changed"
         );
 
-        let shown = vec![true; doc.node_count()];
-        history.redo(&mut doc, &shown);
+        history.redo(&mut doc);
         assert_eq!(doc.body_count(), 4, "redo did not split it again");
         assert!(doc.index_of(id).is_none(), "redo left the source in the document");
     }
@@ -2201,8 +2342,7 @@ mod tests {
 
         let mut history = History::new(crate::DEFAULT_HISTORY_BUDGET);
         history.push(outcome.entry);
-        let shown = vec![true; doc.node_count()];
-        history.undo(&mut doc, &shown);
+        history.undo(&mut doc);
         assert_eq!(doc.body_count(), 1);
         assert_eq!(doc.active(), id, "the restored source is not selected");
     }
@@ -2241,8 +2381,7 @@ mod tests {
         let entries = history.stats().undo_entries;
         history.push(outcome.entry);
         assert_eq!(history.stats().undo_entries, entries + 1, "a split is not one gesture");
-        let shown = vec![true; doc.node_count()];
-        history.undo(&mut doc, &shown);
+        history.undo(&mut doc);
         assert_eq!(doc.body_count(), 1, "one undo did not take all forty apart");
     }
 

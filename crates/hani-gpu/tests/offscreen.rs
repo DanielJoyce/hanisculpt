@@ -1215,7 +1215,7 @@ fn an_imported_mesh_renders() {
 
     // The same sphere, put through export and voxelise, and drawn again.
     let (mesh, report) = seeded.export_mesh();
-    assert!(report.is_printable(), "the fixture is not printable: {}", report.summary());
+    assert!(report.is_printable(), "the fixture is not printable: {:?}", report);
     let (mut imported, _) = voxelise(
         &mesh,
         &VoxeliseOptions {

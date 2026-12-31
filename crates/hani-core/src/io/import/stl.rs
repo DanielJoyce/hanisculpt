@@ -10,7 +10,7 @@
 
 use glam::Vec3;
 
-use super::{ImportError, SoupWelder, finite};
+use super::{ImportError, Place, SoupWelder, finite};
 use crate::export::ExportMesh;
 
 /// The fixed size of one binary STL triangle record: a normal and three
@@ -18,6 +18,17 @@ use crate::export::ExportMesh;
 const RECORD_BYTES: usize = 50;
 /// Eighty bytes of free-form header, then a `u32` triangle count.
 const HEADER_BYTES: usize = 84;
+
+/// What is wrong with an STL file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StlFault {
+    /// Not binary, by its declared count of triangles, and not text.
+    NeitherKind,
+    /// A `vertex` of a text file without three numbers, on this line.
+    BadVertex { line: usize },
+    /// A text file whose last triangle has fewer than three corners.
+    EndsInATriangle { corners: usize },
+}
 
 /// Read either flavour, deciding which by shape rather than by the leading
 /// word.
@@ -31,7 +42,10 @@ const HEADER_BYTES: usize = 84;
 /// starting its header with something else, and this reader does not rely on
 /// that.
 pub fn read(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
-    if looks_binary(bytes) { read_binary(bytes) } else { read_ascii(bytes) }
+    match binary_count(bytes) {
+        Some(count) => read_binary(bytes, count),
+        None => read_ascii(bytes),
+    }
 }
 
 fn declared_count(bytes: &[u8]) -> Option<usize> {
@@ -39,22 +53,17 @@ fn declared_count(bytes: &[u8]) -> Option<usize> {
     Some(u32::from_le_bytes(field) as usize)
 }
 
-fn looks_binary(bytes: &[u8]) -> bool {
-    if bytes.len() < HEADER_BYTES {
-        return false;
-    }
-    let Some(count) = declared_count(bytes) else {
-        return false;
-    };
-    // Checked in `usize` after the length guard above, so the multiply cannot
-    // wrap on a 64 bit target for any count a `u32` can hold.
-    bytes.len() == HEADER_BYTES + count * RECORD_BYTES
+/// How many triangles a binary file holds, or `None` of one that is not
+/// binary.
+fn binary_count(bytes: &[u8]) -> Option<usize> {
+    let count = declared_count(bytes)?;
+    // In `u64`, where no count a `u32` holds can wrap: in `usize` one could in
+    // a browser, and a short file be taken for billions of triangles.
+    let size = HEADER_BYTES as u64 + count as u64 * RECORD_BYTES as u64;
+    (bytes.len() as u64 == size).then_some(count)
 }
 
-fn read_binary(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
-    let count = declared_count(bytes)
-        .ok_or_else(|| ImportError::Malformed("the STL header is truncated".to_string()))?;
-
+fn read_binary(bytes: &[u8], count: usize) -> Result<ExportMesh, ImportError> {
     let mut welder = SoupWelder::new();
     for index in 0..count {
         let start = HEADER_BYTES + index * RECORD_BYTES;
@@ -72,7 +81,7 @@ fn read_binary(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
                 float_at(record, base + 4),
                 float_at(record, base + 8),
             );
-            *slot = finite(*slot, &format!("triangle {index}"))?;
+            *slot = finite(*slot, Place::Triangle(index))?;
         }
         welder.triangle(corners);
     }
@@ -93,11 +102,7 @@ fn float_at(record: &[u8], at: usize) -> f32 {
 /// keyword, and a reader that rejects an otherwise fine file over a missing
 /// `endsolid` helps nobody.
 fn read_ascii(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| {
-        ImportError::Malformed(
-            "it is neither a binary STL of the declared size nor valid text".to_string(),
-        )
-    })?;
+    let text = std::str::from_utf8(bytes).map_err(|_| StlFault::NeitherKind)?;
 
     let mut welder = SoupWelder::new();
     let mut corners: Vec<Vec3> = Vec::with_capacity(3);
@@ -107,14 +112,14 @@ fn read_ascii(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
         if words.next() != Some("vertex") {
             continue;
         }
-        let mut read_one = || -> Result<f32, ImportError> {
+        let mut read_one = || -> Result<f32, StlFault> {
             words
                 .next()
                 .and_then(|word| word.parse::<f32>().ok())
-                .ok_or_else(|| ImportError::Malformed(format!("line {}: bad vertex", number + 1)))
+                .ok_or_else(|| StlFault::BadVertex { line: number + 1 })
         };
         let position = Vec3::new(read_one()?, read_one()?, read_one()?);
-        corners.push(finite(position, &format!("line {}", number + 1))?);
+        corners.push(finite(position, Place::Line(number + 1))?);
 
         if corners.len() == 3 {
             welder.triangle([corners[0], corners[1], corners[2]]);
@@ -123,10 +128,7 @@ fn read_ascii(bytes: &[u8]) -> Result<ExportMesh, ImportError> {
     }
 
     if !corners.is_empty() {
-        return Err(ImportError::Malformed(format!(
-            "it ends part way through a triangle, with {} of 3 corners",
-            corners.len()
-        )));
+        return Err(StlFault::EndsInATriangle { corners: corners.len() }.into());
     }
     welder.finish()
 }
@@ -247,7 +249,7 @@ endsolid thing
             b"x",
         );
         assert!(
-            matches!(read(&bytes), Err(ImportError::Malformed(_))),
+            matches!(read(&bytes), Err(ImportError::NotANumber(Place::Triangle(0)))),
             "a NaN corner was accepted, and would become a field full of NaN"
         );
     }
@@ -255,7 +257,10 @@ endsolid thing
     #[test]
     fn an_ascii_file_that_stops_mid_triangle_is_refused() {
         let text = "solid x\n vertex 0 0 0\n vertex 1 0 0\n";
-        assert!(matches!(read(text.as_bytes()), Err(ImportError::Malformed(_))));
+        assert!(matches!(
+            read(text.as_bytes()),
+            Err(ImportError::Stl(StlFault::EndsInATriangle { corners: 2 }))
+        ));
     }
 
     /// The one that proves this reader inverts the writer, rather than merely
@@ -266,7 +271,7 @@ endsolid thing
         volume.seed_sphere(Vec3::ZERO, 8.0);
         volume.mark_everything_dirty();
         let (exported, report) = volume.export_mesh();
-        assert!(report.is_printable(), "the fixture is not a good mesh: {}", report.summary());
+        assert!(report.is_printable(), "the fixture is not a good mesh: {:?}", report);
 
         let mut bytes = Vec::new();
         crate::export::stl::write(&exported, &mut bytes).unwrap();

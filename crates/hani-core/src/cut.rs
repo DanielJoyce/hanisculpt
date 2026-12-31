@@ -8,10 +8,12 @@
 //! cut), into its loose parts ([`split`]), and into two that fit back
 //! together ([`part`]). They are together so that the next cut is written
 //! with the other five in view. What the last
-//! three share, one body replaced by several, is [`apart`].
+//! three share, one body replaced by several, is [`apart`]. The crumbs a cut
+//! leaves are taken off with it, by every one that makes them (`crumbs`).
 
 pub mod apart;
 pub mod clip;
+mod crumbs;
 pub mod part;
 pub mod sever;
 pub mod split;

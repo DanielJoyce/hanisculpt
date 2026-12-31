@@ -327,8 +327,8 @@ mod tests {
             let (mesh, report) = volume.export_mesh();
             assert!(
                 report.is_printable(),
-                "{kind:?} is not printable: {} ({} triangles)",
-                report.summary(),
+                "{kind:?} is not printable: {:?} ({} triangles)",
+                report,
                 mesh.triangles.len()
             );
         }
@@ -345,7 +345,7 @@ mod tests {
             let (centre, half) = placement(&Document::from_volume(ball), 25.0);
             for kind in PrimitiveKind::ALL {
                 let (_, report) = build(kind, 0.25, centre, half).export_mesh();
-                assert!(report.is_printable(), "{radius} {kind:?}: {}", report.summary());
+                assert!(report.is_printable(), "{radius} {kind:?}: {:?}", report);
             }
         }
     }

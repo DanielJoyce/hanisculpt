@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 478120dea4aac5312e207709fa0bd1359b84dd8c31d91f0fb6a8b4aa6b56f8e2 # shrinks to steps = [Choose("Rivet row"), Size(2.0), Scale(0.5), Effect(SMOOTH), Scale(0.5)]
+cc 29ec19d63d5ad2ed390f59463f1e6832f2fbbaff97fa6917f268500faeff6f1d # shrinks to steps = [Size(8.0), Family(Draw), Size(2.0), Open, Size(8.0)]

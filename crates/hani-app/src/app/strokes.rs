@@ -36,7 +36,8 @@ impl Hani {
     /// which re-measures for the camera and the mirror plane and leaves the
     /// brush alone.
     pub(super) fn rescale_radius(&mut self, previous_model_radius: f32) {
-        if !self.dynamic_radius || previous_model_radius <= 0.0 || self.model_radius <= 0.0 {
+        let dynamic = self.settings.get(&crate::settings::DYNAMIC_RADIUS);
+        if !dynamic || previous_model_radius <= 0.0 || self.model_radius <= 0.0 {
             return;
         }
         let factor = self.model_radius / previous_model_radius;
@@ -84,16 +85,6 @@ impl Hani {
     /// Set the live tool's strength. See `app/tool_own.rs`.
     pub(super) fn strength_set(&mut self, strength: f32) {
         self.brush.strength = self.strength_spec().held(strength);
-    }
-
-    /// The highest strength the live tool allows. See [`MAX_MASK_STRENGTH`].
-    pub(crate) fn max_strength(&self) -> f32 {
-        match self.tool {
-            Tool::Mask => MAX_MASK_STRENGTH,
-            Tool::Sculpt | Tool::Cut | Tool::Part | Tool::Transform | Tool::Look => {
-                super::most_strength(self.brush.kind)
-            }
-        }
     }
 
     /// What the tool menu's heading should read.

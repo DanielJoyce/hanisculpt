@@ -27,14 +27,14 @@ use crate::volume::{BrickPreview, BrickVerdict, Held, Volume, VoxelEdit};
 const DIM: usize = BRICK_DIM;
 
 /// A bit for each voxel of a brick: the lines along X, by `y + z * DIM`.
-type Lines = Box<[u32; DIM * DIM]>;
+pub(crate) type Lines = Box<[u32; DIM * DIM]>;
 
-fn none() -> Lines {
+pub(crate) fn none() -> Lines {
     Box::new([0; DIM * DIM])
 }
 
 /// The solid voxels of a brick.
-fn solid(brick: Option<&Brick>) -> Lines {
+pub(crate) fn solid(brick: Option<&Brick>) -> Lines {
     let mut lines = none();
     match brick {
         None => {}
@@ -227,12 +227,30 @@ fn near(bits: &[Option<&Lines>; 27]) -> Lines {
 }
 
 /// The brick at `coord` and the 26 round it.
-fn around(coord: BrickCoord) -> [BrickCoord; 27] {
+pub(crate) fn around(coord: BrickCoord) -> [BrickCoord; 27] {
     std::array::from_fn(|index| {
         let index = index as i32;
         let step = IVec3::new(index % 3, index / 3 % 3, index / 9) - IVec3::ONE;
         BrickCoord(coord.0 + step)
     })
+}
+
+/// What goes of the brick at `coord` with what is `loose`: its own loose
+/// voxels, and of the band round any of them what no solid of `stays` is in
+/// reach of.
+pub(crate) fn with_band<'a>(
+    coord: BrickCoord,
+    loose: &FxHashMap<BrickCoord, Lines>,
+    stays: impl Fn(BrickCoord) -> Option<&'a Lines>,
+) -> Lines {
+    let bricks = around(coord);
+    let mut lines = near(&bricks.map(|coord| loose.get(&coord)));
+    let stays = near(&bricks.map(stays));
+    let own = loose.get(&coord);
+    for (index, line) in lines.iter_mut().enumerate() {
+        *line = *line & !stays[index] | own.map_or(0, |own| own[index]);
+    }
+    lines
 }
 
 /// Take what the open stroke has set down, and is not joined to the body as it
@@ -261,17 +279,11 @@ pub(super) fn take_off(volume: &mut Volume) {
         unwritten.into_par_iter().map(|coord| (coord, solid(volume.brick(coord)))).collect();
     let put_back: FxHashMap<BrickCoord, Lines> = (reached.par_iter())
         .map(|part| {
-            let bricks = around(part.coord);
-            let mut lines = near(&bricks.map(|coord| loose.get(&coord)));
-            let stays = near(&bricks.map(|coord| match slot_of.get(&coord) {
+            let stays = |coord| match slot_of.get(&coord) {
                 Some(slot) => Some(&parts[*slot].joined),
                 None => unwritten.get(&coord),
-            }));
-            let own = loose.get(&part.coord);
-            for (index, line) in lines.iter_mut().enumerate() {
-                *line = *line & !stays[index] | own.map_or(0, |own| own[index]);
-            }
-            (part.coord, lines)
+            };
+            (part.coord, with_band(part.coord, &loose, stays))
         })
         .filter(|(_, lines)| lines.iter().any(|line| *line != 0))
         .collect();

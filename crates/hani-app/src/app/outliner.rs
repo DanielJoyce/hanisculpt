@@ -137,12 +137,13 @@ impl Hani {
             pool.vertex_capacity.saturating_sub(pool.vertices_watermark)
         };
         let (bytes, vertices) = hani_core::primitive::cost(kind, self.doc.voxel_size(), half);
-        if let Some((why, workable)) = self.room_with(headroom).no_room_for(bytes, vertices) {
+        if let Some(refused) = self.room_with(headroom).no_room_for(bytes, vertices) {
             self.status = Status::refused(format!(
-                "could not add a {} {:.1} mm across: {why} ({:.1} mm)",
+                "could not add a {} {:.1} mm across: {} ({:.1} mm)",
                 kind.label().to_lowercase(),
                 half * 2.0,
-                half * 2.0 * workable,
+                refused_room::body(&refused),
+                half * 2.0 * refused.workable,
             ));
             return;
         }
@@ -309,7 +310,8 @@ impl Hani {
             let share = dense as f64 / self.doc_stats.dense_bricks.max(1) as f64;
             (headroom, pool.vertices_reserved as f64 * share)
         };
-        self.room_with(headroom).no_room_for_a_copy(charge as f64, vertices)
+        let refused = self.room_with(headroom).no_room_for(charge as f64, vertices)?;
+        Some(refused_room::copy(&refused.short))
     }
 
     /// Merge the active body down into the body directly below it, asking first
@@ -501,7 +503,10 @@ impl Hani {
         }
 
         if let Some(why) = self.doc.split_guard(source, &self.room()) {
-            self.status = Status::refused(format!("could not split {name}: {why}"));
+            self.status = Status::refused(format!(
+                "could not split {name}: {}",
+                refused_room::split(&why, &name)
+            ));
             return;
         }
 
@@ -1188,7 +1193,7 @@ impl Hani {
                 if said != Some(refusal) {
                     let line = {
                         let name = self.doc.node(id).map_or("that row", |node| node.name.as_str());
-                        format!("{name} {}", refusal.reason())
+                        format!("{name} {}", refused_tools::drop_of(refusal))
                     };
                     self.status = Status::refused(line);
                 }
@@ -1412,7 +1417,7 @@ impl Hani {
     /// solo-hidden one -- in both cases it is simply not there -- so a line
     /// drawn across one body cutting five would have no explanation anywhere.
     ///
-    /// Allocating, like [`Hani::saved_nodes`] and for the same reason: a
+    /// Allocating, because its callers are the keystroke's and the click's: a
     /// gesture, never a frame. The frame-rate answer is
     /// [`Hani::publish_visibility`]'s kept buffer.
     pub(super) fn drawn_nodes(&self) -> Vec<bool> {
@@ -1543,8 +1548,7 @@ impl Hani {
     /// into the empty state and the other ways are one keystroke each:
     ///
     /// * ctrl+Z. Turning the soloed row's eye on is an ordinary undoable change
-    ///   and undo is deliberately not vetoed by solo (see
-    ///   [`Hani::saved_nodes`]), so the undo straight after soloing a hidden
+    ///   and undo heeds no solo, so the undo straight after soloing a hidden
     ///   row turns that eye back off underneath the mode.
     /// * The soloed row's own eye. A subtree contains its own root, so
     ///   [`Hani::in_solo_scope`] passes that click -- correctly, it is the one
@@ -1592,11 +1596,37 @@ impl Hani {
         let Some(at) = self.doc.index_of(now).filter(|_| now != was) else {
             return String::new();
         };
-        let (mut kept, mut drawn) = (Vec::new(), Vec::new());
+        let mut kept = Vec::new();
         self.doc.saved_visibility(&mut kept);
-        self.doc.display_visibility(self.solo, &mut drawn);
-        let hidden = if kept[at] && !drawn[at] { ", hidden by solo" } else { "" };
+        let hidden = if kept[at] && self.solo_hides(now) { ", hidden by solo" } else { "" };
         format!("; {} in hand{hidden}", self.body_name(now))
+    }
+
+    /// What a step of the history showed so that what it changed is seen, or hid
+    /// again, for the status line: the rows whose eyes it was, by name. Those that
+    /// solo hides all the same are said apart.
+    pub(super) fn eyes_said(&self, step: &hani_core::Applied) -> String {
+        let said = |verb: &str, rows: &[NodeId], after: &str| {
+            let here = rows.iter().filter(|row| self.doc.node(**row).is_some());
+            let names: Vec<String> = here.map(|row| self.body_name(*row)).collect();
+            if names.is_empty() {
+                return String::new();
+            }
+            format!("; {verb} {}{after}", names.join(", "))
+        };
+        let (behind, seen): (Vec<NodeId>, Vec<NodeId>) =
+            step.opened.iter().partition(|row| self.solo_hides(**row));
+        said("showing", &seen, "")
+            + &said("showing", &behind, ", hidden by solo")
+            + &said("hiding", &step.closed, "")
+    }
+
+    /// Whether solo is on and draws no body of this row, a body or a folder.
+    fn solo_hides(&self, row: NodeId) -> bool {
+        let mut drawn = Vec::new();
+        self.doc.display_visibility(self.solo, &mut drawn);
+        let mut under = self.doc.subtree_of(row).into_iter().flatten();
+        self.solo.is_some() && !under.any(|at| drawn[at] && self.doc.nodes()[at].is_body())
     }
 
     /// Drop solo the moment the row it names stops existing.
@@ -2236,11 +2266,9 @@ mod solo_tests {
         assert_eq!(app.solo, None, "the early return skipped the exit");
     }
 
-    /// **Solo never vetoes undo.** The refusal that stops an undo changing a
-    /// body the user cannot see is evaluated against `saved_visibility`: it is
-    /// about an eye the user set and can see in the panel. A transient view
-    /// mode turning ctrl+Z off -- with a message calling a body "hidden" whose
-    /// eye is plainly open -- is a different thing wearing the same words.
+    /// **Solo never vetoes undo**, and an undo opens no eye for it: what it
+    /// shows is what an eye hides ([`hani_core::Applied::opened`]), and solo is
+    /// a way of looking and no eye.
     #[test]
     fn solo_does_not_veto_an_undo_of_a_body_it_is_hiding() {
         let mut app = app();
@@ -2278,6 +2306,7 @@ mod solo_tests {
             "solo refused an undo: {}",
             app.status
         );
+        assert!(!app.status.contains("showing"), "{}", app.status);
     }
 
     /// **Solo showing nothing is the one state it must never be left in**, and

@@ -64,7 +64,7 @@ fn heights(picture: image::DynamicImage) -> Result<Alpha, String> {
     // heights written out would be 256 MiB for a stamp of 512 a side
     // (arithmetic).
     let level = |at: usize| f32::from(picture.as_raw()[at]) / f32::from(u16::MAX);
-    Alpha::from_heights_by(width, height, level).map_err(|error| error.to_string())
+    Alpha::from_heights_by(width, height, level).map_err(super::refused_tools::alpha)
 }
 
 /// The name a picture file is kept under: its file's name without the
@@ -209,8 +209,10 @@ pub(super) fn let_go() -> usize {
 /// Ask for a picture and take it in. `None` when the dialog is dismissed.
 /// One too large to be a picture is refused by `files::pick` before it is
 /// read.
-pub(super) async fn pick() -> Option<Result<(MapName, Arc<Alpha>), String>> {
-    Some(taken_from(crate::files::pick("Brush picture", crate::files::PICTURE).await?))
+pub(super) async fn pick(
+    near: crate::last_folder::LastFolder,
+) -> Option<Result<(MapName, Arc<Alpha>), String>> {
+    Some(taken_from(crate::files::pick(near, "Brush picture", crate::files::PICTURE).await?))
 }
 
 /// A picture picked, taken in; or why it was not.
