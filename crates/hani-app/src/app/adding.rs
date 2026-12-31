@@ -536,13 +536,13 @@ pub(super) fn too_small(held: bool) -> &'static str {
 
 /// From how much work ([`Join::work_of`]) a cable is joined beside the window
 /// and not in the press: about 80 ms of it at the 8 ns a voxel measured
-/// on 4 threads (`docs/PERFORMANCE.md`, issue 586), which with the remesh and the entry
-/// after it is the 100 ms a press may take.
+/// on 4 threads (`docs/PERFORMANCE.md`, issue 586), which with the remesh and
+/// the entry after it is the 100 ms a press may take.
 const LONG_JOIN: u64 = 10_000_000;
 
 /// Where the mirrors of the pieces come in their order, which under a mask in
 /// grades tells in what is laid.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 pub(super) enum Mirrors {
     /// After all the pieces: a body of its own.
     Last,

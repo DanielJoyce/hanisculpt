@@ -154,10 +154,11 @@ fn with_solids(random: &mut Noise, ground: Ground, then: impl FnOnce(&[&dyn Soli
 }
 
 /// One pass over many solids leaves what each in turn leaves, every voxel
-/// asked, and one call for each the same undo, which takes it back: a cable that crosses itself, each form, a body
-/// lent, some mirrored; added and cut, at every width of join; free, and
-/// under a mask of every strength either way up; about nought and below it, at
-/// three sizes of voxel; and after a stroke has already added something.
+/// asked, and its undo is as large as that of one call for each and takes it
+/// back: a cable that crosses itself, each form, a body lent, some mirrored;
+/// added and cut, at every width of join; free, and under a mask of every
+/// strength either way up; about nought and below it, at three sizes of voxel;
+/// and after a stroke has already added something.
 #[test]
 fn many_solids_in_one_pass_are_what_each_in_turn_is() {
     let mut random = Noise::seeded(586);
@@ -264,6 +265,57 @@ fn the_softest_join_of_many_solids_stops_part_way() {
             assert!(stopped.thousandths() < 1000, "stopped at {at}, and all of it was done");
         }
     });
+}
+
+/// Stopped while the wide part of the first of two solids is worked out, a
+/// join asks the second all but nothing: not for a wide part of its own, and not in
+/// the bricks after. No body comes of it either way, but a *Stop* waits for
+/// what goes on. On one thread, where the second is not begun beside the first.
+#[test]
+fn a_stopped_join_asks_nothing_more() {
+    use crate::progress::Progress;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    /// Counts what it is asked, and stops the work at the first of it if
+    /// `stops`. Not [`Solid::steady`], so that its bricks ask by the voxel.
+    struct Counted<'a> {
+        step: Step,
+        asked: AtomicUsize,
+        stops: Option<&'a Progress>,
+    }
+    impl Solid for Counted<'_> {
+        fn distance(&self, point: Vec3) -> f32 {
+            self.asked.fetch_add(1, Ordering::Relaxed);
+            if let Some(progress) = self.stops {
+                progress.stop();
+            }
+            self.step.distance(point)
+        }
+        fn bounds(&self) -> (Vec3, Vec3) {
+            self.step.bounds()
+        }
+    }
+    let ground = GROUNDS[0];
+    let top = ground.centre + Vec3::Z * RADIUS;
+    let asked = [false, true].map(|stopped| {
+        let progress = Progress::default();
+        let run = |at: f32, stops| {
+            let from = top + Vec3::X * at;
+            let step = Step { from, to: from + Vec3::X, radius: 3.0 };
+            Counted { step, asked: AtomicUsize::new(0), stops }
+        };
+        let (first, second) = (run(0.0, stopped.then_some(&progress)), run(1.0, None));
+        let mut volume = masked_ball(ground, false, false);
+        volume.begin_stroke();
+        let how = How { cut: false, blend: MOST_BLEND };
+        let joined = crate::testing::on_threads(1, || {
+            Join::new().add_all_telling(&mut volume, &[&first, &second], how, progress.whole())
+        });
+        assert_eq!(joined.is_none(), stopped);
+        [first, second].map(|solid| solid.asked.into_inner())
+    });
+    assert!(asked[0][1] > 1000 && asked[1][0] > 0, "{asked:?}");
+    // As the blocks are sorted, before a brick is begun, a few are asked.
+    assert!(asked[1][1] * 100 < asked[0][1], "asked after the stop: {asked:?}");
 }
 
 /// Solids joined as a body are told a step each, however they are shared out,
