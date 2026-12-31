@@ -22,7 +22,7 @@ use crate::message::{
 fn on_every_screen(mut look: impl FnMut(&str, &Hani)) {
     let new = || {
         let mut app = app();
-        app.welcome = false;
+        app.page = None;
         app.expanded = [true; PanelSection::ALL.len()];
         app
     };
@@ -33,18 +33,18 @@ fn on_every_screen(mut look: impl FnMut(&str, &Hani)) {
             look(&format!("{row:?}, {tab:?}"), &app);
         }
         let at = Vec2::new(400.0, 300.0);
-        app.menu = Some(at);
+        app.menu = Some(OpenMenu::Tool(at));
         look(&format!("{row:?}, the card"), &app);
         app.menu = None;
-        app.studio.popup = Some(at);
+        app.menu = Some(OpenMenu::Palette(at));
         look(&format!("{row:?}, the palette"), &app);
     }
     for menu in TopMenu::ALL {
         let mut app = new();
-        app.top_menu = Some(menu);
+        app.menu = Some(OpenMenu::Title(menu));
         look(&format!("{menu:?}"), &app);
     }
-    for card in TopCard::ALL {
+    for &card in TopCard::ALL {
         let mut app = new();
         if super::top_card_tests::open(&mut app, card) {
             look(&format!("{card:?}"), &app);
@@ -61,7 +61,7 @@ fn on_every_screen(mut look: impl FnMut(&str, &Hani)) {
     look("NameTaken", &app);
     let folder = Scratch::new("tips-still-saving");
     let mut app = app_of_its_own_over(6.0);
-    app.welcome = false;
+    app.page = None;
     let hold = super::exporting::exporting_tests::held_export(&mut app, ExportFormat::Stl, &folder);
     update(&mut app, Message::CloseRequested(the_window()));
     app.offer_to_go_on(web_time::Instant::now() + super::save_waits::PATIENCE);

@@ -29,6 +29,7 @@ use iced::widget::{button, column, container, markdown, row, scrollable, space, 
 use iced::{Alignment, Element, Length, Task};
 
 use super::Hani;
+use super::top_card::Page;
 use crate::message::{HelpMessage, Message, PanelSection};
 use crate::theme;
 
@@ -51,7 +52,6 @@ const PAGE_LINK: &str = "help:";
 /// Help, open or not, and the page shown.
 #[derive(Debug, Default)]
 pub(super) struct HelpState {
-    pub open: bool,
     pub page: usize,
     /// What is typed in the search box. Empty shows the page.
     pub query: String,
@@ -132,14 +132,13 @@ impl Hani {
     pub(super) fn help_changed(&mut self, message: HelpMessage) -> Task<Message> {
         match message {
             HelpMessage::Opened => {
-                self.top_menu = None;
                 if self.help.pages.is_empty() {
                     self.help.pages = PAGES
                         .iter()
                         .map(|(_, _, source)| markdown::Content::parse(&body(source)))
                         .collect();
                 }
-                self.help.open = true;
+                self.open_page(Page::Help);
             }
             HelpMessage::Page(page) => {
                 self.help.page = page.min(PAGES.len() - 1);
@@ -151,7 +150,7 @@ impl Hani {
                 Some(page) => self.help.page = page,
                 None => return self.open_link(&link),
             },
-            HelpMessage::Closed => self.help.open = false,
+            HelpMessage::Closed => self.close_page(Page::Help),
         }
         Task::none()
     }
@@ -175,11 +174,6 @@ impl Hani {
                 Task::none()
             }
         }
-    }
-
-    /// Escape: close Help, and say whether it was open.
-    pub(super) fn help_escaped(&mut self) -> bool {
-        std::mem::replace(&mut self.help.open, false)
     }
 
     /// The `?` in the title bar.
@@ -354,10 +348,11 @@ pub(super) fn section_tip(which: PanelSection) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::escape;
 
     fn app() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        app.welcome = false;
+        app.page = None;
         app
     }
 
@@ -394,7 +389,7 @@ mod tests {
     fn help_opens_turns_pages_follows_links_and_closes() {
         let mut app = app();
         update(&mut app, Message::Help(HelpMessage::Opened));
-        assert!(app.help.open);
+        assert_eq!(app.page, Some(Page::Help));
         assert_eq!(app.help.pages.len(), PAGES.len());
         drop(app.help_card());
         drop(app.help_button());
@@ -404,9 +399,8 @@ mod tests {
         assert_eq!(app.help.page, 1);
         update(&mut app, Message::Help(HelpMessage::Link("https://example.test/".into())));
         assert_eq!(app.help.page, 1, "a link off the help leaves the page as it was");
-        assert!(app.help_escaped());
-        assert!(!app.help.open);
-        assert!(!app.help_escaped(), "a second escape has nothing to close");
+        escape(&mut app);
+        assert_eq!(app.page, None);
     }
 
     #[test]

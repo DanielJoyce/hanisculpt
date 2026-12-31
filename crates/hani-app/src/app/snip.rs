@@ -260,7 +260,6 @@ impl Hani {
             }
             #[cfg(not(target_arch = "wasm32"))]
             SnipMessage::Started => {
-                self.top_menu = None;
                 self.menu = None;
                 self.snip.stage = Stage::Waiting;
                 return iced::window::latest()
@@ -719,7 +718,7 @@ mod tests {
 
     fn app() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        app.welcome = false;
+        app.page = None;
         app
     }
 

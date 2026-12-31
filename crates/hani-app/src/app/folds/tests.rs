@@ -19,7 +19,7 @@ use crate::message::{
 
 fn app() -> Hani {
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-    app.welcome = false;
+    app.page = None;
     app
 }
 

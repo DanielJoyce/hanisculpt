@@ -6,6 +6,7 @@
 
 use super::test_support::*;
 use super::*;
+use crate::message::TopMenu;
 use crate::ui::tips_drawn_by;
 
 /// What the tips of both views of the list say that name `path`.
@@ -21,7 +22,7 @@ fn rows(app: &Hani, path: &std::path::Path) -> [Vec<String>; 2] {
 
 fn listing(scratch: &Scratch, path: &std::path::Path) -> Hani {
     let mut app = app_over(scratch.places());
-    app.welcome = false;
+    app.page = None;
     app.recent.record(path);
     app
 }

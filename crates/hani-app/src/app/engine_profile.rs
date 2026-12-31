@@ -687,7 +687,7 @@ fn operations() -> Vec<Operation> {
         ),
         on("A small body deleted beside the large", a_small_body_above, |app, meter| {
             meter.say(app, Message::BodyDeleted);
-            if app.pending_delete.is_some() {
+            if app.question.is_some() {
                 meter.say(app, Message::BodyDeleteConfirmed);
             }
             assert_eq!(app.doc.body_count(), 1, "{}", app.status);
@@ -787,7 +787,7 @@ fn two_large_bodies(app: &mut Hani) {
 
 fn merge_begun(app: &mut Hani, meter: &mut Meter) {
     meter.say(app, Message::BodyMergedDown);
-    if app.pending_merge.is_some() {
+    if app.question.is_some() {
         meter.say(app, Message::BodyMergeConfirmed);
     }
 }

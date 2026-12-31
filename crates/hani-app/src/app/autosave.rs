@@ -353,6 +353,7 @@ mod tests {
         interval_and_pause_gone_by, painted_all_over, update, waited_for, with_ceiling,
         wrote_a_net,
     };
+    use crate::app::top_card::Page;
     use crate::message::{Message, PointerButton, PointerEvent};
     use crate::tablet::Tablet;
     use hani_core::BrushKind;
@@ -585,7 +586,7 @@ mod tests {
             (false, Message::PenButton(button, crate::pen::PenPress::Up)),
             (true, Message::PenButton(button, crate::pen::PenPress::Down)),
         ] {
-            app.preferences = preferences;
+            app.page = preferences.then_some(Page::Preferences);
             interval_and_pause_gone_by(&mut app);
             let position = centre_of_viewport();
             update(&mut app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));

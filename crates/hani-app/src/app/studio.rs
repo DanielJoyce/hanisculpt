@@ -63,6 +63,7 @@ use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Element, Length, Task};
 
 use super::Hani;
+use super::at_pointer::OpenMenu;
 use super::brush_in_hand::Held;
 use super::folds::Block;
 use super::picture_in_hand::Bench;
@@ -143,9 +144,6 @@ pub(super) struct StudioState {
     /// The picture in hand is laid across the tip of the brush. The open
     /// workspace's own, as the picture is: see `app/picture_in_hand.rs`.
     pub tip_on: bool,
-    /// Where the palette is up at the pointer, in pixels of the viewport,
-    /// or nothing when it is put away.
-    pub popup: Option<Vec2>,
     /// Every stamp works on what the last one left, as a brush always
     /// has. Off, a stroke lays one layer.
     pub build_up: bool,
@@ -216,7 +214,6 @@ impl Default for StudioState {
             round: false,
             plateau: 0.0,
             tip_on: false,
-            popup: None,
             build_up: true,
             layer: Layer::new(),
             dabs: 0.0,
@@ -500,9 +497,10 @@ impl Hani {
                 let over_the_view = self
                     .cursor
                     .filter(|at| (0.0..=size.x).contains(&at.x) && (0.0..=size.y).contains(&at.y));
-                let open = self.studio.popup.is_none();
-                self.put_the_cards_away();
-                self.studio.popup = open.then(|| over_the_view.unwrap_or(size / 2.0));
+                self.menu = match self.menu {
+                    Some(OpenMenu::Palette(_)) => None,
+                    _ => Some(OpenMenu::Palette(over_the_view.unwrap_or(size / 2.0))),
+                };
                 return Task::none();
             }
             StudioMessage::BrushImportRequested => {
@@ -629,12 +627,6 @@ impl Hani {
             said += why;
         }
         self.status = said;
-    }
-
-    /// Put the palette at the pointer away, and say whether it was up: a
-    /// press or Escape that does so has done what it was for.
-    pub(super) fn close_palette(&mut self) -> bool {
-        self.studio.popup.take().is_some()
     }
 
     /// The brush's own strength, which with the mask tool up is not the
@@ -791,7 +783,7 @@ impl Hani {
                 self.part_follows_the_brush();
                 // Choosing a brush is what the palette at the pointer was
                 // up for.
-                self.studio.popup = None;
+                self.close_palette();
             }
             StudioMessage::PresetSaved => {
                 // See `app/keeping.rs`.
@@ -1528,7 +1520,7 @@ impl Hani {
     /// the hand already is. ZBrush's `b`. Choosing one puts it away, and
     /// so does a press anywhere else, Escape, or `b` again.
     pub(super) fn palette_popup(&self) -> Option<Element<'_, Message>> {
-        let at = self.studio.popup?;
+        let Some(OpenMenu::Palette(at)) = self.menu else { return None };
         // The open mode's palette: brushes, parts, the paint's touches.
         // Print has none. See `app/workspace.rs`.
         let (title, body): (&str, Element<'_, Message>) =
@@ -1876,7 +1868,7 @@ impl Hani {
 mod tests {
     use super::super::rows::ROW_AT_ITS_LARGEST;
     use super::*;
-    use crate::app::test_support::{covered_voxels, same_field};
+    use crate::app::test_support::{covered_voxels, escape, same_field};
     use crate::message::{PointerButton, PointerEvent};
     use glam::Vec3;
     use hani_core::BrushKind;
@@ -3947,30 +3939,30 @@ mod tests {
         let at = iced::Vector::new(300.0, 200.0);
         update(&mut app, Message::Pointer(PointerEvent::Moved { position: at, size: SIZE }));
         update(&mut app, toggle.clone());
-        assert_eq!(app.studio.popup, Some(Vec2::new(300.0, 200.0)));
+        assert_eq!(app.menu, Some(OpenMenu::Palette(Vec2::new(300.0, 200.0))));
         assert!(app.palette_popup().is_some());
         drop(app.view());
 
         // A brush chosen is the brush in hand, and the palette is away.
         choose(&mut app, "Crease");
         assert_eq!(app.studio.custom, Some(Actions::CREASE));
-        assert_eq!(app.studio.popup, None);
+        assert_eq!(app.menu, None);
 
         // Up and down again by its own key.
         update(&mut app, toggle.clone());
         update(&mut app, toggle.clone());
-        assert_eq!(app.studio.popup, None);
+        assert_eq!(app.menu, None);
 
         // Escape.
         update(&mut app, toggle.clone());
-        update(&mut app, Message::MenuClosed);
-        assert_eq!(app.studio.popup, None);
+        escape(&mut app);
+        assert_eq!(app.menu, None);
 
         // A press anywhere else puts it away and is not a stroke.
         update(&mut app, toggle.clone());
         press(&mut app);
         release(&mut app);
-        assert_eq!(app.studio.popup, None);
+        assert_eq!(app.menu, None);
         assert!(same_field(&app, &self::app()), "the press that put the palette away sculpted");
         // The next press is a stroke again.
         stroke(&mut app);
@@ -3981,7 +3973,7 @@ mod tests {
         let off = iced::Vector::new(SIZE.x + 120.0, 40.0);
         update(&mut app, Message::Pointer(PointerEvent::Moved { position: off, size: SIZE }));
         update(&mut app, toggle);
-        assert_eq!(app.studio.popup, Some(Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0)));
+        assert_eq!(app.menu, Some(OpenMenu::Palette(Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0))));
     }
 
     /// Brush files taken in are brushes kept: every brush of every file,

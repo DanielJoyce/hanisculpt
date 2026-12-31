@@ -845,7 +845,7 @@ impl Hani {
         let was = self.on_the_brush();
         self.painting.colour = paint.rgb;
         self.painting.varnish = false;
-        self.studio.popup = None;
+        self.close_palette();
         self.status = format!("paint: {}", paint.name);
         // The way this kind of paint is put on, already chosen: a wash as a
         // wash, a contrast as a contrast, an air paint by the airbrush. Any
@@ -903,7 +903,7 @@ impl Hani {
             return false;
         }
         let was = self.on_the_brush();
-        self.studio.popup = None;
+        self.close_palette();
         self.painting.coats.varnish = paint.varnish();
         self.painting.metal = super::layers::Metal::No;
         self.painting.varnish = true;

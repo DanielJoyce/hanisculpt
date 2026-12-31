@@ -8,6 +8,7 @@ use iced::widget::image::Handle;
 use proptest::prelude::*;
 
 use super::adding::{Insert, Kind, Setup};
+use super::at_pointer::OpenMenu;
 use super::cache::Cache;
 use super::cache::bounds::Bounds;
 use super::insert_brushes::ModelPictures;
@@ -64,7 +65,7 @@ fn a_rack_of(app: &mut Hani, count: u32) {
 #[test]
 fn a_panel_of_more_than_the_bound_makes_its_pictures_once() {
     let mut app = app();
-    app.welcome = false;
+    app.page = None;
     app.pictures = Pictures {
         tiles: Tiles(Cache::of_count(3)),
         models: ModelPictures(Cache::of_count(3)),
@@ -83,7 +84,7 @@ fn a_panel_of_more_than_the_bound_makes_its_pictures_once() {
         update(&mut app, Message::WorkspaceChosen(workspace));
         if workspace == Workspace::Sculpt {
             update(&mut app, Message::Studio(StudioMessage::PresetChosen(shapes)));
-            app.studio.popup = Some(glam::Vec2::new(300.0, 200.0));
+            app.menu = Some(OpenMenu::Palette(glam::Vec2::new(300.0, 200.0)));
         }
         drop(app.view());
         let first = made(&app);
@@ -266,9 +267,9 @@ fn at_the_palette_of_files(called: &str) -> (Scratch, Hani) {
     let scratch = Scratch::new(called);
     *library::library() = library::Library::open(scratch.join("library"));
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-    app.studio.popup = Some(glam::Vec2::new(300.0, 200.0));
+    app.menu = Some(OpenMenu::Palette(glam::Vec2::new(300.0, 200.0)));
     (scratch, app)
 }
 
@@ -634,7 +635,7 @@ fn resident() -> f64 {
 #[ignore = "a measurement, not a claim: run by hand, in release"]
 fn what_the_caches_hold() {
     let mut app = app();
-    app.welcome = false;
+    app.page = None;
     let begun = resident();
     let mut before = begun;
     let mut told = |what: &str| {
@@ -671,7 +672,7 @@ fn what_the_caches_hold() {
         [("the brush palette", Workspace::Sculpt), ("a rack of 200", Workspace::Paint)]
     {
         update(&mut app, Message::WorkspaceChosen(workspace));
-        app.studio.popup = Some(glam::Vec2::new(300.0, 200.0));
+        app.menu = Some(OpenMenu::Palette(glam::Vec2::new(300.0, 200.0)));
         drop(app.view());
         let mut views = Vec::new();
         let mut frames = Vec::new();

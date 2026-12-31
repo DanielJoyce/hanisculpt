@@ -67,7 +67,7 @@ fn put_up(app: &mut Hani, plane: Plane, taken: Taken) {
 /// and a door that went by it would let through what Save refuses.
 fn a_body_of_everything() -> Hani {
     let mut app = with_ball(10.0);
-    app.welcome = false;
+    app.page = None;
     update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
     update(&mut app, Message::Painting(PaintingMessage::Colour([200, 0, 0])));
     update(&mut app, Message::Painting(PaintingMessage::Coated));
@@ -416,7 +416,7 @@ fn a_document_its_pictures_take_past_the_ceiling_is_saved_and_opens() {
     let directory = hani_core::testing::Scratch::new("pictures-past-the-ceiling");
     let path = directory.join("with-pictures.hani");
     let mut app = with_ball(10.0);
-    app.welcome = false;
+    app.page = None;
     let mut file = Vec::new();
     image::DynamicImage::ImageRgba8(image::RgbaImage::new(64, 64))
         .write_to(&mut std::io::Cursor::new(&mut file), image::ImageFormat::Png)
@@ -429,7 +429,7 @@ fn a_document_its_pictures_take_past_the_ceiling_is_saved_and_opens() {
     assert!(!app.unsaved, "not saved: {}", app.status);
 
     let mut opened = app_of_its_own();
-    opened.welcome = false;
+    opened.page = None;
     with_ceiling(&mut opened, bodies);
     opened.open_project(&path);
     assert!(opened.references.on(Plane::Front).is_some(), "the picture did not come back");
@@ -452,7 +452,7 @@ fn a_document_its_pictures_take_past_the_ceiling_is_saved_and_opens() {
 fn an_ordinary_painted_sculpt_goes_through_every_door() {
     for pictures in [false, true] {
         let mut app = with_ball(12.0);
-        app.welcome = false;
+        app.page = None;
         with_ceiling(&mut app, crate::app::ceiling::bytes(crate::app::ceiling::FLOOR));
         update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
         for layer in 0..4 {

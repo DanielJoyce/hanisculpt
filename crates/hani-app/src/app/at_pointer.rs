@@ -71,8 +71,8 @@ use iced::{Task, keyboard};
 
 use glam::Vec2;
 
-use super::Hani;
-use crate::message::Message;
+use super::{CubeMenu, Hani};
+use crate::message::{Message, TopMenu};
 
 /// Where the top left corner of a card of `card` goes, for a pointer at
 /// `at`, in a window of `window`.
@@ -274,30 +274,29 @@ where
     }
 }
 
+/// What is up over the interface and is not a card, one at a time. A press on
+/// the view puts it away, and does nothing else.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum OpenMenu {
+    /// One of the title bar's.
+    Title(TopMenu),
+    /// The tool's card, at the pointer in widget pixels: Space, or a button of
+    /// the pen set to it.
+    Tool(Vec2),
+    /// The navigation cube's.
+    Cube(CubeMenu),
+    /// The palette of brushes, at the pointer in pixels of the viewport. See
+    /// `app/studio.rs`.
+    Palette(Vec2),
+}
+
 impl Hani {
-    /// Put the tool's card up at `at`, in the viewport's pixels: the other
-    /// cards and a palette at the pointer go, as one menu at a time is up.
-    pub(super) fn open_tool_menu(&mut self, at: Vec2) {
-        self.put_the_cards_away();
-        self.menu = Some(at);
-    }
-
-    /// Whether a card at the pointer or a menu of the title bar is up.
-    pub(super) fn a_card_is_up(&self) -> bool {
-        self.menu.is_some()
-            || self.top_menu.is_some()
-            || self.cube_menu.is_some()
-            || self.studio.popup.is_some()
-    }
-
-    /// Put away whichever of them is up, and say whether one was.
-    pub(super) fn put_the_cards_away(&mut self) -> bool {
-        let up = self.a_card_is_up();
-        self.menu = None;
-        self.top_menu = None;
-        self.cube_menu = None;
-        self.close_palette();
-        up
+    /// The palette put away, if it is what is up: a brush, a part or a paint
+    /// chosen is what it was up for.
+    pub(super) fn close_palette(&mut self) {
+        if matches!(self.menu, Some(OpenMenu::Palette(_))) {
+            self.menu = None;
+        }
     }
 
     /// What Space does: the tool's card at the pointer, or away if it is up.
@@ -306,7 +305,8 @@ impl Hani {
     /// heard of, and never under a card that is asking something (the caller
     /// holds that guard, as for every key).
     pub(super) fn space_pressed(&mut self) {
-        if self.menu.take().is_some() {
+        if matches!(self.menu, Some(OpenMenu::Tool(_))) {
+            self.menu = None;
             return;
         }
         // A card that came up under a stroke, a drag of the gizmo or of a
@@ -319,7 +319,7 @@ impl Hani {
         if at.x < 0.0 || at.y < 0.0 || at.x > size.x || at.y > size.y {
             return;
         }
-        self.open_tool_menu(at);
+        self.menu = Some(OpenMenu::Tool(at));
     }
 
     /// The tool's card at the pen, for a button of the pen set to it: where
@@ -333,7 +333,7 @@ impl Hani {
             .cursor
             .filter(|at| at.x >= 0.0 && at.y >= 0.0 && at.x <= size.x && at.y <= size.y)
             .unwrap_or(size * 0.5);
-        self.open_tool_menu(at);
+        self.menu = Some(OpenMenu::Tool(at));
     }
 
     /// Whether the pointer is in the middle of something a card would take it
@@ -379,6 +379,7 @@ impl Hani {
 mod tests {
     use super::*;
     use crate::app::test_support::*;
+    use crate::app::top_card::Page;
     use crate::message::{PointerButton, PointerEvent};
     use proptest::prelude::*;
 
@@ -386,7 +387,7 @@ mod tests {
 
     fn app() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        app.welcome = false;
+        app.page = None;
         app
     }
 
@@ -508,20 +509,14 @@ mod tests {
     fn space_opens_the_card_at_the_pointer_and_puts_it_away() {
         let mut app = app();
         open_with_space_at(&mut app, 200.0, 440.0);
-        assert_eq!(app.menu, Some(Vec2::new(200.0, 440.0)), "not at the pointer");
+        assert_eq!(app.menu, Some(OpenMenu::Tool(Vec2::new(200.0, 440.0))), "not at the pointer");
 
         update(&mut app, space());
         assert!(app.menu.is_none(), "Space again did not put it away");
 
         open_with_space_at(&mut app, 300.0, 100.0);
         assert!(app.menu.is_some());
-        update(
-            &mut app,
-            Message::KeyPressed {
-                key: keyboard::Key::Named(keyboard::key::Named::Escape),
-                modifiers: keyboard::Modifiers::empty(),
-            },
-        );
+        update(&mut app, escape_key());
         assert!(app.menu.is_none(), "Escape did not close it");
 
         open_with_space_at(&mut app, 300.0, 100.0);
@@ -585,7 +580,7 @@ mod tests {
         );
         assert!(app.menu.is_none());
         // Under a card that is asking.
-        app.shortcuts = true;
+        app.page = Some(Page::Shortcuts);
         update(&mut app, space());
         assert!(app.menu.is_none(), "opened under a card");
     }

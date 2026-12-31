@@ -21,6 +21,7 @@ use hani_core::brush::BrushKind;
 use iced::Point;
 
 use super::super::adding::Insert;
+use super::super::at_pointer::OpenMenu;
 use super::super::pressing::{Screen, stands_down};
 use super::super::test_support::{
     Scratch, app, app_of_its_own_over, app_over, drag_holding, key_down, update,
@@ -241,7 +242,7 @@ fn set_up(row: Row) -> Hani {
 
 /// `app` with the row's tool in hand, by the messages its clicks send.
 pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
-    app.welcome = false;
+    app.page = None;
     let kind = |kind| vec![Message::BrushKindChanged(kind)];
     let painting =
         |touch| vec![Message::WorkspaceChosen(Workspace::Paint), Message::PaintTouchChosen(touch)];
@@ -769,7 +770,7 @@ fn drawn(app: &mut Hani) -> [Drew; 3] {
     app.expanded = [true; PanelSection::ALL.len()];
     let now = app.desk.now;
     if now == Workspace::Paint {
-        app.studio.popup = Some(CARD_AT);
+        app.menu = Some(OpenMenu::Palette(CARD_AT));
     }
     [
         drew(|| app.context_bar_items()),
@@ -1393,7 +1394,7 @@ fn each_surface_greys_what_the_description_greys() {
             // One screen at a time: each holds the one renderer. The card
             // with the PAINTS menu, as `drawn` draws it.
             if now == Workspace::Paint {
-                app.studio.popup = Some(CARD_AT);
+                app.menu = Some(OpenMenu::Palette(CARD_AT));
             }
             let mut screen = match surface {
                 0 => Screen::of(app.context_bar()),

@@ -53,7 +53,7 @@ fn stroke(app: &mut Hani) {
 /// An application with no welcome over it.
 fn started() -> Hani {
     let mut app = app();
-    app.welcome = false;
+    app.page = None;
     app
 }
 

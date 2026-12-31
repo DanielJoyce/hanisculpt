@@ -24,7 +24,7 @@ fn light(app: &mut Hani, message: LightingMessage) {
 
 /// `app` with every panel open.
 fn all_open(mut app: Hani) -> Hani {
-    app.welcome = false;
+    app.page = None;
     app.expanded = [true; PanelSection::ALL.len()];
     app
 }
@@ -45,8 +45,11 @@ fn no_two_numbers_on_the_screen_share_a_draft() {
         let mut app = all_open(set_up_in(app(), row));
         for card in ["none", "menu", "palette"] {
             let at = Vec2::new(400.0, 300.0);
-            app.menu = (card == "menu").then_some(at);
-            app.studio.popup = (card == "palette").then_some(at);
+            app.menu = match card {
+                "menu" => Some(OpenMenu::Tool(at)),
+                "palette" => Some(OpenMenu::Palette(at)),
+                _ => None,
+            };
             for tab in DockTab::ALL {
                 update(&mut app, Message::DockTabChosen(tab));
                 let mut fields: Vec<Field> = seen(&app).iter().map(|drawn| drawn.field).collect();

@@ -693,7 +693,7 @@ mod free_camera_tests {
         assert_eq!(app.shared.camera_snapshot(), before);
 
         update(&mut app, Message::BodyDeleted);
-        if app.pending_delete.is_some() {
+        if app.question.is_some() {
             update(&mut app, Message::BodyDeleteConfirmed);
         }
         assert_eq!(app.doc.body_count(), 1, "{}", app.status);
@@ -894,7 +894,7 @@ mod free_camera_tests {
             app.publish_camera();
             update(&mut app, Message::BodySelected(ball));
             update(&mut app, Message::BodyDeleted);
-            if app.pending_delete.is_some() {
+            if app.question.is_some() {
                 update(&mut app, Message::BodyDeleteConfirmed);
             }
             assert_eq!(app.doc.body_count(), 1, "{}", app.status);

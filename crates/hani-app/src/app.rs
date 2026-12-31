@@ -6,6 +6,7 @@ mod about;
 // A card at the pointer, and Space, which raises the tool's. See
 // `app/at_pointer.rs`.
 mod at_pointer;
+use at_pointer::OpenMenu;
 // The graphics adapter, for the About card. See `app/adapter.rs`.
 mod adapter;
 mod adding;
@@ -156,6 +157,9 @@ mod read_room;
 mod resume;
 // Which card is on top, where several are open: `app/top_card.rs`.
 mod top_card;
+use top_card::{Page, Question};
+// Escape, with no card up. See `app/escaping.rs`.
+mod escaping;
 // Reference pictures and the floor. See `app/references.rs`.
 mod references;
 // Save, Save as new and Revert for the brush in hand: `app/keeping.rs`.
@@ -289,7 +293,7 @@ use crate::cursor;
 use crate::gizmo;
 use crate::message::{
     ConfirmChoice, ExportDetail, ExportFormat, KeySetting, MaskGenerator, Message, PanelSection,
-    PointerButton, PointerEvent, SpaceMouseSetting, TopMenu,
+    PointerButton, PointerEvent, SpaceMouseSetting,
 };
 use crate::navcube;
 use crate::spacemouse::{
@@ -657,8 +661,8 @@ pub struct Hani {
     ///
     /// Not a general notification system and deliberately not a new layer: the
     /// other install entry point is Help > Install the update and restart,
-    /// where `self.welcome` is false and the status line is fully visible. The
-    /// hole is exactly one screen wide and this fills exactly that hole.
+    /// where the welcome screen is not up and the status line is fully visible.
+    /// The hole is exactly one screen wide and this fills exactly that hole.
     update_failure: Option<String>,
     /// Where a verified payload landed, once one has. Only this is installable.
     downloaded_update: Option<std::path::PathBuf>,
@@ -937,12 +941,7 @@ pub struct Hani {
     symmetry_drag: Option<(NodeId, Symmetry)>,
     /// The soft join's slider mid-drag. See `app/booleans.rs`.
     soft_drag: booleans::SoftDrag,
-    /// Whether the welcome screen is up. See [`crate::welcome`].
-    welcome: bool,
-    /// The Preferences card is up: the pen, the SpaceMouse and how the
-    /// application behaves, out of the panel. See `docs/WORKSPACES.md`.
-    preferences: bool,
-    /// Which of the card's five panels are open: all at first, for the
+    /// Which of Preferences' five panels are open: all at first, for the
     /// session, and kept in no file. See `app/preferences.rs`.
     preference_folds: preferences::PreferenceFolds,
     /// When each of the SpaceMouse's buttons was last pressed while
@@ -968,12 +967,8 @@ pub struct Hani {
     keys: keys::Keys,
     /// The palette's brush whose "put on a key" row is up, by its place.
     key_menu: Option<usize>,
-    /// The keyboard shortcuts card is up.
-    shortcuts: bool,
-    /// Help, open or not. See `app/help.rs`.
+    /// What Help shows. See `app/help.rs`.
     help: help::HelpState,
-    /// Whether the About card is up. See `app/about.rs`.
-    about_open: bool,
     /// The graphics adapter's name, once asked. See `app/adapter.rs`.
     graphics: Option<String>,
     /// The fingers on a touch screen. See `app/touch.rs`.
@@ -1010,20 +1005,14 @@ pub struct Hani {
     cube_hover: Option<navcube::Part>,
     /// A camera move in progress after clicking the cube.
     flight: Option<Flight>,
-    /// Where the tool's card is open, in widget pixels: Space, or a button of
-    /// the pen set to it. See `app/at_pointer.rs`.
-    menu: Option<Vec2>,
-    /// The navigation cube's own menu: where it is drawn and the face it acts
-    /// on. See [`CubeMenu`].
-    pub(crate) cube_menu: Option<CubeMenu>,
-    /// An imported model whose own up is not up, and which way it points.
-    ///
-    /// Offered rather than applied: nothing in a mesh file states which axis is
-    /// up, so this is a guess, and a guess that silently turned the model would
-    /// be worse than one the user waves away. `None` once answered either way.
-    pub(crate) orient_prompt: Option<hani_core::Facing>,
-    /// Which top bar menu is open, if any.
-    pub(crate) top_menu: Option<TopMenu>,
+    /// The menu that is open, if one is. See `app/at_pointer.rs`.
+    menu: Option<OpenMenu>,
+    /// The page that is open over the window, if one is. See
+    /// `app/top_card.rs`.
+    page: Option<Page>,
+    /// What is asked about a body or an import, if anything is. See
+    /// `app/top_card.rs`.
+    question: Option<Question>,
     /// The file this sculpt was opened from or last saved to. `None` until it
     /// has one, which is what makes the first Save behave as Save As.
     project_path: Option<std::path::PathBuf>,
@@ -1043,10 +1032,9 @@ pub struct Hani {
     unsaved: bool,
     /// An action waiting on the user's answer to "you have unsaved work".
     ///
-    /// Its own field rather than a variant of `menu`, because the two dismissal
-    /// routes that close a menu -- a press in the viewport and
-    /// `Message::MenuClosed` -- must NOT close this. A prompt that a stray click
-    /// dismisses is worse than no prompt: the user learns to ignore it.
+    /// Not a variant of `menu`, because a press in the viewport, which closes a
+    /// menu, must NOT close this. A prompt that a stray click dismisses is worse
+    /// than no prompt: the user learns to ignore it.
     confirm: Option<PendingAction>,
     /// What a left drag in the viewport does: sculpt, paint the mask, or cut.
     ///
@@ -1299,9 +1287,6 @@ pub struct Hani {
     /// into the trap that iced 0.14 stack layers do not block what is beneath
     /// them.
     adding: bool,
-    /// A body delete waiting on an answer, because it is large enough that undo
-    /// may not be able to hold it.
-    pending_delete: Option<PendingDelete>,
     /// How large a delete has to be before it asks first.
     ///
     /// [`hani_core::DEFAULT_RECLAIM_BUDGET`] by default, and one number rather
@@ -1313,9 +1298,6 @@ pub struct Hani {
     /// 512 MB of bricks, which is half a gigabyte of allocation inside a test
     /// process running alongside every other test in the crate.
     delete_prompt_bytes: usize,
-    /// A merge waiting on an answer, because the one entry it would push is
-    /// large enough that undo may not be able to hold it.
-    pending_merge: Option<PendingMerge>,
     /// How large the entry a merge would push has to be before it asks first.
     ///
     /// The same [`hani_core::DEFAULT_RECLAIM_BUDGET`] as the delete prompt,
@@ -1335,17 +1317,6 @@ pub struct Hani {
     /// that one is exactly as recoverable as deleting the same body, which does
     /// not prompt below the same number either.
     merge_prompt_bytes: usize,
-    /// A split waiting on an answer.
-    ///
-    /// **Always raised, and never on a size threshold**, which is the one place
-    /// this differs from the delete and merge prompts. A split's headline is
-    /// how many loose parts there turn out to be, and that number is not
-    /// something anybody can predict from looking at the model -- an imported
-    /// scan is one row in the panel whether it is one shell or four thousand.
-    /// So the card is the operation's only sensible shape: it reports the
-    /// count, says which parts become bodies and which are swept up, and only
-    /// then does anything happen.
-    pending_split: Option<PendingSplit>,
     /// The row being renamed and what has been typed into its field so far.
     ///
     /// The typed text is held HERE rather than written into the node on every
@@ -1539,7 +1510,7 @@ struct Flight {
 /// cube moves the camera, a right click asks what that face of the *model*
 /// should become. The two need different state because the second one has to
 /// remember which face was picked until the answer arrives.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct CubeMenu {
     /// Where to draw it, in widget pixels.
     pub(crate) at: Vec2,
@@ -2138,7 +2109,6 @@ fn bake_placed(
 ///   and a commit here would have eaten it first. Keeping every key press
 ///   rather than picking Escape out of them keeps the "no key is decoded
 ///   outside `viewport::shortcut`" rule intact;
-/// * `MenuClosed`, which is what Escape becomes and which reverts;
 /// * the frame tick and a pointer merely moving. A pointer PRESS is the user
 ///   leaving, and does commit;
 /// * the two gesture-END messages, and this one is not symmetry -- it is a
@@ -2168,9 +2138,9 @@ fn bake_placed(
 ///
 /// `KeyPressed` is on it because every keyboard shortcut arrives as one first
 /// and is re-dispatched as the message it means -- which is then judged here on
-/// its own merits. Escape's `MenuClosed` is on it because Escape is how a
-/// session is ABANDONED, and committing on the way past would be the opposite
-/// of what was pressed.
+/// its own merits. Escape is one that stays a key press, and is how a session is
+/// ABANDONED: committing on the way past would be the opposite of what was
+/// pressed.
 fn keeps_the_gizmo_armed(message: &Message) -> bool {
     message.class().keeps_the_gizmo_armed()
 }
@@ -2270,7 +2240,8 @@ impl Hani {
         // be drawn underneath it and be unreachable.
         app.welcome_on_startup = crate::welcome::on_startup();
         // Not over the one start that says where the work is.
-        app.welcome = app.welcome_on_startup && !app.lost_card.ended_the_last_session;
+        let welcomed = app.welcome_on_startup && !app.lost_card.ended_the_last_session;
+        app.page = welcomed.then_some(Page::Welcome);
         // The palette, read here for the reason the welcome flag is -- a suite that read
         // the developer's own `filaments.conf` would assert against whatever
         // happens to be loaded in their printer.
@@ -2555,8 +2526,6 @@ impl Hani {
             group_gizmo: Default::default(),
             symmetry_drag: None,
             soft_drag: Default::default(),
-            welcome: false,
-            preferences: false,
             preference_folds: Default::default(),
             puck_pressed: [None; crate::spacemouse::BUTTON_COUNT],
             rail_last_brush: (None, None),
@@ -2565,9 +2534,7 @@ impl Hani {
             keeping: false,
             keys: keys::Keys::default(),
             key_menu: None,
-            shortcuts: false,
             help: help::HelpState::default(),
-            about_open: false,
             graphics: None,
             touches: touch::Touches::default(),
             out_of_sight: false,
@@ -2580,9 +2547,8 @@ impl Hani {
             cube_hover: None,
             flight: None,
             menu: None,
-            cube_menu: None,
-            orient_prompt: None,
-            top_menu: None,
+            page: None,
+            question: None,
             project_path: None,
             unsaved: false,
             confirm: None,
@@ -2660,11 +2626,8 @@ impl Hani {
             mask_thickness_voxels: DEFAULT_MASK_THICKNESS_VOXELS,
             thumbs: crate::thumbnails::Thumbnails::new(),
             adding: false,
-            pending_delete: None,
             delete_prompt_bytes: hani_core::DEFAULT_RECLAIM_BUDGET,
-            pending_merge: None,
             merge_prompt_bytes: hani_core::DEFAULT_RECLAIM_BUDGET,
-            pending_split: None,
             renaming: None,
             row_drag: None,
         };
@@ -3135,13 +3098,13 @@ impl Hani {
         // Before the gizmo guard and before dispatch, so that a card this
         // message goes on to raise is drawn over a screen that has already
         // gone rather than under one that has not.
-        if self.welcome && dismisses_the_welcome(&message) {
-            self.welcome = false;
+        if self.page == Some(Page::Welcome) && dismisses_the_welcome(&message) {
+            self.page = None;
         }
         // An entry of the File menu chosen closes the menu, which stayed
         // open over the viewport, and over the browser's file chooser.
-        if self.top_menu.is_some() && closes_the_file_menu(&message) {
-            self.top_menu = None;
+        if matches!(self.menu, Some(OpenMenu::Title(_))) && closes_the_file_menu(&message) {
+            self.menu = None;
         }
         // What puts another document in this one's place, or closes the
         // window, waits for the saves under way, and comes again when they
@@ -3394,22 +3357,20 @@ impl Hani {
             Message::KeyMenuOpened(place) => self.key_menu = Some(place),
             Message::KeyMenuClosed => self.key_menu = None,
             Message::PressedElsewhere => {
-                self.put_the_cards_away();
+                self.menu = None;
             }
             Message::KeyPut(key) => self.put_on_key(key),
             Message::KeyCleared => self.clear_key(),
             Message::KeysReset => self.reset_keys(),
             Message::PreferencesOpened => {
-                self.top_menu = None;
-                self.preferences = true;
+                self.open_page(Page::Preferences);
             }
-            Message::PreferencesClosed => self.preferences = false,
+            Message::PreferencesClosed => self.close_page(Page::Preferences),
             Message::PreferencesFolded(panel) => self.preference_folds.toggle(panel),
             Message::ShortcutsOpened => {
-                self.top_menu = None;
-                self.shortcuts = true;
+                self.open_page(Page::Shortcuts);
             }
-            Message::ShortcutsClosed => self.shortcuts = false,
+            Message::ShortcutsClosed => self.close_page(Page::Shortcuts),
             Message::LongWorkStopped => return self.long_work_stopped(),
             // See `app/help.rs`.
             Message::Help(message) => return self.help_changed(message),
@@ -3439,11 +3400,7 @@ impl Hani {
             Message::Shelf(message) => return self.shelf_changed(message),
             Message::Snip(message) => return self.snip_changed(message),
             Message::WelcomeOpened => {
-                // The menu it was chosen from has to go, or it is left drawn
-                // beneath the scrim: reachable to nothing, and still there when
-                // the screen is dismissed.
-                self.top_menu = None;
-                self.welcome = true;
+                self.open_page(Page::Welcome);
             }
             Message::UpdateChecked(answer) => {
                 // Also to the status line, and ONLY when the card is not up.
@@ -3456,7 +3413,7 @@ impl Hani {
                 // have something for the user to DO. An update is the least
                 // urgent thing that can be said here.
                 if let Some(offer) = &answer
-                    && !self.welcome
+                    && self.page != Some(Page::Welcome)
                     && self.status.is_empty()
                 {
                     self.status = format!("{}: {}", offer.headline(), crate::links::RELEASE_PAGE);
@@ -3579,30 +3536,29 @@ impl Hani {
             Message::TopMenuToggled(which) => {
                 // Clicking the open one closes it, which is what a menu bar
                 // does everywhere.
-                let open = self.top_menu != Some(which);
-                self.put_the_cards_away();
-                self.top_menu = open.then_some(which);
+                let which = OpenMenu::Title(which);
+                self.menu = (self.menu != Some(which)).then_some(which);
             }
             Message::DiagnosticsCopied => {
                 let report = self.diagnostics();
                 self.status = "diagnostics copied".to_string();
-                self.top_menu = None;
+                self.menu = None;
                 return iced::clipboard::write(report);
             }
             // Opened in the browser, and its address on the status line
             // either way: a pop-up that is blocked says nothing.
             Message::IssueOpened => {
-                self.top_menu = None;
+                self.menu = None;
                 let issues = crate::links::ISSUES;
                 self.status = format!("opened the issue tracker at {issues}");
                 return self.open_link(issues);
             }
             Message::OpenInSlicer => {
-                self.top_menu = None;
+                self.menu = None;
                 self.hand_to_slicer();
             }
             Message::PrinterChecked => {
-                self.top_menu = None;
+                self.menu = None;
                 let Some(printer) =
                     crate::printer::configured(crate::printer::config_path().as_deref())
                 else {
@@ -3631,7 +3587,7 @@ impl Hani {
                 };
             }
             Message::PaletteSyncRequested => {
-                self.top_menu = None;
+                self.menu = None;
                 let Some(printer) =
                     crate::printer::configured(crate::printer::config_path().as_deref())
                 else {
@@ -3692,7 +3648,7 @@ impl Hani {
                 };
             }
             Message::BugReportOpened => {
-                self.top_menu = None;
+                self.menu = None;
                 self.bug_report = Some(BugReport::new());
             }
             Message::BugReportEdited(action) => {
@@ -3744,141 +3700,6 @@ impl Hani {
             // left to do. Giving it a body would make every click on the panel
             // background do something, which is the opposite of what it is.
             Message::PressedNothing => {}
-            Message::MenuClosed => {
-                // Escape is the only sender, by way of `on_key`. Against an
-                // open prompt it means Cancel, which is the harmless answer --
-                // an explicit arm rather than letting the clears below reach
-                // `confirm`, since dismissing the prompt by accident is how
-                // work gets lost.
-                if self.confirm.is_some() {
-                    return self.answer_confirm(ConfirmChoice::Cancel);
-                }
-                // Same reasoning one card down: Escape against the delete
-                // prompt means "don't", which is the harmless answer.
-                if self.pending_delete.take().is_some() {
-                    return Task::none();
-                }
-                // And the merge prompt, which asks the same kind of question
-                // about the same kind of size. Escape means "don't", which
-                // again changes nothing.
-                if self.pending_merge.take().is_some() {
-                    return Task::none();
-                }
-                // And the split preview, which is the third card of the same
-                // family. Escape means "don't", and the walk it throws away
-                // cost nothing but time.
-                if self.pending_split.take().is_some() {
-                    return Task::none();
-                }
-                // And which way up an import goes: declining to turn the model
-                // leaves it exactly as it was imported.
-                if self.orient_prompt.take().is_some() {
-                    return Task::none();
-                }
-                // And one card further down: Escape against a rename means
-                // "keep the old name", which is the harmless answer, and it
-                // must not also disarm the cut on its way past.
-                //
-                // **This is the SECOND Escape, not the first, and the plan says
-                // otherwise.** A focused `text_input` handles Escape itself --
-                // it clears its own focus and captures the event
-                // (`text_input.rs:1235-1244`) -- so the first press never
-                // reaches `key_event` at all. The field is left open and
-                // unfocused, still showing what was typed, and the next Escape
-                // arrives here. Nothing in the widget tree can be put in front
-                // of that: iced hands an event to the content before the
-                // container, so the innermost widget always wins.
-                if self.renaming.is_some() {
-                    self.cancel_rename();
-                    return Task::none();
-                }
-                // The palette of brushes at the pointer, and a measurement
-                // being taken: Escape puts either away, which changes
-                // nothing. See `app/studio.rs` and `app/measure.rs`.
-                if self.close_palette() || self.measure_escaped() || self.revolve_escaped() {
-                    return Task::none();
-                }
-                // The bodies drawn apart come back together. See
-                // `app/explode.rs`.
-                if self.exploded() {
-                    self.unexplode();
-                    return Task::none();
-                }
-                // And one further down again: solo, BEFORE the armed cut.
-                //
-                // The order is the point. Both are modes, and with both on, one
-                // Escape has to pick -- so it picks the one whose exit costs
-                // nothing. Leaving solo puts nineteen bodies back on screen and
-                // changes not a byte; disarming the cut throws away a mode the
-                // user deliberately armed and would have to arm again. The
-                // second Escape then reaches the cut, which is the order every
-                // other card here already follows: the harmless answer first.
-                //
-                // **This is also solo's only exit that is not a document
-                // change.** `ctrl+alt+comma` leaves the mode too, but it turns
-                // every eye on as it goes -- silently revealing the six bodies
-                // the user hid an hour ago -- and exiting a mode must not be an
-                // edit. That is why Escape is here rather than left to it.
-                if self.solo.is_some() {
-                    self.exit_solo();
-                    return Task::none();
-                }
-                // Others see-through, the same way. See `app/explode.rs`.
-                if self.see_through_escaped() {
-                    return Task::none();
-                }
-                // Escape is also the way out of an armed cut.
-                //
-                // **And out of the cut ONLY, never out of mask mode.** A cut is
-                // a pending destructive thing and Escape is the standard way to
-                // call one off. A mask is neither pending nor destructive: it is
-                // expensive user work, and Escape is also the key that closes
-                // every menu below, so a user dismissing a dropdown would
-                // silently drop the mode they are painting in. The next reader
-                // will want to add it here for symmetry; this paragraph is why
-                // not.
-                // Escape ABANDONS the gizmo, where choosing another tool
-                // commits it. Ahead of the cut in the cascade for the reason
-                // every card here is ordered by: this one is the answer to a
-                // question the user can see being asked -- a body sitting
-                // somewhere it was dragged to -- and the cut is a mode with
-                // nothing pending on screen.
-                //
-                // A LIVE drag is cancelled first and on its own, without
-                // disarming: Escape mid-drag means "not that one", not "not any
-                // of it", and the gesture is undone by throwing it away rather
-                // than by inverting it -- `pinned` is what the placement was
-                // before the button went down.
-                if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Transforming(_))) {
-                    self.end_the_drag(dropped_drag::Ending::Abandoned);
-                    return Task::none();
-                }
-                // A sketch drawn or up, whatever is in hand now, is thrown
-                // away without putting the tool down, exactly as a live gizmo
-                // drag is above and for the same reason: Escape mid-gesture
-                // means "not that line", not "not any cut". The next Escape
-                // puts the tool down. See `app/sketching.rs`.
-                if self.sketch_escaped() {
-                    return Task::none();
-                }
-                if self.tool == Tool::Transform {
-                    self.disarm_gizmo(false);
-                    self.tool = Tool::Sculpt;
-                    return Task::none();
-                }
-                // A ring or the cut it proposed is dropped, the tool still in
-                // hand. See `app/ring_cut.rs`.
-                if self.tool == Tool::Part && self.ring_escaped() {
-                    return Task::none();
-                }
-                if matches!(self.tool, Tool::Cut | Tool::Part) {
-                    self.tool = Tool::Sculpt;
-                }
-                self.adding = false;
-                self.menu = None;
-                self.top_menu = None;
-                self.cube_menu = None;
-            }
             Message::FieldEdited(key, typed) => {
                 self.drafts.typed(key, typed);
             }
@@ -3907,12 +3728,12 @@ impl Hani {
                 // been answered, and leaving it open over a model that just
                 // moved would invite a second turn from a face that is no
                 // longer there.
-                if let Some(menu) = self.cube_menu.take() {
+                if let Some(OpenMenu::Cube(menu)) = self.menu.take() {
                     self.orient(hani_core::AxisRotation::taking(menu.facing, to));
                 }
             }
             Message::OrientPromptAnswered(accept) => {
-                if let Some(up) = self.orient_prompt.take()
+                if let Some(Question::Orient(up)) = self.question.take()
                     && accept
                 {
                     self.orient(hani_core::AxisRotation::taking(up, hani_core::Facing::Up));
@@ -4061,30 +3882,30 @@ impl Hani {
             Message::FolderCollapseToggled(id) => self.toggle_collapse(id),
             Message::FolderDeleted(id) => self.delete_folder(id),
             Message::BodyDeleteConfirmed => {
-                if let Some(pending) = self.pending_delete.take() {
+                if let Some(Question::Delete(pending)) = self.question.take() {
                     self.remove_body(pending.id);
                 }
             }
             Message::BodyDeleteCancelled => {
                 // Nothing else: cancelling changes not one byte of the
                 // document, which is the whole promise of the prompt.
-                self.pending_delete = None;
+                self.question = None;
             }
             Message::BodyMergedDown => self.merge_active_body_down(),
             Message::BodyMergeConfirmed => {
-                if let Some(pending) = self.pending_merge.take() {
+                if let Some(Question::Merge(pending)) = self.question.take() {
                     self.apply_merge(pending.source);
                 }
             }
             Message::BodyMergeCancelled => {
                 // As above: cancelling a merge changes nothing at all, which is
                 // the only reason it is safe to ask.
-                self.pending_merge = None;
+                self.question = None;
             }
             Message::BodySplit => self.split_active_body(),
             Message::BodySplitConfirmed => {
                 // A card is answered once there is nothing else at work.
-                if self.pending_split.is_some() && !self.still_at_long_work() {
+                if matches!(self.question, Some(Question::Split(_))) && !self.still_at_long_work() {
                     self.apply_split();
                 }
             }
@@ -4092,7 +3913,7 @@ impl Hani {
                 // The plan goes with it, and with the plan the labelling. That
                 // is the whole cost of cancelling: a walk that has to be done
                 // again if they press the button once more.
-                self.pending_split = None;
+                self.question = None;
             }
             // Session state, so deliberately NOT `unsaved`: nothing about it is
             // written to the file.
@@ -4348,7 +4169,7 @@ impl Hani {
                 };
             }
             Message::RecentCleared => {
-                self.top_menu = None;
+                self.menu = None;
                 self.status = match self.recent.clear() {
                     Ok(()) => "recent files cleared".to_string(),
                     Err(why) => crate::files::not_kept("the recent files", why),
@@ -4512,6 +4333,8 @@ mod message_class_tests;
 mod paint_tabs_tests;
 // A picture refused, said one way by each that picks one (issue 433). See
 // `app/picture_picking_tests.rs`.
+#[cfg(test)]
+mod escape_tests;
 #[cfg(test)]
 mod picture_picking_tests;
 #[cfg(test)]

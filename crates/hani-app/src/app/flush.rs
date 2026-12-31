@@ -256,11 +256,6 @@ impl Hani {
         // A sketch up was drawn over the document that went. See
         // `app/sketching.rs`.
         self.drop_the_sketch();
-        // A card that is up asks about a body of the document that went, by an
-        // id that the next one has as well (issue 804).
-        self.pending_delete = None;
-        self.pending_merge = None;
-        self.pending_split = None;
         self.let_go_of_what_it_named();
         (gone, paid)
     }
@@ -311,7 +306,9 @@ impl Hani {
         // The points measured; whether the model that lay down is to be
         // stood up; and the turn that was made of it (issue 346).
         self.measure.forget_the_points();
-        self.orient_prompt = None;
+        // What is asked about a body of the document that went, by an id that
+        // the next one has as well (issue 804), and which way up it goes.
+        self.question = None;
         self.facing.spent = false;
         // Another document's layer is another layer, whatever its number: a
         // varnish is in hand on a Varnish layer and on no other (issue 339).

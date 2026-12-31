@@ -18,7 +18,7 @@ fn with_a_gear(name: &str) -> Hani {
     let gear = models::tests::gear_obj(9, 9.0, 12.0, 4.0);
     let gear = models::keep(name, gear.as_bytes(), "obj").expect("kept");
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     update(&mut app, Message::Studio(crate::message::StudioMessage::PresetNamed(name.to_string())));
     update(&mut app, Message::Models(ModelsMessage::NewBrush));
     update(&mut app, Message::Models(ModelsMessage::FileTaken(Some(Ok(gear)))));

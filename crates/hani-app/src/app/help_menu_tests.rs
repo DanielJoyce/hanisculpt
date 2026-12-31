@@ -7,6 +7,7 @@
 use super::test_support::*;
 use super::*;
 use crate::links::Answer;
+use crate::message::TopMenu;
 use crate::message::{HelpMessage, SnipMessage};
 
 /// The issue message hands the opener the tracker's address, once, and
@@ -21,7 +22,7 @@ fn the_issue_tracker_is_handed_to_the_opener() {
     // A pop-up blocked says nothing, so the address is given even when it
     // is opened.
     assert_eq!(app.status, format!("opened the issue tracker at {}", crate::links::ISSUES));
-    assert_eq!(app.top_menu, None);
+    assert_eq!(app.menu, None);
 }
 
 /// Where nothing opens links, the status line says so, and gives the
