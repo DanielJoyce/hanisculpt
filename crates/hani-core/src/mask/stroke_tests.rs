@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::brick::{BRICK_DIM, BrickCoord};
+use crate::brush::compound::Shape;
 use crate::brush::{BrushDirection, BrushKind};
 use crate::tally::{Grid, counted};
 use crate::testing::mask_dab;
@@ -413,7 +414,21 @@ fn a_mask_stamp_narrowed_to_its_ball_is_the_same_stamp() {
                 });
                 let stamp = Stamp::new(centre, Vec3::X, BrushDirection::Add);
                 let brush = Brush { radius, strength: 1.0, ..brush(BrushKind::Draw) };
-                let dab = |volume: &mut Volume| mask_dab(volume, &brush, &stamp, op);
+                // Round, whose rim is steep: a ball a hair too small shows.
+                let round = Profile { shape: Shape::Round, plateau: 0.5 };
+                let dab = |volume: &mut Volume| {
+                    let mut scratch = BrushScratch::new();
+                    let mut stroke = MaskStroke::new(op);
+                    stroke.stamp_shaped(
+                        &brush,
+                        round,
+                        volume,
+                        &stamp,
+                        Symmetry::OFF,
+                        Vec3::ZERO,
+                        &mut scratch,
+                    );
+                };
                 match narrowed {
                     true => dab(&mut volume),
                     false => crate::volume::without_settled(|| dab(&mut volume)),
