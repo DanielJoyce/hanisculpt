@@ -41,15 +41,6 @@ pub enum ShellError {
     Empty,
 }
 
-impl std::fmt::Display for ShellError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ShellError::TooThin(mm) => write!(f, "a wall thinner than {mm:.2} mm"),
-            ShellError::Empty => write!(f, "nothing to hollow"),
-        }
-    }
-}
-
 /// A brick's worth of values made into what a volume keeps: `None` when it
 /// is all outside and need not be stored.
 pub(crate) fn settled(brick: Brick) -> Option<Brick> {

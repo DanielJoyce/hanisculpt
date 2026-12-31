@@ -1389,56 +1389,84 @@ fn the_twin_lies_where_the_mirrored_cut_meets_the_surface() {
     }
 }
 
-/// The loose parts `path` leaves, drawn as `shape` and released in `app`,
-/// in voxels, largest first; the first is the body.
-fn parts_left(mut app: Hani, shape: Shape, path: &[Vector]) -> Vec<u64> {
-    update(&mut app, Message::Sketch(SketchMessage::Shape(shape)));
-    press(&mut app, path[0]);
+/// `path` drawn as `shape` and released in `app`.
+fn cut_along(app: &mut Hani, shape: Shape, path: &[Vector]) {
+    update(app, Message::Sketch(SketchMessage::Shape(shape)));
+    press(app, path[0]);
     for at in &path[1..] {
         app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
     }
-    release(&mut app);
+    release(app);
     assert!(app.unsaved, "nothing was cut: {}", app.status);
+}
+
+/// The loose parts of the body in hand, in voxels, largest first; the first
+/// is the body.
+fn parts_of(app: &Hani) -> Vec<u64> {
     let plan = app.doc.split_plan(app.doc.active()).expect("the body is there");
     plan.parts.iter().map(|part| part.voxels).collect()
 }
 
-/// **The loose pieces** the review counted after the first round's open
-/// cuts: 44 after the U at no lean, 6 after the C with a 30 degree gap.
-///
-/// * The U, seen down the ball's z axis, leaves none.
-/// * The C, in a new document's view, leaves pieces of 5, 1, 1, 1 and 1
-///   voxels on the ball's far surface, all on the straight line through its
-///   ends; a Line drawn up that straight line, which is one plane through
-///   the eye, leaves the very same. They are the plane's, where it grazes
-///   the surface and the wedge left between them is thinner than a voxel,
-///   not the sketch's.
-/// * A U whose ends are past the ball leaves the ball's sides beyond its
-///   arms, of 3461 and 1967 voxels, and six fragments of their rims: what
-///   the rule keeps outside the U, which nothing joins to the body below.
-#[test]
-fn the_pieces_an_open_line_leaves_are_the_planes_or_the_rules() {
-    let straight_on = || {
-        let mut app = cut_armed(Shape::Freehand);
-        app.camera.yaw = 0.0;
-        app.camera.pitch = 0.0;
-        app.publish_camera();
-        app
-    };
-    let u = parts_left(straight_on(), Shape::Freehand, &u_drawn(0.0));
-    assert_eq!(u.len(), 1, "the U left loose parts of {:?} voxels", &u[1..]);
+/// The cut armed, seen straight down the ball's z axis.
+fn straight_on() -> Hani {
+    let mut app = cut_armed(Shape::Freehand);
+    app.camera.yaw = 0.0;
+    app.camera.pitch = 0.0;
+    app.publish_camera();
+    app
+}
 
+/// **A cut leaves no crumbs** (issue 400), and says nothing of them.
+///
+/// * A straight line up a new document's view grazes the ball's far side,
+///   where the wedge left between plane and ball is thinner than a voxel. It
+///   left pieces of 5, 1, 1, 1, 1 and 1 voxels, and the status line said
+///   ", 6 loose pieces" of a cut that severed nothing.
+/// * The C, whose ends are on that very line, left 5, 1, 1, 1 and 1.
+#[test]
+fn a_cut_leaves_no_crumbs_and_says_nothing_of_them() {
     let gap = 30.0_f32.to_radians();
     let c = c_drawn(Vec2::new(400.0, 300.0), 150.0, gap / 2.0, gap);
-    let crumbs = parts_left(cut_armed(Shape::Freehand), Shape::Freehand, &c);
-    assert!(crumbs[1..].iter().all(|voxels| *voxels <= 8), "the C left {:?} voxels", &crumbs[1..]);
-    let along = [c[0], c[c.len() - 1]];
-    let plane = parts_left(cut_armed(Shape::Line), Shape::Line, &along);
-    assert_eq!(crumbs[1..], plane[1..], "the C left other crumbs than its plane");
+    let line = [v(544.9, 580.0), v(544.9, 20.0)].map(|at| Vector::new(at.x, at.y));
+    for (what, shape, path) in [("line", Shape::Line, &line[..]), ("C", Shape::Freehand, &c)] {
+        let mut app = cut_armed(shape);
+        cut_along(&mut app, shape, path);
+        let parts = parts_of(&app);
+        assert_eq!(parts.len(), 1, "the {what} left crumbs of {:?} voxels", &parts[1..]);
+        assert!(!app.status.contains("loose"), "the {what} told of crumbs: {}", app.status);
+    }
 
+    let mut app = straight_on();
+    cut_along(&mut app, Shape::Freehand, &u_drawn(0.0));
+    let u = parts_of(&app);
+    assert_eq!(u.len(), 1, "the U left loose parts of {:?} voxels", &u[1..]);
+}
+
+/// A U whose ends are past the ball leaves the ball's sides beyond its arms:
+/// two pieces, which stay and are what the line tells of. Their rims were left
+/// with them, crumbs of 49, 30, 24, 20, 4 and 1 voxels.
+#[test]
+fn the_sides_a_u_leaves_stay_and_their_rims_go() {
     let past = dense(&[v(150.0, 20.0), v(150.0, 500.0), v(650.0, 500.0), v(650.0, 20.0)]);
-    let caps = parts_left(straight_on(), Shape::Freehand, &past);
-    assert!(caps.len() >= 3 && caps[2] > 1000, "the U past the ball left {caps:?}");
+    let mut app = straight_on();
+    cut_along(&mut app, Shape::Freehand, &past);
+    let caps = parts_of(&app);
+    assert_eq!(caps[1..], [3464, 1967], "the U past the ball left {caps:?}");
+    assert!(app.status.ends_with(", 2 loose pieces"), "the pieces were not told: {}", app.status);
+}
+
+/// **The crumbs go in the cut's own undo entry**: one undo has the body back
+/// to the bit, and the next has nothing of the cut to take back.
+#[test]
+fn a_cut_and_its_crumbs_are_one_undo() {
+    let mut app = cut_armed(Shape::Line);
+    let before = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
+    let entries = app.history.stats().undo_entries;
+    cut_along(&mut app, Shape::Line, &[Vector::new(544.9, 580.0), Vector::new(544.9, 20.0)]);
+    assert_eq!(parts_of(&app).len(), 1, "crumbs were left");
+    assert_eq!(app.history.stats().undo_entries, entries + 1, "the cut is not one entry");
+    app.undo();
+    hani_core::testing::assert_same_bits(app.doc.active_volume(), &before, "undone");
 }
 
 /// What a cut costs, by what is drawn, in a new document seen as it opens:

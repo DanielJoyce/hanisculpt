@@ -652,7 +652,7 @@ fn make(
             .ok_or_else(|| "it has nothing in it to set down".to_string().into());
     }
     let mesh = hani_core::import::read_named(Path::new(&format!("model.{extension}")), bytes)
-        .map_err(|why| why.to_string())?;
+        .map_err(|why| super::refused_mesh::words(&why))?;
     if stretch.is_stopped() {
         return Ok(None);
     }
@@ -679,7 +679,7 @@ fn make(
         ..hani_core::voxelise::VoxeliseOptions::at(voxel)
     };
     let made = hani_core::voxelise::voxelise_telling(&mesh, &options, stretch)
-        .map_err(|why| why.to_string())?;
+        .map_err(|why| super::refused_mesh::words(&why))?;
     let Some((volume, _)) = made else {
         return Ok(None);
     };

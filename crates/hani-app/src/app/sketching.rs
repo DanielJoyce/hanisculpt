@@ -42,6 +42,7 @@ use iced::{Element, Length, Point};
 use web_time::Instant;
 
 use super::part_tool::CutDrag;
+use super::refused_tools;
 use super::shift_smooths::Begun;
 use super::sketch_twin::SketchTwin;
 use super::status::Status;
@@ -631,7 +632,7 @@ impl Hani {
             CutDrag::Carve | CutDrag::Ring | CutDrag::Mask => {
                 ("mask cancelled", "draw a line across the model")
             }
-            CutDrag::Revolve => ("nothing revolved", "draw a line beside the axis"),
+            CutDrag::Revolve => ("nothing revolved", refused_tools::BESIDE_THE_AXIS),
             CutDrag::Stroke if self.cable_in_hand() => ("no cable", "draw a longer line"),
             CutDrag::Stroke => ("no stroke", "draw a longer line"),
         };
