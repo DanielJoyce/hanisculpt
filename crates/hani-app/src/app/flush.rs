@@ -81,6 +81,7 @@ use iced::Task;
 
 use super::dropped_drag::Ending;
 use super::lost_card::Lendable;
+use super::status::Status;
 use super::{Document, DragKind, Hani, PendingAction};
 use crate::message::Message;
 use crate::ui::{Field, Release};
@@ -170,19 +171,19 @@ impl Hani {
         paid
     }
 
-    /// Write what the settings store is owed (`settings.rs`), and say so on
-    /// the status line if it could not be: the one wording, for every
-    /// setting on the store, of every file that was not kept. Whether all
-    /// was. A write that is kept after one that was not takes those words
-    /// away again (`Hani::unsay_unkept`).
+    /// Write what the settings store is owed (`settings.rs`). Whether all of
+    /// it was kept. What was not is on the status bar for as long as that is
+    /// so ([`Hani::not_kept`]), and nothing is written on the line for it. A
+    /// file that the write set aside is said there, after what it says.
     ///
-    /// Asked where a change is finished and at a close; one that has been
-    /// still is written by `app/still.rs`, which has the rule.
+    /// Asked where a change is finished, once one has been still, and at a
+    /// close: `app/still.rs` has the rule.
     pub(super) fn keep_settings(&mut self) -> bool {
-        let tried = self.try_the_settings();
-        let kept = tried.failed.is_empty();
-        if !kept {
-            self.say_unkept(tried.failed);
+        let kept = self.settings.keep().is_ok();
+        self.settings_tried(kept);
+        let aside = self.settings.take_said();
+        if !aside.is_empty() {
+            self.say(Status::joined([self.status.clone(), Status::refused(aside.join("; "))]));
         }
         kept
     }

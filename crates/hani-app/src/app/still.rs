@@ -19,9 +19,8 @@
 //! owes (`Hani::owed`), an undo entry among it, waits for the release.
 //!
 //! **A write that failed is tried again** after [`AGAIN_AFTER`], and with the
-//! next change. It is said once for each file, by the start where that found
-//! one no write goes over and else as it fails, and again only by what a
-//! person sets with a write of its own. The words go when that file is kept.
+//! next change. That a file is not kept is a state, and the status bar shows
+//! it as long as it is so ([`Hani::not_kept`]).
 
 use std::time::Duration;
 
@@ -41,14 +40,12 @@ pub(super) struct Still {
     due: Option<Instant>,
     /// The write it waits for was tried, and failed.
     failed: bool,
-    /// That its writes fail has been said, and none has been kept since.
-    said: bool,
 }
 
 impl Still {
     /// It changed at `now`.
     pub(super) fn changed(&mut self, now: Instant) {
-        (self.due, self.failed) = (Some(now + STILL_FOR), false);
+        *self = Self { due: Some(now + STILL_FOR), failed: false };
     }
 
     /// Its write was tried at `now`: nothing waits, or it waits for the next
@@ -57,7 +54,7 @@ impl Still {
         *self = if kept {
             Self::default()
         } else {
-            Self { due: Some(now + AGAIN_AFTER), failed: true, said: true }
+            Self { due: Some(now + AGAIN_AFTER), failed: true }
         };
     }
 
@@ -71,10 +68,6 @@ impl Still {
 
     pub(super) fn has_failed(&self) -> bool {
         self.failed
-    }
-
-    pub(super) fn is_said(&self) -> bool {
-        self.said
     }
 }
 
@@ -99,21 +92,10 @@ impl Hani {
         }
     }
 
-    /// Have the store write what it is owed, and take away what was said of
-    /// a file that is kept now; a file it set aside is said beside the line.
-    /// What of those that failed is the caller's to say.
-    pub(super) fn try_the_settings(&mut self) -> crate::settings::Tried {
-        let kept = self.settings.keep().is_ok();
+    /// The store was asked to write.
+    pub(super) fn settings_tried(&mut self, kept: bool) {
         self.store_still.still.tried(Instant::now(), kept);
         self.store_still.seen = self.settings.times_set();
-        for aside in self.settings.take_said() {
-            self.say_beside(&aside.clone(), aside);
-        }
-        let tried = self.settings.take_tried();
-        for file in &tried.kept {
-            self.unsay_unkept(file);
-        }
-        tried
     }
 
     /// When the store is next to write, if it is owed anything.
@@ -121,18 +103,21 @@ impl Hani {
         self.store_still.still.due()
     }
 
-    /// From the frame, or the timer when no frames come. Nobody asked for
-    /// these writes, so what they have to say goes beside the line there is
-    /// and not over it.
+    /// From the frame, or the timer when no frames come.
     pub(super) fn keep_what_is_still(&mut self, now: Instant) {
         if self.store_still.still.is_due(now) {
-            for failed in self.try_the_settings().failed {
-                if !failed.told {
-                    self.say_beside(failed.file, failed.words);
-                }
-            }
+            self.keep_settings();
         }
         self.keep_lighting_when_still(now);
+    }
+
+    /// What is not kept, if anything is not, a file after another with why:
+    /// asked as the status bar is drawn, which has it beside the line or the
+    /// prompt, and written nowhere. So it covers nothing, no action writes
+    /// over it, and it is there as long as it is so and no longer.
+    pub(super) fn not_kept(&self) -> Option<String> {
+        let unkept: Vec<&str> = self.settings.unkept().chain(self.lighting_unkept()).collect();
+        (!unkept.is_empty()).then(|| unkept.join("; "))
     }
 }
 

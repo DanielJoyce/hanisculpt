@@ -76,10 +76,10 @@
 //!   and a file with one byte that is no text is left every byte it has.
 //! - *What is written reads back the same.* A value is written whole, by
 //!   [`Value::written`], and never rounded for the file.
-//! - *A write that fails* is one error, [`Unkept`], with one wording. The
-//!   application shows it on the status line (`Hani::keep_settings`), and
-//!   takes it off when a later write is kept. What
-//!   was owed stays owed, and the next write tries it again.
+//! - *A write that fails* is one error, [`Unkept`], with one wording. It
+//!   is so until a write of that file is kept ([`Settings::unkept`]), and the
+//!   status bar shows it as long as it is so (`Hani::not_kept`). What was
+//!   owed stays owed, and the next write tries it again.
 //! - *Two copies that set the same key:* the last to write wins, and the
 //!   other goes on showing its own value until its next start, since a
 //!   store reads its files once. Nothing locks the file between the read
@@ -143,24 +143,6 @@ pub enum Unkept {
     Unread(String),
 }
 
-/// What came of one try to write what is owed: the files, by name.
-#[derive(Debug, Clone, Default)]
-pub struct Tried {
-    pub kept: Vec<&'static str>,
-    pub failed: Vec<Failed>,
-}
-
-/// A file whose write failed.
-#[derive(Debug, Clone)]
-pub struct Failed {
-    pub file: &'static str,
-    /// Why, for a status line.
-    pub words: String,
-    /// Whether its trouble had been told of before, and no write of it kept
-    /// since.
-    pub told: bool,
-}
-
 impl std::fmt::Display for Unkept {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -196,11 +178,8 @@ pub struct Settings {
     /// What there is to say of the files that was not said, a line each: one
     /// not read at the start, one set aside.
     said: Vec<String>,
-    /// The files whose trouble has been told, by the start or by a write
-    /// that failed, and none of whose writes has been kept since.
-    told: BTreeSet<&'static str>,
-    /// What came of the last [`Self::keep`], a file at a time.
-    tried: Tried,
+    /// The files whose last write failed, and what is said of each.
+    unkept: BTreeMap<&'static str, String>,
 }
 
 impl Settings {
@@ -214,7 +193,6 @@ impl Settings {
     pub fn over(backend: Rc<dyn Backend>) -> Self {
         let mut values = BTreeMap::new();
         let mut said = Vec::new();
-        let mut told = BTreeSet::new();
         for file in registry::files() {
             let found = backend.read(&file);
             let kept: BTreeMap<&str, &str> = match &found {
@@ -227,11 +205,9 @@ impl Settings {
             match &found {
                 Found::Text(text) if standing(text) == Standing::Newer => {
                     said.push(format!("settings not read: {}", unplaced(file.name)));
-                    told.insert(file.name);
                 }
                 Found::Unread(why) => {
                     said.push(format!("settings not read: {why}"));
-                    told.insert(file.name);
                 }
                 Found::Text(_) | Found::Nothing => {}
             }
@@ -243,15 +219,7 @@ impl Settings {
                 values.insert(id(setting), value);
             }
         }
-        Self {
-            backend,
-            values,
-            owed: BTreeSet::new(),
-            times_set: 0,
-            said,
-            told,
-            tried: Tried::default(),
-        }
+        Self { backend, values, owed: BTreeSet::new(), times_set: 0, said, unkept: BTreeMap::new() }
     }
 
     /// What `setting` is: a value within its range, since what is read and
@@ -288,16 +256,16 @@ impl Settings {
                 && standing(&text) == Standing::None
                 && let Err(why) = self.set_aside(file)
             {
-                self.told.insert(file.name);
                 self.said.push(format!("settings not read: {why}"));
             }
         }
         self.take_said()
     }
 
-    /// What came of the last [`Self::keep`], a file at a time.
-    pub fn take_tried(&mut self) -> Tried {
-        std::mem::take(&mut self.tried)
+    /// What is so of each file that could not be kept, in words for the
+    /// status bar: from a write of it that fails to one that is kept.
+    pub fn unkept(&self) -> impl Iterator<Item = &str> {
+        self.unkept.values().map(String::as_str)
     }
 
     /// What there is to say of the files since this was last asked.
@@ -321,7 +289,6 @@ impl Settings {
     /// is said.
     #[contracts::debug_ensures(ret.is_ok() -> !self.owes())]
     pub fn keep(&mut self) -> Result<(), Unkept> {
-        self.tried = Tried::default();
         let mut failed = None;
         for file in registry::files() {
             if !self.owed.iter().any(|(name, _)| *name == file.name) {
@@ -329,16 +296,10 @@ impl Settings {
             }
             match self.write(file) {
                 Ok(()) => {
-                    self.told.remove(file.name);
-                    self.tried.kept.push(file.name);
+                    self.unkept.remove(file.name);
                 }
                 Err(unkept) => {
-                    let told = !self.told.insert(file.name);
-                    self.tried.failed.push(Failed {
-                        file: file.name,
-                        words: unkept.to_string(),
-                        told,
-                    });
+                    self.unkept.insert(file.name, unkept.to_string());
                     failed.get_or_insert(unkept);
                 }
             }

@@ -773,7 +773,9 @@ On Wayland the system puts a window where it likes.
 What you set is kept as you set it, and a number you step with the arrow keys
 once you have let it rest for half a second, so a crash after that does not
 lose it. *Pooling* and the SpaceMouse's numbers, stepped so, are kept at the
-next thing you do. If the settings could not be read, the status
+next thing you do. While something you set cannot be kept, on a full disk say,
+the foot of the window says so and why; it is tried again, and the words go
+once it is kept. If the settings could not be read, the status
 line says so when HaniSculpt starts, and why, and the file is left as it is. A
 settings file with no `format` line is kept beside the new one under another
 name, which the status line gives.

@@ -173,11 +173,11 @@ fn app_finding(bytes: &[u8]) -> (Hani, std::path::PathBuf) {
 
 /// A settings file this build must not write over, a newer build's or one
 /// that is not text, is never written over: the application starts at its
-/// defaults, each control still changes what is drawn, the status line
+/// defaults, each control still changes what is drawn, the status bar
 /// says why it was not kept, in the same words whichever control it was,
 /// and the file is the bytes it was after every change and after the close.
 #[test]
-fn a_settings_file_not_ours_to_write_is_left_as_it_is_and_the_status_line_says_why() {
+fn a_settings_file_not_ours_to_write_is_left_as_it_is_and_the_status_bar_says_why() {
     let newer: &[u8] = b"format = 2\ndock.width = 400\nview.field_of_view = 60\nbrush.size = 12\n";
     let not_text: &[u8] = b"format = 1\ndock.width = 400\n# caf\xe9\nview.field_of_view = 60\n";
     let newer_and_not_text: &[u8] = b"format = 2\ndock.width = 400\n# caf\xe9\n";
@@ -191,13 +191,15 @@ fn a_settings_file_not_ours_to_write_is_left_as_it_is_and_the_status_line_says_w
         assert_eq!(app.settings.get(&FIELD_OF_VIEW), *FIELD_OF_VIEW.default());
         let mut said = Vec::new();
         for change in changes() {
-            app.status = Status::default();
+            app.status = Status::told("Saved");
             for message in change {
                 update(&mut app, message);
             }
-            assert!(app.status.starts_with(says), "{:?}, not {says:?}", app.status);
+            let now = app.not_kept().unwrap_or_default();
+            assert!(now.starts_with(says), "{now:?}, not {says:?}");
+            assert!(!app.status.contains("not kept"), "it is on the line: {}", app.status);
             assert_eq!(std::fs::read(&file).expect("the file is there"), found);
-            said.push(app.status.clone());
+            said.push(now);
         }
         assert!(said.iter().all(|words| *words == said[0]), "in several wordings: {said:?}");
         if found == newer {
@@ -215,55 +217,43 @@ fn a_settings_file_not_ours_to_write_is_left_as_it_is_and_the_status_line_says_w
     }
 }
 
-/// The status line's "not kept" is taken off by the next keep that
-/// succeeds, whichever control's it is, for it is no longer so; and words
-/// that are something else's are left where they are.
+/// That it is not kept is on the status bar until the next keep that
+/// succeeds, whichever control's it is, the close's too; and the status line
+/// is what it was all along.
 #[test]
-fn a_keep_that_succeeds_takes_the_refusal_off_the_status_line() {
+fn what_is_kept_at_last_is_no_longer_on_the_status_bar() {
     let refusal = "settings not kept: settings.conf is in a format this version does not know";
     let [_, _, dock, lens, ..] = changes();
-    // Refused, then mended by its owner, then the lens kept: nothing stale.
     let (mut app, file) = app_finding(b"format = 2\n");
-    for message in dock.clone() {
+    app.status = Status::told("Saved");
+    for message in dock {
         update(&mut app, message);
     }
-    assert_eq!(app.status, refusal);
+    assert_eq!(app.not_kept().as_deref(), Some(refusal));
     std::fs::write(&file, "format = 1\n").expect("the file, mended");
-    for message in lens.clone() {
+    for message in lens {
         update(&mut app, message);
     }
-    assert_eq!(app.status, "", "a refusal was still said after a keep that succeeded");
+    assert_eq!(app.not_kept(), None, "a refusal was still there after a keep that succeeded");
+    assert_eq!(app.status, "Saved");
     assert!(!app.settings.owes());
     assert_eq!(
         std::fs::read_to_string(&file).expect("the file is there"),
         "format = 1\ndock.width = 376\nview.field_of_view = 30.5\nview.perspective = false\nview.perspective_key = k\n"
     );
-    // Refused, then something else was said, then kept: those words stay.
-    let (mut app, file) = app_finding(b"format = 2\n");
-    for message in dock {
-        update(&mut app, message);
-    }
-    assert_eq!(app.status, refusal);
-    app.status = Status::told("Saved");
-    std::fs::write(&file, "format = 1\n").expect("the file, mended");
-    for message in lens {
-        update(&mut app, message);
-    }
-    assert_eq!(app.status, "Saved", "a keep took off words that were not its own");
-    // And a refusal mended at the close is not said after it.
     let (mut app, file) = app_finding(b"format = 2\n");
     update(&mut app, Message::Lens(LensMessage::Perspective(false)));
-    assert_eq!(app.status, refusal);
+    assert_eq!(app.not_kept().as_deref(), Some(refusal));
     std::fs::write(&file, "format = 1\n").expect("the file, mended");
     close(&mut app);
-    assert_eq!(app.status, "", "a refusal was still said after the close kept it");
+    assert_eq!(app.not_kept(), None, "a refusal was still there after the close kept it");
 }
 
 /// A write that fails (a person marked the file read-only) is said on the
-/// status line, in the same words whichever control was changed, and is
+/// status bar, in the same words whichever control was changed, and is
 /// still owed; the file is as it was.
 #[test]
-fn a_write_that_fails_is_said_on_the_status_line_and_is_still_owed() {
+fn a_write_that_fails_is_said_on_the_status_bar_and_is_still_owed() {
     let ours = b"format = 1\nview.field_of_view = 60\n";
     let (mut app, file) = app_finding(ours);
     assert_eq!(app.settings.get(&FIELD_OF_VIEW), 60.0, "the file was not read");
@@ -273,17 +263,19 @@ fn a_write_that_fails_is_said_on_the_status_line_and_is_still_owed() {
     }
     let mut said = Vec::new();
     for change in changes() {
-        app.status = Status::default();
+        app.status = Status::told("Saved");
         for message in change {
             update(&mut app, message);
         }
+        let now = app.not_kept().unwrap_or_default();
         assert!(
-            app.status.starts_with("settings not kept: settings.conf: "),
+            now.starts_with("settings not kept: settings.conf: "),
             "a write that failed said {:?}",
-            app.status
+            now
         );
+        assert!(!app.status.contains("not kept"), "it is on the line: {}", app.status);
         assert_eq!(std::fs::read(&file).expect("the file is there"), ours);
-        said.push(app.status.clone());
+        said.push(now);
     }
     assert!(said.iter().all(|words| *words == said[0]), "in several wordings: {said:?}");
     assert_changed(&app);
@@ -291,12 +283,12 @@ fn a_write_that_fails_is_said_on_the_status_line_and_is_still_owed() {
 }
 
 /// A folder where the file goes is something there that was not read: it
-/// is said on the status line, in the same words whichever control was
+/// is said on the status bar, in the same words whichever control was
 /// changed. What was changed is still drawn and still owed, the folder is
 /// left where it is, and the close writes what is owed once the folder is
 /// out of the way.
 #[test]
-fn a_folder_where_the_file_goes_is_said_on_the_status_line_and_is_still_owed() {
+fn a_folder_where_the_file_goes_is_said_on_the_status_bar_and_is_still_owed() {
     let fresh = app_of_its_own();
     let places = fresh.places.clone();
     let file = settings_file(&fresh);
@@ -305,17 +297,19 @@ fn a_folder_where_the_file_goes_is_said_on_the_status_line_and_is_still_owed() {
     let mut app = app_over(places.clone());
     let mut said = Vec::new();
     for change in changes() {
-        app.status = Status::default();
+        app.status = Status::told("Saved");
         for message in change {
             update(&mut app, message);
         }
+        let now = app.not_kept().unwrap_or_default();
         assert!(
-            app.status.starts_with("settings not kept: settings.conf could not be read: "),
+            now.starts_with("settings not kept: settings.conf could not be read: "),
             "a folder in the way said {:?}",
-            app.status
+            now
         );
+        assert!(!app.status.contains("not kept"), "it is on the line: {}", app.status);
         assert!(file.is_dir(), "the folder in the way was removed");
-        said.push(app.status.clone());
+        said.push(now);
     }
     assert!(
         said.iter().all(|words| *words == said[0]),

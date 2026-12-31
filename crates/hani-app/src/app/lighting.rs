@@ -741,6 +741,8 @@ pub(super) struct LightingState {
     pub shaped: bool,
     /// When it is to be written, if it has changed (`app/still.rs`).
     still: super::still::Still,
+    /// Why its last write failed, if it did.
+    unkept: Option<String>,
 }
 
 impl LightingState {
@@ -929,22 +931,20 @@ impl Hani {
     }
 
     /// Keep the setting now, if it has changed and not been kept: once it
-    /// is still, and at a close (`app/flush.rs`, issue 425). A failure is
-    /// said once until one is kept, beside the line, and tried again.
+    /// is still, and at a close (`app/flush.rs`, issue 425). One that fails
+    /// is tried again.
     pub(super) fn keep_lighting(&mut self) {
         if self.lighting.still.due().is_none() {
             return;
         }
-        let said = self.lighting.still.is_said();
         let kept = self.lighting.setting.keep_in(self.places.config_file(FILE).as_deref());
         self.lighting.still.tried(Instant::now(), kept.is_ok());
-        match kept {
-            Ok(()) => self.unsay_unkept(FILE),
-            Err(why) if !said => {
-                self.say_beside(FILE, crate::files::not_kept("the lighting", why));
-            }
-            Err(_) => {}
-        }
+        self.lighting.unkept = kept.err().map(|why| crate::files::not_kept("the lighting", why));
+    }
+
+    /// What is so of the lights if they could not be kept (`Hani::not_kept`).
+    pub(super) fn lighting_unkept(&self) -> Option<&str> {
+        self.lighting.unkept.as_deref()
     }
 
     /// LIGHTING, the dock's section.

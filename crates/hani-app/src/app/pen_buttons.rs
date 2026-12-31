@@ -555,8 +555,8 @@ mod tests {
         drop(app.view());
     }
 
-    /// A button set that could not be kept is said to be so, and not only
-    /// what it was set to.
+    /// A button set that could not be kept is said to be so, and not said to
+    /// be set.
     #[test]
     fn a_choice_that_is_not_kept_is_said_to_be_so() {
         let places = app_of_its_own().places.clone();
@@ -565,8 +565,9 @@ mod tests {
         std::fs::write(&file, "format = 2\n").expect("a newer build's file");
         let mut app = app_over(places);
         set(&mut app, PenButton::Lower, PenAction::Smooth);
-        assert!(app.status.contains("not kept"), "{}", app.status);
-        assert!(app.status.is_a_refusal(), "{}", app.status);
+        let said = app.not_kept().unwrap_or_default();
+        assert!(said.contains("pen.conf"), "{said:?}");
+        assert!(!app.status.contains("Smooth"), "{}", app.status);
     }
 
     fn any_button() -> impl Strategy<Value = PenButton> {

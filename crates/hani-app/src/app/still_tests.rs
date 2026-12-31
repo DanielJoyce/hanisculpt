@@ -90,81 +90,77 @@ fn when_due(app: &mut Hani) {
     app.keep_what_is_still(due);
 }
 
+/// What the status bar has beside its line.
 fn beside(app: &Hani) -> String {
-    app.said_beside().unwrap_or_default()
+    app.not_kept().unwrap_or_default()
 }
 
 const OFFER: &str = "an autosave from a previous session is in File > Recover";
 
-/// A write that fails is said once, beside the line and never in it, and tried
-/// again; an action that says something after it is what it goes for.
+/// A write that fails is tried again, and that the file is not kept is on the
+/// status bar as long as it is so: through what is done meanwhile, and not
+/// after a write that is kept. The line is what it was all along.
 #[test]
-fn a_write_that_fails_is_said_once_and_tried_again() {
+fn a_write_that_fails_is_shown_until_one_is_kept() {
     let mut app = app_of_its_own();
     let path = in_the_way(&app);
     app.status = Status::told(OFFER);
     update(&mut app, step(51.0));
     let due = app.settings_due().expect("nothing is to be written");
+    assert_eq!(beside(&app), "");
     app.keep_what_is_still(due);
-    assert!(beside(&app).starts_with("settings not kept: "), "it was not said: {}", beside(&app));
-    assert_eq!(app.status.words(), OFFER, "the line went");
+    assert!(beside(&app).starts_with("settings not kept: settings.conf "), "{}", beside(&app));
     let again = app.settings_due().expect("it is given up");
     assert!(again > due + Duration::from_secs(20), "tried again at once");
     app.keep_what_is_still(again);
     assert_eq!(beside(&app).matches("settings.conf").count(), 1, "{}", beside(&app));
+    assert_eq!(app.status.words(), OFFER, "the line is another");
+    // An action has the line to itself, and takes nothing from beside it.
     update(&mut app, Message::Undo);
-    assert_ne!(app.status.words(), OFFER, "the undo said nothing");
-    assert_eq!(beside(&app), "", "it is there for good");
-    when_due(&mut app);
-    assert_eq!(beside(&app), "", "said again");
+    assert!(!app.status.contains("not kept") && app.status.words() != OFFER, "{}", app.status);
+    assert!(beside(&app).contains("settings.conf"), "an action wrote over it");
+    let line = app.status.words().to_string();
     std::fs::remove_dir(&path).expect("the folder goes");
     when_due(&mut app);
     assert_eq!(kept(&app), 51.0, "it was not tried again");
     assert_eq!(app.settings_due(), None);
+    assert_eq!(beside(&app), "", "it is there still");
+    assert_eq!(app.status.words(), line);
 }
 
-/// Where the start has said that the file was not read, the timer's write says
-/// nothing of it. A setting chosen by hand says it on the line.
+/// So it is of each file by itself, the lights' with the store's two: one that
+/// is kept takes its own words off and no other's.
 #[test]
-fn what_the_start_told_is_not_told_again() {
-    let app = app_of_its_own();
-    in_the_way(&app);
-    let mut app = app_over(app.places.clone());
-    assert!(app.status.contains("settings not read: "), "{}", app.status);
-    update(&mut app, step(51.0));
-    when_due(&mut app);
-    assert_eq!(beside(&app), "");
-    update(&mut app, Message::Lens(LensMessage::Perspective(false)));
-    assert!(app.status.starts_with("settings not kept: "), "{}", app.status);
-}
-
-/// The store and the lights fail together and are kept together: each is said,
-/// and then neither, and the line there was is there throughout.
-#[test]
-fn what_is_kept_at_last_is_no_longer_said() {
+fn each_file_is_shown_as_long_as_it_is_not_kept() {
     let mut app = app_of_its_own();
-    let settings = in_the_way(&app);
-    let lights = app.places.config_file("lighting.conf").expect("a settings folder");
-    std::fs::create_dir_all(&lights).expect("a folder in the way");
+    let of = |name: &str| app.places.config_file(name).expect("a settings folder");
+    let files = [
+        ("settings.conf", of("settings.conf")),
+        ("pen.conf", of("pen.conf")),
+        ("lighting.conf", of("lighting.conf")),
+    ];
+    for (_, path) in &files {
+        std::fs::create_dir_all(path).expect("a folder in the way");
+    }
     app.status = Status::told(OFFER);
     update(&mut app, Message::Lighting(LightingMessage::Global(0.7)));
     update(&mut app, Message::Lens(LensMessage::FieldOfView(51.0)));
-    let due = app.settings_due().max(app.lighting_due()).expect("nothing is to be written");
-    app.status = Status::told(OFFER);
-    app.keep_what_is_still(due);
-    assert!(beside(&app).contains("settings not kept: "), "{}", beside(&app));
-    assert!(beside(&app).contains("the lighting"), "{}", beside(&app));
-    // One file kept takes its own words off and no other's.
-    std::fs::remove_dir(&lights).expect("the folder goes");
-    let due = app.settings_due().max(app.lighting_due()).expect("it is given up");
-    app.keep_what_is_still(due);
-    assert_eq!(LightingState::kept(&app.places).setting, app.lighting.setting);
-    assert_eq!(app.lighting_due(), None);
-    assert!(beside(&app).contains("settings not kept: "), "{}", beside(&app));
-    assert!(!beside(&app).contains("the lighting"), "{}", beside(&app));
-    std::fs::remove_dir(&settings).expect("the folder goes");
-    when_due(&mut app);
+    update(&mut app, Message::Pen(PenMessage::Curve(1.7)));
+    let every = |app: &mut Hani| {
+        let due = app.settings_due().max(app.lighting_due()).expect("nothing is to be written");
+        app.keep_what_is_still(due);
+    };
+    every(&mut app);
+    for kept in 0..files.len() {
+        for (at, (name, _)) in files.iter().enumerate() {
+            let said = beside(&app).matches(name).count();
+            assert_eq!(said, usize::from(at >= kept), "{kept} kept, {name}: {}", beside(&app));
+        }
+        std::fs::remove_dir(&files[kept].1).expect("the folder goes");
+        every(&mut app);
+    }
     assert_eq!(beside(&app), "");
+    assert_eq!(LightingState::kept(&app.places).setting, app.lighting.setting);
     assert_eq!(app.status.words(), OFFER);
 }
 
@@ -193,61 +189,24 @@ fn the_start_says_what_was_not_read() {
     }
 }
 
-/// What is said to a person on the line is not said beside it as well.
+/// A person's own write that fails is on the bar and not on the line, and so
+/// is one that a start has told of already.
 #[test]
-fn a_failure_is_said_in_one_place() {
-    let mut app = app_of_its_own();
+fn a_setting_chosen_by_hand_leaves_the_line_alone() {
+    let app = app_of_its_own();
     in_the_way(&app);
-    app.settings.set(&FIELD_OF_VIEW, 51.0);
-    update(&mut app, Message::Frame);
-    when_due(&mut app);
+    let mut app = app_over(app.places.clone());
+    assert!(app.status.contains("settings not read: "), "{}", app.status);
+    let line = app.status.words().to_string();
+    assert_eq!(beside(&app), "", "nothing has been written yet");
+    update(&mut app, Message::Lens(LensMessage::Perspective(false)));
     assert!(beside(&app).contains("settings.conf"), "{}", beside(&app));
-    app.settings.set(&PERSPECTIVE, false);
-    app.keep_settings();
-    assert!(app.status.contains("settings.conf"), "{}", app.status);
-    assert_eq!(beside(&app), "");
-}
-
-/// What a person was told on the line goes too once it is kept, a file at a
-/// time: where the line is shown, and where a press has taken it off the bar.
-#[test]
-fn the_line_a_person_was_told_goes_once_it_is_kept() {
-    for covered in [false, true] {
-        let mut app = app_of_its_own();
-        let settings = in_the_way(&app);
-        let pen = app.places.config_file("pen.conf").expect("a settings folder");
-        std::fs::create_dir_all(&pen).expect("a folder in the way");
-        update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
-        app.settings.set(&FIELD_OF_VIEW, 51.0);
-        update(&mut app, Message::Pen(PenMessage::Tilt(false)));
-        for file in ["settings.conf", "pen.conf"] {
-            assert_eq!(app.status.matches(file).count(), 1, "{file}: {}", app.status);
-        }
-        if covered {
-            app.unsay_at_a_press();
-            assert!(app.status.is_none(), "the press took nothing off the bar");
-        }
-        let line = |app: &mut Hani| {
-            // As the end of the gesture puts it back.
-            update(app, Message::Frame);
-            app.status.words().to_string()
-        };
-        std::fs::remove_dir(&settings).expect("the folder goes");
-        when_due(&mut app);
-        let now = line(&mut app);
-        assert!(now.contains("pen.conf") && !now.contains("settings.conf"), "{covered}: {now}");
-        if covered {
-            app.unsay_at_a_press();
-        }
-        std::fs::remove_dir(&pen).expect("the folder goes");
-        when_due(&mut app);
-        assert_eq!(line(&mut app), "", "covered {covered}");
-    }
+    assert_eq!(app.status.words(), line);
 }
 
 /// A file with no `format` line that comes while the application runs is set
-/// aside by the next write, and that is said beside the line: by the timer's,
-/// by a person's, and where the write of another file fails.
+/// aside by the next write, by the timer's and by a person's, and where the
+/// write of another file fails; and that is said once, after the line there is.
 #[test]
 fn a_file_set_aside_while_it_runs_is_said() {
     let aside = "settings.conf had no format line and is kept as settings-unreadable-1.conf";
@@ -268,64 +227,38 @@ fn a_file_set_aside_while_it_runs_is_said() {
         } else {
             when_due(&mut app);
         }
-        assert_eq!(beside(&app), aside, "by hand {by_hand}, fails {fails}");
-        assert_eq!(app.status.words() == OFFER, !fails, "{}", app.status);
+        assert_eq!(app.status.words(), format!("{OFFER}; {aside}"), "{by_hand}, {fails}");
+        assert_eq!(beside(&app).contains("pen.conf"), fails, "{}", beside(&app));
+        app.keep_settings();
+        assert_eq!(app.status.words(), format!("{OFFER}; {aside}"), "said again");
     }
 }
 
-/// Each file's failure is said, once: one that the start told of hides no
-/// other's, and is not told again because another file was kept.
+/// It is drawn under a tool's prompt as well, which is what it was before and
+/// after.
 #[test]
-fn each_file_s_failure_is_said_once() {
-    let app = app_of_its_own();
-    in_the_way(&app);
-    let mut app = app_over(app.places.clone());
-    let pen = app.places.config_file("pen.conf").expect("a settings folder");
-    let curve = |curve| Message::Pen(PenMessage::Curve(curve));
-    // pen.conf is kept, settings.conf is not and was told of.
-    update(&mut app, curve(1.5));
-    update(&mut app, Message::Lens(LensMessage::FieldOfView(51.0)));
-    when_due(&mut app);
-    // Nor at the next try, though pen.conf has been kept since.
-    when_due(&mut app);
-    assert_eq!(beside(&app), "", "settings.conf was told of twice");
-    // And now pen.conf fails.
-    std::fs::remove_file(&pen).expect("pen.conf was kept");
-    std::fs::create_dir_all(&pen).expect("a folder in the way");
-    update(&mut app, curve(1.7));
-    when_due(&mut app);
-    assert!(beside(&app).contains("pen.conf"), "{}", beside(&app));
-    assert!(!beside(&app).contains("settings.conf"), "{}", beside(&app));
-}
-
-/// What goes wrong inside an action that says something of its own is not
-/// taken for what that action's words replace.
-#[test]
-fn what_comes_beside_the_line_in_an_action_outlives_it() {
-    let mut app = app_of_its_own();
-    app.as_an_action(|app| {
-        app.say_beside("x", "it went wrong".to_string());
-        app.status = Status::told("done");
-    });
-    assert_eq!(beside(&app), "it went wrong");
-    app.as_an_action(|app| app.status = Status::told("done again"));
-    assert_eq!(beside(&app), "");
-}
-
-/// It is drawn, under a tool's prompt as well.
-#[test]
-fn what_is_beside_the_line_is_drawn_under_a_prompt() {
-    if stands_down("what_is_beside_the_line_is_drawn_under_a_prompt") {
+fn what_is_not_kept_is_drawn_beside_a_prompt() {
+    if stands_down("what_is_not_kept_is_drawn_beside_a_prompt") {
         return;
     }
     let mut app = app_of_its_own();
+    let path = in_the_way(&app);
+    let prompt = ("Click two points on the model", false);
     update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
-    app.say_beside("x", "it went wrong".to_string());
-    let mut screen = Screen::of(app.status_bar());
-    let said: Vec<String> = screen.words().into_iter().map(|(word, _)| word).collect();
-    for words in ["it went wrong", "Click two points on the model"] {
-        assert!(said.iter().any(|said| said == words), "{words:?} is not in {said:?}");
-    }
+    let drawn = |app: &Hani| {
+        let mut screen = Screen::of(app.status_bar());
+        let words: Vec<String> = screen.words().into_iter().map(|(word, _)| word).collect();
+        assert!(words.iter().any(|word| word == prompt.0), "no prompt in {words:?}");
+        words.iter().any(|word| word.starts_with("settings not kept: "))
+    };
+    assert!(!drawn(&app));
+    update(&mut app, Message::Lens(LensMessage::Perspective(false)));
+    assert_eq!(app.status_shown(), prompt);
+    assert!(drawn(&app), "it is not drawn");
+    std::fs::remove_dir(&path).expect("the folder goes");
+    when_due(&mut app);
+    assert_eq!(app.status_shown(), prompt);
+    assert!(!drawn(&app), "it is drawn still");
 }
 
 /// Where the window was left is on the disk once it has been still.

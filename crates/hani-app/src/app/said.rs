@@ -92,40 +92,9 @@ pub(super) struct Said {
     /// the same words said again by the press or its release are seen as
     /// said again.
     covered: Option<Status>,
-    /// The line that said to a person that what they set could not be kept.
-    unkept: Option<Unkept>,
-    /// What is said beside the line ([`Beside`]).
-    beside: std::collections::BTreeMap<String, Beside>,
     /// How deep in `update` this is: a message one sends itself is part of
     /// the one that sent it, and only the outermost is judged.
     depth: u32,
-}
-
-/// A line that says that settings could not be kept, for the writes that are
-/// kept to take it off.
-#[derive(Debug)]
-struct Unkept {
-    line: Status,
-    /// What it says of each file.
-    of: std::collections::BTreeMap<&'static str, String>,
-}
-
-impl Unkept {
-    fn line_of(of: &std::collections::BTreeMap<&'static str, String>) -> Status {
-        Status::joined(of.values().cloned().map(Status::refused))
-    }
-}
-
-/// Something that nobody asked for and that has gone wrong, a write of the
-/// settings by the timer (`app/still.rs`): said beside the status line or the
-/// prompt, whatever they say, and never in it. So it covers nothing, and
-/// nothing has to be put back once it is no longer so. It is there until that,
-/// or until an action that comes after it says something.
-#[derive(Debug)]
-struct Beside {
-    words: String,
-    /// Whether an action has begun since.
-    aged: bool,
 }
 
 /// Whether a message is somebody's action, whose status line may win over
@@ -208,62 +177,6 @@ impl Hani {
         self.status = words;
     }
 
-    /// Say to somebody who has just set something what could not be kept, of
-    /// each file.
-    pub(super) fn say_unkept(&mut self, failed: Vec<crate::settings::Failed>) {
-        let of: std::collections::BTreeMap<_, _> =
-            failed.into_iter().map(|failed| (failed.file, failed.words)).collect();
-        for file in of.keys() {
-            self.said.beside.remove(*file);
-        }
-        self.status = Unkept::line_of(&of);
-        self.said.unkept = Some(Unkept { line: self.status.clone(), of });
-    }
-
-    /// `file` is kept: what said that it was not is no longer so.
-    pub(super) fn unsay_unkept(&mut self, file: &str) {
-        self.said.beside.remove(file);
-        let Some(mut unkept) = self.said.unkept.take() else { return };
-        let before = unkept.line.clone();
-        if unkept.of.remove(file).is_some() {
-            unkept.line = Unkept::line_of(&unkept.of);
-            if self.said.covered.as_ref().is_some_and(|covered| covered.is(&before)) {
-                self.said.covered = Some(unkept.line.clone());
-            } else if before.is(&self.status) {
-                if self.said_still() {
-                    self.say(unkept.line.clone());
-                } else {
-                    self.status = unkept.line.clone();
-                }
-            }
-        }
-        if !unkept.of.is_empty() {
-            self.said.unkept = Some(unkept);
-        }
-    }
-
-    /// Say `words` beside the line, of `what`: a settings file's name, for
-    /// [`Self::unsay_unkept`] to take them off by.
-    pub(super) fn say_beside(&mut self, what: &str, words: String) {
-        // The trail of a bug report notes the line's changes, and not these.
-        self.breadcrumbs.crumb(&words);
-        self.said.beside.insert(what.to_string(), Beside { words, aged: false });
-    }
-
-    /// What is said beside the line, if anything is.
-    pub(super) fn said_beside(&self) -> Option<String> {
-        let words: Vec<&str> = self.said.beside.values().map(|said| &*said.words).collect();
-        (!words.is_empty()).then(|| words.join("; "))
-    }
-
-    /// An action begins: what it says takes the place of what is beside the
-    /// line now, and not of what comes there while it is done.
-    fn age_what_is_beside(&mut self) {
-        for said in self.said.beside.values_mut() {
-            said.aged = true;
-        }
-    }
-
     /// A press on the model or the view that begins something: the prompt
     /// comes back. Under a prompt, the status line is taken off the bar
     /// until the gesture is over (`Said::covered`).
@@ -293,11 +206,7 @@ impl Hani {
     /// outermost and an action.
     pub(super) fn before_a_message(&mut self, message: &Message) -> Option<Before> {
         self.said.depth += 1;
-        if self.said.depth != 1 || !is_an_action(message) {
-            return None;
-        }
-        self.age_what_is_beside();
-        Some(Before {
+        (self.said.depth == 1 && is_an_action(message)).then(|| Before {
             status: self.status.clone(),
             hand: self.in_hand(),
             press: is_a_press_or_release(message),
@@ -320,9 +229,6 @@ impl Hani {
     fn judge(&mut self, before: Before) {
         let hand = self.in_hand();
         let written = !self.status.is_none() && !self.status.is(&before.status);
-        if written {
-            self.said.beside.retain(|_, said| !said.aged);
-        }
         if written && (before.press || hand == before.hand) {
             self.said.words = Some((self.status.clone(), hand));
         } else if hand != before.hand {
@@ -350,7 +256,6 @@ impl Hani {
     /// as a message, as the action it is.
     pub(super) fn as_an_action(&mut self, act: impl FnOnce(&mut Self)) {
         let before = Before { status: self.status.clone(), hand: self.in_hand(), press: false };
-        self.age_what_is_beside();
         self.said.depth += 1;
         act(self);
         self.after_a_message(Some(before));
