@@ -1057,9 +1057,10 @@ mod tests {
         use hani_core::signals::{CAVITY_ABSENT, CAVITY_FLAT, CAVITY_RANGE, decode_cavity};
 
         let shader = include_str!("shaders/sculpt.wgsl");
-        // The range is the engine's own (`shaders.rs`). The two lines below are the shader's, and
-        // the closure is those two lines transcribed: if either is edited the
-        // `contains` fails, and if the engine's curve is edited the loop does.
+        // The range is the engine's own (`shaders.rs`). The two lines below
+        // are the shader's, and the closure is those two transcribed: if
+        // either is edited the `contains` fails, and if the engine's curve is
+        // edited the loop does.
         assert!(shader.contains("let t = (cavity_byte - 128.0) / 127.0;"));
         assert!(
             shader.contains(

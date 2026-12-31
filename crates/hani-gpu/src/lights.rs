@@ -81,7 +81,9 @@ use glam::{Mat4, Vec3};
 use crate::matcap;
 
 /// The most lights a rig has. The shader runs over all four every pixel, a
-/// light that is off having no colour; no loop runs over more.
+/// light that is off having no colour; no loop runs over more. More than
+/// four would want another shape for [`LightBlock`]'s `wrap` and `falloff`,
+/// which are one vector each.
 pub const MAX_LIGHTS: usize = 4;
 
 /// The smallest GGX alpha (the square of the roughness) a light's highlight
