@@ -503,8 +503,9 @@ as it was. A number typed and not entered is not in use yet.
     or a bead of 512 voxels or fewer, leaves no crumbs: what the cut
     does not take of it stays.
 - **Part**, in Transform (**C**, or its button on the rail), parts a body
-  and takes nothing away but such crumbs, on either side. Choose **Ring**
-  or **Line** on the bar over the view or in PART:
+  and takes nothing away but such crumbs, on either side, and none with a
+  key in it. Choose **Ring** or **Line** on the bar over the view or in
+  PART:
   - with **Ring**, drag a ring round an arm, a head or a spur; a cut is
     fitted at its narrowest place and drawn as a band on the surface.
     Drag its handles to slide and tilt it, and the points on the band to

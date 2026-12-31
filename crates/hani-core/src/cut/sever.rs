@@ -1109,8 +1109,9 @@ impl TakingApart {
                     if piece_in_front { (&mut rest, &mut piece) } else { (&mut piece, &mut rest) };
                 put_keys(first, second, keys, volume.voxel_size());
                 if goes_on(told) {
-                    drop_crumbs(&mut piece, Before::Body(volume), told);
-                    drop_crumbs(&mut rest, Before::Body(volume), told);
+                    let before = Before::Body(volume, keys);
+                    drop_crumbs(&mut piece, before, told);
+                    drop_crumbs(&mut rest, before, told);
                 }
                 (*piece, *rest)
             }

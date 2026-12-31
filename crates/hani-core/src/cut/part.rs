@@ -581,6 +581,12 @@ impl Key {
         both.max(Vec2::ZERO).length() + both.max_element().min(0.0) - round
     }
 
+    /// Whether a point is in the key, or no more than a voxel from the hole it
+    /// goes into: a solid voxel that is has the key on its own piece.
+    pub(super) fn is_beside(&self, at: Vec3, voxel: f32) -> bool {
+        self.solid(at, voxel) - self.clearance_mm <= voxel
+    }
+
     /// The box of world space the key and its clearance can reach.
     fn bounds(&self, voxel: f32) -> (Vec3, Vec3) {
         let reach = (self.radius_mm * self.shape.reach()).max(self.depth_mm)
@@ -819,8 +825,9 @@ impl Volume {
         let mut second = half(reversed);
         put_keys(&mut first, &mut second, &plan.keys, voxel);
         if goes_on(told) {
-            drop_crumbs(&mut first, Before::Body(self), told);
-            drop_crumbs(&mut second, Before::Body(self), told);
+            let before = Before::Body(self, &plan.keys);
+            drop_crumbs(&mut first, before, told);
+            drop_crumbs(&mut second, before, told);
         }
         (first, second)
     }
