@@ -99,7 +99,7 @@ impl Hani {
         // `app/references.rs`.
         self.adopt_references(hani_core::reference::References::default());
         self.unsaved = false;
-        self.status = String::new();
+        self.status = Status::default();
         self.rebuild_everything();
         // After the rebuild, which sizes a Dynamic brush to the new model.
         self.refresh_overlay();
@@ -331,10 +331,10 @@ impl Hani {
             // Said out loud rather than fixed silently: the view really is not
             // the one the file asked for, and a user who had framed a detail
             // deliberately should be told why it moved.
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "{}. The saved view could not see the model, so it was re-framed",
                 self.status
-            );
+            ));
         }
 
         self.camera = camera;
@@ -369,8 +369,12 @@ impl Hani {
     /// version one: a truncated or corrupt crash net is equally worth keeping,
     /// since it is the only copy of something and this application cannot say
     /// what a later build or a hex editor will make of it.
-    pub(super) fn settle_net_at_start(&mut self) -> Option<String> {
-        let folder = self.net.written()?.parent()?.to_path_buf();
+    pub(super) fn settle_net_at_start(&mut self) -> Status {
+        let Some(folder) =
+            self.net.written().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf)
+        else {
+            return Status::default();
+        };
         // No name is this session's yet.
         let settled = super::net::settle(
             &folder,
@@ -421,8 +425,8 @@ impl Hani {
                     NotOpened::NoRoom { .. } => {
                         let said = std::mem::take(&mut self.status);
                         self.status = match self.net.passed_over(&path) {
-                            Some(next) => format!("{said}; {next} is next in File > Recover"),
-                            None => said_with_what_stands(&said, false, &self.net),
+                            Some(next) => said.and(&format!("; {next} is next in File > Recover")),
+                            None => said.and(&what_stands(false, &self.net)),
                         };
                         return;
                     }
@@ -443,8 +447,11 @@ impl Hani {
         // this session wrote at, which is taken away.
         self.autosave.stop();
         let on = self.net.recovered(offered);
-        self.status =
-            said_with_what_stands("recovered the autosave; save it somewhere", on, &self.net);
+        self.status = Status::told(said_with_what_stands(
+            "recovered the autosave; save it somewhere",
+            on,
+            &self.net,
+        ));
     }
 
     /// Put away the net offered, unopened (issue 558): kept under one name
@@ -466,7 +473,7 @@ impl Hani {
             Found::Reads => {}
             Found::Nothing => {}
             Found::Refused(why) => {
-                self.status = why.words();
+                self.status = Status::refused(why.words());
                 drop(offered);
                 self.settle_refused_net(&path, Found::Refused(why));
                 return;
@@ -479,13 +486,15 @@ impl Hani {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
-                self.status =
-                    format!("could not discard {}: {error}", crate::files::shown_path(&path));
+                self.status = Status::refused(format!(
+                    "could not discard {}: {error}",
+                    crate::files::shown_path(&path)
+                ));
                 return;
             }
         }
         let on = self.net.discarded(offered);
-        self.status = said_with_what_stands("discarded the autosave", on, &self.net);
+        self.status = Status::told(said_with_what_stands("discarded the autosave", on, &self.net));
     }
 
     /// Settle the nets again once the net at `path`, given to Recover or
@@ -495,7 +504,7 @@ impl Hani {
         let Some(folder) = path.parent() else { return };
         let said = self
             .settle_the_nets(folder, |at| if at == path { found } else { super::net::look(at) });
-        self.status.push_str(&said);
+        self.status = self.status.and(&said);
     }
 
     /// Settle the nets in `folder` once more, this session's own staying its
@@ -519,7 +528,8 @@ impl Hani {
         self.net.read()?;
         let offered = self.net.claim_offered();
         if offered.is_none() {
-            self.status = said_with_what_stands(super::net::ANOTHERS, false, &self.net);
+            self.status =
+                Status::refused(said_with_what_stands(super::net::ANOTHERS, false, &self.net));
         }
         offered
     }
@@ -540,7 +550,10 @@ impl Hani {
         let (mut reader, length) = match crate::files::open(path) {
             Ok(file) => file,
             Err(error) => {
-                self.status = format!("could not open {}: {error}", crate::files::shown_path(path));
+                self.status = Status::refused(format!(
+                    "could not open {}: {error}",
+                    crate::files::shown_path(path)
+                ));
                 // A file that has been moved or deleted since it was last used,
                 // or whose name is a folder's now, should stop being offered.
                 // One that is there and will not open may open yet.
@@ -573,7 +586,10 @@ impl Hani {
             let no_room = refused.limit();
             let in_hand = no_room.map_or(0, |_| self.charged());
             let why = refused.words_beside(in_hand);
-            self.status = format!("could not read {}: {why}", crate::files::shown_path(path));
+            self.status = Status::refused(format!(
+                "could not read {}: {why}",
+                crate::files::shown_path(path)
+            ));
             if let Some(limit) = no_room {
                 return NotOpened::NoRoom { limit };
             }
@@ -598,7 +614,7 @@ impl Hani {
         // the title and the recent list, and a mirror plane going off is not
         // visible anywhere else. Same ordering, and same reason, as
         // `select_body`.
-        self.status = format!("opened {}", crate::files::shown_path(path));
+        self.status = Status::told(format!("opened {}", crate::files::shown_path(path)));
         self.apply_view(&state.view);
         // The pictures and the floor. See `app/references.rs`.
         self.adopt_references(state.references);
@@ -679,12 +695,12 @@ impl Hani {
         // An import is unsaved work by definition: there is no `.hani` file
         // holding it, and quitting now would lose the whole thing.
         self.unsaved = true;
-        self.status = format!(
+        self.status = Status::told(format!(
             "imported {}: {}, {:.0} ms",
             crate::files::shown_path(&imported.source),
             imported.report.summary(),
             imported.elapsed_ms,
-        );
+        ));
         log::info!("{}", self.status);
         // Nothing in an STL, OBJ or 3MF says which axis is up, and the two
         // conventions in the world disagree -- so a mesh that arrived lying
@@ -721,12 +737,14 @@ pub(super) enum NotOpened {
 /// `done`, that the autosave came on if it did, and that another net is
 /// offered if one stands.
 fn said_with_what_stands(done: &str, autosave_on: bool, net: &super::net::Net) -> String {
-    let mut said = vec![done.to_string()];
-    if autosave_on {
-        said.push(super::net::ON.to_string());
-    }
-    said.extend(super::net::offered(net));
-    said.join("; ")
+    format!("{done}{}", what_stands(autosave_on, net))
+}
+
+/// What of the crash nets is said after something else: that this session has
+/// one again, and which is offered.
+fn what_stands(autosave_on: bool, net: &super::net::Net) -> String {
+    let on = autosave_on.then(|| super::net::ON.to_string());
+    on.into_iter().chain(super::net::offered(net)).map(|said| format!("; {said}")).collect()
 }
 
 #[cfg(test)]

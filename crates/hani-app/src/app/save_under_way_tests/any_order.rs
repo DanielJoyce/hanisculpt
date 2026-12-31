@@ -348,7 +348,7 @@ fn after(run: &[Does]) -> (Option<PathBuf>, String) {
     it.ends();
     let app = &it.it.app;
     let file = app.project_path.as_ref().map(|path| path.strip_prefix(&*it.it.folder).unwrap());
-    (file.map(Path::to_path_buf), app.status.clone())
+    (file.map(Path::to_path_buf), app.status.to_string())
 }
 
 fn one_thing() -> impl Strategy<Value = Does> {

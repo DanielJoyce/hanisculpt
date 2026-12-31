@@ -52,6 +52,7 @@ use iced::widget::{button, canvas, column, container, row, text};
 use iced::{Alignment, Element, Length, Point};
 
 use super::Hani;
+use super::status::Status;
 use crate::camera::OrbitCamera;
 use crate::message::{MeasureMessage, Message, PointerButton};
 use crate::theme;
@@ -312,7 +313,7 @@ impl Hani {
         let taking = self.measure.armed;
         if taking {
             self.measure_changed(MeasureMessage::Armed(false));
-            self.status = "measure put away".to_string();
+            self.status = Status::told("measure put away");
         }
         taking
     }
@@ -331,19 +332,22 @@ impl Hani {
             return false;
         }
         let Some((_, hit)) = self.pick(pixel) else {
-            self.status = "measure: that is not on the model".to_string();
+            self.status = Status::refused("measure: that is not on the model");
             return true;
         };
         match self.measure.from {
             None => {
                 self.measure.from = Some(hit.position);
-                self.status = "measure: and the second point".to_string();
+                self.status = Status::told("measure: and the second point");
             }
             Some(from) => {
                 self.measure.to = Some(hit.position);
                 self.measure.hover = None;
                 self.measure.armed = false;
-                self.status = format!("measured {}", measured_length(from.distance(hit.position)));
+                self.status = Status::told(format!(
+                    "measured {}",
+                    measured_length(from.distance(hit.position))
+                ));
             }
         }
         true

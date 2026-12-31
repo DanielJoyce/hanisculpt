@@ -686,7 +686,7 @@ fn the_bar_draws_what_an_action_said_over_a_prompt() {
     choose(&mut app, Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud)));
     let prompt = app.prompt().expect("a prompt");
     drag(&mut app, Vector::new(3.0, 0.0));
-    assert_eq!(app.status_line(), (DRAG_FURTHER, false));
+    assert_eq!(app.status_line(), (DRAG_FURTHER, true), "nothing was set down");
     move_to(&mut app, MIDDLE);
     press(&mut app, MIDDLE);
     assert_eq!(app.status_line(), (prompt, false));
@@ -1012,7 +1012,7 @@ proptest! {
             }
         }
         const SAID: &str = "said before the press";
-        app.say(SAID.to_string());
+        app.say(Status::told(SAID));
         prop_assert_eq!(shown(&app), SAID);
         let at = Vector::new(30.0, 30.0);
         move_to(&mut app, at);

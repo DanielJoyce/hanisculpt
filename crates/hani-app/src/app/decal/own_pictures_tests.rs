@@ -195,7 +195,7 @@ fn a_removal_is_whole_whatever_is_missing() {
     send(&mut app, DecalMessage::SlotGiven(0));
     std::fs::remove_file(folder.join("Wolf.png")).unwrap();
     send(&mut app, DecalMessage::Removed);
-    assert_eq!((app.status.as_str(), files(&folder)), ("Wolf removed", vec!["Eagle.png".into()]));
+    assert_eq!((app.status.words(), files(&folder)), ("Wolf removed", vec!["Eagle.png".into()]));
     let list = folder.with_extension("taken");
     assert!(!std::fs::read_to_string(&list).unwrap().contains("Wolf"));
 

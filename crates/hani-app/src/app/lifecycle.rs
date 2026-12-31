@@ -197,7 +197,7 @@ impl Hani {
                 match self.confirm.take() {
                     // In place of "importing ...", which was up till now.
                     Some(PendingAction::ImportRead(_)) => {
-                        self.status = "the mesh was not imported".to_string();
+                        self.status = Status::told("the mesh was not imported");
                     }
                     Some(PendingAction::Restart(_)) => self.say_it_is_in_place(),
                     _ => {}
@@ -267,6 +267,6 @@ impl Hani {
     /// (`app/restart.rs`).
     pub(super) fn update_shows(&mut self, why: String) {
         self.update_failure = Some(why.clone());
-        self.status = why;
+        self.status = Status::refused(why);
     }
 }

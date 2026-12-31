@@ -21,6 +21,7 @@ use iced::widget::{column, row, text};
 use iced::{Element, Task};
 
 use super::Hani;
+use super::status::Status;
 use crate::message::{Message, ReferenceMessage};
 use crate::theme;
 use crate::ui::Field;
@@ -279,7 +280,8 @@ impl Hani {
                 match taken {
                     None => {}
                     Some(Err(error)) => {
-                        self.status = format!("could not read the picture: {error}")
+                        self.status =
+                            Status::refused(format!("could not read the picture: {error}"))
                     }
                     Some(Ok((name, bytes, picture))) => {
                         self.place_reference(onto, name, bytes, picture);
@@ -292,7 +294,8 @@ impl Hani {
                 self.references.planes[plane.index()] = None;
                 self.reference_view.decoded[plane.index()] = None;
                 self.shared.set_reference_picture(plane.index(), None);
-                self.status = format!("removed the {} picture", plane.label().to_lowercase());
+                self.status =
+                    Status::told(format!("removed the {} picture", plane.label().to_lowercase()));
             }
             other => {
                 let Some(reference) = self.references.on_mut(plane) else {
@@ -329,7 +332,7 @@ impl Hani {
         let growth = held(&bytes, Some(&picture)).saturating_sub(self.picture_held(plane));
         if let Some(past) = self.room().past_the_ceiling(growth) {
             let what = format!("the picture {}", crate::files::shown(&name));
-            self.status = super::ceiling::past_words(&what, past);
+            self.status = Status::refused(super::ceiling::past_words(&what, past));
             return;
         }
         self.make_room_to_change(growth);
@@ -351,7 +354,7 @@ impl Hani {
         self.reference_view.decoded[plane.index()] = Some(picture);
         self.unsaved = true;
         let (name, plane) = (crate::files::shown(&name), plane.label().to_lowercase());
-        self.status = format!("{name} on the {plane} plane");
+        self.status = Status::told(format!("{name} on the {plane} plane"));
         self.publish_reference_quads();
     }
 
@@ -378,7 +381,8 @@ impl Hani {
         }
         self.send_the_references();
         if !unreadable.is_empty() {
-            self.status = format!("could not read the reference {}", unreadable.join(", "));
+            self.status =
+                Status::refused(format!("could not read the reference {}", unreadable.join(", ")));
         }
         self.publish_reference_quads();
         self.refresh_overlay();

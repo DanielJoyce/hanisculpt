@@ -22,6 +22,7 @@
 
 use hani_core::{Change, Entry, NodeId, Similarity, Symmetry, SymmetryFrame};
 
+use super::status::Status;
 use super::{BodyInHand, Hani};
 
 impl Hani {
@@ -155,11 +156,11 @@ impl Hani {
         let axis = settings.radial_axis();
         self.set_symmetry(settings.with_radial(1, axis));
         let name = self.doc.node(self.doc.active()).map_or("the body", |node| node.name.as_str());
-        self.status = format!(
+        self.status = Status::refused(format!(
             "radial copies {verb}: the {} axis misses {name}, so every copy would land in empty \
              space",
             axis.label(),
-        );
+        ));
     }
 
     /// Carry each body's frame by the placement the gizmo left it at, and
@@ -192,7 +193,7 @@ impl Hani {
         };
         let name = format!("put the symmetry of {} back in the middle", self.body_name(body));
         self.commit(Entry::new(vec![change]), BodyInHand::Stays, name);
-        self.status = "symmetry: back to the middle of the room".to_string();
+        self.status = Status::told("symmetry: back to the middle of the room");
         // A plane through the middle of the room may miss the body now.
         self.refuse_mirrors_the_body_does_not_straddle("turned off");
     }

@@ -63,6 +63,7 @@ use super::adding::{HUNG_RUNS, Insert, LAID_STEP, laid_takes};
 use super::part_tool::CutDrag;
 use super::shift_smooths::{Begun, Smooths};
 use super::sketch_stroke::stroke_pixels;
+use super::status::Status;
 use crate::sketch::{Shape, Sketch};
 
 /// The centre line of a cable to be set down along a sketch, in the world.
@@ -368,7 +369,7 @@ impl Hani {
         if !self.active_is_drawn() {
             let active = self.doc.active();
             let name = self.doc.node(active).map_or("the active body", |node| node.name.as_str());
-            self.status = format!("no cable: {name} is not shown");
+            self.status = Status::refused(format!("no cable: {name} is not shown"));
             return true;
         }
         match self.cable_line(sketch) {
@@ -376,7 +377,7 @@ impl Hani {
                 self.lay_cable(&points, closed, self.direction_begun(begun))
             }
             Err(why) => {
-                self.status = why.said().to_string();
+                self.status = Status::refused(why.said());
                 true
             }
         }

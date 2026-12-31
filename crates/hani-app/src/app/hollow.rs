@@ -23,6 +23,7 @@ use hani_core::{Change, NodeId, Volume};
 use iced::Element;
 use iced::widget::{column, row};
 
+use super::status::Status;
 use super::{BodyInHand, Hani};
 use crate::message::{HollowMessage, Message};
 use crate::theme;
@@ -86,15 +87,15 @@ impl Hani {
         let shelled = match self.doc.active_volume().shelled(wall) {
             Ok(shelled) => shelled,
             Err(why) => {
-                self.status = format!("{name} not hollowed: {why}");
+                self.status = Status::refused(format!("{name} not hollowed: {why}"));
                 return;
             }
         };
         if self.swap_in(body, shelled, format!("hollowed {name}")) {
-            self.status = format!(
+            self.status = Status::told(format!(
                 "hollowed {name} to a {wall:.2} mm wall ({:.0} ms)",
                 started.elapsed().as_secs_f64() * 1000.0
-            );
+            ));
         }
     }
 
@@ -106,7 +107,7 @@ impl Hani {
         let plate = match self.doc.active_volume().extracted(self.hollow.extract) {
             Ok(plate) => plate,
             Err(why) => {
-                self.status = format!("nothing extracted from {name}: {why}");
+                self.status = Status::refused(format!("nothing extracted from {name}: {why}"));
                 return;
             }
         };
@@ -146,8 +147,9 @@ impl Hani {
         } else {
             return false;
         };
-        self.status =
-            format!("could not add {name}: this document holds {held} {what}, which is the limit");
+        self.status = Status::refused(format!(
+            "could not add {name}: this document holds {held} {what}, which is the limit"
+        ));
         true
     }
 
@@ -172,7 +174,7 @@ impl Hani {
         let was = beside.filter(|_| rest.is_some()).and_then(|id| self.doc.volume(id));
         let growth = becomes.saturating_sub(was.map_or(0, charged));
         if let Some(past) = self.room().past_the_ceiling(growth) {
-            self.status = super::ceiling::past_words(&name, past);
+            self.status = Status::refused(super::ceiling::past_words(&name, past));
             return None;
         }
         self.make_room_to_change(growth);
@@ -209,7 +211,7 @@ impl Hani {
             self.body_picked();
             self.select_body_saying(id, note);
         } else {
-            self.status = note;
+            self.status = Status::told(note);
         }
         let name = format!("added {}", self.body_name(id));
         self.commit(hani_core::Entry::new(changes), BodyInHand::Was(in_hand), name);
