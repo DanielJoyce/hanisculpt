@@ -577,18 +577,14 @@ mod tests {
         // By the body's own pooling and reach, as the wash: with none, or with
         // a ball that rolls into the groove, its floor is no crease, and with a
         // greater one it is.
-        let set: [(fn(&mut Volume), bool); 3] = [
-            (|volume| volume.set_pooling(0.0), true),
-            (|volume| volume.set_pooling_reach(0.25), true),
-            (|volume| volume.set_pooling_reach(1.5), false),
-        ];
-        for (which, (set, is_lit)) in set.into_iter().enumerate() {
+        for (pooling, reach, is_lit) in [(0.0, 1.0, true), (2.25, 0.25, true), (2.25, 1.5, false)] {
             let mut chopped = grooved();
-            set(&mut chopped);
+            chopped.set_pooling(pooling);
+            chopped.set_pooling_reach(reach);
             assert!(chopped.spongechop(&Spongechop { light: Vec3::Y, ..Spongechop::default() }));
             let lit = |voxel| f32::from(layer_at(&chopped, 3, voxel)[3]) / 255.0;
             let in_it = mean(&floor, &lit);
-            assert_eq!(in_it > 0.5, is_lit, "setting {which}: the light covers {in_it}");
+            assert_eq!(in_it > 0.5, is_lit, "{pooling}, {reach} mm: the light covers {in_it}");
         }
     }
 
