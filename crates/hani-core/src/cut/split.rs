@@ -117,7 +117,7 @@ use rustc_hash::FxHashMap;
 
 use super::crumbs::{Before, drop_crumbs, give};
 use crate::apart::{Division, TakingApart, Undivided};
-use crate::body::{Document, GrowthGuard, MAX_BODIES, MAX_NODES, NodeId};
+use crate::body::{Document, GrowthGuard, MAX_BODIES, MAX_NODES, NodeId, Shortfall};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
 use crate::cavity::{DIRECTIONS, face_tables};
 use crate::mask::{MaskField, masked};
@@ -645,6 +645,24 @@ impl SplitPlan {
     }
 }
 
+/// Why a body cannot be split as things stand. The application words it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NotSplit {
+    /// It carries no mask to split along.
+    NoMask,
+    /// The mask covers all of it, so there is nothing on the other side.
+    AllMasked,
+    /// The document holds this many bodies, and a split needs two rows free.
+    NoBodiesLeft { held: usize, most: usize },
+    /// The document holds this many rows, folders with them. Apart from the
+    /// bodies because a folder deleted answers this one.
+    NoRowsLeft { held: usize, most: usize },
+    /// The body and its parts do not fit together. `coarser_mm` is the voxel
+    /// size at which they would, or `None` where that is one nobody is
+    /// offered.
+    TooBig { short: Shortfall, coarser_mm: Option<f32> },
+}
+
 impl Document {
     /// Why this body cannot be split right now, worked out from cached stats
     /// and **without walking a single voxel**.
@@ -659,7 +677,7 @@ impl Document {
     /// debug build a panic out of [`Document::insert_body`] on a real gesture.
     ///
     /// The second is memory, and it is the real one: see the module doc for why
-    /// a split's peak is twice the body it splits. The message names the coarser
+    /// a split's peak is twice the body it splits. The refusal names the coarser
     /// voxel size the document would have to be at, because the established
     /// pattern in this codebase is that a refusal names the size that WOULD
     /// work, and a resample is the only lever there is.
@@ -672,7 +690,7 @@ impl Document {
     ///
     /// `room` is what the application holds the document to, as every other
     /// door is asked against.
-    pub fn split_guard(&self, source: NodeId, room: &GrowthGuard) -> Option<String> {
+    pub fn split_guard(&self, source: NodeId, room: &GrowthGuard) -> Option<NotSplit> {
         let bytes = charged_body(self.volume(source)?).total() as f64;
         if self.rank_cap() == 0 {
             return Some(no_room_for_a_split(self.body_count(), self.node_count()));
@@ -742,27 +760,19 @@ impl Document {
     /// the leaving out of the mask, each one edit away from an out-of-memory
     /// kill on a document with unsaved work, are pinned at the boundary by
     /// a budget stated outright.
-    pub fn split_masked_guard(&self, source: NodeId, room: &GrowthGuard) -> Option<String> {
+    pub fn split_masked_guard(&self, source: NodeId, room: &GrowthGuard) -> Option<NotSplit> {
         let volume = self.volume(source)?;
         if volume.mask().is_free() {
-            return Some(format!("{} carries no mask to split along", self.name_of(source)));
+            return Some(NotSplit::NoMask);
         }
         if volume.mask().protects_everything() {
-            return Some(format!(
-                "the mask covers all of {}, so there is nothing on the other side of it",
-                self.name_of(source)
-            ));
+            return Some(NotSplit::AllMasked);
         }
         if self.rank_cap() == 0 {
             return Some(no_room_for_a_split(self.body_count(), self.node_count()));
         }
         let field = charged_body(volume).without_its_mask() as f64;
         split_refusal(room, 2.0 * field, self.voxel_size())
-    }
-
-    /// One body's name, for a refusal that has to say which body it is about.
-    fn name_of(&self, body: NodeId) -> String {
-        self.node(body).map_or_else(|| "this body".to_string(), |node| node.name.clone())
     }
 }
 
@@ -1229,23 +1239,13 @@ fn emit_brick(
     out
 }
 
-/// Why a document with no row budget left cannot be split, and what to do.
-///
-/// Names whichever of the two ceilings is the one that has run out, because
-/// "you are out of bodies" and "you are out of rows" send a reader to different
-/// remedies: the second can be answered by deleting a folder.
-fn no_room_for_a_split(bodies: usize, nodes: usize) -> String {
-    let (held, ceiling, what) =
-        if MAX_BODIES.saturating_sub(bodies) <= MAX_NODES.saturating_sub(nodes) {
-            (bodies, MAX_BODIES, "bodies")
-        } else {
-            (nodes, MAX_NODES, "rows")
-        };
-    format!(
-        "this document holds {held} of its {ceiling} {what}, and a split holds the source row \
-         while it builds the parts, so it needs two free rows before it can make even two \
-         bodies. Delete or merge a row first"
-    )
+/// Which of the two ceilings on rows has run out.
+fn no_room_for_a_split(bodies: usize, nodes: usize) -> NotSplit {
+    if MAX_BODIES.saturating_sub(bodies) <= MAX_NODES.saturating_sub(nodes) {
+        NotSplit::NoBodiesLeft { held: bodies, most: MAX_BODIES }
+    } else {
+        NotSplit::NoRowsLeft { held: nodes, most: MAX_NODES }
+    }
 }
 
 /// Why a body of `bytes` cannot be split against this guard, and what to do.
@@ -1254,23 +1254,18 @@ fn no_room_for_a_split(bodies: usize, nodes: usize) -> String {
 /// against cannot be reached by building a document -- six gigabytes of
 /// resident bricks is six gigabytes of real allocation -- so the only way to
 /// test the refusal is to state the numbers.
-fn split_refusal(guard: &GrowthGuard, bytes: f64, voxel_size: f32) -> Option<String> {
+fn split_refusal(guard: &GrowthGuard, bytes: f64, voxel_size: f32) -> Option<NotSplit> {
     // Zero vertices asks for the memory ceiling alone, so the mesh pool's
     // headroom is never read.
-    let why = guard.no_room_for_a_copy(bytes, 0.0)?;
-    let (_, workable) = guard.no_room_for(bytes, 0.0)?;
+    let refused = guard.no_room_for(bytes, 0.0)?;
     // `workable` is a LINEAR fraction and a body's cost is a shell over a
     // surface, so a body at that fraction of the size costs what this one costs
     // at `voxel_size / workable`. The same square law the resample guard runs,
     // read the other way round. With next to no room left that is a size nobody
     // is offered, and it is left out.
-    let coarser = voxel_size / workable.max(f32::MIN_POSITIVE);
-    let first = if coarser <= COARSEST_VOXEL_MM {
-        format!(", so resampling to about {coarser:.3} mm first is what would fit")
-    } else {
-        String::new()
-    };
-    Some(format!("{why}. A split holds the original and the parts at the same time{first}"))
+    let coarser = voxel_size / refused.workable.max(f32::MIN_POSITIVE);
+    let coarser_mm = (coarser <= COARSEST_VOXEL_MM).then_some(coarser);
+    Some(NotSplit::TooBig { short: refused.short, coarser_mm })
 }
 
 #[cfg(test)]
@@ -1919,7 +1914,7 @@ mod tests {
                 let why = doc
                     .split_guard(id, &doc.growth_guard(0, MAX_DOCUMENT_BYTES))
                     .expect("a document at the ceiling has to refuse");
-                assert!(why.contains("two free rows"), "the refusal does not say why: {why}");
+                assert_eq!(why, NotSplit::NoBodiesLeft { held, most: MAX_BODIES });
                 assert!(doc.split(plan).is_none(), "a document at the ceiling split anyway");
                 assert_eq!(doc.body_count(), held, "a refused split changed the document");
             } else {
@@ -1936,6 +1931,16 @@ mod tests {
         }
     }
 
+    /// Whichever has fewer left is the one named, and a folder deleted
+    /// answers only the rows.
+    #[test]
+    fn a_split_with_no_rows_names_the_ceiling_that_has_run_out() {
+        let rows = NotSplit::NoRowsLeft { held: MAX_NODES - 1, most: MAX_NODES };
+        assert_eq!(no_room_for_a_split(2, MAX_NODES - 1), rows);
+        let bodies = NotSplit::NoBodiesLeft { held: MAX_BODIES - 1, most: MAX_BODIES };
+        assert_eq!(no_room_for_a_split(MAX_BODIES - 1, MAX_BODIES + 3), bodies);
+    }
+
     #[test]
     fn a_body_too_big_to_hold_twice_is_refused_with_the_size_that_would_fit() {
         // Everything but a gigabyte of the ceiling is already spoken for, and
@@ -1943,12 +1948,14 @@ mod tests {
         let guard = GrowthGuard::of(MAX_VOLUME_BYTES - 1024.0 * 1024.0 * 1024.0, 0.0);
         let wanted = 4.0 * 1024.0 * 1024.0 * 1024.0;
         let why = split_refusal(&guard, wanted, 0.0565).expect("4 GB does not fit in 1 GB");
-        assert!(why.contains("GB of memory"), "the memory ceiling is not named: {why}");
-        assert!(why.contains("6 GB ceiling"), "the ceiling itself is not in the message: {why}");
-        assert!(why.contains("mm first"), "the refusal does not name a voxel size: {why}");
+        let NotSplit::TooBig { short, coarser_mm: Some(coarser) } = why else {
+            panic!("the refusal does not name a voxel size: {why:?}");
+        };
+        let left = 1024.0 * 1024.0 * 1024.0;
+        assert_eq!(short, Shortfall::Memory { needs: wanted, left, ceiling: MAX_VOLUME_BYTES });
         // A quarter of the cost is half the linear size, so the size named has
-        // to be about twice as coarse -- and it must itself be admitted.
-        assert!(why.contains("0.11"), "0.0565 mm should double to about 0.113 mm: {why}");
+        // to be about twice as coarse, and a little over for the margin.
+        assert!((coarser - 0.1165).abs() < 0.0001, "0.0565 mm should double, not {coarser}");
     }
 
     /// With no room left at all no size would fit, and none is named.
@@ -1958,8 +1965,13 @@ mod tests {
         for room in [0.0, 1024.0] {
             let guard = GrowthGuard::of(MAX_VOLUME_BYTES - room, 0.0);
             let why = split_refusal(&guard, wanted, 0.25).expect("there is no room");
-            assert!(why.contains("GB of memory"), "{why}");
-            assert!(why.ends_with("at the same time"), "{why}");
+            assert!(
+                matches!(
+                    why,
+                    NotSplit::TooBig { short: Shortfall::Memory { .. }, coarser_mm: None }
+                ),
+                "{why:?}"
+            );
         }
     }
 
@@ -2228,7 +2240,7 @@ mod tests {
         let why = doc
             .split_masked_guard(id, &doc.growth_guard(0, MAX_DOCUMENT_BYTES))
             .expect("an unmasked body cannot be split by mask");
-        assert!(why.contains("no mask"), "the refusal does not say what is wrong: {why}");
+        assert_eq!(why, NotSplit::NoMask);
 
         let mut volume = Volume::new(VOXEL);
         volume.seed_sphere(Vec3::ZERO, 8.0);
@@ -2238,23 +2250,7 @@ mod tests {
         let why = doc
             .split_masked_guard(id, &doc.growth_guard(0, MAX_DOCUMENT_BYTES))
             .expect("a fully masked body cannot be split by mask");
-        assert!(why.contains("covers all"), "the refusal does not say what is wrong: {why}");
-    }
-
-    /// What a refusal at a realistic scale SAYS, at numbers a fixture cannot
-    /// reach: four gigabytes against one.
-    ///
-    /// This one calls [`split_refusal`] directly and so pins the wording and
-    /// nothing else. The arithmetic that decides WHEN it is reached lives in
-    /// `Document::split_masked_guard` and is pinned by the test below, which
-    /// goes through the guard.
-    #[test]
-    fn a_masked_split_too_big_to_hold_the_field_twice_is_refused_with_a_coarser_voxel() {
-        let guard = GrowthGuard::of(MAX_VOLUME_BYTES - 1024.0 * 1024.0 * 1024.0, 0.0);
-        let field = 2.0 * 1024.0 * 1024.0 * 1024.0;
-        let why = split_refusal(&guard, 2.0 * field, 0.0565).expect("4 GB does not fit in 1 GB");
-        assert!(why.contains("GB of memory"), "the memory ceiling is not named: {why}");
-        assert!(why.contains("mm first"), "the refusal does not name a voxel size: {why}");
+        assert_eq!(why, NotSplit::AllMasked);
     }
 
     /// The prediction is over the FIELD twice and not over the source twice,
@@ -2282,8 +2278,16 @@ mod tests {
         let why = doc
             .split_masked_guard(id, &tight)
             .expect("twice the field does not fit in 1.75 times it");
-        assert!(why.contains("GB of memory"), "the memory ceiling is not named: {why}");
-        assert!(why.contains("mm first"), "the refusal does not name a voxel size: {why}");
+        assert!(
+            matches!(
+                why,
+                NotSplit::TooBig {
+                    short: Shortfall::Memory { needs, .. },
+                    coarser_mm: Some(_)
+                } if needs == 2.0 * field
+            ),
+            "{why:?}"
+        );
 
         let roomy = GrowthGuard::of(MAX_VOLUME_BYTES - 2.0 * field - margin, 0.0);
         assert_eq!(

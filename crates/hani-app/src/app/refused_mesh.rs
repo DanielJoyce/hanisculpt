@@ -11,8 +11,7 @@ use hani_core::import::{
     Extension, ImportError, MAX_INPUT_BYTES, ObjFault, Place, StlFault, ThreeMfFault, ZipFault,
 };
 
-const MIB: f64 = 1024.0 * 1024.0;
-const GIB: f64 = 1024.0 * MIB;
+use super::gigabytes::Gigabytes;
 
 /// The words for a mesh refused, after `could not import: `.
 pub(crate) fn words(error: &ImportError) -> String {
@@ -25,9 +24,9 @@ pub(crate) fn words(error: &ImportError) -> String {
             format!("there is no reader for a .{extension} file")
         }
         ImportError::TooLarge { bytes } => format!(
-            "it is {:.1} GB, over the {:.0} MB import limit",
-            *bytes as f64 / GIB,
-            MAX_INPUT_BYTES as f64 / MIB,
+            "it is {}, over the {:.0} MB import limit",
+            Gigabytes(*bytes as f64),
+            MAX_INPUT_BYTES as f64 / (1024.0 * 1024.0),
         ),
         ImportError::Stl(fault) => stl(fault),
         ImportError::Obj(fault) => obj(fault),
@@ -49,12 +48,12 @@ pub(crate) fn words(error: &ImportError) -> String {
         }
         ImportError::TooThin => "it is too thin at this size: nothing would be left of it".into(),
         ImportError::TooFine { extent, voxel_mm, bytes, workable_mm } => format!(
-            "it is {:.0} x {:.0} x {:.0} mm, which at {voxel_mm:.3} mm would need about {:.1} GB: \
+            "it is {:.0} x {:.0} x {:.0} mm, which at {voxel_mm:.3} mm would need about {}: \
              resample to {workable_mm:.3} mm or coarser first",
             extent.x,
             extent.y,
             extent.z,
-            bytes / GIB,
+            Gigabytes(*bytes),
         ),
     }
 }
@@ -181,10 +180,10 @@ fn zip(fault: &ZipFault) -> String {
         }
         ZipFault::FewerEntries => "its ZIP directory has fewer entries than it says".into(),
         ZipFault::UnpacksToTooMuch { bytes, limit } => format!(
-            "it declares that it unpacks to {:.1} GB, over the {:.0} GB limit: either it is \
+            "it declares that it unpacks to {}, over the {:.0} limit: either it is \
              corrupt or it is built to exhaust memory",
-            *bytes as f64 / GIB,
-            *limit as f64 / GIB,
+            Gigabytes(*bytes as f64),
+            Gigabytes(*limit as f64),
         ),
         ZipFault::NoFileHeader { name } => {
             format!("the entry for `{name}` does not point at a file header")
@@ -234,7 +233,7 @@ mod tests {
             (ImportError::NoSize, "the mesh has no size in any direction".into()),
             (ImportError::NotEnclosed, "there is no enclosed volume in it, only an open surface".into()),
             (ImportError::TooThin, "it is too thin at this size: nothing would be left of it".into()),
-            (ImportError::TooFine { extent: glam::Vec3::new(10.0, 20.0, 30.0), voxel_mm: 0.05, bytes: 2.5 * GIB, workable_mm: 0.125 }, "it is 10 x 20 x 30 mm, which at 0.050 mm would need about 2.5 GB: resample to 0.125 mm or coarser first".into()),
+            (ImportError::TooFine { extent: glam::Vec3::new(10.0, 20.0, 30.0), voxel_mm: 0.05, bytes: 2.5 * 1024.0 * 1024.0 * 1024.0, workable_mm: 0.125 }, "it is 10 x 20 x 30 mm, which at 0.050 mm would need about 2.5 GB: resample to 0.125 mm or coarser first".into()),
             (StlFault::NeitherKind.into(), "it is neither a binary STL of the declared size nor valid text".into()),
             (StlFault::BadVertex { line: 7 }.into(), "line 7: bad vertex".into()),
             (StlFault::EndsInATriangle { corners: 2 }.into(), "it ends part way through a triangle, with 2 of 3 corners".into()),

@@ -272,6 +272,10 @@ mod refused_project;
 pub(crate) mod refused_mesh;
 // And for a tool that did nothing. See `app/refused_tools.rs`.
 mod refused_tools;
+// And for want of room, and of a split. See `app/refused_room.rs`.
+mod refused_room;
+// A count of bytes, as the memory ceiling is quoted.
+mod gigabytes;
 // What the guards of `update` ask of a message, for every message, in one
 // place. See `app/message_class.rs`.
 mod message_class;

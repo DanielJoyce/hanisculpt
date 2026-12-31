@@ -170,26 +170,6 @@ pub enum MaskRecipe {
 }
 
 impl MaskRecipe {
-    /// The verb as it reads inside a refusal, which is a lower-case sentence.
-    pub fn verb(self) -> &'static str {
-        match self {
-            MaskRecipe::Cavity { .. } => "mask by cavity",
-            MaskRecipe::Smoothness { .. } => "mask by smoothness",
-            MaskRecipe::Thickness { .. } => "mask by thickness",
-            MaskRecipe::Halfspace { .. } => "mask that half",
-        }
-    }
-
-    /// What the status line says once it has run.
-    pub fn done(self) -> &'static str {
-        match self {
-            MaskRecipe::Cavity { .. } => "masked the cavities",
-            MaskRecipe::Smoothness { .. } => "masked the smooth areas",
-            MaskRecipe::Thickness { .. } => "masked the thin material",
-            MaskRecipe::Halfspace { .. } => "masked that half",
-        }
-    }
-
     /// Whether this recipe needs a copy of the field to run.
     ///
     /// Only the thickness walk does, and it is the difference between a

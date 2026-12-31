@@ -4,6 +4,7 @@
 //! keeps, open, import, save and its check, export and the slicer. Moved
 //! out of `app.rs` (issue 189).
 
+use super::gigabytes::Gigabytes;
 use super::read_room::ReadRoom;
 use super::tool_own::Comes;
 use super::*;
@@ -625,8 +626,8 @@ impl Hani {
                 "could not import {}: it comes to about {}, past the {:.0} memory ceiling, until \
                  it is smaller{}",
                 crate::files::shown_path(&imported.source),
-                hani_core::Gigabytes::rounded_up(bytes as f64),
-                hani_core::Gigabytes(self.ceiling as f64),
+                Gigabytes::rounded_up(bytes as f64),
+                Gigabytes(self.ceiling as f64),
                 super::ceiling::OR_RAISED,
             )
         })
