@@ -8470,9 +8470,41 @@ read a row at a time and the blend was inlined.
 paint, and together they took nothing off that shows: 1161 ms on paint over the
 stroke against 1127.
 
-**The aim of issue 238, 5 ms a frame, is not met.** What is left is the films'
-own arithmetic, about half of it the crease of a voxel and half its blend. The
-browser has one thread and was not measured.
+What was left then of a frame of Draw was the films' own arithmetic, about half
+of it the crease of a voxel and half its blend. The browser has one thread and
+was not measured.
+
+**Taken again on 2026-12-31**, at 3cfc4407, release, 4 cores and no graphics
+card. The aim of issue 238 is 5 ms a frame at the most on the relief, or on
+putting a film together again. `shape_costs` with `HANI_SHAPE_ROUND_THREE=1`, on
+its figure of 30 mm at 0.1 mm a voxel, three runs, load 2 to 3, after a local
+sculpt stroke over a wash:
+
+| | When the ticket was opened, 12 threads | 2026-12-31, 4 cores |
+|---|---:|---:|
+| On the relief, the longest frame | not kept | 0.16 to 0.21 ms |
+| Putting the wash together again, the longest frame | 17.5 ms | 3.5 to 4.6 ms |
+| The wash is whole again, after the stroke's end | 1010 ms | 703 to 733 ms |
+
+A frame of a stroke, by `what_a_stroke_on_paint_costs`. With no project named it
+now strokes a figure of its own (`testing::painted_figure`): 75 mm at 0.25 mm a
+voxel, 145 dense bricks, a light coat, two washes and a glaze. It is a smaller
+model than the project of the table above, so that the two tables are not a
+before and an after. The middle of five runs, and their span, load 2 to 3, a 3 mm
+brush, ms a frame:
+
+| | Frame, median | On paint, median | Longest frame |
+|---|---:|---:|---:|
+| Draw, as it is | 5.1 (5.0 to 7.4) | 3.0 (3.0 to 4.5) | 31 (30 to 42) |
+| Draw, films hidden | 3.3 (3.0 to 4.3) | 1.4 (1.3 to 1.7) | 18 (17 to 22) |
+| Draw, no paint | 1.4 (1.2 to 1.7) | 0 | 12 (11 to 16) |
+| Smooth, as it is | 13.0 (12.9 to 15.4) | 3.8 (3.4 to 4.2) | 135 (118 to 144) |
+| Smooth, films hidden | 11.1 (10.9 to 12.3) | 1.6 (1.6 to 1.8) | 114 (105 to 123) |
+
+**Tried and left out:** putting a film together, while the stroke is down, only at
+the voxels a mesh reads, 36 in a hundred of them (counted), took a frame of Draw
+from 5.1 to 4.4 ms and Smooth from 13.0 to 12.3, which was too little for a second
+way for a film to be put together.
 
 ### What is behind the side a stamp is on (issues 706 and 773, 2026-12-29)
 
