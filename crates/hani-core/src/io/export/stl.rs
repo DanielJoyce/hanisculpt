@@ -40,7 +40,7 @@ pub fn write(mesh: &ExportMesh, out: &mut impl Write) -> io::Result<()> {
 /// finding out that eleven bodies arrived as one after slicing is worse than
 /// being told here.
 ///
-/// A single body writes byte for byte what [`write`] has always written, which
+/// A single body writes byte for byte what [`write()`] has always written, which
 /// is what makes this refactor checkable: there is no per-body furniture to
 /// leak into the one-body case, because there is no per-body furniture at all.
 pub fn write_all(bodies: &[(&str, &ExportMesh)], out: &mut impl Write) -> io::Result<()> {

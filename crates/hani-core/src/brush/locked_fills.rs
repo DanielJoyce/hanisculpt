@@ -48,7 +48,7 @@ fn blocks_of<V: Copy + PartialEq>(voxels: &[V; BRICK_VOXELS], read: impl Fn(V) -
 /// The warp resamples from the copy, so what a voxel ends up holding is decided
 /// by the copy and not by the volume being written. Answering "was everything
 /// this brick could pull from already the same value" needs the copy classified
-/// the way [`Volume::edit_voxels_where`] classifies the volume, and it is
+/// the way [`crate::Volume::edit_voxels_where`] classifies the volume, and it is
 /// classified once per lock rather than once per pointer event.
 ///
 /// And of a brick that held more than one, which of its blocks did not. The
@@ -245,7 +245,7 @@ impl<V: Copy + PartialEq + Send + Sync + 'static> LockedFills<V> {
     /// exact whenever the differing bricks all lie on one side -- the usual
     /// case, because what makes one differ is the surface passing through it.
     ///
-    /// [`Volume::edit_voxels_where`] answers the same question for the brushes
+    /// [`crate::Volume::edit_voxels_where`] answers the same question for the brushes
     /// that read the volume they write. This is the version for a warp, and it
     /// differs in the two ways that matter: the grid is the locked copy rather
     /// than the volume, and the reach is a box offset along the drag rather

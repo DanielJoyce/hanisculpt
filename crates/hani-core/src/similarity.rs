@@ -13,7 +13,7 @@
 //!
 //! is EXACTLY the signed distance field of the transformed solid, not an
 //! approximation of it. Every step of the engine downstream -- the sphere
-//! trace in [`crate::raycast`], the surface nets in [`crate::mesh`], the
+//! trace in [`crate::raycast()`], the surface nets in [`crate::mesh`], the
 //! curvature the brushes read -- assumes it is looking at a distance field, and
 //! a map outside this group hands them something that merely has the right zero
 //! set.

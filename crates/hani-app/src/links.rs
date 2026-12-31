@@ -98,8 +98,8 @@ pub(crate) fn may_be_opened(link: &str) -> bool {
 /// second one to audit for the sake of one command.
 ///
 /// Under test nothing is opened: the link is written down for the test to
-/// ask for ([`opened`]), and the answer is the one the test set
-/// ([`opener_answers`]). So whatever opens a link is a seam a test can ask,
+/// ask for (`opened`), and the answer is the one the test set
+/// (`opener_answers`). So whatever opens a link is a seam a test can ask,
 /// and no test opens a browser on whoever runs the suite.
 ///
 /// Not opened, and the link is one it may open: why, with the address to go
