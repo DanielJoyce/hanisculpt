@@ -57,6 +57,7 @@ pub(super) fn open(app: &mut Hani, card: TopCard) -> bool {
         TopCard::Shortcuts => app.page = Some(Page::Shortcuts),
         TopCard::Help => app.page = Some(Page::Help),
         TopCard::About => app.page = Some(Page::About),
+        TopCard::Licence => app.page = Some(Page::Licence),
         TopCard::Shelf => app.page = Some(Page::Shelf),
         TopCard::Preferences => app.page = Some(Page::Preferences),
         TopCard::Designer => update(app, Message::Designer(DesignerMessage::New)),
@@ -132,7 +133,7 @@ fn the_question_of_a_quit_or_a_restart_is_over_every_other_card() {
             assert_eq!(app.device_buttons(), does, "{case}: a button under the card");
         }
     }
-    assert_eq!(opened, 26, "cards that were opened");
+    assert_eq!(opened, 28, "cards that were opened");
 }
 
 /// So it is over a snip, however far that has come, and the snip is there
