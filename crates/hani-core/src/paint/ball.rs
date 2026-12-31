@@ -1800,7 +1800,8 @@ mod tests {
     /// The flat 0.4 mm and more off a fine line has nothing for a drybrush to
     /// catch: at voxels that are and are not a round share of the ball's
     /// lattice, by lines of three widths, one alone and in a row, on a level
-    /// slab and a tilted one. Up to 0.4 is nothing to a drybrush as it comes.
+    /// slab and a tilted one. At 0.4 a drybrush as it comes lays 0.09
+    /// on average.
     /// A few places read more, as they did before the depth was carried half
     /// way: what each case then read by its worst ball is its bound, with a
     /// tenth over.

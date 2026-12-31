@@ -1894,9 +1894,11 @@ A dome, close tubes and fine lines, before above and after below;
   squares, where nought is true, and at most 0.034 after.
 * **What is left is taken off for a film and a sponge alone.** `ROUND_SLACK`,
   0.04 of the lattice's spacing, comes off the depth they read. A drybrush
-  reads it with the slack left in (`Rolled::touch_mm`), and so does what says
-  whether a convexity counts: with it off, a drybrush of 8 mm painted the flat
-  beside a line. A wash is a little lighter on round forms for both.
+  reads it with no slack taken off (`Rolled::touch_mm`), and so does what says
+  whether a convexity counts: with it taken off, a drybrush of 8 mm painted the
+  flat beside a line. A wash is a little lighter for both on round forms, and in
+  shallow crevices: by up to a third at 4 mm of reach (0.30 to 0.21), and by
+  0.02 at most at 1 mm (the review of pull request 897).
 * Tried and dropped: crests read by a stencil half as long, for forms closer
   together than the brush and the lips of fine lines. It painted the flat
   beside a line at some size of voxel whatever its limits; issue 239 has what
@@ -1914,7 +1916,10 @@ voxels at the surface, by how much of 255 each moved, measured):
 | A sponge of 2, 4 and 8 mm | none, 2.0, 12.8 % | none, none, 0.4 % |
 
 Not done: a drybrush of 4 mm still leaves a faint pattern on a dome, and one
-of 8 mm a few dark spots. The tops of forms that lie closer together than a
+of 8 mm a few dark spots. The largest sponges leave light patches: at a voxel
+of 0.25 one of 20 mm lays over 0.05 less than its middle on 15 % of a dome of
+10 mm, where it was 25, and on 21 % of one of 6 mm, where it was 7 (the same
+review). The tops of forms that lie closer together than a
 large brush, and the lips of fine lines, are caught as they were (issue 239).
 The middle of a flat top is nowhere near an edge to a brush narrower than it,
 and a drybrush leaves it, where a real one would touch it; that wants another
