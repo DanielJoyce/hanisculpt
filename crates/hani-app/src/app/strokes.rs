@@ -349,7 +349,7 @@ impl Hani {
     /// brush looks broken. The mask was very possibly painted minutes ago, or on
     /// another body, so there is nothing under the cursor for the user to
     /// connect it to. The cut has the same line for the same reason; see
-    /// `finish_cut`.
+    /// `put_cut_in_place`.
     ///
     /// Answered at the press only, from the ONE voxel under the cursor, and
     /// both halves are the point: a per-stamp check would be a map probe in the
@@ -535,12 +535,8 @@ impl Hani {
                 stroke.smooth_symmetric(volume, &brush, &stamp, symmetry, MIRROR_CENTRE);
                 continue;
             }
-            // A loaded brush is upstream's stamp, reached through the coat;
-            // a drybrush or a sponge is the same stamp asked one more
-            // question per voxel. See `app/paints.rs`.
-            let coat = self.coat_for(centre, start && index == 0);
             // A stamp of the colour brush. See `app/painting.rs`.
-            self.lay_colour(&brush, &stamp, coat, direction, start && index == 0);
+            self.lay_colour(&brush, &stamp, direction, start && index == 0);
         }
 
         self.perf.stamps = self.stamp_centres.len();

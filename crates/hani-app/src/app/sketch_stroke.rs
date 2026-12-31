@@ -113,6 +113,9 @@ pub(super) fn stroke_pixels(line: &[Vec2], closed: bool) -> Vec<Vec2> {
     out
 }
 
+/// The strip's first choice, which is no sketch.
+pub(super) const DRAWN_TIP: &str = "As the pointer goes, laid as it is drawn";
+
 impl Hani {
     /// Whether the brush in hand lays a run of stamps along a stroke, so
     /// that a line can be stroked: the Stroke strip can be pressed. The
@@ -261,7 +264,7 @@ impl Hani {
         let shape = self.sketch.stroke_shape;
         let cable = self.cable_in_hand();
         let offered = self.stroke_offer().shapes;
-        let choices = std::iter::once((None, "Drawn", "The brush as the pointer draws it")).chain(
+        let choices = std::iter::once((None, "Drawn", DRAWN_TIP)).chain(
             offered.iter().map(move |&each| (Some(each), each.name(), stroke_tip(each, cable))),
         );
         let strip = crate::ui::segmented_unless(

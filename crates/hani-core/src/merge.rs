@@ -58,7 +58,7 @@
 //! argmin's mask.** Protection is a veto and vetoes union; a rule that let the
 //! incoming body win would let an unmasked source strip protection along the
 //! exact seam the merge just created. That half is live -- see the end of
-//! [`Volume::union_from`] -- and, like the field and paint halves, it is in
+//! [`Volume::union_telling`] -- and, like the field and paint halves, it is in
 //! the undo entry: `union_max_from` hands back the bricks it overwrote, and
 //! `Volume::union_mask_from` records them (issue 424).
 
@@ -211,9 +211,9 @@ impl Volume {
         self.union_telling(other, None).written
     }
 
-    /// [`Volume::union_from`], told to `steps` in [`UNION_STEPS`], with the
-    /// layers it added. Stopped, it leaves a union half made, in a stroke
-    /// still open.
+    /// The union of another volume into this one, told to `steps` in
+    /// [`UNION_STEPS`], with the layers it added. Stopped, it leaves a union
+    /// half made, in a stroke still open.
     pub(crate) fn union_telling(&mut self, other: &Volume, steps: Option<&Steps<'_>>) -> Union {
         assert_eq!(
             self.voxel_size(),
@@ -332,12 +332,6 @@ pub enum MergeTarget {
 /// [`crate::DEFAULT_RECLAIM_BUDGET`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MergePlan {
-    /// The body that will be consumed.
-    pub source: NodeId,
-    /// The body it will be merged into.
-    pub target: NodeId,
-    /// Bricks of the target the merge will write.
-    pub bricks: usize,
     /// What the `Change::Bricks` half will hold: the prior contents of every
     /// brick the merge writes.
     ///
@@ -366,8 +360,6 @@ impl MergePlan {
 
 /// What one merge down did.
 pub struct MergeOutcome {
-    /// The body that survived and now holds both fields.
-    pub target: NodeId,
     /// Bricks of the target that were written. Zero when the source was already
     /// inside the target's material everywhere, which is a real outcome and not
     /// a failure.
@@ -432,15 +424,15 @@ impl Document {
 
         // Across the cores: what a brick would be kept as takes a read of it.
         let coords: Vec<BrickCoord> = from.brick_coords().collect();
-        let (bricks, stroke_bytes) = coords
+        let stroke_bytes = coords
             .par_iter()
             .map(|coord| (into.brick(*coord), from.brick(*coord)))
             .filter(|(prior, other)| fold(*prior, *other) != Fold::Keeps)
-            .map(|(prior, _)| (1, predicted_prior_bytes(prior)))
-            .reduce(|| (0, 0), |one, other| (one.0 + other.0, one.1 + other.1));
+            .map(|(prior, _)| predicted_prior_bytes(prior))
+            .sum();
 
         let reclaim_bytes = self.node(source).map_or(0, removed_node_bytes);
-        Some(MergePlan { source, target, bricks, stroke_bytes, reclaim_bytes })
+        Some(MergePlan { stroke_bytes, reclaim_bytes })
     }
 
     /// Merge one body down into the body below it, as one undoable gesture.
@@ -528,7 +520,7 @@ impl Document {
             self.set_active(target);
         }
         let entry = Entry::new(changes).with_hand_from(in_hand, self);
-        Some((MergeOutcome { target, bricks, entry }, taken))
+        Some((MergeOutcome { bricks, entry }, taken))
     }
 }
 
@@ -781,8 +773,8 @@ mod tests {
 
     /// The same rule read the other way round, and this is the direction that
     /// depends on the call: the protection has to ARRIVE in a target that had
-    /// none, so deleting the `union_max_from` at the end of
-    /// [`Volume::union_from`] fails here.
+    /// none, so deleting the `union_mask_from` at the end of
+    /// [`Volume::union_telling`] fails here.
     ///
     /// The test above cannot see that deletion. It masks the TARGET and asserts
     /// the target is still masked, which is true of a merge that never touches
@@ -1120,9 +1112,8 @@ mod tests {
     #[test]
     fn a_merge_consumes_the_source_and_leaves_the_target_selected_where_it_stood() {
         let (mut doc, upper, lower) = two_balls();
-        let outcome = doc.merge_down(upper).expect("there is a body below");
+        doc.merge_down(upper).expect("there is a body below");
 
-        assert_eq!(outcome.target, lower);
         assert_eq!(doc.body_count(), 1, "the source was not consumed");
         assert!(doc.node(upper).is_none(), "the source row is still in the document");
         assert_eq!(doc.index_of(lower), Some(0), "the result did not land where the source stood");
@@ -1171,13 +1162,11 @@ mod tests {
         {
             let mut doc = Document::from_volume(ball(Vec3::ZERO, 8.0));
             let upper = doc.active();
-            let lower = doc.add_body("Lower", ball(offset, 8.0));
+            doc.add_body("Lower", ball(offset, 8.0));
 
             let plan = doc.merge_plan(upper).expect("there is a body below");
-            assert_eq!(plan.target, lower);
             let outcome = doc.merge_down(upper).expect("there is a body below");
 
-            assert_eq!(plan.bricks, outcome.bricks, "{what}: the brick count was mispredicted");
             assert_eq!(
                 plan.stroke_bytes,
                 outcome.entry.stroke_bytes(),
@@ -1205,12 +1194,13 @@ mod tests {
         doc.add_body("Lower", ball(Vec3::new(64.0, 0.0, 0.0), 8.0));
 
         let plan = doc.merge_plan(upper).expect("there is a body below");
-        assert!(plan.bricks > 0, "the fixture merges nothing");
+        let outcome = doc.merge_down(upper).expect("there is a body below");
+        assert!(outcome.bricks > 0, "the fixture merges nothing");
         assert_eq!(
             plan.stroke_bytes,
-            plan.bricks * prior_bytes(&(BrickCoord(IVec3::ZERO), None::<crate::brick::Stored>)),
+            outcome.bricks * prior_bytes(&(BrickCoord(IVec3::ZERO), None::<crate::brick::Stored>)),
             "a disjoint merge recorded brick CONTENTS over {} bricks",
-            plan.bricks
+            outcome.bricks
         );
     }
 
@@ -1292,16 +1282,14 @@ mod tests {
         for (offset, what) in [(SEPARATE, "separate"), (TOGETHER, "overlapping")] {
             let (mut doc, upper, _) = two_balls_at(offset);
             let before = fingerprint(&doc);
-            let plan = doc.merge_plan(upper).expect("there is a body below");
-
             let outcome = doc.merge_down(upper).expect("there is a body below");
             assert_ne!(fingerprint(&doc), before, "{what}: the merge changed nothing to undo");
 
             // A recorded brick with no contents is one map entry; anything more
             // is a real prior array. So this says "the priors are dense" without
             // reaching into the entry.
-            let pointers_only =
-                plan.bricks * prior_bytes(&(BrickCoord(IVec3::ZERO), None::<crate::brick::Stored>));
+            let pointers_only = outcome.bricks
+                * prior_bytes(&(BrickCoord(IVec3::ZERO), None::<crate::brick::Stored>));
             assert_eq!(
                 outcome.entry.stroke_bytes() > pointers_only,
                 offset == TOGETHER,

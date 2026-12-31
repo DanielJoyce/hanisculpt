@@ -240,8 +240,7 @@ mod tests {
     /// beside it (issue 477).
     #[test]
     fn a_list_that_cannot_be_written_leaves_the_kept_one_whole() {
-        let directory = crate::paths::test_root().join("recent-fails");
-        std::fs::create_dir_all(&directory).unwrap();
+        let directory = hani_core::testing::Scratch::new("recent-fails");
         let file = directory.join("recent");
         let mut recent = Recent::load_from(Some(file.clone()));
         recent.record(&absolute("one.hani"));
@@ -252,7 +251,6 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), kept, "a failed write changed the list kept");
         drop(blocked);
         assert_eq!(crate::files::parts_in(&directory), Vec::<String>::new());
-        std::fs::remove_dir_all(&directory).ok();
     }
 
     /// A list with nowhere to write must not panic or invent a location. This

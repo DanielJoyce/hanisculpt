@@ -439,8 +439,8 @@ fn the_mean_under_a_twin_is_the_mean_under_the_stamp() {
         let means: Vec<Film> = Symmetry::X
             .twins(about * voxel)
             .stamps(&stamp)
-            .map(|(flip, twin)| {
-                let asks = Asks::of(&stamp, &twin, flip, voxel);
+            .map(|twin| {
+                let asks = Asks::of(&stamp, &twin, voxel);
                 let pressed = Pressed::new(&volume, &brush, &twin, &asks, &mut Default::default());
                 volume.mean_paint_under(&brush, &twin, &asks, &pressed, false).expect("paint")
             })

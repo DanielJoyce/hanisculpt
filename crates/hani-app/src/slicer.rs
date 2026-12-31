@@ -44,7 +44,7 @@ const ORCA_FLATPAK_IDS: [&str; 2] = ["com.orcaslicer.OrcaSlicer", "io.github.sof
 /// machine it runs on.** The search asked for `HOME` and the rest itself, so
 /// what a test of an export wrote, and whether the tests of the search asked
 /// anything at all, went by what the developer had installed (issue 318). A
-/// test build's `Places` has [`Roots::under`] a folder of the test's own.
+/// test build's `Places` has `Roots::under` a folder of the test's own.
 ///
 /// The one with nothing in it finds nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -834,9 +834,8 @@ pub(crate) fn open(slicer: &Path, model: &Path) -> Result<(), String> {
         return Err(format!("{extension} is not a model this can hand over"));
     }
 
-    std::process::Command::new(slicer)
-        .arg(model)
-        .spawn()
+    crate::outside::program(slicer)
+        .and_then(|mut slicer| slicer.arg(model).spawn())
         .map(|_| ())
         .map_err(|why| format!("{} would not start ({why})", slicer.display()))
 }
@@ -1224,22 +1223,24 @@ mod tests {
         // The guard that keeps this from becoming a way to open an arbitrary
         // file with an arbitrary program.
         //
-        // `/usr/bin/true` and not `/bin/true`, which macOS does not have.
-        // Windows gets `cmd.exe`. All that the passing cases need is that it
-        // is there and starts. It must also say nothing: what a slicer writes
-        // goes where this program's own output goes, past the test runner,
-        // and an `echo` here cut another test's line in two in CI.
-        let slicer = if cfg!(target_os = "windows") {
-            PathBuf::from(r"C:\Windows\System32\cmd.exe")
-        } else {
-            PathBuf::from("/usr/bin/true")
-        };
-        assert!(open(&slicer, Path::new("/tmp/x.hani")).is_err());
-        assert!(open(&slicer, Path::new("/tmp/x")).is_err());
-        assert!(open(&slicer, Path::new("/tmp/x.sh")).is_err());
-        // And the ones it will: the program above exists on this machine, so
-        // these exercise the spawn as well as the check.
-        assert!(open(&slicer, Path::new("/tmp/x.stl")).is_ok());
-        assert!(open(&slicer, Path::new("/tmp/x.3MF")).is_ok(), "the check is case insensitive");
+        // `/usr/bin/true` and not `/bin/true`, which macOS does not have,
+        // by a link in the test's own folder, as nothing else is started
+        // (`outside.rs`). All that the passing cases need is that it is there
+        // and starts. It must also say nothing: what a slicer writes goes
+        // where this program's own output goes, past the test runner, and an
+        // `echo` here cut another test's line in two in CI.
+        let folder = Scratch::new("slicer-opened");
+        let slicer = folder.join("slicer");
+        for other in ["/tmp/x.hani", "/tmp/x", "/tmp/x.sh"] {
+            let refused = open(&slicer, Path::new(other)).expect_err(other);
+            assert!(refused.contains("is not a model"), "{other}: {refused}");
+        }
+        // And the ones it will, which exercise the spawn as well as the check.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/usr/bin/true", &slicer).expect("a link");
+            assert!(open(&slicer, Path::new("/tmp/x.stl")).is_ok());
+            assert!(open(&slicer, Path::new("/tmp/x.3MF")).is_ok(), "the check ignores case");
+        }
     }
 }

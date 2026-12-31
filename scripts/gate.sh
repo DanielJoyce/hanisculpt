@@ -12,7 +12,7 @@
 #                                   only those whose name holds a NAME, with
 #                                   nothing built that has none of them
 #
-# Steps: dashes guides floats reach cost changelog draft fmt clippy wasm core gpu app release
+# Steps: dashes guides floats instruments reach cost changelog draft fmt clippy wasm docs core gpu app release
 #
 # The gate before a merge is CI, green on the commit that is merged. Before a
 # pull request and on a further commit it is `--tests`, with the modules
@@ -44,8 +44,8 @@
 # HANI_CARGO_ALONE=1 all of them, so its steps do not each queue again.
 # Other worktrees build and test beside it in the other places. A test
 # step that begins with nothing beside it is not held to a share. The dashes,
-# guides, floats, reach, cost, changelog, draft and fmt steps build nothing
-# and take none, so `scripts/gate.sh dashes guides reach fmt` never waits
+# guides, floats, instruments, reach, cost, changelog, draft and fmt steps
+# build nothing and take none, so `scripts/gate.sh dashes guides reach fmt` never waits
 # behind another worktree's build.
 # Each step's output is kept in a folder printed at the start
 # (`hani-gate.XXXXXX` in the temporary directory). The folder of a
@@ -109,6 +109,14 @@
 # float from a range that proptest's own sampler fails on (issue 550), and the
 # scan that says so sees each way such a range is written.
 #
+# The instruments step is `scripts/instruments_test.py`: each ignored test and
+# each bench is named in a document (issue 465).
+#
+# The docs step builds the documents of every crate, private items and all, and
+# a warning fails it: a link to a thing that was renamed or taken away, most of
+# all (issue 545). A comment in a test module is not in them.
+# RUSTFLAGS is clippy's, or every dependency would be checked over again.
+#
 # The reach step is `scripts/gate_reach_test.py`: the rule of `--changed`
 # answers a table of cases as it should, and its rows name the files outside
 # a crate whose paths are written in the crate's sources (the head of that
@@ -133,8 +141,8 @@ common=$(git rev-parse --path-format=absolute --git-common-dir)
 
 # `gate_reach.py` reads these two lines. The first are the steps that build
 # nothing: they take no place, and every gate but one of named steps runs them.
-free_steps="dashes guides floats reach cost changelog draft fmt"
-build_steps="clippy wasm core gpu app release"
+free_steps="dashes guides floats instruments reach cost changelog draft fmt"
+build_steps="clippy wasm docs core gpu app release"
 all_steps="$free_steps $build_steps"
 # The crates whose tests each step runs (`gate_reach_test.py` reads these too).
 declare -A crates_of=(
@@ -439,6 +447,7 @@ for step in $steps; do
         dashes) run dashes scripts/no-dashes.sh ;;
         guides) run guides python3 .claude/hooks/guide-on-read.py --check ;;
         floats) run floats python3 scripts/float_ranges_test.py ;;
+        instruments) run instruments python3 scripts/instruments_test.py ;;
         reach) run reach python3 scripts/gate_reach_test.py ;;
         cost) run cost python3 scripts/test_cost_test.py ;;
         changelog) run changelog python3 scripts/changelog_test.py ;;
@@ -446,6 +455,7 @@ for step in $steps; do
         fmt) run fmt cargo fmt --all -- --check ;;
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
         wasm) run wasm clippy_for_the_browser ;;
+        docs) RUSTFLAGS="-D warnings" RUSTDOCFLAGS="-D warnings" run docs "$serial" doc --workspace --no-deps --document-private-items --keep-going ;;
         core | gpu | app) run "$step" "$serial" nextest run ${packages[$step]} ${wanted[@]+-- "${wanted[@]}"} ;;
         release) RUSTFLAGS="-D warnings" run release "$serial" check --release --workspace --tests ;;
     esac

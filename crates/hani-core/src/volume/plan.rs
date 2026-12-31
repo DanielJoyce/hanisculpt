@@ -141,8 +141,12 @@ fn clipped(lo: IVec3, hi: IVec3, near_lo: IVec3, near_hi: IVec3) -> Option<(IVec
 /// so a brick ratio reads a 94 percent saving as no saving at all. The voxel
 /// counts are the ones to look at; the verdict tallies say which rule earned
 /// them.
+///
+/// For the tests: a build that ships counts the voxels to visit
+/// ([`Plan::voxels`]) and nothing else.
+#[cfg(test)]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct PlanStats {
+pub(crate) struct PlanStats {
     /// Bricks the edit's box covers, whatever was decided about them.
     pub bricks_in_box: usize,
     /// Bricks the edit ruled out entirely, by either verdict.
@@ -155,10 +159,8 @@ pub struct PlanStats {
     pub bricks_narrowed: usize,
     /// Voxels the edit's box covers.
     pub voxels_in_box: i64,
-    /// Voxels the edit will actually visit.
-    pub voxels_visited: i64,
     /// Bricks with detail in them whose settled voxels were found and left
-    /// alone, one by one. Those voxels are still in `voxels_visited`: they
+    /// alone, one by one. Those voxels are still in [`Plan::voxels`]: they
     /// are found on the workers, where nothing is counted. See
     /// `volume/settled.rs`.
     pub bricks_settled: usize,
@@ -213,7 +215,11 @@ pub(crate) struct Plan<V> {
     pub grid_size: IVec3,
     /// Bricks the classifier kept, strictly ascending in z, y and x.
     pub visits: Vec<Visit>,
-    /// What was decided. Counters only, never read by the edit itself.
+    /// How many voxels those come to: what says whether an edit is worth the
+    /// other cores.
+    pub voxels: i64,
+    /// What was decided, for a test to see.
+    #[cfg(test)]
     pub stats: PlanStats,
 }
 
@@ -224,6 +230,8 @@ impl<V> Default for Plan<V> {
             grid_min: IVec3::ZERO,
             grid_size: IVec3::ZERO,
             visits: Vec::new(),
+            voxels: 0,
+            #[cfg(test)]
             stats: PlanStats::default(),
         }
     }
@@ -283,7 +291,11 @@ impl<V: Copy + PartialEq> Plan<V> {
         };
 
         self.visits.clear();
-        self.stats = PlanStats::default();
+        self.voxels = 0;
+        #[cfg(test)]
+        {
+            self.stats = PlanStats::default();
+        }
         for bz in b_min.z..=b_max.z {
             for by in b_min.y..=b_max.y {
                 for bx in b_min.x..=b_max.x {
@@ -295,8 +307,11 @@ impl<V: Copy + PartialEq> Plan<V> {
                         continue;
                     }
                     let mut visit = Visit { coord, lo, hi, state: () };
-                    self.stats.bricks_in_box += 1;
-                    self.stats.voxels_in_box += visit.voxels();
+                    #[cfg(test)]
+                    {
+                        self.stats.bricks_in_box += 1;
+                        self.stats.voxels_in_box += visit.voxels();
+                    }
 
                     let uniform = self.fills[at(brick)];
                     // Resolved protection, not the stored byte: see
@@ -337,16 +352,20 @@ impl<V: Copy + PartialEq> Plan<V> {
                     let within =
                         within.and_then(|(near_lo, near_hi)| clipped(lo, hi, near_lo, near_hi));
                     let Some((near_lo, near_hi)) = within else {
-                        self.stats.bricks_skipped += 1;
+                        #[cfg(test)]
+                        {
+                            self.stats.bricks_skipped += 1;
+                        }
                         continue;
                     };
                     (visit.lo, visit.hi) = (near_lo, near_hi);
+                    #[cfg(test)]
                     if verdict == BrickVerdict::Whole {
                         self.stats.bricks_whole += 1;
                     } else {
                         self.stats.bricks_narrowed += 1;
                     }
-                    self.stats.voxels_visited += visit.voxels();
+                    self.voxels += visit.voxels();
                     self.visits.push(visit);
                 }
             }

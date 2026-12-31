@@ -15,8 +15,7 @@
 //! nothing is painted until the next press.
 
 use glam::Vec3;
-use hani_core::paint::catch::Coat;
-use hani_core::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
+use hani_core::paint::stroke::{Mode, PaintStroke, Pigment};
 use hani_core::{Brush, BrushDirection, PastCeiling, Stamp};
 use iced::widget::{button, checkbox, column, row, text};
 use iced::{Alignment, Element, Length};
@@ -187,7 +186,7 @@ impl Hani {
             metal: self.painting.metal,
             varnish: self.painting.varnish,
             finish: self.painting.coats.varnish,
-            touch: self.touch.kind,
+            touch: self.catch.kind,
             mode: self.painting.mode,
         }
     }
@@ -198,7 +197,7 @@ impl Hani {
         self.painting.metal = was.metal;
         self.painting.varnish = was.varnish;
         self.painting.coats.varnish = was.finish;
-        self.touch.kind = was.touch;
+        self.catch.kind = was.touch;
         self.painting.mode = was.mode;
     }
 
@@ -222,7 +221,7 @@ impl Hani {
                 // What is lit is what is in hand: a layer chosen by hand, an
                 // undo or another body may have changed the layer under the
                 // brush since the touch was chosen (`Hani::touch_in_hand`).
-                self.touch.kind = self.touch_in_hand();
+                self.catch.kind = self.touch_in_hand();
                 // Glaze chosen with a wash's or a contrast's touch in hand
                 // is a brush again: the touch would otherwise want its own
                 // layer, and Glaze would not light. Paint and Erase leave
@@ -232,9 +231,9 @@ impl Hani {
                 // maintainer found the buttons not saying what the paint
                 // in hand was.
                 if mode == PaintMode::Glaze
-                    && matches!(self.touch.kind, PaintTouch::Wash | PaintTouch::Contrast)
+                    && matches!(self.catch.kind, PaintTouch::Wash | PaintTouch::Contrast)
                 {
-                    self.touch.kind = PaintTouch::Loaded;
+                    self.catch.kind = PaintTouch::Loaded;
                 }
                 // The layer follows the brush: see `app/layers.rs`. A varnish
                 // in hand wants a Varnish layer, as when it was taken up.
@@ -270,7 +269,7 @@ impl Hani {
     /// smooths while it is held, puts nothing down.
     fn picks_a_colour(&self) -> bool {
         use super::takes::ToolInHand as T;
-        self.touch.kind != PaintTouch::Smooth
+        self.catch.kind != PaintTouch::Smooth
             && matches!(
                 self.tool_in_hand_shift_aside(),
                 T::PaintStroke { .. } | T::Fill | T::Airbrush | T::Decal { .. }
@@ -331,9 +330,9 @@ impl Hani {
     pub(super) fn touch_in_hand(&self) -> PaintTouch {
         use hani_core::paint::layers::Blend;
         let film =
-            matches!(self.touch.kind, PaintTouch::Loaded | PaintTouch::Wash | PaintTouch::Contrast);
+            matches!(self.catch.kind, PaintTouch::Loaded | PaintTouch::Wash | PaintTouch::Contrast);
         if !film || self.painting.mode == PaintMode::Erase {
-            return self.touch.kind;
+            return self.catch.kind;
         }
         match self.doc.active_volume().layers().active_blend() {
             Blend::Wash => PaintTouch::Wash,
@@ -350,7 +349,7 @@ impl Hani {
     /// Normal one.
     pub(super) fn blend_in_hand(&self) -> Option<hani_core::paint::layers::Blend> {
         use hani_core::paint::layers::Blend;
-        match (self.painting.mode, self.touch.kind) {
+        match (self.painting.mode, self.catch.kind) {
             (PaintMode::Erase, _) | (_, PaintTouch::Smooth) => None,
             (_, PaintTouch::Wash) => Some(Blend::Wash),
             (_, PaintTouch::Contrast) => Some(Blend::Contrast),
@@ -374,11 +373,11 @@ impl Hani {
     /// is in hand for the touch chosen after it.
     pub(super) fn touch_chosen(&mut self, touch: PaintTouch) {
         if touch == PaintTouch::Smooth {
-            self.touch.kind = touch;
+            self.catch.kind = touch;
             return;
         }
         let was = self.on_the_brush();
-        self.touch.kind = touch;
+        self.catch.kind = touch;
         self.painting.mode = self.mode_in_hand();
         if self.suit_the_layer_to_the_brush(None, None) {
             self.put_back_on_the_brush(was);
@@ -403,44 +402,20 @@ impl Hani {
         self.take_up_colour([paint[0], paint[1], paint[2]]);
     }
 
-    /// Lay one stamp of the stroke in colour. `coat` is the stroke's own
-    /// count of itself: its seed, where it began and how much is left on a
-    /// dry brush. `first` is whether this
-    /// is the first stamp of the stroke.
+    /// Lay one stamp of the stroke in colour. `first` is whether this is the
+    /// first stamp of the stroke.
     pub(super) fn lay_colour(
         &mut self,
         brush: &Brush,
         stamp: &Stamp,
-        coat: Coat,
         direction: BrushDirection,
         first: bool,
     ) {
         if first {
             self.painting.stroke.begin();
         }
-        let catch = match self.touch.kind {
-            // The airbrush lays no stamps: see `app/airbrush.rs`. Nor does
-            // Smooth: see `Hani::paint_to`.
-            PaintTouch::Loaded
-            | PaintTouch::Fill
-            | PaintTouch::Airbrush
-            | PaintTouch::Decal
-            | PaintTouch::Smooth => Catch::All,
-            // A wash and a contrast go on where the brush goes: their layer's
-            // blend pools them, by the surface's occlusion, when the stack is
-            // put together. Pooled here too, by the local crease, they pooled
-            // twice and in the wrong place. See `hani_core::paint::occlusion`.
-            PaintTouch::Wash | PaintTouch::Contrast => Catch::All,
-            PaintTouch::Drybrush => Catch::Raised(self.touch.dry),
-            PaintTouch::Sponge => Catch::Specks(self.touch.sponge),
-        };
-        let lay = Lay {
-            pigment: self.pigment(direction),
-            catch,
-            seed: coat.seed,
-            origin: coat.origin,
-            load: coat.load,
-        };
+        let pigment = self.pigment(direction);
+        let lay = self.catch.lay(pigment, stamp.centre, first);
         let symmetry = self.framed_symmetry();
         // Laid now, or kept until the shape under it is read. See
         // `app/shape_reading.rs`.
@@ -514,6 +489,12 @@ impl Hani {
         block: iced::widget::Column<'a, Message>,
     ) -> iced::widget::Column<'a, Message> {
         let like = self.painting.fill_like;
+        // The whole of it is in Help, Paints.
+        let tip = if self.on_a_varnish_layer() {
+            "How near in coverage, over one finish; at 255, over every finish"
+        } else {
+            "How near in colour and coverage to where the fill began"
+        };
         block.push(
             crate::ui::number(
                 &self.drafts,
@@ -524,7 +505,7 @@ impl Hani {
                 |levels| Message::Painting(PaintingMessage::FillLike(levels.round() as u8)),
             )
             .step(1.0)
-            .tip("How near in colour and in coverage the paint must be to where the fill began. On a Varnish layer, near in coverage and the same finish; at 255, every finish")
+            .tip(tip)
             .shown(like.to_string()),
         )
     }
@@ -642,7 +623,7 @@ impl Hani {
     /// reads none of them. Not under Shift, as the rest of the tab stays
     /// the tool in hand's.
     fn lays_no_colour(&self) -> Option<&'static str> {
-        self.greyed_why(self.touch.kind == PaintTouch::Smooth, Greyable::Colour)
+        self.greyed_why(self.catch.kind == PaintTouch::Smooth, Greyable::Colour)
     }
 
     /// The ways of painting, one lit.
@@ -1172,7 +1153,7 @@ mod tests {
             }
             let metal = app.painting.metal != super::super::layers::Metal::No;
             assert_eq!(metal, name.contains("metal"), "{name}");
-            let decal = app.touch.kind == PaintTouch::Decal;
+            let decal = app.catch.kind == PaintTouch::Decal;
             assert_eq!(decal, name.contains("Decal"), "{name}");
             let held_now = |app: &Hani| -> BTreeSet<Rgba> {
                 let active = app.doc.active_volume().layers().active();
@@ -1799,7 +1780,7 @@ mod tests {
         update(&mut app, Message::PaintTouchChosen(PaintTouch::Contrast));
         assert_eq!(active(&app), (Blend::Contrast, 1));
         set(&mut app, PaintingMessage::Mode(PaintMode::Glaze));
-        assert_eq!(app.touch.kind, PaintTouch::Loaded);
+        assert_eq!(app.catch.kind, PaintTouch::Loaded);
         assert_eq!(active(&app), (Blend::Glaze, 1));
         assert_eq!(app.mode_in_hand(), PaintMode::Glaze);
         set(&mut app, PaintingMessage::Mode(PaintMode::Paint));

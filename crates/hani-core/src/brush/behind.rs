@@ -194,6 +194,7 @@ impl Twins {
     }
 
     /// How many bricks something is held of for the next stamp.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn held(&self) -> usize {
         self.kept.held()
     }

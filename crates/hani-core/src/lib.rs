@@ -8,7 +8,7 @@
 //!
 //! # Shape of the sculpt loop
 //!
-//! 1. [`raycast`] sphere traces the field to find the point under the cursor.
+//! 1. [`raycast()`] sphere traces the field to find the point under the cursor.
 //! 2. [`Stroke::advance`] walks from the last stamp to that point, so a fast
 //!    drag lays a continuous line rather than a dotted one.
 //! 3. [`Brush::apply_symmetric`] resolves the bricks each stamp's box touches,
@@ -134,11 +134,12 @@ pub use similarity::{Bake, Similarity};
 pub use split::{Part, SIGNIFICANT_MM3, SplitPlan};
 pub use stroke::{MAX_STAMPS_PER_EVENT, Stroke};
 pub use sweep::{Cutter, Frame, Projection, Side, Sweep};
+#[cfg(any(test, feature = "test-support"))]
 pub use transform::warps_made_on_this_thread;
 pub use undo::{
     Change, DEFAULT_HISTORY_BUDGET, DEFAULT_RECLAIM_BUDGET, Entry, History, HistoryStats,
     StrokeEdit, UndoOutcome,
 };
 pub use volume::{
-    BrickPreview, BrickVerdict, Held, PlanStats, Sampler, Settled, Volume, VolumeStats, VoxelEdit,
+    BrickPreview, BrickVerdict, Held, Sampler, Settled, Volume, VolumeStats, VoxelEdit,
 };

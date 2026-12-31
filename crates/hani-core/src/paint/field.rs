@@ -900,10 +900,6 @@ impl PaintRegion {
         (self.lo, self.lo + self.size - IVec3::ONE)
     }
 
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// The paint `voxel` held when the copy was taken, or [`BARE`] for one
     /// outside the box.
     #[inline]
@@ -1793,7 +1789,7 @@ mod tests {
     fn a_copy_of_a_box_of_paint_reads_back_what_was_there() {
         let volume = painted();
         let (lo, hi) = (IVec3::new(-14, -3, -3), IVec3::new(14, 3, 3));
-        let mut region = PaintRegion::new();
+        let mut region = PaintRegion::default();
         volume.snapshot_paint(lo, hi, &mut region);
         let mut painted = 0;
         for x in lo.x..=hi.x {

@@ -94,6 +94,61 @@ fn a_paint_sent_to_the_mirrored_stamp_road_is_refused() {
     );
 }
 
+/// What a build without contracts does with a brush that does not stamp:
+/// nothing. It goes to no voxel and copies none, and leaves nothing to mesh
+/// again or to undo. Asked of the function behind the doors, which is what
+/// such a build runs.
+#[test]
+fn a_brush_that_does_not_stamp_does_nothing_past_the_contract() {
+    let done_by = |kind: BrushKind| {
+        let mut volume = sphere();
+        let (point, normal) = surface(&volume);
+        volume.take_dirty(&mut Vec::new());
+        let before = crate::testing::field_digest(&volume);
+        volume.begin_stroke();
+        let stamp = Stamp::new(point, normal, BrushDirection::Add).with_tangent(Vec3::Y);
+        let mut scratch = BrushScratch::new();
+        let ((), tally) = crate::testing::tally::counted(|| {
+            brush(kind).stamp(&mut volume, &stamp, &mut scratch, Skipping::On);
+        });
+        [
+            ("changed", crate::testing::field_digest(&volume) != before),
+            ("visited", tally.all_visited() > 0),
+            ("copied", tally.copied_bytes > 0),
+            ("marked", volume.dirty_count() > 0),
+            ("recorded", volume.end_stroke().is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(what, did)| did.then_some(what))
+        .collect::<Vec<_>>()
+    };
+    let everything = ["changed", "visited", "copied", "marked", "recorded"];
+    assert_eq!(done_by(BrushKind::Draw), everything, "the fixture");
+    for kind in BrushKind::ALL.into_iter().filter(|kind| !kind.stamps()) {
+        assert!(done_by(kind).is_empty(), "{kind}: {:?}", done_by(kind));
+    }
+}
+
+/// Nor does it end a frame of Smooth that waits, as a stamp that writes does
+/// before it: it is sent away before a stamp is begun.
+#[test]
+fn a_brush_that_does_not_stamp_leaves_a_waiting_frame_of_smooth() {
+    for kind in BrushKind::ALL.into_iter().filter(|kind| *kind != BrushKind::Smooth) {
+        let mut volume = sphere();
+        let (point, normal) = surface(&volume);
+        let stamp = Stamp::new(point, normal, BrushDirection::Add).with_tangent(Vec3::Y);
+        let mut scratch = BrushScratch::new();
+        scratch.smooth_by_frames(true);
+        volume.begin_stroke();
+        brush(BrushKind::Smooth).apply(&mut volume, &stamp, &mut scratch);
+        assert!(scratch.frame_open(), "the fixture: no frame waits");
+        brush(kind).stamp(&mut volume, &stamp, &mut scratch, Skipping::On);
+        assert_eq!(scratch.frame_open(), !kind.stamps(), "{kind}");
+        scratch.finish_frame(&mut volume);
+        drop(volume.end_stroke());
+    }
+}
+
 #[test]
 fn every_brush_keeps_values_inside_the_narrow_band() {
     for kind in BrushKind::ALL {

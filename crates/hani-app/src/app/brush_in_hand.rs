@@ -386,7 +386,7 @@ impl Hani {
                 let kept = self.in_hand_as_at(held.from.as_deref(), held.kind);
                 let says = kept.and_then(|at| self.studio.presets.palette()[at].0.strength);
                 (kept.is_some() || held.part_from.is_some())
-                    .then(|| (Owner::of_brush(bench, held.kind, self.touch.kind), says))
+                    .then(|| (Owner::of_brush(bench, held.kind, self.catch.kind), says))
             })
             .collect()
     }

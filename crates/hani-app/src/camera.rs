@@ -597,7 +597,7 @@ impl OrbitCamera {
     ///
     /// The SpaceMouse works in log zoom per millisecond, so it has the factor
     /// already and would otherwise have to take its logarithm and divide by
-    /// `RATE` purely for [`Self::zoom`] to undo both.
+    /// `RATE` purely for [`Self::zoom_factor`] to undo both.
     pub fn zoom_by(&mut self, factor: f32) {
         self.zoom_by_about(factor, self.target);
     }

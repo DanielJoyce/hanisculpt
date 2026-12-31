@@ -28,12 +28,16 @@ use crate::mesh::{BrickMesh, MeshScratch};
 use crate::paint::{ball::Relief, far_field::Region};
 use crate::volume::Volume;
 
+mod census;
 mod changes;
 mod kept_meshes;
 mod kept_regions;
 mod readings;
 mod scratch;
 pub(crate) mod sections;
+pub use census::Census;
+#[cfg(test)]
+pub(crate) use census::voxels_of;
 pub use changes::{Boxes, Changed, Kept};
 pub use kept_meshes::{meshes_read, meshes_written};
 pub use kept_regions::{regions_read, regions_written};
@@ -495,6 +499,22 @@ fn float_at(low: f32, high: f32, last: u32, step: u32) -> f32 {
     (low + (high - low) * along).clamp(low, most)
 }
 
+/// Mask every voxel of `volume` whose world position `keep` accepts.
+pub fn mask_where(volume: &mut Volume, keep: impl Fn(Vec3) -> bool + Sync) {
+    let coords: Vec<BrickCoord> = volume.brick_coords().collect();
+    for coord in coords {
+        let lo = coord.origin();
+        let hi = coord.max_voxel();
+        volume.edit_mask(
+            lo,
+            hi,
+            |_, world, byte| {
+                if keep(world) { crate::mask::PROTECTED } else { byte }
+            },
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -781,6 +801,31 @@ mod tests {
         assert!(unwound.is_err(), "the test did not fail");
         let failed = failed.expect("the folder was made");
         assert!(!failed.exists(), "a folder of a test that failed is left");
+    }
+
+    /// A file in a [`Scratch`] that is linked from outside it is somebody
+    /// else's too, and one a link points at is theirs alone: neither one's
+    /// mode is changed when the folder goes (issue 599).
+    #[cfg(unix)]
+    #[test]
+    fn a_file_linked_from_outside_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let theirs = Scratch::new("scratch-theirs");
+        let (linked, pointed_at) = (theirs.join("linked"), theirs.join("pointed at"));
+        let kept = Scratch::new("scratch-linked");
+        for file in [&linked, &pointed_at] {
+            std::fs::write(file, b"bytes").unwrap();
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o444)).unwrap();
+        }
+        std::fs::hard_link(&linked, kept.join("mine")).unwrap();
+        std::os::unix::fs::symlink(&pointed_at, kept.join("a link")).unwrap();
+        let gone = kept.to_path_buf();
+        drop(kept);
+        assert!(!gone.exists(), "the folder is left");
+        for file in [&linked, &pointed_at] {
+            let mode = std::fs::metadata(file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o444, "{} was opened up", file.display());
+        }
     }
 
     /// Two tests that ask for a folder of one name, side by side, are given

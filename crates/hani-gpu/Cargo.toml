@@ -9,6 +9,9 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[lints]
+workspace = true
+
 # This crate's doc comments have no fenced blocks, so rustdoc finds no
 # tests here and each `cargo test` paid a pass for nothing (issue 427). A
 # Rust example written into a doc comment would not be run.
@@ -37,7 +40,7 @@ test-support = ["dep:pollster"]
 # This crate again, with its test helpers on: `tests/offscreen.rs` is a
 # crate of its own and sees only what the library makes public.
 hani-gpu = { workspace = true, features = ["test-support"] }
-hani-core.workspace = true
+hani-core = { workspace = true, features = ["test-support"] }
 glam.workspace = true
 pollster.workspace = true
 proptest.workspace = true

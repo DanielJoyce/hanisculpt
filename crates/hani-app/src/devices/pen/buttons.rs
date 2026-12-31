@@ -303,7 +303,7 @@ pub enum DeviceButtons {
     Nothing,
 }
 
-/// What a button that is not a mouse's did, as [`super::layer`] says it.
+/// What a button that is not a mouse's did, as [`super::layer()`] says it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PenPress {
     /// Pressed with no card up, to do what it is set to.

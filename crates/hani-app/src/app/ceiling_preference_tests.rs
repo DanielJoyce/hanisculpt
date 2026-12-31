@@ -275,12 +275,12 @@ fn a_layer_suited_to_a_touch_is_refused_at_the_ceiling() {
         Message::Painting(PaintingMessage::Mode(PaintMode::Glaze)),
     ] {
         let mut app = coated();
-        let held = (app.touch.kind, app.painting.mode);
+        let held = (app.catch.kind, app.painting.mode);
         refused_at_the_charge(coated(), "a new layer", std::slice::from_ref(&message));
         under_the_charge(&mut app, 0);
         update(&mut app, message.clone());
         assert_eq!(
-            (app.touch.kind, app.painting.mode),
+            (app.catch.kind, app.painting.mode),
             held,
             "{message:?} was refused and stayed chosen"
         );

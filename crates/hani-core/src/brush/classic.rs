@@ -50,7 +50,7 @@ impl Brush {
         scratch: &mut BrushScratch,
         skipping: Skipping,
     ) {
-        for (_, twin) in symmetry.twins(centre).stamps(stamp) {
+        for twin in symmetry.twins(centre).stamps(stamp) {
             self.stamp(volume, &twin, scratch, skipping);
         }
     }
@@ -205,12 +205,6 @@ impl Brush {
         scratch: &mut BrushScratch,
         skipping: Skipping,
     ) {
-        if self.radius <= 0.0 || self.strength <= 0.0 || stamp.pressure <= 0.0 {
-            return;
-        }
-        let smooths = self.kind == BrushKind::Smooth;
-        scratch.begin_stamp(volume, stamp, smooths);
-
         // Move is a gesture and not a stamp, and its path is `MoveStroke`;
         // Paint has no field work, and its stroke is the caller's to lay. The
         // public doors require a brush that stamps; this is what the release
@@ -218,6 +212,11 @@ impl Brush {
         if !self.kind.stamps() {
             return;
         }
+        if self.radius <= 0.0 || self.strength <= 0.0 || stamp.pressure <= 0.0 {
+            return;
+        }
+        let smooths = self.kind == BrushKind::Smooth;
+        scratch.begin_stamp(volume, stamp, smooths);
 
         let voxel_size = volume.voxel_size();
         let inverse_radius = 1.0 / self.radius;
