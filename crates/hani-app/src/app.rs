@@ -187,8 +187,12 @@ mod revolve;
 mod hollow;
 // Help: Markdown pages in a card. See `app/help.rs`.
 mod help;
+// Views, each of the feature it is named for (issue 457).
+mod bodies_panel;
+mod export_panels;
 // The licence, read from the About card. See `app/licence.rs`.
 mod licence;
+mod mask_panel;
 mod measure;
 mod moving;
 mod overhang;
@@ -199,6 +203,10 @@ mod panel;
 mod pattern_controls;
 mod shape_reading;
 mod shelf;
+mod spacemouse_panel;
+mod stats_readout;
+mod top_menu;
+mod welcome_card;
 // Shift smooths over an insert and the stamp in Sculpt (issue 570). See
 // `app/shift_smooths.rs`.
 mod shift_smooths;

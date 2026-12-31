@@ -373,7 +373,7 @@ impl Hani {
         .max_width(560.0)
         .max_height(640.0)
         .style(theme::menu_card);
-        Some(super::panel::modal_layer(card))
+        Some(super::cards::modal_layer(card))
     }
 }
 

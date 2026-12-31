@@ -43,7 +43,7 @@ use iced::{Element, Task};
 use web_time::Instant;
 
 use super::Hani;
-use super::panel::{Reply, question_card};
+use super::cards::{Reply, question_card};
 use super::saving::{self, WaitedFor};
 use crate::message::{ConfirmChoice, Message, WaitChoice};
 use crate::theme;
