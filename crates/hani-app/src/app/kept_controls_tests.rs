@@ -113,11 +113,13 @@ const PADS: Place = Place {
 };
 const VIEW_MENU: Place =
     Place { put_up: |_| {}, view: |app| app.top_menu_panel_in(TopMenu::View, false) };
-/// The File menu, with a file on the recent list.
+/// The File menu, with two files on the recent list: with one, Clear takes as
+/// many lines away as that file's own button.
 const FILE_MENU: Place = Place {
     put_up: |app| {
         let file = app.places.data_file("figure.hani").expect("a data folder");
         app.recent.record(&file);
+        app.recent.record(&file.with_file_name("another.hani"));
     },
     view: |app| app.top_menu_panel_in(TopMenu::File, false),
 };
@@ -589,7 +591,8 @@ fn every_settings_file_has_its_keys_told() {
                 continue;
             }
             let name = asked.rsplit("::").next().unwrap_or(asked);
-            if name.is_empty() || name.contains(|c: char| !c.is_ascii_uppercase() && c != '_') {
+            if name.is_empty() || name.contains(|c: char| !matches!(c, 'A'..='Z' | '0'..='9' | '_'))
+            {
                 continue;
             }
             let here = called(code, name);
