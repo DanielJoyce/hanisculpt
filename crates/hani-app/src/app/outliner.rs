@@ -15,7 +15,279 @@ use hani_core::paint::layers::MAX_LAYERS;
 /// By `what_a_stop_takes` (`app/engine_profile.rs`).
 const MERGING: u32 = 450;
 
+/// What the bodies panel and its rows ask for.
+#[derive(Debug, Clone)]
+pub enum OutlinerMessage {
+    // --- the body panel ------------------------------------------------------
+    /// Make this body the one edits land on.
+    Selected(hani_core::NodeId),
+    /// Flip one row's own eye.
+    ///
+    /// Its OWN eye, never the resolved answer: an ancestor folder's eye and solo
+    /// are masks applied on top, and a click here must not silently rewrite a
+    /// bit the user cannot see.
+    VisibilityToggled(hani_core::NodeId),
+    /// Flip the eye of whichever body is active, for `ctrl+comma`.
+    ///
+    /// A variant of its own rather than `VisibilityToggled(active)`, because
+    /// `viewport::shortcut` is a **pure decode** of a key and cannot see the
+    /// document -- that separation is what lets every shortcut be tested without
+    /// a window, and it is worth one message to keep.
+    ActiveVisibilityToggled,
+    /// Turn every eye in the document on, for `ctrl+alt+comma`. The way out of
+    /// having hidden something and lost track of what.
+    EveryBodyShown,
+    /// Open or close the small menu the `+` button drops.
+    PrimitiveMenuToggled,
+    /// Add a primitive as a NEW body, placed clear of everything already there.
+    PrimitiveAdded(hani_core::PrimitiveKind),
+    /// Remove the active body. May raise a prompt first; see
+    /// `Question::Delete` in `app/top_card.rs`.
+    Deleted,
+    /// Go ahead with a delete the prompt asked about.
+    DeleteConfirmed,
+    DeleteCancelled,
+    /// Start renaming a row: a DOUBLE click on it, which is Photoshop's
+    /// gesture and not the plan's single click.
+    ///
+    /// Single click had to go: the name cell is `Length::Fill` and therefore
+    /// the largest target in the row, so a single click there is how a body
+    /// gets selected. Giving the name its own `mouse_area` does not rescue it
+    /// either -- `MouseArea::update` captures a left press whenever
+    /// `on_double_click` is set, double or not (`mouse_area.rs:394-398`), so an
+    /// inner area would eat the press the row's own selection depends on.
+    RenameBegan(hani_core::NodeId),
+    /// A keystroke in the rename field, already clamped to what the file
+    /// format's fixed name field can hold.
+    RenameEdited(String),
+    /// Enter in the rename field. See `Hani::commit_rename` for where the
+    /// commit actually happens, which is NOT this arm.
+    RenameSubmitted,
+    /// Copy the active body, in place, as a new row directly below it.
+    ///
+    /// No payload: the active row is the subject, exactly as `Deleted`'s is.
+    /// A `NodeId` here would be a second answer to "which body" beside
+    /// `Document::active`, and the two would disagree the first time a verb
+    /// button was pressed while a stale id sat in a queued message.
+    Duplicated,
+    /// Merge the active body down into the body directly below it.
+    ///
+    /// No payload, for the reason `Duplicated` gives. May raise a prompt
+    /// first; see `Question::Merge`.
+    MergedDown,
+    /// Go ahead with a merge the prompt asked about.
+    MergeConfirmed,
+    MergeCancelled,
+    /// Split the active body into its loose parts.
+    ///
+    /// No payload, for the reason `Duplicated` gives. Always raises the
+    /// preview card first, because the number of parts is the whole of what
+    /// there is to decide about; see `Question::Split`.
+    Split,
+    /// Go ahead with the split the preview card described.
+    SplitConfirmed,
+    SplitCancelled,
+    /// `ctrl+G`: wrap the active row in a new folder, in place, no dialog.
+    Grouped,
+    /// `ctrl+shift+G`: dissolve the folder the active row sits in.
+    ///
+    /// The PARENT and not the row, because the active row is always a body and
+    /// a body has nothing to dissolve. That is also what makes the pair
+    /// symmetric: ctrl+G then ctrl+shift+G leaves the document as it was.
+    Ungrouped,
+    /// The pointer moved over row `over` while a row is being dragged,
+    /// `fraction` of the way down that row's height.
+    ///
+    /// **A fraction and not a pixel offset**, because which of a row's bands
+    /// the pointer is in is the whole of the gesture and a band is a share of
+    /// the row rather than a number of pixels -- the list is 32 px a row with
+    /// pictures and 22 without. `mouse_area::on_move` hands over a point in the
+    /// row's own space and the panel divides by the height it laid the row out
+    /// at, which is why that height is `Length::Fixed` and not left to the
+    /// content.
+    ///
+    /// Raised only while a drag is armed: the panel attaches no `on_move` at
+    /// all otherwise, so an idle pointer over the list costs nothing.
+    RowDragged {
+        over: usize,
+        fraction: f32,
+    },
+    /// Fold a folder's children away in the panel, or show them again.
+    ///
+    /// Names the folder rather than acting on the active row: the chevron is
+    /// drawn on the folder it belongs to, and a folder is never the active row.
+    FolderCollapseToggled(hani_core::NodeId),
+    /// Delete a folder and everything in it.
+    ///
+    /// **Deliberately not `Deleted` with a folder in it.** The verb row's
+    /// Delete names `Document::active`, which always holds a field, and this
+    /// names a folder -- so no state of the panel, collapsed least of all, can
+    /// make one of them do the other's job. In ZBrush it can, and a user
+    /// reported losing an unrecoverable hour to it.
+    FolderDeleted(hani_core::NodeId),
+    /// Show only this row's subtree, and leave every eye alone.
+    ///
+    /// A view MODE and never a document change: it is `Option<NodeId>` on
+    /// `Hani`, it is passed to `resolve_visibility` as a parameter, and it is
+    /// written nowhere. Entering it on a row that is hidden is the one exception:
+    /// that turns the row's own eye and its ancestors' back on, because
+    /// "show me only this" with nothing on screen is not a mode anyone asked
+    /// for, and *that* part is an ordinary undoable edit.
+    SoloEntered(hani_core::NodeId),
+    /// Leave solo. Escape, `ctrl+alt+comma`, and the header indicator's own
+    /// exit all send this.
+    ///
+    /// It restores nothing, because it changed nothing: every hand-set eye is
+    /// exactly where the user left it. That is the whole reason solo is a mode
+    /// rather than a saved-visibility vector: every shipped version of the
+    /// vector design loses the hand-set set on the way out.
+    SoloExited,
+    /// Show or hide the thumbnail column. Session state, so it must NOT dirty
+    /// the document: nothing about it is written to the file.
+    ThumbnailsToggled,
+}
+
 impl Hani {
+    /// What a message of the body panel does.
+    pub(super) fn outliner_changed(&mut self, message: OutlinerMessage) -> Task<Message> {
+        match message {
+            OutlinerMessage::Selected(id) => {
+                // One press, two jobs: it chooses the row AND picks it up. The
+                // row's `mouse_area` has one `on_press` message to give, and
+                // the second job costs nothing until the pointer moves.
+                self.select_body(id);
+                // A folder row takes the folder in hand for the gizmo. See
+                // `app/group_gizmo.rs`.
+                self.row_pressed(id);
+                self.arm_row_drag(id);
+            }
+            OutlinerMessage::RowDragged { over, fraction } => self.track_row_drag(over, fraction),
+            OutlinerMessage::VisibilityToggled(id) => self.toggle_visibility(id),
+            OutlinerMessage::ActiveVisibilityToggled => {
+                let active = self.doc.active();
+                self.toggle_visibility(active);
+            }
+            OutlinerMessage::EveryBodyShown => self.show_everything(),
+            OutlinerMessage::PrimitiveMenuToggled => self.adding = !self.adding,
+            OutlinerMessage::PrimitiveAdded(kind) => {
+                // Closed whatever happens, including on a refusal: a menu that
+                // stays open after a press that was refused reads as a press
+                // that never landed.
+                self.adding = false;
+                let before = self.doc.body_count();
+                self.add_primitive(kind);
+
+                // **A primitive arrives with its gizmo already on it**, which
+                // is ZBrush's behaviour and the reason Thomas asked for it: you
+                // add a cube in order to put it somewhere and give it a shape,
+                // so making that the default saves reaching for the tool every
+                // single time. It also puts the thing you just made under an
+                // obvious handle, which is the clearest possible answer to
+                // "where did it go" -- a primitive is placed clear of the
+                // model, so it can arrive outside the view.
+                //
+                // Only when a body was actually added: `add_primitive` refuses
+                // on the body ceiling and on the mesh pool. And in Transform
+                // alone, whose tool it is (issue 364): in Sculpt and in Print
+                // the tool in hand stays (issue 345), and a body added there is
+                // moved in Transform. A shape to set down stays in hand, so
+                // that an add does not change what the next drag does, and so
+                // does the revolve's axis. The measure is put down, as by any
+                // other button of the rail: it is what Transform falls back on
+                // where the body in hand cannot take a gizmo.
+                //
+                // The tool alone is taken up here. The gizmo is armed after
+                // the message, as for a row chosen (see `update_once`): armed
+                // here it was refused, "that body is hidden", because `shown`
+                // is published after `dispatch` and is one entry short.
+                if self.doc.body_count() > before
+                    && self.tool == Tool::Sculpt
+                    && self.desk.now == crate::message::Workspace::Transform
+                    && !self.inserting()
+                    && !self.revolve.armed
+                {
+                    self.measure_changed(crate::message::MeasureMessage::Armed(false));
+                    self.retool(|app| app.tool = Tool::Transform);
+                }
+            }
+            OutlinerMessage::Deleted => self.delete_active_body(),
+            OutlinerMessage::Duplicated => self.duplicate_active_body(),
+            OutlinerMessage::Grouped => self.group_active_body(),
+            OutlinerMessage::Ungrouped => self.ungroup_active_body(),
+            OutlinerMessage::FolderCollapseToggled(id) => self.toggle_collapse(id),
+            OutlinerMessage::FolderDeleted(id) => self.delete_folder(id),
+            OutlinerMessage::DeleteConfirmed => {
+                if let Some(Question::Delete(pending)) = self.question.take() {
+                    self.remove_body(pending.id);
+                }
+            }
+            OutlinerMessage::DeleteCancelled => {
+                // Nothing else: cancelling changes not one byte of the
+                // document, which is the whole promise of the prompt.
+                self.question = None;
+            }
+            OutlinerMessage::MergedDown => self.merge_active_body_down(),
+            OutlinerMessage::MergeConfirmed => {
+                if let Some(Question::Merge(pending)) = self.question.take() {
+                    self.apply_merge(pending.source);
+                }
+            }
+            OutlinerMessage::MergeCancelled => {
+                // As above: cancelling a merge changes nothing at all, which is
+                // the only reason it is safe to ask.
+                self.question = None;
+            }
+            OutlinerMessage::Split => self.split_active_body(),
+            OutlinerMessage::SplitConfirmed => {
+                // A card is answered once there is nothing else at work.
+                if matches!(self.question, Some(Question::Split(_))) && !self.still_at_long_work() {
+                    self.apply_split();
+                }
+            }
+            OutlinerMessage::SplitCancelled => {
+                // The plan goes with it, and with the plan the labelling. That
+                // is the whole cost of cancelling: a walk that has to be done
+                // again if they press the button once more.
+                self.question = None;
+            }
+            // Session state, so deliberately NOT `unsaved`: nothing about it is
+            // written to the file.
+            OutlinerMessage::ThumbnailsToggled => {
+                self.thumbnails = !self.thumbnails;
+                if self.thumbnails {
+                    // Nothing was kept up to date while they were off, so every
+                    // picture is a guess until it is drawn again. Marking them
+                    // stale is not a document change and does not dirty it.
+                    self.thumbs.stale_everything();
+                }
+            }
+            // A view mode, and likewise not `unsaved` -- with the one exception
+            // `enter_solo` documents, where soloing a row whose eye is off turns
+            // that eye on and THAT is an ordinary edit.
+            OutlinerMessage::SoloEntered(id) => self.enter_solo(id),
+            OutlinerMessage::SoloExited => self.exit_solo(),
+            OutlinerMessage::RenameBegan(id) => return self.begin_rename(id),
+            OutlinerMessage::RenameEdited(text) => {
+                if let Some((_, held)) = &mut self.renaming {
+                    // Clamped as it is typed, and not at commit. The field's
+                    // job is to show what the file will hold: a thirty-third
+                    // byte that looks accepted and is dropped on the next save
+                    // is exactly the silent loss `name_that_fits` exists to
+                    // stop, moved one layer up where it is more convincing.
+                    held.clear();
+                    held.push_str(hani_core::name_that_fits(&text));
+                }
+            }
+            // Nothing, and that is not an oversight: `update`'s guard has
+            // already committed by the time this arrives, because
+            // `keeps_the_rename_open` does not list it. Committing here as well
+            // would be a second commit point, which is the one thing the guard
+            // exists to prevent.
+            OutlinerMessage::RenameSubmitted => {}
+        }
+        Task::none()
+    }
+
     /// Choose the body that edits land on, with everything that has to follow.
     ///
     /// The one place a selection changes, so that the three things which follow
@@ -619,7 +891,7 @@ impl Hani {
     ///   row" is not worth a crash.
     ///
     /// The clamp to [`hani_core::MAX_NAME_BYTES`] is applied on the way IN,
-    /// in the `BodyRenameEdited` arm, so that the field cannot show a
+    /// in the `RenameEdited` arm, so that the field cannot show a
     /// thirty-third byte that the file would then drop. It is applied again
     /// here anyway: this is the last point before the document, and one line
     /// is cheaper than proving that no other route into `renaming` will ever
@@ -1804,7 +2076,7 @@ mod visibility_tests {
 
         // Reset first: one body, nothing hidden, and the id the old second body
         // used is now free for something else to be given.
-        update(&mut app, Message::ResetSphere);
+        update(&mut app, Message::Document(DocumentMessage::ResetSphere));
         assert!(app.confirm.is_none(), "the fixture had unsaved work and never reset");
         assert!(
             app.shared.hidden_snapshot().is_empty(),
@@ -1870,11 +2142,11 @@ mod visibility_tests {
     fn hiding_a_folder_moves_the_active_body_out_of_it() {
         let mut app = app();
         let inside = add_body(&mut app, "Inside");
-        update(&mut app, Message::BodySelected(inside));
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(inside)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = app.doc.parent_of(inside).expect("the new folder");
 
-        update(&mut app, Message::BodyVisibilityToggled(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(folder)));
 
         assert!(app.doc.node(inside).unwrap().visible, "the folder's eye was written into the row");
         assert_ne!(app.doc.active(), inside, "the active body is inside a hidden folder");
@@ -1883,7 +2155,7 @@ mod visibility_tests {
 
         // And back: the child's own bit was never touched, so re-showing the
         // folder restores exactly what was there.
-        update(&mut app, Message::BodyVisibilityToggled(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(folder)));
         let mut shown = Vec::new();
         app.doc.saved_visibility(&mut shown);
         assert!(shown.iter().all(|shown| *shown), "re-showing the folder left something hidden");
@@ -1978,7 +2250,7 @@ mod solo_tests {
         // toggled twice and one toggled three times. The active body is never
         // in it, so nothing here can move the selection or be refused.
         for id in [second, third, second, fourth, third, third] {
-            update(&mut app, Message::BodyVisibilityToggled(id));
+            update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(id)));
         }
         let hand_set: Vec<NodeMeta> = app.doc.outline();
         assert_eq!(
@@ -1989,11 +2261,11 @@ mod solo_tests {
         let unsaved_before = app.unsaved;
         let history_before = app.history.stats();
 
-        update(&mut app, Message::SoloEntered(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(first)));
         assert_eq!(drawn(&app), vec![first], "solo is showing more than the row it names");
         assert_renderer_agrees(&app, "entering solo");
 
-        update(&mut app, Message::SoloExited);
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloExited));
 
         assert_eq!(
             app.doc.outline(),
@@ -2026,13 +2298,13 @@ mod solo_tests {
         add_body(&mut app, "Body 3", 60.0);
         // Something hand-set in there, so "identical" is not identical because
         // every eye happens to be on.
-        update(&mut app, Message::BodyVisibilityToggled(second));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(second)));
 
         let mut without = Vec::new();
         hani_core::project::write(&mut without, &app.doc, &app.project_state())
             .expect("writing to memory");
 
-        update(&mut app, Message::SoloEntered(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(first)));
         assert!(app.solo.is_some(), "the fixture never entered solo");
         let mut with = Vec::new();
         hani_core::project::write(&mut with, &app.doc, &app.project_state())
@@ -2066,13 +2338,13 @@ mod solo_tests {
     fn soloing_a_hidden_body_turns_its_eye_on() {
         let mut app = app();
         let second = add_body(&mut app, "Body 2", 30.0);
-        update(&mut app, Message::BodySelected(second));
-        update(&mut app, Message::BodyVisibilityToggled(second));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(second)));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(second)));
         assert!(!app.doc.node(second).expect("the body").visible, "the fixture never hid it");
         app.unsaved = false;
         let entries_before = app.history.stats().undo_entries;
 
-        update(&mut app, Message::SoloEntered(second));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(second)));
 
         assert!(app.doc.node(second).expect("the body").visible, "solo showed nothing at all");
         assert_eq!(drawn(&app), vec![second]);
@@ -2091,15 +2363,15 @@ mod solo_tests {
     fn soloing_a_body_inside_a_hidden_folder_opens_the_folders_eye_too() {
         let mut app = app();
         let inside = add_body(&mut app, "Inside", 30.0);
-        update(&mut app, Message::BodySelected(inside));
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(inside)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = app.doc.parent_of(inside).expect("the new folder");
         // Hiding the folder moves the selection out of it, which is the rule
         // `toggle_visibility` documents -- so the fixture puts it back.
-        update(&mut app, Message::BodyVisibilityToggled(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(folder)));
         assert!(!app.doc.node(folder).expect("the folder").visible);
 
-        update(&mut app, Message::SoloEntered(inside));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(inside)));
 
         assert!(
             app.doc.node(folder).expect("the folder").visible,
@@ -2122,12 +2394,12 @@ mod solo_tests {
         let mut app = app();
         let first = app.doc.active();
         let second = add_body(&mut app, "Body 2", 30.0);
-        update(&mut app, Message::SoloEntered(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(first)));
         app.unsaved = false;
         let outline_before = app.doc.outline();
         let entries_before = app.history.stats().undo_entries;
 
-        update(&mut app, Message::BodyVisibilityToggled(second));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(second)));
 
         assert_eq!(app.doc.outline(), outline_before, "the refused click wrote an eye anyway");
         assert!(!app.unsaved, "the refused click dirtied the document");
@@ -2140,8 +2412,8 @@ mod solo_tests {
         assert!(app.status.contains("Body 2"), "the refusal does not name the row: {}", app.status);
 
         // And in scope it goes through, so the guard is not simply off.
-        update(&mut app, Message::SoloExited);
-        update(&mut app, Message::BodyVisibilityToggled(second));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloExited));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(second)));
         assert!(!app.doc.node(second).expect("the body").visible, "the eye stopped working");
     }
 
@@ -2152,11 +2424,11 @@ mod solo_tests {
     fn deleting_the_soloed_body_clears_solo() {
         let mut app = app();
         let second = add_body(&mut app, "Body 2", 30.0);
-        update(&mut app, Message::BodySelected(second));
-        update(&mut app, Message::SoloEntered(second));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(second)));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(second)));
         assert_eq!(app.solo, Some(second));
 
-        update(&mut app, Message::BodyDeleted);
+        update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
 
         assert!(app.doc.node(second).is_none(), "the fixture never deleted anything");
         assert_eq!(app.solo, None, "solo is still naming a row that is gone");
@@ -2174,22 +2446,22 @@ mod solo_tests {
     fn every_route_that_removes_the_soloed_row_clears_solo() {
         let mut app = app();
         let inside = add_body(&mut app, "Inside", 30.0);
-        update(&mut app, Message::BodySelected(inside));
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(inside)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = app.doc.parent_of(inside).expect("the new folder");
 
         // Dissolving the folder takes the soloed row out from under solo.
-        update(&mut app, Message::SoloEntered(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(folder)));
         assert_eq!(app.solo, Some(folder));
-        update(&mut app, Message::BodyUngrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Ungrouped));
         assert!(app.doc.node(folder).is_none(), "the fixture never dissolved the folder");
         assert_eq!(app.solo, None, "dissolving the folder left solo dangling");
 
         // And the undo of a group, which removes a row with no delete anywhere
         // near it.
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let again = app.doc.parent_of(app.doc.active()).expect("the second folder");
-        update(&mut app, Message::SoloEntered(again));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(again)));
         assert_eq!(app.solo, Some(again));
         update(&mut app, Message::Undo);
         assert!(app.doc.node(again).is_none(), "the undo did not remove the folder");
@@ -2204,8 +2476,8 @@ mod solo_tests {
     fn resetting_clears_solo_rather_than_soloing_whatever_gets_that_id_next() {
         let mut app = app();
         let second = add_body(&mut app, "Body 2", 30.0);
-        update(&mut app, Message::BodySelected(second));
-        update(&mut app, Message::SoloEntered(second));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(second)));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(second)));
         // `reset_sculpt` rather than the message, so the unsaved-work prompt is
         // not what this test is about.
         app.reset_sculpt();
@@ -2228,7 +2500,7 @@ mod solo_tests {
         let first = app.doc.active();
         add_body(&mut app, "Body 2", 30.0);
         update(&mut app, Message::ToolChanged(Tool::Cut));
-        update(&mut app, Message::SoloEntered(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(first)));
         assert!(app.tool == Tool::Cut && app.solo.is_some(), "the fixture did not arm both modes");
 
         escape(&mut app);
@@ -2250,10 +2522,10 @@ mod solo_tests {
         let mut app = app();
         let first = app.doc.active();
         let second = add_body(&mut app, "Body 2", 30.0);
-        update(&mut app, Message::BodyVisibilityToggled(second));
-        update(&mut app, Message::SoloEntered(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(second)));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(first)));
 
-        update(&mut app, Message::EveryBodyShown);
+        update(&mut app, Message::Outliner(OutlinerMessage::EveryBodyShown));
 
         assert_eq!(app.solo, None, "everything is showing except that solo is still on");
         assert_eq!(drawn(&app).len(), 2, "a body is still missing from the screen");
@@ -2261,8 +2533,8 @@ mod solo_tests {
 
         // And with nothing hidden it still leaves the mode, which is the arm
         // that returns early.
-        update(&mut app, Message::SoloEntered(first));
-        update(&mut app, Message::EveryBodyShown);
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(first)));
+        update(&mut app, Message::Outliner(OutlinerMessage::EveryBodyShown));
         assert_eq!(app.solo, None, "the early return skipped the exit");
     }
 
@@ -2277,7 +2549,7 @@ mod solo_tests {
 
         // A real stroke on the first body, driven the way a user would, so
         // there is a `Change::Bricks` naming it in the history.
-        update(&mut app, Message::BodySelected(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
         let probe = app.surface_under(Vec2::new(640.0, 360.0)).expect("the centre hits the model");
         let before = app.doc.volume(first).expect("a live body").sample_world(probe);
         app.on_pointer(PointerEvent::Moved {
@@ -2294,8 +2566,8 @@ mod solo_tests {
         assert_ne!(after, before, "the fixture carved nothing");
 
         // Solo the OTHER body, so the one the undo would change is not drawn.
-        update(&mut app, Message::BodySelected(second));
-        update(&mut app, Message::SoloEntered(second));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(second)));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(second)));
         assert!(!drawn(&app).contains(&first), "the fixture is still drawing the body");
 
         update(&mut app, Message::Undo);
@@ -2330,8 +2602,8 @@ mod solo_tests {
         {
             let mut app = app();
             let second = add_body(&mut app, "Body 2", 30.0);
-            update(&mut app, Message::BodyVisibilityToggled(second));
-            update(&mut app, Message::SoloEntered(second));
+            update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(second)));
+            update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(second)));
             assert_eq!(drawn(&app), vec![second], "the fixture never entered solo");
 
             update(&mut app, Message::Undo);
@@ -2347,11 +2619,11 @@ mod solo_tests {
             let mut app = app();
             let first = app.doc.active();
             add_body(&mut app, "Body 2", 30.0);
-            update(&mut app, Message::BodySelected(first));
-            update(&mut app, Message::SoloEntered(first));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
+            update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(first)));
             assert_eq!(drawn(&app), vec![first], "the fixture never entered solo");
 
-            update(&mut app, Message::BodyVisibilityToggled(first));
+            update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(first)));
 
             assert!(!drawn(&app).is_empty(), "the eye emptied the viewport: {}", app.status);
             assert_eq!(app.solo, None, "solo is still on with nothing to show");
@@ -2374,15 +2646,15 @@ mod solo_tests {
         let third = add_body(&mut app, "Body 3", 60.0);
 
         let messages = [
-            Message::SoloEntered(second),
+            Message::Outliner(OutlinerMessage::SoloEntered(second)),
             Message::Frame,
-            Message::SoloEntered(third),
-            Message::BodyVisibilityToggled(third),
-            Message::SoloExited,
-            Message::BodyVisibilityToggled(first),
-            Message::SoloEntered(second),
-            Message::EveryBodyShown,
-            Message::SoloEntered(first),
+            Message::Outliner(OutlinerMessage::SoloEntered(third)),
+            Message::Outliner(OutlinerMessage::VisibilityToggled(third)),
+            Message::Outliner(OutlinerMessage::SoloExited),
+            Message::Outliner(OutlinerMessage::VisibilityToggled(first)),
+            Message::Outliner(OutlinerMessage::SoloEntered(second)),
+            Message::Outliner(OutlinerMessage::EveryBodyShown),
+            Message::Outliner(OutlinerMessage::SoloEntered(first)),
             escape_key(),
             Message::Frame,
         ];
@@ -2439,9 +2711,12 @@ mod body_panel_tests {
     /// (`ROW_DRAG_SLOP`), so a test that pressed and sent one move far away
     /// would have that move taken for where the press was.
     fn press_row(app: &mut Hani, row: NodeId) {
-        update(app, Message::BodySelected(row));
+        update(app, Message::Outliner(OutlinerMessage::Selected(row)));
         let pressed = app.doc.index_of(row).expect("the row is in the document");
-        update(app, Message::BodyRowDragged { over: pressed, fraction: 0.5 });
+        update(
+            app,
+            Message::Outliner(OutlinerMessage::RowDragged { over: pressed, fraction: 0.5 }),
+        );
     }
 
     /// The whole gesture: press a row, move the pointer to `fraction` of the
@@ -2452,7 +2727,7 @@ mod body_panel_tests {
     /// directly would not notice the day the wiring came undone.
     fn drag_row(app: &mut Hani, row: NodeId, over: usize, fraction: f32) {
         press_row(app, row);
-        update(app, Message::BodyRowDragged { over, fraction });
+        update(app, Message::Outliner(OutlinerMessage::RowDragged { over, fraction }));
         update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
     }
 
@@ -2487,7 +2762,7 @@ mod body_panel_tests {
         let second = app.doc.add_body("Body 2", volume);
         let before = names(&app);
         press_row(&mut app, second);
-        update(&mut app, Message::BodyRowDragged { over: 0, fraction: 0.1 });
+        update(&mut app, Message::Outliner(OutlinerMessage::RowDragged { over: 0, fraction: 0.1 }));
         update(&mut app, Message::Pointer(PointerEvent::Left));
         assert!(app.row_drag.is_some(), "leaving the window let go of the row");
         assert_eq!(names(&app), before);
@@ -2496,7 +2771,7 @@ mod body_panel_tests {
         let landed = names(&app);
         assert_ne!(landed, before, "the row was not moved");
         assert_eq!(app.history.stats().undo_entries, 1);
-        update(&mut app, Message::BodyRowDragged { over: 1, fraction: 0.9 });
+        update(&mut app, Message::Outliner(OutlinerMessage::RowDragged { over: 1, fraction: 0.9 }));
         assert_eq!(names(&app), landed);
     }
 
@@ -2531,9 +2806,9 @@ mod body_panel_tests {
         let mut app = app();
         let camera_before = (app.camera.yaw, app.camera.pitch, app.camera.distance);
 
-        update(&mut app, Message::PrimitiveMenuToggled);
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveMenuToggled));
         assert!(app.adding, "the plus button did not open the menu");
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
 
         assert!(!app.adding, "the menu stayed open after a choice");
         assert_eq!(app.doc.body_count(), 2, "the cube did not become a body");
@@ -2566,7 +2841,7 @@ mod body_panel_tests {
     fn every_primitive_kind_lands_as_its_own_body() {
         let mut app = app();
         for kind in PrimitiveKind::ALL {
-            update(&mut app, Message::PrimitiveAdded(kind));
+            update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(kind)));
         }
         assert_eq!(app.doc.body_count(), 4);
         assert_eq!(names(&app)[1..], ["Cube", "Sphere", "Cylinder"]);
@@ -2579,7 +2854,7 @@ mod body_panel_tests {
     fn adding_a_primitive_is_one_undo_entry() {
         let mut app = app();
         let before = app.history.stats().undo_entries;
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Sphere));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Sphere)));
         assert_eq!(
             app.history.stats().undo_entries,
             before + 1,
@@ -2605,7 +2880,7 @@ mod body_panel_tests {
         // the add produced.
         app.remesh_dirty();
 
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let added = app.doc.nodes()[1].id;
 
         // `self.dirty` is the batch the add's own remesh consumed, and it is
@@ -2636,7 +2911,7 @@ mod body_panel_tests {
             let name = format!("Body {}", app.doc.body_count() + 1);
             cheap_body(&mut app, &name);
         }
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
 
         assert_eq!(app.doc.body_count(), MAX_BODIES, "the cap let a body through");
         assert!(
@@ -2672,7 +2947,7 @@ mod body_panel_tests {
         let before = app.doc.body_count();
         let bricks = app.doc.totals().dense_bricks;
 
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
 
         assert_eq!(app.doc.body_count(), before, "the cube was added anyway");
         assert_eq!(app.doc.totals().dense_bricks, bricks, "something was allocated regardless");
@@ -2694,12 +2969,12 @@ mod body_panel_tests {
     #[test]
     fn toggling_another_rows_eye_does_not_change_the_active_body() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let first = app.doc.nodes()[0].id;
         let cube = app.doc.nodes()[1].id;
-        update(&mut app, Message::BodySelected(cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(cube)));
 
-        update(&mut app, Message::BodyVisibilityToggled(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(first)));
         assert!(!app.doc.node(first).unwrap().visible, "the eye did not go off");
         assert_eq!(app.doc.active(), cube, "hiding another row moved the selection");
     }
@@ -2709,12 +2984,12 @@ mod body_panel_tests {
     #[test]
     fn hiding_the_active_body_moves_the_selection_to_one_that_is_visible() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let first = app.doc.nodes()[0].id;
         let cube = app.doc.nodes()[1].id;
         assert_eq!(app.doc.active(), cube);
 
-        update(&mut app, Message::BodyVisibilityToggled(cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(cube)));
         assert_eq!(app.doc.active(), first, "the selection stayed on a body nobody can see");
         assert!(app.status.contains("is now selected"), "nothing said why: {}", app.status);
     }
@@ -2727,7 +3002,7 @@ mod body_panel_tests {
         let only = app.doc.active();
         let entries = app.history.stats().undo_entries;
 
-        update(&mut app, Message::BodyVisibilityToggled(only));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(only)));
 
         assert!(app.doc.node(only).unwrap().visible, "the last visible body was hidden");
         assert!(!app.unsaved, "a refused hide marked the document unsaved");
@@ -2740,31 +3015,31 @@ mod body_panel_tests {
     #[test]
     fn the_visibility_chords_toggle_the_active_row_and_reveal_everything() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let first = app.doc.nodes()[0].id;
         let cube = app.doc.nodes()[1].id;
 
         assert!(
             matches!(
                 crate::viewport::shortcut(",", true, false, false),
-                Some(Message::ActiveBodyVisibilityToggled)
+                Some(Message::Outliner(OutlinerMessage::ActiveVisibilityToggled))
             ),
             "ctrl+comma spells nothing"
         );
         assert!(
             matches!(
                 crate::viewport::shortcut(",", true, false, true),
-                Some(Message::EveryBodyShown)
+                Some(Message::Outliner(OutlinerMessage::EveryBodyShown))
             ),
             "ctrl+alt+comma spells nothing"
         );
 
         // The active body is the cube, and hiding it moves the selection.
-        update(&mut app, Message::ActiveBodyVisibilityToggled);
+        update(&mut app, Message::Outliner(OutlinerMessage::ActiveVisibilityToggled));
         assert!(!app.doc.node(cube).unwrap().visible);
         assert_eq!(app.doc.active(), first);
 
-        update(&mut app, Message::EveryBodyShown);
+        update(&mut app, Message::Outliner(OutlinerMessage::EveryBodyShown));
         assert!(
             app.doc.nodes().iter().all(|node| node.visible),
             "ctrl+alt+comma left something hidden"
@@ -2780,7 +3055,7 @@ mod body_panel_tests {
     fn revealing_when_nothing_is_hidden_records_nothing() {
         let mut app = app();
         let entries = app.history.stats().undo_entries;
-        update(&mut app, Message::EveryBodyShown);
+        update(&mut app, Message::Outliner(OutlinerMessage::EveryBodyShown));
         assert_eq!(app.history.stats().undo_entries, entries);
         assert!(app.status.contains("already showing"), "{}", app.status);
     }
@@ -2790,11 +3065,11 @@ mod body_panel_tests {
     #[test]
     fn deleting_a_body_is_undoable() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
         let bricks = app.doc.volume(cube).unwrap().brick_count();
 
-        update(&mut app, Message::BodyDeleted);
+        update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
         assert_eq!(app.doc.body_count(), 1, "the delete did nothing");
         assert!(app.status.contains("deleted Cube"), "{}", app.status);
 
@@ -2877,7 +3152,7 @@ mod body_panel_tests {
         update(&mut app, Message::ToolChanged(Tool::Transform));
         assert!(app.gizmo.is_some(), "the fixture never armed on the first body");
 
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
 
         assert_eq!(
             app.tool,
@@ -2918,7 +3193,7 @@ mod body_panel_tests {
     #[test]
     fn undoing_an_added_body_tells_the_renderer_to_drop_it() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
         // Whatever the add queued is not what is being measured.
         let _ = app.shared.take_forgotten_for_tests();
@@ -2941,7 +3216,7 @@ mod body_panel_tests {
     #[test]
     fn redoing_an_added_body_draws_it_again() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
         update(&mut app, Message::Undo);
         let _ = app.shared.take_forgotten_for_tests();
@@ -2966,12 +3241,12 @@ mod body_panel_tests {
     #[test]
     fn a_delete_tells_the_renderer_to_drop_the_body() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
         // Whatever the add queued is not what is being measured.
         let _ = app.shared.take_forgotten_for_tests();
 
-        update(&mut app, Message::BodyDeleted);
+        update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
 
         assert_eq!(
             app.shared.take_forgotten_for_tests(),
@@ -2996,7 +3271,7 @@ mod body_panel_tests {
         update(&mut app, Message::SymmetryAxisToggled(hani_core::MirrorAxis::X));
         assert!(app.symmetry_settings().axis(hani_core::MirrorAxis::X), "the ball straddles X");
 
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
 
         assert!(app.symmetry_settings().is_off(), "the cube started with the ball's symmetry");
         assert!(app.doc.symmetry(ball).axis(hani_core::MirrorAxis::X), "the ball lost its X");
@@ -3016,7 +3291,7 @@ mod body_panel_tests {
     #[test]
     fn deleting_the_last_body_is_refused() {
         let mut app = app();
-        update(&mut app, Message::BodyDeleted);
+        update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
         assert_eq!(app.doc.body_count(), 1);
         assert!(app.status.contains("cannot delete the last body"), "{}", app.status);
         assert!(app.question.is_none(), "the last body raised a prompt");
@@ -3031,26 +3306,26 @@ mod body_panel_tests {
     #[test]
     fn a_large_delete_asks_first_and_cancelling_changes_nothing() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
         let bytes = app.doc.volume(cube).unwrap().stats().resident_bytes;
         assert!(bytes > 0, "the fixture body costs nothing, so nothing can be over the threshold");
         app.delete_prompt_bytes = bytes;
 
-        update(&mut app, Message::BodyDeleted);
+        update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
         let pending = app.asked_to_delete().expect("a large delete did not ask");
         assert_eq!(pending.id, cube);
         assert_eq!(pending.bytes, bytes);
         assert_eq!(app.doc.body_count(), 2, "the prompt deleted the body anyway");
         assert!(app.modal_open(), "the delete prompt is not modal, so a press behind it sculpts");
 
-        update(&mut app, Message::BodyDeleteCancelled);
+        update(&mut app, Message::Outliner(OutlinerMessage::DeleteCancelled));
         assert_eq!(app.doc.body_count(), 2, "cancelling deleted the body");
         assert!(app.question.is_none());
 
         // ...and confirming goes through.
-        update(&mut app, Message::BodyDeleted);
-        update(&mut app, Message::BodyDeleteConfirmed);
+        update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
+        update(&mut app, Message::Outliner(OutlinerMessage::DeleteConfirmed));
         assert_eq!(app.doc.body_count(), 1, "confirming did not delete");
     }
 
@@ -3064,10 +3339,10 @@ mod body_panel_tests {
     /// nothing to a field.
     fn two_to_merge() -> (Hani, NodeId, NodeId) {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let upper = app.doc.nodes()[0].id;
         let lower = app.doc.nodes()[1].id;
-        update(&mut app, Message::BodySelected(upper));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(upper)));
         // Adding the cube dirtied the document; the merge under test is what
         // every `unsaved` assertion below is about.
         app.unsaved = false;
@@ -3153,7 +3428,7 @@ mod body_panel_tests {
     #[test]
     fn merging_the_bottom_body_is_refused_by_name_and_changes_nothing() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let entries = app.history.stats().undo_entries;
         app.unsaved = false;
 
@@ -3175,11 +3450,11 @@ mod body_panel_tests {
     #[test]
     fn merging_into_a_folder_below_is_refused_and_names_it() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         // Wrap the lower body, so a folder row sits directly below the upper.
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let upper = app.doc.nodes()[0].id;
-        update(&mut app, Message::BodySelected(upper));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(upper)));
 
         merge_down(&mut app);
 
@@ -3213,7 +3488,7 @@ mod body_panel_tests {
         assert_eq!(app.doc.body_count(), 2, "the prompt merged anyway");
         assert!(app.modal_open(), "the merge prompt is not modal, so a press behind it sculpts");
 
-        update(&mut app, Message::BodyMergeCancelled);
+        update(&mut app, Message::Outliner(OutlinerMessage::MergeCancelled));
         assert_eq!(app.doc.body_count(), 2, "cancelling merged the bodies");
         assert!(!app.unsaved, "cancelling dirtied the document");
         assert!(app.question.is_none());
@@ -3227,7 +3502,7 @@ mod body_panel_tests {
 
         // ...and confirming goes through.
         merge_down(&mut app);
-        update(&mut app, Message::BodyMergeConfirmed);
+        update(&mut app, Message::Outliner(OutlinerMessage::MergeConfirmed));
         land_what_was_begun(&mut app);
         assert_eq!(app.doc.body_count(), 1, "confirming did not merge");
     }
@@ -3243,18 +3518,24 @@ mod body_panel_tests {
         two_to_merge().0.save_project(&path);
 
         for (ask, yes) in [
-            (Message::BodyDeleted, Message::BodyDeleteConfirmed),
-            (Message::BodyMergedDown, Message::BodyMergeConfirmed),
+            (
+                Message::Outliner(OutlinerMessage::Deleted),
+                Message::Outliner(OutlinerMessage::DeleteConfirmed),
+            ),
+            (
+                Message::Outliner(OutlinerMessage::MergedDown),
+                Message::Outliner(OutlinerMessage::MergeConfirmed),
+            ),
         ] {
             let says = format!("{ask:?}");
             let (mut app, upper, _) = two_to_merge();
             app.delete_prompt_bytes = 0;
             app.merge_prompt_bytes = 0;
-            update(&mut app, Message::OpenRequested);
+            update(&mut app, Message::Document(DocumentMessage::OpenRequested));
             update(&mut app, ask);
             assert!(app.question.is_some(), "{says}: no card");
             let documents = app.documents;
-            update(&mut app, Message::OpenChosen(Some(path.clone())));
+            update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(path.clone()))));
             assert_ne!(app.documents, documents, "{says}: it was not opened: {}", app.status);
             assert!(app.doc.volume(upper).is_some(), "{says}: the card names no body of the other");
             assert!(app.question.is_none(), "{says}: it is up");
@@ -3290,14 +3571,14 @@ mod body_panel_tests {
     #[test]
     fn merging_a_body_that_is_not_soloed_leaves_solo_alone() {
         let (mut app, upper, lower) = two_to_merge();
-        update(&mut app, Message::SoloEntered(upper));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(upper)));
         assert_eq!(app.solo, Some(upper), "the fixture never entered solo");
 
         // Solo the target, then merge the source into it, so the mode names a
         // row that survives.
-        update(&mut app, Message::BodySelected(lower));
-        update(&mut app, Message::SoloEntered(lower));
-        update(&mut app, Message::BodySelected(upper));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(lower)));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(lower)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(upper)));
         assert_eq!(app.solo, Some(lower), "the fixture is not soloing the survivor");
 
         merge_down(&mut app);
@@ -3315,7 +3596,7 @@ mod body_panel_tests {
     #[test]
     fn merging_the_soloed_body_away_leaves_solo() {
         let (mut app, upper, _) = two_to_merge();
-        update(&mut app, Message::SoloEntered(upper));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(upper)));
         assert_eq!(app.solo, Some(upper), "the fixture never entered solo");
 
         merge_down(&mut app);
@@ -3347,10 +3628,10 @@ mod body_panel_tests {
             app.thumbnails,
             "the pictures default OFF, but the bench cleared them and Thomas asked for them on"
         );
-        update(&mut app, Message::ThumbnailsToggled);
+        update(&mut app, Message::Outliner(OutlinerMessage::ThumbnailsToggled));
         assert!(!app.thumbnails);
         assert!(!app.unsaved, "turning the pictures off marked the sculpt unsaved");
-        update(&mut app, Message::ThumbnailsToggled);
+        update(&mut app, Message::Outliner(OutlinerMessage::ThumbnailsToggled));
         assert!(app.thumbnails);
         assert!(!app.unsaved, "turning the pictures on marked the sculpt unsaved");
     }
@@ -3375,7 +3656,7 @@ mod body_panel_tests {
         // end of the list" wearing a different name.
         cheap_body(&mut app, "Last");
 
-        update(&mut app, Message::BodyDuplicated);
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
 
         assert_eq!(app.doc.body_count(), 3, "the copy did not become a body");
         assert_eq!(names(&app), ["Body 1", "Body 1 copy", "Last"]);
@@ -3408,21 +3689,21 @@ mod body_panel_tests {
     #[test]
     fn a_duplicate_made_inside_a_folder_stays_inside_it_and_keeps_its_siblings() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = app.doc.parent_of(cube).expect("the new folder");
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Sphere));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Sphere)));
         let sphere = app.doc.active();
         drag_below(&mut app, sphere, cube);
-        update(&mut app, Message::BodySelected(cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(cube)));
         assert_eq!(
             app.doc.subtree_body_count(folder),
             2,
             "the fixture is not the shape under test"
         );
 
-        update(&mut app, Message::BodyDuplicated);
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
 
         let copy = app.doc.active();
         assert_ne!(copy, cube, "nothing was duplicated: {}", app.status);
@@ -3445,7 +3726,7 @@ mod body_panel_tests {
     #[test]
     fn the_copy_reaches_the_gpu() {
         let mut app = app();
-        update(&mut app, Message::BodyDuplicated);
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
 
         let copy = app.doc.active();
         let bricks = app.doc.volume(copy).expect("the copy holds a field").brick_count();
@@ -3473,7 +3754,7 @@ mod body_panel_tests {
         let mut app = app();
         let before = written(&app);
 
-        update(&mut app, Message::BodyDuplicated);
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
         assert_eq!(app.doc.body_count(), 2, "the fixture did not actually duplicate");
         assert!(written(&app) != before, "the copy left no trace in the file");
 
@@ -3496,7 +3777,7 @@ mod body_panel_tests {
         let original = app.doc.active();
         let last = cheap_body(&mut app, "Last");
 
-        update(&mut app, Message::BodyDuplicated);
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
         let copy = app.doc.active();
         assert!(copy != original && copy != last, "the copy is not in hand");
         update(&mut app, Message::Undo);
@@ -3528,7 +3809,7 @@ mod body_panel_tests {
         let active = app.doc.active();
         let entries = app.history.stats().undo_entries;
 
-        update(&mut app, Message::BodyDuplicated);
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
 
         assert_eq!(app.doc.body_count(), MAX_BODIES, "a body was added past the cap");
         assert_eq!(app.doc.active(), active, "the refusal moved the selection");
@@ -3558,7 +3839,7 @@ mod body_panel_tests {
         let meta = NodeMeta { name: full.to_string(), ..app.doc.meta(id).expect("the row") };
         app.doc.set_meta(&meta);
 
-        update(&mut app, Message::BodyDuplicated);
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
 
         let copy = app.doc.active();
         let name = app.doc.node(copy).expect("the copy").name.clone();
@@ -3600,7 +3881,7 @@ mod body_panel_tests {
         let bricks = app.doc.totals().dense_bricks;
         let copies = hani_core::volume::copies_made_on_this_thread();
 
-        update(&mut app, Message::BodyDuplicated);
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
 
         assert_eq!(
             hani_core::volume::copies_made_on_this_thread(),
@@ -3702,8 +3983,8 @@ mod body_panel_tests {
             ..Default::default()
         });
 
-        update(&mut app, Message::BodySelected(large_id));
-        update(&mut app, Message::BodyDuplicated);
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(large_id)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
         assert_eq!(app.doc.body_count(), 2, "the large body's copy did not fit and was made");
         assert!(
             app.status.contains("could not duplicate") && app.status.contains("mesh pool"),
@@ -3711,8 +3992,8 @@ mod body_panel_tests {
             app.status
         );
 
-        update(&mut app, Message::BodySelected(small_id));
-        update(&mut app, Message::BodyDuplicated);
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(small_id)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
         assert_eq!(
             app.doc.body_count(),
             3,
@@ -3786,48 +4067,71 @@ mod body_panel_tests {
     fn the_widget_tree_builds_after_every_operation_at_every_size() {
         type Step = (&'static str, fn(&mut Hani));
         let steps: [Step; 39] = [
-            ("add a cube", |app| update(app, Message::PrimitiveAdded(PrimitiveKind::Cube))),
-            ("add a sphere", |app| update(app, Message::PrimitiveAdded(PrimitiveKind::Sphere))),
-            ("add a cylinder", |app| update(app, Message::PrimitiveAdded(PrimitiveKind::Cylinder))),
-            ("open the add menu", |app| update(app, Message::PrimitiveMenuToggled)),
+            ("add a cube", |app| {
+                update(app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)))
+            }),
+            ("add a sphere", |app| {
+                update(
+                    app,
+                    Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Sphere)),
+                )
+            }),
+            ("add a cylinder", |app| {
+                update(
+                    app,
+                    Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cylinder)),
+                )
+            }),
+            ("open the add menu", |app| {
+                update(app, Message::Outliner(OutlinerMessage::PrimitiveMenuToggled))
+            }),
             ("select the first row", |app| {
                 let first = app.doc.nodes()[0].id;
-                update(app, Message::BodySelected(first));
+                update(app, Message::Outliner(OutlinerMessage::Selected(first)));
             }),
             ("toggle an eye", |app| {
                 let last = app.doc.nodes().last().unwrap().id;
-                update(app, Message::BodyVisibilityToggled(last));
+                update(app, Message::Outliner(OutlinerMessage::VisibilityToggled(last)));
             }),
-            ("reveal everything", |app| update(app, Message::EveryBodyShown)),
+            ("reveal everything", |app| {
+                update(app, Message::Outliner(OutlinerMessage::EveryBodyShown))
+            }),
             // Solo changes three things about the tree: the badge beside the
             // section heading, the circle on the soloable rows, and the dimmed
             // background on every row outside the scope. It stays on for the
             // three rename steps below, so all three are built.
             ("solo the active row", |app| {
                 let active = app.doc.active();
-                update(app, Message::SoloEntered(active));
+                update(app, Message::Outliner(OutlinerMessage::SoloEntered(active)));
             }),
             // Three steps and not one: the tree has to be built with a rename
             // field OPEN, which is a different row shape from every other
             // state here, and then again after both ways out of it.
             ("start a rename", |app| {
                 let last = app.doc.nodes().last().unwrap().id;
-                update(app, Message::BodyRenameBegan(last));
+                update(app, Message::Outliner(OutlinerMessage::RenameBegan(last)));
             }),
             ("type into the rename field", |app| {
-                update(app, Message::BodyRenameEdited("Renamed".to_string()));
+                update(
+                    app,
+                    Message::Outliner(OutlinerMessage::RenameEdited("Renamed".to_string())),
+                );
             }),
-            ("commit the rename", |app| update(app, Message::BodyRenameSubmitted)),
-            ("leave solo", |app| update(app, Message::SoloExited)),
-            ("group", |app| update(app, Message::BodyGrouped)),
-            ("group again, to nest", |app| update(app, Message::BodyGrouped)),
+            ("commit the rename", |app| {
+                update(app, Message::Outliner(OutlinerMessage::RenameSubmitted))
+            }),
+            ("leave solo", |app| update(app, Message::Outliner(OutlinerMessage::SoloExited))),
+            ("group", |app| update(app, Message::Outliner(OutlinerMessage::Grouped))),
+            ("group again, to nest", |app| {
+                update(app, Message::Outliner(OutlinerMessage::Grouped))
+            }),
             // A FOLDER carrying the circle, which is a different row shape from
             // the body that carried it above -- and it stays on across the
             // select below, which moves the active row OUT of the scope and is
             // the one state where a row is dimmed and marked at once.
             ("solo the folder holding the active row", |app| {
                 if let Some(folder) = app.doc.parent_of(app.doc.active()) {
-                    update(app, Message::SoloEntered(folder));
+                    update(app, Message::Outliner(OutlinerMessage::SoloEntered(folder)));
                 }
             }),
             // Duplicate while the active row is NESTED, which the "duplicate"
@@ -3837,7 +4141,7 @@ mod body_panel_tests {
             ("duplicate a nested body", |app| {
                 let parent = app.doc.parent_of(app.doc.active());
                 assert!(parent.is_some(), "the step above did not nest the active row");
-                update(app, Message::BodyDuplicated);
+                update(app, Message::Outliner(OutlinerMessage::Duplicated));
                 assert_eq!(
                     app.doc.parent_of(app.doc.active()),
                     parent,
@@ -3847,14 +4151,16 @@ mod body_panel_tests {
             ("collapse the folder", |app| {
                 let folder = app.doc.parent_of(app.doc.active());
                 if let Some(folder) = folder {
-                    update(app, Message::FolderCollapseToggled(folder));
+                    update(app, Message::Outliner(OutlinerMessage::FolderCollapseToggled(folder)));
                 }
             }),
             ("select a row inside a collapsed folder", |app| {
                 let first = app.doc.nodes()[0].id;
-                update(app, Message::BodySelected(first));
+                update(app, Message::Outliner(OutlinerMessage::Selected(first)));
             }),
-            ("leave the folder's solo", |app| update(app, Message::SoloExited)),
+            ("leave the folder's solo", |app| {
+                update(app, Message::Outliner(OutlinerMessage::SoloExited))
+            }),
             ("drag a body into a folder", |app| {
                 let folder = app.doc.folders().next().map(|folder| folder.id);
                 let active = app.doc.active();
@@ -3872,10 +4178,13 @@ mod body_panel_tests {
             // and every row is tracking the pointer.
             ("hold a row over another one", |app| {
                 let last = app.doc.nodes().last().expect("a row").id;
-                update(app, Message::BodySelected(last));
+                update(app, Message::Outliner(OutlinerMessage::Selected(last)));
                 for over in 0..app.doc.node_count() {
                     for band in [0.1_f32, 0.5, 0.9] {
-                        update(app, Message::BodyRowDragged { over, fraction: band });
+                        update(
+                            app,
+                            Message::Outliner(OutlinerMessage::RowDragged { over, fraction: band }),
+                        );
                         let _ = app.view();
                     }
                 }
@@ -3889,41 +4198,41 @@ mod body_panel_tests {
             ("hide a folder", |app| {
                 let folder = app.doc.folders().next().map(|folder| folder.id);
                 if let Some(folder) = folder {
-                    update(app, Message::BodyVisibilityToggled(folder));
+                    update(app, Message::Outliner(OutlinerMessage::VisibilityToggled(folder)));
                 }
             }),
             ("delete a folder", |app| {
                 let folder = app.doc.folders().next().map(|folder| folder.id);
                 if let Some(folder) = folder {
-                    update(app, Message::FolderDeleted(folder));
+                    update(app, Message::Outliner(OutlinerMessage::FolderDeleted(folder)));
                 }
             }),
-            ("ungroup", |app| update(app, Message::BodyUngrouped)),
+            ("ungroup", |app| update(app, Message::Outliner(OutlinerMessage::Ungrouped))),
             // At 64 rows this is the refusal and at the others it is the copy,
             // and both have to build a tree: the refusal leaves the list as it
             // was with a status line under it, and the copy adds a row in the
             // middle rather than at the end.
-            ("duplicate", |app| update(app, Message::BodyDuplicated)),
+            ("duplicate", |app| update(app, Message::Outliner(OutlinerMessage::Duplicated))),
             // At one row this is the refusal and at the others it is the
             // merge, and both have to build a tree.
             ("merge down", |app| {
                 let first = app.doc.nodes()[0].id;
-                update(app, Message::BodySelected(first));
+                update(app, Message::Outliner(OutlinerMessage::Selected(first)));
                 merge_down(app);
             }),
             // The prompt card, which nothing else here builds. A threshold of
             // zero raises it for any merge that has a target at all.
             ("raise the merge prompt", |app| {
                 let first = app.doc.nodes()[0].id;
-                update(app, Message::BodySelected(first));
+                update(app, Message::Outliner(OutlinerMessage::Selected(first)));
                 app.merge_prompt_bytes = 0;
                 merge_down(app);
             }),
             ("cancel the merge prompt", |app| {
                 app.merge_prompt_bytes = hani_core::DEFAULT_RECLAIM_BUDGET;
-                update(app, Message::BodyMergeCancelled);
+                update(app, Message::Outliner(OutlinerMessage::MergeCancelled));
             }),
-            ("delete", |app| update(app, Message::BodyDeleted)),
+            ("delete", |app| update(app, Message::Outliner(OutlinerMessage::Deleted))),
             // The mask tool changes two things about the tree at once: the
             // strip grows a lit eleventh button, and the viewport grows a
             // standing overlay card that nothing else here builds. Both are
@@ -4033,10 +4342,10 @@ mod body_panel_tests {
     #[test]
     fn ctrl_g_wraps_the_active_row_and_wraps_again_to_nest() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
 
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         assert_eq!(
             shape(&app),
             vec![(0, "Body 1".into()), (0, "Group 1".into()), (1, "Cube".into())],
@@ -4045,7 +4354,7 @@ mod body_panel_tests {
         assert_eq!(app.doc.active(), cube, "grouping moved the selection");
         assert!(app.unsaved, "the tree is written to the file, so grouping is a change");
 
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         assert_eq!(
             shape(&app),
             vec![
@@ -4063,15 +4372,15 @@ mod body_panel_tests {
     #[test]
     fn ctrl_shift_g_dissolves_the_folder_the_active_row_is_in() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let was = shape(&app);
 
-        update(&mut app, Message::BodyGrouped);
-        update(&mut app, Message::BodyUngrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
+        update(&mut app, Message::Outliner(OutlinerMessage::Ungrouped));
         assert_eq!(shape(&app), was, "the pair is not each other's inverse");
 
         // And the pair reversed by hand, one press each.
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let grouped = shape(&app);
         update(&mut app, Message::Undo);
         assert_eq!(shape(&app), was, "one ctrl+Z did not take the group apart");
@@ -4085,7 +4394,7 @@ mod body_panel_tests {
     fn ungrouping_a_row_that_is_not_in_a_folder_is_refused_with_a_line() {
         let mut app = app();
         let was = shape(&app);
-        update(&mut app, Message::BodyUngrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Ungrouped));
         assert_eq!(shape(&app), was);
         assert!(app.status.contains("not in a folder"), "no line explains it: {}", app.status);
     }
@@ -4095,12 +4404,12 @@ mod body_panel_tests {
     #[test]
     fn the_chevron_folds_rows_away_and_changes_nothing_else() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = app.doc.nodes()[1].id;
         let was = shape(&app);
 
-        update(&mut app, Message::FolderCollapseToggled(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::FolderCollapseToggled(folder)));
         assert!(app.doc.node(folder).unwrap().collapsed, "the chevron did nothing");
         assert_eq!(shape(&app), was, "collapsing changed the tree");
 
@@ -4119,18 +4428,18 @@ mod body_panel_tests {
     #[test]
     fn deleting_a_body_in_a_collapsed_folder_never_takes_the_folder() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Sphere));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Sphere)));
         let sphere = app.doc.active();
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = app.doc.parent_of(sphere).expect("the new folder");
         // A second body inside, so the folder has a reason to survive.
         let cube = app.doc.nodes().iter().find(|node| node.name == "Cube").expect("the cube").id;
         drag_into_folder(&mut app, cube, folder);
-        update(&mut app, Message::FolderCollapseToggled(folder));
-        update(&mut app, Message::BodySelected(sphere));
+        update(&mut app, Message::Outliner(OutlinerMessage::FolderCollapseToggled(folder)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(sphere)));
 
-        update(&mut app, Message::BodyDeleted);
+        update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
         assert!(app.doc.node(folder).is_some(), "a collapsed folder swallowed a body delete");
         assert!(app.doc.node(cube).is_some(), "the folder's other body went with it");
         assert!(app.doc.node(sphere).is_none(), "the body the user asked about survived");
@@ -4142,17 +4451,17 @@ mod body_panel_tests {
     #[test]
     fn a_folder_delete_takes_its_bodies_and_one_undo_brings_them_all_back() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = app.doc.nodes()[1].id;
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Sphere));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Sphere)));
         let sphere = app.doc.active();
         drag_into_folder(&mut app, sphere, folder);
         let was = shape(&app);
         assert_eq!(app.doc.subtree_body_count(folder), 2);
 
         let entries = app.history.stats().undo_entries;
-        update(&mut app, Message::FolderDeleted(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::FolderDeleted(folder)));
         assert_eq!(app.doc.body_count(), 1, "the folder's bodies were left behind");
         assert_eq!(
             app.history.stats().undo_entries,
@@ -4170,11 +4479,11 @@ mod body_panel_tests {
     #[test]
     fn the_folder_delete_refuses_a_body_row() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
         let was = shape(&app);
 
-        update(&mut app, Message::FolderDeleted(cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::FolderDeleted(cube)));
         assert_eq!(shape(&app), was, "the folder trash deleted a body");
     }
 
@@ -4188,10 +4497,10 @@ mod body_panel_tests {
     #[test]
     fn a_folder_delete_over_the_allowance_prompts_with_the_summed_size() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = app.doc.nodes()[1].id;
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Sphere));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Sphere)));
         let sphere = app.doc.active();
         drag_into_folder(&mut app, sphere, folder);
 
@@ -4207,16 +4516,16 @@ mod body_panel_tests {
         app.delete_prompt_bytes = (one + summed) / 2;
 
         let was = shape(&app);
-        update(&mut app, Message::FolderDeleted(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::FolderDeleted(folder)));
         let pending = app.asked_to_delete().expect("the prompt did not open");
         assert_eq!(pending.bytes, summed, "the prompt named one body's size, not the folder's");
         assert_eq!(shape(&app), was, "the prompt deleted before it asked");
 
-        update(&mut app, Message::BodyDeleteCancelled);
+        update(&mut app, Message::Outliner(OutlinerMessage::DeleteCancelled));
         assert_eq!(shape(&app), was, "cancelling changed the document");
 
-        update(&mut app, Message::FolderDeleted(folder));
-        update(&mut app, Message::BodyDeleteConfirmed);
+        update(&mut app, Message::Outliner(OutlinerMessage::FolderDeleted(folder)));
+        update(&mut app, Message::Outliner(OutlinerMessage::DeleteConfirmed));
         assert!(app.doc.node(folder).is_none(), "confirming did not delete the folder");
     }
 
@@ -4225,15 +4534,15 @@ mod body_panel_tests {
     #[test]
     fn pressing_a_folder_row_selects_the_first_body_inside_it() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = app.doc.nodes()[1].id;
         let first = app.doc.nodes()[0].id;
-        update(&mut app, Message::BodySelected(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
         assert_ne!(app.doc.active(), cube);
 
-        update(&mut app, Message::BodySelected(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(folder)));
         assert_eq!(app.doc.active(), cube, "pressing a folder did not reach the body inside it");
         assert!(app.doc.volume(app.doc.active()).is_some(), "a folder became the active row");
     }
@@ -4243,8 +4552,8 @@ mod body_panel_tests {
     #[test]
     fn dragging_the_last_child_out_of_a_folder_dissolves_it_in_one_entry() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = app.doc.nodes()[1].id;
         let cube = app.doc.active();
         let was = shape(&app);
@@ -4275,11 +4584,11 @@ mod body_panel_tests {
     /// 3   Sphere
     /// ```
     fn a_folder_of_two(app: &mut Hani) -> (NodeId, NodeId, NodeId) {
-        update(app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
-        update(app, Message::BodyGrouped);
+        update(app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = app.doc.parent_of(cube).expect("the new folder");
-        update(app, Message::PrimitiveAdded(PrimitiveKind::Sphere));
+        update(app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Sphere)));
         let sphere = app.doc.active();
         drag_below(app, sphere, cube);
         assert_eq!(
@@ -4300,11 +4609,11 @@ mod body_panel_tests {
     #[test]
     fn a_row_drags_into_a_folder_and_back_out_again() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = app.doc.parent_of(cube).expect("the new folder");
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Sphere));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Sphere)));
         let sphere = app.doc.active();
         let was = shape(&app);
         let entries = app.history.stats().undo_entries;
@@ -4335,8 +4644,8 @@ mod body_panel_tests {
         let mut app = app();
         let (folder, cube, sphere) = a_folder_of_two(&mut app);
         let outer = app.doc.nodes()[0].id;
-        update(&mut app, Message::BodySelected(outer));
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(outer)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         // 0 Group 2, 1 Body 1, 2 Group 1, 3 Cube, 4 Sphere
         let target = app.doc.parent_of(outer).expect("the outer folder");
         let was = shape(&app);
@@ -4396,7 +4705,7 @@ mod body_panel_tests {
         app.unsaved = false;
         let entries = app.history.stats().undo_entries;
 
-        update(&mut app, Message::BodySelected(cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(cube)));
         update(&mut app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
 
         assert_eq!(app.doc.active(), cube, "the press did not select the row");
@@ -4421,8 +4730,14 @@ mod body_panel_tests {
         let folder_at = app.doc.index_of(folder).expect("the folder");
         press_row(&mut app, folder);
         // Away and back: a press that has not travelled is not yet a drag.
-        update(&mut app, Message::BodyRowDragged { over: folder_at, fraction: 0.0 });
-        update(&mut app, Message::BodyRowDragged { over: folder_at, fraction: 0.5 });
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::RowDragged { over: folder_at, fraction: 0.0 }),
+        );
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::RowDragged { over: folder_at, fraction: 0.5 }),
+        );
         assert!(
             app.row_drag.expect("the drag is armed").target.is_none(),
             "an illegal gap still offered a target"
@@ -4437,7 +4752,10 @@ mod body_panel_tests {
         // queued before the fold hid it -- is refused the same way.
         let cube_at = app.doc.index_of(cube).expect("the cube");
         press_row(&mut app, folder);
-        update(&mut app, Message::BodyRowDragged { over: cube_at, fraction: 0.5 });
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::RowDragged { over: cube_at, fraction: 0.5 }),
+        );
         assert!(
             app.row_drag.expect("armed").target.is_none(),
             "a row inside the block took a drop"
@@ -4449,27 +4767,30 @@ mod body_panel_tests {
     #[test]
     fn a_drop_past_the_eighth_level_is_refused_and_says_so() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
         // A chain as deep as the panel goes, with the cube at the bottom of it.
         // ctrl+G is the only way to get there before a drag exists, which is
         // why this fixture is built out of presses.
         while app.doc.node(cube).expect("the cube").depth() < hani_core::MAX_DEPTH - 1 {
-            update(&mut app, Message::BodySelected(cube));
-            update(&mut app, Message::BodyGrouped);
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(cube)));
+            update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         }
         // A two-level block: a folder holding one body. A single body would
         // FIT under the cube -- it is the block's own height that goes over.
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Sphere));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Sphere)));
         let sphere = app.doc.active();
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let block = app.doc.parent_of(sphere).expect("the block's folder");
         let was = shape(&app);
         app.unsaved = false;
 
         let cube_at = app.doc.index_of(cube).expect("the cube");
         press_row(&mut app, block);
-        update(&mut app, Message::BodyRowDragged { over: cube_at, fraction: 0.9 });
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::RowDragged { over: cube_at, fraction: 0.9 }),
+        );
 
         assert!(app.row_drag.expect("armed").target.is_none(), "the cap did not refuse");
         assert!(app.status.contains("eighth level"), "no line names the cap: {}", app.status);
@@ -4490,12 +4811,12 @@ mod body_panel_tests {
 
         // Exactly what a double click delivers, in that order.
         press_row(&mut app, cube);
-        drop(app.update(Message::BodyRenameBegan(cube)));
+        drop(app.update(Message::Outliner(OutlinerMessage::RenameBegan(cube))));
         assert!(app.renaming.is_some(), "the field did not open");
         assert!(app.row_drag.is_none(), "the list is still armed behind the rename field");
 
         // ...and a pointer that keeps moving cannot pick it back up.
-        update(&mut app, Message::BodyRowDragged { over: 0, fraction: 0.1 });
+        update(&mut app, Message::Outliner(OutlinerMessage::RowDragged { over: 0, fraction: 0.1 }));
         update(&mut app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
         assert_eq!(shape(&app), was, "a drag ran while a rename was open");
     }
@@ -4513,7 +4834,10 @@ mod body_panel_tests {
         app.unsaved = false;
 
         press_row(&mut app, sphere);
-        update(&mut app, Message::BodyRowDragged { over: folder_at, fraction: 0.1 });
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::RowDragged { over: folder_at, fraction: 0.1 }),
+        );
         assert!(app.row_drag.expect("armed").target.is_some(), "the fixture drag is not legal");
 
         // A prompt goes up while the button is still down.
@@ -4536,21 +4860,27 @@ mod body_panel_tests {
     fn a_closed_folders_middle_band_puts_the_row_inside_it() {
         let mut app = app();
         let (folder, _, _) = a_folder_of_two(&mut app);
-        update(&mut app, Message::FolderCollapseToggled(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::FolderCollapseToggled(folder)));
         let loose = app.doc.nodes()[0].id;
         let folder_at = app.doc.index_of(folder).expect("the folder");
         let was = shape(&app);
 
         // Above it: a line at the top level, and no row is filled.
         press_row(&mut app, loose);
-        update(&mut app, Message::BodyRowDragged { over: folder_at, fraction: 0.1 });
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::RowDragged { over: folder_at, fraction: 0.1 }),
+        );
         let drag = app.row_drag.expect("armed");
         assert_eq!(drag.into, None, "the top band filled the folder");
         assert_eq!(drag.target.expect("a target").depth, 0, "the top band went inside");
 
         // Its middle: the folder is the destination, and the panel is told to
         // fill that row rather than draw a line anywhere.
-        update(&mut app, Message::BodyRowDragged { over: folder_at, fraction: 0.5 });
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::RowDragged { over: folder_at, fraction: 0.5 }),
+        );
         let drag = app.row_drag.expect("armed");
         assert_eq!(drag.into, Some(folder_at), "the middle band did not name the folder");
         assert_eq!(drag.target.expect("a target").depth, 1, "the middle band stayed outside");
@@ -4583,12 +4913,12 @@ mod body_panel_tests {
             let first = cheap_body(&mut app, "first");
             let second = cheap_body(&mut app, "second");
             cheap_body(&mut app, "after");
-            update(&mut app, Message::BodySelected(first));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
             update(
                 &mut app,
                 Message::Pointer(PointerEvent::Released { button: PointerButton::Left }),
             );
-            update(&mut app, Message::BodyGrouped);
+            update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
             let folder = app.doc.parent_of(first).expect("grouped into a folder");
             drag_below(&mut app, second, first);
             assert_eq!(app.doc.parent_of(second), Some(folder), "both are in the folder");
@@ -4611,10 +4941,16 @@ mod body_panel_tests {
                     let (mut app, first, _) = folder_of_two();
                     let was = shape(&app);
                     let steps = app.history.stats().undo_entries;
-                    update(&mut app, Message::BodySelected(first));
-                    update(&mut app, Message::BodyRowDragged { over, fraction: heard });
+                    update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
+                    update(
+                        &mut app,
+                        Message::Outliner(OutlinerMessage::RowDragged { over, fraction: heard }),
+                    );
                     let shaken = (heard + shake).clamp(0.0, 1.0);
-                    update(&mut app, Message::BodyRowDragged { over, fraction: shaken });
+                    update(
+                        &mut app,
+                        Message::Outliner(OutlinerMessage::RowDragged { over, fraction: shaken }),
+                    );
                     assert!(
                         app.row_drag.is_some_and(|drag| !drag.under_way()),
                         "a click heard on row {over} at {heard} was drawn as a drag"
@@ -4631,8 +4967,11 @@ mod body_panel_tests {
         // half of the folder's own row. Before, that took it out.
         let (mut app, first, folder) = folder_of_two();
         let folder_at = app.doc.index_of(folder).expect("the folder");
-        update(&mut app, Message::BodySelected(first));
-        update(&mut app, Message::BodyRowDragged { over: folder_at, fraction: 0.2 });
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::RowDragged { over: folder_at, fraction: 0.2 }),
+        );
         release(&mut app);
         assert_eq!(app.doc.parent_of(first), Some(folder), "a click took it out of its folder");
 
@@ -4653,11 +4992,11 @@ mod body_panel_tests {
     #[test]
     fn the_row_below_a_folders_last_child_is_the_way_out_of_it() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let cube = app.doc.active();
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = app.doc.parent_of(cube).expect("the folder");
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Sphere));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Sphere)));
         let sphere = app.doc.active();
         drag_below(&mut app, sphere, cube);
         // 0 Body 1, 1 Group 1, 2 Cube, 3 Sphere
@@ -4666,7 +5005,10 @@ mod body_panel_tests {
         // The bottom band of the last child keeps it in the folder...
         let sphere_at = app.doc.index_of(sphere).expect("the sphere");
         press_row(&mut app, cube);
-        update(&mut app, Message::BodyRowDragged { over: sphere_at, fraction: 0.9 });
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::RowDragged { over: sphere_at, fraction: 0.9 }),
+        );
         assert_eq!(
             app.row_drag.expect("armed").target.expect("a target").depth,
             1,
@@ -4674,7 +5016,7 @@ mod body_panel_tests {
         );
 
         // ...and the top band of the row above the folder takes it out.
-        update(&mut app, Message::BodyRowDragged { over: 0, fraction: 0.1 });
+        update(&mut app, Message::Outliner(OutlinerMessage::RowDragged { over: 0, fraction: 0.1 }));
         assert_eq!(
             app.row_drag.expect("armed").target.expect("a target").depth,
             0,
@@ -4741,13 +5083,13 @@ mod body_panel_tests {
             if app.doc.node_count() >= hani_core::MAX_NODES {
                 break;
             }
-            update(&mut app, Message::BodySelected(id));
-            update(&mut app, Message::BodyGrouped);
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(id)));
+            update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         }
         assert_eq!(app.doc.node_count(), hani_core::MAX_NODES, "the fixture did not fill up");
         let rows = app.doc.node_count();
 
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         assert_eq!(app.doc.node_count(), rows, "the cap let a folder through");
         assert!(
             app.status.contains("could not group")
@@ -4763,7 +5105,7 @@ mod body_panel_tests {
     fn grouping_past_the_eighth_level_is_refused_and_says_so() {
         let mut app = app();
         for _ in 0..hani_core::MAX_DEPTH - 1 {
-            update(&mut app, Message::BodyGrouped);
+            update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         }
         assert_eq!(
             app.doc.node(app.doc.active()).unwrap().depth(),
@@ -4772,7 +5114,7 @@ mod body_panel_tests {
         );
         let rows = app.doc.node_count();
 
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         assert_eq!(app.doc.node_count(), rows, "an eighth level was allowed");
         assert!(
             app.status.contains("as far as the panel goes"),
@@ -4793,9 +5135,9 @@ mod body_panel_tests {
     /// from what the application really produces.
     fn one_body_of_two_parts() -> Hani {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let upper = app.doc.nodes()[0].id;
-        update(&mut app, Message::BodySelected(upper));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(upper)));
         merge_down(&mut app);
         assert_eq!(app.doc.body_count(), 1, "the fixture is not one body: {}", app.status);
         app.unsaved = false;
@@ -4818,7 +5160,7 @@ mod body_panel_tests {
         assert!(!app.unsaved, "raising the card dirtied the document");
         assert!(app.modal_open(), "the split card is not modal, so a press behind it sculpts");
 
-        update(&mut app, Message::BodySplitConfirmed);
+        update(&mut app, Message::Outliner(OutlinerMessage::SplitConfirmed));
         land_what_was_begun(&mut app);
         assert_eq!(app.doc.body_count(), 2, "confirming did not split: {}", app.status);
         assert!(app.doc.node(source).is_none(), "the source row survived its own split");
@@ -4837,7 +5179,7 @@ mod body_panel_tests {
     /// reason it is safe to ask.
     #[test]
     fn cancelling_a_split_leaves_the_document_exactly_as_it_was() {
-        for cancel in [Message::BodySplitCancelled, escape_key()] {
+        for cancel in [Message::Outliner(OutlinerMessage::SplitCancelled), escape_key()] {
             let mut app = one_body_of_two_parts();
             let entries = app.history.stats().undo_entries;
             look_for_parts(&mut app);
@@ -4894,10 +5236,10 @@ mod body_panel_tests {
         let mut app = one_body_of_two_parts();
         let source = app.doc.active();
         cheap_body(&mut app, "Somewhere else");
-        update(&mut app, Message::BodyVisibilityToggled(source));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(source)));
         // Hiding the active row moved the selection; put it back on the hidden
         // one, which is what a click on its name does.
-        update(&mut app, Message::BodySelected(source));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(source)));
         assert_eq!(app.doc.active(), source, "the fixture did not select the hidden row");
         app.unsaved = false;
 
@@ -4920,7 +5262,7 @@ mod body_panel_tests {
         let mut app = one_body_of_two_parts();
         let source = app.doc.active();
         look_for_parts(&mut app);
-        update(&mut app, Message::BodySplitConfirmed);
+        update(&mut app, Message::Outliner(OutlinerMessage::SplitConfirmed));
         land_what_was_begun(&mut app);
 
         assert!(
@@ -4965,8 +5307,8 @@ mod rename_tests {
     /// Begin a rename on `id` and type `typed` into the field, without
     /// committing.
     fn type_into_the_field(app: &mut Hani, id: NodeId, typed: &str) {
-        update(app, Message::BodyRenameBegan(id));
-        update(app, Message::BodyRenameEdited(typed.to_string()));
+        update(app, Message::Outliner(OutlinerMessage::RenameBegan(id)));
+        update(app, Message::Outliner(OutlinerMessage::RenameEdited(typed.to_string())));
     }
 
     /// Write the document out and read it back, which is the only way to ask
@@ -5018,14 +5360,14 @@ mod rename_tests {
         let mut missing = app();
         let first = opened.doc.nodes()[0].id;
 
-        let task = opened.update(Message::BodyRenameBegan(first));
+        let task = opened.update(Message::Outliner(OutlinerMessage::RenameBegan(first)));
         assert_eq!(
             task.units(),
             2,
             "the focus and select-all operations are not being issued, so the field opens dead"
         );
 
-        let gone = missing.update(Message::BodyRenameBegan(NodeId(9_999)));
+        let gone = missing.update(Message::Outliner(OutlinerMessage::RenameBegan(NodeId(9_999))));
         assert_eq!(gone.units(), 0, "a rename of a row that is not there still asked for work");
     }
 
@@ -5074,7 +5416,7 @@ mod rename_tests {
         type_into_the_field(&mut app, first, "Left ear");
         assert_eq!(name_of(&app, first), was, "the document changed before the commit");
 
-        update(&mut app, Message::BodyRenameSubmitted);
+        update(&mut app, Message::Outliner(OutlinerMessage::RenameSubmitted));
 
         assert_eq!(name_of(&app, first), "Left ear");
         assert!(app.renaming.is_none(), "the field stayed open after Enter");
@@ -5174,9 +5516,11 @@ mod rename_tests {
             }),
             ("clicking another row", |app| {
                 let other = app.doc.nodes()[1].id;
-                update(app, Message::BodySelected(other));
+                update(app, Message::Outliner(OutlinerMessage::Selected(other)));
             }),
-            ("a menu command", |app| update(app, Message::ThumbnailsToggled)),
+            ("a menu command", |app| {
+                update(app, Message::Outliner(OutlinerMessage::ThumbnailsToggled))
+            }),
             ("a shortcut once the field has been blurred", |app| {
                 // Through `KeyPressed` and not the message it decodes to, so
                 // this covers the nesting: `on_key` calls `update` again, and
@@ -5194,7 +5538,10 @@ mod rename_tests {
 
         for (what, exit) in exits {
             let mut app = app();
-            update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+            update(
+                &mut app,
+                Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)),
+            );
             let first = app.doc.nodes()[0].id;
             type_into_the_field(&mut app, first, "Kept");
 
@@ -5225,7 +5572,10 @@ mod rename_tests {
                 size: iced::Vector::new(800.0, 600.0),
             }),
         );
-        update(&mut app, Message::BodyRenameEdited("Still typing more".to_string()));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::RenameEdited("Still typing more".to_string())),
+        );
 
         let Some((id, typed)) = &app.renaming else {
             panic!("the field closed on a frame tick or a mouse move");
@@ -5248,7 +5598,7 @@ mod rename_tests {
     ///
     /// The events are fed through `key_event` rather than the messages being
     /// posted directly, because the whole defect lives in that decode: a test
-    /// that sent `MaskPeekEnded` itself would prove nothing about whether a
+    /// that sent `PeekEnded` itself would prove nothing about whether a
     /// release ever becomes one while a field is focused.
     #[test]
     fn releasing_a_gesture_key_while_renaming_does_not_commit_the_half_typed_name() {
@@ -5305,7 +5655,7 @@ mod rename_tests {
         let mut app = app();
         let first = app.doc.nodes()[0].id;
         type_into_the_field(&mut app, first, name);
-        update(&mut app, Message::BodyRenameSubmitted);
+        update(&mut app, Message::Outliner(OutlinerMessage::RenameSubmitted));
 
         assert_eq!(name_of(&app, first), name, "the field would not accept a full-length name");
         assert_eq!(
@@ -5340,7 +5690,7 @@ mod rename_tests {
         };
         assert_eq!(held, expected, "the field held a name the file cannot store");
 
-        update(&mut app, Message::BodyRenameSubmitted);
+        update(&mut app, Message::Outliner(OutlinerMessage::RenameSubmitted));
         assert_eq!(name_of(&app, first), expected);
         assert_eq!(
             round_trip(&app).nodes()[0].name,
@@ -5362,7 +5712,7 @@ mod rename_tests {
         let entries = app.history.stats().undo_entries;
 
         type_into_the_field(&mut app, first, "   ");
-        update(&mut app, Message::BodyRenameSubmitted);
+        update(&mut app, Message::Outliner(OutlinerMessage::RenameSubmitted));
 
         assert_eq!(name_of(&app, first), was, "an empty name was committed");
         assert_eq!(app.history.stats().undo_entries, entries, "an empty name cost an undo entry");
@@ -5381,11 +5731,11 @@ mod rename_tests {
         let was = name_of(&app, first);
         let entries = app.history.stats().undo_entries;
 
-        update(&mut app, Message::BodyRenameBegan(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::RenameBegan(first)));
         // Whitespace either side, so this also pins that the trim happens
         // before the comparison rather than after it.
-        update(&mut app, Message::BodyRenameEdited(format!("  {was}  ")));
-        update(&mut app, Message::BodyRenameSubmitted);
+        update(&mut app, Message::Outliner(OutlinerMessage::RenameEdited(format!("  {was}  "))));
+        update(&mut app, Message::Outliner(OutlinerMessage::RenameSubmitted));
 
         assert_eq!(name_of(&app, first), was);
         assert_eq!(app.history.stats().undo_entries, entries, "a no-op rename cost an undo entry");
@@ -5397,12 +5747,12 @@ mod rename_tests {
     #[test]
     fn beginning_a_second_rename_commits_the_first() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let first = app.doc.nodes()[0].id;
         let second = app.doc.nodes()[1].id;
 
         type_into_the_field(&mut app, first, "One");
-        update(&mut app, Message::BodyRenameBegan(second));
+        update(&mut app, Message::Outliner(OutlinerMessage::RenameBegan(second)));
 
         assert_eq!(name_of(&app, first), "One", "the first rename was thrown away");
         let Some((id, typed)) = &app.renaming else {
@@ -5421,7 +5771,7 @@ mod rename_tests {
     #[test]
     fn only_the_field_its_keys_and_the_ambient_ticks_keep_a_rename_open() {
         let keeps: [Message; 6] = [
-            Message::BodyRenameEdited("half a name".to_string()),
+            Message::Outliner(OutlinerMessage::RenameEdited("half a name".to_string())),
             Message::KeyPressed {
                 key: iced::keyboard::Key::Character("1".into()),
                 modifiers: iced::keyboard::Modifiers::empty(),
@@ -5439,9 +5789,9 @@ mod rename_tests {
         }
 
         let commits: [Message; 6] = [
-            Message::BodyRenameSubmitted,
-            Message::BodyRenameBegan(NodeId(1)),
-            Message::BodySelected(NodeId(1)),
+            Message::Outliner(OutlinerMessage::RenameSubmitted),
+            Message::Outliner(OutlinerMessage::RenameBegan(NodeId(1))),
+            Message::Outliner(OutlinerMessage::Selected(NodeId(1))),
             Message::Undo,
             Message::Pointer(PointerEvent::Pressed {
                 button: PointerButton::Left,
@@ -5538,7 +5888,10 @@ mod thumbnail_tests {
     #[test]
     fn nothing_in_view_ever_asks_for_a_picture() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         settle(&mut app);
 
         let stale_before = app.thumbs.stale_count();
@@ -5667,28 +6020,39 @@ mod thumbnail_tests {
     #[test]
     fn hiding_soloing_renaming_and_reordering_ask_for_nothing() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let second = app.doc.active();
         settle(&mut app);
 
         let gestures: [Gesture; 8] = [
-            ("hiding a body", |app, id| update(app, Message::BodyVisibilityToggled(id))),
-            ("showing it again", |app, id| update(app, Message::BodyVisibilityToggled(id))),
+            ("hiding a body", |app, id| {
+                update(app, Message::Outliner(OutlinerMessage::VisibilityToggled(id)))
+            }),
+            ("showing it again", |app, id| {
+                update(app, Message::Outliner(OutlinerMessage::VisibilityToggled(id)))
+            }),
             ("selecting another row", |app, _| {
                 let first = app.doc.nodes()[0].id;
-                update(app, Message::BodySelected(first));
+                update(app, Message::Outliner(OutlinerMessage::Selected(first)));
             }),
             ("entering solo", |app, id| {
-                update(app, Message::BodySelected(id));
-                update(app, Message::SoloEntered(id));
+                update(app, Message::Outliner(OutlinerMessage::Selected(id)));
+                update(app, Message::Outliner(OutlinerMessage::SoloEntered(id)));
             }),
-            ("leaving solo", |app, _| update(app, Message::SoloExited)),
-            ("starting a rename", |app, id| update(app, Message::BodyRenameBegan(id))),
+            ("leaving solo", |app, _| update(app, Message::Outliner(OutlinerMessage::SoloExited))),
+            ("starting a rename", |app, id| {
+                update(app, Message::Outliner(OutlinerMessage::RenameBegan(id)))
+            }),
             ("finishing a rename", |app, _| {
-                update(app, Message::BodyRenameEdited("Renamed".into()));
-                update(app, Message::BodyRenameSubmitted);
+                update(app, Message::Outliner(OutlinerMessage::RenameEdited("Renamed".into())));
+                update(app, Message::Outliner(OutlinerMessage::RenameSubmitted));
             }),
-            ("grouping the row into a folder", |app, _| update(app, Message::BodyGrouped)),
+            ("grouping the row into a folder", |app, _| {
+                update(app, Message::Outliner(OutlinerMessage::Grouped))
+            }),
         ];
 
         for (what, gesture) in gestures {
@@ -5709,7 +6073,10 @@ mod thumbnail_tests {
         let first = app.doc.active();
         let first_cell = app.thumbs.cell(first).expect("the starting ball has a cell");
 
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let cube = app.doc.active();
         let cube_cell = app.thumbs.cell(cube).expect("a new body gets a cell");
         assert_ne!(cube_cell, first_cell, "the new body was given the ball's cell");
@@ -5719,7 +6086,7 @@ mod thumbnail_tests {
         assert_eq!(request.cell, cube_cell);
         assert!(quiet_frame(&mut app).is_none(), "adding one body asked for two pictures");
 
-        update(&mut app, Message::BodyDeleted);
+        update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
         assert_eq!(app.thumbs.cell(cube), None, "a deleted body kept its cell");
         assert_eq!(app.thumbs.cell(first), Some(first_cell), "the delete moved another picture");
 
@@ -5737,7 +6104,7 @@ mod thumbnail_tests {
         let mut app = app();
         settle(&mut app);
 
-        update(&mut app, Message::ThumbnailsToggled);
+        update(&mut app, Message::Outliner(OutlinerMessage::ThumbnailsToggled));
         assert!(!app.thumbnails);
         // A stroke with the pictures off must not queue one.
         let centre = Vector::new(SIZE.x / 2.0, SIZE.y / 2.0);
@@ -5749,7 +6116,7 @@ mod thumbnail_tests {
             "a render was queued with the pictures switched off"
         );
 
-        update(&mut app, Message::ThumbnailsToggled);
+        update(&mut app, Message::Outliner(OutlinerMessage::ThumbnailsToggled));
         assert!(app.thumbnails);
         assert!(
             quiet_frame(&mut app).is_some(),

@@ -31,11 +31,9 @@
 //! STRUCTURE is in Sculpt too, every verb with it, and shut there until it
 //! is opened (issue 345). A body added in Sculpt keeps the tool in hand,
 //! whose rail has no Transform; the body is moved in Transform.
-//! `PrimitiveAdded` (`app.rs`) arms the gizmo only outside Sculpt. Its arm
-//! is refused with no folder in hand (its note says why) and goes through
-//! onto the folder with one, so in Sculpt with a folder in hand that
-//! condition is what keeps the brush in hand. In Transform with the gizmo
-//! up, the new body comes under it by the re-arm after every message.
+//! `OutlinerMessage::PrimitiveAdded` takes the Transform tool up in
+//! Transform alone, and arms nothing itself: the new body comes under the
+//! gizmo by the re-arm after every message.
 //!
 //! While a combining folder's chip asks for them, SOFT JOINS stands first,
 //! on this tab in every workspace (Layers in Paint).
@@ -45,6 +43,7 @@ use iced::widget::{column, row};
 
 use super::Hani;
 use super::folds::Panel;
+use crate::app::OutlinerMessage;
 use crate::message::{Message, PanelSection, Workspace};
 use crate::theme;
 
@@ -157,13 +156,21 @@ impl Hani {
         let mut panel = column![
             self.body_verbs(),
             row![
-                verb("Group", Message::BodyGrouped, "In a new folder  Ctrl G in Transform"),
+                verb(
+                    "Group",
+                    Message::Outliner(OutlinerMessage::Grouped),
+                    "In a new folder  Ctrl G in Transform"
+                ),
                 verb(
                     "Ungroup",
-                    Message::BodyUngrouped,
+                    Message::Outliner(OutlinerMessage::Ungrouped),
                     "The folder this body is in  Ctrl Shift G in Transform"
                 ),
-                verb("Show all", Message::EveryBodyShown, "Every body's eye on  Ctrl Alt ,"),
+                verb(
+                    "Show all",
+                    Message::Outliner(OutlinerMessage::EveryBodyShown),
+                    "Every body's eye on  Ctrl Alt ,"
+                ),
             ]
             .spacing(theme::S2),
         ]
@@ -179,6 +186,7 @@ impl Hani {
 mod tests {
     use super::super::Tool;
     use super::*;
+    use crate::app::OutlinerMessage;
     use crate::message::DockTab;
 
     fn update(app: &mut Hani, message: Message) {
@@ -229,19 +237,22 @@ mod tests {
     #[test]
     fn group_ungroup_and_show_all_act_in_print() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         update(&mut app, Message::WorkspaceChosen(Workspace::Print));
         assert_eq!(panels(&app)[0], PanelSection::Structure);
         let nodes = app.doc.nodes().len();
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         assert_eq!(app.doc.nodes().len(), nodes + 1, "Group made no folder in Print");
-        update(&mut app, Message::BodyUngrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Ungrouped));
         assert_eq!(app.doc.nodes().len(), nodes, "Ungroup left the folder in Print");
 
         let active = app.doc.active();
-        update(&mut app, Message::BodyVisibilityToggled(active));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(active)));
         assert!(app.doc.nodes().iter().any(|node| !node.visible), "nothing was hidden");
-        update(&mut app, Message::EveryBodyShown);
+        update(&mut app, Message::Outliner(OutlinerMessage::EveryBodyShown));
         assert!(app.doc.nodes().iter().all(|node| node.visible), "Show all left one hidden");
     }
 
@@ -256,8 +267,11 @@ mod tests {
         let mut app = app();
         update(&mut app, Message::WorkspaceChosen(Workspace::Print));
         let before = app.doc.body_count();
-        update(&mut app, Message::PrimitiveMenuToggled);
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Sphere));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveMenuToggled));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Sphere)),
+        );
         assert_eq!(app.doc.body_count(), before + 1, "no body was added in Print");
         assert!(
             Workspace::Print.tools().contains(&app.rail_lit()),
@@ -348,32 +362,65 @@ mod tests {
             // Delete's nothing is its greying and not a press that reached
             // nothing (the review of pull request 362, T2).
             let mut screen = super::super::pressing::Screen::of(app.dock());
-            assert!(matches!(screen.press_tip("Add a body")[..], [Message::PrimitiveMenuToggled]));
+            assert!(matches!(
+                screen.press_tip("Add a body")[..],
+                [Message::Outliner(OutlinerMessage::PrimitiveMenuToggled)]
+            ));
             let delete = screen.press_tip("Delete this body");
             assert!(delete.is_empty(), "{now:?}: Delete of the last body sent {delete:?}");
             drop(screen);
-            assert!(matches!(said(&app, "Duplicate")[..], [Message::BodyDuplicated]), "{now:?}");
+            assert!(
+                matches!(
+                    said(&app, "Duplicate")[..],
+                    [Message::Outliner(OutlinerMessage::Duplicated)]
+                ),
+                "{now:?}"
+            );
             let merge = said(&app, "Merge into the body below");
-            assert!(matches!(merge[..], [Message::BodyMergedDown]), "{now:?}: {merge:?}");
+            assert!(
+                matches!(merge[..], [Message::Outliner(OutlinerMessage::MergedDown)]),
+                "{now:?}: {merge:?}"
+            );
             let split = said(&app, "Split into its separate pieces");
-            assert!(matches!(split[..], [Message::BodySplit]), "{now:?}: {split:?}");
-            assert!(matches!(press(&app, "Group")[..], [Message::BodyGrouped]), "{now:?}");
-            assert!(matches!(press(&app, "Ungroup")[..], [Message::BodyUngrouped]), "{now:?}");
-            assert!(matches!(press(&app, "Show all")[..], [Message::EveryBodyShown]), "{now:?}");
+            assert!(
+                matches!(split[..], [Message::Outliner(OutlinerMessage::Split)]),
+                "{now:?}: {split:?}"
+            );
+            assert!(
+                matches!(press(&app, "Group")[..], [Message::Outliner(OutlinerMessage::Grouped)]),
+                "{now:?}"
+            );
+            assert!(
+                matches!(
+                    press(&app, "Ungroup")[..],
+                    [Message::Outliner(OutlinerMessage::Ungrouped)]
+                ),
+                "{now:?}"
+            );
+            assert!(
+                matches!(
+                    press(&app, "Show all")[..],
+                    [Message::Outliner(OutlinerMessage::EveryBodyShown)]
+                ),
+                "{now:?}"
+            );
 
-            update(&mut app, Message::PrimitiveMenuToggled);
+            update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveMenuToggled));
             for kind in PrimitiveKind::ALL {
                 let added = press(&app, kind.label());
                 assert!(
-                    matches!(added[..], [Message::PrimitiveAdded(sent)] if sent == kind),
+                    matches!(added[..], [Message::Outliner(OutlinerMessage::PrimitiveAdded(sent))] if sent == kind),
                     "{now:?}: {} sent {added:?}",
                     kind.label()
                 );
             }
-            update(&mut app, Message::BodyDuplicated);
+            update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
             assert_eq!(app.doc.body_count(), 2, "{now:?}");
             assert!(
-                matches!(said(&app, "Delete this body")[..], [Message::BodyDeleted]),
+                matches!(
+                    said(&app, "Delete this body")[..],
+                    [Message::Outliner(OutlinerMessage::Deleted)]
+                ),
                 "{now:?}"
             );
         }
@@ -465,7 +512,10 @@ mod tests {
     /// takes it up. BODIES is left as it was found.
     fn take_up_a_new_folder(app: &mut Hani) {
         let said = press(app, "Group");
-        assert!(matches!(said[..], [Message::BodyGrouped]), "Group sent {said:?}");
+        assert!(
+            matches!(said[..], [Message::Outliner(OutlinerMessage::Grouped)]),
+            "Group sent {said:?}"
+        );
         for message in said {
             update(app, message);
         }
@@ -477,7 +527,10 @@ mod tests {
             update(app, Message::SectionToggled(PanelSection::Bodies));
         }
         let said = press(app, &name);
-        assert!(matches!(said[..], [Message::BodySelected(_)]), "the row {name:?} sent {said:?}");
+        assert!(
+            matches!(said[..], [Message::Outliner(OutlinerMessage::Selected(_))]),
+            "the row {name:?} sent {said:?}"
+        );
         for message in said {
             update(app, message);
         }

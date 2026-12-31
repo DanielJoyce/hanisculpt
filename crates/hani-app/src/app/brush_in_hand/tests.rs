@@ -25,6 +25,7 @@ use super::super::presets::{Preset, Presets};
 use super::super::row_tests::{CENTRE, app, drag, line, moved, pressed, released, set, update};
 use super::super::test_support::digest;
 use super::super::{Hani, Insert, MapName, Tool};
+use crate::app::{DocumentMessage, SizeMessage};
 use crate::message::{
     AddMessage, KeepMessage, Message, Rail, RevolveMessage, StudioMessage, WorkbenchMessage,
     Workspace,
@@ -324,7 +325,7 @@ fn a_mesh_taken_in_before_paint_is_opened_sizes_its_first_brush() {
     let mut volume = hani_core::Volume::new(0.5);
     volume.seed_sphere(glam::Vec3::ZERO, 6.0);
     volume.mark_everything_dirty();
-    app.adopt_import(crate::message::Imported {
+    app.adopt_import(crate::app::document_io::Imported {
         volume,
         report: hani_core::voxelise::VoxeliseReport { longest_mm: 100.0, ..Default::default() },
         source: std::path::PathBuf::from("taken-in.stl"),
@@ -640,7 +641,10 @@ fn a_new_sculpt_or_a_file_opened_while_away() {
     let path = directory.join("saved.hani");
     let mut app = app();
     app.save_project(&path);
-    for message in [Message::NewSculpt, Message::OpenRecent(path.clone())] {
+    for message in [
+        Message::Document(DocumentMessage::NewSculpt),
+        Message::Document(DocumentMessage::OpenRecent(path.clone())),
+    ] {
         clay_changed(&mut app);
         let left = whole(&app);
         enter(&mut app, Workspace::Paint);
@@ -699,7 +703,7 @@ fn the_model_resized_while_away_resizes_the_brush_kept() {
     enter(&mut app, Workspace::Paint);
     update(&mut app, Message::BrushRadiusChanged(4.0));
     let half = longest(&app) * 0.5;
-    update(&mut app, Message::WorkingSize(half));
+    update(&mut app, Message::Size(SizeMessage::Longest(half)));
     assert!((app.brush.radius - 2.0).abs() < 1.0e-3, "{}", app.status);
     enter(&mut app, Workspace::Sculpt);
     assert_eq!(app.rail_lit(), Rail::Move);
@@ -725,7 +729,7 @@ fn a_file_with_a_finer_lattice_opened_while_away_holds_the_brush_kept_to_it() {
     update(&mut app, Message::BrushRadiusChanged(20.0));
     assert_eq!(app.brush.radius, 20.0);
     enter(&mut app, Workspace::Paint);
-    update(&mut app, Message::OpenRecent(path.clone()));
+    update(&mut app, Message::Document(DocumentMessage::OpenRecent(path.clone())));
     assert!(app.status.starts_with("opened"), "{}", app.status);
     assert_eq!(app.max_radius(), most);
     let in_hand = app.brush.radius;
@@ -745,7 +749,7 @@ fn a_mesh_taken_in_sets_the_brush_kept_too() {
     let mut volume = hani_core::Volume::new(0.5);
     volume.seed_sphere(glam::Vec3::ZERO, 6.0);
     volume.mark_everything_dirty();
-    app.adopt_import(crate::message::Imported {
+    app.adopt_import(crate::app::document_io::Imported {
         volume,
         report: hani_core::voxelise::VoxeliseReport { longest_mm: 100.0, ..Default::default() },
         source: std::path::PathBuf::from("taken-in.stl"),

@@ -1052,6 +1052,7 @@ fn contour(volume: &hani_core::Volume, disc: &Disc, width: f32) -> Vec<[Vec3; 4]
 pub(super) mod tests {
     use super::*;
     use crate::app::test_support::land_what_was_begun;
+    use crate::app::{DocumentMessage, ExplodeMessage};
     use crate::message::{PointerButton, PointerEvent};
     use iced::Vector;
 
@@ -1359,7 +1360,7 @@ pub(super) mod tests {
         assert_eq!(app.doc.bodies().count(), 2, "{}", app.status);
         let arm = app.doc.active();
         let body = app.doc.bodies().map(|(id, _)| id).find(|id| *id != arm).expect("the body");
-        update(&mut app, Message::ExplodeToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::Toggled));
         app.settle_explode();
         let spread = app.shared.spread_snapshot();
         let of = |id| spread.iter().find(|(at, _)| *at == id).map(|(_, offset)| *offset);
@@ -2036,7 +2037,7 @@ pub(super) mod tests {
     fn a_new_document_drops_the_ring_proposed() {
         let mut app = armed_with_a_cut();
         assert!(app.ring_cut.proposal.is_some(), "no ring proposed to drop");
-        update(&mut app, Message::NewSculpt);
+        update(&mut app, Message::Document(DocumentMessage::NewSculpt));
         assert!(app.ring_cut.proposal.is_none(), "a new document kept the ring proposed");
         assert!(app.ring_cut.press.is_none(), "a new document kept a ring's press");
         let mut batch = hani_gpu::OverlayBatch::default();

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use super::super::test_support::*;
 use super::*;
+use crate::app::SaveMessage;
 use crate::message::{PointerButton, PointerEvent, WorkbenchMessage};
 use crate::viewport::DrawnForTests;
 
@@ -252,15 +253,18 @@ fn what_was_asked_of_the_old_window_closes_the_new() {
         pointer(&mut app, PointerEvent::Released { button: PointerButton::Left });
         update(&mut app, asked_by);
         assert!(app.confirm.is_some(), "it did not ask");
-        closes(&mut app, Message::ConfirmAnswered(crate::message::ConfirmChoice::Discard));
+        closes(
+            &mut app,
+            Message::Save(SaveMessage::ConfirmAnswered(crate::app::ConfirmChoice::Discard)),
+        );
     }
     // Told not to wait for a save.
     let scratch = Scratch::new("card-quit-saving");
     let mut app = lending_over(&scratch);
     let held = HeldBack::of(&app);
-    update(&mut app, Message::SaveChosen(Some(scratch.join("sculpt.hani"))));
+    update(&mut app, Message::Save(SaveMessage::Chosen(Some(scratch.join("sculpt.hani")))));
     update(&mut app, Message::CloseRequested(gone));
-    closes(&mut app, Message::WaitAnswered(crate::message::WaitChoice::GoOn));
+    closes(&mut app, Message::Save(SaveMessage::WaitAnswered(crate::app::WaitChoice::GoOn)));
     // Written before its folder goes, or it makes the folder again.
     drop(held);
     app.autosave.writer.settle_or_fail();
@@ -290,7 +294,10 @@ fn a_card_lost_as_the_window_goes_starts_nothing() {
     std::fs::remove_file(&net).expect("the net the hook wrote");
 
     update(&mut app, Message::UpdateInstalled(window::Id::unique(), Ok(2)));
-    update(&mut app, Message::ConfirmAnswered(crate::message::ConfirmChoice::Discard));
+    update(
+        &mut app,
+        Message::Save(SaveMessage::ConfirmAnswered(crate::app::ConfirmChoice::Discard)),
+    );
     assert!(app.is_leaving(), "the window stays: {}", app.status);
     let _ = std::fs::remove_file(&net);
     app.lend_the_document();

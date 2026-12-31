@@ -10,6 +10,7 @@
 use super::super::row_tests::{CENTRE, drag, held, line};
 use super::super::test_support::{app_of_its_own, digest, same_field, update};
 use super::*;
+use crate::app::DocumentMessage;
 use crate::app::adding::Insert;
 use crate::app::maps::MapOf;
 use crate::app::takes::ToolInHand;
@@ -582,7 +583,7 @@ fn a_smoothing_after_a_number_key_mid_drag_sets_nothing_down() {
 #[test]
 fn a_smoothing_after_a_new_sculpt_mid_drag_sets_nothing_down() {
     a_smoothing_sets_down_nothing_left_behind("a new sculpt", |app| {
-        update(app, Message::NewSculpt);
+        update(app, Message::Document(DocumentMessage::NewSculpt));
         update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
     });
 }

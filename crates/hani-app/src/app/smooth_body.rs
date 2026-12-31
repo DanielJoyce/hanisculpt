@@ -185,6 +185,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::MaskMessage;
     use crate::app::test_support::digest;
     use glam::{IVec3, Vec3};
 
@@ -345,7 +346,7 @@ mod tests {
         assert!(below(&app) == kept, "a protected voxel moved");
 
         // All of it protected: nothing moves at all.
-        update(&mut app, Message::MaskAllApplied);
+        update(&mut app, Message::Mask(MaskMessage::AllApplied));
         let original = digest(&app);
         click(&mut app);
         assert!(digest(&app) == original, "{}", app.status);

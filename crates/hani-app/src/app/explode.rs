@@ -113,7 +113,31 @@ impl Explode {
     }
 }
 
+/// What the hierarchy's three view buttons ask for.
+#[derive(Debug, Clone)]
+pub enum ExplodeMessage {
+    /// Push every drawn body apart on screen, or bring them back. A view and
+    /// never an edit; a press on a body while apart selects it and brings
+    /// them back. See `app/explode.rs`.
+    Toggled,
+    /// Show only the active body, or everything again: solo on the active
+    /// body, from the hierarchy's header. See `app/explode.rs`.
+    SoloActiveToggled,
+    /// Draw every body but the active one see-through and out of reach of
+    /// the pointer, or whole again. See `app/explode.rs`.
+    OthersSeeThroughToggled,
+}
+
 impl Hani {
+    /// What a message of the hierarchy's view buttons does.
+    pub(super) fn explode_changed(&mut self, message: ExplodeMessage) {
+        match message {
+            ExplodeMessage::Toggled => self.toggle_explode(),
+            ExplodeMessage::SoloActiveToggled => self.toggle_solo_active(),
+            ExplodeMessage::OthersSeeThroughToggled => self.toggle_see_through(),
+        }
+    }
+
     /// Whether the bodies are drawn apart, or on their way apart or back.
     pub(super) fn exploded(&self) -> bool {
         self.explode.on || self.explode.apart > 0.0
@@ -438,19 +462,19 @@ impl Hani {
             icon_toggle(
                 icon::IconName::Explode,
                 self.explode.on,
-                Message::ExplodeToggled,
+                Message::Explode(ExplodeMessage::Toggled),
                 "Explode: draw the parts apart to pick one"
             ),
             icon_toggle(
                 icon::IconName::Solo,
                 self.solo.is_some(),
-                Message::SoloActiveToggled,
+                Message::Explode(ExplodeMessage::SoloActiveToggled),
                 "Show only the active body"
             ),
             icon_toggle(
                 icon::IconName::SeeThrough,
                 self.explode.see_through,
-                Message::OthersSeeThroughToggled,
+                Message::Explode(ExplodeMessage::OthersSeeThroughToggled),
                 "The others see-through: only the active body can be picked"
             ),
         ]
@@ -472,6 +496,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::OutlinerMessage;
     use crate::message::PointerEvent;
     use hani_core::Volume;
     use iced::Vector;
@@ -530,7 +555,7 @@ mod tests {
     fn explode_draws_the_parts_apart_and_moves_no_field() {
         let (mut app, ball, bead) = ball_and_bead();
         let undo = app.history.stats().undo_entries;
-        update(&mut app, Message::ExplodeToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::Toggled));
         app.settle_explode();
         assert!(app.exploded());
         let spread = app.shared.spread_snapshot();
@@ -544,7 +569,7 @@ mod tests {
         assert!(bead_min.x + moved.x > ball_max.x, "the bead is still inside the ball");
         assert_eq!(app.history.stats().undo_entries, undo, "a view pushed an undo entry");
 
-        update(&mut app, Message::ExplodeToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::Toggled));
         app.settle_explode();
         assert!(!app.exploded());
         assert!(app.shared.spread_snapshot().is_empty(), "together again, still offset");
@@ -555,7 +580,7 @@ mod tests {
     #[test]
     fn a_press_on_a_part_apart_selects_it_and_brings_them_back() {
         let (mut app, ball, bead) = ball_and_bead();
-        update(&mut app, Message::ExplodeToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::Toggled));
         app.settle_explode();
         let offset = app.shared.spread_snapshot().iter().find(|(id, _)| *id == bead).unwrap().1;
         let (min, max) = app.doc.node(bead).and_then(|node| node.bounds()).expect("bead");
@@ -582,12 +607,12 @@ mod tests {
     #[test]
     fn a_press_on_the_active_part_apart_puts_the_folder_down() {
         let (mut app, _, bead) = ball_and_bead();
-        update(&mut app, Message::BodySelected(bead));
-        update(&mut app, Message::BodyGrouped);
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(bead)));
+        update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
         let folder = app.doc.nodes().iter().find(|node| !node.is_body()).expect("a folder").id;
-        update(&mut app, Message::BodySelected(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(folder)));
         assert_eq!((app.gizmo_folder(), app.doc.active()), (Some(folder), bead));
-        update(&mut app, Message::ExplodeToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::Toggled));
         app.settle_explode();
         let offset = app.shared.spread_snapshot().iter().find(|(id, _)| *id == bead).unwrap().1;
         let (min, max) = app.doc.node(bead).and_then(|node| node.bounds()).expect("bead");
@@ -612,7 +637,7 @@ mod tests {
         app.publish_visibility();
         // The way the view looks, which framing the parts apart keeps.
         let toward_eye = (app.camera.eye() - app.camera.target).normalize();
-        update(&mut app, Message::ExplodeToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::Toggled));
         app.settle_explode();
         let spread = app.shared.spread_snapshot();
         let moved = spread.iter().find(|(id, _)| *id == inner).expect("an offset").1;
@@ -632,7 +657,7 @@ mod tests {
         let (mut app, ball, bead) = ball_and_bead();
         update(&mut app, Message::ToolChanged(super::super::Tool::Transform));
         assert_eq!(app.gizmo.map(|gizmo| gizmo.body), Some(ball));
-        update(&mut app, Message::ExplodeToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::Toggled));
         app.settle_explode();
         assert!(app.exploded() && app.gizmo.is_none(), "the gizmo stayed up while apart");
         let offset = app.shared.spread_snapshot().iter().find(|(id, _)| *id == bead).unwrap().1;
@@ -660,7 +685,7 @@ mod tests {
         // Close in on the ball, so that apart the bead would be off screen.
         app.camera.distance *= 0.4;
         let before = (app.camera.target, app.camera.distance);
-        update(&mut app, Message::ExplodeToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::Toggled));
         app.settle_explode();
         for (body, offset) in app.shared.spread_snapshot() {
             let (min, max) = app.explode.boxes.iter().find(|(id, _)| *id == body).unwrap().1;
@@ -675,7 +700,7 @@ mod tests {
                 );
             }
         }
-        update(&mut app, Message::ExplodeToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::Toggled));
         app.settle_explode();
         assert_eq!((app.camera.target, app.camera.distance), before, "the view did not come back");
     }
@@ -686,7 +711,7 @@ mod tests {
     #[test]
     fn the_parts_travel_apart_and_a_press_on_the_way_back_does_nothing() {
         let (mut app, ball, bead) = ball_and_bead();
-        update(&mut app, Message::ExplodeToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::Toggled));
         let at = |app: &Hani| {
             app.shared.spread_snapshot().iter().find(|(id, _)| *id == bead).map_or(0.0, |e| e.1.x)
         };
@@ -700,7 +725,7 @@ mod tests {
         let full = at(&app);
         assert!(0.0 < early && early < later && later < full, "{early} {later} {full}");
 
-        update(&mut app, Message::ExplodeToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::Toggled));
         app.explode_frame(TRAVEL_MS * 0.1);
         app.publish_visibility();
         assert!(app.exploded(), "back together at once");
@@ -729,18 +754,18 @@ mod tests {
         let picked = |app: &Hani| app.pick(Vec2::new(on_bead.x, on_bead.y)).map(|(id, _)| id);
         assert_eq!(picked(&app), Some(bead), "the bead is not under the pixel");
 
-        update(&mut app, Message::OthersSeeThroughToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::OthersSeeThroughToggled));
         assert_eq!(app.shared.see_through_snapshot(), vec![bead]);
         assert_ne!(picked(&app), Some(bead), "a see-through body was picked");
         assert!(app.shared.spread_snapshot().iter().all(|(_, at)| *at == Vec3::ZERO));
 
-        update(&mut app, Message::BodySelected(bead));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(bead)));
         assert_eq!(app.shared.see_through_snapshot(), vec![ball], "did not follow the row");
         assert_eq!(picked(&app), Some(bead));
 
-        update(&mut app, Message::SoloActiveToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::SoloActiveToggled));
         assert!(app.solo.is_some() && !app.explode.see_through, "solo and see-through both on");
-        update(&mut app, Message::OthersSeeThroughToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::OthersSeeThroughToggled));
         assert!(app.solo.is_none() && app.explode.see_through, "see-through left solo on");
 
         assert!(app.see_through_escaped());
@@ -752,7 +777,7 @@ mod tests {
     #[test]
     fn one_body_does_not_explode() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::ExplodeToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::Toggled));
         assert!(!app.exploded());
         assert_eq!(app.status, "only one body is drawn");
     }
@@ -762,11 +787,11 @@ mod tests {
     #[test]
     fn solo_active_shows_the_active_body_alone() {
         let (mut app, ball, bead) = ball_and_bead();
-        update(&mut app, Message::SoloActiveToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::SoloActiveToggled));
         assert_eq!(app.solo, Some(ball));
         let (at_ball, at_bead) = (app.doc.index_of(ball).unwrap(), app.doc.index_of(bead).unwrap());
         assert!(app.shown[at_ball] && !app.shown[at_bead]);
-        update(&mut app, Message::SoloActiveToggled);
+        update(&mut app, Message::Explode(ExplodeMessage::SoloActiveToggled));
         assert_eq!(app.solo, None);
         assert!(app.shown[at_ball] && app.shown[at_bead]);
     }

@@ -18,6 +18,7 @@ use super::super::workbench::Piece;
 use super::super::{BrushKind, Hani, Tool};
 use super::long_work_tests::*;
 use super::*;
+use crate::app::{DocumentMessage, MaskMessage, OutlinerMessage};
 use crate::message::{
     AddMessage, Message, PaintingMessage, PointerEvent, RevolveMessage, RingMessage, SketchMessage,
     SmoothBodyMessage, WorkbenchMessage, Workspace,
@@ -86,7 +87,7 @@ impl Work {
         match self {
             Work::Merge => {
                 let upper = app.doc.nodes()[0].id;
-                update(app, Message::BodySelected(upper));
+                update(app, Message::Outliner(OutlinerMessage::Selected(upper)));
             }
             Work::StraightCut => cut_with(app, Shape::Line),
             Work::DrawnCut => cut_with(app, Shape::Freehand),
@@ -128,9 +129,9 @@ impl Work {
     fn press(self, app: &mut Hani) {
         let middle = centre_of_viewport();
         match self {
-            Work::Merge => update(app, Message::BodyMergedDown),
-            Work::Split => update(app, Message::BodySplitConfirmed),
-            Work::SplitMasked => update(app, Message::BodySplitMasked),
+            Work::Merge => update(app, Message::Outliner(OutlinerMessage::MergedDown)),
+            Work::Split => update(app, Message::Outliner(OutlinerMessage::SplitConfirmed)),
+            Work::SplitMasked => update(app, Message::Mask(MaskMessage::SplitOff)),
             Work::RingCut => update(app, Message::Ring(RingMessage::Split)),
             Work::StraightCut | Work::Part => {
                 drag(app, &[Vector::new(80.0, middle.y), Vector::new(720.0, middle.y)]);
@@ -245,10 +246,10 @@ fn each_lands_whole_as_one_entry() {
             update(&mut app, Message::Undo);
             assert_eq!(app.doc.body_count(), bodies, "{work:?}: {}", app.status);
             // Which body is in hand is no part of an entry.
-            update(&mut app, Message::BodySelected(in_hand));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(in_hand)));
             assert_same_bytes(&in_a_file(&app), &before, "the document after an undo");
             update(&mut app, Message::Redo);
-            update(&mut app, Message::BodySelected(in_hand_after));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(in_hand_after)));
             assert_same_bytes(&in_a_file(&app), &after, "the document after a redo");
             left.push(after);
         }
@@ -294,17 +295,19 @@ fn a_stop_leaves_the_document_and_the_next_press_works() {
 fn a_change_ends_a_merge_and_a_cut() {
     type Change = fn(&mut Hani);
     let changes: [(&str, Change); 5] = [
-        ("a mask", |app| update(app, Message::MaskAllApplied)),
+        ("a mask", |app| update(app, Message::Mask(MaskMessage::AllApplied))),
         ("an undo", |app| update(app, Message::Undo)),
         ("the other body deleted", |app| {
-            update(app, Message::BodySelected(another(app)));
-            update(app, Message::BodyDeleted);
+            update(app, Message::Outliner(OutlinerMessage::Selected(another(app))));
+            update(app, Message::Outliner(OutlinerMessage::Deleted));
             assert_eq!(app.doc.body_count(), 1, "{}", app.status);
         }),
-        ("a body put between", |app| update(app, Message::PrimitiveAdded(PrimitiveKind::Cube))),
+        ("a body put between", |app| {
+            update(app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)))
+        }),
         ("a new document", |app| {
             app.unsaved = false;
-            update(app, Message::NewSculpt);
+            update(app, Message::Document(DocumentMessage::NewSculpt));
         }),
     ];
     for work in OF_BODIES {
@@ -337,7 +340,7 @@ fn a_change_ends_a_long_cable_and_another_workspace_does_not() {
         ("an undo", |app| update(app, Message::Undo)),
         ("a new document", |app| {
             app.unsaved = false;
-            update(app, Message::NewSculpt);
+            update(app, Message::Document(DocumentMessage::NewSculpt));
         }),
     ];
     for (what, change) in ends {
@@ -363,7 +366,7 @@ fn a_change_ends_a_long_cable_and_another_workspace_does_not() {
     let (body, other) = (app.doc.active(), another(&app));
     let was = app.doc.volume(body).expect("it is there").duplicated(glam::IVec3::ZERO);
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
-    update(&mut app, Message::BodySelected(other));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(other)));
     let_it_land(&mut app, hold);
     assert!(app.status.starts_with(Work::Cable.done()), "{}", app.status);
     assert_eq!(app.doc.active(), other, "the body in hand went");
@@ -380,18 +383,18 @@ fn a_merge_and_a_cut_are_of_what_every_body_is_made_of() {
     for work in OF_BODIES {
         let (mut app, _hold) = work.begun();
         let other = another(&app);
-        update(&mut app, Message::BodySelected(other));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(other)));
         let entries = app.history.revision();
-        update(&mut app, Message::MaskAmountChanged(0.6));
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(0.6)));
         assert_eq!(app.history.revision(), entries, "the slider wrote an entry");
         it_ends_now(&mut app, work.changed());
 
         let (mut app, hold) = work.begun();
         let (lower, entries) = (app.doc.nodes()[1].id, app.history.revision());
-        update(&mut app, Message::BodyRenameBegan(lower));
-        update(&mut app, Message::BodyRenameEdited("Head".into()));
-        update(&mut app, Message::BodyRenameSubmitted);
-        update(&mut app, Message::BodyVisibilityToggled(lower));
+        update(&mut app, Message::Outliner(OutlinerMessage::RenameBegan(lower)));
+        update(&mut app, Message::Outliner(OutlinerMessage::RenameEdited("Head".into())));
+        update(&mut app, Message::Outliner(OutlinerMessage::RenameSubmitted));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(lower)));
         assert_ne!(app.history.revision(), entries, "no entry was written");
         let_it_land(&mut app, hold);
         assert!(app.status.starts_with(work.done()), "{work:?}: {}", app.status);
@@ -464,8 +467,8 @@ fn a_revolve_lands_beside_what_was_done_meanwhile() {
     assert_eq!(digest(&app), changed, "the undo was of the stroke");
 
     let (mut app, hold) = Work::Revolve.begun();
-    update(&mut app, Message::BodySelected(gone));
-    update(&mut app, Message::BodyDeleted);
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(gone)));
+    update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
     let_it_land(&mut app, hold);
     assert_eq!(app.doc.body_count(), 2, "{}", app.status);
 }
@@ -476,18 +479,18 @@ fn a_revolve_lands_beside_what_was_done_meanwhile() {
 fn a_merge_leaves_in_hand_what_was_taken_up_meanwhile() {
     for taken_up in [false, true] {
         let mut app = two_bodies();
-        update(&mut app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let [upper, lower, third] = [0, 1, 2].map(|at| app.doc.nodes()[at].id);
-        update(&mut app, Message::BodySelected(upper));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(upper)));
         let hold = app.long_work.hold_the_next();
         Work::Merge.press(&mut app);
         if taken_up {
-            update(&mut app, Message::BodySelected(third));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(third)));
         }
         let_it_land(&mut app, hold);
         assert!(app.doc.node(upper).is_none(), "{}", app.status);
         assert_eq!(app.doc.active(), if taken_up { third } else { lower });
-        update(&mut app, Message::BodyDeleted);
+        update(&mut app, Message::Outliner(OutlinerMessage::Deleted));
         assert_eq!(app.doc.node(lower).is_some(), taken_up, "the wrong body was deleted");
     }
 }
@@ -502,7 +505,7 @@ fn a_merge_leaves_a_dynamic_brush_the_size_it_was() {
     let hold = app.long_work.hold_the_next();
     Work::Merge.press(&mut app);
     let target = another(&app);
-    update(&mut app, Message::BodySelected(target));
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(target)));
     let (radius, size) = (app.brush.radius, app.model_radius);
     let_it_land(&mut app, hold);
     assert!(app.model_radius > size, "the fixture's merge makes it no larger: {}", app.status);
@@ -549,7 +552,7 @@ fn a_revolve_past_the_ceiling_is_refused() {
 fn a_revolve_is_not_put_in_another_document() {
     let (mut app, _hold) = Work::Revolve.begun();
     app.unsaved = false;
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
     let new = in_a_file(&app);
     it_ends_now(&mut app, Work::Revolve.changed());
     assert_same_bytes(&in_a_file(&app), &new, "the new document");
@@ -618,7 +621,7 @@ fn a_press_while_another_runs_is_refused_and_keeps_the_line() {
             if work == Work::Split {
                 // Its card stays up, and the answer waits for it.
                 assert!(app.question.is_some());
-                update(&mut app, Message::BodySplitCancelled);
+                update(&mut app, Message::Outliner(OutlinerMessage::SplitCancelled));
             }
             let_it_land(&mut app, hold);
             assert!(app.status.starts_with("smoothed "), "{work:?}: {}", app.status);
@@ -659,7 +662,7 @@ fn what_cannot_be_done_is_said_at_the_press() {
 fn the_walk_for_parts_raises_the_card_when_it_lands() {
     let ready = || {
         let mut app = Work::Split.ready();
-        update(&mut app, Message::BodySplitCancelled);
+        update(&mut app, Message::Outliner(OutlinerMessage::SplitCancelled));
         app.unsaved = false;
         app
     };
@@ -667,7 +670,7 @@ fn the_walk_for_parts_raises_the_card_when_it_lands() {
         let mut app = ready();
         let (before, entries) = (in_a_file(&app), app.history.stats());
         let hold = app.long_work.hold_the_next();
-        update(&mut app, Message::BodySplit);
+        update(&mut app, Message::Outliner(OutlinerMessage::Split));
         assert!(app.long_work.is_running() && app.question.is_none(), "{}", app.status);
         match ends {
             "landed" => let_it_land(&mut app, hold),
@@ -677,7 +680,7 @@ fn the_walk_for_parts_raises_the_card_when_it_lands() {
                 update(&mut app, Message::Frame);
             }
             _ => {
-                update(&mut app, Message::MaskAllApplied);
+                update(&mut app, Message::Mask(MaskMessage::AllApplied));
                 it_ends_now(&mut app, "the model changed while its parts were looked for");
                 assert!(app.question.is_none());
                 continue;
@@ -707,28 +710,28 @@ fn a_card_is_not_answered_with_a_plan_of_what_has_changed() {
     // A body more, merged into the one the card is of, clear of it.
     let grown: Change = |app| {
         let body = app.doc.active();
-        update(app, Message::PrimitiveAdded(PrimitiveKind::Cube));
+        update(app, Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)));
         let more = app.doc.active();
-        update(app, Message::BodySelected(body));
+        update(app, Message::Outliner(OutlinerMessage::Selected(body)));
         for (over, fraction) in [(0, 0.5), (1, 0.9)] {
-            update(app, Message::BodyRowDragged { over, fraction });
+            update(app, Message::Outliner(OutlinerMessage::RowDragged { over, fraction }));
         }
         button_up(app);
-        update(app, Message::BodySelected(more));
+        update(app, Message::Outliner(OutlinerMessage::Selected(more)));
         merge_down(app);
         assert_eq!(app.doc.active(), body, "{}", app.status);
     };
     let sculpted: Change = |app| stroke(app, 0.0);
-    let masked: Change = |app| update(app, Message::MaskAllApplied);
+    let masked: Change = |app| update(app, Message::Mask(MaskMessage::AllApplied));
     let painted: Change = |app| {
         update(app, Message::BrushKindChanged(BrushKind::Paint));
         update(app, Message::Painting(PaintingMessage::Coated));
     };
     let renamed: Change = |app| {
         let body = app.doc.active();
-        update(app, Message::BodyRenameBegan(body));
-        update(app, Message::BodyRenameEdited("Head".into()));
-        update(app, Message::BodyRenameSubmitted);
+        update(app, Message::Outliner(OutlinerMessage::RenameBegan(body)));
+        update(app, Message::Outliner(OutlinerMessage::RenameEdited("Head".into())));
+        update(app, Message::Outliner(OutlinerMessage::RenameSubmitted));
     };
     for (what, change, splits) in [
         ("a part more", grown, false),
@@ -746,7 +749,7 @@ fn a_card_is_not_answered_with_a_plan_of_what_has_changed() {
             if undone_first {
                 update(&mut app, Message::Undo);
             }
-            update(&mut app, Message::BodySelected(source));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(source)));
             look_for_parts(&mut app);
             assert!(app.question.is_some(), "{says}: {}", app.status);
             let entries = app.history.revision();
@@ -756,7 +759,7 @@ fn a_card_is_not_answered_with_a_plan_of_what_has_changed() {
             assert_ne!(app.history.revision(), entries, "{says}: it did nothing");
 
             let (before, solid, entries) = (in_a_file(&app), solid_in_all(&app), history(&app));
-            update(&mut app, Message::BodySplitConfirmed);
+            update(&mut app, Message::Outliner(OutlinerMessage::SplitConfirmed));
             assert!(app.question.is_none(), "{says}: the card stays up");
             let begun = app.long_work.is_running();
             if begun {
@@ -788,17 +791,17 @@ fn the_card_goes_with_its_document() {
     let mut app = in_two_pieces();
     stroke(&mut app, 0.0);
     app.unsaved = false;
-    update(&mut app, Message::OpenRequested);
+    update(&mut app, Message::Document(DocumentMessage::OpenRequested));
     look_for_parts(&mut app);
     let source = app.asked_to_split().expect("the card").source;
     let documents = app.documents;
-    update(&mut app, Message::OpenChosen(Some(path)));
+    update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(path))));
     assert_ne!(app.documents, documents, "it was not opened: {}", app.status);
     assert!(app.doc.volume(source).is_some(), "the card names no body of the other document");
     assert!(app.question.is_none(), "the card of the document that went is up");
 
     let (before, entries) = (in_a_file(&app), history(&app));
-    update(&mut app, Message::BodySplitConfirmed);
+    update(&mut app, Message::Outliner(OutlinerMessage::SplitConfirmed));
     assert!(!app.long_work.is_running(), "{}", app.status);
     assert_same_bytes(&in_a_file(&app), &before, "the other document");
     assert_eq!(history(&app), entries);
@@ -845,7 +848,7 @@ fn a_split_leaves_in_hand_what_was_taken_up_meanwhile() {
         let (mut app, hold) = Work::SplitMasked.begun();
         let other = another(&app);
         if taken_up {
-            update(&mut app, Message::BodySelected(other));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(other)));
         }
         let_it_land(&mut app, hold);
         let first = app.doc.nodes()[0].id;
@@ -867,8 +870,8 @@ impl Hidden {
         let mut app = two_bodies();
         let body = app.doc.active();
         if self == Hidden::ByItsFolder {
-            update(&mut app, Message::BodyGrouped);
-            update(&mut app, Message::BodySelected(body));
+            update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(body)));
         }
         (app, body)
     }
@@ -878,7 +881,7 @@ impl Hidden {
         let folder = app.doc.nodes().iter().find(|node| node.volume().is_none());
         let row = folder.map_or(body, |folder| folder.id);
         assert_eq!(row != body, self == Hidden::ByItsFolder);
-        update(app, Message::BodyVisibilityToggled(row));
+        update(app, Message::Outliner(OutlinerMessage::VisibilityToggled(row)));
         assert!(!app.doc.node(row).expect("a row").visible, "not hidden: {}", app.status);
         row
     }
@@ -903,7 +906,7 @@ fn walked(app: &mut Hani, entries: usize, before: &[u8], what: &str) -> Vec<Stri
         assert!(!app.status.is_a_refusal(), "{what}: {}", app.status);
         said.push(app.status.to_string());
     }
-    update(app, Message::BodySelected(in_hand));
+    update(app, Message::Outliner(OutlinerMessage::Selected(in_hand)));
     assert_same_bytes(&in_a_file(app), &now, what);
     said
 }
@@ -919,9 +922,9 @@ fn an_edit_of_a_hidden_body_is_undone_in_view() {
         Message::Coats(CoatsMessage::Zenithal),
         Message::Coats(CoatsMessage::VarnishCoat),
         Message::Layers(LayersMessage::Added),
-        Message::MaskAllApplied,
-        Message::MaskInverted,
-        Message::MaskCleared,
+        Message::Mask(MaskMessage::AllApplied),
+        Message::Mask(MaskMessage::Inverted),
+        Message::Mask(MaskMessage::Cleared),
     ];
     for edit in edits {
         for hidden in [Hidden::ByItsEye, Hidden::ByItsFolder] {
@@ -929,7 +932,7 @@ fn an_edit_of_a_hidden_body_is_undone_in_view() {
             let (mut app, body) = hidden.ready();
             let (before, entries) = (in_a_file(&app), app.history.stats().undo_entries);
             let row = hidden.hide(&mut app, body);
-            update(&mut app, Message::BodySelected(body));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(body)));
             update(&mut app, edit.clone());
 
             let name = app.doc.node(row).expect("a row").name.clone();
@@ -949,8 +952,8 @@ fn an_edit_of_a_hidden_body_is_undone_in_view() {
     let (mut app, body) = Hidden::ByItsFolder.ready();
     let (before, entries) = (in_a_file(&app), app.history.stats().undo_entries);
     Hidden::ByItsFolder.hide(&mut app, body);
-    update(&mut app, Message::BodySelected(body));
-    update(&mut app, Message::BodyDuplicated);
+    update(&mut app, Message::Outliner(OutlinerMessage::Selected(body)));
+    update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
     let said = walked(&mut app, entries, &before, "a duplicate");
     assert!(!said[0].contains("showing"), "{}", said[0]);
 }
@@ -963,15 +966,15 @@ fn an_undo_under_solo_says_what_solo_hides() {
         let (mut app, body) = hidden.ready();
         let other = another(&app);
         let row = hidden.hide(&mut app, body);
-        update(&mut app, Message::BodySelected(body));
-        update(&mut app, Message::MaskInverted);
-        update(&mut app, Message::SoloEntered(other));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(body)));
+        update(&mut app, Message::Mask(MaskMessage::Inverted));
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(other)));
         update(&mut app, Message::Undo);
         assert_eq!(app.solo, Some(other), "{hidden:?}: {}", app.status);
         let said = format!("; showing {}, hidden by solo", app.body_name(row));
         assert!(app.status.contains(&said), "{hidden:?}: {}", app.status);
 
-        update(&mut app, Message::SoloExited);
+        update(&mut app, Message::Outliner(OutlinerMessage::SoloExited));
         update(&mut app, Message::Redo);
         assert!(!app.status.contains("solo"), "{hidden:?}: {}", app.status);
     }
@@ -982,7 +985,7 @@ fn an_undo_under_solo_says_what_solo_hides() {
     let step = hani_core::Applied { touched: body, opened: vec![body, other], closed: vec![] };
     let (first, second) = (app.body_name(body), app.body_name(other));
     assert_eq!(app.eyes_said(&step), format!("; showing {first}, {second}"));
-    update(&mut app, Message::SoloEntered(other));
+    update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(other)));
     let said = format!("; showing {second}; showing {first}, hidden by solo");
     assert_eq!(app.eyes_said(&step), said);
 }
@@ -1023,9 +1026,9 @@ fn what_lands_on_a_body_hidden_meanwhile_is_undone_and_redone() {
             }
             assert!(app.long_work.is_running(), "{what}: {}", app.status);
             let (before, entries) = (in_a_file(&app), app.history.stats().undo_entries);
-            update(&mut app, Message::BodyRenameBegan(changed));
-            update(&mut app, Message::BodyRenameEdited("Head".into()));
-            update(&mut app, Message::BodyRenameSubmitted);
+            update(&mut app, Message::Outliner(OutlinerMessage::RenameBegan(changed)));
+            update(&mut app, Message::Outliner(OutlinerMessage::RenameEdited("Head".into())));
+            update(&mut app, Message::Outliner(OutlinerMessage::RenameSubmitted));
             hidden.hide(&mut app, changed);
             let_it_land(&mut app, hold);
             assert!(!app.status.is_a_refusal(), "{what}: {}", app.status);

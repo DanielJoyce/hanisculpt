@@ -112,7 +112,7 @@ fn a_net_recovered_and_saved_is_taken_away() {
     stroke_and_autosave(&mut app);
     let own = app.net.written().expect("the session writes").to_path_buf();
     app.unsaved = false;
-    update(&mut app, Message::RecoverAutosave);
+    update(&mut app, Message::Document(DocumentMessage::RecoverAutosave));
     assert_eq!(app.status, "recovered the autosave; save it somewhere");
     assert_eq!(app.net.written(), Some(net.as_path()), "the recovered net is not this session's");
     assert!(!own.exists(), "what this session wrote before the recovery was left to be offered");
@@ -139,7 +139,7 @@ fn a_net_discarded_is_taken_away_and_the_session_takes_its_name() {
     stroke_and_autosave(&mut app);
     let own = net.with_file_name("autosave-2.hani");
     let mine = std::fs::read(&own).expect("this session's net");
-    update(&mut app, Message::DiscardAutosave);
+    update(&mut app, Message::Document(DocumentMessage::DiscardAutosave));
 
     assert_eq!(app.status, "discarded the autosave");
     assert!(!app.offers_a_net(), "the net discarded is offered still");
@@ -193,7 +193,7 @@ fn two_nets_stand_and_the_newest_is_offered_first() {
 
     // The first is the newer now. Discarding it offers the second.
     let mut app = app_over(places.clone());
-    update(&mut app, Message::DiscardAutosave);
+    update(&mut app, Message::Document(DocumentMessage::DiscardAutosave));
     assert_eq!(
         app.status,
         "discarded the autosave; an autosave from a previous session is in File > Recover"
@@ -393,7 +393,7 @@ fn nets_on_disk(places: &crate::paths::Places) -> Vec<String> {
 fn quit_letting_the_work_go(app: &mut Hani) {
     update(app, Message::CloseRequested(iced::window::Id::unique()));
     if app.confirm.is_some() {
-        update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+        update(app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     }
 }
 
@@ -435,7 +435,7 @@ fn restart(app: &mut Hani, scratch: &Scratch) -> iced::window::Id {
     with_an_update(app, scratch);
     update(app, Message::UpdateInstallRequested(id));
     if app.confirm.is_some() {
-        update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+        update(app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     }
     assert!(
         matches!(app.restart.install, super::restart::Install::UnderWay { .. }),
@@ -468,7 +468,7 @@ fn a_restart_that_let_the_work_go_leaves_the_net_for_the_next_start() {
     assert!(app.autosave.in_flight(), "no autosave was begun: {}", app.status);
     update(&mut app, Message::UpdateInstalled(id, Ok(2)));
     assert_eq!(app.confirm, Some(PendingAction::Restart(id)), "it did not ask");
-    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+    update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
 
     assert_file_holds(&net, &bytes, "the restart took the net away");
     drop(app);
@@ -498,7 +498,7 @@ fn an_install_that_ends_on_the_workbench_leaves_the_models_net() {
     assert!(app.on_the_bench() && !app.unsaved, "the piece is not what is in hand");
     update(&mut app, Message::UpdateInstalled(id, Ok(2)));
     assert_eq!(app.confirm, Some(PendingAction::Restart(id)), "it did not ask about the model");
-    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+    update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
 
     assert_file_holds(&net, &written, "the restart took the stroke's net away");
 }
@@ -518,8 +518,8 @@ fn a_restart_with_nothing_unsaved_takes_the_sessions_net_away() {
     app.autosave.writer.settle_or_fail();
     app.hear_the_autosave();
     assert!(wrote_a_net(&app), "the session wrote no net: {}", app.status);
-    update(&mut app, Message::NewSculpt);
-    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
+    update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     assert!(!app.document_unsaved(), "the new sculpt is unsaved: {}", app.status);
     let id = restart(&mut app, &scratch);
     assert!(app.confirm.is_none(), "the restart asked with nothing unsaved");
@@ -582,7 +582,7 @@ fn after_nine_kills_a_discard_turns_the_autosave_on() {
     assert_eq!(app.net.written(), None);
     let offered = app.net.read().expect("a net is offered").to_path_buf();
     let bytes = std::fs::read(&offered).expect("the net offered");
-    update(&mut app, Message::DiscardAutosave);
+    update(&mut app, Message::Document(DocumentMessage::DiscardAutosave));
 
     assert_eq!(
         app.status,
@@ -610,7 +610,7 @@ fn after_nine_kills_a_recover_turns_the_autosave_on_and_the_save_takes_it_away()
     let mut app = app_over(places.clone());
     assert_eq!(app.net.written(), None);
     let recovered = app.net.read().expect("a net is offered").to_path_buf();
-    update(&mut app, Message::RecoverAutosave);
+    update(&mut app, Message::Document(DocumentMessage::RecoverAutosave));
     assert_eq!(
         app.status,
         "recovered the autosave; save it somewhere; autosave is on; an autosave from a previous \
@@ -650,12 +650,12 @@ fn a_second_discard_replaces_the_first_and_changes_nothing_else() {
     let mut expected = the_state_folder(&places);
 
     let mut app = app_over(places.clone());
-    update(&mut app, Message::DiscardAutosave);
+    update(&mut app, Message::Document(DocumentMessage::DiscardAutosave));
     assert_eq!(
         app.status,
         "discarded the autosave; an autosave from a previous session is in File > Recover"
     );
-    update(&mut app, Message::DiscardAutosave);
+    update(&mut app, Message::Document(DocumentMessage::DiscardAutosave));
     assert_eq!(app.status, "discarded the autosave");
 
     expected.remove(&net_name(2));
@@ -676,7 +676,7 @@ fn a_file_in_the_discarded_nets_way_is_left_and_discard_goes_through() {
         let (net, bytes) = a_net_left_at(&places, NET);
         std::fs::write(net.with_file_name(DISCARDED), b"theirs").expect("write failed");
         let mut app = app_over(places.clone());
-        update(&mut app, Message::DiscardAutosave);
+        update(&mut app, Message::Document(DocumentMessage::DiscardAutosave));
         assert_eq!(app.status, "discarded the autosave");
         assert!(!app.offers_a_net(), "it is offered still");
         kept = bytes;
@@ -700,7 +700,7 @@ fn a_net_that_stopped_reading_since_the_start_is_set_aside_by_discard() {
     assert_eq!(app.net.read(), Some(net.as_path()));
     std::fs::write(&net, b"not a project").expect("write failed");
 
-    update(&mut app, Message::DiscardAutosave);
+    update(&mut app, Message::Document(DocumentMessage::DiscardAutosave));
     let aside = net.with_file_name("autosave-unreadable-1.hani");
     assert!(
         app.status.contains(&format!("kept as {}", crate::files::shown_path(&aside))),

@@ -13,6 +13,7 @@ use iced::{Element, Length};
 
 use super::Hani;
 use super::status::Status;
+use crate::app::ExportMessage;
 use crate::message::{Message, PaintTouch, PanelSection, TouchSetting};
 use crate::theme;
 
@@ -212,14 +213,14 @@ impl Hani {
                 format!("A picture {size} pixels square for each body"),
             ))
         });
-        let formats = crate::message::ExportFormat::ALL
+        let formats = crate::app::ExportFormat::ALL
             .into_iter()
             .filter(|format| format.has_texture())
             .fold(row![].spacing(theme::S2), |assembled, format| {
                 assembled.push(crate::ui::tip(
                     button(text(format.label()).size(theme::LABEL_SIZE))
                         .style(theme::tool_button)
-                        .on_press(Message::Export(format)),
+                        .on_press(Message::Export(ExportMessage::Pressed(format))),
                     super::tips::export(format),
                 ))
             });
@@ -491,6 +492,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::OutlinerMessage;
     use crate::app::test_support::covered_voxels;
     use hani_core::BrushKind;
     use hani_core::paint::layers::CLAY;
@@ -709,7 +711,7 @@ mod tests {
         update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Wide));
         stroke(&mut app);
 
-        crate::app::test_support::export_to(&mut app, crate::message::ExportFormat::Ply, &path);
+        crate::app::test_support::export_to(&mut app, crate::app::ExportFormat::Ply, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let colours = ply_colours(&std::fs::read(&path).expect("the file should be there"));
         // Near the paint's colour, not exactly it: a stroke has a soft edge.
@@ -740,11 +742,7 @@ mod tests {
         assert_eq!(app.texture_size, 1024, "a size not on offer was taken");
         drop(app.textured_exports());
 
-        crate::app::test_support::export_to(
-            &mut app,
-            crate::message::ExportFormat::Textured,
-            &path,
-        );
+        crate::app::test_support::export_to(&mut app, crate::app::ExportFormat::Textured, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
 
         let obj = std::fs::read_to_string(&path).expect("the OBJ should be there");
@@ -809,7 +807,7 @@ mod tests {
         assert_eq!(app.doc.active_volume().dirty_count(), 0, "the glaze is not drawn again");
         // An export the moment the colour changed is over the new one.
         update(&mut app, Message::Lighting(LightingMessage::Colour(Tint::Resin, bare)));
-        crate::app::test_support::export_to(&mut app, crate::message::ExportFormat::Ply, &path);
+        crate::app::test_support::export_to(&mut app, crate::app::ExportFormat::Ply, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let colours = ply_colours(&std::fs::read(&path).expect("the file"));
         assert!(colours.contains(&bare), "the export's bare surface is another colour");
@@ -817,11 +815,14 @@ mod tests {
         assert!(app.lighting_kept_at().is_some(), "the export kept the lighting, unsaid");
         app.keep_lighting();
         update(&mut app, Message::Frame);
-        crate::app::test_support::export_to(&mut app, crate::message::ExportFormat::Ply, &path);
+        crate::app::test_support::export_to(&mut app, crate::app::ExportFormat::Ply, &path);
         let still = ply_colours(&std::fs::read(&path).expect("the file"));
         assert!(colours == still, "the export's glaze was over the colour of before");
 
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         app.keep_lighting();
         update(&mut app, Message::Frame);
         assert!(app.doc.bodies_mut().all(|(_, volume)| volume.bare() == bare));
@@ -841,7 +842,7 @@ mod tests {
             Message::Coats(crate::message::CoatsMessage::Varnish(hani_core::paint::Finish::Gloss)),
         );
         update(&mut app, Message::Coats(crate::message::CoatsMessage::VarnishCoat));
-        crate::app::test_support::export_to(&mut app, crate::message::ExportFormat::Glb, &path);
+        crate::app::test_support::export_to(&mut app, crate::app::ExportFormat::Glb, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
 
         let bytes = std::fs::read(&path).expect("the GLB should be there");
@@ -883,7 +884,7 @@ mod tests {
         update(&mut app, Message::FalloffChanged(hani_core::FalloffCurve::Wide));
         stroke(&mut app);
         assert!(covered_voxels(&app) > 0);
-        crate::app::test_support::export_to(&mut app, crate::message::ExportFormat::ThreeMf, &path);
+        crate::app::test_support::export_to(&mut app, crate::app::ExportFormat::ThreeMf, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let written =
             String::from_utf8_lossy(&std::fs::read(&path).expect("the file should be there"))
@@ -910,7 +911,7 @@ mod tests {
         stroke(&mut app);
         update(&mut app, Message::TextureSizeChanged(1024));
 
-        crate::app::test_support::export_to(&mut app, crate::message::ExportFormat::Glb, &path);
+        crate::app::test_support::export_to(&mut app, crate::app::ExportFormat::Glb, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let files: Vec<_> = std::fs::read_dir(&directory)
             .expect("the directory")

@@ -570,7 +570,10 @@ pub(super) mod gizmo_tests {
     #[test]
     fn a_transform_releases_the_body_rather_than_forgetting_it() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let body = app.doc.active();
         let _ = app.shared.take_forgotten_for_tests();
         let _ = app.shared.take_released_for_tests();
@@ -599,10 +602,16 @@ pub(super) mod gizmo_tests {
     #[test]
     fn a_folder_dragged_by_its_arrow_moves_every_body_under_it() {
         let mut app = app();
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let cube = app.doc.active();
         let first = app.doc.nodes()[0].id;
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cylinder));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cylinder)),
+        );
         let outside = app.doc.active();
         let (folder, _) = app.doc.group(first, "Pair").expect("room for a folder");
         app.doc.move_to_folder(cube, Some(folder)).expect("moved");
@@ -628,7 +637,7 @@ pub(super) mod gizmo_tests {
         };
         let before = [middle(&app, first), middle(&app, cube), middle(&app, outside)];
         arm(&mut app);
-        update(&mut app, Message::BodySelected(folder));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(folder)));
         assert_eq!(app.gizmo.map(|gizmo| gizmo.body), Some(folder), "{}", app.status);
         drag_the_x_arrow(&mut app, 120.0);
         let after = [middle(&app, first), middle(&app, cube), middle(&app, outside)];
@@ -1406,7 +1415,7 @@ pub(super) mod gizmo_tests {
             let mut app = app();
             if solo {
                 let body = app.doc.active();
-                update(&mut app, Message::SoloEntered(body));
+                update(&mut app, Message::Outliner(OutlinerMessage::SoloEntered(body)));
             }
             arm(&mut app);
             drag_the_x_arrow(&mut app, 90.0);
@@ -1810,7 +1819,7 @@ pub(super) mod gizmo_tests {
         assert_eq!(app.gizmo.expect("armed").body, first);
         drag_the_x_arrow(&mut app, 120.0);
 
-        update(&mut app, Message::BodySelected(second));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(second)));
 
         assert_eq!(app.tool, Tool::Transform, "selecting a row dropped the tool");
         assert_eq!(app.gizmo.expect("armed").body, second, "the gizmo stayed on the old body");

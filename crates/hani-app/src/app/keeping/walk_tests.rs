@@ -17,6 +17,7 @@ use hani_core::solid::Form;
 use super::super::Insert;
 use super::super::test_support::{app_of_its_own_over, app_over};
 use super::*;
+use crate::app::DocumentMessage;
 use crate::message::{AddMessage, Rail};
 
 /// A road's step. Those of a hand first.
@@ -132,7 +133,9 @@ fn take(app: &mut Hani, step: Step, file: &std::path::Path) {
             let (lo, hi) = app.doc.active_volume().surface_bounds().expect("a model");
             app.set_working_size((hi - lo).max_element() * by);
         }
-        Step::Open => update(app, Message::OpenRecent(file.to_path_buf())),
+        Step::Open => {
+            update(app, Message::Document(DocumentMessage::OpenRecent(file.to_path_buf())))
+        }
         Step::Restart => {
             *app = app_over(app.places.clone());
             app.page = None;

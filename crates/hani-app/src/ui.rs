@@ -1431,6 +1431,7 @@ pub fn parse_number(typed: &str, unit: Unit) -> Option<f32> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::app::MaskMessage;
     use proptest::prelude::*;
 
     /// Every number any test draws reads back as the value it stands for,
@@ -2137,8 +2138,10 @@ pub(crate) mod tests {
     fn an_entered_number_is_let_go_of() {
         let spec = Spec::share(0.0..=1.0);
         let released = |drafts: &Drafts| {
-            let number = number(drafts, "k", "Amount", 0.0, spec, Message::MaskAmountChanged)
-                .on_release(Message::MaskAmountReleased);
+            let number = number(drafts, "k", "Amount", 0.0, spec, |amount| {
+                Message::Mask(MaskMessage::AmountChanged(amount))
+            })
+            .on_release(Message::Mask(MaskMessage::AmountReleased));
             match number.submitted() {
                 Message::FieldSet(_, carried, release) => {
                     let release = match release {
@@ -2156,8 +2159,8 @@ pub(crate) mod tests {
         assert_eq!(
             released(&drafts),
             (
-                format!("{:?}", Message::MaskAmountChanged(0.4)),
-                Some(format!("{:?}", Message::MaskAmountReleased))
+                format!("{:?}", Message::Mask(MaskMessage::AmountChanged(0.4))),
+                Some(format!("{:?}", Message::Mask(MaskMessage::AmountReleased)))
             )
         );
         drafts.typed("k".into(), Draft { typed: "none".into(), over: 0.0 });

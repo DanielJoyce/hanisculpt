@@ -573,8 +573,11 @@ fn operations() -> Vec<Operation> {
             "Draw, 3 mm, on a row of a folder",
             |app| {
                 let body = app.doc.active();
-                update(app, Message::PrimitiveAdded(PrimitiveKind::Cube));
-                update(app, Message::BodySelected(body));
+                update(
+                    app,
+                    Message::Outliner(OutlinerMessage::PrimitiveAdded(PrimitiveKind::Cube)),
+                );
+                update(app, Message::Outliner(OutlinerMessage::Selected(body)));
                 update(app, Message::Boolean(BooleanMessage::WithBelow(BoolOp::Add)));
                 assert!(app.doc.inside_boolean(body), "{}", app.status);
                 take_up(app, BrushKind::Draw, Some(3.0));
@@ -638,7 +641,7 @@ fn operations() -> Vec<Operation> {
                 "A resample to half the voxel",
                 |_| {},
                 |app, meter| {
-                    meter.say(app, Message::Resample(FINE));
+                    meter.say(app, Message::Size(SizeMessage::Resample(FINE)));
                     meter.lands(app);
                     assert_eq!(app.doc.voxel_size(), FINE, "{}", app.status);
                 },
@@ -735,14 +738,14 @@ fn operations() -> Vec<Operation> {
             "A resize",
             |_| {},
             |app, meter| {
-                meter.say(app, Message::WorkingSize(90.0));
+                meter.say(app, Message::Size(SizeMessage::Longest(90.0)));
                 assert!(app.status.starts_with("working size 90"), "{}", app.status);
             },
         ),
         on("A small body deleted beside the large", a_small_body_above, |app, meter| {
-            meter.say(app, Message::BodyDeleted);
+            meter.say(app, Message::Outliner(OutlinerMessage::Deleted));
             if app.question.is_some() {
-                meter.say(app, Message::BodyDeleteConfirmed);
+                meter.say(app, Message::Outliner(OutlinerMessage::DeleteConfirmed));
             }
             assert_eq!(app.doc.body_count(), 1, "{}", app.status);
         }),
@@ -801,7 +804,7 @@ fn a_small_body_above(app: &mut Hani) {
     let mut small = hani_core::Volume::new(app.doc.voxel_size());
     small.seed_sphere(Vec3::X * 30.0, 8.0);
     let id = app.doc.insert_body(0, 0, "Small", small);
-    update(app, Message::BodySelected(id));
+    update(app, Message::Outliner(OutlinerMessage::Selected(id)));
     app.remesh_dirty();
 }
 
@@ -836,13 +839,13 @@ fn two_large_bodies(app: &mut Hani) {
     // and a merge goes down, so this is the way it is without the
     // rows being put in another order first.
     let upper = app.doc.nodes()[0].id;
-    update(app, Message::BodySelected(upper));
+    update(app, Message::Outliner(OutlinerMessage::Selected(upper)));
 }
 
 fn merge_begun(app: &mut Hani, meter: &mut Meter) {
-    meter.say(app, Message::BodyMergedDown);
+    meter.say(app, Message::Outliner(OutlinerMessage::MergedDown));
     if app.question.is_some() {
-        meter.say(app, Message::BodyMergeConfirmed);
+        meter.say(app, Message::Outliner(OutlinerMessage::MergeConfirmed));
     }
 }
 
@@ -857,9 +860,9 @@ fn loose(app: &mut Hani) {
 }
 
 fn splits(app: &mut Hani, meter: &mut Meter) {
-    meter.say(app, Message::BodySplit);
+    meter.say(app, Message::Outliner(OutlinerMessage::Split));
     meter.lands(app);
-    meter.say(app, Message::BodySplitConfirmed);
+    meter.say(app, Message::Outliner(OutlinerMessage::SplitConfirmed));
     meter.lands(app);
     assert_eq!(app.doc.body_count(), 2, "{}", app.status);
 }
@@ -877,7 +880,7 @@ fn reshapes(app: &mut Hani, meter: &mut Meter, message: Message, says: &str) {
 }
 
 fn splits_by_the_mask(app: &mut Hani, meter: &mut Meter) {
-    meter.say(app, Message::BodySplitMasked);
+    meter.say(app, Message::Mask(MaskMessage::SplitOff));
     meter.lands(app);
     assert_eq!(app.doc.body_count(), 2, "{}", app.status);
 }
@@ -928,9 +931,9 @@ fn saves(app: &mut Hani, meter: &mut Meter) {
     app.net = crate::app::net::Net::at(folder.join("autosave.hani"));
     app.recent = crate::recent::Recent::load_from(Some(folder.join("recent")));
     let path = folder.join("kept.hani");
-    meter.say(app, Message::SaveChosen(Some(path.clone())));
+    meter.say(app, Message::Save(SaveMessage::Chosen(Some(path.clone()))));
     meter.waits(app, |app| app.autosave.writer.settle());
-    meter.say(app, Message::SaveAnswered);
+    meter.say(app, Message::Save(SaveMessage::Answered));
     assert!(app.status.starts_with("saved"), "{}", app.status);
     meter.spending.file_bytes = std::fs::metadata(&path).expect("the file").len();
 }
@@ -1236,7 +1239,7 @@ fn what_strokes_take_beside_long_work() {
     );
     for (beside, press) in [
         ("Nothing", None),
-        ("A resample to half the voxel", Some(Message::Resample(FINE))),
+        ("A resample to half the voxel", Some(Message::Size(SizeMessage::Resample(FINE)))),
         ("A Smooth of the whole body", Some(Message::SmoothBody(SmoothBodyMessage::Applied))),
     ] {
         let mut app = model(2.0 * FINE, true);
@@ -1282,10 +1285,10 @@ fn what_a_stop_takes() {
     let nothing: Step = |_| {};
     let works: [(&str, f32, Step, Press); 12] = [
         ("A resample to half the voxel", 2.0 * FINE, nothing, |app, meter| {
-            meter.say(app, Message::Resample(FINE));
+            meter.say(app, Message::Size(SizeMessage::Resample(FINE)));
         }),
         ("A resample to twice the voxel", FINE, nothing, |app, meter| {
-            meter.say(app, Message::Resample(2.0 * FINE));
+            meter.say(app, Message::Size(SizeMessage::Resample(2.0 * FINE)));
         }),
         ("A Smooth of the whole body", FINE, nothing, |app, meter| {
             meter.say(app, Message::SmoothBody(SmoothBodyMessage::Applied));
@@ -1301,7 +1304,9 @@ fn what_a_stop_takes() {
         ),
         ("A straight cut", FINE, |app| cut_taken_up(app, Shape::Line), cuts_straight),
         ("A revolve", FINE, a_revolve_armed, revolves),
-        ("The walk for loose parts", FINE, loose, |app, meter| meter.say(app, Message::BodySplit)),
+        ("The walk for loose parts", FINE, loose, |app, meter| {
+            meter.say(app, Message::Outliner(OutlinerMessage::Split))
+        }),
         (
             "A split into loose parts",
             FINE,
@@ -1309,10 +1314,10 @@ fn what_a_stop_takes() {
                 loose(app);
                 look_for_parts(app);
             },
-            |app, meter| meter.say(app, Message::BodySplitConfirmed),
+            |app, meter| meter.say(app, Message::Outliner(OutlinerMessage::SplitConfirmed)),
         ),
         ("A split along the mask", FINE, nothing, |app, meter| {
-            meter.say(app, Message::BodySplitMasked);
+            meter.say(app, Message::Mask(MaskMessage::SplitOff));
         }),
         ("A part, with keys", FINE, part_taken_up, part_begun),
         ("A ring cut of an arm", FINE, |app| joined_by(app, arm), ring_cut_begun),

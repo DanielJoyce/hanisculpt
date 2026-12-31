@@ -12,6 +12,7 @@ use super::super::test_support::{
     most_covered, painted, same_field, update,
 };
 use super::super::{DragKind, Hani, Tool};
+use crate::app::DocumentMessage;
 use crate::message::{
     AddMessage, Message, PointerButton, PointerEvent, Rail, SketchMessage, Workspace,
 };
@@ -415,7 +416,7 @@ fn a_held_key_ends_with_its_document() {
         held(&mut app, key);
         drawn(&mut app, 24.0);
         let documents = app.documents;
-        update(&mut app, Message::NewSculpt);
+        update(&mut app, Message::Document(DocumentMessage::NewSculpt));
         assert_ne!(app.documents, documents, "no new document");
         assert!(app.sizing.is_none(), "{key} goes on in the new document");
         let before = (app.brush.radius, app.brush.strength);

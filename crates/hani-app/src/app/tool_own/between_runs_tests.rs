@@ -18,7 +18,6 @@ use proptest::test_runner::TestCaseResult;
 use super::super::tool_own_tests::back_to_draw;
 use super::super::{Hani, Own, Owner};
 use super::{Comes, SizesFor};
-use crate::app::MIN_STRENGTH;
 use crate::app::context::{RADIUS_KEY, STRENGTH_KEY};
 use crate::app::net::Net;
 use crate::app::restart::Install;
@@ -29,9 +28,9 @@ use crate::app::test_support::{
     release, update, with_an_update,
 };
 use crate::app::workbench::Piece;
+use crate::app::{ConfirmChoice, DocumentMessage, ImportPayload, MIN_STRENGTH, SaveMessage};
 use crate::message::{
-    ConfirmChoice, DockTab, ImportPayload, KeepMessage, Message, PaintTouch, Rail, StudioMessage,
-    WorkbenchMessage, Workspace,
+    DockTab, KeepMessage, Message, PaintTouch, Rail, StudioMessage, WorkbenchMessage, Workspace,
 };
 use crate::paths::Places;
 use crate::ui::Release;
@@ -244,7 +243,7 @@ impl Sculpts {
 fn open(app: &mut Hani, path: &Path) {
     app.unsaved = false;
     let documents = app.documents;
-    update(app, Message::OpenChosen(Some(path.to_path_buf())));
+    update(app, Message::Document(DocumentMessage::OpenChosen(Some(path.to_path_buf()))));
     assert_ne!(app.documents, documents, "not opened: {}", app.status);
 }
 
@@ -284,7 +283,7 @@ fn import(app: &mut Hani) {
     read.volume.seed_sphere(glam::Vec3::ZERO, 6.0);
     read.volume.mark_everything_dirty();
     read.report.longest_mm = 12.0;
-    update(app, Message::ImportLoaded(ImportPayload::new(Ok(read))));
+    update(app, Message::Document(DocumentMessage::ImportLoaded(ImportPayload::new(Ok(read)))));
 }
 
 /// A crash net of the sculpt in `of` recovered. The net goes with it.
@@ -293,7 +292,7 @@ fn recover(app: &mut Hani, of: PathBuf) {
     let net = of.with_file_name("net.hani");
     std::fs::copy(&of, &net).expect("a net to recover");
     app.net = Net::offering(net);
-    update(app, Message::RecoverAutosave);
+    update(app, Message::Document(DocumentMessage::RecoverAutosave));
 }
 
 /// The sizes set on a sculpt, and what is done in the next run: opened again
@@ -353,7 +352,7 @@ fn the_sizes_are_the_sculpts_they_were_set_on() {
             "a new sculpt",
             |app, _| {
                 app.unsaved = false;
-                update(app, Message::NewSculpt);
+                update(app, Message::Document(DocumentMessage::NewSculpt));
             },
             Some(LEFT[2]),
         ),
@@ -647,7 +646,7 @@ fn a_tool_whose_size_is_gone_starts_at_the_size_in_hand_a_run_later() {
     let mut app = started(Places::of_its_own("588-gone"));
     work(&mut app, 0.0);
     app.unsaved = false;
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
     let mut app = again(app);
     update(&mut app, Message::BrushRadiusChanged(7.0));
     assert_eq!(sizes(&mut app, "a run later"), [7.0; 3]);
@@ -813,7 +812,7 @@ fn a_start_and_a_close_write_nothing() {
         update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
         if asks {
             assert!(app.confirm.is_some(), "it did not ask");
-            update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+            update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
         }
         assert!(app.is_leaving());
         for path in files {
@@ -849,8 +848,8 @@ fn the_save_that_answers_a_close_says_whose_the_sizes_are() {
             update(&mut app, Message::CloseRequested(id));
         }
         assert!(app.confirm.is_some(), "it did not ask: {}", app.status);
-        update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Save));
-        update(&mut app, Message::SavedThenContinue(Some(path.clone())));
+        update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save)));
+        update(&mut app, Message::Save(SaveMessage::ThenContinue(Some(path.clone()))));
         drop(app.settle_saves());
         assert!(app.is_leaving(), "{}", app.status);
         let started_with = at_the_start.take();

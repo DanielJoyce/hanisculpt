@@ -67,7 +67,7 @@ use super::reports;
 use super::status::Status;
 use super::writer::SyncedAsItGoes;
 use crate::files::{Links, Ready, Replacement, shown, shown_path};
-use crate::message::{ExportFormat, Message};
+use crate::message::Message;
 use crate::palette::Palette;
 use crate::paths::Places;
 
@@ -115,7 +115,174 @@ impl Exports {
 /// written. [`None`] of it is that it was stopped.
 pub(super) type CameTo = Result<String, String>;
 
+/// A file format the sculpt can be written to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    /// Binary STL. Universal, carries no units, repeats every vertex.
+    Stl,
+    /// Wavefront OBJ. Text, shares vertices, carries normals.
+    Obj,
+    /// 3MF. The only one of the three that states its units.
+    ThreeMf,
+    /// PLY with a colour at every vertex: what a painted model looks like,
+    /// for a full colour process, where a 3MF says which filament prints
+    /// what. See `hani_core::export::ply`.
+    Ply,
+    /// OBJ with a material file and a picture for each body: the paint
+    /// baked into a texture, so that a small mesh still looks like the
+    /// model. See `hani_core::export::texture`.
+    Textured,
+    /// Binary glTF: the same mesh and the same pictures as [`Self::Textured`],
+    /// in one file, in metres and Y up as that format is. See
+    /// `hani_core::export::glb`.
+    Glb,
+}
+
+impl ExportFormat {
+    pub const ALL: [ExportFormat; 6] = [
+        ExportFormat::Stl,
+        ExportFormat::Obj,
+        ExportFormat::ThreeMf,
+        ExportFormat::Ply,
+        ExportFormat::Textured,
+        ExportFormat::Glb,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ExportFormat::Stl => "STL",
+            ExportFormat::Obj => "OBJ",
+            ExportFormat::ThreeMf => "3MF",
+            ExportFormat::Ply => "PLY",
+            ExportFormat::Textured => "OBJ+PNG",
+            ExportFormat::Glb => "GLB",
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            ExportFormat::Stl => "stl",
+            ExportFormat::Obj => "obj",
+            ExportFormat::ThreeMf => "3mf",
+            ExportFormat::Ply => "ply",
+            ExportFormat::Textured => "obj",
+            ExportFormat::Glb => "glb",
+        }
+    }
+
+    /// Whether the format carries the paint as a picture, and so has a
+    /// texture size to choose.
+    pub fn has_texture(self) -> bool {
+        matches!(self, ExportFormat::Textured | ExportFormat::Glb)
+    }
+}
+
+/// How finely an export is meshed.
+///
+/// A tolerance in millimetres, named for what it is good for, because that is
+/// the question somebody exporting is asking. A percentage of triangles says
+/// nothing about a print; "no point of this file is further than a
+/// hundredth of a millimetre from what you sculpted" does. See
+/// `hani_core::export::decimate`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportDetail {
+    /// Every triangle the mesher made: one vertex a voxel. What an export was
+    /// before there was a choice, and still the default, so that nothing
+    /// about an existing workflow changes until this is touched.
+    #[default]
+    Full,
+    /// Within 0.01 mm. Finer than a resin printer's pixel.
+    Fine,
+    /// Within 0.03 mm. Well under what a 0.4 mm nozzle resolves.
+    Standard,
+    /// Within 0.1 mm. For a quick look in a slicer.
+    Draft,
+}
+
+impl ExportDetail {
+    pub const ALL: [ExportDetail; 4] =
+        [ExportDetail::Full, ExportDetail::Fine, ExportDetail::Standard, ExportDetail::Draft];
+
+    /// The tolerance to decimate to, or `None` to leave the mesh as it is.
+    ///
+    /// The decimator clamps this to one voxel, so on a coarse sculpt Draft and
+    /// Standard can come to the same thing. The status line reports the
+    /// tolerance that was actually used.
+    pub fn tolerance_mm(self) -> Option<f32> {
+        match self {
+            ExportDetail::Full => None,
+            ExportDetail::Fine => Some(0.01),
+            ExportDetail::Standard => Some(0.03),
+            ExportDetail::Draft => Some(0.1),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ExportDetail::Full => "Full (every triangle)",
+            ExportDetail::Fine => "Fine (0.01 mm)",
+            ExportDetail::Standard => "Standard (0.03 mm)",
+            ExportDetail::Draft => "Draft (0.1 mm)",
+        }
+    }
+}
+
+impl std::fmt::Display for ExportDetail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// An export asked for, where it goes, and how finely it is meshed.
+#[derive(Debug, Clone)]
+pub enum ExportMessage {
+    /// A panel's button for a format: asks where the file goes.
+    Pressed(ExportFormat),
+    /// The File menu's entry for a format, which asks the same.
+    Requested(ExportFormat),
+    /// Where it goes, or nowhere: the dialog was dismissed.
+    Chosen(ExportFormat, Option<std::path::PathBuf>),
+    /// How finely the next export is meshed. A setting of the application and
+    /// not of the document: it changes no voxel and is not saved with a
+    /// sculpt.
+    DetailChanged(ExportDetail),
+}
+
+/// Ask where an export goes. In a browser the export is a download, and
+/// the browser asks where it goes, or puts it with the others.
+async fn pick_export_target(
+    near: crate::last_folder::LastFolder,
+    format: ExportFormat,
+) -> Option<std::path::PathBuf> {
+    let (label, extension) = (format.label(), format.extension());
+    let name = format!("sculpt.{extension}");
+    crate::files::pick_save(near, format!("Export {label}"), label, extension, name).await
+}
+
 impl Hani {
+    /// What a message of an export does.
+    pub(super) fn export_changed(&mut self, message: ExportMessage) -> Task<Message> {
+        match message {
+            ExportMessage::DetailChanged(detail) => self.export_detail = detail,
+            ExportMessage::Pressed(format) | ExportMessage::Requested(format) => {
+                // Before a file is asked for that would not be written.
+                if self.still_at_long_work() {
+                    return Task::none();
+                }
+                return Task::perform(
+                    pick_export_target(self.last_folder.clone(), format),
+                    move |path| Message::Export(ExportMessage::Chosen(format, path)),
+                );
+            }
+            ExportMessage::Chosen(format, path) => {
+                if let Some(path) = path {
+                    self.export(format, &path);
+                }
+            }
+        }
+        Task::none()
+    }
+
     /// Weld every visible body and write them all out to a chosen path, as they
     /// are now.
     ///

@@ -205,6 +205,7 @@ mod tests {
     use hani_core::{MirrorAxis, Volume};
 
     use super::*;
+    use crate::app::OutlinerMessage;
     use crate::message::Message;
 
     fn update(app: &mut Hani, message: Message) {
@@ -225,7 +226,7 @@ mod tests {
         // From Sculpt: choosing Transform while it is up puts it away.
         update(app, Message::ToolChanged(super::super::Tool::Sculpt));
         update(app, Message::ToolChanged(super::super::Tool::Transform));
-        update(app, Message::BodySelected(row));
+        update(app, Message::Outliner(OutlinerMessage::Selected(row)));
         assert_eq!(app.gizmo.map(|gizmo| gizmo.body), Some(row), "{}", app.status);
         if let Some(gizmo) = app.gizmo.as_mut() {
             gizmo.placement = placement;
@@ -286,7 +287,10 @@ mod tests {
     #[test]
     fn a_folder_moves_every_frame_and_reset_puts_one_back() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let cube = app.doc.active();
         let first = app.doc.nodes()[0].id;
         let (folder, _) = app.doc.group(first, "Pair").expect("room for a folder");
@@ -298,7 +302,7 @@ mod tests {
             let origin = app.doc.symmetry_frame(body).origin;
             assert!(origin.distance(was + step) < 1.0e-4, "{body:?} frame at {origin}");
         }
-        update(&mut app, Message::BodySelected(cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(cube)));
         assert!(!app.frame_is_the_rooms());
         let entries = app.history.stats().undo_entries;
         app.reset_frame();
@@ -318,7 +322,7 @@ mod tests {
         let body = app.doc.active();
         update(&mut app, Message::ToolChanged(super::super::Tool::Sculpt));
         update(&mut app, Message::ToolChanged(super::super::Tool::Transform));
-        update(&mut app, Message::BodySelected(body));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(body)));
         let step = Vec3::new(12.0, 0.0, 3.0);
         if let Some(gizmo) = app.gizmo.as_mut() {
             gizmo.placement = Similarity { translation: step, ..Similarity::IDENTITY };
@@ -336,7 +340,10 @@ mod tests {
     #[test]
     fn a_new_body_has_its_own_planes_and_a_copy_its_sources() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let cube = app.doc.active();
         let frame = app.doc.symmetry_frame(cube);
         assert!(frame.origin.distance(middle(&app, cube)) < 1.0e-4, "{frame:?}");
@@ -344,7 +351,7 @@ mod tests {
         app.doc.set_symmetry_frame(cube, turned);
         update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
         assert!(app.symmetry_settings().axis(MirrorAxis::X), "{}", app.status);
-        update(&mut app, Message::BodyDuplicated);
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
         let copy = app.doc.active();
         assert_ne!(copy, cube, "{}", app.status);
         assert_eq!(app.doc.symmetry_frame(copy), turned);
@@ -366,7 +373,7 @@ mod tests {
         let other = app.doc.add_body("Away", shifted);
         update(&mut app, Message::Radial(super::super::RadialMessage::Copies(6.0)));
         assert_eq!(app.symmetry_settings().radial(), 6, "the ball is on the axis: {}", app.status);
-        update(&mut app, Message::BodySelected(other));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(other)));
         assert_eq!(app.symmetry_settings().radial(), 1, "the other body took the ball's copies");
         update(&mut app, Message::Radial(super::super::RadialMessage::Copies(6.0)));
         assert_eq!(app.symmetry_settings().radial(), 1);
@@ -376,7 +383,7 @@ mod tests {
         update(&mut app, Message::Radial(super::super::RadialMessage::Copies(6.0)));
         assert_eq!(app.symmetry_settings().radial(), 6, "{}", app.status);
         assert_eq!(app.doc.symmetry(ball).radial_axis(), MirrorAxis::Y, "the ball's axis moved");
-        update(&mut app, Message::BodySelected(ball));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(ball)));
         assert_eq!(app.symmetry_settings().radial(), 6);
     }
 

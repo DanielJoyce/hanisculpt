@@ -21,6 +21,7 @@ use super::super::test_support::{
     SIZE, answers_of, app, app_with_unsaved_work, centre_of_viewport, coverage, update,
 };
 use super::*;
+use crate::app::{ExplodeMessage, SaveMessage};
 use crate::message::{PaintTouch, PointerButton, PointerEvent, TouchPhase};
 
 /// A redraw of the window, as `iced_winit` broadcasts it to the
@@ -252,12 +253,12 @@ fn the_parts_of_explode_travel_by_frames_and_stop() {
     app.publish_visibility();
     app.remesh_dirty();
     settle(&mut app);
-    update(&mut app, Message::ExplodeToggled);
+    update(&mut app, Message::Explode(ExplodeMessage::Toggled));
     assert!(app.explode.on, "the parts did not come apart: {}", app.status);
     assert!(app.frames_for(Why::Explode));
     assert!(settle(&mut app) > 1);
     assert_eq!(app.explode.apart, 1.0, "the parts stopped short of apart");
-    update(&mut app, Message::ExplodeToggled);
+    update(&mut app, Message::Explode(ExplodeMessage::Toggled));
     assert!(settle(&mut app) > 1);
     assert_eq!(app.explode.apart, 0.0, "the parts stopped short of together");
 }
@@ -485,7 +486,8 @@ fn the_crash_net_is_begun_by_the_timer_and_written_with_no_frames() {
     // The frame the wake is owed, and no other.
     update(&mut app, Message::Frame);
     assert_eq!(app.why_frames(), None, "frames are asked for while it is written");
-    let Some(iced_runtime::Action::Output(said @ Message::SaveAnswered)) = answers_of(word).pop()
+    let Some(iced_runtime::Action::Output(said @ Message::Save(SaveMessage::Answered))) =
+        answers_of(word).pop()
     else {
         panic!("the thread said nothing");
     };

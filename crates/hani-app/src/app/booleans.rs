@@ -508,6 +508,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::OutlinerMessage;
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -516,10 +517,13 @@ mod tests {
     /// The first body and a cube added below it, the first in hand.
     fn two() -> (Hani, NodeId, NodeId) {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let cube = app.doc.active();
         let first = app.doc.nodes()[0].id;
-        update(&mut app, Message::BodySelected(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
         (app, first, cube)
     }
 
@@ -564,7 +568,7 @@ mod tests {
         assert_eq!(tint, hani_gpu::tint::CUT, "the cutter is not tinted as one");
         assert!((share - GHOST).abs() < 1.0e-6, "the tint changed how much is screened");
         // With the cube in hand the cutter is still drawn see-through.
-        update(&mut app, Message::BodySelected(cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(cube)));
         assert!(app.explode.drawn.iter().any(|(id, _)| *id == first));
         // Hidden, the folder's result is not drawn. (The eye refuses to
         // hide the last bodies shown, so it is closed here directly.)
@@ -589,9 +593,12 @@ mod tests {
         let entries = app.history.stats().undo_entries;
         let model = app.doc.nodes()[0].id;
         update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let first = app.doc.nodes()[0].id;
-        update(&mut app, Message::BodySelected(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
         update(&mut app, Message::Boolean(BooleanMessage::WithBelow(BoolOp::Cut)));
         // What the soft join's slider sends for a step (`ui.rs`).
         update(
@@ -645,7 +652,7 @@ mod tests {
         // cuts, the folder's own.
         update(&mut app, Message::DockTabChosen(DockTab::Pick));
         for row in [cube, first, cube, first] {
-            update(&mut app, Message::BodySelected(row));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(row)));
             assert!(app.joins_block().is_none(), "choosing a row brought the soft joins up");
             assert_eq!(tab(&app), DockTab::Pick, "choosing a row changed the dock's tab");
             drop(app.view());
@@ -657,7 +664,7 @@ mod tests {
         assert_eq!(app.joins_shown(), Some(folder));
         assert_eq!(tab(&app), DockTab::Model);
         for row in [cube, first, cube] {
-            update(&mut app, Message::BodySelected(row));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(row)));
             assert!(app.joins_block().is_some(), "choosing a row put the soft joins away");
             drop(app.view());
         }

@@ -43,14 +43,16 @@ const UNDER: [&str; 12] = [
 fn begin(app: &mut Hani, what: &str) {
     let body = app.doc.active();
     match what {
-        "a rename" => update(app, Message::BodyRenameBegan(body)),
-        "the shapes to add" => update(app, Message::PrimitiveMenuToggled),
+        "a rename" => update(app, Message::Outliner(OutlinerMessage::RenameBegan(body))),
+        "the shapes to add" => {
+            update(app, Message::Outliner(OutlinerMessage::PrimitiveMenuToggled))
+        }
         "the row of keys" => update(app, Message::KeyMenuOpened(0)),
         "measure" => update(app, Message::Measure(MeasureMessage::Armed(true))),
         "revolve" => update(app, Message::Revolve(RevolveMessage::Armed(true))),
         "the bodies apart" => app.toggle_explode(),
-        "solo" => update(app, Message::SoloEntered(body)),
-        "see-through" => update(app, Message::OthersSeeThroughToggled),
+        "solo" => update(app, Message::Outliner(OutlinerMessage::SoloEntered(body))),
+        "see-through" => update(app, Message::Explode(ExplodeMessage::OthersSeeThroughToggled)),
         "the gizmo" => update(app, Message::ToolChanged(Tool::Transform)),
         "the cut" => update(app, Message::ToolChanged(Tool::Cut)),
         "a line being drawn" => {
@@ -90,7 +92,10 @@ fn is_so(app: &Hani, what: &str) -> bool {
 fn two_bodies() -> Hani {
     let mut app = with_ball(10.0);
     app.page = None;
-    update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+    update(
+        &mut app,
+        Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+    );
     app
 }
 

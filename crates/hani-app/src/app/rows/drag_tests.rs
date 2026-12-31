@@ -14,9 +14,9 @@ use super::super::cross_section_tests::{DRAGGED, VOXEL, bump, pixels, pulled};
 use super::super::row_tests::{CENTRE, SIZE, line, moved, pressed, released};
 use super::super::test_support::{Scratch, digest, press_the_puck, resampled_to, update};
 use super::*;
-use crate::app::RadialMessage;
+use crate::app::{ConfirmChoice, DocumentMessage, RadialMessage, SaveMessage};
 use crate::message::{
-    ConfirmChoice, LayersMessage, LensMessage, PointerButton, PointerEvent, Rail, StudioMessage,
+    LayersMessage, LensMessage, PointerButton, PointerEvent, Rail, StudioMessage,
 };
 use crate::spacemouse::ButtonAction;
 
@@ -163,7 +163,7 @@ fn what_ends_a_drag_early_finds_the_whole_of_it() {
         for (what, message) in [
             ("another tool", Message::RailChosen(Rail::Brush)),
             ("a flat middle set", Message::Studio(StudioMessage::PlateauChanged(0.1))),
-            ("a save", Message::SaveAsRequested),
+            ("a save", Message::Save(SaveMessage::AsRequested)),
             ("quitting", Message::CloseRequested(iced::window::Id::unique())),
         ] {
             let (mut app, _, whole) = owing(let_go);
@@ -338,8 +338,8 @@ fn what_cannot_wait_for_a_drag_waits_for_a_few_locks() {
         ("another tool", || Message::RailChosen(Rail::Brush)),
         ("a flat middle set", || Message::Studio(StudioMessage::PlateauChanged(0.1))),
         ("a layer", || Message::Layers(LayersMessage::Added)),
-        ("a new sculpt", || Message::NewSculpt),
-        ("a save", || Message::SaveAsRequested),
+        ("a new sculpt", || Message::Document(DocumentMessage::NewSculpt)),
+        ("a save", || Message::Save(SaveMessage::AsRequested)),
         ("quitting", || Message::CloseRequested(iced::window::Id::unique())),
     ];
     for (behind, let_go) in [(Behind::OneWay, false), (Behind::Scribble, true)] {
@@ -600,7 +600,7 @@ fn a_save_and_the_crash_net_have_the_drag_whole() {
     let folder = Scratch::new("drag-owed-saved");
     let path = folder.join("dragged.hani");
     let save_to = |app: &mut Hani, path: &std::path::Path| {
-        update(app, Message::SaveChosen(Some(path.to_path_buf())));
+        update(app, Message::Save(SaveMessage::Chosen(Some(path.to_path_buf()))));
         let _ = app.settle_saves();
         assert!(path.exists(), "{}", app.status);
     };
@@ -612,7 +612,7 @@ fn a_save_and_the_crash_net_have_the_drag_whole() {
     assert_eq!(digest(&app), whole, "{}: the save cut the drag short", app.status);
     let opened = |path: &std::path::Path| {
         let mut app = super::super::test_support::app();
-        update(&mut app, Message::OpenRecent(path.to_path_buf()));
+        update(&mut app, Message::Document(DocumentMessage::OpenRecent(path.to_path_buf())));
         assert!(app.status.starts_with("opened"), "{}", app.status);
         digest(&app)
     };
@@ -637,9 +637,9 @@ fn a_new_sculpt_has_nothing_of_a_drag_owed() {
         assert!(locks <= 2, "let go {let_go}: {locks} locks laid on a document that goes");
 
         let (mut app, ..) = far_behind(Behind::OneWay, let_go);
-        update(&mut app, Message::NewSculpt);
+        update(&mut app, Message::Document(DocumentMessage::NewSculpt));
         if app.confirm.is_some() {
-            update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+            update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
         }
         assert!(!app.rows_owed() && app.move_grab.is_none(), "let go {let_go}");
         let fresh = digest(&app);

@@ -37,6 +37,7 @@ use super::Hani;
 use super::save_waits::PATIENCE;
 use super::status::Status;
 use super::writer::{Unsaved, Writer, Writing, nobody_answered};
+use crate::app::SaveMessage;
 use crate::files::{Links, Replacement};
 use crate::message::{AutosaveMessage, Message};
 use crate::settings::{AUTOSAVE_EVERY, AUTOSAVE_PAUSE, Described, Setting};
@@ -114,7 +115,7 @@ impl Autosave {
     /// Whether the thread is still reading the copy of one given up, on a
     /// slow disk for some while. No other is begun until it has left it, or
     /// there would be two copies beside the document. Its end is told
-    /// ([`Message::SaveAnswered`]), and what is due is asked again then.
+    /// ([`SaveMessage::Answered`]), and what is due is asked again then.
     pub(super) fn still_letting_go(&self) -> bool {
         self.given_up.as_ref().is_some_and(Writing::holds_a_copy)
     }
@@ -348,7 +349,9 @@ impl Hani {
     pub(super) fn may_change_the_document(&self, message: &Message) -> bool {
         match message {
             Message::Frame => self.a_frame_may_change_the_document(),
-            Message::SaveAnswered | Message::WaitAnswered(_) => false,
+            Message::Save(SaveMessage::Answered) | Message::Save(SaveMessage::WaitAnswered(_)) => {
+                false
+            }
             // Held until the saves are answered (`Hani::held_for_a_save`),
             // so that a close waits for a disk that does not answer where
             // it can be called off (`app/save_waits.rs`), and not here.
@@ -397,7 +400,6 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Tool;
     use crate::app::adding::Insert;
     use crate::app::test_support::{
         HeldBack, Scratch, StuckDisk, busy_until_waited_for, centre_of_viewport,
@@ -405,6 +407,7 @@ mod tests {
         wrote_a_net,
     };
     use crate::app::top_card::Page;
+    use crate::app::{MaskGenerator, MaskMessage, OutlinerMessage, SaveMessage, SizeMessage, Tool};
     use crate::message::{Message, PointerButton, PointerEvent};
     use crate::tablet::Tablet;
     use hani_core::BrushKind;
@@ -464,7 +467,7 @@ mod tests {
     fn ended(app: &mut Hani, held: HeldBack) {
         drop(held);
         app.autosave.writer.settle_or_fail();
-        update(app, Message::SaveAnswered);
+        update(app, Message::Save(SaveMessage::Answered));
         assert!(!app.autosave.in_flight(), "nothing was heard of it");
     }
 
@@ -581,7 +584,7 @@ mod tests {
         // The resample asks for the room it knows it takes, and the Smooth of
         // the whole body takes none that is known.
         let smooth = Message::SmoothBody(crate::message::SmoothBodyMessage::Applied);
-        let resample = Message::Resample(2.0 * super::super::VOXEL_SIZE_MM);
+        let resample = Message::Size(SizeMessage::Resample(2.0 * super::super::VOXEL_SIZE_MM));
         for (how, lands) in [
             ("a stroke", None),
             ("an undo", None),
@@ -600,7 +603,7 @@ mod tests {
             let held = begun_and_held(&mut app);
             let writing = app.autosave.under_way.as_ref().unwrap().writing.clone();
             frame(&mut app);
-            update(&mut app, Message::SaveAnswered);
+            update(&mut app, Message::Save(SaveMessage::Answered));
             assert!(app.autosave.in_flight() && writing.holds_a_copy(), "{how}: given up early");
             match work {
                 Some(hold) => {
@@ -651,7 +654,7 @@ mod tests {
         let button = crate::pen::PenButton::Lower;
         for (preferences, next) in [
             (false, Message::Frame),
-            (false, Message::SaveAnswered),
+            (false, Message::Save(SaveMessage::Answered)),
             (false, Message::PenButton(button, crate::pen::PenPress::Up)),
             (true, Message::PenButton(button, crate::pen::PenPress::Down)),
         ] {
@@ -752,7 +755,7 @@ mod tests {
         assert!(bytes_of(&app) != as_it_began, "the stroke changed nothing");
         drop(let_go);
         app.autosave.writer.settle_or_fail();
-        update(&mut app, Message::SaveAnswered);
+        update(&mut app, Message::Save(SaveMessage::Answered));
         assert!(!app.autosave.in_flight(), "nothing was heard of it");
         assert!(net_of(&app) == as_it_began, "it is not the document as it began");
     }
@@ -790,7 +793,7 @@ mod tests {
     #[test]
     fn a_net_begun_with_room_is_given_up_by_the_change_that_takes_it() {
         use crate::app::test_support::{charged, settle_long_work};
-        use crate::message::{MaskGenerator, PaintTouch, PaintingMessage};
+        use crate::message::{PaintTouch, PaintingMessage};
         type Does = fn(&mut Hani);
         let painted: Does = |app| {
             update(app, Message::BrushKindChanged(BrushKind::Paint));
@@ -807,18 +810,23 @@ mod tests {
         };
         let resampled: Does = |app| {
             let finer = app.doc.voxel_size() / 2.0;
-            update(app, Message::Resample(finer));
+            update(app, Message::Size(SizeMessage::Resample(finer)));
             settle_long_work(app);
         };
         let duplicated: Does = |app| {
-            update(app, Message::BodyDuplicated);
+            update(app, Message::Outliner(OutlinerMessage::Duplicated));
         };
-        let added: Does =
-            |app| update(app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
-        let masked: Does = |app| update(app, Message::MaskGenerated(MaskGenerator::Smoothness));
+        let added: Does = |app| {
+            update(
+                app,
+                Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+            )
+        };
+        let masked: Does =
+            |app| update(app, Message::Mask(MaskMessage::Generated(MaskGenerator::Smoothness)));
         let filtering: Does = |app| {
-            update(app, Message::MaskGenerated(MaskGenerator::Smoothness));
-            update(app, Message::MaskFilterChosen(hani_core::MaskFilter::Grow));
+            update(app, Message::Mask(MaskMessage::Generated(MaskGenerator::Smoothness)));
+            update(app, Message::Mask(MaskMessage::FilterChosen(hani_core::MaskFilter::Grow)));
         };
         let filtered: Does = |app| update(app, crate::app::test_support::amount_step(1.0));
         let armed: Does = |app| {
@@ -826,10 +834,10 @@ mod tests {
             assert!(app.gizmo.is_some(), "{}", app.status);
         };
         let armed_on_a_folder: Does = |app| {
-            update(app, Message::BodyGrouped);
+            update(app, Message::Outliner(OutlinerMessage::Grouped));
             let folder = app.doc.nodes().iter().find(|node| !node.is_body()).expect("a folder").id;
             update(app, Message::ToolChanged(Tool::Transform));
-            update(app, Message::BodySelected(folder));
+            update(app, Message::Outliner(OutlinerMessage::Selected(folder)));
             assert_eq!(app.gizmo.map(|gizmo| gizmo.body), Some(folder), "{}", app.status);
         };
         // As a handle would leave it, and made larger, so that it grows.
@@ -845,7 +853,7 @@ mod tests {
             crate::app::test_support::look_for_parts(app);
         };
         let taken_apart: Does = |app| {
-            update(app, Message::BodySplitConfirmed);
+            update(app, Message::Outliner(OutlinerMessage::SplitConfirmed));
             settle_long_work(app);
         };
         let capped: Does = |app| {
@@ -935,7 +943,7 @@ mod tests {
         drop(stuck);
         let _ = app.settle_saves();
         assert!(path.is_file(), "{}", app.status);
-        update(&mut app, Message::SaveAnswered);
+        update(&mut app, Message::Save(SaveMessage::Answered));
         interval_and_pause_gone_by(&mut app);
         frame(&mut app);
         assert!(app.autosave.in_flight(), "none was begun once the disk was back");
@@ -985,7 +993,7 @@ mod tests {
             }
             begun(&mut app);
             app.autosave.writer.settle_or_fail();
-            update(&mut app, Message::SaveAnswered);
+            update(&mut app, Message::Save(SaveMessage::Answered));
             assert!(net_of(&app) == bytes_of(&app), "{how}: {}", app.status);
         }
     }
@@ -1053,7 +1061,7 @@ mod tests {
         let fails = |app: &mut Hani, how: &str, said: &str| {
             app.status = Status::told("quiet");
             app.autosave.writer.settle_or_fail();
-            update(app, Message::SaveAnswered);
+            update(app, Message::Save(SaveMessage::Answered));
             waits_for_the_interval(app, how);
             assert!(app.status.starts_with(said), "{how}: {}", app.status);
             assert!(!app.autosave_left_a_part(), "{how}: the part was left");

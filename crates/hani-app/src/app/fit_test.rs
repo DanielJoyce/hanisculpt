@@ -30,10 +30,34 @@ async fn pick_fit_test_target(near: crate::last_folder::LastFolder) -> Option<st
     crate::files::pick_save(near, title, "STL", "stl", "fit-test.stl".to_string()).await
 }
 
+/// The fit test for the parting keys, in two halves.
+#[derive(Debug, Clone)]
+pub enum FitTestMessage {
+    /// Ask where it goes.
+    Requested,
+    /// Write it there, or nowhere: the dialog was dismissed.
+    Chosen(Option<std::path::PathBuf>),
+}
+
 impl Hani {
+    /// What a message of the fit test does.
+    pub(super) fn fit_test_changed(&mut self, message: FitTestMessage) -> Task<Message> {
+        match message {
+            FitTestMessage::Requested => return self.fit_test_requested(),
+            FitTestMessage::Chosen(path) => {
+                if let Some(path) = path {
+                    self.write_fit_test(&path);
+                }
+            }
+        }
+        Task::none()
+    }
+
     /// The first half: ask for a path.
     pub(super) fn fit_test_requested(&self) -> Task<Message> {
-        Task::perform(pick_fit_test_target(self.last_folder.clone()), Message::FitTestChosen)
+        Task::perform(pick_fit_test_target(self.last_folder.clone()), |path| {
+            Message::FitTest(FitTestMessage::Chosen(path))
+        })
     }
 
     /// The second half: make the test for the key as it is set, and write
@@ -153,7 +177,7 @@ mod tests {
         let bodies = app.doc.body_count();
         let history = app.history.stats();
 
-        update(&mut app, Message::FitTestChosen(Some(path.clone())));
+        update(&mut app, Message::FitTest(FitTestMessage::Chosen(Some(path.clone()))));
         settle_long_work(&mut app);
         assert!(app.status.starts_with("fit test written to"), "{}", app.status);
         assert!(app.status.contains("6 sockets and a peg, from 0.05 to 0.40 mm"), "{}", app.status);
@@ -169,7 +193,7 @@ mod tests {
         assert!(!app.unsaved, "writing a fit test dirtied the document");
 
         update(&mut app, Message::KeySettingChanged(KeySetting::Kind(KeyKind::PinHole)));
-        update(&mut app, Message::FitTestChosen(Some(path.clone())));
+        update(&mut app, Message::FitTest(FitTestMessage::Chosen(Some(path.clone()))));
         settle_long_work(&mut app);
         assert!(app.status.contains("6 pin holes, from"), "{}", app.status);
         let holes_only = triangles(&path);
@@ -177,19 +201,22 @@ mod tests {
 
         // A bigger key is a bigger test: the setting is the one used.
         update(&mut app, Message::KeySettingChanged(KeySetting::Radius(4.0)));
-        update(&mut app, Message::FitTestChosen(Some(path.clone())));
+        update(&mut app, Message::FitTest(FitTestMessage::Chosen(Some(path.clone()))));
         settle_long_work(&mut app);
         assert!(triangles(&path) > holes_only * 2, "{} against {holes_only}", triangles(&path));
 
         // The dialog dismissed is nothing done.
         std::fs::remove_file(&path).expect("removing the fit test");
         let said = app.status.clone();
-        update(&mut app, Message::FitTestChosen(None));
+        update(&mut app, Message::FitTest(FitTestMessage::Chosen(None)));
         assert!(!path.exists());
         assert_eq!(app.status, said);
 
         // Somewhere it cannot be written is said, and is not a panic.
-        update(&mut app, Message::FitTestChosen(Some(directory.join("no/such/place.stl"))));
+        update(
+            &mut app,
+            Message::FitTest(FitTestMessage::Chosen(Some(directory.join("no/such/place.stl")))),
+        );
         settle_long_work(&mut app);
         assert!(app.status.starts_with("could not write"), "{}", app.status);
     }
@@ -205,7 +232,7 @@ mod tests {
         app.key_spec.radius_mm = 0.5;
         crate::app::test_support::resampled_to(&mut app, 0.5);
         assert_eq!(app.doc.voxel_size(), 0.5);
-        update(&mut app, Message::FitTestChosen(Some(path.clone())));
+        update(&mut app, Message::FitTest(FitTestMessage::Chosen(Some(path.clone()))));
         settle_long_work(&mut app);
         assert!(app.status.starts_with("no fit test: that key is too narrow"), "{}", app.status);
         assert!(app.status.contains("0.33 mm"), "{}", app.status);

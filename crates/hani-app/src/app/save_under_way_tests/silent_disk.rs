@@ -36,7 +36,7 @@ impl Running {
     /// to.
     fn is_held_longer_than_another_file(&mut self) {
         std::thread::sleep(Duration::from_millis(2500));
-        self.send(Message::SaveAnswered);
+        self.send(Message::Save(SaveMessage::Answered));
         assert_eq!(self.app.saves.held().len(), 1, "it was opened: {}", self.app.status);
         assert!(self.app.saves.file_waited_for().is_some() && self.app.project_path.is_none());
     }
@@ -45,7 +45,7 @@ impl Running {
     fn hears_of(&mut self, silent: Silent) {
         drop(silent);
         self.app.saves.wait_for_those_left();
-        self.send(Message::SaveAnswered);
+        self.send(Message::Save(SaveMessage::Answered));
         self.run();
         assert!(!self.app.saves.any_left() && !self.app.saves.under_way());
     }
@@ -58,10 +58,10 @@ fn work_is_saved_elsewhere_by_the_name_it_has_on_a_silent_disk() {
     for name in ["sculpt.hani", "rescue.hani"] {
         let mut it = Running::new("silent-rescue");
         let (silent, there) = it.saves_to_a_silent_disk();
-        it.send(Message::OpenRequested);
+        it.send(Message::Document(DocumentMessage::OpenRequested));
         // With it the chooser: not run, which would put one on the screen.
         drop(it.goes_on());
-        it.send(Message::OpenChosen(None));
+        it.send(Message::Document(DocumentMessage::OpenChosen(None)));
         it.change();
         let (work, here) = (digest(&it.app), it.folder.join(name));
         it.save_to(&here);
@@ -87,24 +87,24 @@ fn a_file_of_the_name_it_has_on_a_silent_disk_opens() {
             let (silent, _) = it.saves_to_a_silent_disk();
             match road {
                 "under way" => {
-                    it.send(Message::OpenRecent(here.clone()));
+                    it.send(Message::Document(DocumentMessage::OpenRecent(here.clone())));
                     // The save's own word is not to come.
                     drop(it.tasks.pop_front());
                     it.run();
                     drop(it.goes_on());
                 }
                 _ => {
-                    it.send(Message::NewSculpt);
+                    it.send(Message::Document(DocumentMessage::NewSculpt));
                     drop(it.goes_on());
                     if road == "at the prompt" {
                         it.change();
                         it.app.project_path = Some(it.folder.join("before.hani"));
                     }
-                    it.send(Message::OpenRecent(here.clone()));
+                    it.send(Message::Document(DocumentMessage::OpenRecent(here.clone())));
                     it.run();
                     if road == "at the prompt" {
                         assert!(it.app.confirm.is_some(), "{name}: {}", it.app.status);
-                        it.send(Message::ConfirmAnswered(ConfirmChoice::Save));
+                        it.send(Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save)));
                         it.run();
                     }
                 }
@@ -131,9 +131,9 @@ fn a_link_to_a_file_on_a_silent_disk_is_waited_for() {
         let work = digest(&it.app);
         let (silent, there) = it.saves_to_a_silent_disk();
         std::os::unix::fs::symlink(&there, &here).expect("a link to it");
-        it.send(Message::NewSculpt);
+        it.send(Message::Document(DocumentMessage::NewSculpt));
         drop(it.goes_on());
-        it.send(Message::OpenRecent(here.clone()));
+        it.send(Message::Document(DocumentMessage::OpenRecent(here.clone())));
         it.is_held_longer_than_another_file();
         it.hears_of(silent);
         assert_eq!(it.app.project_path, Some(here), "{}", it.app.status);
@@ -151,10 +151,10 @@ fn an_open_waits_for_no_disk_but_its_own() {
     let here = slow.join("other.hani");
     with_ball(6.0).save_project(&here);
     let (silent, _) = it.saves_to_a_silent_disk();
-    it.send(Message::NewSculpt);
+    it.send(Message::Document(DocumentMessage::NewSculpt));
     drop(it.goes_on());
     let wakes = Silent::at(&slow);
-    it.send(Message::OpenRecent(here.clone()));
+    it.send(Message::Document(DocumentMessage::OpenRecent(here.clone())));
     assert_eq!(it.app.saves.held().len(), 1, "{}", it.app.status);
     drop(wakes);
     it.run();
@@ -176,10 +176,10 @@ fn an_open_says_that_it_is_its_own_disk_it_waits_for() {
     let here = own.join("other.hani");
     with_ball(6.0).save_project(&here);
     let (silent, _) = it.saves_to_a_silent_disk();
-    it.send(Message::NewSculpt);
+    it.send(Message::Document(DocumentMessage::NewSculpt));
     drop(it.goes_on());
     let own = Silent::at(&own);
-    it.send(Message::OpenRecent(here.clone()));
+    it.send(Message::Document(DocumentMessage::OpenRecent(here.clone())));
     assert_eq!(it.app.saves.file_waited_for(), Some(WaitedFor::ItsDisk(&here)));
     let shown = crate::files::shown_path(&here);
     assert_eq!(it.app.status, format!("waiting for the disk of {shown} to answer"));
@@ -207,10 +207,10 @@ fn an_open_says_that_it_waits_for_the_save_once_its_disk_has_answered() {
     let work = digest(&it.app);
     let held = HeldBack::of(&it.app);
     it.save_to(&there);
-    it.send(Message::NewSculpt);
+    it.send(Message::Document(DocumentMessage::NewSculpt));
     drop(it.goes_on());
     let own = Silent::at(&own);
-    it.send(Message::OpenRecent(here.clone()));
+    it.send(Message::Document(DocumentMessage::OpenRecent(here.clone())));
     assert_eq!(it.app.saves.file_waited_for(), Some(WaitedFor::ItsDisk(&here)));
     drop(own);
     it.run();
@@ -219,7 +219,7 @@ fn an_open_says_that_it_waits_for_the_save_once_its_disk_has_answered() {
     assert_eq!(it.app.status, format!("waiting for {shown} to be saved"));
     drop(held);
     it.app.saves.wait_for_those_left();
-    it.send(Message::SaveAnswered);
+    it.send(Message::Save(SaveMessage::Answered));
     it.run();
     assert_eq!(it.app.project_path, Some(here), "{}", it.app.status);
     assert_eq!(digest(&it.app), work, "what was there before was opened");
@@ -240,10 +240,10 @@ fn a_save_that_wakes_late_does_not_land_over_a_later_one() {
         std::os::unix::fs::symlink(it.folder.join("share"), it.folder.join("road"))
             .expect("a link");
         std::os::unix::fs::symlink(&there, it.folder.join("other.hani")).expect("a link");
-        it.send(Message::OpenRequested);
+        it.send(Message::Document(DocumentMessage::OpenRequested));
         // With it the chooser: not run.
         drop(it.goes_on());
-        it.send(Message::OpenChosen(None));
+        it.send(Message::Document(DocumentMessage::OpenChosen(None)));
         silent.is_mounted_anew();
         it.change();
         let (newer, mut second) = (digest(&it.app), it.folder.join(road));
@@ -287,10 +287,10 @@ fn a_file_is_not_opened_before_the_save_held_by_a_disk_mounted_anew() {
     with_ball(6.0).save_project(&share.join("sculpt.hani"));
     let work = digest(&it.app);
     let (silent, there) = it.saves_to_a_silent_disk();
-    it.send(Message::NewSculpt);
+    it.send(Message::Document(DocumentMessage::NewSculpt));
     drop(it.goes_on());
     silent.is_mounted_anew();
-    it.send(Message::OpenRecent(there.clone()));
+    it.send(Message::Document(DocumentMessage::OpenRecent(there.clone())));
     it.is_held_longer_than_another_file();
     it.hears_of(silent);
     assert_eq!(it.app.project_path, Some(there), "{}", it.app.status);
@@ -305,9 +305,9 @@ fn nothing_is_said_to_wait_once_the_prompt_is_up() {
     let here = it.folder.join("sculpt.hani");
     with_ball(6.0).save_project(&here);
     let (silent, _) = it.saves_to_a_silent_disk();
-    it.send(Message::NewSculpt);
+    it.send(Message::Document(DocumentMessage::NewSculpt));
     drop(it.goes_on());
-    it.send(Message::OpenRecent(here));
+    it.send(Message::Document(DocumentMessage::OpenRecent(here)));
     assert!(it.app.status.starts_with("waiting for "), "{}", it.app.status);
     it.change();
     it.run();

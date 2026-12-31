@@ -223,6 +223,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::OutlinerMessage;
     use crate::app::at_pointer::OpenMenu;
 
     fn update(app: &mut Hani, message: Message) {
@@ -300,8 +301,11 @@ mod tests {
         face(&mut app, Facing::Up, Facing::Front);
         assert!(app.doc.active_volume().sample_world(IN_FRONT) < 0.0, "the first turn missed");
         // Something to undo after the turn, which a second turn would clear.
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
-        update(&mut app, Message::BodySelected(ball));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(ball)));
         assert!(app.history.can_undo(), "the fixture left nothing to undo");
         app.unsaved = false;
         let in_front = app.doc.active_volume().sample_world(IN_FRONT);

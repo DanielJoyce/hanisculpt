@@ -7,6 +7,7 @@ use super::super::Insert;
 use super::super::presets::Presets;
 use super::super::test_support::{app_of_its_own, app_over, resampled_to};
 use super::*;
+use crate::app::DocumentMessage;
 use crate::message::{AddMessage, Rail};
 use hani_core::BrushKind;
 use hani_core::brush::alpha::BuiltIn;
@@ -253,7 +254,7 @@ fn a_size_the_application_set_is_not_a_change() {
         choose(&mut app, name);
         size(&mut app, 2.0);
         choose(&mut app, name);
-        update(&mut app, Message::OpenRecent(path));
+        update(&mut app, Message::Document(DocumentMessage::OpenRecent(path)));
         assert!(app.status.starts_with("opened"), "{}", app.status);
         assert_eq!((app.brush.radius, save_over(&app)), (5.0, None), "a file opened");
     }
@@ -348,7 +349,7 @@ fn a_file_opened_leaves_the_strength_of_every_tool_alone() {
             update(&mut app, Message::RailChosen(in_hand));
             update(&mut app, Message::BrushStrengthChanged(0.31));
             let saved = path(&app, at);
-            update(&mut app, Message::OpenRecent(saved));
+            update(&mut app, Message::Document(DocumentMessage::OpenRecent(saved)));
             assert!(app.status.starts_with("opened"), "{case}: {}", app.status);
             assert_eq!((app.brush.radius, app.brush.strength), (2.25, 0.31), "{case}");
             for other in TOOLS.into_iter().filter(|other| *other != in_hand) {

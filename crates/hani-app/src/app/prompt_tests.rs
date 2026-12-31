@@ -14,7 +14,7 @@ fn new_with_unsaved_work_raises_the_prompt_and_does_not_reset() {
     let mut app = app_with_unsaved_work();
     let sculpted = app.doc.active_volume().brick_coords().count();
 
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
 
     assert_eq!(app.confirm, Some(PendingAction::NewSculpt), "no prompt was raised");
     assert!(app.unsaved, "the document was reset behind the prompt");
@@ -33,15 +33,15 @@ fn new_forgets_the_file_the_last_sculpt_came_from() {
     let folder = Scratch::new("new-forgets-its-file");
     let path = folder.join("dragon.hani");
     let mut app = with_ball(10.0);
-    update(&mut app, Message::SaveChosen(Some(path.clone())));
+    update(&mut app, Message::Save(SaveMessage::Chosen(Some(path.clone()))));
     drop(app.settle_saves());
     let saved = std::fs::read(&path).expect("it was saved");
     assert_eq!(app.save_target(), Some(path.clone()), "{}", app.status);
 
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
     assert_eq!(app.save_target(), None, "Save would write over the last sculpt");
     assert_eq!(app.title(), "untitled - HaniSculpt");
-    update(&mut app, Message::SaveRequested);
+    update(&mut app, Message::Save(SaveMessage::Requested));
     drop(app.settle_saves());
     assert!(std::fs::read(&path).is_ok_and(|now| now == saved), "it was written over");
 }
@@ -78,7 +78,7 @@ fn new_shows_the_new_ball_and_nothing_of_the_last_sculpt() {
     let planes = |app: &Hani| app.shared.overlay_snapshot().surfaces.len();
     assert!(planes(&app) > 0, "no mirror plane to be left behind");
 
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
     assert_eq!(app.status, "");
     let shown = app.shared.camera_snapshot();
     assert_eq!(shown, app.camera, "the view drawn is not the one held");
@@ -100,7 +100,7 @@ fn new_shows_the_new_ball_and_nothing_of_the_last_sculpt() {
 #[test]
 fn reset_sphere_asks_as_well_since_it_shares_the_arm() {
     let mut app = app_with_unsaved_work();
-    update(&mut app, Message::ResetSphere);
+    update(&mut app, Message::Document(DocumentMessage::ResetSphere));
     assert_eq!(app.confirm, Some(PendingAction::NewSculpt));
 }
 
@@ -123,18 +123,21 @@ fn a_clean_document_is_not_prompted_at_all() {
     let mut app = app();
     assert!(!app.unsaved, "the fixture starts dirty, so this proves nothing");
 
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
     assert!(app.confirm.is_none(), "a clean document was prompted");
 
     update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
     assert!(app.confirm.is_none(), "a clean document was prompted on quit");
 
-    update(&mut app, Message::OpenRequested);
+    update(&mut app, Message::Document(DocumentMessage::OpenRequested));
     assert!(app.confirm.is_none(), "a clean document was prompted on open");
 
     // The control: the same three actions DO prompt once there is something
     // to lose. Without it every assertion above is satisfied by the default.
-    for action in [Message::NewSculpt, Message::CloseRequested(iced::window::Id::unique())] {
+    for action in [
+        Message::Document(DocumentMessage::NewSculpt),
+        Message::CloseRequested(iced::window::Id::unique()),
+    ] {
         let mut dirty = app_with_unsaved_work();
         update(&mut dirty, action);
         assert!(dirty.confirm.is_some(), "the gate never fires, so the checks above are vacuous");
@@ -147,7 +150,7 @@ fn a_clean_document_is_not_prompted_at_all() {
 #[test]
 fn a_viewport_press_does_not_dismiss_the_prompt_or_sculpt() {
     let mut app = app_with_unsaved_work();
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
     let before = app.doc.active_volume().sample_world(Vec3::ZERO);
     let entries = app.history.stats().undo_entries;
 
@@ -168,7 +171,7 @@ fn a_viewport_press_does_not_dismiss_the_prompt_or_sculpt() {
 #[test]
 fn escape_cancels_the_prompt_rather_than_dropping_it() {
     let mut app = app_with_unsaved_work();
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
 
     escape(&mut app);
 
@@ -315,7 +318,7 @@ fn releasing_a_sizing_key_ends_the_gesture_and_no_other_release_means_anything()
     let message =
         key_event(key_release_event("h"), iced::event::Status::Ignored, iced::window::Id::unique());
     assert!(
-        matches!(message, Some(Message::MaskPeekEnded)),
+        matches!(message, Some(Message::Mask(MaskMessage::PeekEnded))),
         "releasing h produced {message:?} rather than ending the peek"
     );
 
@@ -374,7 +377,7 @@ fn an_action_from_the_welcome_screen_dismisses_it_so_its_prompt_is_reachable() {
     let mut app = app_with_unsaved_work();
     app.page = Some(Page::Welcome);
 
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
 
     assert_eq!(app.page, None, "the welcome screen survived an action taken from it");
     assert!(
@@ -570,7 +573,7 @@ fn a_file_menu_entry_chosen_closes_the_menu() {
     app.page = None;
     update(&mut app, Message::TopMenuToggled(crate::message::TopMenu::File));
     assert_eq!(app.menu, Some(OpenMenu::Title(crate::message::TopMenu::File)));
-    update(&mut app, Message::ExportRequested(ExportFormat::Stl));
+    update(&mut app, Message::Export(ExportMessage::Requested(ExportFormat::Stl)));
     assert_eq!(app.menu, None);
     assert!(!closes_the_file_menu(&Message::TopMenuToggled(crate::message::TopMenu::File)));
 }
@@ -591,9 +594,9 @@ fn the_screens_own_controls_do_not_dismiss_it() {
     );
 
     // And the ones that must: every button that starts real work.
-    assert!(dismisses_the_welcome(&Message::NewSculpt));
-    assert!(dismisses_the_welcome(&Message::OpenRequested));
-    assert!(dismisses_the_welcome(&Message::ImportRequested));
+    assert!(dismisses_the_welcome(&Message::Document(DocumentMessage::NewSculpt)));
+    assert!(dismisses_the_welcome(&Message::Document(DocumentMessage::OpenRequested)));
+    assert!(dismisses_the_welcome(&Message::Document(DocumentMessage::ImportRequested)));
     assert!(dismisses_the_welcome(&Message::WelcomeClosed));
 }
 
@@ -648,7 +651,7 @@ fn escape_closes_the_welcome_screen() {
 fn control_z_under_a_modal_leaves_the_document_alone() {
     let mut app = app_with_unsaved_work();
     let front = app.camera.eye().normalize() * MODEL_RADIUS_MM;
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
     assert!(app.confirm.is_some(), "the fixture never raised a prompt");
 
     let before = app.doc.active_volume().sample_world(front);
@@ -684,7 +687,9 @@ fn no_shortcut_fires_while_any_modal_card_is_up() {
         assert_eq!(app.brush.kind, brush, "a digit swapped the brush behind {what}");
     }
 
-    check("the unsaved-work prompt", |app| update(app, Message::NewSculpt));
+    check("the unsaved-work prompt", |app| {
+        update(app, Message::Document(DocumentMessage::NewSculpt))
+    });
     check("the bug report", |app| update(app, Message::BugReportOpened));
     check("the orientation prompt", |app| {
         app.adopt_import(imported_with(Some(hani_core::Facing::Back)));
@@ -725,7 +730,7 @@ fn the_same_keys_all_land_with_no_modal_up() {
 #[test]
 fn escape_still_reaches_a_modal_through_the_key_path() {
     let mut app = app_with_unsaved_work();
-    update(&mut app, Message::NewSculpt);
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
 
     update(
         &mut app,
@@ -765,8 +770,8 @@ fn a_press_beside_the_bug_report_card_does_not_sculpt() {
 #[test]
 fn discard_runs_the_pending_action() {
     let mut app = app_with_unsaved_work();
-    update(&mut app, Message::NewSculpt);
-    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
+    update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
 
     assert!(app.confirm.is_none());
     assert!(!app.unsaved, "the fresh sphere is not unsaved work");
@@ -777,8 +782,8 @@ fn discard_runs_the_pending_action() {
 fn cancel_leaves_everything_exactly_as_it_was() {
     let mut app = app_with_unsaved_work();
     let bricks = app.doc.active_volume().brick_coords().count();
-    update(&mut app, Message::NewSculpt);
-    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Cancel));
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
+    update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Cancel)));
 
     assert!(app.confirm.is_none());
     assert!(app.unsaved, "cancel cleared the unsaved marker");
@@ -804,8 +809,8 @@ fn saving_from_the_prompt_writes_the_file_and_then_acts() {
     release(&mut app);
     assert!(app.unsaved);
 
-    update(&mut app, Message::NewSculpt);
-    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Save));
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
+    update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save)));
     let _ = app.settle_saves();
 
     assert!(app.confirm.is_none(), "the prompt stayed up after a good save");
@@ -825,8 +830,8 @@ fn a_failed_save_from_the_prompt_does_not_continue() {
     let directory = hani_core::testing::Scratch::new("absent");
     app.project_path = Some(directory.join("nope").join("sculpt.hani"));
 
-    update(&mut app, Message::NewSculpt);
-    update(&mut app, Message::ConfirmAnswered(ConfirmChoice::Save));
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
+    update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Save)));
     let _ = app.settle_saves();
 
     assert!(app.status.contains("could not"), "reported: {}", app.status);
@@ -843,8 +848,8 @@ fn a_failed_save_from_the_prompt_does_not_continue() {
 #[test]
 fn dismissing_the_save_dialog_leaves_the_prompt_up() {
     let mut app = app_with_unsaved_work();
-    update(&mut app, Message::NewSculpt);
-    update(&mut app, Message::SavedThenContinue(None));
+    update(&mut app, Message::Document(DocumentMessage::NewSculpt));
+    update(&mut app, Message::Save(SaveMessage::ThenContinue(None)));
 
     assert_eq!(app.confirm, Some(PendingAction::NewSculpt));
     assert!(app.history.can_undo(), "the sculpt was discarded");

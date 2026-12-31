@@ -394,6 +394,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::DocumentMessage;
     use crate::app::test_support::{Scratch, app, app_of_its_own, update};
     use crate::palette::Palette;
     use proptest::prelude::*;
@@ -823,16 +824,19 @@ mod tests {
         assert!(!app.recent.is_empty());
         let two = scratch.join("two.hani");
         app.recent.record(&two);
-        update(&mut app, Message::RecentForgotten(two));
+        update(&mut app, Message::Document(DocumentMessage::RecentForgotten(two)));
         assert_eq!(app.recent.paths(), [scratch.join("one.hani")]);
-        for asked in [Message::RecentForgotten(scratch.join("one.hani")), Message::RecentCleared] {
+        for asked in [
+            Message::Document(DocumentMessage::RecentForgotten(scratch.join("one.hani"))),
+            Message::Document(DocumentMessage::RecentCleared),
+        ] {
             let blocked = crate::files::InTheWay::of(&scratch.join("recent"));
             update(&mut app, asked);
             assert!(app.status.starts_with("the recent files not kept: "), "{}", app.status);
             drop(blocked);
         }
         app.recent.record(&scratch.join("one.hani"));
-        update(&mut app, Message::RecentCleared);
+        update(&mut app, Message::Document(DocumentMessage::RecentCleared));
         assert!(app.recent.is_empty());
         assert_eq!(app.status, "recent files cleared");
     }

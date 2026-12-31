@@ -437,6 +437,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{DocumentMessage, SizeMessage};
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -555,7 +556,7 @@ mod tests {
         assert_eq!(reopened.shared.reference_quads().len(), 1, "the reopened picture is not drawn");
 
         // And a new sculpt starts with none.
-        update(&mut reopened, Message::NewSculpt);
+        update(&mut reopened, Message::Document(DocumentMessage::NewSculpt));
         if reopened.confirm.is_some() {
             drop(reopened.run_pending(super::super::PendingAction::NewSculpt));
         }
@@ -615,7 +616,7 @@ mod tests {
         let (centre, depth, width) = place(&app);
         let voxel = app.doc.voxel_size();
         let shown = app.shared.reference_quads();
-        update(&mut app, Message::WorkingSize(30.0));
+        update(&mut app, Message::Size(SizeMessage::Longest(30.0)));
         let factor = app.doc.voxel_size() / voxel;
         assert!((factor - 1.0).abs() > 0.1, "the fixture did not change size");
         let (centre_now, depth_now, width_now) = place(&app);
@@ -648,7 +649,7 @@ mod tests {
         let shown = format!("{:?}", app.shared.reference_quads());
         update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
         let voxel = app.doc.voxel_size();
-        update(&mut app, Message::WorkingSize(30.0));
+        update(&mut app, Message::Size(SizeMessage::Longest(30.0)));
         assert_ne!(app.doc.voxel_size(), voxel, "the fixture did not change size");
         update(&mut app, Message::Workbench(WorkbenchMessage::Left));
         assert_eq!(format!("{:?}", app.shared.reference_quads()), shown);

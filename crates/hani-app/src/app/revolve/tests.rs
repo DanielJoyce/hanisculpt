@@ -8,6 +8,7 @@ use iced::Vector;
 use iced::keyboard::key::Named;
 
 use super::*;
+use crate::app::OutlinerMessage;
 use crate::app::ring_cut::CutWay;
 use crate::app::test_support::{
     SIZE, app, escape, land_what_was_begun, press, release, tips_of, update,
@@ -848,8 +849,8 @@ fn the_revolve_armed_in_transform_makes_a_body() {
             let axis_x = app.revolve_axis_x().expect("on screen");
             draw(&mut app, &upright(axis_x, 60.0));
             let second = app.doc.active();
-            update(&mut app, Message::ActiveBodyVisibilityToggled);
-            update(&mut app, Message::BodySelected(second));
+            update(&mut app, Message::Outliner(OutlinerMessage::ActiveVisibilityToggled));
+            update(&mut app, Message::Outliner(OutlinerMessage::Selected(second)));
             update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
             update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
             assert!(app.gizmo.is_none(), "the fixture left the gizmo up");

@@ -40,7 +40,7 @@ fn a_row_of_a_file_that_is_gone_goes() {
         let mut app = listing(&scratch, &path);
         let shown = path.display().to_string();
         assert_eq!(rows(&app, &path), [[shown.clone()], [shown]], "the fixture's rows");
-        update(&mut app, Message::OpenRecent(path.clone()));
+        update(&mut app, Message::Document(DocumentMessage::OpenRecent(path.clone())));
         assert!(app.status.starts_with("could not open "), "{}", app.status);
         assert_eq!(rows(&app, &path), [Vec::<String>::new(), Vec::new()], "a folder: {a_folder}");
         assert!(crate::recent::Recent::load(&scratch.places()).is_empty(), "it is kept still");
@@ -61,7 +61,7 @@ fn a_row_of_a_file_this_build_refuses_is_greyed_and_says_why() {
     std::fs::write(&path, bytes).expect("an older build's file");
 
     let mut app = listing(&scratch, &path);
-    update(&mut app, Message::OpenRecent(path.clone()));
+    update(&mut app, Message::Document(DocumentMessage::OpenRecent(path.clone())));
     let (_, why) = app.status.split_once(": ").expect("a refusal");
     assert!(why.contains("older"), "{why}");
     let refused = format!("{}\n{why}", path.display());
@@ -84,7 +84,7 @@ fn a_row_of_a_file_there_is_no_memory_for_can_be_pressed() {
     std::fs::write(&path, hani_core::testing::project_that_comes_to(3 << 29)).expect("a file");
     let mut app = listing(&scratch, &path);
     with_spare(&mut app, || Some(1));
-    update(&mut app, Message::OpenRecent(path.clone()));
+    update(&mut app, Message::Document(DocumentMessage::OpenRecent(path.clone())));
     assert!(app.status.contains("of memory to spare"), "{}", app.status);
     assert!(app.recent_row(&path).1.is_some(), "it was greyed");
 }

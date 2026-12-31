@@ -29,6 +29,7 @@ use iced::{Alignment, Element, Length, Padding};
 
 use super::Hani;
 use super::cards::modal_layer;
+use crate::app::DocumentMessage;
 use crate::message::Message;
 use crate::theme;
 
@@ -62,7 +63,10 @@ impl Hani {
         let shown = path.display();
         match self.recent.refusal(path) {
             Some(why) => (format!("{shown}\n{why}"), None),
-            None => (shown.to_string(), Some(Message::OpenRecent(path.to_path_buf()))),
+            None => (
+                shown.to_string(),
+                Some(Message::Document(DocumentMessage::OpenRecent(path.to_path_buf()))),
+            ),
         }
     }
 
@@ -99,14 +103,19 @@ impl Hani {
             action(
                 "New sculpt",
                 Some("Start again from a ball"),
-                Message::NewSculpt,
+                Message::Document(DocumentMessage::NewSculpt),
                 theme::tool_button_active
             ),
-            action("Open…", None, Message::OpenRequested, theme::tool_button),
+            action(
+                "Open…",
+                None,
+                Message::Document(DocumentMessage::OpenRequested),
+                theme::tool_button
+            ),
             action(
                 "Import mesh…",
                 Some("As the whole sculpt"),
-                Message::ImportRequested,
+                Message::Document(DocumentMessage::ImportRequested),
                 theme::tool_button
             ),
         ]

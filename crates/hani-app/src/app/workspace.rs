@@ -25,6 +25,7 @@ use super::folds::{Block, Panel};
 use super::picture_in_hand::Bench;
 use super::status::Status;
 use super::{Hani, Tool};
+use crate::app::OutlinerMessage;
 use crate::message::{
     AddMessage, DockTab, MeasureMessage, Message, PanelSection, Rail, RevolveMessage,
     StudioMessage, Workspace,
@@ -165,7 +166,8 @@ impl Workspace {
             Message::ToolChanged(Tool::Mask) => {
                 matches!(self, Workspace::Sculpt | Workspace::Paint)
             }
-            Message::BodyGrouped | Message::BodyUngrouped => self == Workspace::Transform,
+            Message::Outliner(OutlinerMessage::Grouped)
+            | Message::Outliner(OutlinerMessage::Ungrouped) => self == Workspace::Transform,
             _ => true,
         }
     }

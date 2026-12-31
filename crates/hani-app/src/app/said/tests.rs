@@ -10,6 +10,7 @@ use crate::app::adding::{
 };
 use crate::app::maps::{self, MapOf};
 use crate::app::test_support::{charged, with_ceiling};
+use crate::app::{DocumentMessage, ImportPayload, MaskMessage, SizeMessage};
 use crate::message::{
     AddMessage, MeasureMessage, PointerButton, PointerEvent, SmoothBodyMessage, StudioMessage,
 };
@@ -288,11 +289,12 @@ const MEASURING_SAID: &str = "measure: and the second point";
 #[test]
 fn a_job_that_says_nothing_leaves_what_an_action_said() {
     use crate::message::{
-        DecalMessage, ImportPayload, MapsMessage, ModelsMessage, ReferenceMessage, ShelfMessage,
-        SnipMessage,
+        DecalMessage, MapsMessage, ModelsMessage, ReferenceMessage, ShelfMessage, SnipMessage,
     };
     let jobs = [
-        Message::ImportLoaded(ImportPayload(std::sync::Arc::new(std::sync::Mutex::new(None)))),
+        Message::Document(DocumentMessage::ImportLoaded(ImportPayload(std::sync::Arc::new(
+            std::sync::Mutex::new(None),
+        )))),
         Message::Shelf(ShelfMessage::Listed(Ok(Vec::new()))),
         Message::Maps(MapsMessage::Taken(None)),
         Message::Decal(DecalMessage::TakenIn(None)),
@@ -354,12 +356,12 @@ fn what_a_job_says_of_its_own_is_seen_over_a_prompt() {
 #[test]
 fn a_file_dialogs_answer_says_its_line_as_an_action() {
     let mut app = with_measuring_said();
-    update(&mut app, Message::OpenChosen(None));
+    update(&mut app, Message::Document(DocumentMessage::OpenChosen(None)));
     assert_eq!(shown(&app), MEASURING_SAID, "a dialog shut took the line down");
 
     let directory = hani_core::testing::Scratch::new("issue-488");
     let missing = directory.join("there-is-no-such-sculpt.hani");
-    update(&mut app, Message::OpenChosen(Some(missing)));
+    update(&mut app, Message::Document(DocumentMessage::OpenChosen(Some(missing))));
     assert!(app.status.starts_with("could not open "), "{}", app.status);
     assert_eq!(shown(&app), app.status, "under the prompt");
 }
@@ -572,7 +574,7 @@ fn turning_or_sliding_the_view_leaves_what_was_said() {
 #[test]
 fn a_press_takes_the_status_line_off_the_bar_and_does_not_erase_it() {
     let refused = |app: &mut Hani| {
-        update(app, Message::WorkingSize(0.0));
+        update(app, Message::Size(SizeMessage::Longest(0.0)));
         assert!(!app.status.is_empty(), "the fixture's refusal said nothing");
         app.status.clone()
     };
@@ -704,7 +706,7 @@ fn a_row_held_at_its_largest_is_shown_over_what_its_press_said() {
     update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(0.25)));
     let voxel = app.doc.voxel_size();
     update(&mut app, Message::BrushRadiusChanged(60.0 * voxel));
-    update(&mut app, Message::MaskAllApplied);
+    update(&mut app, Message::Mask(MaskMessage::AllApplied));
     let from = Vector::new(300.0, 300.0);
     move_to(&mut app, from);
     press(&mut app, from);
@@ -800,7 +802,7 @@ fn a_stamp_made_a_row_brings_its_prompt_back() {
     let mut app = app();
     update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
     let one = app.prompt().expect("a prompt");
-    update(&mut app, Message::WorkingSize(0.0));
+    update(&mut app, Message::Size(SizeMessage::Longest(0.0)));
     assert_eq!(shown(&app), app.status, "the fixture's refusal");
     update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(1.0)));
     let row = app.prompt().expect("a prompt");
@@ -818,7 +820,7 @@ fn a_part_put_away_takes_its_instruction_with_it() {
             update(&mut app, Message::WorkspaceChosen(space));
             choose(&mut app, what);
             let prompt = app.prompt().expect("a prompt");
-            update(&mut app, Message::WorkingSize(0.0));
+            update(&mut app, Message::Size(SizeMessage::Longest(0.0)));
             let refusal = shown(&app);
             assert_ne!(refusal, prompt, "the fixture's refusal");
             choose(&mut app, what);
@@ -855,7 +857,7 @@ fn measuring_put_away_takes_its_instruction_with_it() {
 fn the_same_kind_taken_up_again_brings_the_prompt_back() {
     let mut app = app();
     update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
-    update(&mut app, Message::WorkingSize(0.0));
+    update(&mut app, Message::Size(SizeMessage::Longest(0.0)));
     assert_eq!(shown(&app), app.status, "the fixture's refusal");
     let kind = app.brush.kind;
     update(&mut app, Message::BrushKindChanged(kind));

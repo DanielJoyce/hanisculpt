@@ -25,7 +25,144 @@ pub(super) const THINNER_SPEC: Spec =
 /// Past this, a generator is slow enough to be worth saying so out loud.
 const SLOW: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// Which mask a generator button asked for.
+///
+/// Three and not four: the half-space is a DRAG and not a button, because it
+/// needs a plane and the cut tool already has the gesture that makes one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaskGenerator {
+    /// Concave detail narrower than the feature slider.
+    Cavity,
+    /// Everything flat at that scale: the same pass read the other way.
+    Smoothness,
+    /// Solid material thinner than the thickness slider.
+    Thickness,
+}
+
+impl MaskGenerator {
+    pub const ALL: [MaskGenerator; 3] =
+        [MaskGenerator::Cavity, MaskGenerator::Smoothness, MaskGenerator::Thickness];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MaskGenerator::Cavity => "Cavity",
+            MaskGenerator::Smoothness => "Smooth",
+            MaskGenerator::Thickness => "Thin",
+        }
+    }
+}
+
+/// What the mask's card, its panel and its keys ask for.
+#[derive(Debug, Clone)]
+pub enum MaskMessage {
+    /// Show or hide the mask's tint on the model.
+    ///
+    /// **It governs the TINT and nothing else.** The standing mask card is
+    /// unconditional, so switching this off cannot reach the state "a mask is
+    /// active and nothing on screen says so". It is view state, so it must not
+    /// dirty the document, and it changes no protection and marks no brick
+    /// dirty: the polarity and the strength are uniforms the shader reads.
+    ShownToggled,
+    /// How strongly protection is tinted, 0..1.
+    ///
+    /// A view strength and never a protection strength: see
+    /// [`hani_gpu::Uniforms::mask_tint`].
+    TintChanged(f32),
+    /// The held peek key went down, or came back up.
+    ///
+    /// Kept alongside the toggle rather than replaced by it: it is the faster
+    /// gesture for a momentary look, and the way back for a user who switched
+    /// the tint off and forgot. Two messages rather than one toggle because the
+    /// key repeats while it is held, and a toggle would strobe.
+    PeekStarted,
+    PeekEnded,
+    /// Throw the active body's mask away. The map is MOVED into the history
+    /// entry, so this allocates nothing however large the mask was.
+    Cleared,
+    /// Flip which side of the mask is protected. One bool, no bricks, no bytes.
+    Inverted,
+    /// Protect the whole body: clear, then invert, as one change.
+    AllApplied,
+    /// Which of the four absolute filters the amount slider drives.
+    FilterChosen(MaskFilter),
+    /// The amount slider moved, to a fraction in `0..=1`.
+    ///
+    /// **Absolute, and re-applied from the mask as it stood when the drag
+    /// began** -- never accumulated. ZBrush's BlurMask is "press repeatedly for
+    /// progressively more blur" and that is its top masking complaint; Maxon's
+    /// own later fix is documented as "absolute rather than accumulative".
+    AmountChanged(f32),
+    /// The amount slider was let go, which commits the whole drag as ONE entry.
+    AmountReleased,
+    /// Build a whole mask out of the active body's geometry.
+    ///
+    /// The parameters are NOT carried here: they are the two sliders beside the
+    /// buttons, so a press means "with what is on screen" and the message stays
+    /// the same shape however many recipes there turn out to be.
+    Generated(MaskGenerator),
+    /// The feature-size slider moved, in MILLIMETRES.
+    ///
+    /// Millimetres and never voxels, which is where this beats ZBrush outright
+    /// rather than matching it: its cavity masking is resolution-relative, so
+    /// the same model at a different subdivision masks differently. A body here
+    /// has one fixed voxel size, so "narrower than 1.5 mm" is stable and means
+    /// something to somebody choosing a nozzle.
+    FeatureChanged(f32),
+    /// The thickness slider moved, in VOXELS.
+    ///
+    /// Voxels and not millimetres, and that is the opposite choice from the one
+    /// above for a real reason: the ceiling is
+    /// [`hani_core::MAX_THICKNESS_VOXELS`], which is a property of the narrow
+    /// band and not of the model, so a millimetre slider would have a maximum
+    /// that moved every time the body was resampled. The millimetres are shown
+    /// beside the number.
+    ThicknessChanged(f32),
+    /// Split the active body in two along its mask.
+    ///
+    /// No preview card, unlike [`OutlinerMessage::Split`]: a masked split always
+    /// makes exactly two bodies, so there is nothing a card could tell the user
+    /// that they do not already see in the tint.
+    SplitOff,
+}
+
 impl Hani {
+    /// What a message of the mask's does.
+    pub(super) fn mask_changed(&mut self, message: MaskMessage) {
+        match message {
+            // The tint, and nothing but the tint. None of these three marks a
+            // brick dirty, touches a protection value or dirties the document:
+            // the polarity and the strength are uniforms the shader reads, and
+            // the standing card is unconditional and does not consult them. See
+            // the `show_mask` field for the whole of that argument.
+            MaskMessage::ShownToggled => self.show_mask = !self.show_mask,
+            MaskMessage::TintChanged(tint) => self.mask_tint = TINT_SPEC.held(tint),
+            MaskMessage::PeekStarted => self.mask_peek = true,
+            MaskMessage::PeekEnded => self.mask_peek = false,
+            // And the verbs, which DO change protection and all of which are
+            // undoable in one entry apiece.
+            MaskMessage::Cleared => self.clear_mask(),
+            MaskMessage::Inverted => self.invert_mask(),
+            MaskMessage::AllApplied => self.mask_all(),
+            MaskMessage::FilterChosen(filter) => {
+                // A live gesture belongs to the filter it started under, so
+                // this commits it rather than switching under it.
+                self.commit_mask_filter();
+                self.mask_amount = 0.0;
+                self.mask_filter = filter;
+            }
+            MaskMessage::AmountChanged(amount) => self.mask_amount_changed(amount),
+            MaskMessage::AmountReleased => self.mask_amount_released(),
+            MaskMessage::Generated(which) => self.generate_mask(which),
+            MaskMessage::FeatureChanged(mm) => {
+                self.mask_feature_mm = MASK_FEATURE_SPEC.held(mm);
+            }
+            MaskMessage::ThicknessChanged(voxels) => {
+                self.mask_thickness_voxels = THINNER_SPEC.held(voxels).round() as u32;
+            }
+            MaskMessage::SplitOff => self.split_the_mask_off(),
+        }
+    }
+
     /// Tell the renderer how to draw the mask: the active body's polarity, the
     /// bodies that disagree with it, and the tint the view preferences add up
     /// to.
@@ -564,7 +701,7 @@ impl Hani {
         //
         // Which is exactly what happened. This used to say "split it off from
         // the BODIES panel", and the BODIES panel has no such button -- its
-        // verb row is five icons and its Split fires `Message::BodySplit`, the
+        // verb row is five icons and its Split fires `OutlinerMessage::Split`, the
         // connected-component split, a different operation. See `split_advice`.
         let where_ = match only {
             Some(body) => self.body_name(body),
@@ -872,7 +1009,7 @@ mod mask_tool_tests {
         assert!(
             matches!(
                 crate::viewport::shortcut("h", false, false, false),
-                Some(Message::MaskPeekStarted)
+                Some(Message::Mask(MaskMessage::PeekStarted))
             ),
             "h does not start a peek"
         );
@@ -1137,7 +1274,7 @@ mod mask_tool_tests {
         assert_eq!(app.doc.active_volume().dirty_count(), 0, "the fixture left a remesh pending");
         assert_eq!(app.shared.mask_view().tint, DEFAULT_MASK_TINT, "the tint did not start on");
 
-        update(&mut app, Message::ShowMaskToggled);
+        update(&mut app, Message::Mask(MaskMessage::ShownToggled));
         assert_eq!(app.shared.mask_view().tint, 0.0, "the toggle did not reach the renderer");
         assert_eq!(app.mask_card, Some(card.clone()), "switching the tint off changed the card");
         assert_eq!(app.doc.active_volume().mask_fill(), fill, "the toggle changed protection");
@@ -1148,7 +1285,7 @@ mod mask_tool_tests {
             "the toggle marked bricks for remesh, which it has no reason to: the tint is a uniform"
         );
 
-        update(&mut app, Message::ShowMaskToggled);
+        update(&mut app, Message::Mask(MaskMessage::ShownToggled));
         assert_eq!(app.shared.mask_view().tint, DEFAULT_MASK_TINT, "the tint did not come back");
         assert_eq!(app.mask_card, Some(card), "switching the tint back on changed the card");
     }
@@ -1164,18 +1301,18 @@ mod mask_tool_tests {
         let mut app = app();
         update(&mut app, Message::ToolChanged(Tool::Mask));
         mask_drag(&mut app);
-        update(&mut app, Message::ShowMaskToggled);
-        update(&mut app, Message::MaskTintChanged(0.6));
+        update(&mut app, Message::Mask(MaskMessage::ShownToggled));
+        update(&mut app, Message::Mask(MaskMessage::TintChanged(0.6)));
         assert_eq!(app.shared.mask_view().tint, 0.0, "the fixture did not switch the tint off");
 
-        update(&mut app, Message::MaskPeekStarted);
+        update(&mut app, Message::Mask(MaskMessage::PeekStarted));
         assert_eq!(app.shared.mask_view().tint, 0.6, "the peek key showed nothing");
         // It repeats while it is held, which must be idempotent rather than a
         // strobe -- which is why the peek is two messages and not a toggle.
-        update(&mut app, Message::MaskPeekStarted);
+        update(&mut app, Message::Mask(MaskMessage::PeekStarted));
         assert_eq!(app.shared.mask_view().tint, 0.6);
 
-        update(&mut app, Message::MaskPeekEnded);
+        update(&mut app, Message::Mask(MaskMessage::PeekEnded));
         assert_eq!(app.shared.mask_view().tint, 0.0, "the peek key latched");
         assert_eq!(app.doc.active_volume().dirty_count(), 0, "a peek marked bricks for remesh");
     }
@@ -1189,11 +1326,11 @@ mod mask_tool_tests {
         mask_drag(&mut app);
         let fill = app.doc.active_volume().mask_fill();
 
-        update(&mut app, Message::MaskTintChanged(4.0));
+        update(&mut app, Message::Mask(MaskMessage::TintChanged(4.0)));
         assert_eq!(app.shared.mask_view().tint, 1.0);
-        update(&mut app, Message::MaskTintChanged(-2.0));
+        update(&mut app, Message::Mask(MaskMessage::TintChanged(-2.0)));
         assert_eq!(app.shared.mask_view().tint, 0.0);
-        update(&mut app, Message::MaskTintChanged(0.25));
+        update(&mut app, Message::Mask(MaskMessage::TintChanged(0.25)));
         assert_eq!(app.shared.mask_view().tint, 0.25);
 
         assert_eq!(
@@ -1289,8 +1426,8 @@ mod mask_tool_tests {
         // The copy carries the mask, so this is two masked bodies in the same
         // place -- and hiding the original leaves the active one masked, which
         // is the arm where the count sits outside the revision key.
-        update(&mut app, Message::BodyDuplicated);
-        update(&mut app, Message::BodyVisibilityToggled(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(first)));
 
         let card = app.mask_card.as_ref().expect("a hidden masked body showed no card");
         assert!(card.headline.ends_with('%'), "no percentage on the card: {}", card.headline);
@@ -1309,7 +1446,10 @@ mod mask_tool_tests {
         // A body with no mask of its own, with one hidden and one visible out
         // there: the card is nothing but the counts, both of them are said, and
         // it is cached on both.
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let card = app.mask_card.as_ref().expect("the hidden masked body stopped being named");
         assert_eq!(card.headline, "MASK: 1 masked, elsewhere");
         assert_eq!(card.off_screen, "+1 masked, hidden", "the hidden body stopped being counted");
@@ -1329,7 +1469,7 @@ mod mask_tool_tests {
         // **The card does NOT go away**, which is what the review of Mask
         // All found: it used to, leaving two masked bodies on screen with the
         // active body unmasked and nothing anywhere saying protection existed.
-        update(&mut app, Message::BodyVisibilityToggled(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(first)));
         let card = app.mask_card.as_ref().expect("two masked bodies on screen showed no card");
         assert_eq!(card.headline, "MASK: 2 masked, elsewhere");
         assert!(card.off_screen.is_empty(), "nothing is hidden now: {}", card.off_screen);
@@ -1428,7 +1568,7 @@ mod mask_verb_tests {
         let entries = app.history.stats().undo_entries;
         let masked_bytes = app.doc_stats.resident_bytes;
 
-        update(&mut app, Message::MaskCleared);
+        update(&mut app, Message::Mask(MaskMessage::Cleared));
         assert!(app.doc.active_volume().mask().is_free(), "Clear left protection behind");
         assert_eq!(app.history.stats().undo_entries, entries + 1, "Clear was not one entry");
         assert!(app.unsaved, "Clear did not mark the document unsaved");
@@ -1455,7 +1595,7 @@ mod mask_verb_tests {
     fn clearing_the_mask_costs_the_reclaim_allowance_and_not_the_stroke_budget() {
         let mut app = masked();
         let before = app.history.stats();
-        update(&mut app, Message::MaskCleared);
+        update(&mut app, Message::Mask(MaskMessage::Cleared));
         let after = app.history.stats();
         assert_eq!(after.bytes, before.bytes, "a moved mask was charged to the stroke budget");
         assert!(
@@ -1479,13 +1619,13 @@ mod mask_verb_tests {
         let mut dirty = Vec::new();
         app.doc.take_dirty(&mut dirty);
 
-        update(&mut app, Message::MaskInverted);
+        update(&mut app, Message::Mask(MaskMessage::Inverted));
         assert!(app.doc.active_volume().mask().inverted());
         assert!(app.shared.mask_view().inverted, "the flip never reached the renderer");
         app.doc.take_dirty(&mut dirty);
         assert!(dirty.is_empty(), "an Invert marked {} bricks for a remesh", dirty.len());
 
-        update(&mut app, Message::MaskInverted);
+        update(&mut app, Message::Mask(MaskMessage::Inverted));
         assert!(!app.doc.active_volume().mask().inverted());
         assert_eq!(stored_mask(&app), before, "two Inverts did not come back to the same mask");
 
@@ -1516,7 +1656,7 @@ mod mask_verb_tests {
         let before = app.doc.totals().resident_bytes;
         let history_before = app.history.stats();
 
-        update(&mut app, Message::MaskAllApplied);
+        update(&mut app, Message::Mask(MaskMessage::AllApplied));
         assert!(app.doc.active_volume().mask().protects_everything());
         assert_eq!(app.doc.totals().resident_bytes, before, "Mask All allocated a map");
         assert_eq!(app.history.stats().bytes, history_before.bytes);
@@ -1529,7 +1669,7 @@ mod mask_verb_tests {
 
         // Twice is refused rather than pushed as a second no-op entry.
         let entries = app.history.stats().undo_entries;
-        update(&mut app, Message::MaskAllApplied);
+        update(&mut app, Message::Mask(MaskMessage::AllApplied));
         assert_eq!(app.history.stats().undo_entries, entries, "Mask All twice pushed two entries");
         assert!(app.status.contains("already"), "the refusal said: {}", app.status);
     }
@@ -1542,7 +1682,7 @@ mod mask_verb_tests {
         let before = stored_mask(&app);
         let entries = app.history.stats().undo_entries;
 
-        update(&mut app, Message::MaskAllApplied);
+        update(&mut app, Message::Mask(MaskMessage::AllApplied));
         assert!(app.doc.active_volume().mask().protects_everything());
         assert_eq!(app.history.stats().undo_entries, entries + 1, "Mask All was not one entry");
 
@@ -1582,8 +1722,8 @@ mod mask_verb_tests {
             &mut app,
             Message::FieldSet(
                 "mask.amount".into(),
-                Box::new(Message::MaskAmountChanged(0.6)),
-                crate::ui::Release::Owed(Box::new(Message::MaskAmountReleased)),
+                Box::new(Message::Mask(MaskMessage::AmountChanged(0.6))),
+                crate::ui::Release::Owed(Box::new(Message::Mask(MaskMessage::AmountReleased))),
             ),
         );
         assert!(!app.unsaved, "a step alone marked the work unsaved: the order is not tested");
@@ -1640,11 +1780,11 @@ mod mask_verb_tests {
     #[test]
     fn a_gesture_with_nothing_owed_does_not_cross_either() {
         let mut app = saved_then_benched();
-        update(&mut app, Message::MaskAmountChanged(0.6));
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(0.6)));
         assert!(app.mask_grab.is_some() && app.owed.is_empty());
         update(&mut app, Message::Workbench(crate::message::WorkbenchMessage::Left));
         assert!(app.mask_grab.is_none(), "the gesture crossed to the model");
-        update(&mut app, Message::MaskAmountReleased);
+        update(&mut app, Message::Mask(MaskMessage::AmountReleased));
         let model = masked();
         assert!(!app.unsaved, "leaving marked a saved sculpt unsaved");
         let entries = app.history.stats().undo_entries;
@@ -1674,7 +1814,10 @@ mod mask_verb_tests {
         assert!(!app.on_the_bench());
         assert_eq!(app.history.stats().undo_entries, entries + 1, "the model lost its entry");
         assert_eq!(app.confirm, Some(PendingAction::Quit(id)), "closed without asking");
-        update(&mut app, Message::ConfirmAnswered(crate::message::ConfirmChoice::Cancel));
+        update(
+            &mut app,
+            Message::Save(SaveMessage::ConfirmAnswered(crate::app::ConfirmChoice::Cancel)),
+        );
         assert_eq!(stored_mask(&app), filtered);
         update(&mut app, Message::Undo);
         assert_eq!(stored_mask(&app), before, "Undo did not put the model's mask back");
@@ -1802,7 +1945,10 @@ mod mask_verb_tests {
     fn an_answer_mid_drag_does_not_split_it() {
         let failed = Message::UpdateDownloaded(Err("refused".to_owned()));
         the_drag_holds_across(&[failed], "a download's answer");
-        the_drag_holds_across(&[Message::FitTestChosen(None)], "a file picker's answer");
+        the_drag_holds_across(
+            &[Message::FitTest(FitTestMessage::Chosen(None))],
+            "a file picker's answer",
+        );
     }
 
     /// The SpaceMouse and the pen mid-drag: a device's wake, a pen's sample
@@ -1887,7 +2033,7 @@ mod mask_verb_tests {
     fn the_gesture_stays_behind(road: impl FnOnce(&mut Hani)) {
         let mut app = masked();
         app.unsaved = false;
-        update(&mut app, Message::MaskAmountChanged(0.6));
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(0.6)));
         assert!(app.mask_grab.is_some() && app.owed.is_empty());
         let documents = app.documents;
         road(&mut app);
@@ -1895,7 +2041,7 @@ mod mask_verb_tests {
         assert!(app.mask_grab.is_none(), "the gesture crossed to the new document");
         let fill = app.doc.active_volume().mask_fill();
         let entries = app.history.stats().undo_entries;
-        update(&mut app, Message::MaskAmountReleased);
+        update(&mut app, Message::Mask(MaskMessage::AmountReleased));
         assert_eq!(app.history.stats().undo_entries, entries, "the release made an entry here");
         update(&mut app, Message::Undo);
         assert_eq!(app.doc.active_volume().mask_fill(), fill, "Undo laid the old mask here");
@@ -1908,27 +2054,29 @@ mod mask_verb_tests {
             file_is_there(app);
             assert!(app.confirm.is_some(), "the gesture was replaced unasked");
             assert!(app.mask_grab.is_none(), "the gesture is held under the question");
-            update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+            update(app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
         });
     }
 
     #[test]
     fn a_new_sculpt_ends_the_gesture_first() {
-        the_gesture_stays_behind(|app| update(app, Message::NewSculpt));
+        the_gesture_stays_behind(|app| update(app, Message::Document(DocumentMessage::NewSculpt)));
     }
 
     #[test]
     fn an_open_ends_the_gesture_first() {
         let (_folder, path) = a_plain_project("496-open");
         the_gesture_is_asked_about_and_stays_behind(|app| {
-            update(app, Message::OpenChosen(Some(path)))
+            update(app, Message::Document(DocumentMessage::OpenChosen(Some(path))))
         });
     }
 
     #[test]
     fn an_open_from_the_recent_list_ends_the_gesture_first() {
         let (_folder, path) = a_plain_project("496-recent");
-        the_gesture_stays_behind(|app| update(app, Message::OpenRecent(path)));
+        the_gesture_stays_behind(|app| {
+            update(app, Message::Document(DocumentMessage::OpenRecent(path)))
+        });
     }
 
     #[test]
@@ -1936,7 +2084,7 @@ mod mask_verb_tests {
         let (_folder, path) = a_plain_project("496-recover");
         the_gesture_stays_behind(|app| {
             app.net = crate::app::net::Net::offering(path);
-            update(app, Message::RecoverAutosave);
+            update(app, Message::Document(DocumentMessage::RecoverAutosave));
         });
     }
 
@@ -1944,8 +2092,8 @@ mod mask_verb_tests {
     fn an_import_ends_the_gesture_first() {
         the_gesture_is_asked_about_and_stays_behind(|app| {
             let imported = crate::app::test_support::imported_with(None);
-            let payload = crate::message::ImportPayload::new(Ok(imported));
-            update(app, Message::ImportLoaded(payload));
+            let payload = crate::app::ImportPayload::new(Ok(imported));
+            update(app, Message::Document(DocumentMessage::ImportLoaded(payload)));
         });
     }
 
@@ -1977,16 +2125,16 @@ mod mask_verb_tests {
         let before = stored_mask(&app);
         let entries = app.history.stats().undo_entries;
 
-        update(&mut app, Message::MaskAmountChanged(0.0));
-        update(&mut app, Message::MaskAmountReleased);
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(0.0)));
+        update(&mut app, Message::Mask(MaskMessage::AmountReleased));
         assert_eq!(stored_mask(&app), before, "a filter at zero moved a value");
         assert_eq!(app.history.stats().undo_entries, entries, "a filter at zero pushed an entry");
 
         // And out and back within one drag is the same claim about the middle
         // of a gesture rather than the start of one.
-        update(&mut app, Message::MaskAmountChanged(0.8));
-        update(&mut app, Message::MaskAmountChanged(0.0));
-        update(&mut app, Message::MaskAmountReleased);
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(0.8)));
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(0.0)));
+        update(&mut app, Message::Mask(MaskMessage::AmountReleased));
         assert_eq!(
             stored_mask(&app),
             before,
@@ -2010,9 +2158,9 @@ mod mask_verb_tests {
     #[test]
     fn the_standing_card_follows_a_filter_drag_step_by_step() {
         let mut app = masked();
-        update(&mut app, Message::MaskFilterChosen(MaskFilter::Grow));
+        update(&mut app, Message::Mask(MaskMessage::FilterChosen(MaskFilter::Grow)));
 
-        update(&mut app, Message::MaskAmountChanged(0.3));
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(0.3)));
         let light = app.mask_card.clone().expect("a masked body showed no card");
         let light_fill = app.doc.active_volume().mask_fill();
         assert_eq!(
@@ -2021,7 +2169,7 @@ mod mask_verb_tests {
             "the card is keyed on a revision the mask is not at"
         );
 
-        update(&mut app, Message::MaskAmountChanged(0.9));
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(0.9)));
         let heavy = app.mask_card.clone().expect("a masked body showed no card");
         assert_ne!(
             app.doc.active_volume().mask_fill(),
@@ -2049,11 +2197,11 @@ mod mask_verb_tests {
         let mut app = masked();
         let entries = app.history.stats().undo_entries;
 
-        update(&mut app, Message::MaskAmountChanged(1.0));
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(1.0)));
         let once = stored_mask(&app);
-        update(&mut app, Message::MaskAmountChanged(1.0));
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(1.0)));
         assert_eq!(stored_mask(&app), once, "the second application of the same amount moved it");
-        update(&mut app, Message::MaskAmountReleased);
+        update(&mut app, Message::Mask(MaskMessage::AmountReleased));
 
         assert_eq!(
             app.history.stats().undo_entries,
@@ -2073,9 +2221,9 @@ mod mask_verb_tests {
         let mut app = masked();
         let before = stored_mask(&app);
 
-        update(&mut app, Message::MaskAmountChanged(0.4));
-        update(&mut app, Message::MaskAmountChanged(1.0));
-        update(&mut app, Message::MaskAmountReleased);
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(0.4)));
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(1.0)));
+        update(&mut app, Message::Mask(MaskMessage::AmountReleased));
         assert_ne!(stored_mask(&app), before, "the blur changed nothing at all");
 
         update(&mut app, Message::Undo);
@@ -2089,14 +2237,14 @@ mod mask_verb_tests {
         let mut app = masked();
         let entries = app.history.stats().undo_entries;
 
-        update(&mut app, Message::MaskAmountChanged(1.0));
-        update(&mut app, Message::MaskFilterChosen(MaskFilter::Grow));
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(1.0)));
+        update(&mut app, Message::Mask(MaskMessage::FilterChosen(MaskFilter::Grow)));
         assert_eq!(app.history.stats().undo_entries, entries + 1, "the interrupted drag was lost");
         assert!(app.mask_grab.is_none(), "the grab outlived its filter");
         assert_eq!(app.mask_amount, 0.0, "the slider kept the old filter's amount");
 
-        update(&mut app, Message::MaskAmountChanged(1.0));
-        update(&mut app, Message::MaskAmountReleased);
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(1.0)));
+        update(&mut app, Message::Mask(MaskMessage::AmountReleased));
         assert_eq!(app.history.stats().undo_entries, entries + 2);
         assert!(app.status.contains("grew"), "the status said: {}", app.status);
     }
@@ -2107,9 +2255,9 @@ mod mask_verb_tests {
         for filter in MaskFilter::ALL {
             let mut app = masked();
             let before = stored_mask(&app);
-            update(&mut app, Message::MaskFilterChosen(filter));
-            update(&mut app, Message::MaskAmountChanged(1.0));
-            update(&mut app, Message::MaskAmountReleased);
+            update(&mut app, Message::Mask(MaskMessage::FilterChosen(filter)));
+            update(&mut app, Message::Mask(MaskMessage::AmountChanged(1.0)));
+            update(&mut app, Message::Mask(MaskMessage::AmountReleased));
             assert_ne!(stored_mask(&app), before, "{filter:?} did nothing");
         }
     }
@@ -2130,7 +2278,7 @@ mod mask_verb_tests {
         let entries = app.history.stats().undo_entries;
         app.ceiling = app.charged();
 
-        update(&mut app, Message::MaskAmountChanged(1.0));
+        update(&mut app, Message::Mask(MaskMessage::AmountChanged(1.0)));
         assert_eq!(stored_mask(&app), before, "the filter ran after the guard refused it");
         assert!(app.mask_grab.is_none(), "the refusal still took the mask off the body");
         assert_eq!(app.mask_amount, 0.0, "the slider stayed up after the refusal");
@@ -2142,7 +2290,7 @@ mod mask_verb_tests {
         );
 
         // And a release after a refusal commits nothing.
-        update(&mut app, Message::MaskAmountReleased);
+        update(&mut app, Message::Mask(MaskMessage::AmountReleased));
         assert_eq!(app.history.stats().undo_entries, entries);
     }
 
@@ -2153,12 +2301,12 @@ mod mask_verb_tests {
     fn clear_still_works_with_the_document_at_the_memory_ceiling() {
         let mut app = masked();
         app.ceiling = app.charged();
-        update(&mut app, Message::MaskCleared);
+        update(&mut app, Message::Mask(MaskMessage::Cleared));
         assert!(app.doc.active_volume().mask().is_free(), "Clear was refused at the ceiling");
 
         let mut app = masked();
         app.ceiling = app.charged();
-        update(&mut app, Message::MaskInverted);
+        update(&mut app, Message::Mask(MaskMessage::Inverted));
         assert!(app.doc.active_volume().mask().inverted(), "Invert was refused at the ceiling");
     }
 
@@ -2168,7 +2316,7 @@ mod mask_verb_tests {
     fn clearing_an_unmasked_body_refuses_by_name() {
         let mut app = app();
         let entries = app.history.stats().undo_entries;
-        update(&mut app, Message::MaskCleared);
+        update(&mut app, Message::Mask(MaskMessage::Cleared));
         assert_eq!(app.history.stats().undo_entries, entries, "Clear on nothing pushed an entry");
         assert!(app.status.contains("no mask"), "the refusal said: {}", app.status);
     }
@@ -2184,8 +2332,11 @@ mod mask_verb_tests {
         // A second body, active and unmasked, with the masked one hidden: the
         // card is up for the hidden one and must not offer to clear this one.
         let masked_body = app.doc.active();
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
-        update(&mut app, Message::BodyVisibilityToggled(masked_body));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(masked_body)));
         let card = app.mask_card.as_ref().expect("a hidden masked body showed no card");
         assert!(
             !card.names_the_active_body(),
@@ -2214,15 +2365,18 @@ mod mask_verb_tests {
     fn a_fully_masked_body_on_screen_is_announced_even_when_it_is_not_active() {
         let mut app = app();
         let first = app.doc.active();
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let cube = app.doc.active();
         assert_ne!(cube, first, "the primitive did not become the active body");
 
-        update(&mut app, Message::MaskAllApplied);
+        update(&mut app, Message::Mask(MaskMessage::AllApplied));
         assert!(app.doc.active_volume().mask().protects_everything(), "Mask all did nothing");
 
         // Away to the other body, exactly as clicking its panel row does.
-        update(&mut app, Message::BodySelected(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
         assert_eq!(app.doc.active(), first);
         assert!(app.doc.active_volume().mask().is_free(), "the fixture masked the wrong body");
         assert!(
@@ -2240,9 +2394,9 @@ mod mask_verb_tests {
 
         // And it goes when the protection does, rather than standing on stale
         // counts: back to the Cube, Clear, and the document is free again.
-        update(&mut app, Message::BodySelected(cube));
-        update(&mut app, Message::MaskCleared);
-        update(&mut app, Message::BodySelected(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(cube)));
+        update(&mut app, Message::Mask(MaskMessage::Cleared));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
         assert!(app.mask_card.is_none(), "the card outlived the mask it was counting");
     }
 
@@ -2262,7 +2416,10 @@ mod mask_verb_tests {
     fn the_bodies_that_disagree_about_polarity_are_published_beside_the_word() {
         let mut app = app();
         let first = app.doc.active();
-        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(
+            &mut app,
+            Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+        );
         let cube = app.doc.active();
 
         // A document where every body agrees costs the draw nothing.
@@ -2272,7 +2429,7 @@ mod mask_verb_tests {
             "an unmasked document published a polarity exception"
         );
 
-        update(&mut app, Message::MaskAllApplied);
+        update(&mut app, Message::Mask(MaskMessage::AllApplied));
         assert!(app.shared.mask_view().inverted, "the active body's polarity did not reach it");
         assert_eq!(
             app.shared.opposite_polarity_snapshot(),
@@ -2282,7 +2439,7 @@ mod mask_verb_tests {
 
         // The word is the active body's, so choosing another body swaps which
         // side of the document is the exception.
-        update(&mut app, Message::BodySelected(first));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
         assert!(!app.shared.mask_view().inverted);
         assert_eq!(
             app.shared.opposite_polarity_snapshot(),
@@ -2291,7 +2448,7 @@ mod mask_verb_tests {
         );
 
         // And undoing the Mask All puts the document back to agreeing.
-        update(&mut app, Message::BodySelected(cube));
+        update(&mut app, Message::Outliner(OutlinerMessage::Selected(cube)));
         update(&mut app, Message::Undo);
         assert!(!app.shared.mask_view().inverted, "undo did not put the polarity back");
         assert!(
@@ -2399,7 +2556,7 @@ mod mask_generator_tests {
         let entries = app.history.stats().undo_entries;
         let field = digest(&app);
 
-        update(&mut app, Message::MaskGenerated(MaskGenerator::Smoothness));
+        update(&mut app, Message::Mask(MaskMessage::Generated(MaskGenerator::Smoothness)));
 
         assert!(!app.doc.active_volume().mask().is_free(), "the smoothness mask protected nothing");
         assert_eq!(app.history.stats().undo_entries, entries + 1, "a generator was not one entry");
@@ -2417,7 +2574,7 @@ mod mask_generator_tests {
         let mut app = app();
         let entries = app.history.stats().undo_entries;
 
-        update(&mut app, Message::MaskGenerated(MaskGenerator::Cavity));
+        update(&mut app, Message::Mask(MaskMessage::Generated(MaskGenerator::Cavity)));
 
         assert!(app.doc.active_volume().mask().is_free(), "a convex sphere was masked as a cavity");
         assert_eq!(app.history.stats().undo_entries, entries, "an empty result pushed an entry");
@@ -2430,11 +2587,11 @@ mod mask_generator_tests {
     #[test]
     fn undoing_a_generated_mask_puts_the_hand_painted_one_back_bit_for_bit() {
         let mut app = masked();
-        update(&mut app, Message::MaskInverted);
+        update(&mut app, Message::Mask(MaskMessage::Inverted));
         let before = stored_mask(&app);
         assert!(app.doc.active_volume().mask().inverted());
 
-        update(&mut app, Message::MaskGenerated(MaskGenerator::Smoothness));
+        update(&mut app, Message::Mask(MaskMessage::Generated(MaskGenerator::Smoothness)));
         assert!(
             !app.doc.active_volume().mask().inverted(),
             "a generated mask inherited the polarity it was asked to replace"
@@ -2450,7 +2607,7 @@ mod mask_generator_tests {
     #[test]
     fn a_thickness_mask_on_a_solid_ball_selects_nothing() {
         let mut app = app();
-        update(&mut app, Message::MaskGenerated(MaskGenerator::Thickness));
+        update(&mut app, Message::Mask(MaskMessage::Generated(MaskGenerator::Thickness)));
         assert!(app.doc.active_volume().mask().is_free(), "a 60 mm ball was called thin");
     }
 
@@ -2461,14 +2618,14 @@ mod mask_generator_tests {
     fn both_generator_sliders_are_clamped_where_the_message_lands() {
         let mut app = app();
 
-        update(&mut app, Message::MaskThicknessChanged(400.0));
+        update(&mut app, Message::Mask(MaskMessage::ThicknessChanged(400.0)));
         assert_eq!(app.mask_thickness_voxels, hani_core::MAX_THICKNESS_VOXELS);
-        update(&mut app, Message::MaskThicknessChanged(-4.0));
+        update(&mut app, Message::Mask(MaskMessage::ThicknessChanged(-4.0)));
         assert_eq!(app.mask_thickness_voxels, 1, "the thinnest wall is one voxel, never zero");
 
-        update(&mut app, Message::MaskFeatureChanged(-1.0));
+        update(&mut app, Message::Mask(MaskMessage::FeatureChanged(-1.0)));
         assert_eq!(app.mask_feature_mm, MASK_FEATURE_SPEC.least());
-        update(&mut app, Message::MaskFeatureChanged(1000.0));
+        update(&mut app, Message::Mask(MaskMessage::FeatureChanged(1000.0)));
         assert_eq!(app.mask_feature_mm, MASK_FEATURE_SPEC.most());
     }
 
@@ -2487,7 +2644,7 @@ mod mask_generator_tests {
         app.ceiling = app.charged() + 100 * 1024;
         let entries = app.history.stats().undo_entries;
 
-        update(&mut app, Message::MaskGenerated(MaskGenerator::Smoothness));
+        update(&mut app, Message::Mask(MaskMessage::Generated(MaskGenerator::Smoothness)));
 
         assert!(app.doc.active_volume().mask().is_free(), "the refusal did not stop the pass");
         assert_eq!(app.history.stats().undo_entries, entries, "a refusal pushed an entry");
@@ -2585,12 +2742,12 @@ mod mask_generator_tests {
         let id = app.doc.active();
         let meta = hani_core::NodeMeta { name: "Head".into(), ..app.doc.meta(id).unwrap() };
         app.doc.set_meta(&meta);
-        update(&mut app, Message::BodySplitMasked);
+        update(&mut app, Message::Mask(MaskMessage::SplitOff));
         assert_eq!(app.status, "could not split Head: Head carries no mask to split along");
 
         let all = app.doc.active_volume().mask().cleared(true);
         app.doc.active_volume_mut().replace_mask(all);
-        update(&mut app, Message::BodySplitMasked);
+        update(&mut app, Message::Mask(MaskMessage::SplitOff));
         assert_eq!(
             app.status,
             "could not split Head: the mask covers all of Head, so there is nothing on the other \

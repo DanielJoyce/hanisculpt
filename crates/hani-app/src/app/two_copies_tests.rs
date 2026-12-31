@@ -35,15 +35,15 @@ fn a_second_copy_leaves_the_firsts_net_whole() {
     type Does = fn(&mut Hani, &Scratch);
     let roads: [(&str, Does); 4] = [
         ("Discard", |app, _| {
-            update(app, Message::DiscardAutosave);
+            update(app, Message::Document(DocumentMessage::DiscardAutosave));
         }),
         ("Recover, then Save", |app, scratch| {
-            update(app, Message::RecoverAutosave);
+            update(app, Message::Document(DocumentMessage::RecoverAutosave));
             app.save_project(&scratch.join("mine.hani"));
         }),
         ("quit", |app, _| {
             update(app, Message::CloseRequested(iced::window::Id::unique()));
-            update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+            update(app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
         }),
         ("an autosave", |_, _| {}),
     ];
@@ -67,7 +67,10 @@ fn a_second_copy_leaves_the_firsts_net_whole() {
 /// other's Recover and Discard then leave it alone and say why.
 #[test]
 fn a_net_another_copy_came_to_since_the_look_is_left_alone() {
-    for press in [Message::RecoverAutosave, Message::DiscardAutosave] {
+    for press in [
+        Message::Document(DocumentMessage::RecoverAutosave),
+        Message::Document(DocumentMessage::DiscardAutosave),
+    ] {
         let scratch = Scratch::new("two-copies-since");
         let places = scratch.places();
         let (died, net, bytes) = a_copy_at_work(&places);
@@ -75,7 +78,7 @@ fn a_net_another_copy_came_to_since_the_look_is_left_alone() {
         let mut second = app_over(places.clone());
         let mut first = app_over(places);
         assert_eq!(second.net.read(), Some(net.as_path()), "the fixture needs it offered");
-        update(&mut first, Message::RecoverAutosave);
+        update(&mut first, Message::Document(DocumentMessage::RecoverAutosave));
         assert_eq!(first.net.written(), Some(net.as_path()), "{}", first.status);
 
         let before = digest(&second);
@@ -93,10 +96,10 @@ fn a_net_another_copy_came_to_since_the_look_is_left_alone() {
 #[test]
 fn the_claim_follows_the_net() {
     for (press, off) in [
-        (Message::RecoverAutosave, false),
-        (Message::DiscardAutosave, false),
-        (Message::RecoverAutosave, true),
-        (Message::DiscardAutosave, true),
+        (Message::Document(DocumentMessage::RecoverAutosave), false),
+        (Message::Document(DocumentMessage::DiscardAutosave), false),
+        (Message::Document(DocumentMessage::RecoverAutosave), true),
+        (Message::Document(DocumentMessage::DiscardAutosave), true),
     ] {
         let case = format!("{press:?}, the autosave off: {off}");
         let scratch = Scratch::new("two-copies-follows");
@@ -128,7 +131,7 @@ fn a_copy_that_died_leaves_a_net_that_is_offered() {
     assert!(net.with_extension("lock").is_file(), "the fixture needs the lock's file");
     let mut next = app_over(places);
     assert_eq!(next.net.read(), Some(net.as_path()));
-    update(&mut next, Message::DiscardAutosave);
+    update(&mut next, Message::Document(DocumentMessage::DiscardAutosave));
     assert!(!net.exists() && next.net.read().is_none(), "{}", next.status);
 }
 
@@ -171,7 +174,7 @@ fn a_folder_that_takes_no_lock_goes_on_without() {
     let mut next = app_over(places);
     assert_eq!(next.net.read(), Some(net.as_path()), "the net is not offered");
     stroke_and_autosave(&mut next);
-    update(&mut next, Message::DiscardAutosave);
+    update(&mut next, Message::Document(DocumentMessage::DiscardAutosave));
     assert!(next.net.written() == Some(net.as_path()) && net.is_file(), "{}", next.status);
 }
 

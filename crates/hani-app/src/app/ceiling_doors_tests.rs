@@ -11,9 +11,7 @@ use std::sync::Arc;
 use super::*;
 use crate::app::references::Taken;
 use crate::app::test_support::*;
-use crate::message::{
-    HollowMessage, LayersMessage, MaskGenerator, PaintingMessage, ReferenceMessage,
-};
+use crate::message::{HollowMessage, LayersMessage, PaintingMessage, ReferenceMessage};
 use hani_core::paint::layers::Blend;
 use hani_core::project::{charged_body, charged_mask};
 use hani_core::reference::Plane;
@@ -75,7 +73,7 @@ fn a_body_of_everything() -> Hani {
     update(&mut app, Message::Layers(LayersMessage::Added));
     assert_eq!(app.doc.active_volume().layers().len(), 2, "no layer was added");
     update(&mut app, Message::Layers(LayersMessage::Shown(0)));
-    update(&mut app, Message::MaskGenerated(MaskGenerator::Smoothness));
+    update(&mut app, Message::Mask(MaskMessage::Generated(MaskGenerator::Smoothness)));
     assert!(!app.doc.active_volume().mask().is_free(), "nothing was masked: {}", app.status);
     let held = app.doc.active_volume().stats().resident_bytes as u64;
     assert!(held < charged(&app) * 9 / 10, "{held} held is what is charged");
@@ -120,8 +118,8 @@ fn a_copy_of_a_body_holds_to_the_charge() {
         growth,
         |app| {
             let id = app.doc.active();
-            update(app, Message::BodySelected(id));
-            update(app, Message::BodyDuplicated);
+            update(app, Message::Outliner(OutlinerMessage::Selected(id)));
+            update(app, Message::Outliner(OutlinerMessage::Duplicated));
         },
         |app| app.doc.body_count() == 2,
     );
@@ -167,7 +165,7 @@ fn the_gizmo_holds_to_the_charge() {
 fn a_folders_gizmo_holds_to_the_charge_of_all_its_bodies() {
     let mut app = a_body_of_everything();
     let first = app.doc.active();
-    update(&mut app, Message::BodyDuplicated);
+    update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
     let copy = app.doc.active();
     assert_ne!(first, copy, "nothing was duplicated: {}", app.status);
     let (folder, _) = app.doc.group(first, "Pair").expect("room for a folder");
@@ -202,13 +200,15 @@ fn a_masks_filter_and_a_generated_mask_hold_to_the_charge() {
     let app = a_body_of_everything();
     let growth = charged_mask(app.doc.active_volume().mask());
     assert_eq!(growth, charged_body(app.doc.active_volume()).mask);
-    let blur = |app: &mut Hani| update(app, Message::MaskAmountChanged(1.0));
+    let blur = |app: &mut Hani| update(app, Message::Mask(MaskMessage::AmountChanged(1.0)));
     holds_to_the_byte("a mask's filter", app, growth, blur, |app| app.mask_grab.is_some());
 
     let app = with_ball(10.0);
     let recipe = app.recipe_for(MaskGenerator::Smoothness);
     let growth = app.doc.active_volume().generated_mask_demand(recipe) as u64;
-    let made = |app: &mut Hani| update(app, Message::MaskGenerated(MaskGenerator::Smoothness));
+    let made = |app: &mut Hani| {
+        update(app, Message::Mask(MaskMessage::Generated(MaskGenerator::Smoothness)))
+    };
     let through = |app: &Hani| !app.doc.active_volume().mask().is_free();
     holds_to_the_byte("a generated mask", app, growth, made, through);
 }
@@ -269,7 +269,7 @@ fn a_resample_that_comes_to_more_than_was_guessed_lands_within_the_ceiling() {
     assert!(beside > 0, "there is no picture to count");
 
     with_ceiling(&mut app, fine + beside - 1);
-    update(&mut app, Message::Resample(wanted));
+    update(&mut app, Message::Size(SizeMessage::Resample(wanted)));
     settle_long_work_begun_again(&mut app);
     let landed = app.doc.voxel_size();
     assert!(wanted < landed && landed < was, "landed on {landed}: {}", app.status);
@@ -280,7 +280,7 @@ fn a_resample_that_comes_to_more_than_was_guessed_lands_within_the_ceiling() {
 
     let mut app = a_body_of_everything();
     with_ceiling(&mut app, fine + beside);
-    update(&mut app, Message::Resample(wanted));
+    update(&mut app, Message::Size(SizeMessage::Resample(wanted)));
     settle_long_work(&mut app);
     assert_eq!(app.doc.voxel_size(), wanted, "refused at the ceiling to the byte: {}", app.status);
     assert_eq!(charged(&app), fine);
@@ -292,7 +292,7 @@ fn a_resample_that_comes_to_more_than_was_guessed_lands_within_the_ceiling() {
 fn a_resample_refused_as_it_lands_leaves_everything_as_it_was() {
     let mut app = a_body_of_everything();
     let before = kept(&app);
-    update(&mut app, Message::Resample(before.voxel_mm / 2.0));
+    update(&mut app, Message::Size(SizeMessage::Resample(before.voxel_mm / 2.0)));
     // Lowered while it was at work: the guess at the press was of another one.
     with_ceiling(&mut app, before.charged + before.charged / 50);
     settle_long_work(&mut app);
@@ -322,14 +322,14 @@ fn a_resample_held_by_memory_is_held_by_the_mesh_pool_too() {
         let mut app = a_body_of_everything();
         let room_for_more = charged(&app) * 2;
         if lowered_while_at_work {
-            update(&mut app, Message::Resample(wanted));
+            update(&mut app, Message::Size(SizeMessage::Resample(wanted)));
         }
         app.shared.set_stats_for_tests(pool);
         with_ceiling(&mut app, room_for_more);
         if lowered_while_at_work {
             settle_long_work_begun_again(&mut app);
         } else {
-            update(&mut app, Message::Resample(wanted));
+            update(&mut app, Message::Size(SizeMessage::Resample(wanted)));
             settle_long_work(&mut app);
         }
         let share = app.doc.voxel_size() / was;
@@ -354,7 +354,7 @@ fn a_document_past_the_ceiling_may_be_made_coarser() {
     let mut app = a_body_of_everything();
     let (was, before) = (app.doc.voxel_size(), charged(&app));
     with_ceiling(&mut app, 1 << 20);
-    update(&mut app, Message::Resample(was * 2.0));
+    update(&mut app, Message::Size(SizeMessage::Resample(was * 2.0)));
     settle_long_work(&mut app);
     assert_eq!(app.doc.voxel_size(), was * 2.0, "{}", app.status);
     let now = charged(&app);
@@ -465,7 +465,7 @@ fn an_ordinary_painted_sculpt_goes_through_every_door() {
         update(&mut app, Message::Layers(LayersMessage::Metal(1, true)));
         update(&mut app, Message::Layers(LayersMessage::Blended(3, Blend::Wash)));
         assert_eq!(app.doc.active_volume().layers().metas()[3].blend, Blend::Wash);
-        update(&mut app, Message::MaskGenerated(MaskGenerator::Smoothness));
+        update(&mut app, Message::Mask(MaskMessage::Generated(MaskGenerator::Smoothness)));
         if pictures {
             for plane in [Plane::Top, Plane::Front, Plane::Side] {
                 put_up(&mut app, plane, a_picture(hani_gpu::MOST_PIXELS_ACROSS, 64 << 20).0);
@@ -477,16 +477,20 @@ fn an_ordinary_painted_sculpt_goes_through_every_door() {
         assert_eq!(app.doc.active_volume().layers().len(), 5, "{}", app.status);
         let grown = [
             Message::Coats(crate::message::CoatsMessage::Spongechop),
-            Message::MaskAmountChanged(1.0),
-            Message::MaskAmountReleased,
-            Message::BodyDuplicated,
+            Message::Mask(MaskMessage::AmountChanged(1.0)),
+            Message::Mask(MaskMessage::AmountReleased),
+            Message::Outliner(OutlinerMessage::Duplicated),
         ];
         for message in grown {
             let before = app.charged();
             update(&mut app, message.clone());
             land_what_was_begun(&mut app);
             assert!(!app.status.contains("ceiling"), "{message:?}: {}", app.status);
-            if !matches!(message, Message::MaskAmountChanged(_) | Message::MaskAmountReleased) {
+            if !matches!(
+                message,
+                Message::Mask(MaskMessage::AmountChanged(_))
+                    | Message::Mask(MaskMessage::AmountReleased)
+            ) {
                 assert!(app.charged() > before, "{message:?} added nothing: {}", app.status);
             }
         }

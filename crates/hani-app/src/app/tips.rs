@@ -17,7 +17,8 @@ use hani_core::FalloffCurve;
 use hani_core::paint::catch::Foam;
 use hani_core::paint::layers::Blend;
 
-use crate::message::{ExportFormat, MaskGenerator, PaintMode, PaintTouch};
+use crate::app::{ExportFormat, MaskGenerator};
+use crate::message::{PaintMode, PaintTouch};
 
 pub(super) fn paint_mode(mode: PaintMode) -> &'static str {
     match mode {
@@ -183,6 +184,7 @@ pub(super) fn finish(finish: hani_core::paint::Finish) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{ExportFormat, MaskGenerator};
 
     /// Every tip is one line a tooltip can carry, in the house's style.
     #[test]

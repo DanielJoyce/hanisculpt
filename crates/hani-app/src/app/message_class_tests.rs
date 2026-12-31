@@ -32,14 +32,13 @@
 use super::*;
 use crate::message::{
     AddMessage, AfterFetch, AirbrushMessage, AutosaveMessage, CeilingMessage, CoatsMessage,
-    ConfirmChoice, CoresMessage, DecalMessage, DeformMessage, DesignerMessage, DockTab,
-    DockWidthMessage, ExportDetail, ExportFormat, FacingMessage, FormMessage, HelpMessage,
-    HollowMessage, ImportPayload, KeepMessage, KeySetting, LayersMessage, LensMessage, MapsMessage,
-    MaskGenerator, MeasureMessage, ModelsMessage, NavigationMessage, OverhangMessage, PaintTouch,
-    PaintingMessage, PanelSection, PenMessage, PointerButton, PointerEvent, RackMessage, Rail,
-    ReferenceMessage, RevolveMessage, RingMessage, ScaleMessage, ShelfMessage, SketchMessage,
-    SmoothBodyMessage, SnipMessage, SpaceMouseSetting, StudioMessage, TopMenu, TouchPhase,
-    TouchSetting, TurnMessage, WaitChoice, WindowMessage, WorkbenchMessage, Workspace,
+    CoresMessage, DecalMessage, DeformMessage, DesignerMessage, DockTab, DockWidthMessage,
+    FacingMessage, FormMessage, HelpMessage, HollowMessage, KeepMessage, KeySetting, LayersMessage,
+    LensMessage, MapsMessage, MeasureMessage, ModelsMessage, NavigationMessage, OverhangMessage,
+    PaintTouch, PaintingMessage, PanelSection, PenMessage, PointerButton, PointerEvent,
+    RackMessage, Rail, ReferenceMessage, RevolveMessage, RingMessage, ScaleMessage, ShelfMessage,
+    SketchMessage, SmoothBodyMessage, SnipMessage, SpaceMouseSetting, StudioMessage, TopMenu,
+    TouchPhase, TouchSetting, TurnMessage, WindowMessage, WorkbenchMessage, Workspace,
 };
 use iced::Vector;
 
@@ -240,16 +239,16 @@ walk! {
     Message::ResetPressurePeak => Message::ResetPressurePeak,
     Message::Undo => Message::Undo,
     Message::Redo => Message::Redo,
-    Message::ResetSphere => Message::ResetSphere,
-    Message::Export(_) => Message::Export(ExportFormat::Stl),
-    Message::NewSculpt => Message::NewSculpt,
-    Message::OpenRequested => Message::OpenRequested,
-    Message::OpenChosen(_) => Message::OpenChosen(None),
-    Message::OpenRecent(_) => Message::OpenRecent(std::path::PathBuf::new()),
-    Message::RecentCleared => Message::RecentCleared,
-    Message::RecentForgotten(_) => Message::RecentForgotten(std::path::PathBuf::new()),
-    Message::RecoverAutosave => Message::RecoverAutosave,
-    Message::DiscardAutosave => Message::DiscardAutosave,
+    Message::Document(DocumentMessage::ResetSphere) => Message::Document(DocumentMessage::ResetSphere),
+    Message::Export(ExportMessage::Pressed(_)) => Message::Export(ExportMessage::Pressed(ExportFormat::Stl)),
+    Message::Document(DocumentMessage::NewSculpt) => Message::Document(DocumentMessage::NewSculpt),
+    Message::Document(DocumentMessage::OpenRequested) => Message::Document(DocumentMessage::OpenRequested),
+    Message::Document(DocumentMessage::OpenChosen(_)) => Message::Document(DocumentMessage::OpenChosen(None)),
+    Message::Document(DocumentMessage::OpenRecent(_)) => Message::Document(DocumentMessage::OpenRecent(std::path::PathBuf::new())),
+    Message::Document(DocumentMessage::RecentCleared) => Message::Document(DocumentMessage::RecentCleared),
+    Message::Document(DocumentMessage::RecentForgotten(_)) => Message::Document(DocumentMessage::RecentForgotten(std::path::PathBuf::new())),
+    Message::Document(DocumentMessage::RecoverAutosave) => Message::Document(DocumentMessage::RecoverAutosave),
+    Message::Document(DocumentMessage::DiscardAutosave) => Message::Document(DocumentMessage::DiscardAutosave),
     Message::WelcomeOpened => Message::WelcomeOpened,
     Message::WelcomeClosed => Message::WelcomeClosed,
     Message::UpdateChecked(_) => Message::UpdateChecked(None),
@@ -266,74 +265,74 @@ walk! {
     Message::UpdateCheckSet(_) => Message::UpdateCheckSet(true),
     Message::LinkOpened(_) => Message::LinkOpened(String::new()),
     Message::WelcomeOnStartupSet(_) => Message::WelcomeOnStartupSet(true),
-    Message::ImportRequested => Message::ImportRequested,
-    Message::ImportChosen(_) => Message::ImportChosen(None),
-    Message::ImportLoaded(_) => Message::ImportLoaded(ImportPayload::new(Err(
+    Message::Document(DocumentMessage::ImportRequested) => Message::Document(DocumentMessage::ImportRequested),
+    Message::Document(DocumentMessage::ImportChosen(_)) => Message::Document(DocumentMessage::ImportChosen(None)),
+    Message::Document(DocumentMessage::ImportLoaded(_)) => Message::Document(DocumentMessage::ImportLoaded(ImportPayload::new(Err(
         hani_core::import::ImportError::Empty,
-    ))),
-    Message::SaveRequested => Message::SaveRequested,
-    Message::SaveAsRequested => Message::SaveAsRequested,
-    Message::SaveChosen(_) => Message::SaveChosen(None),
-    Message::SaveAnswered => Message::SaveAnswered,
-    Message::ExportRequested(_) => Message::ExportRequested(ExportFormat::Stl),
-    Message::ExportChosen(..) => Message::ExportChosen(ExportFormat::Stl, None),
-    Message::FitTestRequested => Message::FitTestRequested,
-    Message::FitTestChosen(_) => Message::FitTestChosen(None),
+    )))),
+    Message::Save(SaveMessage::Requested) => Message::Save(SaveMessage::Requested),
+    Message::Save(SaveMessage::AsRequested) => Message::Save(SaveMessage::AsRequested),
+    Message::Save(SaveMessage::Chosen(_)) => Message::Save(SaveMessage::Chosen(None)),
+    Message::Save(SaveMessage::Answered) => Message::Save(SaveMessage::Answered),
+    Message::Export(ExportMessage::Requested(_)) => Message::Export(ExportMessage::Requested(ExportFormat::Stl)),
+    Message::Export(ExportMessage::Chosen(..)) => Message::Export(ExportMessage::Chosen(ExportFormat::Stl, None)),
+    Message::FitTest(FitTestMessage::Requested) => Message::FitTest(FitTestMessage::Requested),
+    Message::FitTest(FitTestMessage::Chosen(_)) => Message::FitTest(FitTestMessage::Chosen(None)),
     Message::LinkUnopened(_) => Message::LinkUnopened(String::new()),
-    Message::Resample(_) => Message::Resample(0.5),
-    Message::WorkingSize(_) => Message::WorkingSize(30.0),
-    Message::WorkingSizeSet => Message::WorkingSizeSet,
+    Message::Size(SizeMessage::Resample(_)) => Message::Size(SizeMessage::Resample(0.5)),
+    Message::Size(SizeMessage::Longest(_)) => Message::Size(SizeMessage::Longest(30.0)),
+    Message::Size(SizeMessage::LongestSet) => Message::Size(SizeMessage::LongestSet),
     Message::TitleBarDragged => Message::TitleBarDragged,
     Message::TitleBarDoubleClicked => Message::TitleBarDoubleClicked,
     Message::WindowMinimise => Message::WindowMinimise,
     Message::WindowClose => Message::WindowClose,
     Message::ResizeStarted(_) => Message::ResizeStarted(iced::window::Direction::North),
     Message::CloseRequested(_) => Message::CloseRequested(iced::window::Id::unique()),
-    Message::ConfirmAnswered(ConfirmChoice::Discard) =>
-        Message::ConfirmAnswered(ConfirmChoice::Discard),
-    Message::ConfirmAnswered(_) => Message::ConfirmAnswered(ConfirmChoice::Cancel),
-    Message::WaitAnswered(_) => Message::WaitAnswered(WaitChoice::Wait),
-    Message::SavedThenContinue(_) => Message::SavedThenContinue(None),
+    Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)) =>
+        Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)),
+    Message::Save(SaveMessage::ConfirmAnswered(_)) => Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Cancel)),
+    Message::Save(SaveMessage::WaitAnswered(_)) => Message::Save(SaveMessage::WaitAnswered(WaitChoice::Wait)),
+    Message::Save(SaveMessage::ThenContinue(_)) => Message::Save(SaveMessage::ThenContinue(None)),
     Message::SpaceMouse(_) => Message::SpaceMouse(SpaceMouseSetting::Deadzone(0.1)),
     Message::SectionToggled(_) => Message::SectionToggled(PanelSection::Bodies),
     Message::PreferencesFolded(_) => Message::PreferencesFolded(PreferencesPanel::Pen),
     Message::StatsToggled => Message::StatsToggled,
     Message::ViewRebuilt => Message::ViewRebuilt,
     Message::ToolChanged(_) => Message::ToolChanged(Tool::Sculpt),
-    Message::BodySelected(_) => Message::BodySelected(hani_core::NodeId(1)),
-    Message::BodyVisibilityToggled(_) => Message::BodyVisibilityToggled(hani_core::NodeId(1)),
-    Message::ActiveBodyVisibilityToggled => Message::ActiveBodyVisibilityToggled,
-    Message::EveryBodyShown => Message::EveryBodyShown,
-    Message::PrimitiveMenuToggled => Message::PrimitiveMenuToggled,
-    Message::PrimitiveAdded(_) => Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube),
-    Message::BodyDeleted => Message::BodyDeleted,
-    Message::BodyDeleteConfirmed => Message::BodyDeleteConfirmed,
-    Message::BodyDeleteCancelled => Message::BodyDeleteCancelled,
-    Message::BodyRenameBegan(_) => Message::BodyRenameBegan(hani_core::NodeId(1)),
-    Message::BodyRenameEdited(_) => Message::BodyRenameEdited(String::new()),
-    Message::BodyRenameSubmitted => Message::BodyRenameSubmitted,
-    Message::BodyDuplicated => Message::BodyDuplicated,
-    Message::BodyMergedDown => Message::BodyMergedDown,
-    Message::BodyMergeConfirmed => Message::BodyMergeConfirmed,
-    Message::BodyMergeCancelled => Message::BodyMergeCancelled,
-    Message::BodySplit => Message::BodySplit,
-    Message::BodySplitConfirmed => Message::BodySplitConfirmed,
-    Message::BodySplitCancelled => Message::BodySplitCancelled,
-    Message::BodyGrouped => Message::BodyGrouped,
-    Message::BodyUngrouped => Message::BodyUngrouped,
-    Message::BodyRowDragged { .. } => Message::BodyRowDragged { over: 0, fraction: 0.5 },
-    Message::FolderCollapseToggled(_) => Message::FolderCollapseToggled(hani_core::NodeId(1)),
-    Message::FolderDeleted(_) => Message::FolderDeleted(hani_core::NodeId(1)),
-    Message::SoloEntered(_) => Message::SoloEntered(hani_core::NodeId(1)),
-    Message::SoloExited => Message::SoloExited,
-    Message::ExplodeToggled => Message::ExplodeToggled,
-    Message::SoloActiveToggled => Message::SoloActiveToggled,
-    Message::OthersSeeThroughToggled => Message::OthersSeeThroughToggled,
-    Message::ThumbnailsToggled => Message::ThumbnailsToggled,
-    Message::ShowMaskToggled => Message::ShowMaskToggled,
-    Message::MaskTintChanged(_) => Message::MaskTintChanged(0.5),
-    Message::MaskPeekStarted => Message::MaskPeekStarted,
-    Message::MaskPeekEnded => Message::MaskPeekEnded,
+    Message::Outliner(OutlinerMessage::Selected(_)) => Message::Outliner(OutlinerMessage::Selected(hani_core::NodeId(1))),
+    Message::Outliner(OutlinerMessage::VisibilityToggled(_)) => Message::Outliner(OutlinerMessage::VisibilityToggled(hani_core::NodeId(1))),
+    Message::Outliner(OutlinerMessage::ActiveVisibilityToggled) => Message::Outliner(OutlinerMessage::ActiveVisibilityToggled),
+    Message::Outliner(OutlinerMessage::EveryBodyShown) => Message::Outliner(OutlinerMessage::EveryBodyShown),
+    Message::Outliner(OutlinerMessage::PrimitiveMenuToggled) => Message::Outliner(OutlinerMessage::PrimitiveMenuToggled),
+    Message::Outliner(OutlinerMessage::PrimitiveAdded(_)) => Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
+    Message::Outliner(OutlinerMessage::Deleted) => Message::Outliner(OutlinerMessage::Deleted),
+    Message::Outliner(OutlinerMessage::DeleteConfirmed) => Message::Outliner(OutlinerMessage::DeleteConfirmed),
+    Message::Outliner(OutlinerMessage::DeleteCancelled) => Message::Outliner(OutlinerMessage::DeleteCancelled),
+    Message::Outliner(OutlinerMessage::RenameBegan(_)) => Message::Outliner(OutlinerMessage::RenameBegan(hani_core::NodeId(1))),
+    Message::Outliner(OutlinerMessage::RenameEdited(_)) => Message::Outliner(OutlinerMessage::RenameEdited(String::new())),
+    Message::Outliner(OutlinerMessage::RenameSubmitted) => Message::Outliner(OutlinerMessage::RenameSubmitted),
+    Message::Outliner(OutlinerMessage::Duplicated) => Message::Outliner(OutlinerMessage::Duplicated),
+    Message::Outliner(OutlinerMessage::MergedDown) => Message::Outliner(OutlinerMessage::MergedDown),
+    Message::Outliner(OutlinerMessage::MergeConfirmed) => Message::Outliner(OutlinerMessage::MergeConfirmed),
+    Message::Outliner(OutlinerMessage::MergeCancelled) => Message::Outliner(OutlinerMessage::MergeCancelled),
+    Message::Outliner(OutlinerMessage::Split) => Message::Outliner(OutlinerMessage::Split),
+    Message::Outliner(OutlinerMessage::SplitConfirmed) => Message::Outliner(OutlinerMessage::SplitConfirmed),
+    Message::Outliner(OutlinerMessage::SplitCancelled) => Message::Outliner(OutlinerMessage::SplitCancelled),
+    Message::Outliner(OutlinerMessage::Grouped) => Message::Outliner(OutlinerMessage::Grouped),
+    Message::Outliner(OutlinerMessage::Ungrouped) => Message::Outliner(OutlinerMessage::Ungrouped),
+    Message::Outliner(OutlinerMessage::RowDragged { .. }) => Message::Outliner(OutlinerMessage::RowDragged { over: 0, fraction: 0.5 }),
+    Message::Outliner(OutlinerMessage::FolderCollapseToggled(_)) => Message::Outliner(OutlinerMessage::FolderCollapseToggled(hani_core::NodeId(1))),
+    Message::Outliner(OutlinerMessage::FolderDeleted(_)) => Message::Outliner(OutlinerMessage::FolderDeleted(hani_core::NodeId(1))),
+    Message::Outliner(OutlinerMessage::SoloEntered(_)) => Message::Outliner(OutlinerMessage::SoloEntered(hani_core::NodeId(1))),
+    Message::Outliner(OutlinerMessage::SoloExited) => Message::Outliner(OutlinerMessage::SoloExited),
+    Message::Explode(ExplodeMessage::Toggled) => Message::Explode(ExplodeMessage::Toggled),
+    Message::Explode(ExplodeMessage::SoloActiveToggled) => Message::Explode(ExplodeMessage::SoloActiveToggled),
+    Message::Explode(ExplodeMessage::OthersSeeThroughToggled) => Message::Explode(ExplodeMessage::OthersSeeThroughToggled),
+    Message::Outliner(OutlinerMessage::ThumbnailsToggled) => Message::Outliner(OutlinerMessage::ThumbnailsToggled),
+    Message::Mask(MaskMessage::ShownToggled) => Message::Mask(MaskMessage::ShownToggled),
+    Message::Mask(MaskMessage::TintChanged(_)) => Message::Mask(MaskMessage::TintChanged(0.5)),
+    Message::Mask(MaskMessage::PeekStarted) => Message::Mask(MaskMessage::PeekStarted),
+    Message::Mask(MaskMessage::PeekEnded) => Message::Mask(MaskMessage::PeekEnded),
     Message::Studio(StudioMessage::BrushImported(_)) =>
         Message::Studio(StudioMessage::BrushImported(None)),
     Message::Studio(StudioMessage::StampImageLoaded(_)) =>
@@ -375,7 +374,7 @@ walk! {
     Message::FlatPaintToggled => Message::FlatPaintToggled,
     Message::ShowPaintToggled => Message::ShowPaintToggled,
     Message::ShowCavityToggled => Message::ShowCavityToggled,
-    Message::ExportDetailChanged(_) => Message::ExportDetailChanged(ExportDetail::Full),
+    Message::Export(ExportMessage::DetailChanged(_)) => Message::Export(ExportMessage::DetailChanged(ExportDetail::Full)),
     Message::KeySettingChanged(_) => Message::KeySettingChanged(KeySetting::Radius(1.0)),
     Message::Overhang(_) => Message::Overhang(OverhangMessage::Shown(true)),
     Message::Painting(_) => Message::Painting(PaintingMessage::Colour([1, 2, 3])),
@@ -393,17 +392,17 @@ walk! {
     Message::PaintTouchChosen(_) => Message::PaintTouchChosen(PaintTouch::Loaded),
     Message::PaintTouchChanged(_) => Message::PaintTouchChanged(TouchSetting::DryCatch(0.5)),
     Message::CameraFramedOnActive => Message::CameraFramedOnActive,
-    Message::MaskCleared => Message::MaskCleared,
-    Message::MaskInverted => Message::MaskInverted,
-    Message::MaskAllApplied => Message::MaskAllApplied,
-    Message::MaskFilterChosen(_) => Message::MaskFilterChosen(hani_core::MaskFilter::Blur),
-    Message::MaskAmountChanged(_) => Message::MaskAmountChanged(0.5),
-    Message::MaskAmountReleased => Message::MaskAmountReleased,
+    Message::Mask(MaskMessage::Cleared) => Message::Mask(MaskMessage::Cleared),
+    Message::Mask(MaskMessage::Inverted) => Message::Mask(MaskMessage::Inverted),
+    Message::Mask(MaskMessage::AllApplied) => Message::Mask(MaskMessage::AllApplied),
+    Message::Mask(MaskMessage::FilterChosen(_)) => Message::Mask(MaskMessage::FilterChosen(hani_core::MaskFilter::Blur)),
+    Message::Mask(MaskMessage::AmountChanged(_)) => Message::Mask(MaskMessage::AmountChanged(0.5)),
+    Message::Mask(MaskMessage::AmountReleased) => Message::Mask(MaskMessage::AmountReleased),
     Message::ToolNumberReleased => Message::ToolNumberReleased,
-    Message::MaskGenerated(_) => Message::MaskGenerated(MaskGenerator::Cavity),
-    Message::MaskFeatureChanged(_) => Message::MaskFeatureChanged(1.0),
-    Message::MaskThicknessChanged(_) => Message::MaskThicknessChanged(1.0),
-    Message::BodySplitMasked => Message::BodySplitMasked,
+    Message::Mask(MaskMessage::Generated(_)) => Message::Mask(MaskMessage::Generated(MaskGenerator::Cavity)),
+    Message::Mask(MaskMessage::FeatureChanged(_)) => Message::Mask(MaskMessage::FeatureChanged(1.0)),
+    Message::Mask(MaskMessage::ThicknessChanged(_)) => Message::Mask(MaskMessage::ThicknessChanged(1.0)),
+    Message::Mask(MaskMessage::SplitOff) => Message::Mask(MaskMessage::SplitOff),
 }
 
 /// Each message of the walk matches the pattern it was given with, so
@@ -441,10 +440,10 @@ fn what_keeps_the_gizmo_armed() {
                 | Message::KeyPressed { .. }
                 | Message::ToolChanged(_)
                 | Message::SizingEnded(_)
-                | Message::MaskPeekEnded
+                | Message::Mask(MaskMessage::PeekEnded)
                 | Message::CameraFramedOnActive
                 | Message::Lens(_)
-                | Message::SaveAnswered
+                | Message::Save(SaveMessage::Answered)
                 | Message::Shelf(ShelfMessage::Saved { .. })
         )
     });
@@ -456,10 +455,10 @@ fn what_dismisses_the_welcome() {
         matches!(
             message,
             Message::WelcomeClosed
-                | Message::NewSculpt
-                | Message::OpenRequested
-                | Message::ImportRequested
-                | Message::OpenRecent(_)
+                | Message::Document(DocumentMessage::NewSculpt)
+                | Message::Document(DocumentMessage::OpenRequested)
+                | Message::Document(DocumentMessage::ImportRequested)
+                | Message::Document(DocumentMessage::OpenRecent(_))
                 | Message::Shelf(ShelfMessage::Opened)
         )
     });
@@ -470,15 +469,15 @@ fn what_closes_the_file_menu() {
     pin("closes_the_file_menu", closes_the_file_menu, |message| {
         matches!(
             message,
-            Message::NewSculpt
-                | Message::OpenRequested
-                | Message::ImportRequested
-                | Message::OpenRecent(_)
-                | Message::RecoverAutosave
-                | Message::DiscardAutosave
-                | Message::SaveRequested
-                | Message::SaveAsRequested
-                | Message::ExportRequested(_)
+            Message::Document(DocumentMessage::NewSculpt)
+                | Message::Document(DocumentMessage::OpenRequested)
+                | Message::Document(DocumentMessage::ImportRequested)
+                | Message::Document(DocumentMessage::OpenRecent(_))
+                | Message::Document(DocumentMessage::RecoverAutosave)
+                | Message::Document(DocumentMessage::DiscardAutosave)
+                | Message::Save(SaveMessage::Requested)
+                | Message::Save(SaveMessage::AsRequested)
+                | Message::Export(ExportMessage::Requested(_))
                 | Message::OpenInSlicer
                 | Message::PrinterChecked
                 | Message::Shelf(ShelfMessage::ToComputer)
@@ -491,11 +490,11 @@ fn what_keeps_the_rename_open() {
     pin("keeps_the_rename_open", keeps_the_rename_open, |message| {
         matches!(
             message,
-            Message::BodyRenameEdited(_)
+            Message::Outliner(OutlinerMessage::RenameEdited(_))
                 | Message::KeyPressed { .. }
                 | Message::SizingEnded(_)
-                | Message::MaskPeekEnded
-                | Message::SaveAnswered
+                | Message::Mask(MaskMessage::PeekEnded)
+                | Message::Save(SaveMessage::Answered)
                 | Message::Shelf(ShelfMessage::Saved { .. })
                 | Message::Frame
                 | Message::Pointer(
@@ -563,15 +562,15 @@ fn what_is_done_by_a_person() {
                     | Message::PaletteSynced(_)
                     | Message::UpdateDownloaded(_)
                     | Message::UpdateInstalled(..)
-                    | Message::FitTestChosen(_)
+                    | Message::FitTest(FitTestMessage::Chosen(_))
                     | Message::LinkUnopened(_)
-                    | Message::SaveChosen(_)
-                    | Message::SaveAnswered
-                    | Message::SavedThenContinue(_)
-                    | Message::OpenChosen(_)
-                    | Message::ImportChosen(_)
-                    | Message::ImportLoaded(_)
-                    | Message::ExportChosen(..)
+                    | Message::Save(SaveMessage::Chosen(_))
+                    | Message::Save(SaveMessage::Answered)
+                    | Message::Save(SaveMessage::ThenContinue(_))
+                    | Message::Document(DocumentMessage::OpenChosen(_))
+                    | Message::Document(DocumentMessage::ImportChosen(_))
+                    | Message::Document(DocumentMessage::ImportLoaded(_))
+                    | Message::Export(ExportMessage::Chosen(..))
                     | Message::Cores(CoresMessage::Measured(_))
                     | Message::Studio(
                         StudioMessage::BrushImported(_) | StudioMessage::StampImageLoaded(_)
@@ -655,7 +654,7 @@ fn what_lets_rows_wait() {
         matches!(
             message,
             Message::Frame
-                | Message::SaveAnswered
+                | Message::Save(SaveMessage::Answered)
                 | Message::Shelf(ShelfMessage::Saved { .. })
                 | Message::Wake
                 | Message::CardLost
@@ -706,7 +705,7 @@ fn what_lets_stamps_wait() {
             message,
             Message::Frame
                 | Message::PenSample(_)
-                | Message::SaveAnswered
+                | Message::Save(SaveMessage::Answered)
                 | Message::Shelf(ShelfMessage::Saved { .. })
                 | Message::Pointer(
                     PointerEvent::Moved { .. }
@@ -723,7 +722,9 @@ fn what_reads_the_films() {
     pin("reads_the_films", shape_reading::reads_the_films, |message| {
         matches!(
             message,
-            Message::ExportRequested(_) | Message::ExportChosen(..) | Message::OpenInSlicer
+            Message::Export(ExportMessage::Requested(_))
+                | Message::Export(ExportMessage::Chosen(..))
+                | Message::OpenInSlicer
         )
     });
 }
@@ -733,27 +734,27 @@ fn what_leaves_the_bench() {
     pin("leaves_the_bench", workbench::leaves_the_bench, |message| {
         matches!(
             message,
-            Message::SaveRequested
-                | Message::SaveAsRequested
-                | Message::SaveChosen(_)
-                | Message::SavedThenContinue(_)
-                | Message::ExportRequested(_)
-                | Message::ExportChosen(..)
-                | Message::Export(_)
+            Message::Save(SaveMessage::Requested)
+                | Message::Save(SaveMessage::AsRequested)
+                | Message::Save(SaveMessage::Chosen(_))
+                | Message::Save(SaveMessage::ThenContinue(_))
+                | Message::Export(ExportMessage::Requested(_))
+                | Message::Export(ExportMessage::Chosen(..))
+                | Message::Export(ExportMessage::Pressed(_))
                 | Message::OpenInSlicer
-                | Message::FitTestRequested
-                | Message::NewSculpt
-                | Message::ResetSphere
-                | Message::OpenRequested
-                | Message::OpenChosen(_)
-                | Message::OpenRecent(_)
-                | Message::ImportRequested
-                | Message::ImportChosen(_)
-                | Message::ImportLoaded(_)
+                | Message::FitTest(FitTestMessage::Requested)
+                | Message::Document(DocumentMessage::NewSculpt)
+                | Message::Document(DocumentMessage::ResetSphere)
+                | Message::Document(DocumentMessage::OpenRequested)
+                | Message::Document(DocumentMessage::OpenChosen(_))
+                | Message::Document(DocumentMessage::OpenRecent(_))
+                | Message::Document(DocumentMessage::ImportRequested)
+                | Message::Document(DocumentMessage::ImportChosen(_))
+                | Message::Document(DocumentMessage::ImportLoaded(_))
                 | Message::UpdateInstalled(_, Ok(_))
                 | Message::WindowClose
                 | Message::CloseRequested(_)
-                | Message::RecoverAutosave
+                | Message::Document(DocumentMessage::RecoverAutosave)
                 | Message::UpdateInstallRequested(_)
                 | Message::Shelf(
                     ShelfMessage::Opened
@@ -788,17 +789,17 @@ fn what_waits_for_a_save() {
     pin("waits_for_a_save", saving::waits_for_a_save, |message| {
         matches!(
             message,
-            Message::NewSculpt
-                | Message::ResetSphere
-                | Message::OpenRequested
-                | Message::OpenRecent(_)
-                | Message::OpenChosen(_)
-                | Message::ImportRequested
-                | Message::ImportLoaded(_)
-                | Message::RecoverAutosave
-                | Message::DiscardAutosave
+            Message::Document(DocumentMessage::NewSculpt)
+                | Message::Document(DocumentMessage::ResetSphere)
+                | Message::Document(DocumentMessage::OpenRequested)
+                | Message::Document(DocumentMessage::OpenRecent(_))
+                | Message::Document(DocumentMessage::OpenChosen(_))
+                | Message::Document(DocumentMessage::ImportRequested)
+                | Message::Document(DocumentMessage::ImportLoaded(_))
+                | Message::Document(DocumentMessage::RecoverAutosave)
+                | Message::Document(DocumentMessage::DiscardAutosave)
                 | Message::CloseRequested(_)
-                | Message::ConfirmAnswered(ConfirmChoice::Discard)
+                | Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard))
                 | Message::UpdateInstallRequested(_)
                 | Message::UpdateInstalled(_, Ok(_))
                 | Message::Shelf(
@@ -830,8 +831,8 @@ fn what_a_stroke_goes_on_past() {
                 | Message::BrushRadiusChanged(_)
                 | Message::BrushStrengthChanged(_)
                 | Message::SymmetryAxisToggled(_)
-                | Message::MaskPeekStarted
-                | Message::MaskPeekEnded
+                | Message::Mask(MaskMessage::PeekStarted)
+                | Message::Mask(MaskMessage::PeekEnded)
                 | Message::Lens(_)
                 | Message::CameraFramedOnActive
                 | Message::Turn(_)
@@ -848,10 +849,10 @@ fn what_a_stroke_goes_on_past() {
                 | Message::PrinterAnswered(_)
                 | Message::PaletteSynced(_)
                 | Message::UpdateChecked(_)
-                | Message::SaveAnswered
+                | Message::Save(SaveMessage::Answered)
                 | Message::UpdateInstalled(..)
                 | Message::UpdateDownloaded(_)
-                | Message::FitTestChosen(_)
+                | Message::FitTest(FitTestMessage::Chosen(_))
                 | Message::LinkUnopened(_)
                 | Message::Reference(ReferenceMessage::Loaded(..))
                 | Message::Cores(CoresMessage::Measured(_))

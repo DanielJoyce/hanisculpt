@@ -298,7 +298,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::PendingAction;
+    use crate::app::{DocumentMessage, OutlinerMessage, PendingAction, SaveMessage};
     use crate::message::{PointerButton, PointerEvent, ShelfMessage, StudioMessage};
 
     const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
@@ -354,7 +354,7 @@ mod tests {
     fn at_work() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         stroke(&mut app);
-        update(&mut app, Message::BodyDuplicated);
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
         update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Clay));
         stroke(&mut app);
         app.camera.orbit_radians(glam::Vec2::new(0.4, 0.2));
@@ -509,16 +509,18 @@ mod tests {
     #[test]
     fn keeping_the_document_leaves_the_workbench_first() {
         for message in [
-            Message::SaveRequested,
-            Message::SaveAsRequested,
-            Message::NewSculpt,
-            Message::OpenRequested,
-            Message::ImportRequested,
+            Message::Save(SaveMessage::Requested),
+            Message::Save(SaveMessage::AsRequested),
+            Message::Document(DocumentMessage::NewSculpt),
+            Message::Document(DocumentMessage::OpenRequested),
+            Message::Document(DocumentMessage::ImportRequested),
             Message::WindowClose,
         ] {
             assert!(leaves_the_bench(&message), "{message:?}");
         }
-        for message in [Message::Undo, Message::Frame, Message::BodyDuplicated] {
+        for message in
+            [Message::Undo, Message::Frame, Message::Outliner(OutlinerMessage::Duplicated)]
+        {
             assert!(!leaves_the_bench(&message), "{message:?}");
         }
         let mut app = at_work();
@@ -527,7 +529,7 @@ mod tests {
         stroke(&mut app);
         // The dialog this asks for is never answered here: what matters
         // is what it would have been asked about.
-        update(&mut app, Message::SaveAsRequested);
+        update(&mut app, Message::Save(SaveMessage::AsRequested));
         assert!(
             !app.on_the_bench(),
             "a save was begun with the test piece in the document's place"
@@ -573,7 +575,7 @@ mod tests {
     fn what_would_lose_the_model_asks_about_the_model() {
         let window = iced::window::Id::unique();
         for (message, asked) in [
-            (Message::RecoverAutosave, PendingAction::RecoverAutosave),
+            (Message::Document(DocumentMessage::RecoverAutosave), PendingAction::RecoverAutosave),
             (Message::UpdateInstallRequested(window), PendingAction::Restart(window)),
             (
                 Message::Shelf(ShelfMessage::Open("kept".to_string())),
@@ -619,7 +621,7 @@ mod tests {
         let written = scratch.places().data_file("figure.hani").expect("a data folder");
         std::fs::create_dir_all(written.parent().expect("a folder")).expect("a data folder");
         let mut app = crate::app::test_support::app_over(scratch.places());
-        update(&mut app, Message::BodyDuplicated);
+        update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
         app.project_path = Some(std::path::PathBuf::from("figure.hani"));
         let before = fields(&app);
         update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
@@ -645,7 +647,7 @@ mod tests {
         update(&mut app, Message::Painting(PaintingMessage::FillLike(255)));
         stroke(&mut app);
         let body = app.doc.active();
-        update(&mut app, Message::BodyVisibilityToggled(body));
+        update(&mut app, Message::Outliner(OutlinerMessage::VisibilityToggled(body)));
         set_relief_in_background(true);
         let wash = hani_core::paint::layers::Blend::Wash;
         update(&mut app, Message::Layers(LayersMessage::Blended(1, wash)));
