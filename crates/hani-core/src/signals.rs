@@ -73,6 +73,29 @@ use crate::brick::{APRON_DIM, APRON_VOXELS, BrickCoord, NARROW_BAND, apron_index
 use crate::mesh::{self, BrickMesh, MeshScratch, within_cells};
 use crate::volume::{Held, Near, Volume};
 
+/// The feature size that is a full crease, in millimetres: what the view draws
+/// fully dark, and what a Fill that stops at creases stops at first.
+///
+/// A size and not a curvature, for the reason the cavity MASK's slider is one:
+/// it means the same thing at every voxel size. Narrower features than this
+/// saturate; broader ones fade in proportion, so a fold four times as wide is
+/// drawn a quarter as dark. One millimetre is about the finest thing a
+/// filament printer resolves, which makes "drawn fully dark" and "will be a
+/// real crease in the print" roughly the same statement.
+const CREASE_MM: f32 = 1.0;
+
+/// How many units of the crease signal a full crease is, at `voxel_size`
+/// millimetres a voxel.
+///
+/// A feature `w` voxels across reads a curvature of `4 / w`, so `w / 4` brings
+/// one of exactly that size to a full crease, and one twice as broad to half
+/// of one. The voxel size is in the ratio, so the same model at a finer voxel
+/// has the same creases.
+#[contracts::debug_requires(voxel_size > 0.0)]
+pub fn crease_gain(voxel_size: f32) -> f32 {
+    CREASE_MM / voxel_size / 4.0
+}
+
 /// The largest curvature the byte can carry, in 1/voxel.
 ///
 /// A sphere of radius `R` voxels reads `2 / R`, so this is a feature two
@@ -413,6 +436,17 @@ mod tests {
                 (!mesh.is_empty()).then_some((coord, mesh))
             })
             .collect()
+    }
+
+    /// A ridge as broad as a crease is a full one at any voxel size, and one
+    /// twice as broad half of one: what a crease's size in millimetres means.
+    #[test]
+    fn a_crease_of_the_size_is_a_full_one_at_any_voxel_size() {
+        for voxel_size in [0.05, 0.25, 1.0] {
+            let of_width = |mm: f32| 4.0 / (mm / voxel_size) * crease_gain(voxel_size);
+            assert!((of_width(CREASE_MM) - 1.0).abs() < 1e-5, "at {voxel_size}");
+            assert!((of_width(CREASE_MM * 2.0) - 0.5).abs() < 1e-5, "at {voxel_size}");
+        }
     }
 
     /// Mean decoded cavity over the vertices within `reach` of the fixtures'

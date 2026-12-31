@@ -937,18 +937,13 @@ fn name_bytes(name: &str) -> [u8; MAX_NAME_BYTES] {
 /// multi-byte sequence writes bytes that are not UTF-8; the reader then
 /// correctly repairs the name to `Body {n}`, and the user silently loses a name
 /// this build wrote itself -- a name of eleven three-byte characters would come
-/// back as "Body 1" rather than as ten of them. `is_char_boundary(0)` is true,
-/// so the walk back always terminates.
+/// back as "Body 1" rather than as ten of them.
 ///
 /// Borrowing rather than returning a `String`, because the common case by far
 /// is a name that already fits and allocating for it would be a copy per
 /// keystroke of a field that is edited one keystroke at a time.
 pub fn name_that_fits(name: &str) -> &str {
-    let mut end = name.len().min(MAX_NAME_BYTES);
-    while !name.is_char_boundary(end) {
-        end -= 1;
-    }
-    &name[..end]
+    crate::cut_text::cut_to(name, MAX_NAME_BYTES)
 }
 
 /// Read a sculpt.

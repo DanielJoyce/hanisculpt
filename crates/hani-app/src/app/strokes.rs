@@ -1046,8 +1046,8 @@ mod paint_brush_tests {
         assert_eq!(view.strength, CAVITY_STRENGTH, "the toggle did not reach the shared frame");
         assert_eq!(
             view.gain,
-            CAVITY_FEATURE_MM / app.doc.voxel_size() / 4.0,
-            "the gain is not the feature size over the voxel size"
+            hani_core::signals::crease_gain(app.doc.voxel_size()),
+            "the gain is not that of the document's voxel size"
         );
         let published_on = app.shared.pending_cavity_for_tests();
         let fresh = &published_on[published_off.len()..];

@@ -7932,6 +7932,38 @@ could be told from the noise.
 shows nothing meanwhile, as before. Asking ahead for the chunks round the ring
 would hide most of that, for work that is often thrown away.
 
+### A coat that reads the relief (2026-12-31, issue 449)
+
+Not a change made for speed. A spongechop kept out of a crease by the field's bend
+at a voxel. It reads the crease a wash pools by now, so it wants the relief of the
+whole body, which on a body nobody has painted a wash on is not there. It is
+therefore laid beside the window, on a copy of the body, and is told and can be
+stopped as the other long work is; the relief hears a stop between two of its floods.
+
+The rest went the other way: a coat gathered the surface of every voxel of a brick,
+on one core, and then laid. It lays as it walks now (`edit_paint_by_slope`), 64
+bricks at once across the cores. `examples/coat_costs.rs`, a ball of 30 mm, four
+threads, the least of three, with another build running beside it (load 3.4 to 6.5);
+the range is of three runs:
+
+| ms | 0.25 mm, before | after | 0.1 mm, before | after |
+|---|---:|---:|---:|---:|
+| Base coat | 145 to 155 | 15 to 42 | 902 to 956 | 96 to 226 |
+| Zenithal | 185 to 200 | 34 to 76 | 1165 to 1227 | 218 to 486 |
+| Spongechop, the shape read | 664 to 693 | 209 to 438 | 4046 (one run) | 1218 to 2754 |
+| Spongechop, the shape not read | 659 to 699 | 1388 to 2063 | 3979 to 4297 | 6696 to 6725 |
+
+All of a row's "before" held the window. After, the first two still do and the
+spongechop does not. What the frame that puts the coated body in place takes was not
+measured.
+
+**One walk over the voxels that hold paint** (`each_paintable`, `paint/field.rs`) in
+place of the airbrush's, the decals' and Smooth's own. One of each on a ball of 15 mm
+at 0.1 mm, the least of 25, in turn, twice at a load of 3.7: a spray of 8 mm 9.3 to
+9.5 ms before and 9.5 after, a decal of 14 mm 11.8 and 12.3 to 12.5, Smooth at 7 mm
+7.3 to 7.5 and 6.5 to 6.7. Two more turns of each at a busier moment lay on both
+sides of each other. The probe is not kept.
+
 ### Films right in the first picture of a model opened (2026-12-26, issue 800)
 
 A wash, a glaze or a contrast pools by the relief, which was asked for by the

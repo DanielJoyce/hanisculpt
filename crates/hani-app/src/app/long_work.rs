@@ -6,8 +6,8 @@
 //! It is what the whole-body Smooth had of its own (`app/smooth_body.rs`),
 //! taken out of it for whatever else holds the window: the rebuild at another
 //! voxel size (`app/working_size.rs`), the merge (`app/outliner.rs`), the cuts
-//! (`app/cutting.rs`), the revolve (`app/revolve.rs`) and what takes a body
-//! apart (`app/apart.rs`).
+//! (`app/cutting.rs`), the revolve (`app/revolve.rs`), what takes a body
+//! apart (`app/apart.rs`) and the coat that reads the shape (`app/coats.rs`).
 //!
 //! # What a user of it does
 //!

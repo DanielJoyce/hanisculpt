@@ -101,6 +101,7 @@ fn goes_through(mut app: Hani, what: &str, messages: &[Message]) {
     let before = kept(&app);
     for message in messages {
         update(&mut app, message.clone());
+        land_what_was_begun(&mut app);
     }
     let after = kept(&app);
     assert!(!app.status.starts_with("no room"), "{what} was refused: {}", app.status);
@@ -391,6 +392,7 @@ fn every_coat_is_asked_what_it_adds() {
             let asked = app.doc.active_volume().paint_growth(&app.coat_change(&coat));
             let before = charged(&app);
             app.apply_coat(coat);
+            land_what_was_begun(&mut app);
             assert!(app.status.starts_with("laid a "), "{message:?} {pass}: {}", app.status);
             let added = charged(&app) - before;
             let what = format!("{message:?} {setup:?} {pass}: asked {asked}, added {added}");

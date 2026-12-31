@@ -1660,11 +1660,16 @@ take the colour in hand when pressed, so they come from the rack.
   (a full coat), "middle" and "light" (sponged), and "contrast" with the
   Contrast blend if the box is ticked. A point's weight is 0.45 of how
   much it faces the light, 0.3 of how high it stands along the light over
-  the body's reach, and 0.25 of how far out of a crease it is (from the
-  field's Laplacian). The middle covers a share rising over weights 0.3
+  the body's reach, and 0.25 of how far out of a crease it is: the
+  crease a wash pools by (`crease_of` in `paint/occlusion.rs`), at the
+  body's own *Pooling* and *Pooling reach*, and until 2026-12-31 the
+  field's Laplacian at the voxel (issue 449). It reads the shape of the
+  whole body, so it is laid beside the window, on a copy that takes the
+  body's place. The middle covers a share rising over weights 0.3
   to 0.6, the light over 0.6 to 0.85, each thresholded on the sponge's
   own speck noise with a soft rim, so the gradient is broken as a sponge
-  leaves it. The sponge in hand is the one used. Each press is a new
+  leaves it. Of the sponge in hand it takes the speck's size and the foam;
+  how much is covered and where is the coat's own. Each press is a new
   speckle.
 
 Every coat respects the mask, and is one undo.
@@ -1783,10 +1788,11 @@ and that metallics did not look metallic.
 
 **Pooling by occlusion** (`paint/occlusion.rs`). A Wash or Contrast layer
 pooled by the field's Laplacian at a voxel, which sees a crease a voxel
-or two wide. Now it pools by how shut in the surface is: six rays from
+or two wide. From then until the rolling ball (2026-11-28, below) it
+pooled by how shut in the surface is: six rays from
 just off the surface across the hemisphere it faces, stepped out at 0.5,
 1, 2 and 4 mm, a ray that meets solid counting the more the nearer. The
-Laplacian is kept for an edge, which the occlusion cannot tell from a
+Laplacian was kept for an edge, which the occlusion cannot tell from a
 flat. It is worked out only where a pooling layer has paint, when the
 stack is put together. A test: a dark wash over a light coat on two balls
 side by side is seen darker where they meet than on top.

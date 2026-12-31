@@ -885,6 +885,12 @@ impl Volume {
         crate::brush::facing::Slope::new(&self.bricks, field, voxel, index).read()
     }
 
+    /// The bricks of the field, for a walk that reads it a brick at a time
+    /// (`paint::field::each_paintable`).
+    pub(crate) fn bricks(&self) -> &FxHashMap<BrickCoord, Brick> {
+        &self.bricks
+    }
+
     /// What an edit of the paint needs of a volume, borrowed apart: the
     /// field's bricks to say which voxels are surface, the mask, the paint,
     /// and the open stroke's record of it. For `paint/field.rs`, which is

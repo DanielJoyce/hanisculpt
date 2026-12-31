@@ -68,15 +68,10 @@ impl Hani {
             flat: self.flat_paint,
             sparkle: self.painting.sparkle,
         });
-        // The gain is what makes the setting a size in millimetres: a feature
-        // `w` voxels across reads a curvature of `4 / w`, so `w / 4` brings a
-        // feature of exactly that size to a full crease, and one twice as
-        // broad to half of one. The document's voxel size is in the ratio, so
-        // the same model at a finer voxel draws the same creases.
         let overhang = self.overhang_view();
         self.shared.set_cavity_view(crate::viewport::CavityView {
             strength: if self.show_cavity { CAVITY_STRENGTH } else { 0.0 },
-            gain: CAVITY_FEATURE_MM / self.doc.voxel_size() / 4.0,
+            gain: hani_core::signals::crease_gain(self.doc.voxel_size()),
             overhang,
         });
     }

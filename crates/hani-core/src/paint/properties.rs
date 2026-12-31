@@ -561,8 +561,7 @@ fn walked_either_way(
     for coord in forwards.bricks().keys() {
         let origin = coord.origin();
         for index in 0..BRICK_VOXELS {
-            let (x, y, z) = crate::paint::layers::voxel_of(index);
-            let voxel = origin + IVec3::new(x, y, z);
+            let voxel = origin + crate::paint::field::local_of(index);
             let (once, again) = (forwards.at(voxel), twice.at(voxel));
             if once == coat {
                 prop_assert_eq!(again, coat, "more than a coat at {}", voxel);

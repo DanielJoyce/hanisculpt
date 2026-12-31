@@ -484,6 +484,7 @@ fn an_ordinary_painted_sculpt_goes_through_every_door() {
         for message in grown {
             let before = app.charged();
             update(&mut app, message.clone());
+            land_what_was_begun(&mut app);
             assert!(!app.status.contains("ceiling"), "{message:?}: {}", app.status);
             if !matches!(message, Message::MaskAmountChanged(_) | Message::MaskAmountReleased) {
                 assert!(app.charged() > before, "{message:?} added nothing: {}", app.status);

@@ -477,7 +477,7 @@ mod tests {
             let mut app = app;
             if std::env::var_os("HANI_LAYERED").is_some() {
                 update(&mut app, Message::Coats(crate::message::CoatsMessage::Spongechop));
-                update(&mut app, Message::Frame);
+                crate::app::test_support::settle_long_work(&mut app);
             }
             // A gloss varnish over all of it as well, so that the stack puts
             // a finish together beside the colour at every stamp.
