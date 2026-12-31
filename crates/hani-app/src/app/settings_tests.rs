@@ -240,6 +240,31 @@ fn two_copies_keep_what_each_changed() {
     assert_eq!((kept.get(&PUCK_DEADZONE), kept.get(&PUCK_PAN_SPEED)), (40.0, 2.0));
 }
 
+/// The SpaceMouse's *Reset* takes back what another copy set since, too, and a
+/// change to one of its settings leaves the line of another as it was written.
+#[test]
+fn a_spacemouse_change_is_its_own_line_and_a_reset_is_all_of_them() {
+    use crate::message::SpaceMouseSetting;
+    use crate::settings::{PUCK_DEADZONE, PUCK_STILL_AFTER, Settings};
+    let mut one = app_of_its_own();
+    let path = one.places.config_file("spacemouse.conf").expect("a settings folder");
+    update(&mut one, Message::SpaceMouse(SpaceMouseSetting::InvertAll));
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str("still_after = 150.5 # mine\ndeadzone = 40\n");
+    std::fs::write(&path, text).unwrap();
+
+    let mut other = app_over(one.places.clone());
+    update(&mut other, Message::SpaceMouse(SpaceMouseSetting::PanSpeed(2.0)));
+    update(&mut other, Message::SpaceMouse(SpaceMouseSetting::Save));
+    let kept = std::fs::read_to_string(&path).unwrap();
+    assert!(kept.contains("still_after = 150.5 # mine\n"), "{kept}");
+
+    update(&mut one, Message::SpaceMouse(SpaceMouseSetting::Reset));
+    let kept = Settings::load(&one.places);
+    assert_eq!(kept.get(&PUCK_DEADZONE), *PUCK_DEADZONE.default());
+    assert_eq!(kept.get(&PUCK_STILL_AFTER), *PUCK_STILL_AFTER.default());
+}
+
 /// A SpaceMouse's file that could not be read is left, byte for byte, by a
 /// change to one of its settings, and why is on the status bar.
 #[test]

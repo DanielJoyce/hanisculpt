@@ -250,7 +250,8 @@ impl Value for PathBuf {
     const HAS_A_HASH: bool = true;
 
     fn parsed(text: &str) -> Option<Self> {
-        Some(PathBuf::from(text)).filter(|path| path.is_absolute())
+        let one_line = !text.contains(['\n', '\r']);
+        Some(PathBuf::from(text)).filter(|path| one_line && path.is_absolute())
     }
 
     fn written(&self) -> String {

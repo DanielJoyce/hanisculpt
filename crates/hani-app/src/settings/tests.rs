@@ -165,13 +165,14 @@ fn what_is_not_a_value_is_the_default() {
 /// that has a `#` in it reads back by.
 #[test]
 fn a_comment_after_a_value_is_no_part_of_it() {
-    let hashed = |setting: &dyn Described| {
-        [&LAST_FOLDER as &dyn Described, &SLICER_PRESETS, &RACK_IN_HAND, &TOOL_SIZES]
-            .iter()
-            .any(|one| one.key() == setting.key())
-    };
+    let hashed: Vec<_> =
+        every().filter(|setting| setting.has_a_hash()).map(|setting| setting.key()).collect();
+    let mut wanted =
+        [LAST_FOLDER.key(), SLICER_PRESETS.key(), RACK_IN_HAND.key(), TOOL_SIZES.key()];
+    wanted.sort_by_key(|key| hashed.iter().position(|one| one == key));
+    assert_eq!(hashed, wanted, "whose whole line is the value");
     let mut read = 0;
-    for setting in every().filter(|setting| !hashed(*setting)) {
+    for setting in every().filter(|setting| !setting.has_a_hash()) {
         // Another than the default, where one is known for its type.
         let value = match setting.ends() {
             Some((_, most)) => setting.read(&most.to_string()),
@@ -197,14 +198,18 @@ fn a_comment_after_a_value_is_no_part_of_it() {
     assert_eq!(again.get(&DOCK_WIDTH), 300.0);
 }
 
-/// A name of two lines is none: written, its second would be a line of the
-/// file.
+/// A name or a path of two lines is none: written, its second would be a line
+/// of the file.
 #[test]
-fn a_name_of_two_lines_is_not_written() {
+fn a_text_of_two_lines_is_not_written() {
     let (memory, mut settings) = over("");
     settings.set(&RACK_IN_HAND, "Bones\ndock.width = 600".to_string());
     settings.keep().expect("kept");
     assert_eq!(file(&memory), "format = 1\nrack.in_hand = \n");
+    let folder = crate::paths::absolute("scans\ndock.width = 600");
+    settings.set(&SLICER_PRESETS, Some(folder));
+    settings.keep().expect("kept");
+    assert_eq!(file(&memory), "format = 1\nrack.in_hand = \nslicer.presets = auto\n");
 }
 
 /// A key the registry does not know, and its value, stay in the file

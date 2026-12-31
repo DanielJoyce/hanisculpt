@@ -313,7 +313,10 @@ impl Hani {
                 }
             }
             SpaceMouseSetting::InvertAll => config.invert_all(),
-            SpaceMouseSetting::Reset => *config = SpaceMouseConfig::default(),
+            SpaceMouseSetting::Reset => {
+                *config = SpaceMouseConfig::default();
+                self.settings.reset(crate::settings::SPACEMOUSE);
+            }
             SpaceMouseSetting::Save => {}
         }
         self.spacemouse.config.set_in(&mut self.settings);

@@ -44,8 +44,7 @@ fn placed(path: &std::path::Path) -> [(f32, f32, f32); 2] {
 }
 
 /// The centring half of a 3MF's place: the plate is the one the folder in
-/// *Presets* has, and with no slicer the model is
-/// not moved.
+/// *Presets* has, and with no slicer the model is not moved.
 #[test]
 fn an_export_is_centred_on_the_plate_of_the_slicer_it_finds() {
     let mut app = app_of_its_own_over(10.0);

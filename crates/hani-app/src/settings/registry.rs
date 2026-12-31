@@ -121,6 +121,10 @@ pub trait Described {
     /// The least and the most it can be, as numbers, where it has them.
     #[cfg(test)]
     fn ends(&self) -> Option<(f32, f32)>;
+
+    /// Whether the whole line is its value, a `#` in it and all.
+    #[cfg(test)]
+    fn has_a_hash(&self) -> bool;
 }
 
 impl<T: Value> Described for Setting<T> {
@@ -134,6 +138,11 @@ impl<T: Value> Described for Setting<T> {
 
     fn read(&self, text: &str) -> String {
         self.value(text).written()
+    }
+
+    #[cfg(test)]
+    fn has_a_hash(&self) -> bool {
+        T::HAS_A_HASH
     }
 
     /// Held to the range, as what is read is: a default can be beyond the

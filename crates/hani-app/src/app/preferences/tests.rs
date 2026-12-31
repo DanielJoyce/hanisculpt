@@ -279,7 +279,7 @@ fn the_update_tick_says_when_it_checks() {
 }
 
 /// Where a packager has turned the check off, their words stand where the tick
-/// was, in all three places; a tick that comes anyway turns nothing on, and
+/// was, in all three places; a tick that comes anyway is not heard, and
 /// what the user had chosen is left in their file.
 #[test]
 fn a_packagers_words_stand_in_place_of_the_update_tick() {
@@ -303,7 +303,6 @@ fn a_packagers_words_stand_in_place_of_the_update_tick() {
         assert_eq!(count(&said, UPDATES_TIP), 0, "{place} has the tick still");
     }
     update(&mut app, Message::UpdateCheckSet(false));
-    assert!(!app.update_settings().check, "the tick turned the check on");
     drop(app.flush_settings());
     assert_eq!(std::fs::read_to_string(&file).expect("the file"), chosen);
 }

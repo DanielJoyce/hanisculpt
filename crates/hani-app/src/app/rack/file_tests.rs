@@ -250,6 +250,8 @@ fn a_rack_renamed_is_still_in_hand_at_the_next_start() {
     rack(&mut app, RackMessage::Chosen(1));
     for typed in ["Ski", "Skin #", "Skin #2"] {
         rack(&mut app, RackMessage::Renamed(typed.to_string()));
+        // Not written at each letter: once the name has been still.
+        assert!(app.settings.owes(), "{typed} was written as it was typed");
     }
     drop(app.flush_settings());
     assert_eq!(next_start().painting.rack.rack().name, "Skin #2");

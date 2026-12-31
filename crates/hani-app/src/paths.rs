@@ -141,9 +141,9 @@ impl Places {
     /// user's. A test hands what it builds a folder of its own; this is for
     /// what still asks for the user's by name, through the free functions
     /// above, which a first run of the tests against a scratch copy of the
-    /// three directories found writing the updater's files and reading the slicer's and the
-    /// printer's (issue 194). A test of how the user's directories are worked out asks
-    /// [`Places::resolved`].
+    /// three directories found writing the updater's files and reading the
+    /// slicer's and the printer's (issue 194). A test of how the user's
+    /// directories are worked out asks [`Places::resolved`].
     #[cfg(test)]
     pub fn of_user() -> Self {
         Self::under(&test_root().join("user"))

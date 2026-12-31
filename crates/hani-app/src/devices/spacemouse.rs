@@ -820,7 +820,10 @@ impl Config {
         settings.set_if_other(&PUCK_PAN_SPEED, self.pan_speed);
         settings.set_if_other(&PUCK_ZOOM_SPEED, self.zoom_speed);
         settings.set_if_other(&PUCK_ORBIT_SPEED, self.orbit_speed);
-        settings.set_if_other(&PUCK_STILL_AFTER, self.stale_ms as f32);
+        // Whole milliseconds here: a part of one in the file is no change.
+        if self.stale_ms != settings.get(&PUCK_STILL_AFTER) as u64 {
+            settings.set(&PUCK_STILL_AFTER, self.stale_ms as f32);
+        }
         for action in Action::ALL {
             settings.set_if_other(action.setting(), self.binding(action));
         }

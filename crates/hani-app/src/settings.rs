@@ -124,8 +124,8 @@ pub use registry::{
     PRINTER_PORT, PUCK_BUTTON_1, PUCK_BUTTON_2, PUCK_DEADZONE, PUCK_MODE, PUCK_ORBIT_AZ,
     PUCK_ORBIT_POLAR, PUCK_ORBIT_SPEED, PUCK_PAN_SPEED, PUCK_PAN_X, PUCK_PAN_Y, PUCK_ROLL,
     PUCK_STILL_AFTER, PUCK_ZOOM, PUCK_ZOOM_SPEED, RACK_IN_HAND, REVOLVE_EDIT, REVOLVE_SHAPE,
-    SLICER_PRESETS, STROKE_EDIT, Setting, TOOL_SIZES, ToolRows, UPDATE_CHECK, UPDATE_SKIP,
-    WELCOME_SHOWN, WINDOW, WORKER_THREADS, ZOOM_REVERSED, ZOOM_SPEED, tool_rows,
+    SLICER_PRESETS, SPACEMOUSE, STROKE_EDIT, Setting, TOOL_SIZES, ToolRows, UPDATE_CHECK,
+    UPDATE_SKIP, WELCOME_SHOWN, WINDOW, WORKER_THREADS, ZOOM_REVERSED, ZOOM_SPEED, tool_rows,
 };
 pub use value::FreeLetter;
 #[cfg(test)]
@@ -292,6 +292,16 @@ impl Settings {
         let text = setting.read(&value.written());
         self.values.insert(id(setting), text);
         self.owed.insert(id(setting));
+        self.times_set += 1;
+    }
+
+    /// Set every setting of `file` to its default. All of them, and not those
+    /// alone that are another here: a second copy may have changed one since.
+    pub fn reset(&mut self, file: File) {
+        for setting in registry::of(file) {
+            self.values.insert(id(setting), setting.default_text());
+            self.owed.insert(id(setting));
+        }
         self.times_set += 1;
     }
 

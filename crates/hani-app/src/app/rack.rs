@@ -461,9 +461,8 @@ impl RackState {
     }
 
     /// Write every rack that owes a write, and take away every file that is
-    /// to go. One that
-    /// fails does not keep the others from it, and is owed still; the first
-    /// to fail is why.
+    /// to go. One that fails does not keep the others from it, and is owed
+    /// still; the first to fail is why.
     fn write_what_is_owed(&mut self) -> Result<(), String> {
         let folder = self.folder.clone().ok_or("no data directory")?;
         let mut kept = self.take_away_what_is_to_go(&folder);
