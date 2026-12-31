@@ -9,7 +9,9 @@
 //! of the library and a shelf's thumbnail (issue 436). A read refused for
 //! what the machine can spare has words of its own (`read_room.rs`).
 
-use hani_core::{Charged, Gigabytes, ProjectError, Section};
+use hani_core::{Charged, ProjectError, Section};
+
+use super::gigabytes::Gigabytes;
 
 /// What a file is that an older build wrote. An autosave of one's says it too
 /// (`app/net.rs`).

@@ -54,6 +54,7 @@ use iced::{Alignment, Element};
 use super::apart::Said;
 use super::long_work::Words;
 use super::part_tool::CutDrag;
+use super::refused_room;
 use super::status::Status;
 use super::{DragKind, Hani};
 use crate::message::{Message, RingMessage};
@@ -666,7 +667,10 @@ impl Hani {
         let source = proposal.body;
         let name = self.doc.node(source).map(|node| node.name.clone()).unwrap_or_default();
         if let Some(why) = self.doc.split_guard(source, &self.room()) {
-            self.status = Status::refused(format!("could not split {name}: {why}"));
+            self.status = Status::refused(format!(
+                "could not split {name}: {}",
+                refused_room::split(&why, &name)
+            ));
             return;
         }
         let keys = if keyed { proposal.keys.clone() } else { Vec::new() };
