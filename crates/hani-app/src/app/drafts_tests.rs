@@ -316,3 +316,30 @@ fn an_opacity_typed_for_a_layer_is_that_layer_s() {
     fields.dedup();
     assert_eq!(fields.len(), all, "two layers share a field: {fields:?}");
 }
+
+/// Driven through the application: typing holds a draft and changes
+/// nothing, and the message a submit or a slider sends sets the value
+/// and lets the draft go.
+#[test]
+fn a_draft_lasts_until_its_number_is_set() {
+    let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+    let before = app.brush.radius;
+    drop(app.update(crate::app::test_support::typed_in("brush.radius", "4.", before)));
+    assert_eq!(app.drafts.get("brush.radius"), Some("4."));
+    assert_eq!(app.brush.radius, before, "typing alone set the radius");
+    drop(app.update(Message::FieldSet(
+        "brush.radius".into(),
+        Box::new(Message::BrushRadiusChanged(4.0)),
+        crate::ui::Release::Nothing,
+    )));
+    assert_eq!(app.brush.radius, 4.0);
+    assert!(app.drafts.is_empty(), "the draft outlived the value it was typed against");
+    drop(app.update(crate::app::test_support::typed_in("brush.radius", "nonsense", 4.0)));
+    drop(app.update(Message::FieldSet(
+        "brush.radius".into(),
+        Box::new(Message::FieldDropped("brush.radius".into())),
+        crate::ui::Release::Nothing,
+    )));
+    assert_eq!(app.brush.radius, 4.0);
+    assert!(app.drafts.is_empty());
+}

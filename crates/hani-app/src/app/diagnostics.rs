@@ -1,27 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What a bug report carries: the status line's trail, the facts of the
-//! session, and the diagnostics. Moved out of `app.rs` (issue 189).
+//! session, and the diagnostics; and the card it is written on. Moved out of
+//! `app.rs` (issue 189).
 
+use super::cards::{answer_button, modal_layer};
 use super::*;
+use crate::theme;
+use iced::widget::{checkbox, column, container, row, scrollable, text, text_editor};
+use iced::{Element, Length};
 
 impl Hani {
-    /// Where exported files go.
-    ///
-    /// A fixed directory rather than a file dialog: Iced has no file picker and
-    /// pulling one in is a dependency and a portal setup for something a first
-    /// version can do without. The path is shown in the interface so it is never
-    /// a guess.
-    /// Everything worth pasting into a bug report.
-    ///
-    /// Deliberately a string on the clipboard rather than an upload: there is no
-    /// server, no endpoint, no telemetry and no consent question. The user can
-    /// read exactly what they are sending before they send it.
-    ///
-    /// The session type is here because it is the single most likely cause of a
-    /// bad report: running on XWayland puts the window outside the X screen's
-    /// bounds and the compositor stops requesting frames, which reads as a 1 fps
-    /// bug and is not one.
     /// Note the status line in the trail if it has changed since last frame.
     ///
     /// Watching one line beat a `set_status` helper through two dozen call
@@ -85,6 +74,16 @@ impl Hani {
         ))
     }
 
+    /// Everything worth pasting into a bug report.
+    ///
+    /// Deliberately a string on the clipboard rather than an upload: there is no
+    /// server, no endpoint, no telemetry and no consent question. The user can
+    /// read exactly what they are sending before they send it.
+    ///
+    /// The session type is here because it is the single most likely cause of a
+    /// bad report: running on XWayland puts the window outside the X screen's
+    /// bounds and the compositor stops requesting frames, which reads as a 1 fps
+    /// bug and is not one.
     pub(crate) fn diagnostics(&self) -> String {
         use std::fmt::Write;
         let mut out = String::new();
@@ -164,5 +163,85 @@ impl Hani {
             }
         }
         out
+    }
+}
+
+impl Hani {
+    /// The bug report dialog.
+    ///
+    /// It shows the payload rather than describing it. `diagnostics` was
+    /// written on the principle that "the user can read exactly what they are
+    /// sending before they send it", and uploading it would have quietly ended
+    /// that -- so the whole body is on screen, scrollable, assembled by the
+    /// same function that sends it. A summary of what is attached is a summary
+    /// that goes out of date; this cannot.
+    pub(super) fn bug_report_card<'a>(
+        &'a self,
+        draft: &'a super::BugReport,
+    ) -> Element<'a, Message> {
+        let payload = self.assemble_report();
+        let ready = payload.is_some();
+
+        let preview: Element<'_, Message> = match &payload {
+            Some(report) => scrollable(
+                text(report.body())
+                    .size(theme::CAPTION_SIZE)
+                    .font(theme::MONO)
+                    .color(theme::TEXT_MUTE),
+            )
+            .height(Length::Fixed(150.0))
+            .into(),
+            None => text("describe the problem and the issue appears here")
+                .size(theme::CAPTION_SIZE)
+                .color(theme::TEXT_MUTE)
+                .into(),
+        };
+
+        let card = container(
+            column![
+                text("Report a bug").size(theme::TEXT_SIZE).color(theme::TEXT),
+                text("What happened? The first line becomes the title.")
+                    .size(theme::TEXT_SIZE_SMALL)
+                    .color(theme::TEXT_DIM),
+                text_editor(&draft.description)
+                    .height(Length::Fixed(110.0))
+                    .on_action(Message::BugReportEdited),
+                checkbox(draft.with_detail)
+                    .label("attach the diagnostics and what this session did")
+                    .on_toggle(Message::BugReportDetailToggled)
+                    .text_size(theme::CAPTION_SIZE),
+                preview,
+                row![
+                    crate::ui::tip(
+                        answer_button(
+                            "Open an issue on GitHub",
+                            ready.then_some(Message::BugReportSubmitted),
+                            // Styled by whether it will actually do something. A
+                            // button that looks pressable and is not is a worse
+                            // failure than one that looks unavailable, because the
+                            // user concludes the application ignored them.
+                            if ready { theme::tool_button_active } else { theme::tool_button },
+                        ),
+                        "In the browser, with this filled in",
+                    ),
+                    // Always available, and not only as a fallback. A user
+                    // without a network, or who would rather read it into an
+                    // issue themselves, gets the same bytes.
+                    answer_button(
+                        "Copy",
+                        payload.is_some().then_some(Message::BugReportCopied),
+                        theme::tool_button,
+                    ),
+                    answer_button("Cancel", Some(Message::BugReportDismissed), theme::tool_button),
+                ]
+                .spacing(theme::S3),
+            ]
+            .spacing(theme::S3)
+            .width(Length::Fixed(520.0)),
+        )
+        .padding(theme::S5)
+        .style(theme::menu_card);
+
+        modal_layer(card)
     }
 }
