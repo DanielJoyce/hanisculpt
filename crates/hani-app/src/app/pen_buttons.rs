@@ -542,9 +542,24 @@ mod tests {
         assert_eq!(app.pen_routing().buttons, app.pen_buttons.bindings);
         assert!(app.pen_button_rows().contains(&PenButton::Pad(5)), "a set button has no row");
         assert!(app.status.contains("Tablet button 6"), "{}", app.status);
+        assert!(!app.status.is_a_refusal(), "{}", app.status);
         update(&mut app, Message::PreferencesOpened);
         assert_eq!(app.pen_routing().does, DeviceButtons::Light);
         drop(app.view());
+    }
+
+    /// A button set that could not be kept is said to be so, and not only
+    /// what it was set to.
+    #[test]
+    fn a_choice_that_is_not_kept_is_said_to_be_so() {
+        let places = app_of_its_own().places.clone();
+        let file = places.config_file("pen.conf").expect("a settings folder");
+        std::fs::create_dir_all(file.parent().expect("a file is in a folder")).expect("it is made");
+        std::fs::write(&file, "format = 2\n").expect("a newer build's file");
+        let mut app = app_over(places);
+        set(&mut app, PenButton::Lower, PenAction::Smooth);
+        assert!(app.status.contains("not kept"), "{}", app.status);
+        assert!(app.status.is_a_refusal(), "{}", app.status);
     }
 
     fn any_button() -> impl Strategy<Value = PenButton> {

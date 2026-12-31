@@ -19,6 +19,26 @@ fn a_refusal_is_one_however_it_is_worded() {
     assert!(!app.status_line().1, "a success is drawn as a refusal");
 }
 
+/// What a tool asks for is drawn in the bar over a refusal, and not in its
+/// colour.
+#[test]
+fn a_prompt_over_a_refusal_is_not_drawn_as_one() {
+    let mut app = app();
+    update(&mut app, Message::Measure(crate::message::MeasureMessage::Armed(true)));
+    app.status = Status::refused("no room for b");
+    let (shown, refused) = app.status_line();
+    assert!(!shown.is_empty() && shown != "no room for b", "no prompt is up: {shown}");
+    assert!(!refused, "the prompt is drawn as a refusal: {shown}");
+}
+
+/// What came of something is said as what was done or as a refusal, by which
+/// it was.
+#[test]
+fn what_did_not_come_off_is_a_refusal() {
+    assert!(!Status::from(Ok::<_, String>("saved a.hani")).is_a_refusal());
+    assert!(Status::from(Err::<String, _>("no room for a.hani")).is_a_refusal());
+}
+
 /// Asked of the application, by what a person does, where the words have no
 /// "could not" in them.
 #[test]
