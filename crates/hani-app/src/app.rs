@@ -2778,16 +2778,16 @@ impl Hani {
         if !self.settled_for_a_history_step() {
             return;
         }
-        let shown = self.saved_nodes();
         let (before, in_hand) = (self.body_ids(), self.doc.active());
-        match self.history.undo(&mut self.doc, &shown) {
-            UndoOutcome::Applied(_) => {
+        match self.history.undo(&mut self.doc) {
+            UndoOutcome::Applied(step) => {
                 self.after_history_step(&before, in_hand);
                 self.status = Status::told(
-                    step_said("undid", self.history.redo_name()) + &self.hand_said(in_hand),
+                    step_said("undid", self.history.redo_name())
+                        + &self.eyes_said(&step)
+                        + &self.hand_said(in_hand),
                 );
             }
-            UndoOutcome::Refused(node) => self.refuse_history_step("undo", node),
             UndoOutcome::Nothing => self.status = Status::refused("nothing to undo"),
         }
     }
@@ -2806,16 +2806,16 @@ impl Hani {
         if !self.settled_for_a_history_step() {
             return;
         }
-        let shown = self.saved_nodes();
         let (before, in_hand) = (self.body_ids(), self.doc.active());
-        match self.history.redo(&mut self.doc, &shown) {
-            UndoOutcome::Applied(_) => {
+        match self.history.redo(&mut self.doc) {
+            UndoOutcome::Applied(step) => {
                 self.after_history_step(&before, in_hand);
                 self.status = Status::told(
-                    step_said("redid", self.history.undo_name()) + &self.hand_said(in_hand),
+                    step_said("redid", self.history.undo_name())
+                        + &self.eyes_said(&step)
+                        + &self.hand_said(in_hand),
                 );
             }
-            UndoOutcome::Refused(node) => self.refuse_history_step("redo", node),
             UndoOutcome::Nothing => self.status = Status::refused("nothing to redo"),
         }
     }
@@ -2826,24 +2826,18 @@ impl Hani {
         self.doc.nodes().iter().filter(|node| node.is_body()).map(|node| node.id).collect()
     }
 
-    /// Which rows the FILE would keep, indexed by node position.
-    ///
-    /// Undo and redo are the two callers, and they use the saved answer rather
-    /// than the drawn one on purpose. **Solo must never veto a structural
-    /// operation.** The refusal these feed -- "undo would change X, which is
-    /// hidden" -- is about an eye the user set and can see in the panel; a
-    /// transient view mode turning ctrl+Z off, with a message calling a body
-    /// "hidden" whose eye is plainly open, is a different thing wearing the
-    /// same words.
-    ///
-    /// This is [`Document::saved_visibility`], and it is the allocating wrapper
-    /// the keystroke paths want: both are gestures rather than frames. The
-    /// resolver fills a buffer the application keeps, which is what a reader every
-    /// frame needs and what this must not become.
-    fn saved_nodes(&self) -> Vec<bool> {
-        let mut shown = Vec::new();
-        self.doc.saved_visibility(&mut shown);
-        shown
+    /// What a step showed so that what it changed is seen, or hid again, for the
+    /// status line: the rows whose eyes it was, by name.
+    fn eyes_said(&self, step: &hani_core::Applied) -> String {
+        let said = |verb: &str, rows: &[NodeId]| {
+            let here = rows.iter().filter(|row| self.doc.node(**row).is_some());
+            let names: Vec<String> = here.map(|row| self.body_name(*row)).collect();
+            if names.is_empty() {
+                return String::new();
+            }
+            format!("; {verb} {}", names.join(", "))
+        };
+        said("showing", &step.opened) + &said("hiding", &step.closed)
     }
 
     /// What undo and redo both do once something has actually moved.
@@ -2898,20 +2892,6 @@ impl Hani {
         if forgot || self.model_radius_body != self.doc.active() {
             self.refresh_model_radius();
         }
-    }
-
-    /// Say which body is in the way, and change nothing else.
-    ///
-    /// **Deliberately does not reveal or select it.** The eye bit is persisted,
-    /// undoable document state, so writing it from inside undo would destroy a
-    /// deliberate hide, set `unsaved` for a change the user never made, and
-    /// still not reveal the body if an ancestor folder were the one hiding it.
-    /// The user reveals it and presses again; the entry is untouched and costs
-    /// nothing while it waits.
-    fn refuse_history_step(&mut self, verb: &str, node: NodeId) {
-        let name = self.doc.node(node).map_or("a hidden body", |node| node.name.as_str());
-        self.status = Status::refused(format!("{verb} would change {name}, which is hidden"));
-        self.refresh_overlay();
     }
 
     /// Handle one message, and keep what it said if it is an action. See

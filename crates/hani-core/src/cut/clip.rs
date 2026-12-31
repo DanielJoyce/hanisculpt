@@ -1116,11 +1116,6 @@ pub struct CutAway {
 }
 
 impl CutAway {
-    /// The bodies it changed.
-    pub fn bodies(&self) -> impl Iterator<Item = NodeId> {
-        self.written.bodies().map(|(body, _)| body)
-    }
-
     /// How many loose pieces the cut left behind.
     ///
     /// **A cut that severs a body leaves two shells inside one `Volume` with
@@ -1476,8 +1471,7 @@ mod across_the_document {
         let mut history = History::new(64 * 1024 * 1024);
         history.push(outcome.entry.expect("a cut that changed bricks records an entry"));
         assert_eq!(history.stats().undo_entries, 1, "one mirrored gesture became two entries");
-        let visible = shown(&doc);
-        assert!(matches!(history.undo(&mut doc, &visible), UndoOutcome::Applied(_)));
+        assert!(matches!(history.undo(&mut doc), UndoOutcome::Applied(_)));
         assert!(sample(&doc, Vec3::new(15.0, 0.0, 0.0)) < 0.0, "undo left the drawn side cut");
         assert!(sample(&doc, Vec3::new(-15.0, 0.0, 0.0)) < 0.0, "undo left the mirror side cut");
     }
@@ -1576,8 +1570,7 @@ mod across_the_document {
         history.push(outcome.entry.expect("a cut that changed bricks records an entry"));
         assert_eq!(history.stats().undo_entries, 1, "one gesture became more than one entry");
 
-        let visible = shown(&doc);
-        assert!(matches!(history.undo(&mut doc, &visible), UndoOutcome::Applied(_)));
+        assert!(matches!(history.undo(&mut doc), UndoOutcome::Applied(_)));
         for ((id, at), was) in ids.iter().zip(above).zip(before) {
             assert_eq!(
                 doc.volume(*id).unwrap().sample_world(at),

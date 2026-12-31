@@ -75,8 +75,7 @@ changes the numbers in the voxels under it:
   and the status line says how far they are. One runs at a time, and another
   asked for is refused until it is in place. Change any body before then
   (its shape, mask or paint, an undo too) and what was being made is thrown
-  away, as the status line says; so is a *Smooth* whose body is hidden when
-  it is done; and so is what was being made if you open or begin
+  away, as the status line says; and so is what was being made if you open or begin
   another sculpt. One that finishes while a card is open or the workbench is
   up waits until you are back at the model. A save made meanwhile holds the
   model as it was before. A large model catches for a moment as they start
@@ -203,7 +202,8 @@ main light does not reach, as it has always been drawn.
 ## Undo and files
 
 Before a stroke changes a brick, a copy of the brick as it was is kept, packed
-small, so undoing puts back exactly the bricks a stroke touched. A `.hani` file
+small, so undoing puts back exactly the bricks a stroke touched. Nothing is
+undone out of sight: a hidden body it changes is shown with it. A `.hani` file
 holds the bricks, the mask, the paint and its layers, and the reference
 pictures. It does not hold the undo history, which ends with the session.
 

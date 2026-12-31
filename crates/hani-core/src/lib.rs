@@ -138,7 +138,7 @@ pub use sweep::{Cutter, Frame, Projection, Side, Sweep};
 #[cfg(any(test, feature = "test-support"))]
 pub use transform::warps_made_on_this_thread;
 pub use undo::{
-    Change, DEFAULT_HISTORY_BUDGET, DEFAULT_RECLAIM_BUDGET, Entry, History, HistoryStats,
+    Applied, Change, DEFAULT_HISTORY_BUDGET, DEFAULT_RECLAIM_BUDGET, Entry, History, HistoryStats,
     StrokeEdit, UndoOutcome,
 };
 pub use volume::{

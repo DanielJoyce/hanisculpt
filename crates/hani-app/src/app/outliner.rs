@@ -1412,7 +1412,7 @@ impl Hani {
     /// solo-hidden one -- in both cases it is simply not there -- so a line
     /// drawn across one body cutting five would have no explanation anywhere.
     ///
-    /// Allocating, like [`Hani::saved_nodes`] and for the same reason: a
+    /// Allocating, because its callers are the keystroke's and the click's: a
     /// gesture, never a frame. The frame-rate answer is
     /// [`Hani::publish_visibility`]'s kept buffer.
     pub(super) fn drawn_nodes(&self) -> Vec<bool> {
@@ -1543,8 +1543,7 @@ impl Hani {
     /// into the empty state and the other ways are one keystroke each:
     ///
     /// * ctrl+Z. Turning the soloed row's eye on is an ordinary undoable change
-    ///   and undo is deliberately not vetoed by solo (see
-    ///   [`Hani::saved_nodes`]), so the undo straight after soloing a hidden
+    ///   and undo heeds no solo, so the undo straight after soloing a hidden
     ///   row turns that eye back off underneath the mode.
     /// * The soloed row's own eye. A subtree contains its own root, so
     ///   [`Hani::in_solo_scope`] passes that click -- correctly, it is the one
@@ -2236,11 +2235,9 @@ mod solo_tests {
         assert_eq!(app.solo, None, "the early return skipped the exit");
     }
 
-    /// **Solo never vetoes undo.** The refusal that stops an undo changing a
-    /// body the user cannot see is evaluated against `saved_visibility`: it is
-    /// about an eye the user set and can see in the panel. A transient view
-    /// mode turning ctrl+Z off -- with a message calling a body "hidden" whose
-    /// eye is plainly open -- is a different thing wearing the same words.
+    /// **Solo never vetoes undo**, and an undo opens no eye for it: what it
+    /// shows is what an eye hides ([`hani_core::Applied::opened`]), and solo is
+    /// a way of looking and no eye.
     #[test]
     fn solo_does_not_veto_an_undo_of_a_body_it_is_hiding() {
         let mut app = app();
@@ -2278,6 +2275,7 @@ mod solo_tests {
             "solo refused an undo: {}",
             app.status
         );
+        assert!(!app.status.contains("showing"), "{}", app.status);
     }
 
     /// **Solo showing nothing is the one state it must never be left in**, and

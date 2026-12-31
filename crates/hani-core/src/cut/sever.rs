@@ -1293,8 +1293,7 @@ mod tests {
         assert_eq!(document.active(), outcome.bodies[0]);
         let mut history = History::default();
         history.push(outcome.entry);
-        let visible = vec![true; document.nodes().len()];
-        let _ = history.undo(&mut document, &visible);
+        let _ = history.undo(&mut document);
         assert_eq!(document.bodies().count(), 1);
         let small = Disc { radius: 1.0, ..disc.clone() };
         assert!(matches!(document.sever(source, &small).err(), Some(Undivided::NotRound)));
@@ -1505,8 +1504,7 @@ mod tests {
         assert_eq!(document.bodies().count(), 3);
         let mut history = History::default();
         history.push(outcome.entry);
-        let visible = vec![true; document.nodes().len()];
-        let _ = history.undo(&mut document, &visible);
+        let _ = history.undo(&mut document);
         assert_eq!(document.bodies().count(), 1);
     }
 
