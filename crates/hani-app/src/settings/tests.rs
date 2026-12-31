@@ -517,6 +517,22 @@ fn a_value_offered_is_written_by_what_the_file_has_then() {
     assert_eq!(Settings::over(backend).get(&DOCK_WIDTH), 450.0);
 }
 
+/// A file with no `format` line is set aside for a line there is to write, and
+/// not for an offer that comes to none.
+#[test]
+fn an_offer_that_comes_to_nothing_sets_no_file_aside() {
+    let found = "dock.width = 400\n";
+    let (memory, mut settings) = over(found);
+    settings.offer(&DOCK_WIDTH, |_| None);
+    settings.keep().expect("nothing to keep");
+    assert_eq!(file(&memory), found);
+    assert_eq!(settings.take_said(), Vec::<String>::new());
+    settings.offer(&DOCK_WIDTH, |_| Some(500.0));
+    settings.keep().expect("kept");
+    assert_eq!(settings.take_said().len(), 1);
+    assert_ne!(file(&memory), found);
+}
+
 /// Two copies of the application over the same file: each writes the lines
 /// of what it changed and no other, so neither puts back what the other had
 /// changed. What both changed is the last to write's, and each goes on

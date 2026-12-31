@@ -6,9 +6,10 @@
 //! let go, a number entered, is written then ([`Hani::keep_settings`]). One
 //! that says no end is written once it has been still for [`STILL_FOR`]: a
 //! slider stepped by the arrow keys or by Ctrl and the wheel, a brush sized
-//! by `[` and `]`, a tool taken up, the window moved, LIGHTING brought up or put away. And a close writes what is still
-//! owed (`app/flush.rs`). So a crash loses what was
-//! changing in its last half second, and what no write would take.
+//! by `[` and `]`, a tool taken up, the window moved, LIGHTING brought up or
+//! put away. And a close writes what is still owed (`app/flush.rs`). So a
+//! crash loses what was changing in its last half second, and what no write
+//! would take.
 //!
 //! Nobody has to remember it: the store counts what is set in it, and that is
 //! looked at as each message ends. The lights, which have a file of their

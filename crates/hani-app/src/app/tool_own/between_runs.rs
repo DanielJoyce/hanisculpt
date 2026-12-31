@@ -113,8 +113,9 @@ pub(in crate::app) enum SizesFor {
 
 /// Whether what `message` changed of a tool's numbers may be written once it
 /// is done. Not a press, a release of the pointer or a letter: the first would
-/// have a stroke wait for the disk, and the others change none of them. Nor a
-/// step of the bracket keys, which a key held repeats.
+/// have a stroke wait for the disk at its press, and the others change none of
+/// them. Nor a step of the bracket keys, which a key held repeats. What was
+/// changed less than half a second before a stroke is written during it, once.
 pub(in crate::app) fn finishes_a_change(message: &Message) -> bool {
     message.class().keeps_the_tools() && !matches!(message, Message::BrushRadiusScaled(_))
 }

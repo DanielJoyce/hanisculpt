@@ -1097,7 +1097,8 @@ fn still(app: &mut Hani) {
 }
 
 /// A tool only taken up, by what finishes no change (a click on one does), is
-/// on the disk once that has been still, and says nothing over what another copy set on it meanwhile.
+/// on the disk once that has been still, and says nothing over what another
+/// copy set on it meanwhile.
 #[test]
 fn a_tool_only_taken_up_is_written_once_it_is_still() {
     let numbers = |places: Places| started(places).own(Owner::Brush(BrushKind::Smooth));
@@ -1132,6 +1133,10 @@ fn a_tools_file_that_is_not_kept_is_on_the_status_bar() {
     key_down(&mut app, "[");
     let line = app.status.to_string();
     still(&mut app);
+    // It is tried again by the clock, and not at every message that ends one.
+    let again = app.settings_due();
+    update(&mut app, Message::RailChosen(Rail::Brush));
+    assert_eq!(app.settings_due(), again, "a message with nothing changed tried it");
     assert!(app.not_kept().is_some_and(|words| words.contains("tools.conf")));
     assert_eq!(app.status.to_string(), line);
     std::fs::remove_dir(&path).expect("the folder goes");
@@ -1139,6 +1144,22 @@ fn a_tools_file_that_is_not_kept_is_on_the_status_bar() {
     assert_eq!(app.not_kept(), None);
     let size = started(app.places.clone()).own(Owner::Brush(BrushKind::Clay)).radius;
     assert_eq!(size, app.brush.radius);
+}
+
+/// A sculpt saved under another name gives the sizes that name at a close,
+/// though nothing was done after it.
+#[test]
+fn a_close_gives_the_sizes_the_name_the_sculpt_was_saved_under() {
+    let kept = Sculpts::new("588-renamed");
+    let mut app = started(Places::of_its_own("588-renamed-own"));
+    open(&mut app, &kept.first());
+    work(&mut app, 0.0);
+    let renamed = kept.folder.join("renamed.hani");
+    app.save_project(&renamed);
+    drop(app.flush_settings());
+    let mut app = started(app.places.clone());
+    open(&mut app, &renamed);
+    assert_eq!(sizes(&mut app, "renamed"), LEFT);
 }
 
 /// The size, the strength and the flat middle, wherever they are drawn, owe a

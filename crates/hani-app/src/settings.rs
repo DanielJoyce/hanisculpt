@@ -322,7 +322,10 @@ impl Settings {
     /// Have `setting` be what `value` makes of the lines its file has when it
     /// is written, or left as it is there for none: for a value that is to be
     /// kept only where the file has none, whoever wrote it.
-    #[contracts::debug_requires(!self.is_owed(setting), "what was set is written whatever is there")]
+    #[contracts::debug_requires(
+        !self.is_owed(setting),
+        "what was set is written whatever is there"
+    )]
     #[contracts::debug_ensures(self.owes())]
     pub fn offer<T: Value>(
         &mut self,
