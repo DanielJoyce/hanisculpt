@@ -624,7 +624,7 @@ mod tests {
             [Vec3::new(-9.0, 0.0, 13.0), Vec3::new(0.0, 0.0, 13.0), Vec3::new(3.0, 9.0, 11.0)];
         let steps = steps(&points, 2.0, false);
         let solids: Vec<&dyn Solid> = steps.iter().map(|step| step as &dyn Solid).collect();
-        for blend in [0.0, 2.0, super::super::adding::MOST_BLEND] {
+        for blend in [0.0, 2.0, super::super::adding::BLEND_SPEC.most()] {
             let mut joined = body.duplicated(IVec3::ZERO);
             joined.begin_stroke();
             let mut join = solid::Join::new();
