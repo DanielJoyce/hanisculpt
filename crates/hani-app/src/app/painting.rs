@@ -272,7 +272,7 @@ impl Hani {
         self.catch.kind != PaintTouch::Smooth
             && matches!(
                 self.tool_in_hand_shift_aside(),
-                T::PaintStroke { .. } | T::Fill | T::Airbrush | T::Decal { .. }
+                T::PaintStroke { .. } | T::Fill | T::Airbrush | T::Decal
             )
     }
 
