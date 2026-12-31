@@ -710,7 +710,7 @@ fn asked_over_preferences(name: &str) -> Browser {
     let mut browser = Browser::new(name);
     browser.tell(Message::Shelf(ShelfMessage::Opened));
     browser.store("Mine");
-    browser.tell(Message::PreferencesOpened);
+    browser.tell(Message::Preferences(PreferencesMessage::Opened));
     browser.taken("Mine");
     assert_eq!(browser.it.app.page, Some(Page::Preferences));
     browser

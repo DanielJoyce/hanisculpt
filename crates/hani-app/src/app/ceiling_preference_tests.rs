@@ -11,7 +11,7 @@
 use super::ceiling::{FLOOR, SHIPPED, bytes, machine};
 use super::*;
 use crate::app::test_support::*;
-use crate::message::{CeilingMessage, PointerButton, PointerEvent};
+use crate::message::{PointerButton, PointerEvent};
 use crate::settings::MEMORY_CEILING;
 use hani_core::BrushKind;
 use hani_core::paint::layers::Blend;

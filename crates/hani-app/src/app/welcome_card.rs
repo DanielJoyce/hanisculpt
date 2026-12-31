@@ -29,6 +29,7 @@ use iced::{Alignment, Element, Length, Padding};
 
 use super::Hani;
 use super::cards::modal_layer;
+use super::top_card::Page;
 use crate::app::{DocumentMessage, LinkMessage};
 use crate::message::Message;
 use crate::theme;
@@ -43,7 +44,35 @@ const RECENT_COLUMN: usize = 34;
 /// broken into two lines.
 const RECENT_NAME: usize = 28;
 
+/// The welcome screen, and whether it comes up at a start.
+#[derive(Debug, Clone)]
+pub enum WelcomeMessage {
+    /// Show the welcome screen, from the Help menu.
+    Opened,
+    /// Dismiss it. Escape does this too.
+    Closed,
+    /// The "show this on startup" tick, which is written through immediately:
+    /// a preference that only lands when the dialog is dismissed the right way
+    /// is one that silently forgets.
+    OnStartupSet(bool),
+}
+
 impl Hani {
+    /// What a message of the welcome screen does.
+    pub(super) fn welcome_changed(&mut self, message: WelcomeMessage) {
+        match message {
+            WelcomeMessage::Opened => self.open_page(Page::Welcome),
+            // Nothing to do: `dismisses_the_welcome` already cleared the flag
+            // before dispatch, which is what closes it for every other button
+            // on the card too.
+            WelcomeMessage::Closed => {}
+            WelcomeMessage::OnStartupSet(show) => {
+                self.settings.set(&crate::settings::WELCOME_SHOWN, show);
+                self.keep_settings();
+            }
+        }
+    }
+
     /// The welcome screen.
     ///
     /// Two columns: what to do down the left, the welcome and the keys down
@@ -253,7 +282,7 @@ impl Hani {
             ticks = ticks.push(
                 checkbox(self.settings.get(&crate::settings::WELCOME_SHOWN))
                     .label("Show this screen on startup")
-                    .on_toggle(Message::WelcomeOnStartupSet)
+                    .on_toggle(|value| Message::Welcome(WelcomeMessage::OnStartupSet(value)))
                     .text_size(theme::TEXT_SIZE_SMALL),
             );
         }
@@ -279,7 +308,7 @@ impl Hani {
                         right: theme::S5
                     })
                     .style(theme::tool_button)
-                    .on_press(Message::WelcomeClosed),
+                    .on_press(Message::Welcome(WelcomeMessage::Closed)),
                 "Help, Welcome screen brings it back",
             ),
         ]

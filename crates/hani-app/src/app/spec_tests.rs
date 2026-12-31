@@ -7,8 +7,8 @@
 
 use super::Hani;
 use super::test_support::{app, update};
-use crate::app::{KeySetting, MaskMessage};
-use crate::message::{AutosaveMessage, Message, NavigationMessage, SpaceMouseSetting};
+use crate::app::{AutosaveMessage, KeySetting, MaskMessage, NavigationMessage, SpaceMouseSetting};
+use crate::message::Message;
 use crate::settings::{AUTOSAVE_EVERY, AUTOSAVE_PAUSE, ORBIT_SPEED, ZOOM_SPEED};
 use crate::spacemouse::{DEADZONE_SPEC, SPEED_SPEC, STALE_SPEC};
 use crate::ui::Spec;

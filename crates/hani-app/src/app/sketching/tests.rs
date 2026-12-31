@@ -8,7 +8,7 @@
 use super::*;
 use crate::app::takes::why;
 use crate::app::test_support::*;
-use crate::app::{RingMessage, Workspace, WorkspaceMessage};
+use crate::app::{PreferencesMessage, RingMessage, Workspace, WorkspaceMessage};
 use crate::message::{PointerButton, PointerEvent};
 use iced::Vector;
 use iced::keyboard::key::Named;
@@ -380,10 +380,10 @@ fn a_card_drops_a_drag_of_the_sketch_and_keeps_what_was_placed() {
     let pointer = |app: &mut Hani, event| update(app, Message::Pointer(event));
     let button = PointerButton::Left;
     let under_a_card = |app: &mut Hani| {
-        update(app, Message::PreferencesOpened);
+        update(app, Message::Preferences(PreferencesMessage::Opened));
         assert!(app.drag.is_none(), "a drag is still held under the card");
         pointer(app, PointerEvent::Released { button });
-        update(app, Message::PreferencesClosed);
+        update(app, Message::Preferences(PreferencesMessage::Closed));
         assert_eq!(top_and_bottom(app), (true, true), "the drag was applied: {}", app.status);
         assert_eq!(app.history.stats().undo_entries, 0);
     };
@@ -436,7 +436,7 @@ fn the_lens_thrown_mid_drag_drops_the_whole_sketch() {
     let pressed = PointerEvent::Pressed { button, position, size: SIZE };
     update(&mut app, Message::Pointer(pressed));
     assert!(app.drag.is_some());
-    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(false)));
+    update(&mut app, Message::Lens(crate::app::LensMessage::Perspective(false)));
     assert!(app.drag.is_none() && !app.sketch.sketcher.is_up(), "a sketch outlived its lens");
     update(&mut app, Message::Pointer(PointerEvent::Released { button }));
     assert!(!app.sketch.sketcher.is_up() && !app.unsaved);

@@ -6,13 +6,95 @@
 use iced::widget::{button, checkbox, column, pick_list, row, text};
 use iced::{Alignment, Element, Length};
 
+use super::Hani;
 use super::pen_buttons::button_row_label;
-use super::{Hani, PuckAction, SpaceMouseSetting};
 use crate::message::Message;
-use crate::spacemouse::{self, ButtonAction};
+use crate::spacemouse::{self, Action, Axis, AxisBinding, ButtonAction, Config, Mode};
 use crate::theme;
 
+/// One change to the SpaceMouse settings.
+///
+/// Gathered into one message rather than a variant each, because there are
+/// twelve of them and they all do the same thing: patch the config and, for
+/// the ones that are not mid drag, write it out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SpaceMouseSetting {
+    Mode(Mode),
+    Deadzone(f32),
+    PanSpeed(f32),
+    ZoomSpeed(f32),
+    OrbitSpeed(f32),
+    /// How long a still puck is taken to be still, in milliseconds.
+    StaleMs(f32),
+    /// Which raw axis drives an action.
+    Binding(Action, Axis),
+    Invert(Action, bool),
+    Button(usize, ButtonAction),
+    /// Flip every axis at once.
+    InvertAll,
+    /// Back to the built in defaults.
+    Reset,
+    /// Persist the current settings. Sent when a slider is released rather
+    /// than on every step of a drag, which would rewrite the file sixty times
+    /// a second.
+    Save,
+}
+
 impl Hani {
+    pub(super) fn configure_spacemouse(&mut self, setting: SpaceMouseSetting) {
+        let config = &mut self.spacemouse.config;
+        // Whether this change is finished as it is made (`app/still.rs`). A
+        // slider's step is not: `Save` follows on its release.
+        let mut persist = true;
+        let speed = |value| spacemouse::SPEED_SPEC.held(value);
+        match setting {
+            SpaceMouseSetting::Mode(mode) => config.mode = mode,
+            SpaceMouseSetting::Deadzone(value) => {
+                config.deadzone = spacemouse::DEADZONE_SPEC.held(value);
+                persist = false;
+            }
+            SpaceMouseSetting::PanSpeed(value) => {
+                config.pan_speed = speed(value);
+                persist = false;
+            }
+            SpaceMouseSetting::ZoomSpeed(value) => {
+                config.zoom_speed = speed(value);
+                persist = false;
+            }
+            SpaceMouseSetting::StaleMs(value) => {
+                config.stale_ms = spacemouse::STALE_SPEC.held(value) as u64;
+                persist = false;
+            }
+            SpaceMouseSetting::OrbitSpeed(value) => {
+                config.orbit_speed = speed(value);
+                persist = false;
+            }
+            SpaceMouseSetting::Binding(action, source) => {
+                let invert = config.binding(action).invert;
+                config.set_binding(action, AxisBinding { source, invert });
+            }
+            SpaceMouseSetting::Invert(action, invert) => {
+                let source = config.binding(action).source;
+                config.set_binding(action, AxisBinding { source, invert });
+            }
+            SpaceMouseSetting::Button(index, action) => {
+                if let Some(slot) = config.buttons.get_mut(index) {
+                    *slot = action;
+                }
+            }
+            SpaceMouseSetting::InvertAll => config.invert_all(),
+            SpaceMouseSetting::Reset => {
+                *config = Config::default();
+                self.settings.reset(crate::settings::SPACEMOUSE);
+            }
+            SpaceMouseSetting::Save => {}
+        }
+        self.spacemouse.config.set_in(&mut self.settings);
+        if persist {
+            self.keep_settings();
+        }
+    }
+
     /// SpaceMouse settings, plus the live readout.
     ///
     /// The readout is the point of this panel as much as the bindings are: a
@@ -69,7 +151,7 @@ impl Hani {
 
         // One row per action: which axis drives it, and whether it is flipped.
         let bindings =
-            PuckAction::ALL.into_iter().fold(column![].spacing(theme::S2), |assembled, action| {
+            Action::ALL.into_iter().fold(column![].spacing(theme::S2), |assembled, action| {
                 let binding = config.binding(action);
                 assembled.push(
                     column![

@@ -15,7 +15,6 @@ use iced::{Alignment, Element};
 
 use super::Hani;
 use crate::message::Message;
-use crate::message::PenMessage;
 use crate::settings::{Described, PEN_CURVE, PEN_PRESSURE, PEN_TILT};
 use crate::tablet::Diagnosis;
 use crate::theme;
@@ -24,6 +23,22 @@ use crate::ui::Spec;
 /// What the curve can be: its setting's range.
 pub(super) fn curve_spec() -> Spec {
     Spec::share(PEN_CURVE.range().clone())
+}
+
+/// How the pen is read, from PEN in Preferences.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PenMessage {
+    /// Whether its pressure is read.
+    Pressure(bool),
+    /// The pressure's curve, as the number is dragged or typed: set, and
+    /// owed a write.
+    Curve(f32),
+    /// The curve's number let go, or entered: the setting written.
+    CurveKept,
+    /// Whether its lean steers a stroke.
+    Tilt(bool),
+    /// The hardest press of the readout, begun again.
+    PeakReset,
 }
 
 impl Hani {
@@ -56,6 +71,7 @@ impl Hani {
                 self.settings.set(&PEN_TILT, on);
                 self.keep_settings();
             }
+            PenMessage::PeakReset => self.tablet.reset_peak(),
         }
     }
 }
@@ -171,7 +187,7 @@ impl Hani {
                 crate::ui::tip(
                     button(text("reset").size(theme::LABEL_SIZE))
                         .style(theme::tool_button)
-                        .on_press(Message::ResetPressurePeak),
+                        .on_press(Message::Pen(PenMessage::PeakReset)),
                     "The hardest press seen so far",
                 ),
             ]

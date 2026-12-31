@@ -7,7 +7,7 @@ use iced::widget::{button, column, container, pick_list, row, text, text_input};
 use iced::{Element, Length};
 
 use super::Hani;
-use crate::app::{ExportDetail, ExportFormat, ExportMessage, PanelSection};
+use crate::app::{ExportDetail, ExportFormat, ExportMessage, PanelSection, PrintMessage};
 use crate::message::Message;
 use crate::theme;
 
@@ -107,7 +107,7 @@ impl Hani {
             panel = panel.push(
                 button(text("Sync filaments from printer").size(theme::LABEL_SIZE))
                     .style(theme::tool_button)
-                    .on_press(Message::PaletteSyncRequested),
+                    .on_press(Message::Print(PrintMessage::PaletteSyncRequested)),
             );
         }
         // Show paint and show creases were here, and are in the View menu

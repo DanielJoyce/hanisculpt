@@ -104,7 +104,7 @@ use super::Hani;
 use super::gigabytes::Gigabytes;
 use super::status::Status;
 use crate::app::PaintTouch;
-use crate::message::{CeilingMessage, Message};
+use crate::message::Message;
 use crate::settings::{Described, MEMORY_CEILING};
 
 /// Bytes in a gibibyte, the ceiling's unit.
@@ -152,6 +152,16 @@ pub(crate) fn past_words(what: &str, past: PastCeiling) -> String {
         Gigabytes::rounded_up(past.bytes as f64),
         Gigabytes(past.ceiling as f64)
     )
+}
+
+/// The memory ceiling's number, in Preferences.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CeilingMessage {
+    /// The ceiling, in gibibytes, as the number is dragged or typed: set,
+    /// asked at once, and owed a write.
+    Set(f32),
+    /// The number let go, or entered: the setting written.
+    Kept,
 }
 
 impl Hani {

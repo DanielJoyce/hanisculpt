@@ -59,7 +59,7 @@ use super::adding::Kind;
 use super::presets::{Place, Preset, Presets};
 use super::status::Status;
 use crate::app::{StudioMessage, Workspace};
-use crate::message::{KeepMessage, Message};
+use crate::message::Message;
 use crate::theme;
 
 /// Which brush is in hand as, and the name being typed for a new one.
@@ -142,6 +142,21 @@ impl TakenUp {
     fn keeps_its_sort(&self) -> bool {
         Sort::of(&self.preset) == Sort::of(&self.saved)
     }
+}
+
+/// Save, Save as new and Revert for the brush in hand.
+#[derive(Debug, Clone, PartialEq)]
+pub enum KeepMessage {
+    /// Over the brush it was taken up as.
+    Save,
+    /// Open the name field for a new brush.
+    SaveAsOpened,
+    SaveAsNamed(String),
+    /// Keep it under the name typed.
+    SaveAsKept,
+    SaveAsClosed,
+    /// Take up the brush it was taken up as, as it was kept.
+    Revert,
 }
 
 impl Hani {

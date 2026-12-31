@@ -31,12 +31,13 @@ use super::super::{Hani, Tool};
 use super::{Edge, Greyable, Heeds, Kept, Number, State, Surfaces, Takes, ToolInHand, Weighs};
 use hani_core::solid::Form;
 
+use crate::app::PenMessage;
 use crate::app::{
     AddMessage, BrushMessage, DecalMessage, DockTab, DocumentMessage, FieldMessage, KeysMessage,
     MaskMessage, MeasureMessage, PaintTouch, PaintTouchMessage, PaintingMessage, PanelSection,
     PenButtonMessage, Rail, SketchMessage, StudioMessage, Workspace, WorkspaceMessage,
 };
-use crate::message::{Message, PenMessage};
+use crate::message::Message;
 use crate::pen::{PenAction, PenButton};
 use crate::spacemouse::ButtonAction;
 use crate::ui::{Drawn, Greyed, Spec, greyed_tips_drawn_by, numbers_drawn_by, tips_drawn_by};
@@ -1560,9 +1561,12 @@ fn probes() -> Vec<Probe> {
         probe("builds up", Row::Draw, vec![studio(StudioMessage::BuildUpToggled(false))], |app| {
             app.studio.build_up.to_string()
         }),
-        probe("scale with model", Row::Draw, vec![Message::DynamicRadiusToggled(true)], |app| {
-            app.settings.get(&crate::settings::DYNAMIC_RADIUS).to_string()
-        }),
+        probe(
+            "scale with model",
+            Row::Draw,
+            vec![Message::Brush(BrushMessage::DynamicRadius(true))],
+            |app| app.settings.get(&crate::settings::DYNAMIC_RADIUS).to_string(),
+        ),
         probe(
             "size from pressure",
             Row::Draw,

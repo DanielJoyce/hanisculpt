@@ -21,6 +21,7 @@ use super::super::test_support::{
     SIZE, answers_of, app, app_with_unsaved_work, centre_of_viewport, coverage, update,
 };
 use super::*;
+use crate::app::PreferencesMessage;
 use crate::app::{
     BrushMessage, ExplodeMessage, PaintTouch, PaintTouchMessage, SaveMessage, ViewMessage,
 };
@@ -539,7 +540,7 @@ fn the_lights_are_kept_by_the_timer_once_still() {
 fn each_lit_row_goes_out_when_its_own_time_comes() {
     let lit = super::super::BUTTON_LIT;
     let mut app = quiet();
-    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
     settle(&mut app);
     app.spacemouse.simulate_press(0);
     app.spacemouse.simulate_press(1);
@@ -579,7 +580,7 @@ fn each_lit_row_goes_out_when_its_own_time_comes() {
 fn the_next_lit_row_s_time_is_set_on_the_clock() {
     let lit = super::super::BUTTON_LIT;
     let mut app = quiet();
-    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
     settle(&mut app);
     let first = Instant::now() + Duration::from_secs(300);
     let second = first + Duration::from_secs(300);
@@ -608,15 +609,21 @@ fn a_lit_row_of_a_shut_spacemouse_panel_sets_no_clock() {
     use super::super::PreferencesPanel;
     let lit = super::super::BUTTON_LIT;
     let mut app = quiet();
-    update(&mut app, Message::PreferencesOpened);
-    update(&mut app, Message::PreferencesFolded(PreferencesPanel::SpaceMouse));
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
+    update(
+        &mut app,
+        Message::Preferences(PreferencesMessage::Folded(PreferencesPanel::SpaceMouse)),
+    );
     settle(&mut app);
     let pressed = Instant::now() + Duration::from_secs(300);
     let out = pressed + lit;
     app.puck_pressed[0] = Some(pressed);
     drop(app.subscription());
     assert_eq!(app.redraw.clock.due(), None, "a row not drawn set the clock");
-    update(&mut app, Message::PreferencesFolded(PreferencesPanel::SpaceMouse));
+    update(
+        &mut app,
+        Message::Preferences(PreferencesMessage::Folded(PreferencesPanel::SpaceMouse)),
+    );
     drop(app.subscription());
     assert_eq!(app.redraw.clock.due(), Some(out), "the row drawn again is not on the clock");
 }
@@ -674,7 +681,7 @@ fn the_kernel_pen_keeps_the_readout_in_preferences_live() {
     assert!(!wakes(&mut streams), "woken with no readout up");
     drop(streams);
     app.tablet.simulate(PenState::NONE);
-    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
     settle(&mut app);
     // What Preferences shows, built as iced builds it: after each message.
     let mut shown = vec![app.pen_readout()];
@@ -718,15 +725,15 @@ fn a_shut_pen_panel_asks_no_frames_for_the_readout() {
     use crate::tablet::PenState;
     let held = PenState { in_proximity: true, pressure: 0.7, ..PenState::NONE };
     let mut app = quiet();
-    update(&mut app, Message::PreferencesOpened);
-    update(&mut app, Message::PreferencesFolded(PreferencesPanel::Pen));
+    update(&mut app, Message::Preferences(PreferencesMessage::Opened));
+    update(&mut app, Message::Preferences(PreferencesMessage::Folded(PreferencesPanel::Pen)));
     settle(&mut app);
     drop(app.subscription());
     assert!(!app.tablet.listening(), "listening for a pen whose readout is shut");
     app.tablet.simulate(held);
     assert!(!app.frames_for(Why::PenReadout), "frames for a readout not drawn");
     assert!(!asks_for_frames(&app), "frames with PEN shut: {:?}", app.why_frames());
-    update(&mut app, Message::PreferencesFolded(PreferencesPanel::Pen));
+    update(&mut app, Message::Preferences(PreferencesMessage::Folded(PreferencesPanel::Pen)));
     assert!(app.frames_for(Why::PenReadout), "PEN open again asks for none");
     app.tablet.simulate(PenState::NONE);
     settle(&mut app);

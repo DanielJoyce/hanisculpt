@@ -11,12 +11,13 @@ use super::super::Insert;
 use super::super::maps::MapName;
 use super::super::studio::TILES_BUILT;
 use super::{Block, Hani};
+use crate::app::KeepMessage;
 use crate::app::{
     AddMessage, DockTab, DocumentMessage, KeysMessage, LayersMessage, MapsMessage, ModelsMessage,
     OutlinerMessage, PanelSection, RackMessage, Rail, RevolveMessage, StudioMessage, Workspace,
     WorkspaceMessage,
 };
-use crate::message::{KeepMessage, Message, PointerButton, PointerEvent};
+use crate::message::{Message, PointerButton, PointerEvent};
 
 fn app() -> Hani {
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());

@@ -24,6 +24,7 @@ use super::test_support::{
 use super::top_card::Question;
 use super::workbench::Piece;
 use super::{CubeMenu, Hani, Tool};
+use crate::app::KeepMessage;
 use crate::app::{
     AddMessage, AfterFetch, BrushMessage, FacingMessage, HollowMessage, LayersMessage,
     MeasureMessage, OrientMessage, PaintMode, PaintingMessage, PanelSection, RackMessage, Rail,
@@ -33,7 +34,7 @@ use crate::app::{
     ConfirmChoice, DocumentMessage, ExplodeMessage, ImportPayload, MaskMessage, OutlinerMessage,
     SaveMessage,
 };
-use crate::message::{KeepMessage, Message, PointerButton, PointerEvent};
+use crate::message::{Message, PointerButton, PointerEvent};
 
 /// Every road that puts another document in this one's place for good.
 #[derive(Debug, Clone, Copy, PartialEq)]

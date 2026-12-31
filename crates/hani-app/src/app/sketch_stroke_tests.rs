@@ -28,7 +28,6 @@ use super::sketch_cut_tests::v;
 use super::sketch_stroke::{STEP_PX, stroke_pixels};
 use super::test_support::{BodyBytes, app, body_bytes, escape, tips_of, update};
 use super::*;
-use crate::message::PenMessage;
 use crate::sketch::Shape;
 use hani_core::MirrorAxis;
 use iced::Vector;

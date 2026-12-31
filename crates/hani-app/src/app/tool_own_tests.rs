@@ -23,6 +23,7 @@ use crate::app::{
     AddMessage, BrushMessage, DocumentMessage, MeasureMessage, PaintTouch, PaintTouchMessage, Rail,
     SketchMessage, StudioMessage, Workspace, WorkspaceMessage,
 };
+use crate::app::{PreferencesMessage, ShortcutsMessage};
 use crate::message::{Message, PointerEvent};
 
 fn studio(app: &mut Hani, message: StudioMessage) {
@@ -434,7 +435,7 @@ fn shift_in_paint_blends_with_the_smooth_touchs_own_numbers() {
 #[test]
 fn scale_with_model_scales_every_tools_size() {
     let mut app = app();
-    update(&mut app, Message::DynamicRadiusToggled(true));
+    update(&mut app, Message::Brush(BrushMessage::DynamicRadius(true)));
     kind(&mut app, BrushKind::Smooth);
     radius(&mut app, 2.0);
     kind(&mut app, BrushKind::Draw);
@@ -573,8 +574,8 @@ fn a_message_is_one_change_of_tool() {
     app().save_project(&path);
     let others = [
         Message::Undo,
-        Message::PreferencesOpened,
-        Message::ShortcutsOpened,
+        Message::Preferences(PreferencesMessage::Opened),
+        Message::Shortcuts(ShortcutsMessage::Opened),
         Message::Document(DocumentMessage::OpenChosen(Some(path))),
     ];
     let parts = [Insert::Shape(hani_core::solid::Form::Ball), Insert::Laid, Insert::Hung];

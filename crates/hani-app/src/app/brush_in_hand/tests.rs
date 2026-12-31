@@ -25,11 +25,12 @@ use super::super::presets::{Preset, Presets};
 use super::super::row_tests::{CENTRE, app, drag, line, moved, pressed, released, set, update};
 use super::super::test_support::digest;
 use super::super::{Hani, Insert, MapName, Tool};
+use crate::app::KeepMessage;
 use crate::app::{
     AddMessage, BrushMessage, DocumentMessage, Rail, RevolveMessage, SizeMessage, StudioMessage,
     WorkbenchMessage, Workspace, WorkspaceMessage,
 };
-use crate::message::{KeepMessage, Message};
+use crate::message::Message;
 
 /// A change made by name, so that a failure says which.
 type Named = (&'static str, fn(&mut Hani));

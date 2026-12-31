@@ -61,7 +61,7 @@ use iced::widget::{column, text};
 use super::folds::{Block, Panel};
 use super::takes::{Edge, Greyable};
 use super::{Hani, Tool};
-use crate::app::{PanelSection, Workspace};
+use crate::app::{BrushMessage, PanelSection, Workspace};
 use crate::message::Message;
 use crate::theme;
 
@@ -217,7 +217,8 @@ impl Hani {
                         self.why_greyed(Greyable::Radius),
                     )),
                     Some(false) => Some(crate::ui::tip(
-                        checkbox.on_toggle(Message::DynamicRadiusToggled),
+                        checkbox
+                            .on_toggle(|value| Message::Brush(BrushMessage::DynamicRadius(value))),
                         SCALE_WITH_MODEL_TIP,
                     )),
                 })

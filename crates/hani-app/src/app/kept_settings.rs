@@ -23,7 +23,7 @@ use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use super::status::Status;
-use crate::app::UpdateMessage;
+use crate::app::{PrintMessage, UpdateMessage};
 use crate::message::Message;
 use crate::palette::{Slot, SlotColour, SlotText};
 use crate::printer::{Host, Printer};
@@ -342,8 +342,14 @@ impl Hani {
                 "The slicer's settings folder, when it is not found by itself; Enter keeps it",
             ),
             row![
-                crate::ui::button_secondary("Check the printer", Some(Message::PrinterChecked)),
-                crate::ui::button_secondary("Open in OrcaSlicer", Some(Message::OpenInSlicer)),
+                crate::ui::button_secondary(
+                    "Check the printer",
+                    Some(Message::Print(PrintMessage::Checked))
+                ),
+                crate::ui::button_secondary(
+                    "Open in OrcaSlicer",
+                    Some(Message::Print(PrintMessage::SlicerOpened))
+                ),
             ]
             .spacing(theme::S2),
         ]
@@ -395,8 +401,8 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::DocumentMessage;
     use crate::app::test_support::{Scratch, app, app_of_its_own, update};
+    use crate::app::{DocumentMessage, PrintMessage};
     use crate::palette::Palette;
     use proptest::prelude::*;
     use proptest::strategy::ValueTree;
@@ -515,7 +521,7 @@ mod tests {
             colour: "#123456".to_string(),
             present: true,
         }];
-        update(&mut app, Message::PaletteSynced(Ok(Some(reported))));
+        update(&mut app, Message::Print(PrintMessage::PaletteSynced(Ok(Some(reported)))));
         assert_eq!(shown(&app, 0), ["Polymaker Inc. PETG", "#123456", "PETG"]);
         assert_eq!(read_back(&app), app.palette, "the synced slots were not what was written");
     }
@@ -546,7 +552,7 @@ mod tests {
             present,
         };
         let reported = vec![filament("#123456", true), filament("", false)];
-        update(&mut app, Message::PaletteSynced(Ok(Some(reported))));
+        update(&mut app, Message::Print(PrintMessage::PaletteSynced(Ok(Some(reported)))));
         let read = read_back(&app);
         assert_eq!(read, app.palette, "the file and the palette differ");
         assert_eq!(read.slots[0].colour.as_str(), "#123456");
@@ -554,7 +560,10 @@ mod tests {
         assert_eq!(shown(&app, 0), ["Polymaker PETG", "#123456", "PETG"]);
         assert_eq!(shown(&app, 1), ["Ink", "#abcdef", "PETG"], "what was typed is gone");
         // A slot it named and gave no colour for keeps the colour typed.
-        update(&mut app, Message::PaletteSynced(Ok(Some(vec![filament("", true); 20]))));
+        update(
+            &mut app,
+            Message::Print(PrintMessage::PaletteSynced(Ok(Some(vec![filament("", true); 20])))),
+        );
         assert_eq!(shown(&app, 1), ["Polymaker PETG", "#abcdef", "PETG"]);
         let slots = hani_core::export::threemf::MAX_SLOTS;
         let said = format!("synced {slots} filaments. {} more than there are slots", 20 - slots);
@@ -566,7 +575,7 @@ mod tests {
             material: String::new(),
             ..filament("#123456", true)
         };
-        update(&mut app, Message::PaletteSynced(Ok(Some(vec![coloured; 2]))));
+        update(&mut app, Message::Print(PrintMessage::PaletteSynced(Ok(Some(vec![coloured; 2])))));
         assert_eq!(app.palette.slots[0].name.as_str(), "Polymaker PETG");
         assert_eq!(shown(&app, 1), ["Ink", "#123456", "PETG"]);
     }
@@ -764,7 +773,10 @@ mod tests {
         assert!(NO_PRINTER.contains("Print"));
         assert!(!NO_PRINTER.contains(".conf"));
         let mut app = app_of_its_own();
-        for asked in [Message::PrinterChecked, Message::PaletteSyncRequested] {
+        for asked in [
+            Message::Print(PrintMessage::Checked),
+            Message::Print(PrintMessage::PaletteSyncRequested),
+        ] {
             app.status = Status::default();
             update(&mut app, asked.clone());
             assert_eq!(app.status, NO_PRINTER, "{asked:?}");

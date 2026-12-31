@@ -8,8 +8,8 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::app::presets::{GROUPS, Presets, core};
-use crate::app::{Hani, ModelsMessage, Rail, StudioMessage, WorkspaceMessage};
-use crate::message::{KeepMessage, Message};
+use crate::app::{Hani, KeepMessage, ModelsMessage, Rail, StudioMessage, WorkspaceMessage};
+use crate::message::Message;
 
 fn update(app: &mut Hani, message: Message) {
     drop(app.update(message));

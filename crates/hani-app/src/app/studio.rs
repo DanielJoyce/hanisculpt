@@ -554,7 +554,7 @@ pub enum StudioMessage {
     /// The name being typed for a brush about to be kept.
     PresetNamed(String),
     /// Keep the brush as it is set up now as a new one under the name typed,
-    /// which no brush has: [`crate::message::KeepMessage::Save`] changes one
+    /// which no brush has: [`crate::app::KeepMessage::Save`] changes one
     /// in place.
     PresetSaved,
     /// Forget a brush the user kept. The number is its place on the
@@ -3376,7 +3376,7 @@ mod tests {
 
         // Changed and saved, it is the same brush.
         update(&mut app, Message::Brush(BrushMessage::Radius(2.0)));
-        update(&mut app, Message::Keep(crate::message::KeepMessage::Save));
+        update(&mut app, Message::Keep(crate::app::KeepMessage::Save));
         assert_eq!(app.status, "brush saved: Puff up");
         assert_eq!(app.studio.presets.list.len(), 1);
         assert_eq!(kept(&app, "Puff up").size_mm, Some(2.0));
@@ -3417,7 +3417,7 @@ mod tests {
         update(&mut app, Message::Brush(BrushMessage::Radius(5.0)));
         update(&mut app, Message::Brush(BrushMessage::Strength(0.5)));
         set(&mut app, StudioMessage::LazyChanged(10.0));
-        update(&mut app, Message::Keep(crate::message::KeepMessage::Save));
+        update(&mut app, Message::Keep(crate::app::KeepMessage::Save));
         assert_eq!(app.status, "brush saved: Clay");
         let palette = app.studio.presets.palette();
         assert_eq!(palette.len(), came, "the changed brush is on the palette twice");

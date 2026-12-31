@@ -385,7 +385,7 @@ fn a_dynamic_brush_is_not_resized_under_the_stamps_a_row_still_owes() {
         let mut app = app();
         row_brush(&mut app, 2.5, 1.0);
         set(&mut app, StudioMessage::StampHeightChanged(1.0));
-        update(&mut app, Message::DynamicRadiusToggled(true));
+        update(&mut app, Message::Brush(BrushMessage::DynamicRadius(true)));
         app.studio.rows.budget = budget;
         update(&mut app, moved(pole));
         update(&mut app, Message::Frame);
@@ -700,7 +700,7 @@ fn a_row_that_grows_the_body_is_the_row_whatever_the_frames_were() {
     let laid = |budget: Option<Duration>| {
         // Its faces a stamp's height short of a brick's edge.
         let mut app = over_a_cube(22.0);
-        update(&mut app, Message::DynamicRadiusToggled(false));
+        update(&mut app, Message::Brush(BrushMessage::DynamicRadius(false)));
         row_brush(&mut app, 2.5, 0.5);
         set(&mut app, StudioMessage::StampHeightChanged(1.0));
         app.studio.rows.budget = budget;

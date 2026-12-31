@@ -15,6 +15,7 @@ use crate::app::{
     MaskMessage, MeasureMessage, ModelsMessage, ReferenceMessage, ShelfMessage, SizeMessage,
     SketchMessage, SmoothBodyMessage, SnipMessage, StudioMessage, ViewMessage, WorkspaceMessage,
 };
+use crate::app::{KeepMessage, PrintMessage};
 use crate::message::{PointerButton, PointerEvent};
 use hani_core::solid::{BuiltInMap, Form};
 use iced::Vector;
@@ -326,8 +327,8 @@ fn a_job_that_says_nothing_leaves_what_an_action_said() {
 /// and one that says nothing after it leaves it.
 #[test]
 fn what_a_job_says_of_its_own_is_seen_over_a_prompt() {
-    let answered = Message::PrinterAnswered(Ok("idle, nozzle 24 C".to_string()));
-    let unreached = Message::PrinterAnswered(Err("connection refused".to_string()));
+    let answered = Message::Print(PrintMessage::Answered(Ok("idle, nozzle 24 C".to_string())));
+    let unreached = Message::Print(PrintMessage::Answered(Err("connection refused".to_string())));
     for (job, says) in [
         (answered, "idle, nozzle 24 C"),
         (unreached, "could not reach the printer: connection refused"),
@@ -341,7 +342,7 @@ fn what_a_job_says_of_its_own_is_seen_over_a_prompt() {
     }
 
     let mut app = with_measuring_said();
-    drop(app.update(Message::PrinterAnswered(Ok("idle".to_string()))));
+    drop(app.update(Message::Print(PrintMessage::Answered(Ok("idle".to_string())))));
     drop(app.update(Message::Decal(DecalMessage::TakenIn(Some(Err("not a PNG".to_string()))))));
     drop(app.update(Message::Decal(DecalMessage::TakenIn(None))));
     drop(app.update(Message::Frame));
@@ -636,7 +637,6 @@ fn undo_and_redo_let_go_of_what_was_said() {
 /// new said is seen.
 #[test]
 fn another_brush_of_the_same_kind_brings_its_prompt_back() {
-    use crate::message::KeepMessage;
     let take_up = |app: &mut Hani, name: &str| {
         let at = app
             .studio
