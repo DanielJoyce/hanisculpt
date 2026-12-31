@@ -114,12 +114,9 @@ impl Hani {
                 "Where that face is to look",
             ),
             space().width(Length::Fill),
-            crate::ui::tip(
-                crate::ui::button_secondary(
-                    "Turn",
-                    self.facing.turns().then_some(Message::Facing(FacingMessage::Turned)),
-                ),
-                "Turn the whole model; turning it back is the undo",
+            crate::ui::button_secondary(
+                "Turn",
+                self.facing.turns().then_some(Message::Facing(FacingMessage::Turned)),
             ),
         ]
         .spacing(theme::S1)

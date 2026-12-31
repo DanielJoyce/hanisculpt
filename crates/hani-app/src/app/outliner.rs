@@ -189,7 +189,7 @@ impl Hani {
     ///
     /// The copy shares the field's bricks when it is made, and comes to as much
     /// again once both are sculpted: another 765 MB for the dragon's 6,120
-    /// dense bricks. [`Volume::duplicated`]'s own header is why that is spelled
+    /// dense bricks. [`hani_core::Volume::duplicated`]'s own header is why that is spelled
     /// at the call site instead of hidden behind a `.clone()`.
     ///
     /// So it is refused before it is made, against both ceilings, with the
@@ -1294,7 +1294,7 @@ impl Hani {
     ///
     /// # What it costs, and when it is allowed to run
     ///
-    /// [`Volume::surface_bounds`] reads the body's outermost bricks and is not
+    /// [`hani_core::Volume::surface_bounds`] reads the body's outermost bricks and is not
     /// for each frame, so this asks only at a user
     /// action and only while a mirror is actually enabled: the `is_off` check
     /// is what keeps the common case free. The two call sites are enabling an

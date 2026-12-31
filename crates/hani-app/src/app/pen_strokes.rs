@@ -34,7 +34,7 @@
 //! reached the brush only for a user in the `input` group, and nobody had
 //! seen this.
 //!
-//! So [`Hani::stroke_lean`]: a brush that levels takes the surface's own
+//! So [`super::Hani::stroke_lean`]: a brush that levels takes the surface's own
 //! normal, whatever the pen does, and a brush that only pushes, inflates or
 //! pinches is steered as before.
 //!

@@ -169,9 +169,9 @@ impl Hani {
             ]
             .spacing(theme::S2)
             .align_y(iced::Alignment::Center),
-            amount.trailing(crate::ui::tip(
-                crate::ui::button_secondary("Apply", Some(Message::Deform(DeformMessage::Applied))),
-                "Deform the active body",
+            amount.trailing(crate::ui::button_secondary(
+                "Apply",
+                Some(Message::Deform(DeformMessage::Applied))
             )),
             // Smooth all over. See `app/smooth_body.rs`.
             self.smooth_body_row(),

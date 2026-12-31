@@ -17,9 +17,8 @@
 //! ```
 //!
 //! The colours are sRGB, which is what a PLY's `uchar red` means to
-//! everything that opens one, and which is the reason
-//! [`crate::paint::Paint::shade`]'s linear answer goes through
-//! [`crate::paint::srgb`] before it gets here.
+//! everything that opens one: `paint/bake.rs` blends them in linear light and
+//! puts them through [`crate::paint::srgb`] before they get here.
 //!
 //! A colour belongs to a vertex and is blended across each triangle by
 //! whatever draws the file. So the edge between two paints is one triangle

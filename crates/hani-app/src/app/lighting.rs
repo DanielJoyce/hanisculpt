@@ -1054,10 +1054,7 @@ impl Hani {
                 "Off: fixed in place, so turning the view moves its shine",
             ),
             space().width(Length::Fill),
-            crate::ui::tip(
-                crate::ui::button_secondary("Remove", Some(send(LightingMessage::Removed(at)))),
-                "This light only; the others stay",
-            ),
+            crate::ui::button_secondary("Remove", Some(send(LightingMessage::Removed(at)))),
         ]
         .spacing(theme::S3)
         .align_y(Alignment::Center);

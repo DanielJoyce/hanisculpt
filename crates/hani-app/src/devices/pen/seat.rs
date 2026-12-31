@@ -278,7 +278,7 @@ fn offered<'a>(
 /// `ButtonID` can be compared and hashed and nothing else. Its hash is the
 /// code written to the hasher, so a hasher that only remembers what it was
 /// given reads it back. Should a later version hash something else, the
-/// buttons stop meaning anything and nothing worse: [`super::button_of`]
+/// buttons stop meaning anything and nothing worse: [`super::pen_button_of`]
 /// knows a handful of codes and passes the rest by.
 fn code_of(button: octotablet::tool::ButtonID) -> Option<u32> {
     use std::hash::{Hash, Hasher};

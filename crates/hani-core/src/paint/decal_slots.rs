@@ -700,7 +700,7 @@ pub(crate) fn oklab(rgb: [f32; 3]) -> [f32; 3] {
     }))
 }
 
-/// [`oklab`] of a colour in whole levels, its light from a table: the fit
+/// Oklab of a colour in whole levels, its light from a table: the fit
 /// asks it of millions of mixes.
 fn oklab_of_levels(rgb: [u8; 3]) -> [f32; 3] {
     static LIGHT: std::sync::LazyLock<[f32; 256]> = std::sync::LazyLock::new(|| {

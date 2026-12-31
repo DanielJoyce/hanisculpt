@@ -569,14 +569,10 @@ impl Hani {
                 // Words and no button: the press is the row's, below. Padded
                 // as the field the active row has here, so that a name does
                 // not move when its row is chosen.
-                crate::ui::tip(
-                    iced::widget::container(
-                        text(meta.name.clone()).size(theme::LABEL_SIZE).color(ink),
-                    )
+                iced::widget::container(text(meta.name.clone()).size(theme::LABEL_SIZE).color(ink))
                     .padding(theme::PAD_FIELD)
-                    .width(Length::Fill),
-                    "Paint on this layer",
-                )
+                    .width(Length::Fill)
+                    .into()
             };
             let blend = crate::ui::tip(
                 text(meta.blend.label()).size(theme::LABEL_SIZE).color(theme::TEXT_MUTE),
@@ -594,7 +590,7 @@ impl Hani {
                 crate::ui::tip(
                     crate::ui::toggle("Lock", meta.locked, send(LayersMessage::Locked(index)))
                         .width(Length::Shrink),
-                    "A locked layer takes no paint",
+                    "Takes no paint",
                 ),
             ]
             .spacing(theme::S2)
@@ -662,9 +658,9 @@ impl Hani {
                 .on_press_maybe(message)
                 .into()
         };
-        let word = |label: &'static str, what: &'static str, message: Option<Message>| {
+        let word = |label: &'static str, what: Option<&'static str>, message: Option<Message>| {
             let ink = if message.is_some() { theme::TEXT } else { theme::TEXT_MUTE };
-            iced::widget::container(crate::ui::tip(
+            iced::widget::container(crate::ui::tip_maybe(
                 button(
                     text(label)
                         .size(theme::LABEL_SIZE)
@@ -692,16 +688,8 @@ impl Hani {
                 "Duplicate",
                 (!full).then(|| send(LayersMessage::Duplicated(active)))
             ),
-            word(
-                "Up",
-                "Move this layer over the one above it",
-                (active + 1 < len).then(|| send(LayersMessage::Raised(active)))
-            ),
-            word(
-                "Down",
-                "Move this layer under the one below it",
-                (active > 0).then(|| send(LayersMessage::Lowered(active)))
-            ),
+            word("Up", None, (active + 1 < len).then(|| send(LayersMessage::Raised(active)))),
+            word("Down", None, (active > 0).then(|| send(LayersMessage::Lowered(active)))),
             icon_button(
                 icon::IconName::MergeDown,
                 "Merge down",
@@ -709,7 +697,7 @@ impl Hani {
             ),
             word(
                 "Flatten",
-                "Merge every layer into one, keeping metal and varnish on their own",
+                Some("Into one, keeping metal and varnish on their own"),
                 (len > 1).then(|| send(LayersMessage::Flattened))
             ),
             icon_button(
@@ -736,7 +724,7 @@ impl Hani {
                             .then_some(move |on| send(LayersMessage::Metal(active, on)))
                     )
                     .text_size(theme::LABEL_SIZE),
-                "The layer's paint is metal, with flakes; a varnish layer's is its finish's",
+                "With flakes; a varnish layer's is its finish's",
                 metal_greyed,
             ),
             crate::ui::tip_unless(
@@ -749,7 +737,7 @@ impl Hani {
                             .then_some(move |on| send(LayersMessage::Chrome(active, on)))
                     )
                     .text_size(theme::LABEL_SIZE),
-                "The layer's metal is a mirror, with no flakes: with Metal on",
+                "A mirror, with no flakes: with Metal on",
                 metal_greyed.or((!boxes.chrome_live).then_some(NO_METAL_TO_MIRROR)),
             ),
         ]
@@ -1513,8 +1501,7 @@ mod tests {
         let said = |app: &Hani| {
             let greyed = crate::ui::greyed_tips_drawn_by(|| app.layers_panel());
             let of = |start: &str| greyed.iter().find(|one| one.name.starts_with(start));
-            ["The layer's paint is metal", "The layer's metal is a mirror"]
-                .map(|start| of(start).map(|one| one.why))
+            ["With flakes", "A mirror"].map(|start| of(start).map(|one| one.why))
         };
         assert_eq!(said(&app), [None, Some(NO_METAL_TO_MIRROR)]);
         layers(&mut app, LayersMessage::Metal(0, true));

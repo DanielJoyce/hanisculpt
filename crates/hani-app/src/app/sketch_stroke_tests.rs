@@ -644,7 +644,7 @@ fn the_strip_is_on_the_bar_in_sculpt_and_in_paint() {
         let mut app = brushing(workspace);
         let tips = tips_of(|| app.context_bar_items());
         assert!(
-            tips.iter().any(|tip| tip == "The brush as the pointer draws it"),
+            tips.iter().any(|tip| tip == super::sketch_stroke::DRAWN_TIP),
             "{workspace:?}: {tips:?}"
         );
         for shape in crate::sketch::STROKE.shapes {
@@ -739,7 +739,7 @@ fn the_strip_is_greyed_for_a_brush_that_lays_no_run_of_stamps() {
 /// A shape chosen there sketches nothing.
 #[test]
 fn the_strip_is_not_shown_where_the_click_is_not_the_brush_s() {
-    let strip = "The brush as the pointer draws it";
+    let strip = super::sketch_stroke::DRAWN_TIP;
     let cases: [(&str, Message); 3] = [
         ("measure", Message::Measure(crate::message::MeasureMessage::Armed(true))),
         ("revolve", Message::Revolve(crate::message::RevolveMessage::Armed(true))),

@@ -884,42 +884,15 @@ impl Hani {
             ));
         }
         if self.sketch.sketcher.editing() && self.sketch.purpose == Some(what) {
-            let (apply, apply_tip, drop_tip) = match what {
-                CutDrag::Line => (
-                    "Apply",
-                    "Part the body along the line (Enter)",
-                    "Put the line away without parting (Escape)",
-                ),
-                CutDrag::Carve | CutDrag::Ring => (
-                    "Apply",
-                    "Cut along the line (Enter)",
-                    "Put the line away without cutting (Escape)",
-                ),
-                CutDrag::Mask => (
-                    "Apply",
-                    "Mask what the line takes; Ctrl or Alt unmasks, Shift softens (Enter)",
-                    "Put the line away without masking (Escape)",
-                ),
-                CutDrag::Revolve => (
-                    "Revolve",
-                    "Spin the line round the axis into a new body (Enter)",
-                    "Put the line away without revolving (Escape)",
-                ),
-                CutDrag::Stroke if self.placing_a_cable() => (
-                    "Apply",
-                    "Add the cable along the line as a body of its own (Enter)",
-                    "Put the line away without a cable (Escape)",
-                ),
-                CutDrag::Stroke if self.cable_in_hand() => (
-                    "Apply",
-                    "Lay the cable along the line; Shift smooths instead (Enter)",
-                    "Put the line away without a cable (Escape)",
-                ),
-                CutDrag::Stroke => (
-                    "Apply",
-                    "Lay the brush along the line (Enter)",
-                    "Put the line away without a stroke (Escape)",
-                ),
+            let (apply, apply_tip) = match what {
+                CutDrag::Line | CutDrag::Carve | CutDrag::Ring => ("Apply", "Enter"),
+                CutDrag::Mask => ("Apply", "Enter; Ctrl or Alt unmasks, Shift softens"),
+                CutDrag::Revolve => ("Revolve", "Enter"),
+                CutDrag::Stroke if self.placing_a_cable() => ("Apply", "Enter; a body of its own"),
+                CutDrag::Stroke if self.cable_in_hand() => {
+                    ("Apply", "Enter; Shift smooths instead")
+                }
+                CutDrag::Stroke => ("Apply", "Enter"),
             };
             controls.push(crate::ui::tip(
                 button(text(apply).size(theme::LABEL_SIZE))
@@ -930,7 +903,7 @@ impl Hani {
             ));
             controls.push(crate::ui::tip(
                 crate::ui::button_secondary("Drop", Some(Message::Sketch(SketchMessage::Drop))),
-                drop_tip,
+                "Escape",
             ));
         }
         controls

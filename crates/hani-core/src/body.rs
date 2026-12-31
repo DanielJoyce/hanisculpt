@@ -1512,10 +1512,10 @@ impl Document {
     ///
     /// # The gate also spends no steps crossing the air in front of the model
     ///
-    /// [`crate::raycast`] is bounded at `MAX_STEPS`, and starting the march
+    /// [`crate::raycast()`] is bounded at `MAX_STEPS`, and starting the march
     /// where the ray ENTERS the body's box spends none of them on the empty
     /// space before it. That used to be load bearing on its own -- a step was
-    /// at most [`NARROW_BAND`] voxels, which is 46 mm of total travel at a
+    /// at most [`crate::brick::NARROW_BAND`] voxels, which is 46 mm of total travel at a
     /// 0.03 mm voxel, and the cursor quietly stopped working at the finest
     /// lattice. The march now skips a whole brick at a time through empty
     /// space and has the reach unaided, so this is headroom rather than the

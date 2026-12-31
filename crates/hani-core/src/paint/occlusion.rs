@@ -166,8 +166,8 @@ impl Volume {
         self.crease_with(&relief, voxel)
     }
 
-    /// [`Volume::crease_at`] with the relief in hand, as a brick of the
-    /// stack is put together.
+    /// How much of a crease the surface is at `voxel`, from the relief in hand,
+    /// as a brick of the stack is put together.
     pub(crate) fn crease_with(&self, relief: &Relief, voxel: IVec3) -> f32 {
         crease_of(self.rolled_at(relief, voxel, self.pooling_reach()), self.pooling())
     }

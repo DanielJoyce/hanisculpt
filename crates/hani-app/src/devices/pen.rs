@@ -26,7 +26,7 @@
 //! **A window that asks is no longer sent a mouse for the pen.** That is the
 //! protocol, on every compositor: the pen arrives as a pen or as a mouse,
 //! never both. iced knows only the mouse, so the pen is made one here, for
-//! the whole interface and not only the viewport: [`layer`] is a widget
+//! the whole interface and not only the viewport: [`layer()`] is a widget
 //! around everything that hands the pen's steps to what is inside it as
 //! pointer events, at the pen's place. Every button, slider and menu then
 //! takes a pen as it takes a mouse, and the viewport sculpts with it by the
@@ -375,7 +375,7 @@ fn pen_button_of(code: u32) -> Option<PenButton> {
     }
 }
 
-/// A step that [`layer`]'s overlay has taken, kept for what is under it.
+/// A step that [`layer()`]'s overlay has taken, kept for what is under it.
 #[derive(Debug, Clone, Copy)]
 struct Step {
     input: PenInput,
@@ -500,7 +500,7 @@ struct Seen {
 ///
 /// **Why the pen asks for redraws of its own** (issue 50). The compositor's
 /// news of the pen waits on the window's connection until something reads
-/// it, and what reads it is a redraw ([`layer`], once a frame). While
+/// it, and what reads it is a redraw ([`layer()`], once a frame). While
 /// every display refresh was a frame that was always soon. Now a window
 /// with nothing moving draws nothing, and a pen brought to it says nothing
 /// iced hears: no mouse is sent for a pen to a window that asked for the

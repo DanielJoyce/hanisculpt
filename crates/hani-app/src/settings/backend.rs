@@ -9,7 +9,7 @@
 //! application's places and through the one writer
 //! (`files::write_replacing`: a part beside the file, synced, renamed into
 //! place). A test of the store, and the browser, have memory
-//! ([`Memory`]): the browser keeps no file, so what is set there lasts
+//! (`Memory`): the browser keeps no file, so what is set there lasts
 //! until the page is closed and no write is refused, which is what its
 //! dock and its lens did before the store. Issue 453 is to give the
 //! browser a backend that keeps (`localStorage`): it is a third `impl` of

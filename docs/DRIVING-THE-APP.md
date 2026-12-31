@@ -219,6 +219,41 @@ back to Sculpt after one drag, so a second drag in the same script is a sculpt
 stroke on the model. That is easy to misread as the tool misbehaving. Re-arm
 between gestures.
 
+## Pictures without a window
+
+Some of what is judged by eye is drawn by an ignored test and written to a
+folder, with no window and no pointer. Those that draw a frame want a graphics
+adapter, for which Mesa's software one does. Run one with
+
+```bash
+DIR=$(mktemp -d)
+env VARIABLE=$DIR scripts/cargo-serial.sh nextest run -p hani-app --run-ignored only --no-capture NAME
+```
+
+with the variable the table gives in place of `VARIABLE`: without it most of them
+pass and draw nothing. With another crate's test, that crate for `-p`.
+
+| Test | Crate | Variable | What it draws |
+|---|---|---|---|
+| `pictures_of_models_to_look_at` | `hani-app` | `HANI_DUMP_FRAMES` | the insert brush's models in a row, and a gear set down on the ball, as a `.hani` file |
+| `a_strip_of_every_kind` | `hani-app` | `HANI_DUMP_FRAMES` | the rack's pictures, a paint of every kind |
+| `pictures_of_the_catch_preview` | `hani-app` | `HANI_DUMP_PREVIEW` | what the sponge and the drybrush say they will catch, on the ball and over horns |
+| `pictures_of_the_ring` | `hani-app` | `HANI_DUMP_PREVIEW` | the brush's ring under each mood, partly off a small body |
+| `pictures_of_a_blend` | `hani-app` | `HANI_DUMP_PREVIEW` | the Smooth touch over two colours, before, after one pass and after five |
+| `charts_of_the_paints_on_folds` | `hani-app` | `HANI_PAINT_CHART` | the films and the touches on a panel of folds and tentacles |
+| `charts_of_the_paints_on_thin_forms` | `hani-app` | `HANI_PAINT_CHART` | the same on thin forms |
+| `the_contact_sheet_of_the_lights` | `hani-gpu` | `HANI_DUMP_FRAMES` | a bumpy ball in every surface under every rig, a frame a cell; ImageMagick's `montage` puts them together |
+| `a_hani_file_to_look_at` | `hani-gpu` | `HANI_DUMP_FRAMES`, and `HANI_LOOK_AT` for the file | the active body of any `.hani` file, from three sides |
+| `rough_ground_to_look_at` | `hani-core` | `HANI_DUMP_BODIES` | no picture: rough ground before and after Smooth, as `.hani` files for the one above |
+
+Two more are read and not drawn, or drawn into the checkout:
+
+- `every_tip_beside_its_label` (`hani-app`, no variable) prints each control's
+  words, its tip and the screen it is on: for reading the tips over (issue 206).
+- `write_the_svg_twins` (`hani-app`, no variable) writes the icons' SVG twins
+  and their contact sheet, `docs/icons.html`, into the repository: after a
+  change to a drawing, and then look at the sheet at the sizes it shows.
+
 ## Losing the graphics card on purpose
 
 A debug build started with `HANI_LOSE_CARD` set destroys its graphics device

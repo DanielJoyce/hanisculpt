@@ -554,8 +554,8 @@ fn says_nothing(metas: &[LayerMeta]) -> bool {
 }
 
 /// The most bricks a stack of these layers can be put together into, colour
-/// and finish together, each a full array: what [`Layers::composed`] can make
-/// of them, with every layer shown, whatever is shown now.
+/// and finish together, each a full array: what [`Layers::put_together`] can
+/// make of them, with every layer shown, whatever is shown now.
 ///
 /// A brick of colour where a layer that is no varnish has paint, and a brick
 /// of finish where a varnish or a metal has paint; none for one plain layer.

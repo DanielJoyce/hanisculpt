@@ -27,11 +27,7 @@ use crate::theme;
 
 /// The update tick's tip, wherever it is drawn: here, the welcome screen
 /// and the Help menu, which are one setting.
-pub(super) const UPDATES_TIP: &str =
-    "Ask whether there is a newer build each time the application starts";
-
-/// The welcome tick's tip, here and on the welcome screen.
-pub(super) const WELCOME_TIP: &str = "Show the welcome screen each time the application starts";
+pub(super) const UPDATES_TIP: &str = "Each time the application starts";
 
 /// One of Preferences' panels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,20 +62,8 @@ impl PreferencesPanel {
     }
 
     /// What its heading says on hover.
-    fn tip(self) -> &'static str {
-        match self {
-            PreferencesPanel::Pen => "Whether the pen is seen, and what its pressure and tilt do",
-            PreferencesPanel::TabletButtons => {
-                "What each button on the pen and the tablet does; pressed here, its row lights"
-            }
-            PreferencesPanel::SpaceMouse => {
-                "How the SpaceMouse moves the view, and what its buttons do"
-            }
-            PreferencesPanel::InterfaceSize => "How big the whole interface is drawn",
-            PreferencesPanel::ThisApplication => {
-                "Updates, the welcome screen, the worker threads and the memory ceiling"
-            }
-        }
+    fn tip(self) -> Option<&'static str> {
+        (self == PreferencesPanel::TabletButtons).then_some("Press one, and its row lights")
     }
 
     /// The controls in it, as `app/in_browser.rs` names them.
@@ -182,7 +166,7 @@ impl Hani {
     /// open, what is in it.
     fn preference_panel(&self, panel: PreferencesPanel, browser: bool) -> Element<'_, Message> {
         let open = self.preference_folds.open(panel);
-        let heading = crate::ui::tip(
+        let heading = crate::ui::tip_maybe(
             crate::ui::heading(panel.title(), open, Message::PreferencesFolded(panel), None),
             panel.tip(),
         );
@@ -226,13 +210,12 @@ impl Hani {
             }
         }
         if drawn(Control::WelcomeOnStartup, browser) {
-            block = block.push(crate::ui::tip(
+            block = block.push(
                 checkbox(self.welcome_on_startup)
                     .label("Welcome screen on startup")
                     .on_toggle(Message::WelcomeOnStartupSet)
                     .text_size(theme::LABEL_SIZE),
-                WELCOME_TIP,
-            ));
+            );
         }
         if drawn(Control::WorkerThreads, browser) {
             // See `app/cores.rs`.

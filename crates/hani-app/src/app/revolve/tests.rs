@@ -499,8 +499,8 @@ fn the_bar_has_the_shapes_and_edit_and_revolve_only_while_a_profile_is_up() {
     draw(&mut app, &upright(axis_x, 60.0));
     let tips = tips_of(|| app.sketch_bar());
     assert_eq!(tips.len(), 7, "{tips:?}");
-    assert_eq!(tips[5], "Spin the line round the axis into a new body (Enter)");
-    assert_eq!(tips[6], "Put the line away without revolving (Escape)");
+    assert_eq!(tips[5], "Enter");
+    assert_eq!(tips[6], "Escape");
     update(&mut app, Message::Revolve(RevolveMessage::Armed(false)));
     // What is left is the tool's own bar, the brush's Stroke strip under
     // Sculpt (`app/sketch_stroke.rs`), as it is with no axis ever armed.

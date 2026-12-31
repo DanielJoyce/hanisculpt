@@ -391,20 +391,11 @@ impl Hani {
                         .padding(theme::PAD_FIELD)
                         .size(theme::LABEL_SIZE)
                         .width(Length::Fill),
-                    crate::ui::tip(
-                        crate::ui::button_secondary(
-                            "Keep",
-                            self.keeps_here().then(|| keep(KeepMessage::SaveAsKept))
-                        ),
-                        "Keep it as a new one under this name"
+                    crate::ui::button_secondary(
+                        "Keep",
+                        self.keeps_here().then(|| keep(KeepMessage::SaveAsKept))
                     ),
-                    crate::ui::tip(
-                        crate::ui::button_secondary(
-                            "Cancel",
-                            Some(keep(KeepMessage::SaveAsClosed))
-                        ),
-                        "Keep nothing new"
-                    ),
+                    crate::ui::button_secondary("Cancel", Some(keep(KeepMessage::SaveAsClosed))),
                 ]
                 .spacing(theme::S1)
                 .into(),
@@ -413,27 +404,21 @@ impl Hani {
         let taken = self.changed(self.taken_up_of_any_sort());
         let revert = taken.is_some().then(|| keep(KeepMessage::Revert));
         let place = taken.filter(TakenUp::keeps_its_sort).map(|taken| taken.place);
-        let save = crate::ui::tip(
+        let save = crate::ui::tip_maybe(
             crate::ui::button_secondary("Save", place.map(|_| keep(KeepMessage::Save))),
             match place {
-                Some(Place::Core) => "Keep these settings as your version of this brush",
-                _ => "Keep these settings in this brush",
+                Some(Place::Core) => Some("As your version of this brush"),
+                _ => None,
             },
         );
         Some(
             row![
                 save,
-                crate::ui::tip(
-                    crate::ui::button_secondary(
-                        "Save as new…",
-                        self.keeps_here().then(|| keep(KeepMessage::SaveAsOpened))
-                    ),
-                    "Keep these settings as a new brush of their own",
+                crate::ui::button_secondary(
+                    "Save as new…",
+                    self.keeps_here().then(|| keep(KeepMessage::SaveAsOpened))
                 ),
-                crate::ui::tip(
-                    crate::ui::button_secondary("Revert", revert),
-                    "Put this brush back as it was kept",
-                ),
+                crate::ui::button_secondary("Revert", revert),
             ]
             .spacing(theme::S1)
             .into(),
