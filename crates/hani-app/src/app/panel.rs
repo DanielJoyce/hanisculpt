@@ -391,7 +391,8 @@ impl Hani {
         // shader behind it and a drag started over empty viewport still
         // sculpts. The `Button` inside captures, and only inside its own
         // bounds. That is the rule recorded for `mask_card` (`app/mask_panel.rs`),
-        // applied the other way round, and `app/cards.rs`'s `modal_layer`.
+        // applied the other way round. See also `modal_layer` in
+        // `app/cards.rs`.
         let bug = container(
             crate::ui::icon_button(icon::IconName::Bug, "Report a bug")
                 .drawing(crate::ui::Drawing::Chrome)

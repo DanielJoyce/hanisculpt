@@ -6,7 +6,6 @@ paths:
   - crates/hani-app/src/theme.rs
   - crates/hani-app/src/welcome.rs
   - crates/hani-app/src/app/panel.rs
-  - crates/hani-app/src/app/cards.rs
   - crates/hani-app/src/app/folds.rs
   - crates/hani-app/src/app/top_menu.rs
   - crates/hani-app/src/app/welcome_card.rs
