@@ -35,12 +35,9 @@ pub const PEN: File = File { path: Places::config_file, name: "pen.conf" };
 
 /// One setting: everything that is said of it, said once.
 ///
-/// Which control changes it is not said here. Only a number field is
-/// recorded as it is drawn today, so the id of a pick list, a slider or a
-/// handle would be a string nothing could check. Issue 452 records each
-/// control as it is drawn and asks that every setting of [`ALL`] had one;
-/// the one that is recorded today, the field of view's number, is drawn
-/// under its row's key.
+/// Which control changes it is said in a test and not here
+/// (`app/kept_controls_tests.rs`, issue 452): it works the control on a
+/// screen and reads the key back out of the file.
 pub struct Setting<T: Value> {
     file: File,
     key: &'static str,

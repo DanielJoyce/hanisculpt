@@ -167,7 +167,11 @@ impl Hani {
 
     /// One panel: its heading, which folds it, and under it, while it is
     /// open, what is in it.
-    fn preference_panel(&self, panel: PreferencesPanel, browser: bool) -> Element<'_, Message> {
+    pub(super) fn preference_panel(
+        &self,
+        panel: PreferencesPanel,
+        browser: bool,
+    ) -> Element<'_, Message> {
         let open = self.preference_folds.open(panel);
         let heading = crate::ui::tip_maybe(
             crate::ui::heading(panel.title(), open, Message::PreferencesFolded(panel), None),

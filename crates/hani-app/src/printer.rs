@@ -448,10 +448,7 @@ mod tests {
     /// while the application reported no printer at all.
     #[test]
     fn the_printer_config_is_named_like_every_other_config() {
-        let Some(path) = config_path() else {
-            println!("skipping: no config directory on this machine");
-            return;
-        };
+        let path = config_path(&crate::paths::Places::of_user()).expect("a settings folder");
         let name = path.file_name().and_then(std::ffi::OsStr::to_str).unwrap_or_default();
         assert_eq!(name, "printer.conf", "the printer config resolved to {name:?}");
     }
@@ -510,8 +507,8 @@ mod tests {
 
 /// Where the printer's address is kept: `printer.conf`, named like every
 /// other configuration file of the application.
-pub(crate) fn config_path() -> Option<std::path::PathBuf> {
-    crate::paths::config_file("printer.conf")
+pub(crate) fn config_path(places: &crate::paths::Places) -> Option<std::path::PathBuf> {
+    places.config_file("printer.conf")
 }
 
 /// Where the printer's address is kept, and what is in it.
