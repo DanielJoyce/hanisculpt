@@ -166,21 +166,18 @@ impl Keys {
         keys
     }
 
-    /// The keys this machine has kept.
-    pub(crate) fn load() -> Self {
-        crate::paths::config_file(FILE)
+    /// The keys kept in `places`.
+    pub(crate) fn load(places: &crate::paths::Places) -> Self {
+        places
+            .config_file(FILE)
             .and_then(|path| std::fs::read_to_string(path).ok())
             .map(|text| Self::from_text(&text))
             .unwrap_or_default()
     }
 
-    /// Keep them. Not from a test, which must not write the user's
-    /// settings.
-    pub(crate) fn save(&self) -> Result<(), String> {
-        if cfg!(test) {
-            return Ok(());
-        }
-        crate::files::keep(crate::paths::config_file(FILE).as_deref(), &self.to_text())
+    /// Keep them in `places`.
+    pub(crate) fn save(&self, places: &crate::paths::Places) -> Result<(), String> {
+        crate::files::keep(places.config_file(FILE).as_deref(), &self.to_text())
     }
 }
 

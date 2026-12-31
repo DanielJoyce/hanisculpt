@@ -24,7 +24,7 @@ impl Hani {
     ///
     /// The button is not drawn in the browser, which reaches no printer
     /// (`app/in_browser.rs`).
-    fn filament_panel(&self, browser: bool) -> Element<'_, Message> {
+    pub(super) fn filament_panel(&self, browser: bool) -> Element<'_, Message> {
         let rows = self.palette.slots.iter().enumerate().fold(
             column![].spacing(theme::S1),
             |assembled, (index, slot)| {

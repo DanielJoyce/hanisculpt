@@ -17,7 +17,7 @@ use glam::{IVec3, Mat4, Vec3};
 
 /// How far a flake leans from the surface it lies in: each of the three
 /// parts of a lean, `-0.5..0.5`, is multiplied by this before it is added
-/// to the normal. The shader's `FLAKE_TILT`.
+/// to the normal. The shader is handed it.
 pub const FLAKE_TILT: f32 = 0.35;
 
 /// Three numbers `0..1` from a cell of the model: Jarzynski and Olano's
@@ -75,13 +75,6 @@ pub fn glint(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The tilt is the shader's.
-    #[test]
-    fn the_tilt_is_the_shaders() {
-        let line = format!("const FLAKE_TILT: f32 = {FLAKE_TILT:?};");
-        assert!(include_str!("shaders/sculpt.wgsl").contains(&line), "sculpt.wgsl lacks `{line}`");
-    }
 
     /// The hash is pcg3d's: worked by hand for the cell at the origin, whose
     /// three parts all start at 1013904223, and every part of every cell

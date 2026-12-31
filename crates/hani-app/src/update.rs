@@ -856,12 +856,16 @@ pub fn settings_from(text: &str) -> Settings {
     settings
 }
 
-/// Read `update.conf`, or the defaults if there is none.
-pub fn settings() -> Settings {
+/// The settings' file.
+const FILE: &str = "update.conf";
+
+/// Read `update.conf` in `places`, or the defaults if there is none.
+pub fn settings(places: &crate::paths::Places) -> Settings {
     if std::env::var_os(EXPLANATION_VARIABLE).is_some() {
         return Settings { when: When::Never, skip_build: None };
     }
-    crate::paths::config_file("update.conf")
+    places
+        .config_file(FILE)
         .and_then(|path| std::fs::read_to_string(path).ok())
         .map_or_else(Settings::default, |text| settings_from(&text))
 }
@@ -896,11 +900,8 @@ pub fn settings_text(settings: &Settings) -> String {
 }
 
 /// Remember the answer, or say why it could not be.
-pub fn store(settings: &Settings) -> Result<(), String> {
-    crate::files::keep(
-        crate::paths::config_file("update.conf").as_deref(),
-        &settings_text(settings),
-    )
+pub fn store(places: &crate::paths::Places, settings: &Settings) -> Result<(), String> {
+    crate::files::keep(places.config_file(FILE).as_deref(), &settings_text(settings))
 }
 
 /// The floor `update.state` holds.
@@ -1067,8 +1068,7 @@ fn record_check_at(state: &std::path::Path, lock: &std::path::Path, now: u64) {
 
 /// One line for the diagnostics and the About panel: what the updater is set
 /// to, what it last installed, and how fresh the last successful check is.
-pub fn outcome_line() -> String {
-    let settings = settings();
+pub fn outcome_line(settings: &Settings) -> String {
     let when = match settings.when {
         When::Never => "off",
         When::Always => "on",
@@ -2257,7 +2257,7 @@ mod tests {
     /// stopped updating" is otherwise a conversation rather than a diagnosis.
     #[test]
     fn the_diagnostics_line_names_the_setting_and_the_freshness() {
-        let line = outcome_line();
+        let line = outcome_line(&Settings::default());
         assert!(
             ["off", "on", "welcome"].iter().any(|state| line.contains(state)),
             "it must say whether checking is on: {line}"
