@@ -668,7 +668,7 @@ impl Hani {
         // is made at the pixels the screen has.
         let swatch_button = match varnish {
             Some(finish) => crate::ui::picture_button(
-                super::paint_preview::of_paint(
+                self.pictures.paints.of_paint(
                     colour,
                     crate::paint_index::Kind::Varnish,
                     false,

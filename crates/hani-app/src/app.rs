@@ -104,6 +104,11 @@ mod pooling;
 mod rail;
 mod workspace;
 pub use adding::Insert;
+// What was made and is kept to be asked for again, with a bound:
+// `app/cache.rs`; and the pictures of the panels, kept so:
+// `app/pictures.rs`.
+mod cache;
+mod pictures;
 // Vector displacement maps, for the brushes that add: `app/maps.rs`.
 mod maps;
 pub use maps::MapName;
@@ -169,7 +174,7 @@ mod insert_turn;
 // An insert brush: a named group of models, one in hand. Issue 218.
 mod insert_brushes;
 mod models;
-pub use models::Model;
+pub use models::{Model, Ready as ReadyModel};
 pub use references::Taken as ReferenceTaken;
 mod form;
 // A line drawn beside an axis, spun into a body. See `app/revolve.rs`.
@@ -1201,6 +1206,8 @@ pub struct Hani {
     /// The work being done beside the window. See `app/long_work.rs`.
     long_work: long_work::LongWork,
     makings: making::Makings,
+    /// The pictures the panels show, kept. See `app/pictures.rs`.
+    pictures: pictures::Pictures,
     /// The export among it. See `app/exporting.rs`.
     exports: exporting::Exports,
     /// The whole-body Smooth. See `app/smooth_body.rs`.
@@ -2627,6 +2634,7 @@ impl Hani {
             facing: facing::FacingChoice::default(),
             long_work: long_work::LongWork::default(),
             makings: making::Makings::default(),
+            pictures: pictures::Pictures::default(),
             exports: exporting::Exports::default(),
             smooth_body: smooth_body::SmoothBodyState::default(),
             references: hani_core::reference::References::default(),
@@ -4463,6 +4471,10 @@ impl Hani {
 mod both_views_tests;
 #[cfg(test)]
 mod camera_tests;
+// What is kept to be asked for again has a bound (issue 460). See
+// `app/cache_tests.rs`.
+#[cfg(test)]
+mod cache_tests;
 #[cfg(test)]
 mod cards_up_tests;
 // A brush does what its ring shows (issue 440). See

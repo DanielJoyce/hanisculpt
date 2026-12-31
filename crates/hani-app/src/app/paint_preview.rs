@@ -32,12 +32,12 @@
 //! and varnished with its finish, lit by the viewport's model as a metal is
 //! ([`varnish_pixels`], issue 240).
 
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
 use iced::widget::image::Handle;
 
+use super::cache::Cache;
 use crate::paint_index::Kind;
 
 /// The slapchop's two ends: a dark grey in the recesses, a near white on
@@ -148,28 +148,18 @@ fn ball(size: usize) -> Vec<Option<Seen>> {
 }
 
 /// The ball as looked at, a pixel a place.
-type Looked = std::sync::Arc<Vec<Option<Seen>>>;
+type Looked = Arc<Vec<Option<Seen>>>;
 
-/// The balls looked at, by the pixels across.
-static LOOKED: LazyLock<Mutex<HashMap<usize, Looked>>> = LazyLock::new(Mutex::default);
-
-/// The ball looked at `size` across, made once a size.
-fn looked_at(size: usize) -> Looked {
-    let mut kept = LOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    kept.entry(size).or_insert_with(|| std::sync::Arc::new(ball(size))).clone()
-}
-
-/// The picture's pixels: red, green, blue and alpha, `size` by `size`, the
-/// paint pooled as strongly as `pooling` says. `chrome` draws a metallic as
+/// The picture's pixels: red, green, blue and alpha, on the ball as it was
+/// `seen`, the paint pooled as strongly as `pooling` says. `chrome` draws a metallic as
 /// chrome.
-pub(super) fn pixels(
+fn pixels(
+    seen: &[Option<Seen>],
     colour: [u8; 3],
     kind: Kind,
     chrome: bool,
-    size: usize,
     pooling: f32,
 ) -> Vec<u8> {
-    let seen = looked_at(size);
     let light = LIGHT_FROM.normalize();
     let toward_eye = Vec3::Z;
     let half_way = (light + toward_eye).normalize();
@@ -182,7 +172,7 @@ pub(super) fn pixels(
         hani_core::paint::finish::FinishAmounts::pure(finish)
     });
     let block = hani_gpu::LightBlock::default();
-    let mut out = Vec::with_capacity(size * size * 4);
+    let mut out = Vec::with_capacity(seen.len() * 4);
     for pixel in seen.iter() {
         let Some(seen) = pixel else {
             out.extend_from_slice(&[0, 0, 0, 0]);
@@ -238,13 +228,12 @@ pub(super) const UNDER_A_VARNISH: [u8; 3] = [70, 78, 92];
 /// [`UNDER_A_VARNISH`] and varnished, lit as the viewport lights a varnish
 /// ([`hani_gpu::lights::shade`] under the default rig), so a gloss shows
 /// its tight highlights and the sky in its upper half, and a matte none.
-pub(super) fn varnish_pixels(finish: hani_core::paint::Finish, size: usize) -> Vec<u8> {
-    let seen = looked_at(size);
+fn varnish_pixels(seen: &[Option<Seen>], finish: hani_core::paint::Finish) -> Vec<u8> {
     let block = hani_gpu::LightBlock::default();
     let colour = Vec3::from(hani_core::paint::linear(UNDER_A_VARNISH));
     let coat = hani_core::paint::finish::FinishAmounts::pure(finish);
     let surface = hani_gpu::Surface::paint(colour).finished(colour, coat);
-    let mut out = Vec::with_capacity(size * size * 4);
+    let mut out = Vec::with_capacity(seen.len() * 4);
     for pixel in seen.iter() {
         let Some(seen) = pixel else {
             out.extend_from_slice(&[0, 0, 0, 0]);
@@ -266,46 +255,142 @@ pub(super) fn varnish_pixels(finish: hani_core::paint::Finish, size: usize) -> V
     out
 }
 
-/// The picture of a paint of any kind, `size` pixels across: a varnish's
-/// by its finish ([`varnish_pixels`]), any other's by its colour, kind and
-/// chrome ([`handle`]). Made the first time it is asked for and kept.
-pub(super) fn of_paint(
+/// What a picture is of: a paint, by its colour, its kind, whether chrome, its
+/// size and the pooling, by its bits; or a varnish, by its finish and the size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Made {
+    Paint([u8; 3], Kind, bool, usize, u32),
+    Varnish(u8, usize),
+}
+
+/// The most the pictures of paints come to, in bytes: over 4,000 at the 44
+/// pixels a rack's swatch has at 200%, and with more on the rack all it shows
+/// (arithmetic).
+const MOST_PAINT_BYTES: usize = 32 << 20;
+
+/// The most the balls looked at come to, in bytes. One size is made for the
+/// racks and one for the designer.
+const MOST_BALL_BYTES: usize = 32 << 20;
+
+/// The pictures of paints and of varnishes, and the balls they are made on,
+/// in the window's own caches of them (`app/pictures.rs`).
+pub(super) struct PaintPictures {
+    /// The balls looked at, by the pixels across.
+    balls: Cache<usize, Looked>,
+    paints: Cache<Made, Handle>,
+    /// The designer's, of which the last alone is kept: a drag of its colour is
+    /// a picture a step, each 0.4 MB at 200% (arithmetic), and none is asked
+    /// for again.
+    designed: Cache<Made, Handle>,
+}
+
+impl Default for PaintPictures {
+    fn default() -> Self {
+        Self::of_bytes(MOST_PAINT_BYTES)
+    }
+}
+
+impl PaintPictures {
+    /// Of which the paints come to `most` bytes.
+    pub(super) fn of_bytes(most: usize) -> Self {
+        let of_a_ball = |ball: &Looked| ball.len() * size_of::<Option<Seen>>();
+        let of_a_picture = |handle: &Handle| match handle {
+            Handle::Rgba { pixels, .. } => pixels.len(),
+            Handle::Path(..) | Handle::Bytes(..) => 0,
+        };
+        Self {
+            balls: Cache::of_bytes(MOST_BALL_BYTES, of_a_ball),
+            paints: Cache::of_bytes(most, of_a_picture),
+            designed: Cache::of_count(1),
+        }
+    }
+
+    /// A view begins. See `app/cache.rs`. The designer's is not told: its last
+    /// is the one it shows.
+    pub(super) fn begin_view(&self) {
+        self.balls.begin_view();
+        self.paints.begin_view();
+    }
+
+    /// The ball looked at `size` across, made once a size.
+    fn looked_at(&self, size: usize) -> Looked {
+        self.balls.get_or_make(&size, || Arc::new(ball(size)))
+    }
+
+    /// The picture of a paint of any kind, `size` pixels across: a varnish's
+    /// by its finish ([`varnish_pixels`]), any other's by its colour, kind and
+    /// chrome ([`pixels`]). Made the first time it is asked for and kept.
+    pub(super) fn of_paint(
+        &self,
+        colour: [u8; 3],
+        kind: Kind,
+        chrome: bool,
+        finish: hani_core::paint::Finish,
+        size: usize,
+        pooling: f32,
+    ) -> Handle {
+        let made = made(colour, kind, chrome, finish, size, pooling);
+        self.paints.get_or_make(&made, || self.drawn(made, finish))
+    }
+
+    /// [`PaintPictures::of_paint`] for the paint designer, whose last alone is
+    /// kept.
+    pub(super) fn designed(
+        &self,
+        colour: [u8; 3],
+        kind: Kind,
+        chrome: bool,
+        finish: hani_core::paint::Finish,
+        size: usize,
+        pooling: f32,
+    ) -> Handle {
+        let made = made(colour, kind, chrome, finish, size, pooling);
+        self.designed.get_or_make(&made, || self.drawn(made, finish))
+    }
+
+    fn drawn(&self, made: Made, finish: hani_core::paint::Finish) -> Handle {
+        let (size, drawn) = match made {
+            Made::Varnish(_, size) => (size, varnish_pixels(&self.looked_at(size), finish)),
+            Made::Paint(colour, kind, chrome, size, pooling) => {
+                let pooling = f32::from_bits(pooling);
+                (size, pixels(&self.looked_at(size), colour, kind, chrome, pooling))
+            }
+        };
+        Handle::from_rgba(size as u32, size as u32, drawn)
+    }
+
+    /// Let every picture kept go. Called when the pixels the screen has per
+    /// logical pixel change (the interface's size applied, the window moved to
+    /// a screen of another density): the pictures are made at those pixels, so
+    /// the ones kept are of a size nothing asks for now. They are made again,
+    /// at the new size, as they are asked for.
+    pub(super) fn forget(&self) {
+        self.balls.clear();
+        self.paints.clear();
+        self.designed.clear();
+    }
+
+    /// How many pictures are kept, and how many were ever made, but for the
+    /// designer's.
+    #[cfg(test)]
+    pub(super) fn kept_and_made(&self) -> (usize, usize) {
+        (self.paints.len(), self.paints.made())
+    }
+}
+
+/// What a picture of this paint is kept under.
+fn made(
     colour: [u8; 3],
     kind: Kind,
     chrome: bool,
     finish: hani_core::paint::Finish,
     size: usize,
     pooling: f32,
-) -> Handle {
-    if kind != Kind::Varnish {
-        return handle(colour, kind, chrome, size, pooling);
+) -> Made {
+    match kind {
+        Kind::Varnish => Made::Varnish(finish.code(), size),
+        _ => Made::Paint(colour, kind, chrome, size, to_a_tenth(pooling).to_bits()),
     }
-    let mut kept = VARNISHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    kept.entry((finish.code(), size))
-        .or_insert_with(|| {
-            Handle::from_rgba(size as u32, size as u32, varnish_pixels(finish, size))
-        })
-        .clone()
-}
-
-/// A picture made: its colour, its kind, whether chrome, its size and the
-/// pooling, by its bits.
-type Made = ([u8; 3], Kind, bool, usize, u32);
-
-/// The pictures of paints made and kept, and of varnishes.
-static KEPT: LazyLock<Mutex<HashMap<Made, Handle>>> = LazyLock::new(Mutex::default);
-static VARNISHES: LazyLock<Mutex<HashMap<(u8, usize), Handle>>> = LazyLock::new(Mutex::default);
-
-/// Let every picture kept go. Called when the pixels the screen has per
-/// logical pixel change (the interface's size applied, the window moved to a
-/// screen of another density): the pictures are made at those pixels, so the
-/// ones kept are of a size nothing asks for now, and a size chosen over and
-/// over would otherwise keep a set of every paint for each. They are made
-/// again, at the new size, as they are asked for.
-pub(super) fn forget() {
-    LOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
-    KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
-    VARNISHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
 }
 
 /// The pooling a picture is made with, to a tenth: a drag of its slider
@@ -313,59 +398,6 @@ pub(super) fn forget() {
 /// keep them all.
 fn to_a_tenth(pooling: f32) -> f32 {
     (pooling * 10.0).round() / 10.0
-}
-
-/// [`of_paint`] for the paint designer, of which the last alone is kept: a
-/// drag of its colour is a picture a step, each 0.4 MB at 200% (arithmetic),
-/// and none is asked for again.
-pub(super) fn designed(
-    colour: [u8; 3],
-    kind: Kind,
-    chrome: bool,
-    finish: hani_core::paint::Finish,
-    size: usize,
-    pooling: f32,
-) -> Handle {
-    static LAST: Mutex<Option<(Made, Handle)>> = Mutex::new(None);
-    if kind == Kind::Varnish {
-        return of_paint(colour, kind, chrome, finish, size, pooling);
-    }
-    let pooling = to_a_tenth(pooling);
-    let made = (colour, kind, chrome, size, pooling.to_bits());
-    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    match &*last {
-        Some((of, handle)) if *of == made => handle.clone(),
-        _ => {
-            let drawn = pixels(colour, kind, chrome, size, pooling);
-            let handle = Handle::from_rgba(size as u32, size as u32, drawn);
-            *last = Some((made, handle.clone()));
-            handle
-        }
-    }
-}
-
-/// How many pictures of paints are kept.
-#[cfg(test)]
-pub(super) fn kept() -> usize {
-    KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
-}
-
-/// The picture of a paint, `size` pixels across, as something to draw:
-/// made the first time it is asked for and kept.
-pub(super) fn handle(
-    colour: [u8; 3],
-    kind: Kind,
-    chrome: bool,
-    size: usize,
-    pooling: f32,
-) -> Handle {
-    let pooling = to_a_tenth(pooling);
-    let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    kept.entry((colour, kind, chrome, size, pooling.to_bits()))
-        .or_insert_with(|| {
-            Handle::from_rgba(size as u32, size as u32, pixels(colour, kind, chrome, size, pooling))
-        })
-        .clone()
 }
 
 #[cfg(test)]
@@ -376,14 +408,15 @@ mod tests {
     fn the_designer_keeps_its_last_picture_alone() {
         use super::*;
         use hani_core::paint::Finish;
-        let of = |red| designed([red, 8, 7], Kind::Paint, false, Finish::Gloss, 40, 0.5);
+        let pictures = PaintPictures::default();
+        let of = |red| pictures.designed([red, 8, 7], Kind::Paint, false, Finish::Gloss, 40, 0.5);
         let first = of(9);
         assert_eq!(of(9).id(), first.id(), "the same paint was drawn again");
         let bytes = |handle: &Handle| match handle {
             Handle::Rgba { pixels, .. } => pixels.to_vec(),
             other => panic!("not pixels: {other:?}"),
         };
-        let racked = of_paint([9, 8, 7], Kind::Paint, false, Finish::Gloss, 40, 0.5);
+        let racked = pictures.of_paint([9, 8, 7], Kind::Paint, false, Finish::Gloss, 40, 0.5);
         assert!(bytes(&racked) == bytes(&first), "the rack's picture is another");
         of(10);
         assert_ne!(of(9).id(), first.id(), "more than the last is kept");
@@ -395,14 +428,22 @@ mod tests {
     fn what_a_paint_s_picture_costs() {
         use super::*;
         use hani_core::paint::Finish;
+        let pictures = PaintPictures::default();
         for size in [160, 240, 320] {
             let began = web_time::Instant::now();
-            std::hint::black_box(looked_at(size));
+            std::hint::black_box(pictures.looked_at(size));
             let ball = began.elapsed().as_secs_f64() * 1000.0;
             let mut took = Vec::new();
             for kind in [Kind::Paint, Kind::Metallic, Kind::Varnish] {
                 let began = web_time::Instant::now();
-                std::hint::black_box(of_paint([9, 8, 7], kind, false, Finish::Gloss, size, 0.5));
+                std::hint::black_box(pictures.of_paint(
+                    [9, 8, 7],
+                    kind,
+                    false,
+                    Finish::Gloss,
+                    size,
+                    0.5,
+                ));
                 took.push((kind, began.elapsed().as_secs_f64() * 1000.0));
             }
             println!("{size} across: the ball {ball:.1} ms, then {took:.1?}");
@@ -442,7 +483,7 @@ mod tests {
         );
         for (row, kind) in kinds.iter().enumerate() {
             for (column, (_, colour)) in paints.iter().enumerate() {
-                let pixels = super::pixels(*colour, *kind, false, ball, POOLING);
+                let pixels = pixels(*colour, *kind, false, ball, POOLING);
                 for (index, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
                     if pixel[3] == 0 {
                         continue;
@@ -510,6 +551,23 @@ mod tests {
 
     use super::*;
     use hani_core::paint::occlusion::POOLING;
+
+    thread_local! {
+        /// So that a test looks at each ball once.
+        static PICTURES: PaintPictures = PaintPictures::default();
+    }
+
+    fn looked_at(size: usize) -> Looked {
+        PICTURES.with(|pictures| pictures.looked_at(size))
+    }
+
+    fn pixels(colour: [u8; 3], kind: Kind, chrome: bool, size: usize, pooling: f32) -> Vec<u8> {
+        super::pixels(&looked_at(size), colour, kind, chrome, pooling)
+    }
+
+    fn varnish_pixels(finish: hani_core::paint::Finish, size: usize) -> Vec<u8> {
+        super::varnish_pixels(&looked_at(size), finish)
+    }
 
     fn lightness(pixels: &[u8]) -> Vec<u32> {
         pixels
@@ -612,8 +670,9 @@ mod tests {
         assert!(top(&gloss) > top(&matte) + 150, "gloss {} matte {}", top(&gloss), top(&matte));
         let white = lightness(&pixels([0xE5; 3], Kind::Paint, false, 48, POOLING));
         assert!(middle(&gloss) + 200 < middle(&white), "a varnish is drawn as white paint is");
-        let handle = of_paint([0xE5; 3], Kind::Varnish, false, Finish::Gloss, 48, POOLING);
-        assert_ne!(handle, of_paint([0xE5; 3], Kind::Varnish, false, Finish::Matte, 48, POOLING));
+        let pictures = PaintPictures::default();
+        let of = |finish| pictures.of_paint([0xE5; 3], Kind::Varnish, false, finish, 48, POOLING);
+        assert_ne!(of(Finish::Gloss), of(Finish::Matte));
     }
 
     /// A strip of every kind, written where `HANI_DUMP_FRAMES` says: to

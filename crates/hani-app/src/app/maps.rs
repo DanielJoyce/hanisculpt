@@ -18,22 +18,23 @@
 //!   of `maps` in the data directory, called by its name; that folder is
 //!   taken in at the start and left as it is (`app/library/moving.rs`).
 //! * **Making them shapes.** A map is made a shape once, when it is first
-//!   wanted, and the shape is kept for as long as the application runs
-//!   ([`relief`]), its finer sizes built when it is taken up ([`take_up`]).
-//!   What each takes: `what_a_stamp_costs` in the core.
+//!   wanted ([`relief`]), its finer sizes built when it is taken up
+//!   ([`take_up`]). The shapes last asked for are kept, up to a bound
+//!   (`app/cache/bounds.rs`), and one in hand is held by what has it in hand
+//!   (`AddState::shape`). What each takes: `what_a_stamp_costs` in the core.
 //!
 //! In a browser there is no directory: a map taken in is held for the
 //! session.
 
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 use hani_core::solid::{BuiltInMap, MAX_MAP_SIZE, Relief, VectorMap};
 
+use super::cache::{Cache, bounds};
 #[cfg(test)]
 use super::library::Library;
-use super::library::{self, BuiltInItem, Kind, Located};
+use super::library::{self, BuiltInItem, Kind, Located, Wanted};
 use crate::sha256::Hash;
 
 /// The longest a map's name is, in bytes.
@@ -158,7 +159,7 @@ pub(super) fn take_in(file_name: &str, bytes: &[u8]) -> Result<MapName, String> 
     // Read with the library let go, and kept with it held.
     let (name, shape) = read(file_name, bytes)?;
     let taken = library::library().take_in(Kind::Vector, name, bytes, EXTENSION)?;
-    shapes().entry(Made::Kept(taken.hash)).or_insert_with(|| Arc::new(shape));
+    shapes().put(Made::Kept(taken.hash), Arc::new(shape));
     Ok(taken.label)
 }
 
@@ -171,7 +172,7 @@ pub(super) fn take_in_to(
 ) -> Result<MapName, String> {
     let (name, shape) = read(file_name, bytes)?;
     let taken = library.take_in(Kind::Vector, name, bytes, EXTENSION)?;
-    shapes().entry(Made::Kept(taken.hash)).or_insert_with(|| Arc::new(shape));
+    shapes().put(Made::Kept(taken.hash), Arc::new(shape));
     Ok(taken.label)
 }
 
@@ -186,22 +187,28 @@ enum Made {
     Kept(Hash),
 }
 
-/// The shapes made so far.
-fn shapes() -> std::sync::MutexGuard<'static, HashMap<Made, Arc<Relief>>> {
-    static SHAPES: LazyLock<Mutex<HashMap<Made, Arc<Relief>>>> =
-        LazyLock::new(|| Mutex::new(HashMap::new()));
-    SHAPES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+/// The shapes kept, every size of each counted, built or not
+/// ([`Relief::most_bytes`]). One for the application and not `Hani`'s: a
+/// brush's picture asks for them, and that is made where there is no `Hani`.
+fn shapes() -> &'static Cache<Made, Arc<Relief>> {
+    static SHAPES: LazyLock<Cache<Made, Arc<Relief>>> =
+        LazyLock::new(|| Cache::of_bytes(bounds::HERE.shapes, |shape| shape.most_bytes()));
+    &SHAPES
 }
 
-/// The shape of a map, made the first time it is asked for. A map that
-/// was taken in is read from the library.
+/// The shape of a map, made the first time it is asked for, for a picture of
+/// it. A map that was taken in is read from the library.
 pub(super) fn relief(map: MapOf) -> Result<Arc<Relief>, String> {
+    relief_for(map, Wanted::ByAView)
+}
+
+fn relief_for(map: MapOf, wanted: Wanted) -> Result<Arc<Relief>, String> {
     // Found with the library held, and read with it let go.
     let located = match map {
         MapOf::BuiltIn(_) => None,
         MapOf::Named(name) => library::library().locate(Kind::Vector, name),
     };
-    shape_of(map, located)
+    shape_of(map, located, wanted)
 }
 
 /// A map taken up: made a shape if it was not, and the finer sizes of it,
@@ -209,19 +216,20 @@ pub(super) fn relief(map: MapOf) -> Result<Arc<Relief>, String> {
 /// comes to one finds it, or waits for what is left of it; found by the drag
 /// alone it was a quarter of a second of it (`what_a_stamp_costs`). In a
 /// browser, which has no thread for it, they are built here.
-pub(super) fn take_up(map: MapOf) -> Result<(), String> {
-    let relief = relief(map)?;
+pub(super) fn take_up(map: MapOf) -> Result<Arc<Relief>, String> {
+    let relief = relief_for(map, Wanted::InHand)?;
     if relief.is_built() {
-        return Ok(());
+        return Ok(relief);
     }
     if super::in_browser::BROWSER {
         relief.build();
-        return Ok(());
+        return Ok(relief);
     }
     // Where there is no thread or no pool to be had, the stamp that wants a
     // size builds it.
-    let _ = super::long_work::beside_the_window(move || relief.build());
-    Ok(())
+    let whole = relief.clone();
+    let _ = super::long_work::beside_the_window(move || whole.build());
+    Ok(relief)
 }
 
 /// [`relief`], from a library of the caller's choosing.
@@ -231,10 +239,10 @@ pub(super) fn relief_in(library: &Library, map: MapOf) -> Result<Arc<Relief>, St
         MapOf::BuiltIn(_) => None,
         MapOf::Named(name) => library.locate(Kind::Vector, name),
     };
-    shape_of(map, located)
+    shape_of(map, located, Wanted::InHand)
 }
 
-fn shape_of(map: MapOf, located: Option<Located>) -> Result<Arc<Relief>, String> {
+fn shape_of(map: MapOf, located: Option<Located>, wanted: Wanted) -> Result<Arc<Relief>, String> {
     let made = match (map, &located) {
         (MapOf::BuiltIn(kind), _) => Made::BuiltIn(kind),
         (MapOf::Named(_), Some(located)) => Made::Kept(located.hash),
@@ -242,23 +250,44 @@ fn shape_of(map: MapOf, located: Option<Located>) -> Result<Arc<Relief>, String>
             return Err(format!("there is no map called {}", name.as_str()));
         }
     };
-    if let Some(shape) = shapes().get(&made) {
-        return Ok(shape.clone());
-    }
-    let read = match (map, located) {
-        (MapOf::BuiltIn(kind), _) => kind.map(),
-        (_, Some(located)) => read_bytes(&located.at.bytes()?)?,
-        (_, None) => unreachable!("said above"),
+    let shaped = |read: &VectorMap| {
+        let shape = Relief::of(read).map_err(|why| format!("{}: {why}", map.label()))?;
+        Ok(Arc::new(shape))
     };
-    let shape = Arc::new(Relief::of(&read).map_err(|why| format!("{}: {why}", map.label()))?);
-    shapes().insert(made, shape.clone());
-    Ok(shape)
+    let Some(located) = located else {
+        return shapes().try_get_or_make(&made, || match map {
+            MapOf::BuiltIn(kind) => shaped(&kind.map()),
+            MapOf::Named(_) => unreachable!("said above"),
+        });
+    };
+    if located.is_in_doubt(wanted) {
+        shapes().remove(&made);
+    }
+    shapes().try_get_or_make(&made, || {
+        let bytes = located.bytes_for(wanted)?;
+        let shape = read_bytes(&bytes).and_then(|read| shaped(&read));
+        shape.inspect_err(|_| located.refuse())
+    })
+}
+
+/// Let every shape go, for the memory: each is made again when it is next
+/// wanted. Says how many bytes came free: of the sizes that were built, of the
+/// shapes that nobody has in hand or is building.
+pub(super) fn let_go() -> usize {
+    shapes().let_go(Relief::held_bytes)
+}
+
+/// The most the shapes kept may come to, what they do, and how many were ever
+/// made.
+#[cfg(test)]
+pub(super) fn most_weight_and_made() -> (usize, usize, usize) {
+    (shapes().most(), shapes().weight(), shapes().made())
 }
 
 /// Forget the shapes of the maps that were taken in: the library is read
 /// again with the brushes, and what a name finds may have changed.
 pub(super) fn forget_kept() {
-    shapes().retain(|made, _| matches!(made, Made::BuiltIn(_)));
+    shapes().retain(|made| matches!(made, Made::BuiltIn(_)));
 }
 
 /// What a map file is to the picker: refused by its size before it is
