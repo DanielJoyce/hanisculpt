@@ -667,7 +667,7 @@ and Fill, in colour only (`crates/hani-core/src/paint/spray.rs`,
 stage: the touches are where a way of laying paint is chosen today, and
 moving them all onto the rail is one change, not six.
 
-- Each frame the button is held, and at each move of the pointer, it
+- At each move of the pointer, and each frame it is held still, it
   sprays for the time since it last did, at the pointer, along the view:
   a Gaussian spot round the line from the camera through the pointer,
   less where the surface turns away, nothing on a surface behind the one
