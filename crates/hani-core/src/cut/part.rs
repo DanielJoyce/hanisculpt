@@ -819,8 +819,8 @@ impl Volume {
         let mut second = half(reversed);
         put_keys(&mut first, &mut second, &plan.keys, voxel);
         if goes_on(told) {
-            drop_crumbs(&mut first, Before::Body(self));
-            drop_crumbs(&mut second, Before::Body(self));
+            drop_crumbs(&mut first, Before::Body(self), told);
+            drop_crumbs(&mut second, Before::Body(self), told);
         }
         (first, second)
     }

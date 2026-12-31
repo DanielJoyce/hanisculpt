@@ -112,8 +112,9 @@ These stand, and `app/cutting.rs` is where each is done:
   went through*.
 - **Loose pieces are counted** after a cut (`CutAway::loose_pieces`, within a
   ceiling of bricks set from its measured cost) and appended to the status
-  line: *, 2 loose pieces*. The crumbs it left, pieces of 64 voxels or fewer,
-  are off the body by then (issue 400, `cut/crumbs.rs`), and nothing says so.
+  line: *, 2 loose pieces*. The crumbs it left, pieces of 64 voxels or fewer
+  cut from one of more than 512 and not masked, are off the body by then
+  (issue 400, `cut/crumbs.rs`), and nothing says so.
 - **What the status line says, in this order**: the mask that blocked the
   cut and the body it is on; *the cut crossed 3 bodies and found nothing to
   remove*; *the cut missed the model*; and on success *cut 812 bricks*, with

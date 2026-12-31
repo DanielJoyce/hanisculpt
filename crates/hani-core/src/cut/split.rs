@@ -406,18 +406,23 @@ impl Walk {
         }
     }
 
-    /// Take in `more` bricks of `volume`, told in `told`. What there is of it
-    /// is not to be used once it has been stopped.
+    /// Take in `more` bricks of the body whose bricks `held` finds, told in
+    /// `told`. What there is of it is not to be used once it has been stopped.
     ///
     /// The same bricks in the same order are the same labels. Hash order would
     /// renumber the components on every run and the fragments sweep would take
     /// a different set each time, so `more` is sorted.
     #[contracts::debug_requires(more.is_sorted(), "the labels would go by a hash's order")]
     #[contracts::debug_requires(
-        more.iter().all(|coord| volume.brick(*coord).is_some() && !self.has(*coord)),
+        more.iter().all(|coord| held(*coord).is_some() && !self.has(*coord)),
         "a brick that is not there, or that is in already"
     )]
-    pub(super) fn take_in(&mut self, volume: &Volume, more: Vec<BrickCoord>, told: Told<'_>) {
+    pub(super) fn take_in<'a>(
+        &mut self,
+        held: impl Fn(BrickCoord) -> Option<&'a Brick> + Sync,
+        more: Vec<BrickCoord>,
+        told: Told<'_>,
+    ) {
         let begun = self.coords.len();
         let flooded = told.map(|(steps, of)| (steps, of * FLOODING / WALK_STEPS));
         let joined = told.map(|(steps, of)| (steps, of - of * FLOODING / WALK_STEPS));
@@ -427,7 +432,7 @@ impl Walk {
             .par_iter()
             .filter(|_| goes_on(told))
             .map_init(Scratch::default, |scratch, coord| {
-                let brick = volume.brick(*coord).expect("only bricks that are there are taken in");
+                let brick = held(*coord).expect("only bricks that are there are taken in");
                 let local = walk_brick(brick, tables, scratch);
                 if let Some(flooding) = &flooding {
                     flooding.piece_done();
@@ -519,23 +524,23 @@ impl Walk {
         first..first + self.locals[index].sizes.len()
     }
 
-    /// The bricks of `volume` not taken in that solid of a label `wanted` may
-    /// go on into, in order.
-    pub(super) fn goes_on_into(
+    /// The bricks not taken in that solid of a label `wanted` may go on into,
+    /// in order, of the body whose bricks `held` finds.
+    pub(super) fn goes_on_into<'a>(
         &self,
-        volume: &Volume,
+        held: impl Fn(BrickCoord) -> Option<&'a Brick> + Sync,
         wanted: impl Fn(usize) -> bool + Sync,
     ) -> Vec<BrickCoord> {
         let mut into: Vec<BrickCoord> = (0..self.coords.len())
             .into_par_iter()
             .filter(|index| self.labels_of(*index).any(&wanted))
             .flat_map_iter(|index| {
-                let (first, wanted) = (self.offsets[index] as usize, &wanted);
+                let (first, wanted, held) = (self.offsets[index] as usize, &wanted, &held);
                 (0..6).filter_map(move |face| {
                     let coord = BrickCoord(self.coords[index].0 + DIRECTIONS[face]);
                     let faces = &self.locals[index].faces;
                     let goes_on = !self.has(coord)
-                        && volume.brick(coord).is_some()
+                        && held(coord).is_some()
                         && (0..FACE_VOXELS).any(|slot| {
                             let label = faces.label(face, slot);
                             label != NO_LABEL && wanted(first + usize::from(label))
@@ -776,7 +781,7 @@ impl TakingApart {
         let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
         coords.sort_unstable();
         let mut walk = Walk::new();
-        walk.take_in(volume, coords, Some((&steps, WALK_STEPS)));
+        walk.take_in(|coord| volume.brick(coord), coords, Some((&steps, WALK_STEPS)));
         if !steps.goes_on() {
             return None;
         }
@@ -919,10 +924,11 @@ impl TakingApart {
 
     /// Divide it in two along its mask. `None` if it was stopped.
     ///
-    /// **The main 3D-printing payoff of masking, and it needs no connectivity
-    /// walk at all**: which side a voxel goes to is a question its own
-    /// protection answers, so the whole operation is one parallel pass over the
-    /// bricks.
+    /// **The main 3D-printing payoff of masking, and it needs no walk of the
+    /// body**: which side a voxel goes to is a question its own protection
+    /// answers, in one parallel pass over the bricks. Only a crumb of either
+    /// side is walked for, in the bricks the two differ in, and goes to the
+    /// other whatever its mask (`cut/crumbs.rs`).
     ///
     /// [`Undivided::Misses`] when the mask does not actually divide it: an
     /// all-or-nothing mask would produce one body holding everything and one
@@ -986,8 +992,8 @@ impl TakingApart {
             // goes to the other half. One half after the other, so that what
             // the first gives is of the second when its own are looked for.
             let [protected, rest] = &mut halves;
-            give(rest, &drop_crumbs(protected, Before::Body(volume)), volume);
-            give(protected, &drop_crumbs(rest, Before::Body(volume)), volume);
+            give(rest, &drop_crumbs(protected, Before::Masked(volume), told), volume);
+            give(protected, &drop_crumbs(rest, Before::Masked(volume), told), volume);
         }
         finish(&mut halves, volume, share(told, 4));
         Ok(["masked", "rest"].map(String::from).into_iter().zip(halves).collect())

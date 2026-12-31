@@ -12,13 +12,15 @@
 //! # Which pieces
 //!
 //! A piece of [`CRUMB_VOXELS`] or fewer, joined through faces as
-//! [`crate::split`] joins them and counts them, **that the cut made**: one with
-//! a voxel that touches one the cut took. A cut only takes, so a piece that is
-//! by itself now and was not before had what joined it taken from beside it,
-//! and a piece no cut reached touches nothing that was taken. A rivet that lay
-//! loose already stays. The largest piece of a body stays whatever its size,
-//! so that a cut leaves nothing only where it took everything, and so does a
-//! piece with a voxel the mask protects: it is there because the mask kept it.
+//! [`crate::split`] joins them and counts them, **cut from a large one**: the
+//! piece it was a part of before had more than [`SMALL_VOXELS`]. A rivet or a
+//! bead that lay loose is a thing of its own, and what a cut leaves of it
+//! stays, on either side; so does one the cut did not reach, which is cut from
+//! nothing. The largest piece of a body stays whatever its size, so that a cut
+//! leaves nothing only where it took everything, and so does a piece with a
+//! voxel the mask protects: a line's or a shape's because the mask kept it, and
+//! a half of a parting or a ring cut, which has no mask of its own, by the mask
+//! of the body it was cut from.
 //!
 //! # Not the whole body
 //!
@@ -26,23 +28,30 @@
 //! ([`crate::split::Walk`]), and from there only what a piece that is still
 //! small goes on into. A piece that small ends within a few bricks, so what is
 //! walked goes by the cut and not by the body, and nothing gives up on a large
-//! one.
+//! one. What a small piece was cut from is walked the same way, in the body as
+//! it was, from the bricks the small piece is in, and only where there is one.
+//!
+//! The exception is a crumb of a body in which the walk met nothing larger: it
+//! may be the largest there is. One brick that holds a larger piece by itself
+//! says not, and nearly every body has one, so they are asked until one does. A
+//! body with none, wires throughout or crumbs alone, is walked whole.
 //!
 //! # Where a cut makes two bodies
 //!
 //! A parting and a ring cut drop a crumb from both: handed to the other body
 //! it would be a bump past the face that is to lie flat against this one. A
 //! split along the mask takes nothing away, and there a crumb is a speck of
-//! mask, so it goes to the body round it ([`give`]).
+//! mask, so it goes to the body round it ([`give`]), whatever it was cut from
+//! and whatever protects it: the mask is what divides them.
 
-use glam::IVec3;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::brick::{BRICK_DIM, Brick, BrickCoord, OUTSIDE};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
 use crate::cavity::DIRECTIONS;
 use crate::clip::cut_voxel;
 use crate::mask::{MaskField, masked};
+use crate::progress::{Told, goes_on};
 use crate::shell::settled;
 use crate::solid::loose::{Lines, around, none, solid, with_band};
 use crate::split::{NO_LABEL, Scratch, Walk, label_dense};
@@ -56,6 +65,10 @@ use crate::volume::{Freedom, Volume};
 /// because it is the lattice that makes them, the same ones at any size.
 pub(super) const CRUMB_VOXELS: u64 = 64;
 
+/// The most voxels of a piece that is small itself, so that nothing cut from it
+/// is a crumb: a cube of 8.
+const SMALL_VOXELS: u64 = 8 * CRUMB_VOXELS;
+
 /// What a body held before the cut.
 #[derive(Clone, Copy)]
 pub(super) enum Before<'a> {
@@ -63,13 +76,36 @@ pub(super) enum Before<'a> {
     Stroke,
     /// What this body holds, which it was cut from.
     Body(&'a Volume),
+    /// What this body holds, which it is one half of, split along the mask.
+    Masked(&'a Volume),
 }
 
 impl Before<'_> {
+    /// The mask that keeps a crumb where it is.
+    fn mask<'b>(&'b self, volume: &'b Volume) -> Option<&'b MaskField> {
+        let mask = match self {
+            Before::Stroke => volume.mask(),
+            Before::Body(body) => body.mask(),
+            Before::Masked(_) => return None,
+        };
+        (!mask.is_free()).then_some(mask)
+    }
+
+    /// The most voxels of a piece that a piece of `now` voxels, cut from it, is
+    /// no crumb of.
+    fn too_small(&self, now: u64) -> u64 {
+        match self {
+            Before::Stroke | Before::Body(_) => SMALL_VOXELS,
+            // Nothing is lost. All of a piece that was loose before is no
+            // speck of the mask, and what is less than all of one is.
+            Before::Masked(_) => now,
+        }
+    }
+
     fn brick<'b>(&'b self, volume: &'b Volume, coord: BrickCoord) -> Option<&'b Brick> {
         match self {
             Before::Stroke => volume.brick_before_stroke(coord),
-            Before::Body(body) => body.brick(coord),
+            Before::Body(body) | Before::Masked(body) => body.brick(coord),
         }
     }
 
@@ -77,7 +113,7 @@ impl Before<'_> {
     fn changed(&self, volume: &Volume) -> Vec<BrickCoord> {
         match self {
             Before::Stroke => volume.stroke_bricks(),
-            Before::Body(body) => (body.brick_coords())
+            Before::Body(body) | Before::Masked(body) => (body.brick_coords())
                 .chain(volume.brick_coords().filter(|coord| body.brick(*coord).is_none()))
                 .filter(|coord| !Brick::is_the_very(body.brick(*coord), volume.brick(*coord)))
                 .collect(),
@@ -95,11 +131,14 @@ pub(super) type Voxels = FxHashMap<BrickCoord, Lines>;
 /// Recorded by the stroke that is open, if one is, and the mask has its say as
 /// it has in the cut. The mask itself and the paint stay as they are, as they
 /// do wherever a cut takes material.
-pub(super) fn drop_crumbs(volume: &mut Volume, before: Before<'_>) -> Voxels {
-    let crumbs = crumbs_of(volume, before);
-    if crumbs.is_empty() {
-        return crumbs;
-    }
+///
+/// `told` is the cut's. Its steps are all the cut's own and none is told here,
+/// but a stop is heard, and nothing is taken then.
+pub(super) fn drop_crumbs(volume: &mut Volume, before: Before<'_>, told: Told<'_>) -> Voxels {
+    let told = told.map(|(steps, _)| (steps, 0));
+    let Some(crumbs) = crumbs_of(volume, before, told).filter(|crumbs| !crumbs.is_empty()) else {
+        return Voxels::default();
+    };
     let mut near: Vec<BrickCoord> = crumbs.keys().flat_map(|coord| around(*coord)).collect();
     near.sort_unstable();
     near.dedup();
@@ -173,19 +212,14 @@ fn set_in(lines: &Lines) -> impl Iterator<Item = usize> {
     })
 }
 
-/// The voxels of the small pieces in one brick, each with its piece, and what
-/// was found of the pieces there.
-#[derive(Default)]
+/// The voxels of the small pieces in one brick, each with its piece.
 struct Found {
+    coord: BrickCoord,
     voxels: Vec<(u32, usize)>,
-    /// Those that touch a voxel the cut took.
-    made: FxHashSet<u32>,
-    /// Those the mask protects a voxel of.
-    kept: FxHashSet<u32>,
 }
 
-/// The voxels of every crumb.
-fn crumbs_of(volume: &Volume, before: Before<'_>) -> Voxels {
+/// The voxels of every crumb. `None` if it was stopped.
+fn crumbs_of(volume: &Volume, before: Before<'_>, told: Told<'_>) -> Option<Voxels> {
     let changed = before.changed(volume);
     // A crumb may lie across the face of a brick the cut changed, in one it
     // did not. Not in one that is solid throughout.
@@ -199,131 +233,194 @@ fn crumbs_of(volume: &Volume, before: Before<'_>) -> Voxels {
     more.dedup();
 
     let mut walk = Walk::new();
-    let (piece_of, voxels) = walk_on(&mut walk, volume, more);
+    let held = |coord| volume.brick(coord);
+    let (piece_of, voxels) = walk_on(&mut walk, held, more, CRUMB_VOXELS, told)?;
     let small = |label: usize| voxels[piece_of[label] as usize] <= CRUMB_VOXELS;
-    let found: Vec<(BrickCoord, Found)> = (0..walk.coords.len())
+    let found: Vec<Found> = (0..walk.coords.len())
         .into_par_iter()
         .filter(|index| walk.labels_of(*index).any(small))
         .map_init(Scratch::default, |scratch, index| {
             let (coord, first) = (walk.coords[index], walk.labels_of(index).start);
-            let piece = |label: u16| {
-                let label = first + usize::from(label);
-                small(label).then(|| piece_of[label])
-            };
-            (coord, found_in(volume, before, coord, piece, scratch))
+            let label_at = labels_in(volume.brick(coord), scratch);
+            let voxels = (0..BRICK_VOXELS)
+                .filter_map(|index| Some((first + usize::from(label_at(index)?), index)))
+                .filter(|(label, _)| small(*label))
+                .map(|(label, index)| (piece_of[label], index))
+                .collect();
+            Found { coord, voxels }
         })
         .collect();
     let mut crumbs: FxHashSet<u32> =
-        found.iter().flat_map(|(_, found)| &found.made).copied().collect();
-    for (_, found) in &found {
-        crumbs.retain(|piece| !found.kept.contains(piece));
+        found.iter().flat_map(|found| &found.voxels).map(|(piece, _)| *piece).collect();
+    if let Some(mask) = before.mask(volume) {
+        for Found { coord, voxels } in &found {
+            let slab = mask.slab(*coord);
+            for (piece, index) in voxels {
+                if masked(mask.resolve(slab.byte_at(*index))) {
+                    crumbs.remove(piece);
+                }
+            }
+        }
     }
     if crumbs.is_empty() {
-        return Voxels::default();
+        return Some(Voxels::default());
+    }
+    let cut_from = cut_from(volume, before, &found, &crumbs, told)?;
+    crumbs.retain(|piece| {
+        let too_small = before.too_small(voxels[*piece as usize]);
+        cut_from.get(piece).is_some_and(|voxels| *voxels > too_small)
+    });
+    if crumbs.is_empty() {
+        return Some(Voxels::default());
     }
 
-    let throughout = |coord| matches!(volume.brick(coord), Some(Brick::Uniform(d)) if *d < 0.0);
     let large =
-        voxels.iter().any(|voxels| *voxels > CRUMB_VOXELS) || volume.brick_coords().any(throughout);
-    if !large && let Some(largest) = largest_of(walk, volume) {
+        voxels.iter().any(|voxels| *voxels > CRUMB_VOXELS) || has_a_large_brick(volume, told);
+    if !large && let Some(largest) = largest_of(walk, volume, told)? {
         // The labels of what was walked first stand.
         crumbs.remove(&largest);
     }
-    found
+    let crumbs = found
         .into_iter()
-        .filter_map(|(coord, found)| {
+        .filter_map(|Found { coord, voxels }| {
             let mut lines = none();
-            for (_, index) in found.voxels.iter().filter(|(piece, _)| crumbs.contains(piece)) {
+            for (_, index) in voxels.iter().filter(|(piece, _)| crumbs.contains(piece)) {
                 lines[index / BRICK_DIM] |= 1 << (index % BRICK_DIM);
             }
             lines.iter().any(|line| *line != 0).then_some((coord, lines))
         })
-        .collect()
+        .collect();
+    goes_on(told).then_some(crumbs)
 }
 
-/// Take in `more`, and then what the pieces that are still small go on into,
-/// until each is whole or is no crumb. See [`Walk::pieces`].
-fn walk_on(walk: &mut Walk, volume: &Volume, mut more: Vec<BrickCoord>) -> (Vec<u32>, Vec<u64>) {
+/// The label of each voxel of a brick, as [`Walk`] has them, and none of one
+/// that is not solid.
+fn labels_in<'a>(
+    brick: Option<&'a Brick>,
+    scratch: &'a mut Scratch,
+) -> impl Fn(usize) -> Option<u16> + 'a {
+    if let Some(Brick::Dense(values)) = brick {
+        label_dense(values, scratch);
+    }
+    move |index| match brick? {
+        Brick::Uniform(value) => (*value < 0.0).then_some(0),
+        Brick::Dense(_) => Some(scratch.labels[index]).filter(|label| *label != NO_LABEL),
+    }
+}
+
+/// Take in `more` of the body whose bricks `held` finds, and then what the
+/// pieces of `most` voxels or fewer so far go on into, until each is whole or
+/// has more. See [`Walk::pieces`]. `None` if it was stopped.
+fn walk_on<'a>(
+    walk: &mut Walk,
+    held: impl Fn(BrickCoord) -> Option<&'a Brick> + Sync,
+    mut more: Vec<BrickCoord>,
+    most: u64,
+    told: Told<'_>,
+) -> Option<(Vec<u32>, Vec<u64>)> {
     loop {
-        walk.take_in(volume, more, None);
+        walk.take_in(&held, more, told);
+        if !goes_on(told) {
+            return None;
+        }
         let (piece_of, voxels) = walk.pieces();
-        more = walk.goes_on_into(volume, |label| voxels[piece_of[label] as usize] <= CRUMB_VOXELS);
+        more = walk.goes_on_into(&held, |label| voxels[piece_of[label] as usize] <= most);
         if more.is_empty() {
-            return (piece_of, voxels);
+            return Some((piece_of, voxels));
         }
     }
 }
 
-/// The largest piece of a body with no large one, the first of those that are
-/// as large. It is all walked, and a body of crumbs is no large one.
-fn largest_of(mut walk: Walk, volume: &Volume) -> Option<u32> {
+/// How many voxels the piece had that each of `crumbs` was a part of before the
+/// cut, counted no further than says that it was large. Of more than one, which
+/// a key joined, the smallest; and nothing of a crumb that is all key. `None`
+/// if it was stopped.
+fn cut_from(
+    volume: &Volume,
+    before: Before<'_>,
+    found: &[Found],
+    crumbs: &FxHashSet<u32>,
+    told: Told<'_>,
+) -> Option<FxHashMap<u32, u64>> {
+    let held = |coord| before.brick(volume, coord);
+    let mut found: Vec<&Found> = found
+        .iter()
+        .filter(|found| found.voxels.iter().any(|(piece, _)| crumbs.contains(piece)))
+        .filter(|found| held(found.coord).is_some())
+        .collect();
+    found.sort_unstable_by_key(|found| found.coord);
+    let coords = found.iter().map(|found| found.coord).collect();
+    let mut walk = Walk::new();
+    let (piece_of, voxels) = walk_on(&mut walk, held, coords, SMALL_VOXELS, told)?;
+    let parts: Vec<Vec<(u32, u64)>> = found
+        .par_iter()
+        .enumerate()
+        .map_init(Scratch::default, |scratch, (index, found)| {
+            // The first bricks taken in are these, in this order.
+            let first = walk.labels_of(index).start;
+            let label_at = labels_in(held(found.coord), scratch);
+            let mut parts: Vec<(u32, u64)> = (found.voxels.iter())
+                .filter(|(piece, _)| crumbs.contains(piece))
+                .filter_map(|(piece, index)| {
+                    let was = piece_of[first + usize::from(label_at(*index)?)];
+                    Some((*piece, voxels[was as usize]))
+                })
+                .collect();
+            parts.sort_unstable();
+            parts.dedup();
+            parts
+        })
+        .collect();
+    let mut least = FxHashMap::default();
+    for (piece, voxels) in parts.into_iter().flatten() {
+        least
+            .entry(piece)
+            .and_modify(|least: &mut u64| *least = voxels.min(*least))
+            .or_insert(voxels);
+    }
+    Some(least)
+}
+
+/// Whether a brick by itself holds a piece that is no crumb.
+fn has_a_large_brick(volume: &Volume, told: Told<'_>) -> bool {
+    let throughout = |coord| matches!(volume.brick(coord), Some(Brick::Uniform(d)) if *d < 0.0);
+    if volume.brick_coords().any(throughout) {
+        return true;
+    }
+    let coords: Vec<BrickCoord> = volume.brick_coords().collect();
+    coords
+        .par_iter()
+        .filter(|_| goes_on(told))
+        .map_init(Scratch::default, |scratch, coord| match volume.brick(*coord) {
+            Some(Brick::Dense(values)) => {
+                label_dense(values, scratch).iter().any(|size| u64::from(*size) > CRUMB_VOXELS)
+            }
+            _ => false,
+        })
+        .any(|large| large)
+}
+
+/// The largest piece of a body none of whose bricks holds a large one, the
+/// first of those that are as large, if there is any. It is all walked. `None`
+/// if it was stopped.
+fn largest_of(mut walk: Walk, volume: &Volume, told: Told<'_>) -> Option<Option<u32>> {
     let mut rest: Vec<BrickCoord> =
         volume.brick_coords().filter(|coord| !walk.has(*coord)).collect();
     rest.sort_unstable();
-    walk.take_in(volume, rest, None);
-    let (_, voxels) = walk.pieces();
-    let largest = voxels.iter().copied().max().filter(|most| *most > 0)?;
-    voxels.iter().position(|voxels| *voxels == largest).map(|piece| piece as u32)
-}
-
-/// What there is of the small pieces in the brick at `coord`: `piece` says
-/// which one a label of the brick is of, if it is small.
-fn found_in(
-    volume: &Volume,
-    before: Before<'_>,
-    coord: BrickCoord,
-    piece: impl Fn(u16) -> Option<u32>,
-    scratch: &mut Scratch,
-) -> Found {
-    let mut found = Found::default();
-    let Some(Brick::Dense(values)) = volume.brick(coord) else {
-        return found;
-    };
-    label_dense(values, scratch);
-    let is_solid = |brick: Option<&Brick>, local: IVec3| {
-        brick.is_some_and(|brick| {
-            brick.get(local.x as usize, local.y as usize, local.z as usize) < 0.0
-        })
-    };
-    let (was, is) = (before.brick(volume, coord), volume.brick(coord));
-    let mask: Option<&MaskField> = (!volume.mask().is_free()).then(|| volume.mask());
-    let protected = |index: usize| {
-        mask.is_some_and(|mask| masked(mask.resolve(mask.slab(coord).byte_at(index))))
-    };
-    let last = BRICK_DIM as i32 - 1;
-    for (index, label) in scratch.labels.iter().enumerate() {
-        let Some(piece) = (*label != NO_LABEL).then(|| piece(*label)).flatten() else {
-            continue;
-        };
-        found.voxels.push((piece, index));
-        if protected(index) {
-            found.kept.insert(piece);
-        }
-        let dim = BRICK_DIM;
-        let local = IVec3::new(
-            (index % dim) as i32,
-            (index / dim % dim) as i32,
-            (index / dim / dim) as i32,
-        );
-        let taken = DIRECTIONS.iter().any(|step| {
-            let beside = local + step;
-            if beside.min_element() >= 0 && beside.max_element() <= last {
-                return is_solid(was, beside) && !is_solid(is, beside);
-            }
-            let other = BrickCoord(coord.0 + step);
-            let beside = beside & IVec3::splat(last);
-            is_solid(before.brick(volume, other), beside) && !is_solid(volume.brick(other), beside)
-        });
-        if taken {
-            found.made.insert(piece);
-        }
+    walk.take_in(|coord| volume.brick(coord), rest, told);
+    if !goes_on(told) {
+        return None;
     }
-    found
+    let (_, voxels) = walk.pieces();
+    let largest = voxels.iter().copied().max().filter(|most| *most > 0);
+    Some(largest.and_then(|largest| {
+        voxels.iter().position(|voxels| *voxels == largest).map(|piece| piece as u32)
+    }))
 }
 
 #[cfg(test)]
 mod tests {
-    use glam::Vec3;
+    use glam::{IVec3, Vec2, Vec3};
     use proptest::prelude::*;
 
     use super::*;
@@ -331,7 +428,9 @@ mod tests {
     use crate::brick::INSIDE;
     use crate::clip::ClipPlane;
     use crate::part::PartPlan;
+    use crate::progress::{Progress, Steps};
     use crate::sever::Disc;
+    use crate::sweep::{Cutter, Frame, Projection, Side, Sweep};
     use crate::testing::{assert_same_bits, solid_voxels};
 
     /// A box of voxels, from the first to the one past the last.
@@ -408,7 +507,7 @@ mod tests {
         volume.begin_stroke();
         volume.clip_convex(&taking(cut));
         let left = sizes_of(&volume);
-        drop_crumbs(&mut volume, Before::Stroke);
+        drop_crumbs(&mut volume, Before::Stroke, None);
         (left, sizes_of(&volume))
     }
 
@@ -429,7 +528,7 @@ mod tests {
         let mut volume = body_of(&[BLOCK, ARM, rivet, far]);
         volume.begin_stroke();
         volume.clip_convex(&taking(([22, 0, 0], [25, 10, 10])));
-        drop_crumbs(&mut volume, Before::Stroke);
+        drop_crumbs(&mut volume, Before::Stroke, None);
         assert!(volume.sample_voxel(IVec3::new(25, 13, 5)) < 0.0, "the rivet went");
         assert!(volume.sample_voxel(IVec3::new(91, 91, 91)) < 0.0, "the far rivet went");
     }
@@ -480,21 +579,89 @@ mod tests {
         let beyond = BrickCoord::containing(IVec3::new(32, 4, 4));
         assert!(!volume.stroke_bricks().contains(&beyond), "the cut wrote the crumb's brick");
         assert_eq!(sizes_of(&volume), [8002, 1]);
-        drop_crumbs(&mut volume, Before::Stroke);
+        drop_crumbs(&mut volume, Before::Stroke, None);
         assert_eq!(sizes_of(&volume), [8002]);
         assert!(volume.brick(beyond).is_none(), "the band of the crumb is still there");
+    }
+
+    /// **What a crumb was cut from is large**: of 513 voxels and more. Of what
+    /// was smaller nothing goes, whether in one brick or across seventeen.
+    #[test]
+    fn nothing_goes_of_a_piece_that_had_at_most_512_voxels() {
+        let (block, nub) = (([0, 0, 0], [8, 8, 8]), ([-1, 0, 0], [0, 1, 1]));
+        let cut = ([6, 0, 0], [7, 8, 8]);
+        assert_eq!(cut_from(&[block], cut), (vec![384, 64], vec![384, 64]));
+        assert_eq!(cut_from(&[block, nub], cut), (vec![385, 64], vec![385]));
+        let wire = |long| ([0, 0, 0], [long, 1, 1]);
+        assert_eq!(cut_from(&[wire(512)], cut), (vec![505, 6], vec![505, 6]));
+        assert_eq!(cut_from(&[wire(513)], cut), (vec![506, 6], vec![506]));
     }
 
     /// **The largest piece stays though it is a crumb**, so that a cut never
     /// leaves nothing by this, and the others go.
     #[test]
     fn the_largest_piece_stays_whatever_its_size() {
-        let bar = ([0, 0, 0], [12, 3, 3]);
-        assert_eq!(cut_from(&[bar], ([7, 0, 0], [8, 3, 3])), (vec![63, 36], vec![63]));
+        let ends = [([0, 0, 0], [11, 8, 8]), ([11, 0, 0], [12, 8, 7])];
+        let middle = ([1, 0, 0], [11, 8, 8]);
+        assert_eq!(cut_from(&ends, middle), (vec![64, 56], vec![64]));
         // One that lay loose already, in a brick far from the cut's, is the
         // largest as well as any.
         let far = ([90, 0, 0], [94, 4, 4]);
-        assert_eq!(cut_from(&[bar, far], ([7, 0, 0], [8, 3, 3])), (vec![64, 63, 36], vec![64]));
+        let bar = ([0, 0, 0], [12, 8, 7]);
+        assert_eq!(cut_from(&[bar, far], middle), (vec![64, 56, 56], vec![64]));
+    }
+
+    /// **A thin body is told by one of its bricks**, and is not walked for its
+    /// largest piece: a sheet has none that is solid throughout.
+    #[test]
+    fn a_brick_with_a_piece_that_is_no_crumb_says_so() {
+        let large = |blocks: &[Block]| has_a_large_brick(&body_of(blocks), None);
+        assert!(large(&[([0, 0, 0], [100, 100, 1])]), "a sheet");
+        assert!(large(&[([-40, -40, -40], [40, 40, 40])]), "a body solid within");
+        assert!(large(&[([0, 0, 0], [13, 5, 1])]), "65 voxels");
+        assert!(!large(&[([0, 0, 0], [4, 4, 4]), ([10, 0, 0], [14, 4, 4])]), "two of 64");
+        assert!(!large(&[([0, 0, 0], [500, 1, 1])]), "a wire of 32 a brick");
+    }
+
+    /// **A stop is heard in every walk**, and then nothing is taken.
+    #[test]
+    fn a_stop_is_heard_and_takes_nothing() {
+        let mut volume = body_of(&[BLOCK, ARM]);
+        let before = volume.duplicated(IVec3::ZERO);
+        volume.begin_stroke();
+        volume.clip_convex(&taking(([22, 0, 0], [25, 10, 10])));
+        let cut = volume.duplicated(IVec3::ZERO);
+        let progress = Progress::default();
+        progress.stop();
+        let steps = Steps::new(progress.whole(), 1);
+        let told = Some((&steps, 0));
+        assert!(largest_of(Walk::new(), &volume, told).is_none(), "the walk of it all");
+        let held = |coord| before.brick(coord);
+        let mut walk = Walk::new();
+        let one = vec![BrickCoord::containing(IVec3::ZERO)];
+        assert!(walk_on(&mut walk, held, one, SMALL_VOXELS, told).is_none(), "the walk of a piece");
+        assert!(drop_crumbs(&mut volume, Before::Stroke, told).is_empty());
+        assert_same_bits(&volume, &cut, "stopped");
+        assert!(!drop_crumbs(&mut volume, Before::Stroke, None).is_empty(), "there was no crumb");
+    }
+
+    /// **A crumb a key joined to what lay loose stays**, and so does one that is
+    /// all key.
+    #[test]
+    fn a_crumb_with_a_part_of_a_loose_piece_or_of_no_piece_stays() {
+        let rivet = ([29, 4, 4], [32, 7, 7]);
+        let key = ([28, 4, 4], [29, 5, 5]);
+        let end = ([25, 4, 4], [28, 7, 7]);
+        for (loose, stays) in [(Some(rivet), vec![55]), (None, vec![])] {
+            let source = body_of(&[&[BLOCK, ARM][..], loose.as_slice()].concat());
+            let mut half = body_of(&[BLOCK, end, key, rivet]);
+            assert_eq!(sizes_of(&half)[1..], [55]);
+            drop_crumbs(&mut half, Before::Body(&source), None);
+            assert_eq!(sizes_of(&half)[1..], stays, "{loose:?}");
+        }
+        let mut half = body_of(&[BLOCK, rivet]);
+        drop_crumbs(&mut half, Before::Body(&body_of(&[BLOCK])), None);
+        assert_eq!(sizes_of(&half)[1..], [27], "all key");
     }
 
     /// **What the mask protects stays, and all of it**: the end of an arm that
@@ -507,7 +674,7 @@ mod tests {
             volume.begin_stroke();
             volume.clip_convex(&taking(([22, 0, 0], [25, 10, 10])));
             assert_eq!(sizes_of(&volume)[1..], [27]);
-            drop_crumbs(&mut volume, Before::Stroke);
+            drop_crumbs(&mut volume, Before::Stroke, None);
             assert_eq!(sizes_of(&volume)[1..], stays, "a mask of {byte}");
         }
     }
@@ -527,26 +694,76 @@ mod tests {
     const LOWER: usize = 40 * 40 * 16 + 64 * 9;
     const UPPER: usize = 40 * 40 * 16 + 64 * 7;
 
-    /// **A parting's halves and a ring cut's bodies have no crumbs**, neither
-    /// the one it was cut from nor the one it was left with.
-    #[test]
-    fn a_crumb_is_of_neither_body_of_a_parting_or_a_ring_cut() {
-        let volume = body_of(&PILLAR);
-        // The studs up to the cut, and the rivet that lay loose.
-        let (lower, upper) = ([LOWER + 9 * 9, 27], [UPPER + 9 * 7]);
+    /// The sizes of what is under the middle and over it, once each of the four
+    /// cuts has been made there: a line and a drawn shape that take the one and
+    /// then the other, a parting and a ring.
+    fn cut_across(volume: &Volume) -> [(&'static str, [Vec<usize>; 2]); 4] {
         let plane = ClipPlane { point: Vec3::new(20.0, 0.5, 20.0), normal: Vec3::Y };
+        let left = |cutter: Cutter| {
+            let mut document = Document::from_volume(volume.duplicated(IVec3::ZERO));
+            document.clip_cutters(&[cutter], &[true]);
+            sizes_of(document.active_volume())
+        };
+        let line = [plane, ClipPlane { normal: Vec3::NEG_Y, ..plane }]
+            .map(|plane| left(Cutter::Planes(vec![plane])));
+        let over = [[-99.0, 0.5], [99.0, 0.5], [99.0, 99.0], [-99.0, 99.0]].map(Vec2::from);
+        let frame = Frame::new(Vec3::ZERO, [Vec3::X, Vec3::Y, Vec3::Z]).expect("a frame");
+        let shape = [Side::Inside, Side::Outside].map(|side| {
+            let sweep = Sweep::new(&over, frame, Projection::Swept, side, None);
+            left(Cutter::Sweep(sweep.expect("a shape")))
+        });
+
         let (first, second) =
             volume.parted(&PartPlan { plane, islands: Vec::new(), keys: Vec::new() });
-        assert_eq!((sizes_of(&first), sizes_of(&second)), (lower.to_vec(), upper.to_vec()));
+        let part = [sizes_of(&first), sizes_of(&second)];
 
-        let mut document = Document::from_volume(volume);
+        let mut document = Document::from_volume(volume.duplicated(IVec3::ZERO));
         let disc = Disc::round(plane.point, plane.normal, 30.0);
         document.sever(document.active(), &disc).expect("severed");
-        let mut sizes: Vec<_> = document.bodies().map(|(_, volume)| sizes_of(volume)).collect();
-        sizes.sort_unstable();
-        let mut wanted = [lower.to_vec(), upper.to_vec()];
-        wanted.sort_unstable();
-        assert_eq!(sizes, wanted);
+        // What a ring severs in several pieces is a body of each.
+        let mut ring = [Vec::new(), Vec::new()];
+        for piece in document.bodies().flat_map(|(_, volume)| pieces_of(volume)) {
+            ring[usize::from(piece.iter().all(|voxel| voxel.y > 0))].push(piece.len());
+        }
+        ring.iter_mut().for_each(|sizes| sizes.sort_unstable_by(|a, b| b.cmp(a)));
+        [("line", line), ("shape", shape), ("part", part), ("ring", ring)]
+    }
+
+    /// **Neither side of a cut has crumbs**, whichever makes it: a parting and a
+    /// ring cut have none in the body it was cut from nor in the other.
+    #[test]
+    fn a_crumb_is_on_neither_side_of_any_cut() {
+        for (cut, sizes) in cut_across(&body_of(&PILLAR)) {
+            // The studs up to the cut, and the rivet that lay loose.
+            assert_eq!(sizes, [vec![LOWER + 9 * 9, 27], vec![UPPER + 9 * 7]], "{cut}");
+        }
+    }
+
+    /// **A bead that lay loose is cut and not lost**, on either side of any cut:
+    /// one of 4 by 4 by 4 and one of 5 by 5 by 5.
+    #[test]
+    fn nothing_is_lost_of_a_loose_bead_across_any_cut() {
+        let beads = [([4, -1, 4], [8, 3, 8]), ([4, -1, 30], [9, 4, 35])];
+        let volume = body_of(&[&PILLAR[..3], &beads[..]].concat());
+        for (cut, sizes) in cut_across(&volume) {
+            assert_eq!(sizes, [vec![LOWER, 50, 32], vec![UPPER, 75, 32]], "{cut}");
+        }
+    }
+
+    /// **A stud the mask protects a voxel of stays**, in the body on its side,
+    /// of a parting and a ring cut, whose halves have no mask to ask.
+    #[test]
+    fn a_masked_crumb_stays_on_its_side_of_a_parting_and_a_ring_cut() {
+        for (byte, stays) in [(255, true), (128, true), (127, false)] {
+            let mut volume = body_of(&PILLAR);
+            volume.edit_mask(IVec3::new(4, -2, 4), IVec3::new(4, -2, 4), |_, _, _| byte);
+            let mut lower = vec![LOWER + 9 * 9, 27];
+            lower.extend(stays.then_some(27));
+            let [_, _, part, ring] = cut_across(&volume);
+            for (cut, sizes) in [part, ring] {
+                assert_eq!(sizes, [lower.clone(), vec![UPPER + 9 * 7]], "{cut}, {byte}");
+            }
+        }
     }
 
     /// **A speck of mask goes to the body round it**: a split along the mask
@@ -580,6 +797,20 @@ mod tests {
         }
     }
 
+    /// **A speck of mask on a small bead goes to the bead**, which is no piece a
+    /// cut makes crumbs of; and a bead masked throughout is no speck.
+    #[test]
+    fn a_speck_of_mask_on_a_loose_bead_goes_to_the_bead() {
+        let mut volume = body_of(&[BLOCK, ([40, 0, 0], [45, 5, 5]), ([40, 20, 0], [43, 23, 3])]);
+        crate::testing::mask_where(&mut volume, |at| {
+            at.x < 10.0 || at.x > 30.0 && (at.x < 41.5 || at.y > 15.0)
+        });
+        let mut document = Document::from_volume(volume);
+        document.split_masked(document.active()).expect("split");
+        let halves: Vec<_> = document.bodies().map(|(_, volume)| sizes_of(volume)).collect();
+        assert_eq!(halves, [[4000, 27], [4000, 125]]);
+    }
+
     fn a_block() -> impl Strategy<Value = Block> {
         let side = || prop_oneof![1..5_i32, 1..24_i32];
         ([0..44_i32, 0..44_i32, 0..44_i32], [side(), side(), side()])
@@ -608,7 +839,7 @@ mod tests {
                 volume.clip_convex(&taking(cut));
             }
             let cut = volume.duplicated(IVec3::ZERO);
-            let taken = drop_crumbs(&mut volume, Before::Stroke);
+            let taken = drop_crumbs(&mut volume, Before::Stroke, None);
 
             let is_solid = |volume: &Volume, voxel| volume.sample_voxel(voxel) < 0.0;
             let protection = |voxel: IVec3| {
@@ -622,12 +853,11 @@ mod tests {
             let largest = pieces.first().map_or(0, FxHashSet::len);
             // Which of two as large stays is the walk's to say.
             prop_assume!(largest > 64 || pieces.get(1).is_none_or(|next| next.len() < largest));
+            let were = pieces_of(&before);
             let is_crumb = |piece: &FxHashSet<IVec3>| {
                 piece.len() <= 64
                     && piece.iter().all(|voxel| !masked(protection(*voxel)))
-                    && piece.iter().any(|voxel| DIRECTIONS.iter().any(|step| {
-                        is_solid(&before, *voxel + step) && !is_solid(&cut, *voxel + step)
-                    }))
+                    && were.iter().any(|was| was.len() > 512 && !was.is_disjoint(piece))
             };
             let crumbs: FxHashSet<IVec3> =
                 pieces.iter().skip(1).filter(|piece| is_crumb(piece)).flatten().copied().collect();

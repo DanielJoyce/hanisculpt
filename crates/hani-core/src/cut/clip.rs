@@ -1082,7 +1082,7 @@ impl Cutting {
                 }
             }
             // Within the stroke, so that they are of the cut's own undo entry.
-            drop_crumbs(&mut volume, Before::Stroke);
+            drop_crumbs(&mut volume, Before::Stroke, Some((&steps, of)));
             if !steps.goes_on() {
                 return None;
             }
