@@ -68,18 +68,6 @@ pub enum CouponError {
     TooNarrow { voxel_mm: f32 },
 }
 
-impl std::fmt::Display for CouponError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            CouponError::TooNarrow { voxel_mm } => write!(
-                f,
-                "that key is too narrow to cut at this detail: it needs a voxel of {voxel_mm:.2} \
-                 mm or finer"
-            ),
-        }
-    }
-}
-
 /// A box as a signed distance, in world units: negative inside.
 fn block(at: Vec3, low: Vec3, high: Vec3) -> f32 {
     let centre = (low + high) * 0.5;
@@ -304,7 +292,6 @@ mod tests {
             panic!("a key 1 mm across was made on a lattice of 0.5 mm");
         };
         assert!((voxel_mm - 1.0 / 3.0).abs() < 1e-6, "{voxel_mm}");
-        assert!(CouponError::TooNarrow { voxel_mm }.to_string().contains("0.33 mm"));
         assert!(coupon(spec, voxel_mm).is_ok());
         assert!(coupon(spec, voxel_mm * 1.01).is_err());
     }
