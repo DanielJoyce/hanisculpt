@@ -30,7 +30,7 @@
 //! starts.
 //!
 //! The shape is the flat `key = value` one `filaments.conf` and
-//! `printer.conf` use ([`crate::paths::entries`]). A line is a brush: its
+//! the settings have ([`crate::paths::entries`]). A line is a brush: its
 //! name, and after the `=` its settings as `key:value` pairs with commas
 //! between them.
 //!

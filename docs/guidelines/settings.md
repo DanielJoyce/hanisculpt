@@ -8,7 +8,6 @@ paths:
   - crates/hani-app/src/palette.rs
   - crates/hani-app/src/printer.rs
   - crates/hani-app/src/slicer.rs
-  - crates/hani-app/src/welcome.rs
   - crates/hani-app/src/update.rs
   - crates/hani-app/src/update/
   - crates/hani-app/src/devices/spacemouse.rs
@@ -37,7 +36,7 @@ paths:
 
 - **Every setting kept in a file is editable in the UI.** The maintainer, 2026-11-28. A new kept setting comes with its control in the same pull request; one that is not kept says so in the pull request. A test holds it (`app/kept_controls_tests.rs`, issue 452): it presses each key's control and reads the key back out of the file. A new key wants a row.
 - **Three directories, one value.** `paths::Places` gives the configuration directory (settings), the data (brushes, racks, decals, the library) and the state (autosave, the updater: machine state, no control), and where a slicer is looked for. A test builds its own in a scratch folder, as `Places::of_user` is (issue 194).
-- **One store, `settings.rs`.** A setting is a row of `settings/registry.rs`: file, key, type, default and range; the reader, the writer and the clamp ask it, and the store's tests walk every row. In `settings.conf`: the worker threads, the interface's size, the dock's width, the lens and its key, the memory ceiling, the mask's Through and Feather, orbit and zoom, the autosave's times, the window, the last folder; in `pen.conf`: the pen's; in `tools.conf`: each tool's radius, and of its falloff, flat middle and strength those a control of it sets (`app/tool_own/between_runs.rs`). Seven plain files and `rack.conf` are still off it (issue 450); a new key ports its file.
+- **One store, `settings.rs`.** A setting is a row of `settings/registry.rs`: file, key, type, default and range; the reader, the writer and the clamp ask it, and the store's tests walk every row. `settings.conf` has all but the pen's (`pen.conf`), the puck's (`spacemouse.conf`) and what each tool was left at (`tools.conf`, `app/tool_own/between_runs.rs`). Off it, whole files with writers of their own: the lights, the keys, the filaments, the decals' slots, the recent list.
 - **A write** changes the lines this run set or offered by those found (`offer`), and keeps every other as found, known or not, in range or not.
 - **`format = 1` heads the file;** the first `format` entry decides. An older one is not read and is replaced whole. With none, the file is set aside (`files::set_aside_numbered`) and one is begun. With any other, or unreadable (`Found::Unread`), it is never written over (`Unkept`), and what is set stays owed. The start says each (`Settings::said_at_start`).
 - **Two copies that set the same key:** the last to write wins, the other shows its own until its next start. Two writes in the same instant can lose one.
@@ -45,7 +44,7 @@ paths:
 - **A file is written whole and then renamed into place,** by the one writer (`files::write_replacing`, `files::replace`; issue 477). The store's backend is `settings/backend.rs`, the browser's to come (issue 453). A test (`settings/tests.rs`) fails on a bare write that is not in its table.
 - **Only files this code wrote are ever deleted** (issue 423). Write the new before removing the old.
 - **One rule for when, `app/still.rs`:** written when a change is finished (a release, Enter, a choice), by `Hani::keep_settings`; half a second after one that says no end; and at a close (`app/flush.rs`). `Settings::set` or `offer` is enough. A failed write is tried again. A setting off the store written later than its change needs a `Still` or a line in `flush_settings`.
-- **A value has one range:** on the store, the row's (`Setting::range`), asked by its control and held at `get` and `set`, never on the way back to the file; what is not a value is the default. Off it, its `Spec`'s, on change and on read.
+- **A value has one range:** on the store, the row's (`Setting::range`), asked by its control and held at `get` and `set`, never on the way back to the file; what is not a value is the default. A `#` after a value begins a comment, but not in a path or a name (`Value::HAS_A_HASH`). Off it, its `Spec`'s, on change and on read.
 - **That a file is not kept is a state,** beside the status bar's line as long as it is so (`Hani::not_kept`). Off the store, but for the lights, `files::not_kept` on the line.
 - **No early return under `cfg!(test)`:** a test's application writes for real, to the test's own `Places`, or over `settings::backend::Memory`. What reads or writes a settings file is handed the `Places`, and never asks for the user's by name.
 - **Nothing old is read.** No users yet (the maintainer, 2026-12-15): no old file name, key or layout. A key that changes meaning changes name.

@@ -32,10 +32,11 @@ use crate::message::DockWidthMessage;
 
 /// Keys with no control, which the application keeps for itself: the file,
 /// the key, and why.
-const KEPT_FOR_ITSELF: [(&str, &str, &str); 5] = [
+const KEPT_FOR_ITSELF: [(&str, &str, &str); 6] = [
     ("settings.conf", "format", "which layout the file is in"),
     ("pen.conf", "format", "the same"),
     ("tools.conf", "format", "the same"),
+    ("spacemouse.conf", "format", "the same"),
     ("settings.conf", "window", "the window's own edge, bar and button change it"),
     ("settings.conf", "files.folder", "each file dialog changes it"),
 ];
@@ -71,6 +72,8 @@ enum Way {
     After(&'static str),
     /// The line comes or goes, and no other line of any file does.
     Comes,
+    /// The place puts the line there, and worked once it says something else.
+    Once,
 }
 
 const fn row(
@@ -90,6 +93,10 @@ impl Row {
     const fn comes(self) -> Self {
         Self { way: Way::Comes, ..self }
     }
+
+    const fn once(self) -> Self {
+        Self { way: Way::Once, ..self }
+    }
 }
 
 const PREFERENCES: Place =
@@ -97,8 +104,7 @@ const PREFERENCES: Place =
 /// Preferences, with a build skipped.
 const SKIPPED: Place = Place {
     put_up: |app| {
-        app.update_settings.skip_build = Some(42);
-        app.keep_update_settings();
+        app.skip_build(Some(42));
         update(app, Message::PreferencesOpened);
     },
     view: every_preference,
@@ -344,19 +350,19 @@ const CONTROLS: &[Row] = &[
     row("settings.conf", "view.lighting", VIEW_MENU, &["Lighting"]),
     row("settings.conf", "mask.through", MASK, &["Through"]),
     row("settings.conf", "mask.feather", MASK_SHAPE, &["Feather"]),
-    row("welcome.conf", "show_on_startup", PREFERENCES, &["Welcome screen on startup"]),
-    row("update.conf", "check_for_updates", PREFERENCES, &["Check for updates"]),
-    row("update.conf", "skip_build", SKIPPED, &["Offer it again"]).comes(),
+    row("settings.conf", "welcome.show", PREFERENCES, &["Welcome screen on startup"]),
+    row("settings.conf", "update.check", PREFERENCES, &["Check for updates"]),
+    row("settings.conf", "update.skip", SKIPPED, &["Offer it again"]).once(),
     row("recent", "a file", FILE_MENU, &["Forget this file"]).comes(),
-    row("printer.conf", "host", EXPORT, &["Host"]),
-    row("printer.conf", "port", EXPORT, &["Port"]),
-    row("slicer.conf", "datadir", SLICER, &["Presets"]),
+    row("settings.conf", "printer.host", EXPORT, &["Host"]),
+    row("settings.conf", "printer.port", EXPORT, &["Port"]),
+    row("settings.conf", "slicer.presets", SLICER, &["Presets"]),
     row("filaments.conf", "slots", FILAMENTS, &["Add slot"]),
     row("filaments.conf", "slotN", FILAMENTS, &["What to call this filament; Enter keeps the slots"]),
-    row("paint.conf", "pooling", PAINT_FILM, &["Pooling"]),
-    row("paint.conf", "reach", PAINT_FILM, &["Pooling reach"]),
-    row("paint.conf", "sparkle", PAINT_FILM, &["Sparkle"]),
-    row("rack.conf", "in_hand", RACK, &["New rack"]),
+    row("settings.conf", "film.pooling", PAINT_FILM, &["Pooling"]),
+    row("settings.conf", "film.reach", PAINT_FILM, &["Pooling reach"]),
+    row("settings.conf", "film.sparkle", PAINT_FILM, &["Sparkle"]),
+    row("settings.conf", "rack.in_hand", RACK, &["New rack"]),
     row("decal-slots.conf", "*.N", DECAL, &["Slot 1: give it the paint in hand"]).comes(),
     row("keys.conf", "sculpt.N", KEYS_OF_SCULPT, &["Pick it with the 8 key"]).after("Pick it with the 7 key"),
     row("keys.conf", "transform.N", KEYS_OF_TRANSFORM, &["Pick it with the 8 key"]).comes(),
@@ -369,27 +375,28 @@ const CONTROLS: &[Row] = &[
     row("pen.conf", "buttons.tablet", PADS, &["Tablet button 1"]),
     row("spacemouse.conf", "mode", PREFERENCES, &["Mode"]),
     row("spacemouse.conf", "deadzone", PREFERENCES, &["Deadzone"]),
-    row("spacemouse.conf", "stale_ms", PREFERENCES, &["Still after"]),
-    row("spacemouse.conf", "pan_sens", PREFERENCES, &["Pan"]),
-    row("spacemouse.conf", "zoom_sens", PREFERENCES, &["Zoom"]),
-    row("spacemouse.conf", "orbit_sens", PREFERENCES, &["Rotate"]),
-    row("spacemouse.conf", "pan_x", PREFERENCES, &["Pan ←→"]),
-    row("spacemouse.conf", "pan_y", PREFERENCES, &["Pan ↑↓"]),
-    row("spacemouse.conf", "zoom", PREFERENCES, &["Zoom"]),
-    row("spacemouse.conf", "orbit_az", PREFERENCES, &["Rotate ←→"]),
-    row("spacemouse.conf", "orbit_polar", PREFERENCES, &["Rotate ↑↓"]),
-    row("spacemouse.conf", "roll", PREFERENCES, &["Roll"]),
-    row("spacemouse.conf", "button_N", PREFERENCES, &["Button 1"]),
-    row("sketch.conf", "cut_shape", CUT, &["Freehand"]).after("Line"),
-    row("sketch.conf", "cut_edit", CUT, &["Edit"]),
-    row("sketch.conf", "cut_through", CUT_SHAPE, &["Through"]),
-    row("sketch.conf", "part_edit", PART, &["Edit"]),
-    row("sketch.conf", "mask_shape", MASK, &["Freehand"]).after("Line"),
-    row("sketch.conf", "mask_edit", MASK_SHAPE, &["Edit"]),
-    row("sketch.conf", "mask_through", MASK_SHAPE, &["Through"]),
-    row("sketch.conf", "revolve_shape", REVOLVE, &["Line"]),
-    row("sketch.conf", "revolve_edit", REVOLVE, &["Edit"]),
-    row("sketch.conf", "stroke_edit", STROKE, &["Edit"]),
+    row("spacemouse.conf", "still_after", PREFERENCES, &["Still after"]),
+    row("spacemouse.conf", "speed.pan", PREFERENCES, &["Pan"]),
+    row("spacemouse.conf", "speed.zoom", PREFERENCES, &["Zoom"]),
+    row("spacemouse.conf", "speed.orbit", PREFERENCES, &["Rotate"]),
+    row("spacemouse.conf", "axis.pan_x", PREFERENCES, &["Pan ←→"]),
+    row("spacemouse.conf", "axis.pan_y", PREFERENCES, &["Pan ↑↓"]),
+    row("spacemouse.conf", "axis.zoom", PREFERENCES, &["Zoom"]),
+    row("spacemouse.conf", "axis.orbit_az", PREFERENCES, &["Rotate ←→"]),
+    row("spacemouse.conf", "axis.orbit_polar", PREFERENCES, &["Rotate ↑↓"]),
+    row("spacemouse.conf", "axis.roll", PREFERENCES, &["Roll"]),
+    row("spacemouse.conf", "button.1", PREFERENCES, &["Button 1"]),
+    row("spacemouse.conf", "button.2", PREFERENCES, &["Button 2"]),
+    row("settings.conf", "cut.shape", CUT, &["Freehand"]).after("Line"),
+    row("settings.conf", "cut.edit", CUT, &["Edit"]),
+    row("settings.conf", "cut.through", CUT_SHAPE, &["Through"]),
+    row("settings.conf", "part.edit", PART, &["Edit"]),
+    row("settings.conf", "mask.shape", MASK, &["Freehand"]).after("Line"),
+    row("settings.conf", "mask.edit", MASK_SHAPE, &["Edit"]),
+    row("settings.conf", "mask.shape_through", MASK_SHAPE, &["Through"]),
+    row("settings.conf", "revolve.shape", REVOLVE, &["Line"]),
+    row("settings.conf", "revolve.edit", REVOLVE, &["Edit"]),
+    row("settings.conf", "stroke.edit", STROKE, &["Edit"]),
     row("lighting.conf", "preset", LIGHTS, &["Overhead"]).after("Lightbox"),
     row("lighting.conf", "material", POLYSTYRENE, &["Material"]),
     row("lighting.conf", "polystyrene", POLYSTYRENE, &["Colour"]),
@@ -441,6 +448,8 @@ fn controls() -> impl Iterator<Item = &'static Row> {
 fn the_same(file: &str, key: &str) -> String {
     let own = match (file, key.split_once('.')) {
         ("lighting.conf" | "decal-slots.conf", Some((_, own))) => format!("*.{own}"),
+        // On the store, where a number in a key is its name's.
+        ("spacemouse.conf", _) => return key.to_string(),
         _ => key.to_string(),
     };
     let mut same = String::new();
@@ -576,6 +585,7 @@ fn changes_its_key(app: &mut Hani, row: &Row) -> bool {
     let is_there = |app: &Hani| !lines(app).is_empty();
     let there = match row.way {
         Way::Twice => turn(app, row, false, is_there),
+        Way::Once => is_there(app),
         Way::After(first) => work(app, row.place, first, false, |app, _| is_there(app)),
         Way::Comes => {
             let before = kept(app);

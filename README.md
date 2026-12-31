@@ -286,7 +286,7 @@ the things that do.
 - **Check your printer.** A read-only Moonraker query against a Snapmaker U1 on
   your own network. Its *Host* and *Port* are set in Print's SLICER AND
   PRINTER, which has *Check the printer* beside them, as the File menu does,
-  and are kept in `printer.conf`. Verified against real hardware on
+  and are kept. Verified against real hardware on
   firmware 1.3.0.168.
 
 The slots are not painted by hand: painting by filament slot was removed

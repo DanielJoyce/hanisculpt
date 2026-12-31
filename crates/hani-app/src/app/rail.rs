@@ -149,7 +149,7 @@ impl Hani {
             Tool::Look => String::new(),
             // With a shape chosen on its strip, the mask draws it
             // (issue 388).
-            Tool::Mask => match self.sketch.settings.mask_shape {
+            Tool::Mask => match self.sketch_settings().mask_shape {
                 Some(shape) => format!(
                     "mask: draw a {}, ctrl or alt to unprotect, shift to soften",
                     shape.name().to_lowercase()

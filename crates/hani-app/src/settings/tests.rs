@@ -138,20 +138,78 @@ fn a_value_beyond_either_end_is_held_to_it() {
     assert!(walked > 0, "no setting with a range was walked");
 }
 
-/// What is not a value is the default, for every setting: nothing, a word,
-/// and a number that is not finite.
+/// The settings that are a name, of which nearly any text is one: the host's
+/// own rule is tested in `printer.rs`.
+const NAMES: [&str; 2] = ["printer.host", "rack.in_hand"];
+
+/// What is not a value is the default, for every setting but a name: nothing,
+/// a word, and a number that is not finite.
 #[test]
 fn what_is_not_a_value_is_the_default() {
-    for setting in every() {
+    let measured = || every().filter(|setting| !NAMES.contains(&setting.key()));
+    for setting in measured() {
         for text in NOT_VALUES {
             assert_eq!(setting.read(text), setting.default_text(), "{} = {text:?}", setting.key());
         }
     }
     // And through the store, from a file.
-    let lines: String = every().map(|setting| format!("{} = garbage\n", setting.key())).collect();
+    let lines: String =
+        measured().map(|setting| format!("{} = garbage\n", setting.key())).collect();
     let (_, read) = over(&format!("format = 1\n{lines}"));
     let (_, fresh) = over("");
     assert_eq!(read.values, fresh.values);
+}
+
+/// A comment after a value is no part of it, for every setting that can have
+/// no `#` in it; of a path and a name the whole line is the value, which one
+/// that has a `#` in it reads back by.
+#[test]
+fn a_comment_after_a_value_is_no_part_of_it() {
+    let hashed: Vec<_> =
+        every().filter(|setting| setting.has_a_hash()).map(|setting| setting.key()).collect();
+    let mut wanted =
+        [LAST_FOLDER.key(), SLICER_PRESETS.key(), RACK_IN_HAND.key(), TOOL_SIZES.key()];
+    wanted.sort_by_key(|key| hashed.iter().position(|one| one == key));
+    assert_eq!(hashed, wanted, "whose whole line is the value");
+    let mut read = 0;
+    for setting in every().filter(|setting| !setting.has_a_hash()) {
+        // Another than the default, where one is known for its type.
+        let value = match setting.ends() {
+            Some((_, most)) => setting.read(&most.to_string()),
+            None => setting.read("false"),
+        };
+        for comment in [" # wide", "# wide", "\t#"] {
+            read += 1;
+            assert_eq!(setting.read(&format!("{value}{comment}")), value, "{}", setting.key());
+        }
+    }
+    assert!(read > 0);
+
+    let (memory, mut settings) =
+        over("format = 1\ndock.width = 300 # wide\nview.perspective = false #\n");
+    assert_eq!((settings.get(&DOCK_WIDTH), settings.get(&PERSPECTIVE)), (300.0, false));
+    let folder = crate::paths::absolute("scans #2");
+    settings.set(&LAST_FOLDER, Some(folder.clone()));
+    settings.set(&RACK_IN_HAND, " Flesh # tones ".to_string());
+    settings.keep().expect("kept");
+    let again = Settings::over(memory);
+    assert_eq!(again.get(&LAST_FOLDER), Some(folder));
+    assert_eq!(again.get(&RACK_IN_HAND), "Flesh # tones", "but for the spaces at its ends");
+    assert_eq!(again.get(&DOCK_WIDTH), 300.0);
+}
+
+/// A name or a path of two lines is none: written, its second would be a line
+/// of the file.
+#[test]
+fn a_text_of_two_lines_is_not_written() {
+    let (memory, mut settings) = over("");
+    settings.set(&RACK_IN_HAND, "Bones\ndock.width = 600".to_string());
+    settings.keep().expect("kept");
+    assert_eq!(file(&memory), "format = 1\nrack.in_hand = \n");
+    let folder = crate::paths::absolute("scans\ndock.width = 600");
+    settings.set(&SLICER_PRESETS, Some(folder));
+    settings.keep().expect("kept");
+    assert_eq!(file(&memory), "format = 1\nrack.in_hand = \nslicer.presets = auto\n");
 }
 
 /// A key the registry does not know, and its value, stay in the file
@@ -243,6 +301,20 @@ fn a_file_of_a_newer_format_is_not_read_and_is_never_written_over() {
         // And again at the next keep: still refused, still the same bytes.
         assert_eq!(settings.keep(), Err(Unkept::Unplaced("settings.conf")));
         assert_eq!(backend.read(&SETTINGS), Found::Text(newer.to_string()));
+    }
+}
+
+/// The format is a number and not its spelling: 1 with a nought before it, a
+/// comment after it or a byte-order mark before the file is this build's, and
+/// the line is left as it was found.
+#[test]
+fn a_format_of_ours_is_read_however_it_is_spelled() {
+    for line in ["format = 01", "format=1", "format = 1 # ours", "\u{feff}format = 1"] {
+        let (memory, mut settings) = over(&format!("{line}\ndock.width = 300\n"));
+        assert_eq!(settings.get(&DOCK_WIDTH), 300.0, "{line:?} was not read");
+        settings.set(&DOCK_WIDTH, 400.0);
+        settings.keep().expect("kept");
+        assert_eq!(file(&memory), format!("{line}\ndock.width = 400\n"));
     }
 }
 
@@ -798,7 +870,8 @@ fn a_file_of_ours_with_a_setting_above_its_format_line_is_read_and_written_by_li
 /// What is on the store does nothing else in a test than it does for a
 /// person, and knows no platform: no `cfg!(test)` and no `target_arch` in
 /// the store or in a module ported to it, outside the backend. So a test
-/// reaches the write path. A module ported to the store is added here.
+/// reaches the write path. A module ported to the store is added here, but for
+/// `app/sketching.rs`, whose clock a test sets.
 #[test]
 fn the_store_and_what_is_ported_do_in_a_test_what_they_do_for_a_person() {
     let ported = [
@@ -809,6 +882,7 @@ fn the_store_and_what_is_ported_do_in_a_test_what_they_do_for_a_person() {
         "app/pen_buttons.rs",
         "app/pen_settings.rs",
         "devices/pen/buttons.rs",
+        "app/pooling.rs",
     ];
     let code = crate::ui::tests::application_code();
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -875,10 +949,9 @@ enum Stands {
 
 /// Every file of the application, outside `files` and the tests, that
 /// writes a file with no door, with how many lines of it do and why they
-/// stand. No settings file does: each not
-/// yet on the store (issue 450) is written through `files::keep` or
-/// `files::write_replacing`, and the count of them is in
-/// `docs/guidelines/settings.md`.
+/// stand. No settings file does: those off
+/// the store are in `docs/guidelines/settings.md`, and are written through
+/// `files::keep` or `files::write_replacing`.
 const BARE_WRITERS: [(&str, usize, Stands); 4] = [
     ("app/phases.rs", 1, Stands::ALogWrittenAsItGoes),
     ("app/replay.rs", 1, Stands::ALogWrittenAsItGoes),

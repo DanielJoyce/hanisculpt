@@ -201,9 +201,9 @@ pub enum TouchPhase {
 pub enum SpaceMouseSetting {
     Mode(Mode),
     Deadzone(f32),
-    PanSens(f32),
-    ZoomSens(f32),
-    OrbitSens(f32),
+    PanSpeed(f32),
+    ZoomSpeed(f32),
+    OrbitSpeed(f32),
     /// How long a still puck is taken to be still, in milliseconds.
     StaleMs(f32),
     /// Which raw axis drives an action.

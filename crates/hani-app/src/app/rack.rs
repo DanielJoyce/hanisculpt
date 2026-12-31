@@ -18,8 +18,8 @@
 //! reads the line as the metallic it otherwise is). A varnish is the kind
 //! `varnish` with its finish after its name, `<TAB>gloss`, `<TAB>satin` or
 //! `<TAB>matte` (issue 240, 2026-11-29); a copy from before does not know
-//! the kind and leaves the line out. Which rack is in hand is a setting,
-//! `rack.conf`.
+//! the kind and leaves the line out. Which rack is in hand is a setting
+//! (`settings::RACK_IN_HAND`).
 //!
 //! A change writes what it changed and nothing else (issue 423): the rack
 //! changed to its own file, through a file beside it
@@ -47,8 +47,6 @@ use hani_core::paint::Finish;
 
 /// The directory of racks in the data directory.
 const DIRECTORY: &str = "racks";
-/// The setting that says which rack is in hand.
-const IN_HAND: &str = "rack.conf";
 /// How many results a search shows.
 const RESULTS: usize = 40;
 /// Swatches a line, on the panel and at the pointer.
@@ -251,12 +249,8 @@ pub(crate) struct RackState {
     /// The folder the rack files are in. `None` where there is none, as in
     /// a browser: nothing is kept.
     folder: Option<PathBuf>,
-    /// The setting of which rack is in hand, [`IN_HAND`].
-    in_hand_file: Option<PathBuf>,
     /// The files of racks no longer there, that are to be taken away.
     to_go: Vec<String>,
-    /// Whether which rack is in hand is still to be written.
-    owes_in_hand: bool,
     /// What the status line was given when the racks were last not saved,
     /// until they are.
     unkept: Option<Status>,
@@ -322,35 +316,19 @@ impl RackState {
             kind: None,
             brand: None,
             folder: None,
-            in_hand_file: None,
             to_go: Vec::new(),
-            owes_in_hand: false,
             unkept: None,
         }
     }
 
-    /// The racks kept in `places`, and the one in hand as its setting
-    /// says; with a status line when a rack file there did not read.
-    pub(crate) fn kept(places: &crate::paths::Places) -> (Self, Option<String>) {
+    /// The racks kept in `places`, and in hand the one called `in_hand`, or
+    /// the first; with a status line when a rack file there did not read.
+    pub(crate) fn kept(places: &crate::paths::Places, in_hand: &str) -> (Self, Option<String>) {
         let folder = places.data_file(DIRECTORY);
         let read = folder.as_deref().map(read_folder).unwrap_or_default();
         let mut state = Self::with(read.racks);
         state.folder = folder;
-        state.in_hand_file = places.config_file(IN_HAND);
-        let wanted = state
-            .in_hand_file
-            .as_ref()
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .and_then(|text| {
-                crate::paths::entries(&text)
-                    .find(|(key, _)| *key == "in_hand")
-                    .map(|(_, value)| value.to_string())
-            });
-        if let Some(at) =
-            wanted.and_then(|name| state.racks.iter().position(|rack| rack.name == name))
-        {
-            state.in_hand = at;
-        }
+        state.in_hand = state.racks.iter().position(|rack| rack.name == in_hand).unwrap_or(0);
         let said = match read.unread.as_slice() {
             [] => None,
             [one] => Some(format!("the rack file {one} could not be read")),
@@ -460,7 +438,6 @@ impl RackState {
     /// not, so that nothing said not to be saved is forgotten.
     fn keep(&mut self, keep: Keep) -> Result<(), String> {
         let at = self.in_hand.min(self.racks.len() - 1);
-        let of_the_hand = !matches!(keep, Keep::Rack);
         let owes = match keep {
             Keep::Nothing => return Ok(()),
             Keep::InHand => None,
@@ -473,7 +450,6 @@ impl RackState {
             }
         };
         self.racks[at].owes = self.racks[at].owes.max(owes);
-        self.owes_in_hand |= of_the_hand;
         self.write_what_is_owed()
     }
 
@@ -481,16 +457,13 @@ impl RackState {
     /// close, which nothing comes after. Where racks are kept nowhere,
     /// nothing is owed.
     pub(super) fn write_if_owed(&mut self) -> Option<Result<(), String>> {
-        let owed = self.owes_in_hand
-            || !self.to_go.is_empty()
-            || self.racks.iter().any(|rack| rack.owes.is_some());
+        let owed = !self.to_go.is_empty() || self.racks.iter().any(|rack| rack.owes.is_some());
         (owed && self.folder.is_some()).then(|| self.write_what_is_owed())
     }
 
-    /// Write every rack that owes a write, take away every file that is to
-    /// go, and keep which rack is in hand, as far as each is owed. One that
-    /// fails does not keep the others from it, and is owed still; the first
-    /// to fail is why.
+    /// Write every rack that owes a write, and take away every file that is
+    /// to go. One that fails does not keep the others from it, and is owed
+    /// still; the first to fail is why.
     fn write_what_is_owed(&mut self) -> Result<(), String> {
         let folder = self.folder.clone().ok_or("no data directory")?;
         let mut kept = self.take_away_what_is_to_go(&folder);
@@ -505,13 +478,7 @@ impl RackState {
             }
             kept = kept.and(written);
         }
-        kept = kept.and(self.take_away_what_is_to_go(&folder));
-        if self.owes_in_hand {
-            let written = self.write_in_hand();
-            self.owes_in_hand = written.is_err();
-            kept = kept.and(written);
-        }
-        kept
+        kept.and(self.take_away_what_is_to_go(&folder))
     }
 
     /// Take away the files of the racks deleted, and those racks renamed
@@ -555,12 +522,6 @@ impl RackState {
         self.racks[at].file = Some(file.clone());
         self.to_go.extend(old.filter(|old| *old != file));
         Ok(())
-    }
-
-    /// Keep which rack is in hand.
-    fn write_in_hand(&self) -> Result<(), String> {
-        let path = self.in_hand_file.as_ref().ok_or("no settings directory")?;
-        crate::files::write_replacing(path, format!("in_hand = {}\n", self.rack().name).as_bytes())
     }
 }
 
@@ -853,6 +814,14 @@ impl Hani {
                 Keep::Rack
             }
         };
+        if !matches!(keep, Keep::Nothing | Keep::Rack) {
+            let name = self.painting.rack.rack().name.clone();
+            self.settings.set(&crate::settings::RACK_IN_HAND, name);
+            // A name is typed a letter at a time (`app/still.rs`).
+            if keep != Keep::Renamed {
+                self.keep_settings();
+            }
+        }
         if keep != Keep::Nothing {
             let kept = self.painting.rack.keep(keep);
             self.say_whether_the_racks_are_kept(kept);
@@ -1001,7 +970,7 @@ impl Hani {
                             paint.is_chrome(),
                             paint.varnish(),
                             pixels,
-                            self.painting.pooling,
+                            self.settings.get(&crate::settings::FILM_POOLING),
                         ),
                         PICTURE as f32,
                         PICTURE as f32,
@@ -1084,7 +1053,7 @@ impl Hani {
                         paint.varnish(),
                         // At the pixels the screen has, as the swatches are.
                         self.picture_pixels(PICTURE),
-                        self.painting.pooling
+                        self.settings.get(&crate::settings::FILM_POOLING)
                     ))
                     .width(Length::Fixed(PICTURE as f32))
                     .height(Length::Fixed(PICTURE as f32)),

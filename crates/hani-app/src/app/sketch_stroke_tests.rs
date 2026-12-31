@@ -1025,27 +1025,6 @@ fn a_line_applied_with_the_pen_s_samples_waiting_is_laid_at_full_pressure() {
     assert!(laid(true) == laid(false), "the pen's touch was laid along the line");
 }
 
-// --- kept -----------------------------------------------------------------------
-
-/// **Edit is kept, the strip is not**: Edit round trips through the kept
-/// file, nonsense reads as off, and a new start is Drawn.
-#[test]
-fn edit_is_kept_and_the_strip_is_not() {
-    use super::sketching::SketchSettings;
-    let default = SketchSettings::default();
-    assert!(!default.stroke_edit, "Edit is on by default");
-    assert_eq!(SketchSettings::from_setting("stroke_edit = maybe\n"), default);
-    for on in [false, true] {
-        let settings = SketchSettings { stroke_edit: on, ..default };
-        assert_eq!(SketchSettings::from_setting(&settings.setting()), settings);
-    }
-    let mut app = stroking(Workspace::Sculpt, Shape::Polyline);
-    update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
-    assert!(app.sketch.settings.stroke_edit);
-    assert!(!app.sketch.settings.setting().contains("polyline"), "the strip was kept");
-    assert_eq!(brushing(Workspace::Sculpt).sketch.stroke_shape, None, "a new start is not Drawn");
-}
-
 // --- the pixels -------------------------------------------------------------------
 
 /// A Line 9 px long is walked in five steps of 1.8 px, and its end is its

@@ -172,9 +172,8 @@ impl Hani {
             // Not the user's to turn on where a packager has turned it off.
             UpdateMessage::CheckSet(_) if self.updates_explained.is_some() => {}
             UpdateMessage::CheckSet(on) => {
-                self.update_settings.when =
-                    if on { crate::update::When::Always } else { crate::update::When::Never };
-                self.keep_update_settings();
+                self.settings.set(&crate::settings::UPDATE_CHECK, on);
+                self.keep_settings();
                 // Turning it off also clears what a past check said. Leaving the
                 // card up would be an update notice on a screen whose switch
                 // now reads "off", which is the sort of thing that gets filed as

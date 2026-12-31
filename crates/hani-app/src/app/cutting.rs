@@ -474,9 +474,9 @@ impl Hani {
     /// mask's Through for the mask's shape, the cut's for the rest.
     pub(super) fn sketch_through(&self, what: CutDrag) -> bool {
         if what == CutDrag::Mask {
-            self.sketch.settings.mask_through
+            self.sketch_settings().mask_through
         } else {
-            self.sketch.settings.cut_through
+            self.sketch_settings().cut_through
         }
     }
 

@@ -710,10 +710,6 @@ pub struct Hani {
     /// Not necessarily a *newer* build: during a rollback the offer names a
     /// LOWER ordinal, and the wording must not call that an upgrade.
     offer: Option<crate::update::Offer>,
-    /// The update preference, read once at startup and written through on every
-    /// change. Held rather than re-read so the two tick surfaces cannot
-    /// disagree about what is currently set.
-    update_settings: crate::update::Settings,
     /// What a packager has to say of updates, where *Check for updates* is not
     /// theirs to leave on. See `update::explanation`.
     updates_explained: Option<String>,
@@ -1066,20 +1062,13 @@ pub struct Hani {
     shelf: shelf::ShelfState,
     /// Snip and report. See `app/snip.rs`.
     snip: snip::SnipState,
-    /// Whether it opens by itself next time.
-    ///
-    /// Held rather than read where it is drawn: the tick is inside `view()`,
-    /// which runs every frame, and `welcome::on_startup` opens and parses a
-    /// file. Every other setting in this application is loaded once into state
-    /// the same way -- see `recent` above and `spacemouse.config`.
-    welcome_on_startup: bool,
     /// The filament loaded in each of the printer's slots. See
     /// [`crate::palette`] for why this is machine state rather than part of the
     /// document: a sculpt stores colour, and which filament is in which head
     /// belongs to the machine in front of you.
     ///
-    /// Loaded once into state for the same reason `welcome_on_startup` is --
-    /// the panel draws it every frame and must not open a file to do so.
+    /// Loaded once into state: the panel draws it every frame and must not open
+    /// a file to do so.
     palette: crate::palette::Palette,
     /// The cube part under the pointer, lit so a click's effect is visible
     /// before the click.
@@ -2321,9 +2310,9 @@ impl Hani {
         // Set last, so it opens over a document that is already whole: it ranks
         // above every other card, and anything raised during construction would
         // be drawn underneath it and be unreachable.
-        app.welcome_on_startup = crate::welcome::on_startup(&app.places);
         // Not over the one start that says where the work is.
-        let welcomed = app.welcome_on_startup && !app.lost_card.ended_the_last_session;
+        let shown = app.settings.get(&crate::settings::WELCOME_SHOWN);
+        let welcomed = shown && !app.lost_card.ended_the_last_session;
         app.page = welcomed.then_some(Page::Welcome);
         // The palette, read here for the reason the welcome flag is -- a suite that read
         // the developer's own `filaments.conf` would assert against whatever
@@ -2336,8 +2325,6 @@ impl Hani {
         // And what the view shows under a closed sketch is looked at a
         // frame's worth to a frame, for the same reason: `app/sketch_shade.rs`.
         app.sketch.look_budget = Some(rows::A_FRAMES_WORTH);
-        // And the sketch's settings: `app/sketching.rs`.
-        app.sketch.settings = sketching::SketchSettings::kept(&app.places);
         // The library, and what is new in the folders pictures and maps
         // were kept in before: `app/library.rs`. Here and not in
         // `with_devices`, for the reason the presets are: the tests build
@@ -2415,12 +2402,11 @@ impl Hani {
                         Ok(()) => {
                             // Stop revert -> notify -> update -> crash -> revert
                             // becoming a loop with a network fetch per cycle.
-                            app.update_settings.skip_build = Some(pending.build);
+                            app.skip_build(Some(pending.build));
                             app.status = Status::refused(format!(
                                 "build {} would not start, so the build you had is back",
                                 pending.build
                             ));
-                            app.keep_update_settings();
                         }
                         Err(why) => app.status = Status::refused(why.to_string()),
                     },
@@ -2462,10 +2448,9 @@ impl Hani {
         }
 
         app.updates_explained = crate::update::explanation();
-        let settings = crate::update::settings(&app.places, app.updates_explained.as_deref());
-        app.update_settings = settings.clone();
+        let settings = app.update_settings();
         let running = build_number();
-        if settings.when == crate::update::When::Always
+        if settings.check
             && let Some(floor) = app.floor_or_said(crate::update::floor())
         {
             boot.push(Task::perform(
@@ -2519,10 +2504,6 @@ impl Hani {
         let mut app = Self {
             model_radius_body: doc.active(),
             offer: None,
-            // Default rather than a read: `with_devices` is what the tests
-            // build through, and a suite that picked up the config of whoever
-            // ran it would pass or fail by machine. `new` overwrites this.
-            update_settings: crate::update::Settings::default(),
             updates_explained: None,
             downloading_update: false,
             restart: restart::Restart::default(),
@@ -2627,11 +2608,10 @@ impl Hani {
             graphics: None,
             touches: touch::Touches::default(),
             out_of_sight: false,
-            kept: kept_settings::KeptSettings::read(&places),
+            kept: kept_settings::KeptSettings::of(&settings),
             lighting: lighting::LightingState::default(),
             shelf: shelf::ShelfState::default(),
             snip: snip::SnipState::default(),
-            welcome_on_startup: true,
             palette: crate::palette::Palette::default(),
             cube_hover: None,
             flight: None,
@@ -2739,17 +2719,19 @@ impl Hani {
         app.publish_visibility();
         // The racks and the decals' own pictures, from this session's
         // places. A rack file that did not read is said below.
-        let (racks, unread) = rack::RackState::kept(&app.places);
+        let (racks, unread) = {
+            let in_hand = app.settings.get(&crate::settings::RACK_IN_HAND);
+            rack::RackState::kept(&app.places, &in_hand)
+        };
         app.painting.rack = racks;
         app.painting.decal = decal::DecalState::kept(&app.places);
         // And the settings a close may owe a write to (`app/flush.rs`),
         // from the same places, so that a test reads back what it wrote:
-        // the lights, the pooling, the puck.
+        // the lights, and the puck.
         app.lighting = lighting::LightingState::kept(&app.places);
         app.publish_lighting();
         app.lighting_shown_as_kept();
-        app.read_pooling();
-        app.spacemouse.config = crate::devices::spacemouse::Config::load(&app.places);
+        app.spacemouse.config = SpaceMouseConfig::of(&app.settings);
         if let Some(said) = &unread {
             log::warn!("{said}");
         }
@@ -3360,13 +3342,8 @@ impl Hani {
             // on the card too.
             Message::WelcomeClosed => {}
             Message::WelcomeOnStartupSet(show) => {
-                self.welcome_on_startup = show;
-                if let Err(why) = crate::welcome::set_on_startup(&self.places, show) {
-                    self.status = Status::refused(crate::files::not_kept(
-                        "the welcome screen's setting",
-                        why,
-                    ));
-                }
+                self.settings.set(&crate::settings::WELCOME_SHOWN, show);
+                self.keep_settings();
             }
             Message::SymmetryAxisToggled(axis) => self.toggle_mirror(axis),
             // See `app/radial.rs`.
@@ -3384,17 +3361,7 @@ impl Hani {
             }
             Message::PrinterChecked => {
                 self.menu = None;
-                let Some(printer) = crate::printer::configured(
-                    crate::printer::config_path(&self.places).as_deref(),
-                ) else {
-                    // Says where it is set rather than only that it is
-                    // missing. It named the file while the setting had no
-                    // control; it names the panel since issue 270, piece 5.
-                    self.status =
-                        Status::refused(match crate::printer::config_path(&self.places) {
-                            Some(_) => kept_settings::NO_PRINTER.to_string(),
-                            None => "could not work out where the printer config lives".to_string(),
-                        });
+                let Some(printer) = self.printer_or_said() else {
                     return Task::none();
                 };
                 self.status = Status::told(format!("asking {}…", printer.host));
@@ -3414,16 +3381,7 @@ impl Hani {
             }
             Message::PaletteSyncRequested => {
                 self.menu = None;
-                let Some(printer) = crate::printer::configured(
-                    crate::printer::config_path(&self.places).as_deref(),
-                ) else {
-                    // Same wording as `PrinterChecked`, and for the same
-                    // reason.
-                    self.status =
-                        Status::refused(match crate::printer::config_path(&self.places) {
-                            Some(_) => kept_settings::NO_PRINTER.to_string(),
-                            None => "could not work out where the printer config lives".to_string(),
-                        });
+                let Some(printer) = self.printer_or_said() else {
                     return Task::none();
                 };
                 self.status = Status::told(format!("asking {} what is loaded…", printer.host));

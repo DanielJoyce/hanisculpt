@@ -14,6 +14,7 @@
 //! whose keys and ranges are the tools' own (`app/tool_own/written.rs`).
 //! [`every`] walks both.
 
+use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
@@ -26,7 +27,12 @@ use crate::paths::Places;
 use super::backend::File;
 use super::value::{FreeLetter, Most, Value};
 use crate::pen::{PadActions, PenAction};
+use crate::printer::Host;
+use crate::sketch;
+use crate::spacemouse::{self, Axis, AxisBinding, ButtonAction, Mode};
 use crate::ui::Spec;
+use hani_core::paint::occlusion;
+use hani_gpu::lights;
 
 /// The settings a person chooses, in the configuration directory: one
 /// file, a line a setting, each key headed by what it belongs to.
@@ -45,6 +51,10 @@ pub const SETTINGS: File = File { path: Places::config_file, name: "settings.con
 /// button of the tablet is one of a list and the pen goes with the desk it
 /// is on, not with the rest of the settings.
 pub const PEN: File = File { path: Places::config_file, name: "pen.conf" };
+
+/// How the SpaceMouse moves the view and what its buttons do: a file of its
+/// own, as the pen's is.
+pub const SPACEMOUSE: File = File { path: Places::config_file, name: "spacemouse.conf" };
 
 /// The numbers each tool was left at: a file of its own, since it is a table
 /// of tools, written each time one of them is changed, and would bury the
@@ -75,6 +85,14 @@ impl<T: Value> Setting<T> {
         &self.range
     }
 
+    /// What `text` is, as a file would have it: held to the range if it is a
+    /// value, the default if it is not. A comment after a value is no part of
+    /// it, unless a value may have a `#` in it ([`Value::HAS_A_HASH`]).
+    pub(super) fn value(&self, text: &str) -> T {
+        let text = if T::HAS_A_HASH { text } else { super::before_a_comment(text) };
+        T::parsed(text).unwrap_or_else(|| self.default.clone()).held(&self.range)
+    }
+
     /// This setting with another range: for a test of what asks a row for
     /// its range, which has no other way to a row whose range is not the
     /// one it has on this machine.
@@ -103,6 +121,10 @@ pub trait Described {
     /// The least and the most it can be, as numbers, where it has them.
     #[cfg(test)]
     fn ends(&self) -> Option<(f32, f32)>;
+
+    /// Whether the whole line is its value, a `#` in it and all.
+    #[cfg(test)]
+    fn has_a_hash(&self) -> bool;
 }
 
 impl<T: Value> Described for Setting<T> {
@@ -115,7 +137,12 @@ impl<T: Value> Described for Setting<T> {
     }
 
     fn read(&self, text: &str) -> String {
-        T::parsed(text).unwrap_or_else(|| self.default.clone()).held(&self.range).written()
+        self.value(text).written()
+    }
+
+    #[cfg(test)]
+    fn has_a_hash(&self) -> bool {
+        T::HAS_A_HASH
     }
 
     /// Held to the range, as what is read is: a default can be beyond the
@@ -477,6 +504,312 @@ registry! {
         file: PEN,
         key: "buttons.tablet",
         default: PadActions::NOTHING,
+        range: (),
+    }
+
+    /// How strongly washes and contrasts pool, on every body.
+    /// `app/pooling.rs`, as the two after it.
+    FILM_POOLING: f32 = {
+        file: SETTINGS,
+        key: "film.pooling",
+        default: occlusion::POOLING,
+        range: occlusion::POOLING_RANGE,
+    }
+
+    /// How far they pool: the radius of the ball they pool under, in
+    /// millimetres.
+    FILM_REACH: f32 = {
+        file: SETTINGS,
+        key: "film.reach",
+        default: occlusion::POOLING_REACH,
+        range: occlusion::POOLING_REACH_RANGE,
+    }
+
+    /// How big a metallic paint's flakes are drawn, in millimetres.
+    FILM_SPARKLE: f32 = {
+        file: SETTINGS,
+        key: "film.sparkle",
+        default: lights::FLAKE_SIZE,
+        range: lights::FLAKE_SIZE_RANGE,
+    }
+
+    /// The shape the cut is drawn as: a Line to start with, the lead's
+    /// decision on issue 387. `app/sketching.rs`, as the nine after it.
+    CUT_SHAPE: sketch::Shape = {
+        file: SETTINGS,
+        key: "cut.shape",
+        default: sketch::Shape::Line,
+        range: (),
+    }
+
+    /// The cut's Edit.
+    CUT_EDIT: bool = {
+        file: SETTINGS,
+        key: "cut.edit",
+        default: false,
+        range: (),
+    }
+
+    /// The cut's Through. The maintainer, on 2026-12-14: "A closed shape
+    /// should be a "cylinder" that punches through."
+    CUT_THROUGH: bool = {
+        file: SETTINGS,
+        key: "cut.through",
+        default: true,
+        range: (),
+    }
+
+    /// Part's Edit.
+    PART_EDIT: bool = {
+        file: SETTINGS,
+        key: "part.edit",
+        default: false,
+        range: (),
+    }
+
+    /// What the mask is laid by: its brush to start with, the mask as it
+    /// always was, or one of the shapes (issue 388).
+    MASK_SHAPE: sketch::MaskShape = {
+        file: SETTINGS,
+        key: "mask.shape",
+        default: sketch::MaskShape(None),
+        range: (),
+    }
+
+    /// The Edit of the mask's shapes.
+    MASK_EDIT: bool = {
+        file: SETTINGS,
+        key: "mask.edit",
+        default: false,
+        range: (),
+    }
+
+    /// The Through of the mask's shapes; its brush's is [`MASK_THROUGH`].
+    MASK_SHAPE_THROUGH: bool = {
+        file: SETTINGS,
+        key: "mask.shape_through",
+        default: true,
+        range: (),
+    }
+
+    /// The shape the revolve's profile is drawn as: the lead's decision on
+    /// issue 389, as its Edit is.
+    REVOLVE_SHAPE: sketch::Shape = {
+        file: SETTINGS,
+        key: "revolve.shape",
+        default: sketch::Shape::Freehand,
+        range: (),
+    }
+
+    /// The revolve's Edit.
+    REVOLVE_EDIT: bool = {
+        file: SETTINGS,
+        key: "revolve.edit",
+        default: true,
+        range: (),
+    }
+
+    /// The Edit beside the brush's Stroke strip (issue 390). The strip itself
+    /// is not kept: it is Drawn at each start.
+    STROKE_EDIT: bool = {
+        file: SETTINGS,
+        key: "stroke.edit",
+        default: false,
+        range: (),
+    }
+
+    /// Whether the welcome screen opens as the application starts. It does
+    /// where nothing is kept: the screen a first run most needs is this one,
+    /// and one hidden from who never asked is a fault nobody sees.
+    WELCOME_SHOWN: bool = {
+        file: SETTINGS,
+        key: "welcome.show",
+        default: true,
+        range: (),
+    }
+
+    /// Whether each start asks for a newer build. On, settled 2026-08-30: who
+    /// most needs to hear that their build is stale is who turned the welcome
+    /// screen off. `update::settings` is what stands, a packager's word over
+    /// this.
+    UPDATE_CHECK: bool = {
+        file: SETTINGS,
+        key: "update.check",
+        default: true,
+        range: (),
+    }
+
+    /// The build that was declined, or `auto` for none. A newer one is still
+    /// offered.
+    UPDATE_SKIP: Option<u64> = {
+        file: SETTINGS,
+        key: "update.skip",
+        default: None,
+        range: (),
+    }
+
+    /// The printer's host name or address, or `auto` for no printer. There is
+    /// no discovery. `printer.rs`.
+    PRINTER_HOST: Option<Host> = {
+        file: SETTINGS,
+        key: "printer.host",
+        default: None,
+        range: (),
+    }
+
+    /// The port its Moonraker listens on.
+    PRINTER_PORT: NonZeroU16 = {
+        file: SETTINGS,
+        key: "printer.port",
+        default: NonZeroU16::new(crate::printer::MOONRAKER_PORT).expect("a port"),
+        range: (),
+    }
+
+    /// The folder of the slicer's presets, or `auto` for one that is looked
+    /// for. `slicer.rs`.
+    SLICER_PRESETS: Option<PathBuf> = {
+        file: SETTINGS,
+        key: "slicer.presets",
+        default: None,
+        range: (),
+    }
+
+    /// The name of the rack in hand. One that no rack has is the first.
+    /// `app/rack.rs`.
+    RACK_IN_HAND: String = {
+        file: SETTINGS,
+        key: "rack.in_hand",
+        default: String::new(),
+        range: (),
+    }
+
+    /// Whether the puck moves the model or the camera. `devices/spacemouse.rs`,
+    /// as all of its file. The deadzone, the time and the speeds a puck comes
+    /// with are SindriCAD's, tuned against the same SpaceNavigator.
+    PUCK_MODE: Mode = {
+        file: SPACEMOUSE,
+        key: "mode",
+        default: Mode::Object,
+        range: (),
+    }
+
+    /// The counts an axis is still under. The cap does not sit perfectly
+    /// still, and its rest reading wanders by a few.
+    PUCK_DEADZONE: f32 = {
+        file: SPACEMOUSE,
+        key: "deadzone",
+        default: 24.0,
+        range: spacemouse::DEADZONE_SPEC.range(),
+    }
+
+    /// How long the puck reports nothing before it is taken to be let go, in
+    /// milliseconds.
+    PUCK_STILL_AFTER: f32 = {
+        file: SPACEMOUSE,
+        key: "still_after",
+        default: 120.0,
+        range: spacemouse::STALE_SPEC.range(),
+    }
+
+    /// How fast it pans, over the speed it comes at.
+    PUCK_PAN_SPEED: f32 = {
+        file: SPACEMOUSE,
+        key: "speed.pan",
+        default: 1.0,
+        range: spacemouse::SPEED_SPEC.range(),
+    }
+
+    /// How fast it zooms.
+    PUCK_ZOOM_SPEED: f32 = {
+        file: SPACEMOUSE,
+        key: "speed.zoom",
+        default: 1.0,
+        range: spacemouse::SPEED_SPEC.range(),
+    }
+
+    /// How fast it turns the view.
+    PUCK_ORBIT_SPEED: f32 = {
+        file: SPACEMOUSE,
+        key: "speed.orbit",
+        default: 1.0,
+        range: spacemouse::SPEED_SPEC.range(),
+    }
+
+    /// Which axis of the puck pans across, written `tx`, or `-tx` the other
+    /// way round.
+    ///
+    /// Which axis drives what is SindriCAD's map, verbatim. The signs, here and
+    /// in the five after it, are NOT: every one of them is the opposite of
+    /// SindriCAD's, and deliberately so. SindriCAD drives `camera-controls`,
+    /// whose `truck` and `tumble` move the camera and leave it to the caller to
+    /// negate for object-style motion. `OrbitCamera` already bakes that
+    /// negation in, because a mouse drag has to carry the model with the
+    /// cursor. The sign convention ported verbatim on top of that negates
+    /// twice, and every axis comes out backwards on the real device.
+    ///
+    /// These are a starting point to tune from: the two conventions differ per
+    /// axis rather than uniformly. Flip them in Preferences, and the lines of
+    /// the file are what to put here.
+    PUCK_PAN_X: AxisBinding = {
+        file: SPACEMOUSE,
+        key: "axis.pan_x",
+        default: AxisBinding { source: Axis::Tx, invert: true },
+        range: (),
+    }
+
+    /// Which pans up and down.
+    PUCK_PAN_Y: AxisBinding = {
+        file: SPACEMOUSE,
+        key: "axis.pan_y",
+        default: AxisBinding { source: Axis::Tz, invert: true },
+        range: (),
+    }
+
+    /// Which zooms.
+    PUCK_ZOOM: AxisBinding = {
+        file: SPACEMOUSE,
+        key: "axis.zoom",
+        default: AxisBinding { source: Axis::Ty, invert: true },
+        range: (),
+    }
+
+    /// Which turns the view round.
+    PUCK_ORBIT_AZ: AxisBinding = {
+        file: SPACEMOUSE,
+        key: "axis.orbit_az",
+        default: AxisBinding { source: Axis::Rz, invert: false },
+        range: (),
+    }
+
+    /// Which tips it.
+    PUCK_ORBIT_POLAR: AxisBinding = {
+        file: SPACEMOUSE,
+        key: "axis.orbit_polar",
+        default: AxisBinding { source: Axis::Rx, invert: true },
+        range: (),
+    }
+
+    /// Which rolls it.
+    PUCK_ROLL: AxisBinding = {
+        file: SPACEMOUSE,
+        key: "axis.roll",
+        default: AxisBinding { source: Axis::Ry, invert: true },
+        range: (),
+    }
+
+    /// What the puck's first button does.
+    PUCK_BUTTON_1: ButtonAction = {
+        file: SPACEMOUSE,
+        key: "button.1",
+        default: ButtonAction::Undo,
+        range: (),
+    }
+
+    /// And its second.
+    PUCK_BUTTON_2: ButtonAction = {
+        file: SPACEMOUSE,
+        key: "button.2",
+        default: ButtonAction::Redo,
         range: (),
     }
 

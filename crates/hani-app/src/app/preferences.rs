@@ -219,7 +219,7 @@ impl Hani {
         }
         if drawn(Control::WelcomeOnStartup, browser) {
             block = block.push(
-                checkbox(self.welcome_on_startup)
+                checkbox(self.settings.get(&crate::settings::WELCOME_SHOWN))
                     .label("Welcome screen on startup")
                     .on_toggle(Message::WelcomeOnStartupSet)
                     .text_size(theme::LABEL_SIZE),

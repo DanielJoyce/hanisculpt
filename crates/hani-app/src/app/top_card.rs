@@ -23,7 +23,7 @@ use super::*;
 /// welcome opens the shelf, takes its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
-    /// See [`crate::welcome`].
+    /// See [`super::welcome_card`].
     Welcome,
     Shortcuts,
     /// See `app/help.rs`.

@@ -1,7 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The welcome card: what to begin with, the files used last, and a few keys.
-//! When it is shown is `crate::welcome`.
+//!
+//! Structure ported from SindriCAD's `src/ui/welcome.ts` -- a modal over a
+//! scrim, the lockup at the head, local actions and the recent list down the
+//! left, a second column beside them, and "show this on startup" along the
+//! foot. **The content is ported and the code is not**, which is the standing
+//! rule between these two applications: that one is a Tauri webview and this is
+//! a Rust binary drawing through iced, and pretending otherwise is how a port
+//! turns into a rewrite of the wrong half.
+//!
+//! # Two things deliberately did not come across
+//!
+//! **The remote pane.** SindriCAD's right column is a frame of a page on its
+//! own website. This one carries a welcome, a link to the repository, and the
+//! keys, which a first-time user cannot get anywhere else; it fetches nothing.
+//!
+//! **The account row.** SindriCAD offers a sign-in and shows an avatar. This
+//! application has no sign-in at all, and that is a decision rather than an
+//! omission: a bug report is an issue the user files on GitHub themselves
+//! (`report.rs`), so the application never holds a credential.
+//!
+//! Whether it opens as the application starts is a setting
+//! (`settings::WELCOME_SHOWN`).
 
 use iced::widget::{button, checkbox, column, container, row, space, text};
 use iced::{Alignment, Element, Length, Padding};
@@ -230,7 +251,7 @@ impl Hani {
         let mut ticks = row![].spacing(theme::S3).align_y(Alignment::Center);
         if drawn(Control::WelcomeOnStartup, browser) {
             ticks = ticks.push(
-                checkbox(self.welcome_on_startup)
+                checkbox(self.settings.get(&crate::settings::WELCOME_SHOWN))
                     .label("Show this screen on startup")
                     .on_toggle(Message::WelcomeOnStartupSet)
                     .text_size(theme::TEXT_SIZE_SMALL),

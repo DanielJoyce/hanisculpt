@@ -15,6 +15,11 @@ pub trait Value: Clone + PartialEq + std::fmt::Debug + 'static {
     /// What holds a value of this type to what its control can show.
     type Range: 'static;
 
+    /// Whether a value of this type can have a `#` in it, as a path and a
+    /// name can. Of one that cannot, what a line has from a `#` on is a
+    /// comment; of one that can, the whole line is the value.
+    const HAS_A_HASH: bool = false;
+
     /// `text` as a value, or none if it is not one. Not yet held to a
     /// range.
     fn parsed(text: &str) -> Option<Self>;
@@ -56,16 +61,83 @@ impl Value for f32 {
     }
 }
 
-/// A switch: `true` or `false`.
-impl Value for bool {
+/// The types that are read and written as the language does, and held to
+/// nothing.
+macro_rules! as_it_is_written {
+    ($($(#[$about:meta])* $kind:ty;)*) => {$(
+        $(#[$about])*
+        impl Value for $kind {
+            type Range = ();
+
+            fn parsed(text: &str) -> Option<Self> {
+                text.parse().ok()
+            }
+
+            fn written(&self) -> String {
+                self.to_string()
+            }
+
+            fn held(self, (): &Self::Range) -> Self {
+                self
+            }
+
+            #[cfg(test)]
+            fn ends((): &Self::Range) -> Option<(f32, f32)> {
+                None
+            }
+        }
+    )*};
+}
+
+as_it_is_written! {
+    /// A switch: `true` or `false`.
+    bool;
+    /// The number of a build.
+    u64;
+    /// A port of a machine: from 1 to 65535.
+    std::num::NonZeroU16;
+}
+
+/// The types that are one of a list, each by its word: `ALL`, and `key`.
+macro_rules! by_its_word {
+    ($($kind:ty),*) => {$(
+        impl $crate::settings::Value for $kind {
+            type Range = ();
+
+            fn parsed(text: &str) -> Option<Self> {
+                Self::ALL.into_iter().find(|one| one.key() == text)
+            }
+
+            fn written(&self) -> String {
+                self.key().to_string()
+            }
+
+            fn held(self, (): &Self::Range) -> Self {
+                self
+            }
+
+            #[cfg(test)]
+            fn ends((): &Self::Range) -> Option<(f32, f32)> {
+                None
+            }
+        }
+    )*};
+}
+pub(crate) use by_its_word;
+
+/// A name a person gave: one line of text, without the spaces at its ends,
+/// which a line of the file would not give back.
+impl Value for String {
     type Range = ();
 
+    const HAS_A_HASH: bool = true;
+
     fn parsed(text: &str) -> Option<Self> {
-        text.parse().ok()
+        (!text.contains(['\n', '\r'])).then(|| text.trim().to_string())
     }
 
     fn written(&self) -> String {
-        format!("{self}")
+        self.clone()
     }
 
     fn held(self, (): &Self::Range) -> Self {
@@ -175,8 +247,11 @@ impl Value for usize {
 impl Value for PathBuf {
     type Range = ();
 
+    const HAS_A_HASH: bool = true;
+
     fn parsed(text: &str) -> Option<Self> {
-        Some(PathBuf::from(text)).filter(|path| path.is_absolute())
+        let one_line = !text.contains(['\n', '\r']);
+        Some(PathBuf::from(text)).filter(|path| one_line && path.is_absolute())
     }
 
     fn written(&self) -> String {
@@ -197,6 +272,8 @@ impl Value for PathBuf {
 impl<T: Value> Value for Option<T> {
     type Range = T::Range;
 
+    const HAS_A_HASH: bool = T::HAS_A_HASH;
+
     fn parsed(text: &str) -> Option<Self> {
         if text == AUTO { Some(None) } else { T::parsed(text).map(Some) }
     }
@@ -215,5 +292,7 @@ impl<T: Value> Value for Option<T> {
     }
 }
 
-/// How a setting left to the application is written.
-const AUTO: &str = "auto";
+/// How a setting left to the application is written. A word that no value
+/// of an optional setting may be: a host called so is refused
+/// (`printer::Host`).
+pub const AUTO: &str = "auto";

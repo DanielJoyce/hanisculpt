@@ -7,7 +7,7 @@ use iced::widget::{button, checkbox, column, pick_list, row, text};
 use iced::{Alignment, Element, Length};
 
 use super::pen_buttons::button_row_label;
-use super::{Hani, PuckAction, SpaceMouseConfig, SpaceMouseSetting};
+use super::{Hani, PuckAction, SpaceMouseSetting};
 use crate::message::Message;
 use crate::spacemouse::{self, ButtonAction};
 use crate::theme;
@@ -166,27 +166,22 @@ impl Hani {
     }
 
     /// The puck's numbers: Deadzone, Still after, and the Pan, Zoom and
-    /// Rotate sensitivities. Each keeps the settings when it is let go or
+    /// Rotate speeds. Each keeps the settings when it is let go or
     /// entered (`SpaceMouseSetting::Save`).
     pub(super) fn spacemouse_numbers(&self) -> [crate::ui::Number<'_>; 5] {
         let config = &self.spacemouse.config;
-        // Sensitivities are shown as a multiple of the ported default rather
-        // than as 6e-7, which is a number nobody can reason about.
-        let sensitivity =
-            |label: &'static str, value: f32, default: f32, make: fn(f32) -> SpaceMouseSetting| {
-                let multiple = value / default;
-                // The label is the key: there is one of each.
-                crate::ui::number(
-                    &self.drafts,
-                    label,
-                    label,
-                    multiple,
-                    spacemouse::SPEED_SPEC,
-                    move |m| Message::SpaceMouse(make(m * default)),
-                )
-                .on_release(Message::SpaceMouse(SpaceMouseSetting::Save))
-            };
-        let defaults = SpaceMouseConfig::default();
+        let speed = |label: &'static str, value: f32, make: fn(f32) -> SpaceMouseSetting| {
+            // The label is the key: there is one of each.
+            crate::ui::number(
+                &self.drafts,
+                label,
+                label,
+                value,
+                spacemouse::SPEED_SPEC,
+                move |value| Message::SpaceMouse(make(value)),
+            )
+            .on_release(Message::SpaceMouse(SpaceMouseSetting::Save))
+        };
         [
             crate::ui::number(
                 &self.drafts,
@@ -197,8 +192,6 @@ impl Hani {
                 |value| Message::SpaceMouse(SpaceMouseSetting::Deadzone(value)),
             )
             .on_release(Message::SpaceMouse(SpaceMouseSetting::Save)),
-            // Kept in `spacemouse.conf` and had no control: the
-            // settings rule of 2026-11-28 (`app/kept_settings.rs`).
             crate::ui::number(
                 &self.drafts,
                 "spacemouse.stale_ms",
@@ -209,14 +202,9 @@ impl Hani {
             )
             .tip("How long the puck reports nothing before it is taken to be let go")
             .on_release(Message::SpaceMouse(SpaceMouseSetting::Save)),
-            sensitivity("Pan", config.pan_sens, defaults.pan_sens, SpaceMouseSetting::PanSens),
-            sensitivity("Zoom", config.zoom_sens, defaults.zoom_sens, SpaceMouseSetting::ZoomSens),
-            sensitivity(
-                "Rotate",
-                config.orbit_sens,
-                defaults.orbit_sens,
-                SpaceMouseSetting::OrbitSens,
-            ),
+            speed("Pan", config.pan_speed, SpaceMouseSetting::PanSpeed),
+            speed("Zoom", config.zoom_speed, SpaceMouseSetting::ZoomSpeed),
+            speed("Rotate", config.orbit_speed, SpaceMouseSetting::OrbitSpeed),
         ]
     }
 }

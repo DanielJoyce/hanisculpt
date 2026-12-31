@@ -14,7 +14,6 @@ use crate::app::{
     WorkspaceMessage,
 };
 use crate::pen::buttons::PenButton;
-use crate::update::When;
 
 fn app() -> Hani {
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
@@ -147,7 +146,7 @@ fn the_browser_s_card_is_navigation_and_the_interface_size() {
     }
     let mut app = app();
     update(&mut app, Message::PreferencesOpened);
-    app.update_settings.skip_build = Some(42);
+    app.settings.set(&crate::settings::UPDATE_SKIP, Some(42));
     let in_a_browser = [PreferencesPanel::Navigation, PreferencesPanel::InterfaceSize];
     let tips = said_by([app.preferences_card_in(true)]);
     for panel in PreferencesPanel::ALL {
@@ -269,21 +268,21 @@ fn the_update_tick_says_when_it_checks() {
         return;
     }
     let mut app = app();
-    for when in [When::Always, When::Never] {
-        app.update_settings.when = when;
+    for check in [true, false] {
+        app.settings.set(&crate::settings::UPDATE_CHECK, check);
         update(&mut app, Message::PreferencesOpened);
         for (place, tips) in [
             ("Preferences", said_by([app.preferences_card_in(false)])),
             ("the welcome screen", said_by([app.welcome_card_in(false)])),
             ("Help", said_by([app.top_menu_panel_in(TopMenu::Help, false)])),
         ] {
-            assert_eq!(count(&tips, UPDATES_TIP), 1, "{when:?} in {place}");
+            assert_eq!(count(&tips, UPDATES_TIP), 1, "{check} in {place}");
         }
     }
 }
 
 /// Where a packager has turned the check off, their words stand where the tick
-/// was, in all three places; a tick that comes anyway turns nothing on, and
+/// was, in all three places; a tick that comes anyway is not heard, and
 /// what the user had chosen is left in their file.
 #[test]
 fn a_packagers_words_stand_in_place_of_the_update_tick() {
@@ -292,12 +291,11 @@ fn a_packagers_words_stand_in_place_of_the_update_tick() {
     }
     let mut app = crate::app::test_support::app_of_its_own();
     update(&mut app, Message::Update(UpdateMessage::CheckSet(true)));
-    let file = app.places.config_file("update.conf").expect("a folder");
+    let file = app.places.config_file("settings.conf").expect("a folder");
     let chosen = std::fs::read_to_string(&file).expect("the choice was kept");
     let words = "Use the package manager";
     app.updates_explained = Some(words.to_string());
-    app.update_settings = crate::update::settings(&app.places, app.updates_explained.as_deref());
-    assert_eq!(app.update_settings.when, When::Never, "the check is on");
+    assert!(!app.update_settings().check, "the check is on");
     update(&mut app, Message::PreferencesOpened);
     for (place, said) in [
         ("Preferences", said_by([app.preferences_card_in(false)])),
@@ -307,9 +305,8 @@ fn a_packagers_words_stand_in_place_of_the_update_tick() {
         assert_eq!(count(&said, words), 1, "{place} does not say them");
         assert_eq!(count(&said, UPDATES_TIP), 0, "{place} has the tick still");
     }
-    update(&mut app, Message::Update(UpdateMessage::CheckSet(true)));
-    assert_eq!(app.update_settings.when, When::Never, "the tick turned the check on");
-    app.keep_update_settings();
+    update(&mut app, Message::Update(UpdateMessage::CheckSet(false)));
+    drop(app.flush_settings());
     assert_eq!(std::fs::read_to_string(&file).expect("the file"), chosen);
 }
 

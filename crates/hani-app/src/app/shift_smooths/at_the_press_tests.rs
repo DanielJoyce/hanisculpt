@@ -165,13 +165,13 @@ fn holding(with: With) -> Hani {
                 update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Laid))));
             }
             update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Line))));
-            assert!(app.stroke_sketches() && !app.sketch.settings.stroke_edit, "{with:?}");
+            assert!(app.stroke_sketches() && !app.sketch_settings().stroke_edit, "{with:?}");
         }
         With::SketchMask => {
             update(&mut app, Message::ToolChanged(Tool::Mask));
             drag(&mut app, &across(), 1);
             update(&mut app, Message::Sketch(SketchMessage::MaskShape(Some(Shape::Line))));
-            assert!(!app.sketch.settings.mask_edit, "{with:?}");
+            assert!(!app.sketch_settings().mask_edit, "{with:?}");
         }
     }
     app

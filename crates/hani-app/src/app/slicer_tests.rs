@@ -43,9 +43,8 @@ fn placed(path: &std::path::Path) -> [(f32, f32, f32); 2] {
     })
 }
 
-/// The centring half of a 3MF's place: the plate is the one of the presets
-/// the application's own `slicer.conf` names, and with no slicer the model is
-/// not moved.
+/// The centring half of a 3MF's place: the plate is the one the folder in
+/// *Presets* has, and with no slicer the model is not moved.
 #[test]
 fn an_export_is_centred_on_the_plate_of_the_slicer_it_finds() {
     let mut app = app_of_its_own_over(10.0);
@@ -63,8 +62,7 @@ fn an_export_is_centred_on_the_plate_of_the_slicer_it_finds() {
     );
     std::fs::create_dir_all(presets.join("system")).expect("a scratch tree");
     lay(&presets.join("OrcaSlicer.conf"), r#"{"presets":{"machine":"One"}}"#);
-    let conf = app.places.config_file("slicer.conf").expect("a scratch folder");
-    lay(&conf, &format!("datadir = {}\n", presets.display()));
+    app.settings.set(&crate::settings::SLICER_PRESETS, Some(presets));
 
     export_to(&mut app, ExportFormat::ThreeMf, &path);
     for ((moved, low, high), centre) in placed(&path).into_iter().zip([100.0, 50.0]) {

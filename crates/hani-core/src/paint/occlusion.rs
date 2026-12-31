@@ -63,9 +63,7 @@ pub const POOLING_RANGE: std::ops::RangeInclusive<f32> = 0.0..=3.0;
 /// save at its foot.
 ///
 /// The setting was a scale on the rays' steps until 2026-11-28, one by
-/// default, from a quarter to four. The same numbers read as millimetres
-/// of radius, so a `paint.conf` kept before reads as a ball of about the
-/// reach it had.
+/// default, from a quarter to four.
 pub const POOLING_REACH: f32 = 1.0;
 
 /// How large it may be set, in millimetres of radius.

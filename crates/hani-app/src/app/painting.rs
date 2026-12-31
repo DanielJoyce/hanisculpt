@@ -92,13 +92,6 @@ pub(super) struct PaintingState {
     pub decal: super::decal::DecalState,
     /// The paint designer, when it is open. See `app/designer.rs`.
     pub designer: Option<super::designer::Designer>,
-    /// How strongly washes and contrasts pool. See `app/pooling.rs`.
-    pub pooling: f32,
-    /// How far round a recess they pool: `app/pooling.rs`.
-    pub pooling_reach: f32,
-    /// How big a metallic paint's flakes are drawn, in millimetres:
-    /// `app/pooling.rs`, kept beside the pooling.
-    pub sparkle: f32,
 }
 
 /// What a drag of a Fill has done from its press: a fill at every event of
@@ -140,11 +133,6 @@ impl Default for PaintingState {
             coats: Default::default(),
             decal: Default::default(),
             designer: None,
-            // The usual: what the settings hold is read when the application
-            // is built, from its places (`Hani::read_pooling`).
-            pooling: hani_core::paint::occlusion::POOLING,
-            pooling_reach: hani_core::paint::occlusion::POOLING_REACH,
-            sparkle: hani_gpu::lights::FLAKE_SIZE,
         }
     }
 }
@@ -438,7 +426,9 @@ impl Hani {
             PaintingMessage::Coated => self.coat_the_body_in_colour(),
             // See `app/pooling.rs`.
             PaintingMessage::Pooling(pooling) => self.pool(pooling),
-            PaintingMessage::PoolingKept => self.pooling_kept(),
+            PaintingMessage::PoolingKept => {
+                self.keep_settings();
+            }
             PaintingMessage::PoolingReach(reach) => self.pool_reach(reach),
             PaintingMessage::Sparkle(size) => self.sparkle(size),
         }
@@ -858,7 +848,7 @@ impl Hani {
                     false,
                     finish,
                     self.picture_pixels(18),
-                    painting.pooling,
+                    self.settings.get(&crate::settings::FILM_POOLING),
                 ),
                 28.0,
                 18.0,

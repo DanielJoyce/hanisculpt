@@ -273,32 +273,30 @@ impl Hani {
 
     pub(super) fn configure_spacemouse(&mut self, setting: SpaceMouseSetting) {
         let config = &mut self.spacemouse.config;
-        // Whether this change should reach the disk now. A slider mid drag
-        // should not: it sends a message per step, and `Save` follows on
-        // release.
+        // Whether this change is finished as it is made (`app/still.rs`). A
+        // slider's step is not: `Save` follows on its release.
         let mut persist = true;
-        let usual = SpaceMouseConfig::default();
-        let speed = |usual, value| spacemouse::SPEED_SPEC.scaled(usual).held(value);
+        let speed = |value| spacemouse::SPEED_SPEC.held(value);
         match setting {
             SpaceMouseSetting::Mode(mode) => config.mode = mode,
             SpaceMouseSetting::Deadzone(value) => {
                 config.deadzone = spacemouse::DEADZONE_SPEC.held(value);
                 persist = false;
             }
-            SpaceMouseSetting::PanSens(value) => {
-                config.pan_sens = speed(usual.pan_sens, value);
+            SpaceMouseSetting::PanSpeed(value) => {
+                config.pan_speed = speed(value);
                 persist = false;
             }
-            SpaceMouseSetting::ZoomSens(value) => {
-                config.zoom_sens = speed(usual.zoom_sens, value);
+            SpaceMouseSetting::ZoomSpeed(value) => {
+                config.zoom_speed = speed(value);
                 persist = false;
             }
             SpaceMouseSetting::StaleMs(value) => {
                 config.stale_ms = spacemouse::STALE_SPEC.held(value) as u64;
                 persist = false;
             }
-            SpaceMouseSetting::OrbitSens(value) => {
-                config.orbit_sens = speed(usual.orbit_sens, value);
+            SpaceMouseSetting::OrbitSpeed(value) => {
+                config.orbit_speed = speed(value);
                 persist = false;
             }
             SpaceMouseSetting::Binding(action, source) => {
@@ -315,11 +313,15 @@ impl Hani {
                 }
             }
             SpaceMouseSetting::InvertAll => config.invert_all(),
-            SpaceMouseSetting::Reset => *config = SpaceMouseConfig::default(),
+            SpaceMouseSetting::Reset => {
+                *config = SpaceMouseConfig::default();
+                self.settings.reset(crate::settings::SPACEMOUSE);
+            }
             SpaceMouseSetting::Save => {}
         }
-        if persist && let Err(why) = self.spacemouse.config.save(&self.places) {
-            self.status = Status::refused(crate::files::not_kept("the SpaceMouse settings", why));
+        self.spacemouse.config.set_in(&mut self.settings);
+        if persist {
+            self.keep_settings();
         }
     }
 
@@ -667,7 +669,7 @@ impl Hani {
                         // With a shape chosen on the mask's strip, the drag
                         // is a point of the sketch instead (issue 388). See
                         // `app/sketch_mask.rs`.
-                        Tool::Mask if self.sketch.settings.mask_shape.is_some() => {
+                        Tool::Mask if self.sketch_settings().mask_shape.is_some() => {
                             self.sketch_pressed(position, CutDrag::Mask);
                             DragKind::Cutting(CutDrag::Mask, self.begun_now())
                         }

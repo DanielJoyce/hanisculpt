@@ -306,8 +306,8 @@ a "cylinder" that punches through. Same with a line ( curved or straight ).
 It should be a "infinite" surface that cuts through." So a closed shape is
 a cylinder along the view, the sweep of 5.1 and not a cone from the eye,
 and it **goes through unless Through is turned off**, for the cut and the
-mask alike (K3's pull request, issue 388). A `sketch.conf` that already
-holds a value keeps it. An open line was already an endless surface
+mask alike (K3's pull request, issue 388). A value
+already kept stands. An open line was already an endless surface
 through the eye.
 
 **Through**, a toggle on the bar, kept, on unless turned off, greyed while
@@ -452,7 +452,7 @@ sweep, and a 64-point outline).
 
 **Built**, 2026-12-14: `crates/hani-app/src/sketch.rs` (the state machine,
 pure, with its property tests), `app/sketching.rs` (what `Hani` holds, the
-bar, the layer, `sketch.conf`) and `app/cutting.rs` (the cutters and the
+bar, the layer, what is kept) and `app/cutting.rs` (the cutters and the
 cut), rewritten. Where it went otherwise than written here:
 
 - A Line is one plane through the eye, made from the two rays; Flip negates
@@ -602,8 +602,8 @@ As built (`app/sketch_mask.rs`, `volume/mask_region.rs`):
   with, as Shift is, where the release is the Apply (issue 601).
 - Through and depth are the cut's: a closed shape through, or with
   Through off to the depth the cut would stop at. Flip, Through and Edit are greyed as the
-  cut's. The shape, Edit and Through are kept in `sketch.conf`
-  (`mask_shape = brush` for Brush); Flip is not.
+  cut's. The shape, Edit and Through are kept
+  (`mask.shape = brush` for Brush); Flip is not.
 - The brush's radius, strength and falloff are greyed while a shape is
   chosen, and the ring under the pointer is not drawn.
 - Found by the mask's property test, and mended for the cut as well: a
@@ -654,8 +654,8 @@ As built (`app/revolve.rs`, `revolve.rs` in the core):
 - The bar, while the axis is up: the four shapes and Edit, and with a
   sketch up **Revolve** (Enter) and **Drop** (Escape). No Flip and no
   Through. Freehand with Edit on to begin with; with Edit off the release
-  spins. The shape and Edit are kept in `sketch.conf` (`revolve_shape`,
-  `revolve_edit`), apart from the cut's, the mask's and Part's.
+  spins. The shape and Edit are kept (`revolve.shape`,
+  `revolve.edit`), apart from the cut's, the mask's and Part's.
 - The layer draws the dashed axis and the line's mirror across it, faint,
   closed if the line is. No region is shaded and there is no mirror twin.
   Shift steps the revolve's Line by 15 degrees, as the cut's.
@@ -786,7 +786,7 @@ As built (`app/sketch_stroke.rs`):
   brush keeps it up, and lays itself along it. Undo leaves it up. A press
   on the navigation cube is the cube's, and a right press while
   the line's button is down is ignored.
-- Edit is kept in `sketch.conf` (`stroke_edit`), off to begin with. The
+- Edit is kept (`stroke.edit`), off to begin with. The
   strip is not kept: Drawn at each start.
 - What it costs is in `docs/PERFORMANCE.md` (`what_a_sketched_stroke_costs`):
   the drawn stroke's cost, over the frames after Apply.

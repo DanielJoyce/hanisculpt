@@ -6,7 +6,7 @@
 //! out when it is exported for print, by the filament nearest the colour
 //! painted on each body (`hani_core::paint::bake`). Which filament is in
 //! which tool head belongs to the machine, not to the model, so this lives in
-//! a config file beside `printer.conf` rather than inside a `.hani` document.
+//! a config file beside the settings rather than inside a `.hani` document.
 //!
 //! SindriCAD wrote the same down in `nearestPaletteSlot`: "The palette is the
 //! U1's filament list -- four physical slots -- not a display palette, so a
@@ -14,8 +14,7 @@
 //!
 //! # The file
 //!
-//! A flat `key = value` file, the shape `printer.conf`, `spacemouse.conf` and
-//! `welcome.conf` already use, read with [`crate::paths::entries`]:
+//! A flat `key = value` file, the shape the settings have, read with [`crate::paths::entries`]:
 //!
 //! ```text
 //! slot1 = White, #E8E8E8, PLA
@@ -228,8 +227,7 @@ impl Palette {
         Self::load_from(places.config_file(FILE).as_deref())
     }
 
-    /// Split out so the tests can point it at a temp file, the way
-    /// `printer::configured` and `welcome::read_from` are.
+    /// Split out so the tests can point it at a temp file.
     pub fn load_from(path: Option<&std::path::Path>) -> Self {
         let Some(text) = path.and_then(|path| std::fs::read_to_string(path).ok()) else {
             return Self::default();

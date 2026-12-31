@@ -8,14 +8,15 @@
 //! be editable in the ui". These four were written down by hand, or by one
 //! action only (Sync filaments from printer, Not now on an update), and
 //! there was no way back from inside the application. Each is a control
-//! now, writing the same file the reader already reads (`printer.rs`,
-//! `slicer.rs`, `update.rs`, `palette.rs`), so a file written by hand
-//! before goes on working.
+//! now. The slots are a list with a file of its own (`palette.rs`), and the
+//! rest is on the settings store.
 //!
 //! Where each is since issue 270, piece 5: the printer and the slicer in
 //! SLICER AND PRINTER, on Print's Export tab; the build skipped under
 //! *Check for updates* in Preferences' THIS APPLICATION; the slots in
 //! FILAMENTS, on the Export tab (`app/export_panels.rs`).
+
+use std::path::PathBuf;
 
 use iced::widget::{column, row, text, text_input};
 use iced::{Alignment, Element, Length};
@@ -25,7 +26,10 @@ use super::status::Status;
 use crate::app::UpdateMessage;
 use crate::message::Message;
 use crate::palette::{Slot, SlotColour, SlotText};
-use crate::slicer::FILE as SLICER_FILE;
+use crate::printer::{Host, Printer};
+use crate::settings::{
+    PRINTER_HOST, PRINTER_PORT, SLICER_PRESETS, Settings, UPDATE_CHECK, UPDATE_SKIP, Value,
+};
 use crate::theme;
 
 /// What *Check the printer* and *Sync filaments from printer* say with no
@@ -39,11 +43,11 @@ pub enum KeptMessage {
     Host(String),
     /// Its port, as typed.
     Port(String),
-    /// Enter in either: write `printer.conf`.
+    /// Enter in either: keep both.
     PrinterKept,
     /// The slicer's preset folder, as typed. Empty is "find it".
     Datadir(String),
-    /// Enter in it: write `slicer.conf`.
+    /// Enter in it: keep it.
     DatadirKept,
     /// Offer the build the update offer was told to skip again.
     SkipCleared,
@@ -114,23 +118,13 @@ pub(super) fn slots_kept(slots: &[Slot], drafts: &[SlotDraft]) -> Result<Vec<Slo
 }
 
 impl KeptSettings {
-    /// What the files in `places` hold now.
-    pub(super) fn read(places: &crate::paths::Places) -> Self {
-        let printer = crate::printer::configured(crate::printer::config_path(places).as_deref());
+    /// What `settings` have.
+    pub(super) fn of(settings: &Settings) -> Self {
+        let written = |text: Option<String>| text.unwrap_or_default();
         Self {
-            host: printer.as_ref().map(|printer| printer.host.clone()).unwrap_or_default(),
-            port: printer
-                .map_or(crate::printer::MOONRAKER_PORT, |printer| printer.port)
-                .to_string(),
-            datadir: places
-                .config_file(SLICER_FILE)
-                .and_then(|path| std::fs::read_to_string(path).ok())
-                .and_then(|text| {
-                    crate::paths::entries(&text)
-                        .find(|(key, _)| *key == "datadir")
-                        .map(|(_, value)| value.to_string())
-                })
-                .unwrap_or_default(),
+            host: written(settings.get(&PRINTER_HOST).map(|host| host.written())),
+            port: settings.get(&PRINTER_PORT).written(),
+            datadir: written(settings.get(&SLICER_PRESETS).map(|folder| folder.written())),
             slots: Vec::new(),
         }
     }
@@ -177,43 +171,61 @@ impl KeptSettings {
     }
 }
 
-/// What the printer's fields hold, as a file, or why they cannot be kept.
-pub(super) fn printer_file(host: &str, port: &str) -> Result<String, String> {
-    let host = host.trim();
-    let port: u16 = port.trim().parse().map_err(|_| format!("{} is not a port", port.trim()))?;
-    if host.is_empty() {
-        return Ok(format!("port = {port}\n"));
+/// What is typed in a field that may be left empty, or that it is no value, in
+/// the words `is_not` has for one.
+fn typed<T: Value>(text: &str, is_not: &str) -> Result<Option<T>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
     }
-    if !crate::printer::valid_host(host) {
-        return Err(format!("{host} is not a host name or an address"));
-    }
-    Ok(format!("host = {host}\nport = {port}\n"))
-}
-
-/// What the slicer's field holds, as a file, or why it cannot be kept.
-pub(super) fn slicer_file(datadir: &str) -> Result<String, String> {
-    let datadir = datadir.trim();
-    if datadir.is_empty() {
-        return Ok(String::new());
-    }
-    let path = std::path::Path::new(datadir);
-    if !path.is_absolute() {
-        return Err(format!("{datadir} is not a whole path"));
-    }
-    Ok(format!("datadir = {datadir}\n"))
+    T::parsed(text).map(Some).ok_or_else(|| format!("{text} is not {is_not}"))
 }
 
 impl Hani {
-    /// Keep the updater's settings, and say so if they could not be.
-    pub(super) fn keep_update_settings(&mut self) {
-        // What stands while a packager's words do is theirs, and not what the
-        // user chose.
-        if self.updates_explained.is_some() {
-            return;
+    /// What the updater goes by. A packager's word stands over what is kept.
+    pub(super) fn update_settings(&self) -> crate::update::Settings {
+        crate::update::settings(&self.settings, self.updates_explained.as_deref())
+    }
+
+    /// Keep that `build` is not to be offered again, or that none is skipped.
+    pub(super) fn skip_build(&mut self, build: Option<u64>) {
+        self.settings.set(&UPDATE_SKIP, build);
+        self.keep_settings();
+    }
+
+    /// The printer that is kept; with none, where it is set is said.
+    pub(super) fn printer_or_said(&mut self) -> Option<Printer> {
+        let printer = crate::printer::configured(&self.settings);
+        if printer.is_none() {
+            self.status = Status::refused(NO_PRINTER);
         }
-        if let Err(why) = crate::update::store(&self.places, &self.update_settings) {
-            self.status = Status::refused(crate::files::not_kept("the update settings", why));
-        }
+        printer
+    }
+
+    /// Keep what is typed in the printer's two fields, or say which is none.
+    fn keep_the_printer(&mut self) -> Result<String, String> {
+        let host = typed::<Host>(&self.kept.host, "a host name or an address")?;
+        let port = typed(&self.kept.port, "a port")?.unwrap_or(*PRINTER_PORT.default());
+        let said = match &host {
+            Some(host) => format!("printer set to {}", host.as_str()),
+            None => "no printer set".to_string(),
+        };
+        self.settings.set(&PRINTER_HOST, host);
+        self.settings.set(&PRINTER_PORT, port);
+        self.keep_settings();
+        Ok(said)
+    }
+
+    /// Keep what is typed in the slicer's field, or say that it is no folder.
+    fn keep_the_presets(&mut self) -> Result<String, String> {
+        let folder = typed::<PathBuf>(&self.kept.datadir, "a whole path")?;
+        let said = match &folder {
+            Some(folder) => format!("the slicer's presets are in {}", folder.display()),
+            None => "the slicer's presets will be looked for".to_string(),
+        };
+        self.settings.set(&SLICER_PRESETS, folder);
+        self.keep_settings();
+        Ok(said)
     }
 
     /// Keep the filament slots, and say `said` if they were.
@@ -229,39 +241,15 @@ impl Hani {
             KeptMessage::Host(host) => self.kept.host = host,
             KeptMessage::Port(port) => self.kept.port = port,
             KeptMessage::PrinterKept => {
-                self.status =
-                    match printer_file(&self.kept.host, &self.kept.port).and_then(|body| {
-                        crate::files::keep(
-                            crate::printer::config_path(&self.places).as_deref(),
-                            &body,
-                        )
-                    }) {
-                        Ok(()) if self.kept.host.trim().is_empty() => {
-                            Status::told("no printer set")
-                        }
-                        Ok(()) => Status::told(format!("printer set to {}", self.kept.host.trim())),
-                        Err(why) => Status::refused(crate::files::not_kept("the printer", why)),
-                    };
+                self.status = self.keep_the_printer().map_or_else(Status::refused, Status::told);
             }
             KeptMessage::Datadir(datadir) => self.kept.datadir = datadir,
             KeptMessage::DatadirKept => {
-                self.status = match slicer_file(&self.kept.datadir).and_then(|body| {
-                    crate::files::keep(self.places.config_file(SLICER_FILE).as_deref(), &body)
-                }) {
-                    Ok(()) if self.kept.datadir.trim().is_empty() => {
-                        Status::told("the slicer's presets will be looked for")
-                    }
-                    Ok(()) => Status::told(format!(
-                        "the slicer's presets are in {}",
-                        self.kept.datadir.trim()
-                    )),
-                    Err(why) => Status::refused(crate::files::not_kept("the slicer's folder", why)),
-                };
+                self.status = self.keep_the_presets().map_or_else(Status::refused, Status::told);
             }
             KeptMessage::SkipCleared => {
-                self.update_settings.skip_build = None;
                 self.status = Status::told("a skipped build will be offered again");
-                self.keep_update_settings();
+                self.skip_build(None);
             }
             KeptMessage::SlotName(index, name) if index < self.palette.slots.len() => {
                 self.kept.slot_draft(index).name = Some(name);
@@ -371,7 +359,7 @@ impl Hani {
             return text(explained).size(size).color(theme::TEXT_DIM).into();
         }
         crate::ui::tip(
-            iced::widget::checkbox(self.update_settings.when != crate::update::When::Never)
+            iced::widget::checkbox(self.settings.get(&UPDATE_CHECK))
                 .label("Check for updates")
                 .on_toggle(|value| Message::Update(UpdateMessage::CheckSet(value)))
                 .text_size(size),
@@ -382,7 +370,7 @@ impl Hani {
     /// While a build is skipped, a row that says which, with *Offer it
     /// again*: under *Check for updates* in Preferences' THIS APPLICATION.
     pub(super) fn skipped_build_row(&self) -> Option<Element<'_, Message>> {
-        let build = self.update_settings.skip_build?;
+        let build = self.update_settings().skip_build?;
         Some(
             row![
                 text(format!("Skipping build {build}"))
@@ -715,24 +703,55 @@ mod tests {
         }
     }
 
-    /// What the printer's and the slicer's fields keep is what their
-    /// readers read back, and what cannot be read back is refused.
+    /// What is typed in the printer's and the slicer's fields is what they
+    /// are asked by, and is there at the next start; what is no value is
+    /// refused in words, and what was kept stands; and an empty field is no
+    /// printer, and the presets looked for.
     #[test]
-    fn the_printer_and_slicer_fields_write_what_is_read() {
-        let body = printer_file(" printer.local ", "7125").expect("a host and a port");
-        let folder = Scratch::new("kept-printer");
-        let path = folder.join("printer.conf");
-        std::fs::write(&path, &body).unwrap();
-        let read = crate::printer::configured(Some(&path)).expect("read back");
-        assert_eq!((read.host.as_str(), read.port), ("printer.local", 7125));
-        assert!(printer_file("not a host!", "7125").is_err());
-        assert!(printer_file("printer.local", "port").is_err());
-        assert_eq!(printer_file("", "7125").unwrap(), "port = 7125\n");
+    fn the_printer_and_the_presets_are_what_was_typed() {
+        let mut app = app_of_its_own();
+        let folder = crate::paths::absolute("presets #1/OrcaSlicer");
+        let enter = |app: &mut Hani, [host, port, presets]: [&str; 3]| -> [String; 2] {
+            update(app, Message::Kept(KeptMessage::Host(host.into())));
+            update(app, Message::Kept(KeptMessage::Port(port.into())));
+            update(app, Message::Kept(KeptMessage::Datadir(presets.into())));
+            [KeptMessage::PrinterKept, KeptMessage::DatadirKept].map(|kept| {
+                update(app, Message::Kept(kept));
+                app.status.to_string()
+            })
+        };
+        let now = |app: &Hani| {
+            let again = Settings::load(&app.places);
+            assert_eq!(again.get(&PRINTER_HOST), app.settings.get(&PRINTER_HOST));
+            let printer = crate::printer::configured(&again);
+            (printer.map(|printer| (printer.host, printer.port)), again.get(&SLICER_PRESETS))
+        };
+        let shown = folder.to_str().expect("text");
+        let said = enter(&mut app, [" printer.local ", "80", &format!(" {shown} ")]);
+        let presets = format!("the slicer's presets are in {shown}");
+        assert_eq!(said, ["printer set to printer.local".to_string(), presets]);
+        let set = (Some(("printer.local".to_string(), 80)), Some(folder.clone()));
+        assert_eq!(now(&app), set);
+        let fields = KeptSettings::of(&Settings::load(&app.places));
+        assert_eq!(
+            [fields.host.as_str(), &fields.port, &fields.datadir],
+            ["printer.local", "80", shown]
+        );
 
-        assert!(slicer_file("relative/path").is_err());
-        assert_eq!(slicer_file("").unwrap(), "");
-        let body = slicer_file(folder.to_str().unwrap()).unwrap();
-        assert!(body.starts_with("datadir = "));
+        for (host, port, why) in [
+            ("not a host!", "80", "not a host! is not a host name or an address"),
+            // What the file says of no printer.
+            ("auto", "80", "auto is not a host name or an address"),
+            ("elsewhere", "port", "port is not a port"),
+            ("elsewhere", "0", "0 is not a port"),
+        ] {
+            let said = enter(&mut app, [host, port, "relative/path"]);
+            assert_eq!(said, [why, "relative/path is not a whole path"]);
+            assert_eq!(now(&app), set, "{host} {port}");
+        }
+        let said = enter(&mut app, ["", "", ""]);
+        assert_eq!(said, ["no printer set", "the slicer's presets will be looked for"]);
+        assert_eq!(now(&app), (None, None));
     }
 
     /// With no printer kept, *Check the printer* and *Sync filaments from
@@ -829,10 +848,10 @@ mod tests {
     fn a_skipped_build_can_be_offered_again() {
         let mut app = app();
         assert!(app.skipped_build_row().is_none(), "a row with no build skipped");
-        app.update_settings.skip_build = Some(42);
+        app.settings.set(&UPDATE_SKIP, Some(42));
         assert!(app.skipped_build_row().is_some(), "no row with a build skipped");
         update(&mut app, Message::Kept(KeptMessage::SkipCleared));
-        assert_eq!(app.update_settings.skip_build, None);
+        assert_eq!(app.settings.get(&UPDATE_SKIP), None);
         assert!(app.skipped_build_row().is_none());
     }
 }

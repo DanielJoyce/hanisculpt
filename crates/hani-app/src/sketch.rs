@@ -27,6 +27,8 @@ use glam::Vec2;
 use hani_core::outline::{self, Knot};
 use web_time::{Duration, Instant};
 
+use crate::settings::{Value, by_its_word};
+
 /// How far from the curve its flattening may be, in pixels.
 pub const FLATNESS_PX: f32 = 0.25;
 
@@ -88,13 +90,43 @@ impl Shape {
         }
     }
 
-    pub fn from_key(key: &str) -> Option<Shape> {
-        Shape::ALL.into_iter().find(|shape| shape.key() == key)
-    }
-
     /// Whether its knots are smooth when drawn.
     fn smooth(self) -> bool {
         matches!(self, Shape::Curve | Shape::Freehand)
+    }
+}
+
+by_its_word!(Shape);
+
+/// What the mask is laid by: a shape, or none for its brush.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaskShape(pub Option<Shape>);
+
+impl MaskShape {
+    /// The word for the brush.
+    const BRUSH: &str = "brush";
+}
+
+/// The shape's word, or the brush's.
+impl Value for MaskShape {
+    type Range = ();
+
+    fn parsed(text: &str) -> Option<Self> {
+        let shape = || Shape::parsed(text).map(Some);
+        if text == Self::BRUSH { Some(None) } else { shape() }.map(Self)
+    }
+
+    fn written(&self) -> String {
+        self.0.map_or(Self::BRUSH, Shape::key).to_string()
+    }
+
+    fn held(self, (): &Self::Range) -> Self {
+        self
+    }
+
+    #[cfg(test)]
+    fn ends((): &Self::Range) -> Option<(f32, f32)> {
+        None
     }
 }
 

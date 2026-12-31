@@ -57,6 +57,7 @@
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 use std::fmt;
 
+use crate::settings::{UPDATE_CHECK, UPDATE_SKIP};
 use crate::sha256::Hash;
 
 /// Putting a verified file in place, on all three platforms. See the module.
@@ -640,7 +641,7 @@ fn signed_for_older(manifest: &Manifest, running: u64, floor: Floor) -> bool {
 /// no test anywhere objecting.
 ///
 /// Flat `key = value`, the same shape `paths::entries` parses, so this output,
-/// the signed manifest, `update.conf` and `update.state` all read alike.
+/// the signed manifest and `update.state` all read alike.
 pub fn version_report() -> String {
     let build = match crate::app::build_number() {
         Some(build) => build.to_string(),
@@ -806,27 +807,23 @@ impl Offer {
     }
 }
 
-/// When the check may run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum When {
-    /// Never. The packager kill switch also lands here.
-    Never,
-    /// Every launch. **The default**, settled 2026-08-30: it matches what the
-    /// old unconditional check did and adds a switch where there was none, and
-    /// the person who most needs to hear their build is stale is the one who
-    /// turned the welcome screen off.
-    #[default]
-    Always,
-}
-
-/// `update.conf`, as read from the config directory.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// What the check goes by: what is kept, or a packager's word ([`settings`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
-    pub when: When,
+    /// Whether each start asks for a newer build.
+    pub check: bool,
     /// A build the user said "not now" to. A *newer* one still offers -- which
     /// is the thing SindriCAD lacks, where declining is not remembered and the
     /// modal returns eight seconds into every session.
     pub skip_build: Option<u64>,
+}
+
+/// As nothing kept says.
+#[cfg(test)]
+impl Default for Settings {
+    fn default() -> Self {
+        Self { check: *UPDATE_CHECK.default(), skip_build: *UPDATE_SKIP.default() }
+    }
 }
 
 /// The packager kill switch, Zed's pattern. Set it and *Check for updates* is
@@ -848,74 +845,13 @@ fn explained(text: &str) -> String {
     }
 }
 
-/// Parse `update.conf`. Lenient in the house style of `printer.rs` and
-/// `spacemouse.rs`: this is the user's own file, not attacker bytes, so an
-/// unreadable value falls back to the default rather than refusing to launch.
-pub fn settings_from(text: &str) -> Settings {
-    let mut settings = Settings::default();
-    for (key, value) in crate::paths::entries(text) {
-        match key {
-            "check_for_updates" => {
-                settings.when = match value {
-                    "never" => When::Never,
-                    "always" => When::Always,
-                    _ => settings.when,
-                }
-            }
-            "skip_build" => settings.skip_build = value.parse().ok(),
-            _ => {}
-        }
-    }
-    settings
-}
-
-/// The settings' file.
-const FILE: &str = "update.conf";
-
-/// Read `update.conf` in `places`, or the defaults if there is none; with the
-/// packager's `explanation`, no check whatever the file says.
-pub fn settings(places: &crate::paths::Places, explanation: Option<&str>) -> Settings {
+/// What `kept` says of updates; with the packager's `explanation`, no check
+/// whatever it says.
+pub fn settings(kept: &crate::settings::Settings, explanation: Option<&str>) -> Settings {
     if explanation.is_some() {
-        return Settings { when: When::Never, skip_build: None };
+        return Settings { check: false, skip_build: None };
     }
-    places
-        .config_file(FILE)
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .map_or_else(Settings::default, |text| settings_from(&text))
-}
-
-/// Render settings back to the file's text.
-///
-/// Split from the write so it can be tested without a path, which is the shape
-/// `printer.rs`, `welcome.rs` and `crash.rs` all use -- `paths.rs` reads the
-/// environment at call time and the suite runs in parallel, so a test that wrote
-/// through the real path would reach into the config of whoever ran it.
-pub fn settings_text(settings: &Settings) -> String {
-    let when = match settings.when {
-        When::Never => "never",
-        When::Always => "always",
-    };
-    let mut text = format!(
-        "# HaniSculpt update checks.\n\
-         # never:  do not check at all\n\
-         # always: every launch (the default)\n\
-         check_for_updates = {when}\n"
-    );
-    if let Some(build) = settings.skip_build {
-        // A build the user declined. A NEWER one still offers; this is not a
-        // permanent off switch, and the comment says so because the next person
-        // to read this file will otherwise assume it is one.
-        text.push_str(&format!(
-            "# A build that was declined. A newer one is still offered.\n\
-             skip_build = {build}\n"
-        ));
-    }
-    text
-}
-
-/// Remember the answer, or say why it could not be.
-pub fn store(places: &crate::paths::Places, settings: &Settings) -> Result<(), String> {
-    crate::files::keep(places.config_file(FILE).as_deref(), &settings_text(settings))
+    Settings { check: kept.get(&UPDATE_CHECK), skip_build: kept.get(&UPDATE_SKIP) }
 }
 
 /// The floor `update.state` holds.
@@ -1083,14 +1019,11 @@ fn record_check_at(state: &std::path::Path, lock: &std::path::Path, now: u64) {
 /// One line for the diagnostics and the About panel: what the updater is set
 /// to, what it last installed, and how fresh the last successful check is.
 pub fn outcome_line(settings: &Settings) -> String {
-    let when = match settings.when {
-        When::Never => "off",
-        When::Always => "on",
-    };
+    let check = if settings.check { "on" } else { "off" };
     let installed = installed_build()
         .map_or_else(|| "never self-updated".to_string(), |n| format!("installed build {n}"));
     let skipped = settings.skip_build.map_or_else(String::new, |n| format!(", skipping {n}"));
-    format!("{when}, {installed}{skipped}, {}", freshness_line())
+    format!("{check}, {installed}{skipped}, {}", freshness_line())
 }
 
 /// The ordinal this install last put in place, if any.
@@ -1286,7 +1219,7 @@ pub fn check(
     if commit == "unknown" || commit.ends_with("-dirty") {
         return Err(Refusal::NotAReleaseBuild);
     }
-    if settings.when == When::Never {
+    if !settings.check {
         return Ok(None);
     }
     if platform_slug().is_none() {
@@ -2040,26 +1973,6 @@ mod tests {
         assert_eq!(host_of("not a url"), None);
     }
 
-    /// The tick writes a file the next launch reads. If those two disagree the
-    /// switch silently does nothing, which is the worst way for a privacy
-    /// control to fail.
-    #[test]
-    fn the_update_preference_survives_a_round_trip_through_its_own_file_format() {
-        for when in [When::Never, When::Always] {
-            let written = Settings { when, skip_build: None };
-            let read_back = settings_from(&settings_text(&written));
-            assert_eq!(read_back.when, when, "{when:?} did not survive");
-        }
-        let with_skip = Settings { when: When::Always, skip_build: Some(1017) };
-        let read_back = settings_from(&settings_text(&with_skip));
-        assert_eq!(read_back, with_skip);
-
-        // The comment lines the writer emits must not parse as settings: they
-        // contain the words `never`, `welcome` and `always`.
-        let text = settings_text(&Settings { when: When::Never, skip_build: None });
-        assert_eq!(settings_from(&text).when, When::Never, "a comment was read as a value");
-    }
-
     /// The kill switch set to nothing still says why there is no tick, and
     /// what it is set to is drawn as it is.
     #[test]
@@ -2073,8 +1986,8 @@ mod tests {
     /// connection nobody asked for and nobody can see.
     #[test]
     fn the_packager_kill_switch_refuses_before_any_request() {
-        let off = Settings { when: When::Never, skip_build: None };
-        // `check` returns before touching the network for a `Never` setting --
+        let off = Settings { check: false, skip_build: None };
+        // `check` returns before touching the network for a check turned off --
         // and before that, for a build with no ordinal at all.
         assert_eq!(check(None, &off, Floor::default()), Err(Refusal::NotAReleaseBuild));
     }
@@ -2457,19 +2370,6 @@ mod tests {
             None => assert_eq!(build, "none"),
         }
         assert!(report.ends_with('\n'), "grep -x needs a terminated final line");
-    }
-
-    #[test]
-    fn the_settings_default_to_checking_always_and_survive_a_broken_file() {
-        assert_eq!(Settings::default().when, When::Always, "settled 2026-08-30");
-        assert_eq!(settings_from("check_for_updates = never").when, When::Never);
-        assert_eq!(settings_from("check_for_updates = always").when, When::Always);
-        // An unreadable value keeps the default rather than refusing to launch:
-        // this is the user's own file, not attacker bytes.
-        assert_eq!(settings_from("check_for_updates = banana").when, When::Always);
-        assert_eq!(settings_from("skip_build = 1017").skip_build, Some(1017));
-        assert_eq!(settings_from("skip_build = banana").skip_build, None);
-        assert_eq!(settings_from("").skip_build, None);
     }
 
     /// The documented reset is "delete `update.state`", so no file is a zero

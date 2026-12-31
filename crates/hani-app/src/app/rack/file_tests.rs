@@ -239,6 +239,27 @@ fn a_rename_writes_the_new_file_before_it_takes_the_old_away() {
     assert_eq!(read("Skin.rack"), Some(empty("Skin")));
 }
 
+/// The rack in hand is the one in hand at the next start by the name it was
+/// given last, and one in hand that is gone is the first.
+#[test]
+fn a_rack_renamed_is_still_in_hand_at_the_next_start() {
+    plant("Bones.rack", &empty("Bones"));
+    plant("Skin.rack", &empty("Skin"));
+    let next_start = || Hani::with_tablet(crate::tablet::Tablet::inert());
+    let mut app = next_start();
+    rack(&mut app, RackMessage::Chosen(1));
+    for typed in ["Ski", "Skin #", "Skin #2"] {
+        rack(&mut app, RackMessage::Renamed(typed.to_string()));
+        // Not written at each letter: once the name has been still.
+        assert!(app.settings.owes(), "{typed} was written as it was typed");
+    }
+    drop(app.flush_settings());
+    assert_eq!(next_start().painting.rack.rack().name, "Skin #2");
+    let its_file = app.painting.rack.rack().file.clone().expect("it has a file");
+    std::fs::remove_file(folder().join(its_file)).unwrap();
+    assert_eq!(next_start().painting.rack.rack().name, "Bones");
+}
+
 /// A change whose write fails leaves the rack's file as it was.
 #[test]
 fn a_rack_whose_write_fails_is_whole() {

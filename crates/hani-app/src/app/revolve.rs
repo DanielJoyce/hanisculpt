@@ -429,7 +429,7 @@ impl Hani {
     /// The revolve's controls on the bar: its shape and Edit. Revolve and
     /// Drop come after them, from `sketch_bar`, while a profile is up.
     pub(super) fn revolve_sketch_bar(&self) -> Vec<Element<'_, Message>> {
-        let settings = self.sketch.settings;
+        let settings = self.sketch_settings();
         vec![
             container(crate::ui::segmented_tips(
                 Shape::ALL.map(|shape| (shape, shape.name(), revolve_shape_tip(shape))),

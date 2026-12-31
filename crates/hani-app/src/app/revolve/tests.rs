@@ -9,7 +9,6 @@ use iced::keyboard::key::Named;
 
 use super::*;
 use crate::app::ring_cut::CutWay;
-use crate::app::sketching::SketchSettings;
 use crate::app::test_support::{
     SIZE, app, escape, land_what_was_begun, press, release, tips_of, update,
 };
@@ -524,46 +523,6 @@ fn the_shape_changed_takes_the_profile_up() {
     assert!(app.sketch.sketcher.editing(), "the same shape took the profile");
     update(&mut app, Message::Sketch(SketchMessage::RevolveShape(Shape::Curve)));
     assert!(!app.sketch.sketcher.is_up(), "a profile drawn as Freehand stayed up as a Curve");
-}
-
-/// The revolve's shape and Edit come back as they were kept, nonsense in
-/// their place is the default (Freehand, Edit on), and neither touches the
-/// cut's, the mask's or Part's.
-#[test]
-fn the_revolves_settings_are_kept_apart_from_the_others() {
-    let default = SketchSettings::default();
-    assert_eq!((default.revolve_shape, default.revolve_edit), (Shape::Freehand, true));
-    for shape in Shape::ALL {
-        for edit in [false, true] {
-            let settings = SketchSettings { revolve_shape: shape, revolve_edit: edit, ..default };
-            assert_eq!(SketchSettings::from_setting(&settings.setting()), settings);
-        }
-    }
-    let read = SketchSettings::from_setting("revolve_shape = spiral\nrevolve_edit = maybe\n");
-    assert_eq!(read, default);
-    let read = SketchSettings::from_setting("revolve_shape = line\nrevolve_edit = false\n");
-    assert_eq!(read, SketchSettings { revolve_shape: Shape::Line, revolve_edit: false, ..default });
-
-    let (mut app, _) = armed();
-    let before = app.sketch.settings;
-    update(&mut app, Message::Sketch(SketchMessage::RevolveShape(Shape::Polyline)));
-    update(&mut app, Message::Sketch(SketchMessage::RevolveEdit(!before.revolve_edit)));
-    let after = app.sketch.settings;
-    assert_eq!(
-        SketchSettings {
-            revolve_shape: before.revolve_shape,
-            revolve_edit: before.revolve_edit,
-            ..after
-        },
-        before,
-        "the revolve's controls moved another tool's settings"
-    );
-    assert_eq!((after.revolve_shape, after.revolve_edit), (Shape::Polyline, !before.revolve_edit));
-    update(&mut app, Message::Sketch(SketchMessage::Shape(Shape::Curve)));
-    update(&mut app, Message::Sketch(SketchMessage::MaskEdit(!after.mask_edit)));
-    update(&mut app, Message::Sketch(SketchMessage::PartEdit(!after.part_edit)));
-    let last = app.sketch.settings;
-    assert_eq!((last.revolve_shape, last.revolve_edit), (after.revolve_shape, after.revolve_edit));
 }
 
 // --- at the axis (the review of pull request 408) ---------------------------

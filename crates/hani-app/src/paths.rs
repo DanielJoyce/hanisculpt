@@ -141,10 +141,9 @@ impl Places {
     /// user's. A test hands what it builds a folder of its own; this is for
     /// what still asks for the user's by name, through the free functions
     /// above, which a first run of the tests against a scratch copy of the
-    /// three directories found writing `update.conf`, `update.state` and
-    /// `update.lock` and reading `slicer.conf` and `printer.conf` (issue
-    /// 194). A test of how the user's directories are worked out asks
-    /// [`Places::resolved`].
+    /// three directories found writing the updater's files and reading the
+    /// slicer's and the printer's (issue 194). A test of how the user's
+    /// directories are worked out asks [`Places::resolved`].
     #[cfg(test)]
     pub fn of_user() -> Self {
         Self::under(&test_root().join("user"))
@@ -254,17 +253,10 @@ impl Places {
 /// Blank lines and `#` comments are skipped, a line with no `=` is skipped, and
 /// both halves are trimmed. A byte-order mark at the head of the text, which
 /// some editors put there, is no part of the first line ([`marked`]). What a
-/// key MEANS, and what to do about one that is unknown or unparseable, is the caller's business and differs per file --
-/// `printer.rs` falls back to a default port, `spacemouse.rs` leaves the
-/// binding alone, `welcome.rs` treats anything but `false` as yes. For what
-/// is on the settings store (`settings.rs`) it is one rule, the registry's.
-///
-/// **Extracted at the third copy and not before.** `printer.rs` and
-/// `spacemouse.rs` each grew this loop independently and each documented that
-/// it matched the other; `welcome.rs` made three, which is where duplication
-/// stops being cheaper than an abstraction. Only the scanning is shared: a
-/// "config file" type that also owned the defaults would have to know all three
-/// schemas, which is the wrong abstraction rather than a missing one.
+/// key means, and what to do about one that is unknown or unparseable, is the
+/// caller's business: of what is on the settings store (`settings.rs`) it is one
+/// rule, the registry's, and a brush's, a rack's and a list's file have each
+/// their own.
 pub fn entries(text: &str) -> impl Iterator<Item = (&str, &str)> {
     marked(text).1.lines().filter_map(entry)
 }
