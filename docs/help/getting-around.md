@@ -783,13 +783,14 @@ On Wayland the system puts a window where it likes.
 
 What you set is kept as you set it, and a number you step with the arrow keys,
 or a brush you size with **[** and **]**, once you have let it rest for half a
-second, so a crash after that does not lose it. While a setting cannot be kept,
-on a full disk say, the foot of the window says so and why; it is tried again,
-and the words go once it is kept. The brushes, the racks, the filaments and the
-number keys have files of their own, and one that cannot be kept is said on the
-status line. If the settings could not be read, the status line says so when HaniSculpt starts, and why, and the file is left as it is. A
-settings file with no `format` line is kept beside the new one under another
-name, which the status line gives.
+second, so a crash after that does not lose it. While a setting cannot be
+kept, on a full disk say, the foot of the window says so and why; it is tried
+again, and the words go once it is kept. The brushes, the racks, the
+filaments, the number keys and the decals' slots have files of their own, and
+one that cannot be kept is said on the status line. If the settings could not
+be read, the status line says so when HaniSculpt starts, and why, and the file
+is left as it is. A settings file with no `format` line is kept beside the new
+one under another name, which the status line gives.
 
 ## Interface size
 
