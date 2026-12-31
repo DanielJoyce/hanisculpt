@@ -667,7 +667,7 @@ and Fill, in colour only (`crates/hani-core/src/paint/spray.rs`,
 stage: the touches are where a way of laying paint is chosen today, and
 moving them all onto the rail is one change, not six.
 
-- Each frame the button is held, and at each move of the pointer, it
+- At each move of the pointer, and each frame it is held still, it
   sprays for the time since it last did, at the pointer, along the view:
   a Gaussian spot round the line from the camera through the pointer,
   less where the surface turns away, nothing on a surface behind the one
@@ -679,7 +679,16 @@ moving them all onto the rail is one change, not six.
   start), times the pen's pressure.
 - **Distance**: the spot is the brush's radius where the surface is as
   far from the camera as the point the camera turns about, and wider in
-  proportion further away (a quarter to four times).
+  proportion further away (a quarter to four times). The ring is drawn
+  that size too (issue 448).
+- ***Size from pressure*** sizes the spot as it sizes every brush; the flow
+  goes by the pressure either way (issue 448).
+- **Symmetry**: the mirrors and the radial copies spray with it, each side
+  the image of the other: to the bit where the model is and the copy takes
+  voxels to voxels, as a mirror or a quarter turn does. Where two of them
+  reach one place it takes the stronger and not both, so a spray held on the
+  plane is one spray (issue 448).
+- Off the model it sprays nothing, and goes on when the pointer is back.
 - **Overspray**, on to start: a halo a twentieth as strong reaching twice
   as far.
 - The mask holds it off, so a stencil is the mask; a hidden or locked

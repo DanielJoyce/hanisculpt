@@ -24,6 +24,7 @@ impl Running {
     }
 
     /// A third stroke, beside the second.
+    #[cfg(unix)]
     fn change_again(&mut self) {
         let before = digest(&self.app);
         press(&mut self.app, centre_of_viewport() - iced::Vector::new(24.0, 0.0));

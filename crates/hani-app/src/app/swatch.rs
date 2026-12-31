@@ -38,9 +38,9 @@
 //!
 //! A picture is a few thousand voxels and a few thousand rays, and is
 //! made the first time its brush is drawn and kept by the brush's
-//! settings ([`Preset::key`]), as many as there are brushes in the palette:
-//! those longest not asked for go first, which are the settings a brush had
-//! before it was changed.
+//! settings ([`Preset::key`]), in the window's own cache of them ([`Tiles`],
+//! `app/pictures.rs`): those longest not asked for go first, which are the
+//! settings a brush had before it was changed.
 //!
 //! It is made at the pixels the screen has (issue 258), and again when those
 //! change. Running the brush is most of the cost and looking at what it did
@@ -58,8 +58,7 @@
 //! The tests, each a process of its own, read the slabs of the application's
 //! own brushes from a file that one of them makes (`app/kept_by_tests.rs`).
 
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::Arc;
 
 use glam::{IVec3, Vec2, Vec3};
 use hani_core::brush::alpha::{Alpha, BuiltIn};
@@ -71,6 +70,9 @@ use hani_core::{BrushDirection, BrushScratch, Stamp, Symmetry, Volume};
 use iced::widget::image::Handle;
 
 use super::adding::Kind;
+use super::cache::Cache;
+use super::library;
+use super::maps::MapOf;
 use super::models::{Asking, Without};
 use super::presets::{Preset, StampOf};
 
@@ -208,6 +210,22 @@ fn alpha_of(picture: StampOf) -> Alpha {
     })
 }
 
+/// The user's own files a preset's picture is made with, its map, stamp and
+/// tip, by what they are: none for one that is not to be had, and is left out
+/// of the picture ([`alpha_of`], [`stroked`]). Models are [`Without`]'s.
+fn own_files(preset: &Preset) -> [Option<library::Shown>; 3] {
+    let map = match preset.add.map(|setup| setup.what) {
+        Some(Kind::Map(MapOf::Named(name))) => Some((library::Kind::Vector, name)),
+        _ => None,
+    };
+    let picture = |of| match of {
+        Some(StampOf::Own(name)) => Some((library::Kind::Height, name)),
+        _ => None,
+    };
+    [map, picture(preset.stamp.map(|(of, _)| of)), picture(preset.tip)]
+        .map(|own| own.and_then(|(kind, name)| library::library().to_show(kind, name)))
+}
+
 /// What a brush is run along: the flat, unless it has nothing to do
 /// there. One that neither pushes nor swells, and levels to nothing held
 /// proud of the surface, is given ripples to smooth or level, or, if all
@@ -230,7 +248,7 @@ fn ground_for(actions: &Actions) -> Ground {
 
 /// The slab after a stroke of the brush, and why it is `without` its model,
 /// where it is (`app/models.rs`).
-fn stroked(preset: &Preset, asking: Asking, without: &mut Option<Without>) -> Volume {
+fn stroked(preset: &Preset, asking: &Asking, without: &mut Option<Without>) -> Volume {
     let radius = radius_of(preset);
     if let Some(Kind::Map(map)) = preset.add.map(|setup| setup.what) {
         // A map, stamped in the middle of flat ground. One whose file is
@@ -509,70 +527,88 @@ pub(super) fn size(tall: usize) -> (usize, usize) {
 /// The picture of a brush, `tall` pixels high.
 #[cfg(test)]
 pub(super) fn pixels(preset: &Preset, asking: impl Into<Asking>, tall: usize) -> Vec<u8> {
-    seen(&copied(&stroked(preset, asking.into(), &mut None)), tall)
+    seen(&copied(&stroked(preset, &asking.into(), &mut None)), tall)
 }
 
 /// A picture kept: the slab after the brush, its picture as last asked for
-/// and how tall that was, and, where its model was left out, why.
-struct Picture {
-    slab: FieldRegion,
+/// and how tall that was, the user's files it was to be made with
+/// ([`own_files`]), and, where its model was left out, why.
+pub(super) struct Tile {
+    slab: Arc<FieldRegion>,
     tall: usize,
     handle: Handle,
+    files: [Option<library::Shown>; 3],
     without: Option<Without>,
-    /// When it was last asked for, in askings.
-    asked: u64,
 }
 
-/// The pictures kept, and how many askings there have been.
-type Pictures = (HashMap<String, Picture>, u64);
+/// How many tiles are kept: every brush that comes with the application and
+/// as many again of the user's, and with more in the palette all it shows
+/// (`app/cache.rs`). At 0.3 MB each (arithmetic, of the slab and the picture
+/// at 200%) they come to 38 MB.
+pub(super) const MOST_TILES: usize = 128;
 
-/// The picture of a brush, `tall` pixels high, as something to draw: made
-/// the first time it is asked for and kept. Asked for at another size, it is
-/// looked at again and the brush not run again. See the module
-/// documentation. One made without its model is made again once the model is
-/// ready, or there is more memory for it (`models::ready_to_picture`, issue
-/// 824). `most` pictures are kept, or this one alone.
-pub(super) fn handle(
-    preset: &Preset,
-    asking: impl Into<Asking>,
-    tall: usize,
-    most: usize,
-) -> Handle {
-    let asking = asking.into();
-    static KEPT: LazyLock<Mutex<Pictures>> = LazyLock::new(Mutex::default);
-    let drawn = |slab: &FieldRegion| {
-        let (across, down) = size(tall);
-        Handle::from_rgba(across as u32, down as u32, seen(slab, tall))
-    };
-    let key = preset.key();
-    let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (kept, askings) = &mut *kept;
-    *askings += 1;
-    let asked = *askings;
-    if let Some(found) = kept.get_mut(&key)
-        && found.without.is_none_or(|why| !why.is_over(asking.room))
-    {
-        found.asked = asked;
-        if found.tall != tall {
-            (found.tall, found.handle) = (tall, drawn(&found.slab));
-        }
-        return found.handle.clone();
+/// The pictures of brushes, by the brush's settings ([`Preset::key`]).
+pub(super) struct Tiles(pub(super) Cache<String, Arc<Tile>>);
+
+impl Default for Tiles {
+    fn default() -> Self {
+        Self(Cache::of_count(MOST_TILES))
     }
-    let mut without = None;
-    let made = |without| copied(&stroked(preset, asking, without));
-    #[cfg(test)]
-    let made = |without| tests::kept(&key).unwrap_or_else(|| made(without));
-    let slab = made(&mut without);
-    let handle = drawn(&slab);
-    while kept.len() >= most.max(1)
-        && !kept.contains_key(&key)
-        && let Some(oldest) = kept.iter().min_by_key(|(_, held)| held.asked).map(|(key, _)| key)
-    {
-        let oldest = oldest.clone();
-        kept.remove(&oldest);
+}
+
+/// A picture of a brush, and whether it is without a model that is not made
+/// ready yet, which is to be asked for (`app/making.rs`).
+pub(super) struct Shown {
+    pub(super) handle: Handle,
+    pub(super) waits: bool,
+}
+
+impl Tiles {
+    /// The picture of a brush, `tall` pixels high, as something to draw: made
+    /// the first time it is asked for and kept. Asked for at another size, it
+    /// is looked at again and the brush not run again. See the module
+    /// documentation. One made without its model is made again once the model
+    /// is ready, or there is more memory for it (`models::ready_to_picture`,
+    /// issue 824); one with a picture or a map of the user's, when its file is
+    /// found changed, and when it is taken in again.
+    pub(super) fn shown(&self, preset: &Preset, asking: &Asking, tall: usize) -> Shown {
+        let drawn = |slab: &FieldRegion| {
+            let (across, down) = size(tall);
+            Handle::from_rgba(across as u32, down as u32, seen(slab, tall))
+        };
+        let key = preset.key();
+        // Before it is drawn: a file may be refused while it is.
+        let files = own_files(preset);
+        let will_do = |tile: &Arc<Tile>| {
+            tile.files == files && tile.without.is_none_or(|why| !why.is_over(asking))
+        };
+        let tile = match self.0.get_if(&key, will_do) {
+            Some(tile) if tile.tall == tall => tile,
+            Some(tile) => {
+                let handle = drawn(&tile.slab);
+                let tile =
+                    Tile { slab: tile.slab.clone(), tall, handle, files, without: tile.without };
+                self.keep(key, tile)
+            }
+            None => {
+                let mut without = None;
+                let made = |without| copied(&stroked(preset, asking, without));
+                #[cfg(test)]
+                let made = |without| tests::kept(&key).unwrap_or_else(|| made(without));
+                let slab = Arc::new(made(&mut without));
+                let handle = drawn(&slab);
+                self.keep(key, Tile { slab, tall, handle, files, without })
+            }
+        };
+        let waits = matches!(tile.without, Some(Without::NotYet(_)));
+        Shown { handle: tile.handle.clone(), waits }
     }
-    kept.insert(key, Picture { slab, tall, handle: handle.clone(), without, asked });
-    handle
+
+    fn keep(&self, key: String, tile: Tile) -> Arc<Tile> {
+        let tile = Arc::new(tile);
+        self.0.put(key, tile.clone());
+        tile
+    }
 }
 
 #[cfg(test)]
@@ -602,11 +638,15 @@ mod tests {
             Keeping { read, written }.of_this_build("brush-slabs", || {
                 core()
                     .iter()
-                    .map(|preset| copied(&stroked(preset, ROOMY.into(), &mut None)))
+                    .map(|preset| copied(&stroked(preset, &ROOMY.into(), &mut None)))
                     .collect()
             })
         });
         slabs.get(at).cloned()
+    }
+
+    fn handle(tiles: &Tiles, preset: &Preset) -> Handle {
+        tiles.shown(preset, &ROOMY.into(), HEIGHT).handle
     }
 
     /// As many pictures are kept as are asked to be: the one longest not
@@ -614,7 +654,8 @@ mod tests {
     /// kept for every setting a brush ever had.
     #[test]
     fn the_picture_longest_not_asked_for_goes() {
-        let of = |place: usize| handle(&core()[place], ROOMY, HEIGHT, 3).id();
+        let tiles = Tiles(Cache::of_count(3));
+        let of = |place: usize| handle(&tiles, &core()[place]).id();
         let first = [of(0), of(1), of(2)];
         assert_eq!([of(0), of(1), of(2)], first, "three of three were not kept");
         let _ = of(0);
@@ -682,8 +723,8 @@ mod tests {
         // The stroke's line crosses the middle of the picture half way.
         let (mid_x, mid_y) = (WIDTH as f32 * 0.5, HEIGHT as f32 * 0.5);
         let (draw, band) = (
-            stroked(&named("Draw"), ROOMY.into(), &mut None),
-            stroked(&named("Band"), ROOMY.into(), &mut None),
+            stroked(&named("Draw"), &ROOMY.into(), &mut None),
+            stroked(&named("Band"), &ROOMY.into(), &mut None),
         );
         let (top, shoulder) = (height(&draw, mid_x, mid_y), height(&draw, mid_x, mid_y + 3.0));
         assert!(top > 1.0, "Draw raised its picture by only {top} voxels");
@@ -699,12 +740,12 @@ mod tests {
         );
 
         assert!(
-            height(&stroked(&named("Crease"), ROOMY.into(), &mut None), mid_x, mid_y) < -0.5,
+            height(&stroked(&named("Crease"), &ROOMY.into(), &mut None), mid_x, mid_y) < -0.5,
             "Crease is no groove"
         );
 
         // Rivets in a row: up at one, down between two.
-        let row = stroked(&named("Rivet row"), ROOMY.into(), &mut None);
+        let row = stroked(&named("Rivet row"), &ROOMY.into(), &mut None);
         let along: Vec<f32> = (9..WIDTH - 9).map(|x| height(&row, x as f32, mid_y)).collect();
         let rivets = along.windows(2).filter(|pair| pair[0] <= 0.3 && pair[1] > 0.3).count();
         assert!(rivets >= 3, "a row of {rivets} rivets");
@@ -714,7 +755,7 @@ mod tests {
         let does =
             |preset: &Preset| preset.custom.or_else(|| Actions::of(preset.kind)).expect("a brush");
         assert_eq!(ground_for(&does(&smooth)), Ground::Rippled);
-        let (before, after) = (slab(Ground::Rippled), stroked(&smooth, ROOMY.into(), &mut None));
+        let (before, after) = (slab(Ground::Rippled), stroked(&smooth, &ROOMY.into(), &mut None));
         let rough = |volume: &Volume, y: f32| {
             let heights: Vec<f32> = (26..46).map(|x| height(volume, x as f32, y)).collect();
             heights.iter().copied().fold(f32::MIN, f32::max)
@@ -748,7 +789,7 @@ mod tests {
         let ridge = slab(Ground::Ridged);
         assert!(top(&ridge) > 2.5, "the fixture's ridge is {} voxels tall", top(&ridge));
         let after = |name: &str| {
-            let volume = stroked(&named(name), ROOMY.into(), &mut None);
+            let volume = stroked(&named(name), &ROOMY.into(), &mut None);
             (wide(&volume), top(&volume))
         };
         let (was_wide, was_tall) = (wide(&ridge), top(&ridge));
@@ -772,7 +813,7 @@ mod tests {
     fn a_palette_in_a_test_reads_the_pictures_kept() {
         let changed = Presets::parse("Mine = brush:Draw, plateau:0.8").list.remove(0);
         assert!(kept(&changed.key()).is_none(), "a brush of the user's was kept");
-        let _ = handle(&core()[0], ROOMY, HEIGHT, 1);
+        let _ = handle(&Tiles::default(), &core()[0]);
         assert!(SLABS.get().is_some(), "the palette ran a brush whose slab is kept");
     }
 
@@ -782,21 +823,22 @@ mod tests {
     #[test]
     fn a_picture_is_made_once_and_follows_its_brush() {
         let draw = core().iter().find(|preset| preset.name == "Draw").expect("Draw").clone();
+        let tiles = Tiles::default();
         assert_eq!(
             pixels(&draw, ROOMY, HEIGHT),
             pixels(&draw, ROOMY, HEIGHT),
             "a picture came out two ways"
         );
         assert_eq!(
-            handle(&draw, ROOMY, HEIGHT, 2).id(),
-            handle(&draw, ROOMY, HEIGHT, 2).id(),
+            handle(&tiles, &draw).id(),
+            handle(&tiles, &draw).id(),
             "the picture was made twice"
         );
         // The same brush under another name is the same picture.
         let renamed = Preset { name: "Mine".to_string(), ..draw.clone() };
-        assert_eq!(handle(&renamed, ROOMY, HEIGHT, 2).id(), handle(&draw, ROOMY, HEIGHT, 2).id());
+        assert_eq!(handle(&tiles, &renamed).id(), handle(&tiles, &draw).id());
         let changed = Presets::parse("Mine = brush:Draw, plateau:0.8").list.remove(0);
-        assert_ne!(handle(&changed, ROOMY, HEIGHT, 2).id(), handle(&draw, ROOMY, HEIGHT, 2).id());
+        assert_ne!(handle(&tiles, &changed).id(), handle(&tiles, &draw).id());
         assert!(apart(&pixels(&changed, ROOMY, HEIGHT), &pixels(&draw, ROOMY, HEIGHT)) > 20);
     }
 
@@ -852,7 +894,7 @@ mod timing {
         let mut took: Vec<(f64, &str)> = Vec::new();
         for preset in super::super::presets::core() {
             let started = web_time::Instant::now();
-            slabs.push(copied(&stroked(preset, ROOMY.into(), &mut None)));
+            slabs.push(copied(&stroked(preset, &ROOMY.into(), &mut None)));
             took.push((started.elapsed().as_secs_f64() * 1000.0, preset.name.as_str()));
         }
         let all: f64 = took.iter().map(|(ms, _)| ms).sum();

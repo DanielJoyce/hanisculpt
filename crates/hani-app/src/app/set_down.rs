@@ -2,7 +2,7 @@
 
 //! What a drag of an insert has made, put in the document: placed in Sculpt
 //! (`app/placed.rs`), or as a body of its own; and a model, which is made for
-//! that beside the window. Issue 230.
+//! that beside the window (issue 230), as a long cable is (issue 586).
 //!
 //! A model made from a mesh is made again from its exemplar at the size it was
 //! dragged to, which for one of 300,000 triangles is seconds. It was done at
@@ -19,16 +19,21 @@
 //! those. That body gone, nothing is placed and the status line says so. The
 //! insert put away meanwhile, or Transform open, there is no next press to
 //! join it, and it is joined as it lands.
-
-use std::sync::Arc;
+//!
+//! A cable laid into the body in hand is an edit of that body, and is joined
+//! to a copy of it, as Smooth is (`app/smooth_body.rs`): what changes the body
+//! or the history meanwhile stands, and the cable is not laid. A short one is
+//! done in the press (`Hani::is_long_to_join`).
 
 use glam::Vec3;
-use hani_core::{Change, Entry, NodeId, Volume, solid};
+use hani_core::solid::Join;
+use hani_core::written::Written;
+use hani_core::{Change, Entry, NodeId, StrokeEdit, Volume, solid};
 
-use super::adding::{Piece, with_solids};
+use super::adding::{Mirrors, Piece, with_solids};
 use super::long_work::{Of, Ticket, Words, made_then_meshed};
 use super::maps::MapName;
-use super::models::{self, Ready};
+use super::models;
 use super::{BodyInHand, Hani};
 use hani_core::mesh::MeshedAhead;
 
@@ -36,6 +41,9 @@ use hani_core::mesh::MeshedAhead;
 /// its mirrors, and the rest to the meshes.
 const TO_THE_FIELD: u32 = 600;
 const TO_THE_BODY: u32 = 850;
+
+/// What undo and the status line call a laid cable.
+pub(super) const LAID: &str = "laid a cable";
 
 /// Where what a drag made goes, as things were at the release.
 pub(super) struct Goes {
@@ -49,7 +57,8 @@ pub(super) struct Goes {
     pub blend: f32,
 }
 
-/// A model on its way into the document, drawn meanwhile as the drag had it.
+/// A model or a long cable on its way into the document, drawn meanwhile as the
+/// drag or the line had it.
 pub(super) struct OnItsWay {
     ticket: Ticket,
     shown: Vec<[Vec3; 3]>,
@@ -58,18 +67,19 @@ pub(super) struct OnItsWay {
 }
 
 impl Hani {
-    /// Make the model `name` for the `pieces` of a drag, beside the window, and
-    /// put it in the document when it is made.
+    /// Make a body of `pieces` beside the window, and put it in the document
+    /// when it is made: of the model `name`, or a long cable.
     pub(super) fn set_down_beside(
         &mut self,
-        name: MapName,
+        name: Option<MapName>,
         pieces: Vec<Piece>,
         shown: Vec<[Vec3; 3]>,
         goes: Goes,
     ) {
-        let Some(lent) = self.inserts.lent.clone() else {
+        let lent = self.inserts.lent.clone().filter(|_| name.is_some());
+        if name.is_some() && lent.is_none() {
             return;
-        };
+        }
         // Refused at the press, and no work begins under a drag.
         if self.still_at_long_work() {
             return;
@@ -90,30 +100,33 @@ impl Hani {
         };
         let begun = self.begin_long_work(words, Of::NewBody, move |progress| {
             let (making, meshing) = made_then_meshed(ahead, TO_THE_BODY);
+            let mut source = lent;
+            let mut to_the_field = 0;
             // One of the model's voxels to one of the document's.
             let half = pieces.iter().find_map(|piece| match piece {
                 Piece::Lent(seat) => Some(seat.half),
                 _ => None,
             });
-            let half = half.filter(|half| lent.meshed && *half > 0.0);
-            let source: Arc<Ready> = match half {
-                Some(half) => {
-                    let fineness = lent.fineness_for(half, voxel_size);
-                    let telling = progress.stretch(0..TO_THE_FIELD);
-                    match models::made_ready(name, fineness, room, telling) {
-                        Ok(made) => made?,
-                        Err(refused) => {
-                            let why = format!("{}: {}", name.as_str(), refused.why);
-                            return Some(Box::new(move |app: &mut Hani, _| app.say(why)));
-                        }
+            if let (Some(name), Some(half), Some(lent)) = (name, half, &source)
+                && lent.meshed
+                && half > 0.0
+            {
+                to_the_field = TO_THE_FIELD;
+                let fineness = lent.fineness_for(half, voxel_size);
+                let telling = progress.stretch(0..to_the_field);
+                match models::made_ready(name, fineness, room, telling) {
+                    Ok(made) => source = Some(made?),
+                    Err(refused) => {
+                        let why = format!("{}: {}", name.as_str(), refused.why);
+                        return Some(Box::new(move |app: &mut Hani, _| app.say(why)));
                     }
                 }
-                None => lent,
-            };
-            let telling = progress.stretch(TO_THE_FIELD..making.end);
-            let mut made = with_solids(&pieces, Some(&source), twins.copies(), |solids| {
-                solid::body_telling(voxel_size, solids, telling)
-            })?;
+            }
+            let telling = progress.stretch(to_the_field..making.end);
+            let mut made =
+                with_solids(&pieces, source.as_deref(), twins.copies(), Mirrors::Last, |solids| {
+                    solid::body_telling(voxel_size, solids, telling)
+                })?;
             if made.world_bounds().is_none() {
                 let why = super::adding::too_small(held);
                 return Some(Box::new(move |app: &mut Hani, _| app.say(why.to_string())));
@@ -127,12 +140,62 @@ impl Hani {
             };
             Some(Box::new(move |app: &mut Hani, _| app.put_down(goes, made, drawn)))
         });
-        self.inserts.on_its_way =
-            begun.map(|ticket| OnItsWay { ticket, shown, cut, of_the_piece: self.on_the_bench() });
+        self.shown_on_its_way(begun, shown, cut);
+    }
+
+    /// Join the `pieces` of a long laid cable, and their mirrors, to the body
+    /// in hand beside the window: to a copy of it, in the order and with the
+    /// undo entry of [`Hani::lay_cable`] in the press.
+    pub(super) fn lay_beside(&mut self, pieces: Vec<Piece>, shown: Vec<[Vec3; 3]>) {
+        let body = self.doc.active();
+        let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
+        let how = self.inserts.how();
+        // Through the door: a Smooth held over the field is finished first.
+        let mut copy = self.brush_scratch.settle(self.doc.active_volume_mut()).to_write_aside();
+        let ahead = self.meshing_ahead();
+        let words = Words {
+            doing: "laying the cable".to_string(),
+            not_done: "cable not laid".to_string(),
+            stopped: "its laying stopped",
+            changed: "the body changed while it was being laid",
+        };
+        let begun = self.begin_long_work(words, Of::Body(body), move |progress| {
+            let (joining, meshing) = made_then_meshed(ahead, TO_THE_BODY);
+            copy.begin_stroke();
+            with_solids(&pieces, None, twins.copies(), Mirrors::WithEach, |solids| {
+                let telling = progress.stretch(joining);
+                Join::new().add_all_telling(&mut copy, solids, how, telling)
+            })?;
+            let edit = copy.end_stroke();
+            let written = Written::new(vec![(body, copy)]);
+            let written = written.meshed(ahead, progress.stretch(meshing))?;
+            Some(Box::new(move |app: &mut Hani, _| app.put_cable_in_place(body, written, edit)))
+        });
+        self.shown_on_its_way(begun, shown, how.cut);
+    }
+
+    /// Put a long cable laid beside the window in place, as one undo entry.
+    fn put_cable_in_place(&mut self, body: NodeId, written: Written, edit: Option<StrokeEdit>) {
+        let Some(edit) = edit else {
+            self.status = "cable not laid: it changes nothing there".to_string();
+            return;
+        };
+        let taken = self.doc.take_written(written);
+        self.show_what_was_taken(taken);
+        self.commit(Entry::new(vec![Change::Bricks { body, edit }]), BodyInHand::Stays, LAID);
+        self.thumbs.geometry_changed(body);
+        self.remesh_dirty();
+        self.status = LAID.to_string();
+    }
+
+    /// What was `begun`, if it was, is drawn as `shown` until it lands.
+    fn shown_on_its_way(&mut self, begun: Option<Ticket>, shown: Vec<[Vec3; 3]>, cut: bool) {
+        let of_the_piece = self.on_the_bench();
+        self.inserts.on_its_way = begun.map(|ticket| OnItsWay { ticket, shown, cut, of_the_piece });
         self.refresh_overlay();
     }
 
-    /// The model on its way, as it is drawn, and whether it takes away.
+    /// What is on its way, as it is drawn, and whether it takes away.
     pub(super) fn on_its_way(&self) -> Option<(&[[Vec3; 3]], bool)> {
         let on_its_way = self.inserts.on_its_way.as_ref()?;
         let here = on_its_way.ticket.is_running() && on_its_way.of_the_piece == self.on_the_bench();

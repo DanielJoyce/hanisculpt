@@ -61,13 +61,11 @@
 
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
 
-use super::{Join, Solid, nearer, taken_out};
-use crate::brick::{BRICK_DIM, BrickCoord, INSIDE, OUTSIDE};
-use crate::mask::PROTECTED;
+use super::{Solid, nearer, taken_out};
+use crate::brick::{INSIDE, OUTSIDE};
 use crate::region::FieldRegion;
-use crate::volume::{BrickPreview, BrickVerdict, Held, Volume};
+use crate::volume::Volume;
 
 /// The widest join the field's own distances will do, in voxels: what
 /// [`super::MOST_BLEND`] was before this stage.
@@ -375,27 +373,94 @@ pub(super) fn widen(
     near
 }
 
-impl Join {
-    /// The part of [`Join::add`] that a join wider than [`NARROW`] adds:
-    /// the smooth minimum over `width` voxels, with the body's distance
-    /// worked out as far as that needs. `solid` is joined at [`NARROW`]
-    /// already, and this only ever adds to what that did (or, cutting,
-    /// takes more). See the module documentation.
-    pub(super) fn add_wide(
+/// What a wide join works in, kept from one to the next.
+#[derive(Debug, Default)]
+pub(super) struct Spreads {
+    /// The body as it was, copied over the box looked in.
+    pub(super) region: FieldRegion,
+    spread: Spread,
+}
+
+/// What the wide part of one solid brings each voxel of a box to, at the
+/// least, or taking the solid out at the most: the voxel is given the nearer
+/// of that and what it holds.
+pub(super) struct Reached {
+    lo: IVec3,
+    size: IVec3,
+    /// By the voxel, X fastest: no number where it can change nothing.
+    values: Vec<f32>,
+}
+
+impl Reached {
+    /// The first voxel of the box and the last.
+    pub(super) fn span(&self) -> (IVec3, IVec3) {
+        (self.lo, self.lo + self.size - IVec3::ONE)
+    }
+
+    /// Those of the line of the box from `from` to `to_x` along X.
+    #[inline]
+    fn row(&self, from: IVec3, to_x: i32) -> &[f32] {
+        let local = from - self.lo;
+        let first =
+            (local.x + local.y * self.size.x + local.z * self.size.x * self.size.y) as usize;
+        &self.values[first..=first + (to_x - from.x) as usize]
+    }
+
+    /// What `voxel` is brought to, if it is one that may change.
+    #[inline]
+    pub(super) fn at(&self, voxel: IVec3) -> Option<f32> {
+        let (lo, hi) = self.span();
+        let inside = voxel.cmpge(lo).all() && voxel.cmple(hi).all();
+        inside.then(|| self.row(voxel, voxel.x)[0]).filter(|value| !value.is_nan())
+    }
+
+    /// Whether any voxel from `lo` to `hi` may change.
+    pub(super) fn has_any(&self, lo: IVec3, hi: IVec3) -> bool {
+        let (first, last) = self.span();
+        let (lo, hi) = (lo.max(first), hi.min(last));
+        lo.cmple(hi).all()
+            && (lo.z..=hi.z).any(|z| {
+                (lo.y..=hi.y)
+                    .any(|y| self.row(IVec3::new(lo.x, y, z), hi.x).iter().any(|at| !at.is_nan()))
+            })
+    }
+}
+
+/// The voxels the body's surface near `solid` is looked for in, for a join
+/// over `width`.
+fn box_about(volume: &Volume, solid: &dyn Solid, width: f32) -> (IVec3, IVec3) {
+    let (low, high) = solid.bounds();
+    let pad = Vec3::splat((2.0 * far(width) + 2.0) * volume.voxel_size());
+    volume.voxel_bounds(low - pad, high + pad)
+}
+
+/// How many voxels the wide part of `solid` is worked out over at the most:
+/// none past [`MOST_VOXELS`], where there is no wide part.
+pub(super) fn box_voxels(volume: &Volume, solid: &dyn Solid, width: f32) -> i64 {
+    let (lo, hi) = box_about(volume, solid, width);
+    let count = (hi - lo + IVec3::ONE).as_i64vec3().element_product();
+    if count > MOST_VOXELS { 0 } else { count }
+}
+
+impl Spreads {
+    /// The part of a join over `width` voxels that a join over [`NARROW`]
+    /// leaves out: the smooth minimum, with the body's distance, as it was
+    /// before the open stroke, worked out as far as that needs. It only ever
+    /// adds to what the narrow join does (or, cutting, takes more). Nothing is
+    /// written. See the module documentation.
+    pub(super) fn reaches(
         &mut self,
-        volume: &mut Volume,
+        volume: &Volume,
         solid: &dyn Solid,
         cut: bool,
         width: f32,
-    ) {
+    ) -> Option<Reached> {
         let voxel_size = volume.voxel_size();
         let far = far(width);
         let reach = far.ceil() as i32;
-        let (low, high) = solid.bounds();
-        let pad = Vec3::splat((2.0 * far + 2.0) * voxel_size);
-        let (lo, hi) = volume.voxel_bounds(low - pad, high + pad);
+        let (lo, hi) = box_about(volume, solid, width);
         if (hi - lo + IVec3::ONE).as_i64vec3().element_product() > MOST_VOXELS {
-            return;
+            return None;
         }
         volume.snapshot_before(lo, hi, &mut self.region);
         let region = &self.region;
@@ -436,7 +501,7 @@ impl Join {
             })
             .collect();
         if starts.is_empty() {
-            return;
+            return None;
         }
         let (found_lo, found_hi) =
             starts.iter().fold((IVec3::MAX, IVec3::MIN), |(low, high), voxel| {
@@ -489,107 +554,33 @@ impl Join {
             widen(&raw, size, (sure * 0.8).min(SEED), (far, far), |_| true, &mut self.spread)
         });
 
-        // What each voxel is to hold, worked out from the body as it now
-        // stands and before any of it is written, and which bricks hold
-        // one that changes: a brick with none is not read, made dense or
-        // recorded.
-        let mut now = FieldRegion::new();
-        volume.snapshot(work_lo, work_hi, &mut now);
-        // A line of the box at a time and not a voxel at a time: nearly
-        // all of the box is past the first question, and asked through a
-        // call a voxel it was a twentieth of a shape's set-down to hear
-        // "no" (`docs/PERFORMANCE.md`).
-        let mut wanted = raw;
-        let changed: FxHashSet<BrickCoord> = wanted
-            .par_chunks_mut(row)
-            .enumerate()
-            .flat_map_iter(|(line, wanted)| {
-                let y = work_lo.y + (line % size.y as usize) as i32;
-                let z = work_lo.z + (line / size.y as usize) as i32;
-                let first = line * row;
-                let body = &body[first..first + row];
-                let now = now.row(work_lo.x, work_hi.x, y, z);
-                let mut bricks: Vec<BrickCoord> = Vec::new();
-                for (step, wanted) in wanted.iter_mut().enumerate() {
-                    *wanted = f32::NAN;
-                    let before = body[step];
-                    if before.abs() >= far {
-                        continue;
-                    }
-                    let voxel = IVec3::new(work_lo.x + step as i32, y, z);
-                    let off = match &lent {
-                        Some(lent) => lent[first + step],
-                        None => solid.distance(voxel.as_vec3() * voxel_size) / voxel_size,
-                    };
-                    if off.abs() >= far || off.is_nan() {
-                        continue;
-                    }
-                    let value = now[step];
-                    let joined = if cut {
-                        taken_out(value, before, off, width)
-                    } else {
-                        value.min(nearer(before, off, width))
-                    }
-                    .clamp(INSIDE, OUTSIDE);
-                    if joined != value {
-                        *wanted = joined;
-                        let coord = BrickCoord::containing(voxel);
-                        if bricks.last() != Some(&coord) {
-                            bricks.push(coord);
-                        }
-                    }
-                }
-                bricks
-            })
-            .collect();
-        if changed.is_empty() {
-            return;
-        }
-        let decide = |preview: &BrickPreview| {
-            if preview.mask == Some(PROTECTED) || !changed.contains(&preview.coord) {
-                BrickVerdict::Skip
+        let mut values = raw;
+        values.par_iter_mut().enumerate().for_each(|(index, value)| {
+            *value = f32::NAN;
+            let before = body[index];
+            if before.abs() >= far {
+                return;
+            }
+            let off = match &lent {
+                Some(lent) => lent[index],
+                None => solid.distance(voxel_at(index).as_vec3() * voxel_size) / voxel_size,
+            };
+            if off.abs() >= far || off.is_nan() {
+                return;
+            }
+            // What a voxel at the far end of the band comes to, which is what
+            // any other is brought to at the least. One that would leave even
+            // that where it is leaves every voxel.
+            let (end, reached) = if cut {
+                (INSIDE, taken_out(f32::NEG_INFINITY, before, off, width))
             } else {
-                BrickVerdict::Whole
+                (OUTSIDE, nearer(before, off, width))
+            };
+            if if cut { reached > end } else { reached < end } {
+                *value = reached;
             }
-        };
-        // Which voxels of a brick are not to be visited: all that are to
-        // hold what they hold. A brick the join changes has a few hundred
-        // such voxels in its thirty-two thousand, and visiting them all to
-        // find that out was a twentieth of a set-down.
-        let leave = |coord: BrickCoord, _: Held<'_>, lines: &mut [u32; BRICK_DIM * BRICK_DIM]| {
-            let local = coord.origin() - work_lo;
-            for (index, line) in lines.iter_mut().enumerate() {
-                let y = local.y + (index % BRICK_DIM) as i32;
-                let z = local.z + (index / BRICK_DIM) as i32;
-                if y < 0 || y >= size.y || z < 0 || z >= size.z {
-                    *line = u32::MAX;
-                    continue;
-                }
-                let first = y as usize * row + z as usize * plane;
-                let mut left = 0_u32;
-                for across in 0..BRICK_DIM as i32 {
-                    let x = local.x + across;
-                    if x < 0 || x >= size.x || wanted[first + x as usize].is_nan() {
-                        left |= 1 << across;
-                    }
-                }
-                *line = left;
-            }
-        };
-        volume.edit_voxels_leaving(
-            work_lo,
-            work_hi,
-            true,
-            decide,
-            leave,
-            |voxel, _, value, free| {
-                let local = voxel - work_lo;
-                let wanted =
-                    wanted[local.x as usize + local.y as usize * row + local.z as usize * plane];
-                if wanted.is_nan() { value } else { value + (wanted - value) * free }
-            },
-        );
-        self.boxes.push((work_lo, work_hi));
+        });
+        Some(Reached { lo: work_lo, size, values })
     }
 }
 
@@ -598,6 +589,7 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::TestCaseResult;
 
+    use super::super::Join;
     use super::super::{Form, How, Lent, MOST_BLEND, Placed, Step};
     use super::*;
 
@@ -858,42 +850,6 @@ mod tests {
         let (least, most) = read(4.0 / RADIUS);
         assert!(least > RADIUS + 0.5, "the crease beside the cable was not filled: {least}");
         assert!(most - least < 0.3, "the crease beside the cable is between {least} and {most}");
-    }
-
-    /// Several solids set together are joined as they are one at a time:
-    /// the wide part is worked out once for all of them, and it is the
-    /// same join to within what working a distance out is good for.
-    #[test]
-    fn solids_set_together_are_joined_as_they_are_one_by_one() {
-        let how = How { cut: false, blend: 5.0 };
-        let knobs = [
-            Placed::on(Form::Ball, CENTRE + Vec3::Y * RADIUS, Vec3::Y, Vec3::X, 7.0, 0.0)
-                .expect("a knob"),
-            Placed::on(Form::Box, CENTRE + Vec3::X * RADIUS, Vec3::X, Vec3::Y, 6.0, 0.3)
-                .expect("a box"),
-            Placed::on(Form::Cone, CENTRE - Vec3::Z * RADIUS, -Vec3::Z, Vec3::Y, 8.0, 0.0)
-                .expect("a cone"),
-        ];
-        let solids: Vec<&dyn Solid> = knobs.iter().map(|knob| knob as &dyn Solid).collect();
-        let mut together = ball();
-        let mut join = Join::new();
-        together.begin_stroke();
-        join.set(&mut together, &solids, how);
-        drop(together.end_stroke());
-        let mut apart = ball();
-        let mut join = Join::new();
-        apart.begin_stroke();
-        for solid in &solids {
-            join.add(&mut apart, *solid, how);
-        }
-        drop(apart.end_stroke());
-        let untouched = ball();
-        assert!(differing(&apart, &untouched).len() > 1000);
-        let worst = differing(&together, &apart)
-            .into_iter()
-            .map(|voxel| (together.sample_voxel(voxel) - apart.sample_voxel(voxel)).abs())
-            .fold(0.0_f32, f32::max);
-        assert!(worst < 0.1, "set together and added one by one differ by {worst}");
     }
 
     /// A body lent as a shape keeps its own distance no further than its
@@ -1184,6 +1140,7 @@ mod tests {
 }
 #[cfg(test)]
 mod cost {
+    use super::super::Join;
     use super::super::{Form, How, Placed, Step, hang};
     use super::*;
 

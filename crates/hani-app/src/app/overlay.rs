@@ -4,6 +4,7 @@
 //! ring, the mirror planes, the live cut's outline, the hover and the pick.
 //! Moved out of `app.rs` (issue 189).
 
+use super::takes::ToolInHand;
 use super::*;
 
 impl Hani {
@@ -42,7 +43,11 @@ impl Hani {
         // Mask mode never selects -- see the press dispatch -- so the ring must
         // not say a press would.
         let masking = (self.tool == Tool::Mask).then(|| self.mask_op());
-        let brush = self.effective_brush();
+        let mut brush = self.effective_brush();
+        // The airbrush's spot is wider further away. See `app/airbrush.rs`.
+        if let Some(at) = self.hover.filter(|_| self.tool_in_hand() == ToolInHand::Airbrush) {
+            brush = self.spot_at(&brush, at);
+        }
         cursor::build(
             &mut batch,
             volume,
