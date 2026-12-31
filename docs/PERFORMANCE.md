@@ -3162,7 +3162,8 @@ Each is one hitch at the release of a cut, not a cost a stamp or a frame.
 Not done, for a ticket: a cut drawn round or through at over 80 ms,
 against the 15 to 20 ms a feature may land at. (Issue 397: how the time
 divides, and what was mended of it on 2026-12-23, is in "An outline by its
-near edges", below.)
+near edges", below; what its release still holds is in "A sketched cut's
+release, measured as the window sends it".)
 
 What a move of the pointer costs while a Freehand line of 4001 points is
 dragged, with the mirror's twin and without it (`what_a_move_costs`, the
@@ -4878,13 +4879,15 @@ Not done, for tickets:
 
 - The loose pieces' count is 12 to 22 ms of every sketched cut, a straight
   line's too, and is now the dearest part of a loop. It does not depend on
-  the outline.
+  the outline. (Beside the window since issue 679, and 5 to 9 ms of the
+  ordinary ones: "A sketched cut's release, measured as the window sends it".)
 - The ring of 50 mm at 144 ms is one hitch at Revolve, and grows with the
   bricks it makes; a line of thousands of wiggles still takes 0.15 to 0.4 s
-  to cut. Making the body off the interface's thread would hide both.
+  to cut. Making the body off the interface's thread would hide both. (Both
+  are made beside the window since issue 679.)
 - A box behind the eye still measures every edge.
-- A tight scribble over a ball still takes near half a second at its release,
-  as many edges being near every voxel of it.
+- A tight scribble over a ball still takes near half a second, as many edges
+  being near every voxel of it. (Beside the window since issue 679.)
 
 ### A cap on what the tests cost (2026-12-23, issue 650)
 
@@ -7374,6 +7377,34 @@ What the status line says of how far each is was weighed by the same run: at
 half the time a merge says 45 to 49 per cent, a drawn cut 48 to 53, a revolve 47
 to 51 and a straight cut 79, whose cutting is quicker than the drawn one's and
 is weighed with it.
+
+### A sketched cut's release, measured as the window sends it (issue 397, 2026-12-31)
+
+Not a change made for speed: the section above took the cut and the count of
+its loose pieces out of the release, and `what_a_sketched_cut_costs`
+(`app/sketch_cut_tests.rs`, ignored) went on timing the whole of it, since the
+tests' helper for a release waits for the cut. It sends the release alone now,
+and then frames until the cut is in place. Release, two runs one after the
+other, each the worst of three; a cloud container of four processors, load 3.2
+and 3.3 after:
+
+| Drawn | The release, ms | Longest frame, ms | In place after, ms |
+|---|---:|---:|---:|
+| A straight line | 1.0, 1.0 | 0.2, 0.2 | 26, 23 |
+| The bowed drag | 0.5, 0.5 | 0.2, 0.2 | 38, 35 |
+| A loop, to its depth | 2.8, 2.7 | 0.2, 0.2 | 50, 46 |
+| The same loop, through | 1.0, 0.8 | 0.2, 0.2 | 39, 36 |
+| A jagged loop of 4001 points, to its depth | 12.4, 12.5 | 0.3, 0.5 | 189, 181 |
+| A jagged open line of 3600 | 3.1, 3.1 | 0.3, 0.4 | 431, 439 |
+| A slanting hatch of 80 strokes, through | 1.2, 1.2 | 0.2, 0.3 | 545, 556 |
+
+The count of loose pieces, by a timer put in by hand and not kept, three runs
+at load 3.2: 5.1 to 9.1 ms of the first four, 7.4 to 12.2 of the jagged two and
+17.0 to 19.5 of the hatch, which leaves 39,987 of them.
+
+Not done: the hatch is still over half a second in coming, with the status line
+and Stop meanwhile. In a browser, which has no thread to give, the page waits
+for the whole of it; that was not measured.
 
 ### A body taken apart beside the window (issue 667, 2026-12-25)
 
