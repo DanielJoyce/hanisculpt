@@ -157,28 +157,29 @@ impl Ball {
         let origin = coord.origin();
         let last = DIM as i32 - 1;
         // Which lines are worth asking about, along each axis: a small ball
-        // meets few of a brick's thousand.
+        // meets few of a brick's thousand. Casts, which keep to what an `i32`
+        // holds.
         let reach = self.reach_squared.sqrt();
         let near = |axis: usize, origin: i32| {
             let middle = self.centre[axis] - f64::from(origin);
-            // Casts, which keep to what an `i32` holds.
-            ((middle - reach) as i32 - 1, (middle + reach) as i32 + 1)
+            let from = ((middle - reach) as i32).saturating_sub(1).max(0);
+            from..=((middle + reach) as i32).saturating_add(1).min(last)
         };
-        let (ys, zs) = (near(1, origin.y), near(2, origin.z));
-        for (index, line) in lines.iter_mut().enumerate() {
-            let (y, z) = ((index % DIM) as i32, (index / DIM) as i32);
-            if y < ys.0 || y > ys.1 || z < zs.0 || z > zs.1 {
-                *line = u32::MAX;
-                continue;
+        let mut outside = [u32::MAX; DIM * DIM];
+        for z in near(2, origin.z) {
+            for y in near(1, origin.y) {
+                let within = self
+                    .span(origin.y + y, origin.z + z)
+                    .map(|(from, to)| ((from - origin.x).max(0), (to - origin.x).min(last)))
+                    .filter(|(from, to)| from <= to);
+                if let Some((from, to)) = within {
+                    outside[z as usize * DIM + y as usize] =
+                        !((u32::MAX >> (last - (to - from))) << from);
+                }
             }
-            let within = self
-                .span(origin.y + y, origin.z + z)
-                .map(|(from, to)| ((from - origin.x).max(0), (to - origin.x).min(last)))
-                .filter(|(from, to)| from <= to);
-            *line |= match within {
-                Some((from, to)) => !((u32::MAX >> (last - (to - from))) << from),
-                None => u32::MAX,
-            };
+        }
+        for (line, outside) in lines.iter_mut().zip(outside) {
+            *line |= outside;
         }
     }
 

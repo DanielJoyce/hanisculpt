@@ -359,6 +359,27 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    /// A region taken from box to box holds as many samples as the largest had
+    /// and no room to spare, lets a smaller box use what it has, and hands over
+    /// noughts when it had to grow, not what the box before it left.
+    #[test]
+    fn a_region_grows_to_the_box_and_no_further() {
+        let mut region = FieldRegion::new();
+        let cube = |side: i32| (IVec3::splat(-3), IVec3::splat(side - 4));
+        let mut last = std::ptr::null();
+        for (side, grows) in [(10, true), (4, false), (10, false), (11, true), (3, false)] {
+            let (lo, hi) = cube(side);
+            let values = region.resize(lo, hi);
+            assert_eq!(values.len(), (side * side * side) as usize);
+            assert!(!grows || values.iter().all(|value| *value == 0.0), "{side}: left over");
+            values.fill(7.0);
+            assert!(grows || values.as_ptr() == last, "{side}: made again");
+            last = values.as_ptr();
+            let largest: usize = if side < 11 && region.values.len() < 1331 { 1000 } else { 1331 };
+            assert_eq!(region.values.capacity(), largest, "{side}: room to spare");
+        }
+    }
+
     /// A copy of a box is one a region may hold exactly when the box, a
     /// voxel bigger on every side, is no more than [`MAX_SAMPLES`]: the
     /// very count [`FieldRegion::resize`] stops on. The box of the

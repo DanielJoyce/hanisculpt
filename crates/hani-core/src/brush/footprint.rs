@@ -83,6 +83,19 @@ impl Footprint {
         if reached { shaped } else { 0.0 }
     }
 
+    /// [`Footprint::weight`] of a ball ([`Footprint::ball`]) for a voxel by
+    /// itself, where a jump past what is out of it is quicker than weighing.
+    #[inline(always)]
+    pub fn weight_in_ball(&self, position: Vec3) -> f32 {
+        debug_assert!(self.came_from.is_none() && self.normal == Vec3::ZERO, "no ball");
+        let squared = (position - self.centre).length_squared();
+        if squared >= self.within_squared {
+            return 0.0;
+        }
+        let distance = squared.sqrt() * self.inverse_radius;
+        if distance < 1.0 { (self.slope.weight(distance) * self.gain).max(0.0) } else { 0.0 }
+    }
+
     /// [`Footprint::weight`] of a row of voxels along X from `first`.
     pub fn weights(&self, first: IVec3, voxel_size: f32, out: &mut [f32]) {
         debug_assert!(out.len() <= BRICK_DIM, "a row of a brick");
@@ -156,7 +169,7 @@ impl RowAtHand {
             self.row = row;
         }
         if along > self.upto {
-            return print.weight(voxel.as_vec3() * voxel_size);
+            return print.weight_in_ball(voxel.as_vec3() * voxel_size);
         }
         self.weights[along]
     }
@@ -223,6 +236,8 @@ mod tests {
                 };
                 let got = row.at(&print, voxel, index, 0.5);
                 assert_eq!(got.to_bits(), want.to_bits(), "at {voxel}: {got} and {want}");
+                let alone = print.weight_in_ball(voxel.as_vec3() * 0.5);
+                assert_eq!(alone.to_bits(), want.to_bits(), "at {voxel}: {alone} by itself");
             }
         }
     }

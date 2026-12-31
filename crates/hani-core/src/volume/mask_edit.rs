@@ -4,6 +4,7 @@
 //! written by [`super::side_write`], recorded for undo and marked for the
 //! remesh here. The paint's are in `paint/field.rs`, and are the same.
 
+use crate::brick::BRICK_DIM as DIM;
 use glam::{IVec3, Vec3};
 
 use crate::brick::BrickCoord;
@@ -103,7 +104,11 @@ impl Volume {
         let leave = |coord: BrickCoord, _: Held<'_, u8>, lines: &mut Bits| {
             ball.leave_outside(coord, lines);
         };
-        self.write_mask(visits, Some(&leave), edit);
+        // Working out a brick's thousand lines costs what asking about as many
+        // voxels does: a small stamp is quicker asked about each it has.
+        let voxels: i64 = visits.iter().map(Visit::voxels).sum();
+        let worth = voxels > visits.len() as i64 * (DIM * DIM) as i64;
+        self.write_mask(visits, worth.then_some(&leave as &Leave<'_, u8>), edit);
     }
 
     fn write_mask<T: Send>(
