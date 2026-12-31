@@ -1230,18 +1230,26 @@ mod tests {
     ///   cargo test --release -p hani-app -- --ignored --nocapture what_a_stroke_on_paint_costs
     /// ```
     ///
-    /// The project is read and never written.
+    /// The project is read and never written. With none named it is a figure
+    /// of 75 mm at 0.25 mm a voxel under a coat, two washes and a glaze.
     #[test]
     #[ignore = "a measurement, not a test"]
     fn what_a_stroke_on_paint_costs() {
         use crate::message::{LayersMessage, PaintingMessage};
         use hani_core::paint::ball::set_relief_in_background;
         use hani_core::paint::layers::Blend;
-        let path = std::env::var_os("HANI_COST_PROJECT").expect("HANI_COST_PROJECT, a project");
+        let path = std::env::var_os("HANI_COST_PROJECT");
         let opened = || {
             let mut app = app();
             drop(app.update(Message::Painting(PaintingMessage::PoolingReach(2.9))));
-            app.open_project(std::path::Path::new(&path));
+            let Some(path) = &path else {
+                let figure = hani_core::testing::painted_figure(75.0, 0.25);
+                crate::app::test_support::with_field(&mut app, figure);
+                // Drawn once, as a project that was opened is.
+                app.remesh_dirty();
+                return app;
+            };
+            app.open_project(std::path::Path::new(path));
             assert!(app.status.starts_with("opened"), "{}", app.status);
             app
         };
