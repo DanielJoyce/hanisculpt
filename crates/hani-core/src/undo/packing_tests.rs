@@ -141,11 +141,11 @@ fn an_entry_undone_while_it_is_packed() {
     let after = doc.active_volume().duplicated(IVec3::ZERO);
     history.go_on_packing();
     assert!(history.packing.is_some(), "nothing was sent to the thread");
-    history.undo(&mut doc, &[true]);
+    history.undo(&mut doc);
     assert_eq!(same_grids(doc.active_volume(), &before), Ok(()));
     packed_out(&mut history);
     assert_eq!(history.stats().bytes, weighed(&history));
-    history.redo(&mut doc, &[true]);
+    history.redo(&mut doc);
     assert_eq!(same_grids(doc.active_volume(), &after), Ok(()));
 }
 
@@ -176,10 +176,10 @@ fn a_drift_is_packed_and_a_new_working_size_goes_past_it() {
     assert_eq!(history.stats().bytes, weighed(&history));
     doc.rescale(1.3, &mut history);
     assert_eq!(history.stats().bytes, weighed(&history));
-    history.undo(&mut doc, &[true]);
+    history.undo(&mut doc);
     assert_eq!(same_grids(doc.active_volume(), &before), Ok(()));
     assert_eq!(doc.active_volume().voxel_size(), doc.voxel_size());
-    history.redo(&mut doc, &[true]);
+    history.redo(&mut doc);
     assert_eq!(same_grids(doc.active_volume(), &after), Ok(()));
     assert_eq!(history.stats().bytes, weighed(&history));
 }
@@ -198,7 +198,7 @@ fn a_packing_thread_that_comes_to_grief_costs_only_the_packing() {
     packed_out(&mut history);
     assert!(loose_bricks(&history) > 0, "it was packed after all");
     assert_eq!(history.stats().bytes, weighed(&history));
-    history.undo(&mut doc, &[true]);
+    history.undo(&mut doc);
     assert_eq!(same_grids(doc.active_volume(), &before), Ok(()));
 }
 
@@ -312,11 +312,11 @@ proptest! {
                     }
                 }
                 Step::Undo => {
-                    history.undo(&mut doc, &[true]);
+                    history.undo(&mut doc);
                     now = now.saturating_sub(1);
                 }
                 Step::Redo => {
-                    history.redo(&mut doc, &[true]);
+                    history.redo(&mut doc);
                     now = (now + 1).min(states.len() - 1);
                 }
                 Step::Frame(wait) => {
@@ -336,7 +336,7 @@ proptest! {
         packed_out(&mut history);
         prop_assert_eq!(history.stats().bytes, weighed(&history));
         while now > 0 {
-            history.undo(&mut doc, &[true]);
+            history.undo(&mut doc);
             now -= 1;
             prop_assert_eq!(same_grids(doc.active_volume(), &states[now]), Ok(()));
         }

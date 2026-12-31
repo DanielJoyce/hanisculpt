@@ -779,6 +779,7 @@ impl Hani {
         // The recent list is of files; the shelf lists a browser's.
         if let SaveTo::File(path) = to {
             self.recent.record(path);
+            self.last_folder.used(path);
             self.saves.not_reached.take_if(|(reached, _)| reached == path);
         }
         self.autosave.next_failure_is_news();

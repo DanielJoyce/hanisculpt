@@ -683,11 +683,10 @@ mod tests {
         history.push(crate::undo::Entry::new(vec![change]));
         assert_eq!(doc.symmetry_frame(body), turned());
         assert!(doc.set_symmetry_frame(body, turned()).is_none(), "nothing changed");
-        let visible = vec![true; doc.node_count()];
-        let _ = history.undo(&mut doc, &visible);
+        let _ = history.undo(&mut doc);
         assert_eq!(doc.symmetry_frame(body), SymmetryFrame::IDENTITY);
         assert!(doc.frames.frames.is_empty(), "the room's frame is held as nothing");
-        let _ = history.redo(&mut doc, &visible);
+        let _ = history.redo(&mut doc);
         assert_eq!(doc.symmetry_frame(body), turned());
     }
 
@@ -758,11 +757,10 @@ mod tests {
         assert!(doc.symmetry(body).axis(MirrorAxis::X));
         assert_eq!(doc.symmetry_frame(body), turned(), "the settings moved the frame");
         assert!(doc.set_symmetry_settings(body, Symmetry::X).is_none(), "nothing changed");
-        let visible = vec![true; doc.node_count()];
-        let _ = history.undo(&mut doc, &visible);
+        let _ = history.undo(&mut doc);
         assert!(doc.symmetry(body).is_off(), "the undo left the plane on");
         assert_eq!(doc.symmetry_frame(body), turned(), "the undo moved the frame");
-        let _ = history.redo(&mut doc, &visible);
+        let _ = history.redo(&mut doc);
         assert!(doc.symmetry(body).axis(MirrorAxis::X), "the redo did not put it back");
         let (folder, _) = doc.group(body, "Folder").expect("room for a folder");
         assert!(doc.set_symmetry_settings(folder, Symmetry::X).is_none(), "a folder took settings");

@@ -30,14 +30,28 @@ use std::time::Duration;
 use web_time::Instant;
 
 use contracts::{debug_ensures, debug_requires};
-use iced::Task;
+use iced::widget::column;
+use iced::{Element, Task};
 
 use super::Hani;
 use super::save_waits::PATIENCE;
 use super::status::Status;
 use super::writer::{Unsaved, Writer, Writing, nobody_answered};
 use crate::files::{Links, Replacement};
-use crate::message::Message;
+use crate::message::{AutosaveMessage, Message};
+use crate::settings::{AUTOSAVE_EVERY, AUTOSAVE_PAUSE, Described, Setting};
+use crate::ui::Spec;
+
+/// How long from one crash net to the next. By tens: a second of up to half an
+/// hour is nothing anybody sets.
+pub(super) fn every_spec() -> Spec {
+    Spec::whole(AUTOSAVE_EVERY.range().clone()).step(10.0, 0).unit(" s")
+}
+
+/// How long the hand is still first.
+pub(super) fn pause_spec() -> Spec {
+    Spec::whole(AUTOSAVE_PAUSE.range().clone()).unit(" s")
+}
 
 /// An autosave begun and not heard of since.
 struct UnderWay {
@@ -141,6 +155,42 @@ pub(super) fn net_part(path: &Path) -> std::io::Result<Replacement> {
 }
 
 impl Hani {
+    /// One message of the two numbers in Preferences.
+    pub(super) fn autosave_changed(&mut self, message: AutosaveMessage) {
+        match message {
+            // Owed, and written when the number is let go or entered.
+            AutosaveMessage::Every(seconds) => {
+                self.settings.set(&AUTOSAVE_EVERY, every_spec().held(seconds));
+            }
+            AutosaveMessage::Pause(seconds) => {
+                self.settings.set(&AUTOSAVE_PAUSE, pause_spec().held(seconds));
+            }
+            AutosaveMessage::Kept => {
+                self.keep_settings();
+            }
+        }
+    }
+
+    /// The two numbers in Preferences: how long from one crash net to the
+    /// next, and how long the hand is still first.
+    pub(super) fn autosave_rows(&self) -> Element<'_, Message> {
+        let number =
+            |label, setting: &'static Setting<f32>, spec, set: fn(f32) -> AutosaveMessage| {
+                let now = self.settings.get(setting);
+                crate::ui::number(&self.drafts, setting.key(), label, now, spec, move |seconds| {
+                    Message::Autosave(set(seconds))
+                })
+                .on_release(Message::Autosave(AutosaveMessage::Kept))
+            };
+        column![
+            number("Autosave every", &AUTOSAVE_EVERY, every_spec(), AutosaveMessage::Every),
+            number("After a pause of", &AUTOSAVE_PAUSE, pause_spec(), AutosaveMessage::Pause)
+                .tip("How long the pointer has been still before an autosave begins"),
+        ]
+        .spacing(crate::theme::S2)
+        .into()
+    }
+
     /// Begin writing the crash net, and return at once with it being written.
     ///
     /// Deliberately does NOT clear `unsaved` and does NOT touch
@@ -168,7 +218,7 @@ impl Hani {
         }
         // Not over a net this build refuses, whoever put it there since the
         // start settled it (issue 535): it is settled again, and the write
-        // goes where that says an interval later (`AUTOSAVE_INTERVAL`). So is
+        // goes where that says an interval later (`settings::AUTOSAVE_EVERY`). So is
         // one that had nowhere to go the last time, and one whose name
         // another copy came to while no claim was on it (issue 569).
         let claimed = self.net.claimed();
@@ -441,6 +491,24 @@ mod tests {
         }
     }
 
+    fn seconds(app: &Hani, setting: &Setting<f32>) -> Duration {
+        Duration::from_secs_f32(app.settings.get(setting))
+    }
+
+    /// The crash net is due as long after the last, and after the hand was
+    /// last still, as Preferences says.
+    #[test]
+    fn the_net_is_due_when_preferences_says() {
+        let mut app = crate::app::test_support::with_ball(5.0);
+        app.unsaved = true;
+        update(&mut app, Message::Autosave(AutosaveMessage::Every(600.0)));
+        app.last_activity = app.last_autosave;
+        assert_eq!(app.autosave_due(), Some(app.last_autosave + Duration::from_secs(600)));
+        update(&mut app, Message::Autosave(AutosaveMessage::Pause(20.0)));
+        app.last_activity = app.last_autosave + Duration::from_secs(590);
+        assert_eq!(app.autosave_due(), Some(app.last_activity + Duration::from_secs(20)));
+    }
+
     /// Whatever is done to the document after the crash net was begun, the
     /// net goes on to its end and is the bytes a save would have written as it
     /// began. It is not a save, and the next is not begun at once.
@@ -547,7 +615,7 @@ mod tests {
             assert!(!writing.holds_a_copy(), "{how}: the copy still shares the bricks");
             // Not at once, with the hand still on the model, and not an
             // interval off.
-            let next_pause = app.last_activity + Hani::AUTOSAVE_IDLE_GAP;
+            let next_pause = app.last_activity + seconds(&app, &AUTOSAVE_PAUSE);
             assert_eq!(app.autosave_due(), Some(next_pause), "{how}: when the next is due");
             drop(held);
             app.autosave.writer.settle_or_fail();
@@ -965,7 +1033,11 @@ mod tests {
             assert!(!app.autosave.in_flight(), "{how}: it began again at once");
         }
         assert!(app.last_autosave > long_ago, "{how}: the failure was not noted");
-        assert_eq!(app.autosave_due(), Some(app.last_autosave + Hani::AUTOSAVE_INTERVAL), "{how}");
+        assert_eq!(
+            app.autosave_due(),
+            Some(app.last_autosave + seconds(app, &AUTOSAVE_EVERY)),
+            "{how}"
+        );
     }
 
     /// A net that cannot be written is tried again at the next interval and

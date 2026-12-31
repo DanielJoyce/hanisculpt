@@ -55,6 +55,7 @@ use devices::{pen, spacemouse, tablet};
 mod files;
 mod gizmo;
 mod icon;
+mod last_folder;
 mod links;
 mod logo;
 #[cfg(test)]
@@ -74,6 +75,7 @@ mod paths;
 mod printer;
 mod recent;
 mod report;
+mod screens;
 mod settings;
 mod sha256;
 mod sketch;
@@ -237,6 +239,8 @@ fn main() -> iced::Result {
     // The launcher's icon on Linux. See `desktop_entry.rs`.
     desktop_entry::install();
 
+    let mut window = window_settings();
+    app::window_place::as_kept(&settings, &mut window);
     let ran = iced::application(
         move || Hani::new(places.clone(), settings.clone()),
         Hani::update,
@@ -257,7 +261,7 @@ fn main() -> iced::Result {
     // The interface's own size over the system's: `app/ui_scale.rs`.
     .scale_factor(Hani::interface_scale)
     .antialiasing(true)
-    .window(window_settings())
+    .window(window)
     .run();
     // The window closed while an update is put in place: `app/restart.rs`.
     app::wait_for_an_install(app::AT_THE_END);

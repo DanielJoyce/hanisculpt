@@ -27,23 +27,22 @@ Transform and Print, below; Print leaves out Bulk, Detail gain, Deform and
 Smooth.
 
 Smoothing a whole body, laying a spongechop, making the voxels finer or coarser,
-merging two bodies, splitting one into its loose parts or along the mask, a cut, a part, a ring's
-cut, a revolve and a very long or very softly joined cable are worked out while
-you go on, one at a time: the status line says how far it is, and **Stop**
-beside it gives it up and leaves the model as it was. Changing the model before
-it is done, or while *Split* asks whether to go on, gives it up too, and the
-status line says so. A name or an eye is no change. But a body that is hidden
-when it is done is not smoothed, sponged, cut or given its cable. A revolve, and a cable that hangs or is a body
-of its own, are given up only if the whole model is replaced, turned or scaled:
-the new body comes beside whatever else you did meanwhile. An export, the fit
-test's and *Open in OrcaSlicer* among them, is written while you go on too, one
-at a time with the others. The file is of the model as it was when you asked for
-it, whatever you change, open or begin meanwhile. Nothing is put in place of an
-older file until every file of the export is written, its pictures too: stopped
-before that, or with the disk full, it leaves the older ones as they were. A
-line drawn for a cut, a revolve or a cable that is given up is gone; one kept up
-by *Edit* stays while another work has to end first. In the browser each is done
-at once, and there is no Stop.
+merging two bodies, splitting one into its loose parts or along the mask, a cut,
+a part, a ring's cut, a revolve and a very long or very softly joined cable are
+worked out while you go on, one at a time: the status line says how far it is,
+and **Stop** beside it gives it up and leaves the model as it was. Changing the
+model before it is done, or while *Split* asks whether to go on, gives it up
+too, and the status line says so. A name or an eye is no change. A revolve, and
+a cable that hangs or is a body of its own, are given up only if the whole model
+is replaced, turned or scaled: the new body comes beside whatever else you did
+meanwhile. An export, the fit test's and *Open in OrcaSlicer* among them, is
+written while you go on too, one at a time with the others. The file is of the
+model as it was when you asked for it, whatever you change, open or begin
+meanwhile. Nothing is put in place of an older file until every file of the
+export is written, its pictures too: stopped before that, or with the disk full,
+it leaves the older ones as they were. A line drawn for a cut, a revolve or a
+cable that is given up is gone; one kept up by *Edit* stays while another work
+has to end first. In the browser each is done at once, and there is no Stop.
 
 Rest the pointer on a button to see what it does.
 
@@ -741,14 +740,28 @@ the map is draped down it.
 
 ## Preferences
 
-Edit, *Preferences…*. Five blocks that fold, all open to start with:
+Edit, *Preferences…*. Six blocks that fold, all open to start with:
 PEN (what the pen reads, *Pressure*, *Curve*, *Tilt steers stroke*),
-TABLET BUTTONS (above), SPACEMOUSE, INTERFACE SIZE (below) and THIS
+TABLET BUTTONS (above), SPACEMOUSE, NAVIGATION, INTERFACE SIZE (below) and THIS
 APPLICATION (*Check for updates*, *Welcome screen on startup*,
-*Worker threads*, with *Measure* to find the fastest count, and *Memory
-ceiling*, below). Which are
+*Worker threads*, with *Measure* to find the fastest count, *Memory
+ceiling*, below, and when your work is saved aside). Which are
 open is remembered until the application closes. In a browser only
-INTERFACE SIZE is there: the rest would do nothing in a page.
+NAVIGATION and INTERFACE SIZE are there: the rest would do nothing in a page.
+
+**NAVIGATION** is how fast a drag turns the view and the wheel zooms it,
+from a quarter to four times the speed they come at, and *Reverse orbit* and
+*Reverse zoom* turn each the other way round. A finger that turns the view
+and two that pinch it go by the same; the SpaceMouse has speeds of its own.
+
+**Autosave every** is how long passes from one saving aside to the next, 120
+seconds to start with, and **After a pause of** how long the pointer has to
+be still before one begins, 3 seconds.
+
+The window comes up at the next start where you left it, as large, and
+maximised if it was; the file dialogs start in the folder you last opened
+from or saved to; and *scale with model* and LIGHTING are as you left them.
+On Wayland the system puts a window where it likes.
 
 ## Interface size
 
@@ -763,6 +776,9 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   another body in hand, as a *Delete* or a *Merge down* does, the undo puts
   the one from before it back in hand, and the status line names it. A folder
   in hand is then put down, as when you pick a body.
+- An undo that changes a body you have hidden shows it, with the folders it is
+  in, and the status line says so. The redo hides them again. Solo stays on, and
+  the status line says if it still hides the body.
 - A sculpt is saved as one `.hani` file holding everything: the bodies, the
   mask, the paint and its layers, and the reference pictures. A file made
   by an older build does not open, and nor does a file damaged in any part:

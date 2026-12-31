@@ -42,6 +42,10 @@ pub(super) enum Control {
     WorkerThreads,
     /// *Memory ceiling*.
     MemoryCeiling,
+    /// *Autosave every* and *After a pause of*.
+    Autosave,
+    /// NAVIGATION, all of it.
+    Navigation,
     /// SLICER AND PRINTER: *Host*, *Port*, *Presets*, *Check the printer*
     /// and *Open in OrcaSlicer*, with the File menu's two of the same names
     /// (`Hani::top_menu_panel_in`).
@@ -54,7 +58,7 @@ pub(super) enum Control {
 
 impl Control {
     #[cfg(test)]
-    pub(super) const ALL: [Control; 12] = [
+    pub(super) const ALL: [Control; 14] = [
         Control::Pen,
         Control::TabletButtons,
         Control::SpaceMouse,
@@ -64,6 +68,8 @@ impl Control {
         Control::WelcomeOnStartup,
         Control::WorkerThreads,
         Control::MemoryCeiling,
+        Control::Autosave,
+        Control::Navigation,
         Control::SlicerAndPrinter,
         Control::SyncFilaments,
         Control::FilamentSlots,
@@ -102,6 +108,10 @@ impl Control {
 /// - **MemoryCeiling**: no. Nothing is kept there, so the number would be
 ///   lost at the next start, and the ceiling is the browser's fixed top,
 ///   four gibibytes (`app/ceiling.rs`).
+/// - **Autosave**: no. There is no crash net there (`paths.rs` gives no
+///   folders).
+/// - **Navigation**: yes. The view is turned and zoomed there as here; as
+///   the interface's size, it lasts the session.
 /// - **SlicerAndPrinter** and **SyncFilaments**: no. A browser can start no
 ///   slicer and reach no printer (`printer.rs`'s `query` refuses there), and
 ///   `printer.conf` and `slicer.conf` are not kept.
@@ -110,7 +120,7 @@ impl Control {
 ///   exports as a download; Enter cannot keep them there.
 pub(super) fn drawn(control: Control, browser: bool) -> bool {
     match control {
-        Control::InterfaceSize | Control::FilamentSlots => true,
+        Control::InterfaceSize | Control::Navigation | Control::FilamentSlots => true,
         Control::Pen
         | Control::TabletButtons
         | Control::SpaceMouse
@@ -119,6 +129,7 @@ pub(super) fn drawn(control: Control, browser: bool) -> bool {
         | Control::WelcomeOnStartup
         | Control::WorkerThreads
         | Control::MemoryCeiling
+        | Control::Autosave
         | Control::SlicerAndPrinter
         | Control::SyncFilaments => !browser,
     }
@@ -129,14 +140,17 @@ mod tests {
     use super::*;
 
     /// The desktop draws every control; the browser only the interface's
-    /// size and the filament slots.
+    /// size, how the view is turned and zoomed, and the filament slots.
     #[test]
     fn the_browser_draws_only_what_does_something_there() {
         for control in Control::ALL {
             assert!(drawn(control, false), "{control:?} is not drawn on the desktop");
             assert_eq!(
                 drawn(control, true),
-                matches!(control, Control::InterfaceSize | Control::FilamentSlots),
+                matches!(
+                    control,
+                    Control::InterfaceSize | Control::Navigation | Control::FilamentSlots
+                ),
                 "{control:?} in the browser"
             );
         }

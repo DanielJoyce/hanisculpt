@@ -271,8 +271,11 @@ fn picture(
 /// dismissed. A file too big to be a model is refused by `files::pick`
 /// before it is read, on the desktop and in a browser, and a project
 /// there is no `room` for as it is read (`app/models.rs`).
-async fn pick(room: ReadRoom) -> Option<Result<MapName, String>> {
-    let picked = crate::files::pick("Model", models::READABLE).await?;
+async fn pick(
+    near: crate::last_folder::LastFolder,
+    room: ReadRoom,
+) -> Option<Result<MapName, String>> {
+    let picked = crate::files::pick(near, "Model", models::READABLE).await?;
     Some(
         picked.map_err(|refused| refused.to_string()).and_then(
             |crate::files::Picked { name, bytes }| models::keep_file(&name, &bytes, room),
@@ -303,9 +306,10 @@ impl Hani {
                     self.status = Status::refused(why);
                     return iced::Task::none();
                 }
-                return iced::Task::perform(pick(self.read_room()), |taken| {
-                    Message::Models(ModelsMessage::FileTaken(taken))
-                });
+                return iced::Task::perform(
+                    pick(self.last_folder.clone(), self.read_room()),
+                    |taken| Message::Models(ModelsMessage::FileTaken(taken)),
+                );
             }
             ModelsMessage::FileTaken(None) => {}
             ModelsMessage::FileTaken(Some(Err(why))) => {

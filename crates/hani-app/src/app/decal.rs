@@ -272,8 +272,11 @@ fn held_own(directory: &Path, name: String, picture: Arc<Picture>) -> Held {
 
 /// Ask for a picture, read it, and keep a copy among the user's own, in
 /// `directory`. `None` when the dialog was dismissed.
-async fn take_in(directory: Option<PathBuf>) -> Option<Result<TakenPicture, String>> {
-    let picked = crate::files::pick("Decal picture", crate::files::PICTURE).await?;
+async fn take_in(
+    near: crate::last_folder::LastFolder,
+    directory: Option<PathBuf>,
+) -> Option<Result<TakenPicture, String>> {
+    let picked = crate::files::pick(near, "Decal picture", crate::files::PICTURE).await?;
     Some(taken_from(picked, directory.as_deref()))
 }
 
@@ -365,9 +368,10 @@ impl Hani {
             DecalMessage::AsStamp(on) => decal.as_stamp = on,
             DecalMessage::Soft(soft) => decal.soft = SOFT_SPEC.held(soft),
             DecalMessage::TakeIn => {
-                return Task::perform(take_in(decal.directory.clone()), |taken| {
-                    Message::Decal(DecalMessage::TakenIn(taken))
-                });
+                return Task::perform(
+                    take_in(self.last_folder.clone(), decal.directory.clone()),
+                    |taken| Message::Decal(DecalMessage::TakenIn(taken)),
+                );
             }
             DecalMessage::TakenIn(None) => {}
             DecalMessage::TakenIn(Some(Err(why))) => {

@@ -209,8 +209,10 @@ pub(super) fn let_go() -> usize {
 /// Ask for a picture and take it in. `None` when the dialog is dismissed.
 /// One too large to be a picture is refused by `files::pick` before it is
 /// read.
-pub(super) async fn pick() -> Option<Result<(MapName, Arc<Alpha>), String>> {
-    Some(taken_from(crate::files::pick("Brush picture", crate::files::PICTURE).await?))
+pub(super) async fn pick(
+    near: crate::last_folder::LastFolder,
+) -> Option<Result<(MapName, Arc<Alpha>), String>> {
+    Some(taken_from(crate::files::pick(near, "Brush picture", crate::files::PICTURE).await?))
 }
 
 /// A picture picked, taken in; or why it was not.

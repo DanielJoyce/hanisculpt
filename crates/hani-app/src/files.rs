@@ -46,6 +46,7 @@
 //! The store of sculpts kept inside the browser is `app/shelf.rs`. See
 //! `docs/WEB.md`.
 
+use crate::last_folder::LastFolder;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -419,9 +420,18 @@ pub fn size_and_most(bytes: u64, most: u64) -> (String, String) {
     }
 }
 
-/// The dialog that asks for a file of `kind`, under `title`.
-fn asking(title: &str, kind: Readable) -> rfd::AsyncFileDialog {
+/// A dialog that starts in the folder last used, if that is still there.
+fn starting(near: &LastFolder) -> rfd::AsyncFileDialog {
     let dialog = crate::outside::file_dialog();
+    match near.there() {
+        Some(folder) => dialog.set_directory(folder),
+        None => dialog,
+    }
+}
+
+/// The dialog that asks for a file of `kind`, under `title`.
+fn asking(near: &LastFolder, title: &str, kind: Readable) -> rfd::AsyncFileDialog {
+    let dialog = starting(near);
     dialog.set_title(title).add_filter(kind.filter, kind.extensions)
 }
 
@@ -429,21 +439,26 @@ fn asking(title: &str, kind: Readable) -> rfd::AsyncFileDialog {
 /// name and bytes, or why it was not read. `None` when the dialog is
 /// dismissed, which is no error. One larger than its most is refused by
 /// its size before a byte of it is read, on the desktop and in a browser.
-pub async fn pick(title: &'static str, kind: Readable) -> Option<Result<Picked, Refused>> {
-    let handle = asking(title, kind).pick_file().await?;
-    Some(read_picked(&handle, kind).await)
+pub async fn pick(
+    near: LastFolder,
+    title: &'static str,
+    kind: Readable,
+) -> Option<Result<Picked, Refused>> {
+    let handle = asking(&near, title, kind).pick_file().await?;
+    Some(read_picked(&near, &handle, kind).await)
 }
 
 /// [`pick`], for as many files of `kind` as are picked at once, each read
 /// or refused as [`pick`] reads or refuses one.
 pub async fn pick_several(
+    near: LastFolder,
     title: &'static str,
     kind: Readable,
 ) -> Option<Vec<Result<Picked, Refused>>> {
-    let handles = asking(title, kind).pick_files().await?;
+    let handles = asking(&near, title, kind).pick_files().await?;
     let mut read = Vec::with_capacity(handles.len());
     for handle in &handles {
-        read.push(read_picked(handle, kind).await);
+        read.push(read_picked(&near, handle, kind).await);
     }
     Some(read)
 }
@@ -451,7 +466,12 @@ pub async fn pick_several(
 /// A picked file's name and bytes. On the desktop, read from its path, its
 /// size asked first.
 #[cfg(not(target_arch = "wasm32"))]
-async fn read_picked(handle: &rfd::FileHandle, kind: Readable) -> Result<Picked, Refused> {
+async fn read_picked(
+    near: &LastFolder,
+    handle: &rfd::FileHandle,
+    kind: Readable,
+) -> Result<Picked, Refused> {
+    near.used(handle.path());
     let name = handle.file_name();
     let unread = |why: std::io::Error| Refused::Unread { name: name.clone(), why: why.to_string() };
     let file = std::fs::File::open(handle.path()).map_err(unread)?;
@@ -464,7 +484,13 @@ async fn read_picked(handle: &rfd::FileHandle, kind: Readable) -> Result<Picked,
 /// own promise and not by `FileHandle::read`, which never ends when the
 /// read fails: a file moved or let go of since it was picked.
 #[cfg(target_arch = "wasm32")]
-async fn read_picked(handle: &rfd::FileHandle, kind: Readable) -> Result<Picked, Refused> {
+async fn read_picked(
+    near: &LastFolder,
+    handle: &rfd::FileHandle,
+    kind: Readable,
+) -> Result<Picked, Refused> {
+    // It gives no folder.
+    let _ = near;
     let name = handle.file_name();
     let most = (kind.most)(&name);
     let file = handle.inner();
@@ -518,6 +544,7 @@ fn read_capped(
 /// opens it. In a browser, which asks where a download goes itself, or
 /// puts it with the others, `name`, with no dialog.
 pub async fn pick_save(
+    near: LastFolder,
     title: String,
     filter: &'static str,
     extension: &'static str,
@@ -525,11 +552,11 @@ pub async fn pick_save(
 ) -> Option<PathBuf> {
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (title, filter, extension);
+        let _ = (near, title, filter, extension);
         Some(PathBuf::from(name))
     }
     #[cfg(not(target_arch = "wasm32"))]
-    crate::outside::file_dialog()
+    starting(&near)
         .set_title(title)
         .add_filter(filter, &[extension])
         .set_file_name(name)
@@ -537,6 +564,7 @@ pub async fn pick_save(
         .await
         .map(|handle| {
             let path = handle.path().to_path_buf();
+            near.used(&path);
             if path.extension().is_some() { path } else { path.with_extension(extension) }
         })
 }
@@ -546,15 +574,22 @@ pub async fn pick_save(
 /// is, as it is needed. In a browser, which gives no path, it is read as
 /// [`pick`] reads one, and its bytes, or why it was refused, are held
 /// under its name, and the name is the path.
-pub async fn pick_to_open(title: &'static str, kind: Readable) -> Option<PathBuf> {
-    let handle = asking(title, kind).pick_file().await?;
+pub async fn pick_to_open(
+    near: LastFolder,
+    title: &'static str,
+    kind: Readable,
+) -> Option<PathBuf> {
+    let handle = asking(&near, title, kind).pick_file().await?;
     #[cfg(target_arch = "wasm32")]
     {
-        let read = read_picked(&handle, kind).await.map(|picked| picked.bytes);
+        let read = read_picked(&near, &handle, kind).await.map(|picked| picked.bytes);
         Some(hold_read(&handle.file_name(), read))
     }
     #[cfg(not(target_arch = "wasm32"))]
-    Some(handle.path().to_path_buf())
+    {
+        near.used(handle.path());
+        Some(handle.path().to_path_buf())
+    }
 }
 
 /// How many bytes a file just written holds. In a browser, those of the

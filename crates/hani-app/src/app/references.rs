@@ -80,8 +80,8 @@ fn texels(picture: image::DynamicImage) -> Result<ReferencePicture, String> {
 
 /// Ask for a picture, read and decode it. `None` when the dialog was
 /// dismissed.
-async fn take_in() -> Option<Result<Taken, String>> {
-    Some(taken_from(crate::files::pick("Reference picture", crate::files::PICTURE).await?))
+async fn take_in(near: crate::last_folder::LastFolder) -> Option<Result<Taken, String>> {
+    Some(taken_from(crate::files::pick(near, "Reference picture", crate::files::PICTURE).await?))
 }
 
 /// A picture picked, decoded; or why it was not, as the status line says it
@@ -256,7 +256,7 @@ impl Hani {
                 return Task::none();
             }
             ReferenceMessage::Load => {
-                return Task::perform(take_in(), move |taken| {
+                return Task::perform(take_in(self.last_folder.clone()), move |taken| {
                     Message::Reference(ReferenceMessage::Loaded(plane, taken))
                 });
             }
