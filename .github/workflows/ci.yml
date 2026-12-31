@@ -100,6 +100,13 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 scripts/float_ranges_test.py
 
+      # The gate's `instruments` step is the same command: an ignored test or
+      # a bench that no document names is one nobody knows to run (issue 465).
+      # It builds nothing.
+      - name: Every instrument is named in a document
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: python3 scripts/instruments_test.py
+
       # What `scripts/gate.sh --changed` leaves out is what a change cannot
       # reach: a table of cases, and a scan of the crates' sources for files
       # outside them that no row of scripts/gate_reach.py names (issue 611).
@@ -154,6 +161,15 @@ jobs:
           rustup target add wasm32-unknown-unknown
           flags=$(scripts/web-flags.sh)
           RUSTFLAGS="$RUSTFLAGS $flags" cargo clippy --workspace --target wasm32-unknown-unknown
+
+      # The gate's `docs` step is the same command: a link in a comment to a
+      # thing that was renamed or taken away fails it (issue 545). Private
+      # items are in, for those who read these work on the crates.
+      - name: The documents build with no broken link
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps --document-private-items --keep-going
 
       # The instruments of docs/PERFORMANCE.md are tests run with
       # `--release`, where debug assertions are off and some of what the

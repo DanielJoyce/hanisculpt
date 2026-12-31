@@ -331,11 +331,12 @@ fn one_byte(data: &[u8; BRICK_VOXELS]) -> Option<u8> {
 /// One body's mask.
 ///
 /// See the module documentation for where this lives and why. Reachable only
-/// THROUGH the volume that owns it, via [`crate::Volume::mask`] and
-/// [`crate::Volume::mask_mut_unrecorded`]: no expression can hand the mesher, the
-/// serialiser or the brush the wrong body's. Those two accessors are `pub`
-/// rather than `pub(crate)` -- see their own documentation for what that gave
-/// up and why it was not the load-bearing half.
+/// THROUGH the volume that owns it, read by [`crate::Volume::mask`] and written
+/// by the doors that record it, [`crate::Volume::edit_mask`] the first: no
+/// expression can hand the mesher, the serialiser or the brush the wrong
+/// body's. `mask` is `pub` rather than `pub(crate)` -- see its own
+/// documentation for what that gave up and why it was not the load-bearing
+/// half.
 #[derive(Debug, Default)]
 pub struct MaskField {
     bricks: KeptBricks<MaskBrick>,

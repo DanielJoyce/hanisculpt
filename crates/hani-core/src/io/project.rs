@@ -257,7 +257,7 @@ const RESERVED_MASK_FLAGS: u8 = !MASK_FLAG_INVERTED;
 /// Solo looks like a view setting, and it is a view MODE -- which is not the
 /// same thing. Reopening a file would bring back a mode the user left an hour
 /// ago. Solo lives on `Hani` and reaches
-/// [`crate::resolve_visibility`] as a parameter; [`write`] takes a `&Document`
+/// [`crate::resolve_visibility`] as a parameter; [`write()`] takes a `&Document`
 /// and a `&ProjectState` and solo is a field of neither, so there is no
 /// expression that can hand it to the writer. That is not discipline -- the
 /// call does not typecheck.
@@ -638,7 +638,7 @@ pub fn write(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Resu
     write_under(out, doc, state, MAX_DOCUMENT_BYTES)
 }
 
-/// [`write`] under a memory ceiling of `ceiling` bytes in place of
+/// [`write()`] under a memory ceiling of `ceiling` bytes in place of
 /// [`MAX_DOCUMENT_BYTES`]: refused, before a byte goes out, where the
 /// document would cost more than that once read back. The application passes
 /// the one set in Preferences.

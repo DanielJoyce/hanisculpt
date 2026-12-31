@@ -1534,7 +1534,7 @@ impl Volume {
     }
 
     /// [`Volume::duplicated`] in the same place, with the layers put together
-    /// as they are here ([`Volume::display_paint`], [`Volume::finish_at`]). Any
+    /// as they are here ([`Volume::display_paint`], [`Volume::finish_sampled`]). Any
     /// other copy has them put together anew when it is meshed, and until then
     /// shows none.
     pub(crate) fn duplicated_as_seen(&self) -> Volume {
@@ -2014,7 +2014,7 @@ impl Volume {
 
     /// Mark for the remesh every brick whose drawn mesh a change to an
     /// inclusive world voxel range can change: the range grown by
-    /// [`crate::mesh::MESH_REACH`] on every side ([`bricks_reached`]),
+    /// [`crate::mesh::MESH_REACH`] on every side ([`crate::mesh::bricks_reached`]),
     /// because a brick's apron reads a voxel into each neighbour and its
     /// crease shading reads one more.
     pub fn mark_dirty_voxel_range(&mut self, min_voxel: IVec3, max_voxel: IVec3) {

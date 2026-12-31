@@ -9,6 +9,9 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[lints]
+workspace = true
+
 # There are no fenced blocks in this crate's doc comments, so rustdoc finds
 # no tests here and each `cargo test` paid a pass for nothing, as hani-core
 # and hani-gpu did (issues 427 and 483). A Rust example written into a doc

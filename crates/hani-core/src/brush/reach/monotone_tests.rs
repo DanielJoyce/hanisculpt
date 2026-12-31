@@ -436,10 +436,10 @@ fn a_thin_horn_stands_no_taller_for_more_strength() {
     stands_no_taller(Form::Horn(2.0), 27.04002, (0.9974616, 0.6165287), false, false).unwrap();
 }
 
-/// Not a test: how tall each form stands after two passes, by the gain, for
-/// the brushes the application offers. `cargo test -p hani-core --lib
-/// standing_table -- --ignored --nocapture`, with `HANI_RADII` and
-/// `HANI_FRAMES` to choose.
+/// Not a test: how tall each form stands after two passes of Smooth, by the
+/// gain. `cargo test -p hani-core --lib standing_table -- --ignored
+/// --nocapture`, with `HANI_RADII` for other radii than its four (`8,16`), and
+/// `HANI_FRAMES` set to anything to smooth by frames.
 #[test]
 #[ignore]
 fn standing_table() {

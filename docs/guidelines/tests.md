@@ -28,7 +28,7 @@ paths:
 - **An exact status-line assertion is fine:** the words are part of what is promised.
 - **Nothing writes outside its scratch folder.** `scripts/cargo-serial.sh` points the XDG directories and `TMPDIR` at scratch, and a test hands what it builds a `Places` of its own (issue 194). A test's temporary file is in a `Scratch`, gone however it ends (`.places()` is a `Places` in it, `Places::of_its_own` keeps one); `app/scratch_tests.rs` refuses `temp_dir`, `"/tmp`, `"TMPDIR` elsewhere (528). Nor is a program started from outside it, or a dialog opened: `outside.rs` (599). What many tests make alike is kept beside the binary (`app/kept_by_tests.rs`).
 - **Doc examples in `hani-core`, `hani-gpu` and `hani-evdev` are not compiled or run** (`doctest = false` in their `Cargo.toml`, issues 427 and 483). A fenced block there is `text`; an example that must run is a unit test.
-- **Ignored tests are instruments,** cited by a document or a ticket that says when to run them; fifteen are cited by nothing (issue 465, the maintainer's to decide).
+- **Ignored tests are instruments,** each named under `docs/` with how it is run: `scripts/instruments_test.py`.
 - **A new test module starts in a file of its own** (`*_tests.rs`, issue 464).
 - **A test is a process of its own** (cargo-nextest, `.config/nextest.toml`): what is kept in memory is made by each.
 - **Run narrow, then the gate once.** `scripts/cargo-serial.sh check`, a test by name (`nextest run NAME`), `scripts/gate.sh --tests` with the modules touched; CI runs all.

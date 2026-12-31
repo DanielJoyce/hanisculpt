@@ -161,6 +161,71 @@ before then after:
 The painted fixture held 325 dense colour bricks (10.2 MB) before; after,
 its coat dirties 1000 bricks of the body's paint.
 
+The core has two more benches, each a backstop and not a target, and each run
+with no HaniSculpt open: `benches/import.rs` (`cargo bench -p hani-core
+--bench import`) times reading a mesh and voxelising it, and fails for a cost
+an order of magnitude over; `benches/scale.rs` (`--bench scale`) times the
+sculpt loop at ten million triangles, takes most of a gigabyte and gates
+nothing. CI runs all three beside each other, for information.
+
+### Costs that a test prints
+
+Ignored tests, each of which prints what one operation costs. Those of the
+core are run with
+
+```bash
+HANI_CARGO_ALONE=1 scripts/cargo-serial.sh nextest run --release -p hani-core --run-ignored only --no-capture NAME
+```
+
+and those of the application with `-p hani-app`. `scripts/instruments_test.py`
+fails for an ignored test, or a bench, that no file under `docs/` names.
+
+| Test | What it is for |
+|---|---|
+| `what_a_bulk_costs` | FORM on a ball of 30 mm: the pyramid, the warp, the redistance and a gain, each by itself, and how far a ball shrinks with all its detail off |
+| `the_cost_of_a_pyramid_is_printed` | the form pyramid alone, which the FORM panel builds |
+| `the_cost_of_decimating_is_printed` | what decimating an export takes, and the triangles it saves |
+| `what_a_stamp_costs` | a stamp of a map, by its size, on a ball |
+| `what_a_map_over_the_end_costs` | a map stamped over the end of a model, and what of it is taking off what does not reach the body |
+| `what_a_wide_join_costs` | a soft join, by its width, of a knob and of a cable |
+| `what_a_stamp_of_smooth_costs` | the Smooth touch of paint beside a loaded brush over the same paint |
+| `what_a_paint_s_picture_costs` | the application's: the rack's picture of a paint, by its size and its kind |
+
+### Tests that print what something measures
+
+Not costs: each prints a number to be read when what it looks at is changed.
+Run as above, without `--release` where time does not matter.
+
+| Test | What it is for |
+|---|---|
+| `what_is_left_of_a_wall` | how a thin wall wears away under passes of Smooth |
+| `standing_table` | how tall each form stands after two passes of Smooth, by the gain, at radii of 6, 12, 20 and 30; `HANI_RADII=8,16` for others, and `HANI_FRAMES` set to anything to smooth by frames |
+| `what_the_faces_of_a_plate_measure` | how rough Extract's faces and side wall are, from a hard mask and from a feathered one |
+| `sweep_near_the_fit` | how far the rolling ball's reading is from the truth where a ball just fits a slot, for the allowances of the property beside it (issue 556) |
+| `how_many_orders_go_wrong` | of `HANI_ORDERS` random orders of paint and smoothing (1500), how many end with a film waiting for ever or in other paint; minutes long |
+| `measure_what_strength_does_to_a_pass` | the application's: how tall one, five and fifteen passes stand, by the strength |
+| `measure_a_pen_as_a_hand_holds_it` | the application's: the table at the head of `app/pen_strokes.rs`, a pen's pressure and lean on a shaking hand |
+
+### Ignored tests that are none of these
+
+- `every_crest_of_a_close_row_is_convex_and_no_gap` fails, and is kept for
+  that: a drybrush's ball over tubes finer than its lattice. Its head says what
+  was tried.
+- `the_four_parts_of_the_reference_model_are_found_where_a_brick_walk_finds_two`
+  reads a model that is not in the repository: `~/Models/basic150.stl`, or the
+  file `HANI_BASIC150` names.
+- `diagnose` (`tests/diagnose_import.rs`) says whether a fault in an import was
+  in the file or was made here: `HANI_DIAGNOSE=/path/to/model.obj`, and
+  `HANI_DIAGNOSE_VOXEL` for another voxel than 0.25 mm.
+- `the_real_channel_comes_through_curl_and_verifies` and
+  `a_github_release_asset_is_followed_through_its_redirect` ask GitHub, for a
+  change to the updates or to the network code.
+- `regenerate_the_committed_export_goldens` writes the export goldens, and
+  only with `HANI_REGENERATE_EXPORT_GOLDENS=1` besides. It is a decision that
+  the export is to change, not a check.
+- `built_by_a_test_in_a_process_of_its_own` is started by another test and does
+  nothing by hand.
+
 ### The brush matrix in full
 
 `one_action_is_the_classic_brush_of_that_name` holds the compound brush of

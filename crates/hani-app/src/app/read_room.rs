@@ -159,7 +159,7 @@ impl Refusal {
         self.for_want_of_memory().then_some(self.limit)
     }
 
-    /// The words, after "could not read <file>: ". Held to the ceiling they
+    /// The words, after `could not read <file>: `. Held to the ceiling they
     /// are [`words`]'s; held to what the machine can spare they say that, and
     /// not that the ceiling should be raised, which would open nothing.
     pub(crate) fn words(&self) -> String {

@@ -15,8 +15,8 @@ use hani_core::{Charged, Gigabytes, ProjectError, Section};
 /// (`app/net.rs`).
 pub(crate) const BY_AN_OLDER_BUILD: &str = "made by an older build";
 
-/// The words for a refused or failed project file, after "could not read
-/// <file>: " or "could not write <file>: ". A refusal both a read and a
+/// The words for a refused or failed project file, after
+/// `could not read <file>: ` or `could not write <file>: `. A refusal both a read and a
 /// write can give says what a file may hold, not what this build reads.
 pub(crate) fn words(error: &ProjectError) -> String {
     words_where(error, (!super::in_browser::BROWSER).then(super::ceiling::most))

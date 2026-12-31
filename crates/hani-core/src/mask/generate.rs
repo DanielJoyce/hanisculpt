@@ -384,7 +384,7 @@ impl Volume {
     ///
     /// This is the ctrl half of the cut. The same drag, the same hull, the same
     /// brick classification -- writing protection instead of removing material,
-    /// so that circling a lump SELECTS it and [`Document::split_masked`] can
+    /// so that circling a lump SELECTS it and [`crate::TakingApart::by_mask`] can
     /// then lift it off as its own body. That is the layers model the panel
     /// already presents, and it is what the research found users prefer over a
     /// destructive trim for exactly this task.

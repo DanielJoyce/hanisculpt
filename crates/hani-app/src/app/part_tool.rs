@@ -15,12 +15,12 @@
 //!   handles, *See-through*, the bend and *Flat*; or a straight line that
 //!   parts the body in two with keys where the cut is wide enough
 //!   (`Hani::part_along`). C arms it in Transform, through
-//!   [`super::Workspace::key_in`].
+//!   [`crate::message::Workspace::key_in`].
 //!
 //! Which a drag does is read from the tool in hand alone: `parting_cut()`,
 //! which asked the workspace and Alt, is gone, and so is its Alt arm,
 //! which no road reached once Print's rail was Measure alone. The
-//! workspace is asked once, by [`super::Workspace::holds`], when a tool is
+//! workspace is asked once, by [`crate::message::Workspace::holds`], when a tool is
 //! taken up: Cut only in Sculpt, Part only in Transform.
 //!
 //! On the Tool tab, while Part is in hand, **PART** holds what the bar over
