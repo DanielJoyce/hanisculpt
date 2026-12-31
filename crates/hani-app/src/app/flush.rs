@@ -127,7 +127,7 @@ pub enum FieldMessage {
     /// `Hani::update` unwraps it before anything else. See `ui.rs`.
     Set(crate::ui::Field, Box<Message>, crate::ui::Release),
     /// A number's slider let go: what its steps owe under the key is paid,
-    /// and nothing is done if they owe nothing. See `app/flush.rs`.
+    /// and nothing is done if they owe nothing.
     Released(crate::ui::Field),
     /// A field's draft is let go: it did not read as a number, or *Escape*
     /// was pressed in the field.

@@ -192,7 +192,7 @@ pub enum KeysMessage {
     /// brush of that place.
     Library(usize),
     /// A palette tile was right clicked: offer the keys to put it on. By
-    /// its place on the palette. See `app/keys.rs`.
+    /// its place on the palette.
     MenuOpened(usize),
     /// Put the brush whose key row is up on this key, 0 for the key 1.
     Put(usize),

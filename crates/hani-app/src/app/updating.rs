@@ -38,9 +38,9 @@ pub enum UpdateMessage {
     /// exists for the user who never got one.
     RevertRequested,
     /// The Install button, or the one to restart into what is installed.
-    /// Resolves the window the way `TitleBarMessage::Close` does: the view has no window
-    /// id to hand, and `iced::window::latest()` is how this application gets
-    /// one.
+    /// Resolves the window the way `TitleBarMessage::Close` does: the view
+    /// has no window id to hand, and `iced::window::latest()` is how this
+    /// application gets one.
     InstallPressed,
     /// Install the downloaded build and restart into it.
     ///

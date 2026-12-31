@@ -2126,7 +2126,9 @@ pub(crate) mod tests {
                 Message::Field(FieldMessage::Set(_, carried, Release::Nothing)) => {
                     format!("{carried:?}")
                 }
-                other => panic!("not a FieldSet under its own key, owing nothing: {other:?}"),
+                other => {
+                    panic!("not a FieldMessage::Set under its own key, owing nothing: {other:?}")
+                }
             }
         };
         let mut drafts = Drafts::default();
@@ -2167,7 +2169,7 @@ pub(crate) mod tests {
                     };
                     (format!("{carried:?}"), release)
                 }
-                other => panic!("not a FieldSet under its own key: {other:?}"),
+                other => panic!("not a FieldMessage::Set under its own key: {other:?}"),
             }
         };
         let mut drafts = Drafts::default();

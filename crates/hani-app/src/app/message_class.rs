@@ -35,10 +35,11 @@
 //! the answers differ there (the pointer's events, a finger's phases, the
 //! shelf's messages, the outliner's, the mask's, the document's, its saves'
 //! and its exports', the fit test's, the brush's, the keys', the pen's
-//! buttons', the workspaces', the view's, a link's, the updater's, the title
-//! bar's, an answer that comes back among a feature's messages): there every
-//! message inside is named, so that a new one is asked. The others are
-//! matched whole, for these reasons:
+//! buttons', the workspaces', the view's, the turn's from the cube, the paint
+//! touch's, the bug report's, a link's, the updater's, the title bar's, a
+//! number's field's, an answer that comes back among a feature's messages):
+//! there every message inside is named, so that a new one is asked. The
+//! others are matched whole, for these reasons:
 //!
 //! * `Lens`: every one is [`Class::Framing`], a change of the view.
 //! * `Explode`, `Size`, `Radial`, `Facing`, `Boolean`, `Kept`, `Lighting`,
@@ -55,14 +56,11 @@
 //! ([`does_nothing_itself`]).
 
 use crate::app::{
-    AfterFetch, BrushMessage, BugReportMessage, DecalMessage, FieldMessage, KeysMessage,
-    LinkMessage, MapsMessage, ModelsMessage, OrientMessage, PaintTouchMessage, PenButtonMessage,
-    ReferenceMessage, ShelfMessage, SnipMessage, StudioMessage, TitleBarMessage, TurnMessage,
-    UpdateMessage, ViewMessage, WorkspaceMessage,
-};
-use crate::app::{
-    ConfirmChoice, DocumentMessage, ExportMessage, FitTestMessage, MaskMessage, OutlinerMessage,
-    SaveMessage,
+    AfterFetch, BrushMessage, BugReportMessage, ConfirmChoice, DecalMessage, DocumentMessage,
+    ExportMessage, FieldMessage, FitTestMessage, KeysMessage, LinkMessage, MapsMessage,
+    MaskMessage, ModelsMessage, OrientMessage, OutlinerMessage, PaintTouchMessage,
+    PenButtonMessage, ReferenceMessage, SaveMessage, ShelfMessage, SnipMessage, StudioMessage,
+    TitleBarMessage, TurnMessage, UpdateMessage, ViewMessage, WorkspaceMessage,
 };
 use crate::message::{CoresMessage, Message, PointerEvent, ScaleMessage, TouchPhase};
 

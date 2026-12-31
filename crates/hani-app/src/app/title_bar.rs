@@ -49,13 +49,13 @@ impl Hani {
             TitleBarMessage::Minimise => {
                 return iced::window::latest().and_then(|id| iced::window::minimize(id, true));
             }
-            // Routed through CloseRequested rather than closing directly, so
-            // the unsaved-work prompt is the same one the compositor's close
-            // button used to reach.
             TitleBarMessage::ResizeStarted(direction) => {
                 return iced::window::latest()
                     .and_then(move |id| iced::window::drag_resize(id, direction));
             }
+            // Routed through CloseRequested rather than closing directly, so
+            // the unsaved-work prompt is the same one the compositor's close
+            // button used to reach.
             TitleBarMessage::Close => {
                 return iced::window::latest().and_then(|id| {
                     Task::done(Message::TitleBar(TitleBarMessage::CloseRequested(id)))

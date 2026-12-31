@@ -131,7 +131,7 @@ pub(super) struct Rows {
 ///
 /// **A variant's place in `ALL` is its index** into what is open, by
 /// `as usize`: `ALL` is in the order they are declared, which
-/// `app/folds.rs` tests.
+/// a test here holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelSection {
     Bodies,

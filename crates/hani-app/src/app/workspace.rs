@@ -206,7 +206,7 @@ pub(super) fn dock_to_its_head() -> Task<Message> {
 }
 
 /// A workspace of the window: what the rail, the bar and the dock offer.
-/// See `app/workspace.rs` and `docs/WORKSPACES.md`.
+/// See `docs/WORKSPACES.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Workspace {
     #[default]
@@ -287,7 +287,7 @@ impl DockTab {
 /// Which workspace is open, and which tab of the dock.
 #[derive(Debug, Clone)]
 pub enum WorkspaceMessage {
-    /// Open a workspace. See `app/workspace.rs`.
+    /// Open a workspace.
     Chosen(Workspace),
     /// Back to the workspace before this one: Tab.
     Back,

@@ -348,7 +348,7 @@ impl Hani {
     /// What a message of the touch does.
     pub(super) fn paint_touch_changed(&mut self, message: PaintTouchMessage) {
         match message {
-            // The layer follows the touch: see `app/painting.rs`.
+            // The layer follows the touch.
             PaintTouchMessage::Chosen(touch) => self.touch_chosen(touch),
             PaintTouchMessage::Changed(setting) => {
                 self.catch.set(setting);

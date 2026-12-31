@@ -304,13 +304,13 @@ pub enum Message {
     Facing(crate::app::FacingMessage),
     /// Open a top bar menu, or close it if it is the one already open.
     TopMenuToggled(TopMenu),
-    /// Edit, Preferences: the card that holds the settings of the
-    /// application rather than of the document. See `docs/WORKSPACES.md`.
     /// A button of the tool rail. See `app/rail.rs`.
     RailChosen(Rail),
     /// A press that landed neither on the view nor on the card or menu that
     /// is up, which goes. See `ui/presses.rs`.
     PressedElsewhere,
+    /// Edit, Preferences: the card that holds the settings of the
+    /// application rather than of the document. See `docs/WORKSPACES.md`.
     PreferencesOpened,
     PreferencesClosed,
     /// Help, Keyboard shortcuts: every key and held modifier, on a card.

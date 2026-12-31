@@ -92,7 +92,7 @@ impl PenButtonsState {
 pub enum PenButtonMessage {
     /// A button of the pen or of the tablet pressed or let go, that is not a
     /// mouse button: set to something else, or pressed with
-    /// Preferences up. See `pen/buttons.rs` and `app/pen_buttons.rs`.
+    /// Preferences up. See `pen/buttons.rs`.
     Pressed(crate::pen::PenButton, crate::pen::PenPress),
     /// What a button of the pen or the tablet is set to, from its row in
     /// Preferences.
