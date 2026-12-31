@@ -36,6 +36,7 @@
 //! a drag here while one of these is in hand, a line at the release, and
 //! a line where a classic brush is chosen, which puts these away.
 
+use crate::ui::Spec;
 use glam::{Vec2, Vec3};
 use hani_core::solid::{
     self, BuiltInMap, Draped, End, Form, How, Join, Lent, Lift, Mirrored, Placed, Solid, Step,
@@ -61,11 +62,11 @@ use fit::{Drape, Fit};
 
 /// How far off the surface a shape's middle may be held, in halves of its
 /// size: at -1 it is sunk to its top, at 1 it rests on the surface.
-pub(super) const LIFT_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.0;
+pub(super) const LIFT_SPEC: Spec = Spec::share(-1.0..=1.0).signed();
 
 /// How far a hung cable may sag, as a share of the distance between its
 /// ends.
-pub(super) const SAG_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+pub(super) const SAG_SPEC: Spec = Spec::share(0.0..=1.0).word(0.0, "none");
 
 /// How soft a join is until it is set, in voxels: one.
 ///
@@ -138,7 +139,11 @@ pub(super) const MODELS: &str = "Models";
 /// is the narrow band. A shape set down in Sculpt is placed and joined as a
 /// boolean row (`app/placed.rs`); the 8 voxels the solid's own join allows
 /// (`hani_core::solid::MOST_BLEND`) would be clipped by the band there.
-pub(super) const MOST_BLEND: f32 = hani_core::combine::MOST_BLEND_HALVES as f32 * 0.5;
+/// By quarters of a voxel, since it is the voxel it is counted in.
+pub(super) const BLEND_SPEC: Spec =
+    Spec::share(0.0..=hani_core::combine::MOST_BLEND_HALVES as f32 * 0.5)
+        .step(0.25, 2)
+        .word(0.0, "none");
 
 /// How many straight runs a hung cable is made of.
 pub(super) const HUNG_RUNS: usize = 24;
@@ -266,16 +271,9 @@ impl Setup {
     /// only a hung cable sags. Two setups that are the same brush are
     /// then equal.
     pub(super) fn settled(mut self) -> Self {
-        let number = |value: f32, range: &std::ops::RangeInclusive<f32>| {
-            if value.is_nan() {
-                0.0_f32.clamp(*range.start(), *range.end())
-            } else {
-                value.clamp(*range.start(), *range.end())
-            }
-        };
-        self.blend = number(self.blend, &(0.0..=MOST_BLEND));
-        self.lift = number(self.lift, &LIFT_RANGE);
-        self.sag = number(self.sag, &SAG_RANGE);
+        self.blend = BLEND_SPEC.held(self.blend);
+        self.lift = LIFT_SPEC.held(self.lift);
+        self.sag = SAG_SPEC.held(self.sag);
         if !self.what.is_cable() {
             self.start = End::Round;
             self.end = End::Round;
@@ -332,7 +330,7 @@ pub(super) struct AddState {
     pub separate: bool,
     /// How soft the join to the body is, in voxels.
     pub blend: f32,
-    /// How far off the surface it is held. See [`LIFT_RANGE`].
+    /// How far off the surface it is held. See [`LIFT_SPEC`].
     pub lift: f32,
     /// What is at each end of a cable.
     pub start: End,
@@ -744,23 +742,15 @@ impl Hani {
             }
             AddMessage::SeparateToggled(separate) => state.separate = separate,
             AddMessage::BlendChanged(voxels) => {
-                state.blend = if voxels.is_nan() { 0.0 } else { voxels.clamp(0.0, MOST_BLEND) };
+                state.blend = BLEND_SPEC.held(voxels);
             }
             AddMessage::LiftChanged(lift) => {
-                state.lift = if lift.is_nan() {
-                    0.0
-                } else {
-                    lift.clamp(*LIFT_RANGE.start(), *LIFT_RANGE.end())
-                };
+                state.lift = LIFT_SPEC.held(lift);
             }
             AddMessage::StartChosen(end) => state.start = end,
             AddMessage::EndChosen(end) => state.end = end,
             AddMessage::SagChanged(sag) => {
-                state.sag = if sag.is_nan() {
-                    0.0
-                } else {
-                    sag.clamp(*SAG_RANGE.start(), *SAG_RANGE.end())
-                };
+                state.sag = SAG_SPEC.held(sag);
             }
         }
         // The picture of which way up it goes on. See `app/insert_turn.rs`.
@@ -1747,10 +1737,12 @@ mod tests {
         let spent = tally::spent();
         let each = |time: std::time::Duration| time.as_secs_f64() * 1000.0 / f64::from(moves);
         format!(
-            "copying {:.1}, visiting {:.1}, scanning {:.1}",
+            "planning {:.1}, copying {:.1}, visiting {:.1}, scanning {:.1}, marking {:.1}",
+            each(spent.planning),
             each(spent.copying),
             each(spent.visiting.iter().sum()),
             each(spent.scanning),
+            each(spent.marking),
         )
     }
 
@@ -2862,17 +2854,19 @@ mod tests {
             app.control = false;
             app
         };
-        let (plain, narrow, wide) = (with(0.0, false), with(2.0, false), with(MOST_BLEND, false));
+        let (plain, narrow, wide) =
+            (with(0.0, false), with(2.0, false), with(BLEND_SPEC.most(), false));
         let (plain_count, narrow_count, wide_count) =
             (solid_voxels(&plain), solid_voxels(&narrow), solid_voxels(&wide));
         assert!(
             narrow_count > plain_count && wide_count > narrow_count,
-            "inside: {plain_count} joined plainly, {narrow_count} over 2, {wide_count} over {MOST_BLEND}"
+            "inside: {plain_count} joined plainly, {narrow_count} over 2, {wide_count} over {}",
+            BLEND_SPEC.most()
         );
         // The same drag that went straight there.
         let mut straight = app();
         choose(&mut straight, Insert::Shape(Form::Ball));
-        set(&mut straight, AddMessage::BlendChanged(MOST_BLEND));
+        set(&mut straight, AddMessage::BlendChanged(BLEND_SPEC.most()));
         drag(&mut straight, MIDDLE, MIDDLE + Vec2::new(40.0, 0.0));
         assert!(
             same_field(&straight, &wide),
@@ -2881,11 +2875,11 @@ mod tests {
 
         // One undo takes the join off the body in hand, leaving the shape
         // placed beside it. See `app/placed.rs`.
-        let mut undone = with(MOST_BLEND, false);
+        let mut undone = with(BLEND_SPEC.most(), false);
         update(&mut undone, Message::Undo);
         assert!(same_field(&undone, &app()), "a shape and its wide join were not one undo");
 
-        let (cut, cut_wide) = (with(0.0, true), with(MOST_BLEND, true));
+        let (cut, cut_wide) = (with(0.0, true), with(BLEND_SPEC.most(), true));
         assert!(
             solid_voxels(&cut_wide) < solid_voxels(&cut),
             "a socket with a wide join is no rounder at the rim"
@@ -3295,7 +3289,7 @@ mod tests {
         set(&mut app, AddMessage::LiftChanged(-99.0));
         set(&mut app, AddMessage::SagChanged(99.0));
         let state = &app.inserts;
-        assert_eq!((state.blend, state.lift, state.sag), (MOST_BLEND, -1.0, 1.0));
+        assert_eq!((state.blend, state.lift, state.sag), (BLEND_SPEC.most(), -1.0, 1.0));
         // Not a number is nothing.
         set(&mut app, AddMessage::BlendChanged(f32::NAN));
         set(&mut app, AddMessage::LiftChanged(f32::NAN));

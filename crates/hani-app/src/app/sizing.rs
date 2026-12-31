@@ -17,6 +17,7 @@
 //! greyed or missing number is what says so, and there is no status line
 //! for a key that did nothing.
 
+use crate::ui::Spec;
 use glam::Vec2;
 
 use super::takes::{Moved, Weighs};
@@ -107,9 +108,9 @@ impl Hani {
         }
     }
 
-    /// The number the gesture held moves now, and how far it may go: the
+    /// The number the gesture held moves now, and what it can be: the
     /// first key's that the tool in hand takes.
-    fn sizing_moves(&self) -> Option<(Moved, std::ops::RangeInclusive<f32>)> {
+    fn sizing_moves(&self) -> Option<(Moved, Spec)> {
         let sizing = self.sizing?;
         let takes = self.takes();
         [Some(sizing.first), sizing.second].into_iter().flatten().find_map(|what| takes.drags(what))
@@ -143,7 +144,7 @@ impl Hani {
             return false;
         };
         let last = std::mem::replace(&mut sizing.at, to);
-        let Some((moved, range)) = moves else {
+        let Some((moved, spec)) = moves else {
             sizing.anchor = None;
             self.sizing = Some(sizing);
             return false;
@@ -163,7 +164,7 @@ impl Hani {
         // The pointer's moves let what is owed wait, and this one changes
         // the brush it is laid with. See `app/rows.rs`.
         self.finish_owed_rows();
-        self.set_sized(moved, value.clamp(*range.start(), *range.end()));
+        self.set_sized(moved, spec.held(value));
         sizing.anchor = Some(Anchor { left_at: self.sized(moved), ..anchor });
         self.sizing = Some(sizing);
         true
@@ -172,11 +173,8 @@ impl Hani {
     /// `[` or `]`: the radius times `factor`, where the tool in hand takes
     /// the keys.
     pub(super) fn radius_stepped(&mut self, factor: f32) {
-        if let Some(range) = self.takes().steps_radius() {
-            self.set_sized(
-                Moved::Radius,
-                (self.brush.radius * factor).clamp(*range.start(), *range.end()),
-            );
+        if let Some(spec) = self.takes().steps_radius() {
+            self.set_sized(Moved::Radius, spec.held(self.brush.radius * factor));
         }
     }
 

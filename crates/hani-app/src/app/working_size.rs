@@ -302,7 +302,7 @@ impl Hani {
         self.explode.rescale(factor);
         // The brush is in millimetres, so without this a resize leaves it the
         // wrong size relative to the model it is about to be used on.
-        self.brush.radius = (self.brush.radius * factor).clamp(MIN_RADIUS_MM, self.max_radius());
+        self.brush.radius = self.radius_spec().held(self.brush.radius * factor);
         // And every other tool's size, kept while it is not in hand
         // (`app/tool_own.rs`).
         self.sizes_kept(|radius| radius * factor);

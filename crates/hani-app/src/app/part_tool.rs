@@ -29,6 +29,7 @@
 //! PARTING KEYS on Print's Export tab. Its numbers, which keep a draft,
 //! are here alone and not on the bar (issue 348).
 
+use crate::ui::Spec;
 use iced::widget::{button, column, pick_list, text};
 use iced::{Element, Length};
 
@@ -36,6 +37,11 @@ use super::folds::Panel;
 use super::{Hani, Tool};
 use crate::message::{KeySetting, Message, PanelSection};
 use crate::theme;
+
+/// How wide a key is, how far it goes in and how loosely it fits.
+pub(super) const KEY_RADIUS_SPEC: Spec = Spec::millimetres(0.5..=6.0);
+pub(super) const KEY_DEPTH_SPEC: Spec = Spec::millimetres(0.5..=8.0);
+pub(super) const KEY_CLEARANCE_SPEC: Spec = Spec::millimetres(0.0..=0.6);
 
 /// What a left drag of the cut or of Part does when the button comes up,
 /// settled at the press by the tool in hand then, and carried in the drag.
@@ -144,18 +150,17 @@ impl Hani {
                 "key.radius",
                 "Radius",
                 key.radius_mm,
-                0.5..=6.0,
+                KEY_RADIUS_SPEC,
                 |mm| { Message::KeySettingChanged(KeySetting::Radius(mm)) }
-            )
-            .step(0.1)
-            .shown(format!("{:.1}", key.radius_mm))
-            .unit(" mm"),
-            crate::ui::number(&self.drafts, "key.depth", "Depth", key.depth_mm, 0.5..=8.0, |mm| {
-                Message::KeySettingChanged(KeySetting::Depth(mm))
-            })
-            .step(0.1)
-            .shown(format!("{:.1}", key.depth_mm))
-            .unit(" mm"),
+            ),
+            crate::ui::number(
+                &self.drafts,
+                "key.depth",
+                "Depth",
+                key.depth_mm,
+                KEY_DEPTH_SPEC,
+                |mm| { Message::KeySettingChanged(KeySetting::Depth(mm)) }
+            ),
             // The one that belongs to the machine. About 0.2 for filament and
             // under 0.1 for resin; a test print is the only real answer.
             crate::ui::number(
@@ -163,12 +168,9 @@ impl Hani {
                 "key.clearance",
                 "Clearance a side",
                 key.clearance_mm,
-                0.0..=0.6,
+                KEY_CLEARANCE_SPEC,
                 |mm| { Message::KeySettingChanged(KeySetting::Clearance(mm)) }
-            )
-            .step(0.05)
-            .shown(format!("{:.2}", key.clearance_mm))
-            .unit(" mm"),
+            ),
             // The real answer: a plate of sockets at six clearances and a
             // peg, to print and try. See `app/fit_test.rs`.
             crate::ui::tip(

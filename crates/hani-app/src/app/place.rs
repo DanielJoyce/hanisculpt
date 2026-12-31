@@ -29,7 +29,7 @@ use iced::widget::{button, column, row, text};
 
 use hani_core::solid::End;
 
-use super::adding::{Insert, LIFT_RANGE, MOST_BLEND, SAG_RANGE, SOFT_JOIN_TIP};
+use super::adding::{BLEND_SPEC, Insert, LIFT_SPEC, SAG_SPEC, SOFT_JOIN_TIP};
 use super::folds::Panel;
 use super::{Hani, Tool};
 use crate::message::{AddMessage, Message, PanelSection};
@@ -129,15 +129,9 @@ impl Hani {
                     "add.sag",
                     "Sag, of its span",
                     state.sag,
-                    SAG_RANGE,
+                    SAG_SPEC,
                     move |sag| changed(AddMessage::SagChanged(sag)),
                 )
-                .step(0.02)
-                .shown(if state.sag > 0.0 {
-                    format!("{:.2}", state.sag)
-                } else {
-                    "none".to_string()
-                })
                 .into(),
             );
         }
@@ -158,36 +152,28 @@ impl Hani {
             return Vec::new();
         }
         let voxel_size = self.doc.voxel_size();
+        let join = crate::ui::number(
+            &self.drafts,
+            "add.blend",
+            "Soft join",
+            // In the millimetres it is shown in: kept in voxels, it took
+            // "0.40 mm" typed for 0.40 of a voxel.
+            state.blend * voxel_size,
+            BLEND_SPEC.scaled(voxel_size).unit(" mm"),
+            move |mm| Message::Add(AddMessage::BlendChanged(mm / voxel_size)),
+        );
+        // A body of its own joins nothing.
+        let join = if state.separate { join.shown("none") } else { join };
         vec![
-            crate::ui::number(
-                &self.drafts,
-                "add.blend",
-                "Soft join",
-                // In the millimetres it is shown in: kept in voxels, it took
-                // "0.40 mm" typed for 0.40 of a voxel.
-                state.blend * voxel_size,
-                0.0..=MOST_BLEND * voxel_size,
-                move |mm| Message::Add(AddMessage::BlendChanged(mm / voxel_size)),
-            )
-            .step(0.25 * voxel_size)
-            .shown(if state.separate || state.blend <= 0.0 {
-                "none".to_string()
-            } else {
-                format!("{:.2}", state.blend * voxel_size)
-            })
-            .unit(" mm")
-            .tip(SOFT_JOIN_TIP)
-            .into(),
+            join.tip(SOFT_JOIN_TIP).into(),
             crate::ui::number(
                 &self.drafts,
                 "add.lift",
                 "Held off",
                 state.lift,
-                LIFT_RANGE,
+                LIFT_SPEC,
                 |lift| Message::Add(AddMessage::LiftChanged(lift)),
             )
-            .step(0.05)
-            .shown(format!("{:+.2}", state.lift))
             .tip(if what.is_cable() {
                 "How far above the surface it is held, or below it, as a share of its radius"
             } else {

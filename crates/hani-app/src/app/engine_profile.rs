@@ -172,6 +172,21 @@ struct Spending {
     longest_was: String,
     longest_parts: tally::Spent,
     uploaded: Uploaded,
+    /// Each frame of [`Meter::lays`] that laid stamps, by itself.
+    each: Vec<Stamped>,
+}
+
+/// What one frame of a stroke did that laid stamps.
+struct Stamped {
+    stamps: u32,
+    took: Duration,
+    parts: tally::Spent,
+    visited: u64,
+    /// Voxels, and the bricks they are in.
+    changed: (u64, u64),
+    copied_bytes: u64,
+    marked: u64,
+    differently: u64,
 }
 
 /// What putting the meshes in the renderer's buffers came to.
@@ -329,12 +344,7 @@ impl Meter {
         let spending = &mut self.spending;
         spending.messages += 1;
         spending.whole += took;
-        spending.parts.copying += parts.copying;
-        for (all, grid) in spending.parts.visiting.iter_mut().zip(parts.visiting) {
-            *all += grid;
-        }
-        spending.parts.scanning += parts.scanning;
-        spending.parts.meshing += parts.meshing;
+        spending.parts += parts;
         if took > spending.longest {
             spending.longest = took;
             spending.longest_was = what.chars().take(40).collect();
@@ -401,6 +411,50 @@ impl Meter {
         self.say(app, Message::Frame);
         while app.rows_owed() {
             self.say(app, Message::Frame);
+        }
+    }
+}
+
+impl Meter {
+    /// A drag as [`Meter::drags`] makes it, with a move and its frame taken as
+    /// one, and what each that laid stamps came to kept by itself.
+    fn lays(&mut self, app: &mut Hani, points: &[Vector]) {
+        let size = SIZE;
+        let button = PointerButton::Left;
+        update(app, Message::Pointer(PointerEvent::Moved { position: points[0], size }));
+        update(app, Message::Frame);
+        self.reads(app);
+        self.lays_one(app, PointerEvent::Pressed { button, position: points[0], size });
+        for position in &points[1..] {
+            self.lays_one(app, PointerEvent::Moved { position: *position, size });
+        }
+        update(app, Message::Pointer(PointerEvent::Released { button }));
+        update(app, Message::Frame);
+        while app.rows_owed() {
+            update(app, Message::Frame);
+        }
+    }
+
+    fn lays_one(&mut self, app: &mut Hani, event: PointerEvent) {
+        let had = std::mem::take(&mut self.spending);
+        self.does(app, "a stamp", |app| {
+            update(app, Message::Pointer(event));
+            update(app, Message::Frame);
+        });
+        let one = std::mem::replace(&mut self.spending, had);
+        // A Move is dragged and not stamped, and its press only locks.
+        let stamps = app.phases.last().stamps;
+        if stamps > 0 {
+            self.spending.each.push(Stamped {
+                stamps,
+                took: one.whole,
+                parts: one.parts,
+                visited: one.visited.iter().sum(),
+                changed: (one.changed.all_voxels(), one.changed.bricks),
+                copied_bytes: one.copied_bytes,
+                marked: one.marked,
+                differently: one.drawn_differently,
+            });
         }
     }
 }
@@ -905,8 +959,7 @@ fn ms(time: Duration) -> f64 {
 
 /// What is left of `whole` once its parts are taken out of it.
 fn rest_of(whole: Duration, parts: &tally::Spent) -> Duration {
-    let visiting: Duration = parts.visiting.iter().sum();
-    whole.saturating_sub(parts.copying + visiting + parts.scanning + parts.meshing)
+    whole.saturating_sub(parts.all())
 }
 
 /// What the common operations copy, visit, mark and mesh, beside what they
@@ -970,24 +1023,26 @@ fn what_the_operations_count() {
 fn what_the_operations_take() {
     tally::clock(true);
     println!(
-        "| Operation | Whole, ms | Copying | Visiting the field | the mask | the paint | Scanning \
-         | Meshing | The rest | Longest message | Upload | until done | Blocks | with a surface \
-         | most at once | MB |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+        "| Operation | Whole, ms | Planning | Copying | Visiting the field | the mask | the paint \
+         | Scanning | Marking | Meshing | The rest | Longest message | Upload | until done | Blocks | with a surface \
+         | most at once | MB |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     );
     for operation in operations() {
         let spent = operation.played(Meter::timing_with_uploads);
         let parts = spent.parts;
         let [field, mask, paint] = parts.visiting;
         println!(
-            "| {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} \
+            "| {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} \
              | {:.1} | {:.1} | {} | {} | {} | {:.1} |",
             operation.name,
             ms(spent.whole),
+            ms(parts.planning),
             ms(parts.copying),
             ms(field),
             ms(mask),
             ms(paint),
             ms(parts.scanning),
+            ms(parts.marking),
             ms(parts.meshing),
             ms(rest_of(spent.whole, &parts)),
             ms(spent.longest),
@@ -1000,16 +1055,166 @@ fn what_the_operations_take() {
         );
         let longest = &spent.longest_parts;
         eprintln!(
-            "    {}: {} blocks handed on; the longest was {}, copying {:.1}, visiting {:.1?}, scanning {:.1}, meshing {:.1}, the rest {:.1}",
+            "    {}: {} blocks handed on; the longest was {}, planning {:.1}, copying {:.1}, visiting {:.1?}, scanning {:.1}, marking {:.1}, meshing {:.1}, the rest {:.1}",
             operation.name,
             spent.uploaded.handed_on,
             spent.longest_was,
+            ms(longest.planning),
             ms(longest.copying),
             longest.visiting.map(ms),
             ms(longest.scanning),
+            ms(longest.marking),
             ms(longest.meshing),
             ms(rest_of(spent.longest, longest)),
         );
+    }
+    tally::clock(false);
+}
+
+/// What takes a brush in hand at a radius in millimetres.
+type TakenUp = fn(&mut Hani, f32);
+
+/// The strokes of [`what_a_stamp_costs`]: each brush at 12, 48 and 100 voxels,
+/// on the bare ball, and Draw on the ball painted and masked.
+fn stamped() -> Vec<(String, bool, TakenUp, f32)> {
+    let kinds: [(&str, bool, TakenUp); 9] = [
+        ("Draw", false, |app, mm| take_up(app, BrushKind::Draw, Some(mm))),
+        ("Clay", false, |app, mm| take_up(app, BrushKind::Clay, Some(mm))),
+        ("Ridge, a push and a gather", false, |app, mm| preset_taken_up(app, "Ridge", mm)),
+        ("Clay strips, a layer", false, |app, mm| preset_taken_up(app, "Clay strips", mm)),
+        ("Move", false, |app, mm| take_up(app, BrushKind::Move, Some(mm))),
+        ("Smooth", false, |app, mm| take_up(app, BrushKind::Smooth, Some(mm))),
+        ("Mask", false, |app, mm| {
+            update(app, Message::ToolChanged(Tool::Mask));
+            update(app, Message::BrushRadiusChanged(mm));
+            update(app, Message::Frame);
+        }),
+        ("Paint, loaded", false, |app, mm| {
+            update(app, Message::Painting(PaintingMessage::Colour([0, 0, 200])));
+            take_up(app, BrushKind::Paint, Some(mm));
+        }),
+        ("Draw, painted and masked", true, |app, mm| take_up(app, BrushKind::Draw, Some(mm))),
+    ];
+    let mut strokes = Vec::new();
+    for (name, dressed, ready) in kinds {
+        for voxels in [12.0, 48.0, 100.0] {
+            strokes.push((format!("{name}, {voxels}"), dressed, ready, voxels));
+        }
+    }
+    strokes.push((
+        "Rivet row, 62".to_string(),
+        false,
+        |app, mm| preset_taken_up(app, "Rivet row", mm),
+        62.0,
+    ));
+    strokes
+}
+
+fn preset_taken_up(app: &mut Hani, name: &str, radius_mm: f32) {
+    let palette = app.studio.presets.palette();
+    let at = palette.iter().position(|(preset, _)| preset.name == name).expect("a brush of it");
+    update(app, Message::Studio(crate::message::StudioMessage::PresetChosen(at)));
+    update(app, Message::BrushRadiusChanged(radius_mm));
+    update(app, Message::Frame);
+}
+
+/// What a stamp costs by its size, from 12 voxels to the largest there is: its
+/// counts, and then its time by its parts, of a stroke's first stamp, of the
+/// middle one of the others and of the worst of them (issue 589). Run alone:
+///
+/// ```text
+/// cargo test --release -p hani-app -- --ignored --nocapture what_a_stamp_costs
+/// ```
+///
+/// `HANI_STAMPS=Draw` plays those whose name has that in it.
+#[test]
+#[ignore = "a measurement, not a test"]
+fn what_a_stamp_costs() {
+    let wanted = std::env::var("HANI_STAMPS").unwrap_or_default();
+    let played = |meter: fn(&Hani) -> Meter, times: usize| {
+        let wanted = wanted.clone();
+        let strokes = stamped().into_iter().filter(move |(name, ..)| name.contains(&wanted));
+        strokes.map(move |(name, dressed, ready, voxels)| {
+            let strokes = (0..times)
+                .map(|_| {
+                    let mut app = if dressed { model(FINE, true) } else { app() };
+                    if !dressed {
+                        resampled_to(&mut app, FINE);
+                        app.viewport_size = Vec2::new(SIZE.x, SIZE.y);
+                    }
+                    ready(&mut app, voxels * FINE);
+                    meshed_whole(&mut app);
+                    let mut meter = meter(&app);
+                    // A row's stamps lie a stamp apart: it wants the longer way.
+                    let row = name.starts_with("Rivet row");
+                    let path = if row { round_the_middle() } else { across_the_edge() };
+                    meter.lays(&mut app, &path);
+                    assert!(meter.spending.each.len() > 2, "{name}: {}", app.status);
+                    meter.spending.each
+                })
+                .collect::<Vec<_>>();
+            (name, strokes)
+        })
+    };
+
+    tally::count_everywhere(true);
+    println!(
+        "| Stamp | Which | Visited, K | Changed, K | Bricks changed | marked | drawn differently \
+         | Copied, MB |\n|---|---|---:|---:|---:|---:|---:|---:|"
+    );
+    for (name, strokes) in played(Meter::counting, 1) {
+        let mut stamps = strokes.into_iter().next().expect("one stroke");
+        let first = stamps.remove(0);
+        stamps.sort_by_key(|stamp| stamp.visited);
+        for (which, stamp) in [("first", &first), ("middle", &stamps[stamps.len() / 2])] {
+            println!(
+                "| {name} | {which} | {:.0} | {:.0} | {} | {} | {} | {:.1} |",
+                stamp.visited as f64 / 1.0e3,
+                stamp.changed.0 as f64 / 1.0e3,
+                stamp.changed.1,
+                stamp.marked,
+                stamp.differently,
+                millions(stamp.copied_bytes),
+            );
+        }
+    }
+    tally::count_everywhere(false);
+
+    tally::clock(true);
+    println!(
+        "\n| Stamp | Which | Whole, ms | Planning | Copying | Visiting | Scanning | Marking \
+         | Meshing | The rest | Stamps |\n|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+    );
+    for (name, strokes) in played(Meter::timing, 5) {
+        let (mut first, mut later) = (Vec::new(), Vec::new());
+        for stroke in strokes {
+            for (at, stamp) in stroke.into_iter().enumerate() {
+                if at == 0 { first.push(stamp) } else { later.push(stamp) }
+            }
+        }
+        first.sort_by_key(|stamp| stamp.took);
+        later.sort_by_key(|stamp| stamp.took);
+        let rows = [
+            ("first", &first[first.len() / 2]),
+            ("middle", &later[later.len() / 2]),
+            ("worst", &later[later.len() - 1]),
+        ];
+        for (which, stamp) in rows {
+            let parts = &stamp.parts;
+            println!(
+                "| {name} | {which} | {:.1} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} \
+                 | {:.2} | {} |",
+                ms(stamp.took),
+                ms(parts.planning),
+                ms(parts.copying),
+                ms(parts.visiting.iter().sum()),
+                ms(parts.scanning),
+                ms(parts.marking),
+                ms(parts.meshing),
+                ms(rest_of(stamp.took, parts)),
+                stamp.stamps,
+            );
+        }
     }
     tally::clock(false);
 }

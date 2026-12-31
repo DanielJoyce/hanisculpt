@@ -296,9 +296,9 @@ fn a_single_stamp_reads_no_strength_and_no_radius() {
     };
     let light = dragged(true, 0.2, 2.0);
     assert!(!same_field(&light, &app()), "the stamp laid nothing");
-    assert!(same_field(&light, &dragged(true, 0.9, 2.0)), "the stamp read the strength");
+    assert!(same_field(&light, &dragged(true, 0.7, 2.0)), "the stamp read the strength");
     assert!(same_field(&light, &dragged(true, 0.2, 4.0)), "the stamp read the radius");
-    assert!(!same_field(&dragged(false, 0.2, 2.0), &dragged(false, 0.9, 2.0)), "blind to strength");
+    assert!(!same_field(&dragged(false, 0.2, 2.0), &dragged(false, 0.7, 2.0)), "blind to strength");
     assert!(!same_field(&dragged(false, 0.2, 2.0), &dragged(false, 0.2, 4.0)), "blind to radius");
 }
 

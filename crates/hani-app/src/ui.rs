@@ -88,7 +88,6 @@
 //! no form without one (issue 443).
 
 use std::collections::BTreeMap;
-use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use iced::widget::{
@@ -110,7 +109,10 @@ mod entry;
 // A press anywhere but on a card that is up. See `ui/presses.rs`.
 pub mod presses;
 
+pub mod spec;
+
 pub use drafts::{Draft, Drafts, Field, Surface};
+pub use spec::Spec;
 
 /// What the numbers whose slider is held owe when it is let go, by field: the
 /// `on_release` of each. See [`Release`].
@@ -1060,10 +1062,8 @@ pub struct Number<'a> {
     field: Field,
     label: String,
     value: f32,
-    range: RangeInclusive<f32>,
-    step: f32,
+    spec: Spec,
     shown: Option<String>,
-    unit: Unit,
     trailing: Option<Element<'a, Message>>,
     on_release: Option<Message>,
     tip: Option<&'static str>,
@@ -1073,13 +1073,14 @@ pub struct Number<'a> {
     on_change: Rc<dyn Fn(f32) -> Message + 'a>,
 }
 
-/// Start a [`Number`].
+/// Start a [`Number`]. What it can be, its step, its unit and how it is
+/// written are its [`Spec`]'s, and no view's.
 pub fn number<'a>(
     drafts: &'a Drafts,
     key: impl Into<Field>,
     label: impl Into<String>,
     value: f32,
-    range: RangeInclusive<f32>,
+    spec: Spec,
     on_change: impl Fn(f32) -> Message + 'a,
 ) -> Number<'a> {
     Number {
@@ -1087,10 +1088,8 @@ pub fn number<'a>(
         field: key.into().on(drafts.surface()),
         label: label.into(),
         value,
-        range,
-        step: 0.01,
+        spec,
         shown: None,
-        unit: Unit::NONE,
         trailing: None,
         on_release: None,
         tip: None,
@@ -1102,39 +1101,10 @@ pub fn number<'a>(
 }
 
 impl<'a> Number<'a> {
-    /// The slider's step. Typing is not held to it.
-    pub fn step(mut self, step: f32) -> Self {
-        self.step = step;
-        self
-    }
-
-    /// How the value is written in its field, without its unit
-    /// ([`Number::unit`]), or a word for it. Two places of decimals if this
-    /// is not given.
+    /// What its field shows in place of the value as its [`Spec`] writes it:
+    /// a word where something else sets it aside.
     pub fn shown(mut self, shown: impl Into<String>) -> Self {
         self.shown = Some(shown.into());
-        self
-    }
-
-    /// The unit the field shows after the number and reads after one typed,
-    /// with the space before it if it has one: `" mm"`, `"%"`.
-    pub fn unit(mut self, after: &'static str) -> Self {
-        self.unit = Unit { after, ..Unit::NONE };
-        self
-    }
-
-    /// A number of times, shown as `x 1.50`, and read with the sign or
-    /// without.
-    pub fn times(mut self) -> Self {
-        self.unit = Unit { before: "x ", ..Unit::NONE };
-        self
-    }
-
-    /// A share of one, shown and read in hundredths, to the whole one: 0.5
-    /// is `50%`, and "50" typed is 0.5.
-    pub fn percent(mut self) -> Self {
-        self.unit = Unit::PERCENT;
-        self.shown = Some(format!("{:.0}", self.value * Unit::PERCENT.per));
         self
     }
 
@@ -1212,8 +1182,8 @@ impl Number<'_> {
         let typed = self.drafts.over(self.field, self.value);
         entered(
             self.field,
-            typed.and_then(|typed| parse_number(typed, self.unit)),
-            &self.range,
+            typed.and_then(|typed| parse_number(typed, self.spec.read_by())),
+            &self.spec,
             &*self.on_change,
             self.on_release.as_ref(),
         )
@@ -1225,7 +1195,7 @@ impl Number<'_> {
 fn entered(
     field: Field,
     typed: Option<f32>,
-    range: &RangeInclusive<f32>,
+    spec: &Spec,
     on_change: &dyn Fn(f32) -> Message,
     on_release: Option<&Message>,
 ) -> Message {
@@ -1236,19 +1206,18 @@ fn entered(
         Some(released) => Release::Now(Box::new(released.clone())),
         None => Release::Nothing,
     };
-    let carried = on_change(typed.clamp(*range.start(), *range.end()));
+    let carried = on_change(spec.held(typed));
     Message::FieldSet(field, Box::new(carried), release)
 }
 
-/// A number as it was made an element: its draft key, the range its slider
-/// spans, whether it was greyed and what it says on hover. Only in a test
-/// build.
+/// A number as it was made an element: its draft key, its spec, whether it
+/// was greyed and what it says on hover. Only in a test build.
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Drawn {
     pub(crate) key: &'static str,
     pub(crate) field: Field,
-    pub(crate) range: RangeInclusive<f32>,
+    pub(crate) spec: Spec,
     pub(crate) greyed: bool,
     pub(crate) said: Option<&'static str>,
 }
@@ -1278,7 +1247,7 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             drawn.borrow_mut().push(Drawn {
                 key: number.field.name,
                 field: number.field,
-                range: number.range.clone(),
+                spec: number.spec,
                 greyed: number.greyed.is_some(),
                 said: number.greyed.or(number.tip),
             })
@@ -1288,10 +1257,8 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             field: at,
             label,
             value,
-            range,
-            step,
+            spec,
             shown,
-            unit,
             trailing,
             on_release,
             tip: hover,
@@ -1300,6 +1267,7 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             greyed,
             on_change,
         } = number;
+        let (range, unit) = (spec.range(), spec.read_by());
         let why = greyed;
         let greyed = why.is_some();
         // A live number's tip is on its label, clear of the field and the
@@ -1310,14 +1278,17 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             Some(why) => tip(number, why),
             None => number,
         };
-        let shown = shown.unwrap_or_else(|| format!("{value:.2}"));
+        let shown = shown.unwrap_or_else(|| spec.written(value));
         // A word in the place of a number ("none") has no unit.
         let shown = match parse_number(&shown, Unit::NONE) {
             Some(_) => format!("{}{shown}{}", unit.before, unit.after),
             None => shown,
         };
         #[cfg(test)]
-        tests::reads_back(at.name, &shown, unit, value);
+        {
+            tests::reads_back(at.name, &shown, unit, value);
+            spec::tests::goes_by_its_quantity(at.name, &spec);
+        }
         let draft = drafts.over(at, value).filter(|_| !greyed);
         if draft.is_some() {
             drafts.drew(at);
@@ -1333,13 +1304,13 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             field.into()
         } else {
             let held = draft.map(str::to_string);
-            let (range, release) = (range.clone(), on_release.clone());
+            let release = on_release.clone();
             let on_change = Rc::clone(&on_change);
             let field =
                 field.on_input(move |typed| Message::FieldEdited(at, Draft { typed, over: value }));
             entry::Entry::new(field, at, held, move |typed| {
                 let typed = typed.and_then(|typed| parse_number(typed, unit));
-                entered(at, typed, &range, &*on_change, release.as_ref())
+                entered(at, typed, &spec, &*on_change, release.as_ref())
             })
             .into()
         };
@@ -1374,7 +1345,7 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             let mut slide = slider(range, value, move |moved| {
                 Message::FieldSet(at, Box::new(on_change(moved)), owed())
             })
-            .step(step)
+            .step(spec.by())
             .width(length);
             if held {
                 slide = slide.on_release(Message::FieldReleased(at));
@@ -2136,10 +2107,9 @@ pub(crate) mod tests {
     /// lets the draft go and sends nothing else.
     #[test]
     fn a_typed_number_is_what_the_slider_would_send() {
+        let spec = Spec::millimetres(0.5..=20.0);
         let carried = |drafts: &Drafts| {
-            let number =
-                number(drafts, "k", "Radius", 1.0, 0.5..=20.0, Message::BrushRadiusChanged)
-                    .unit(" mm");
+            let number = number(drafts, "k", "Radius", 1.0, spec, Message::BrushRadiusChanged);
             match number.submitted() {
                 Message::FieldSet(_, carried, Release::Nothing) => format!("{carried:?}"),
                 other => panic!("not a FieldSet under its own key, owing nothing: {other:?}"),
@@ -2162,8 +2132,9 @@ pub(crate) mod tests {
     /// something (issue 425).
     #[test]
     fn an_entered_number_is_let_go_of() {
+        let spec = Spec::share(0.0..=1.0);
         let released = |drafts: &Drafts| {
-            let number = number(drafts, "k", "Amount", 0.0, 0.0..=1.0, Message::MaskAmountChanged)
+            let number = number(drafts, "k", "Amount", 0.0, spec, Message::MaskAmountChanged)
                 .on_release(Message::MaskAmountReleased);
             match number.submitted() {
                 Message::FieldSet(_, carried, release) => {

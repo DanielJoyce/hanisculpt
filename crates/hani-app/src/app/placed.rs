@@ -71,7 +71,7 @@
 //! tests' drags past the horizon built several at a time until this
 //! machine's kernel killed one for memory.
 
-use hani_core::combine::{BoolOp, BoolState, MOST_BLEND_HALVES};
+use hani_core::combine::{BoolOp, BoolState};
 use hani_core::{Change, Entry, NodeId, Volume};
 
 use super::set_down::Goes;
@@ -153,7 +153,7 @@ impl Hani {
                 .set_bool_state(folder, BoolState { combines: true, op: BoolOp::Add, blend: 0 }),
         );
         let op = if cut { BoolOp::Cut } else { BoolOp::Add };
-        let blend = (blend * 2.0).round().clamp(0.0, f32::from(MOST_BLEND_HALVES)) as u8;
+        let blend = super::booleans::in_halves(blend);
         changes.extend(self.doc.set_bool_state(id, BoolState { combines: false, op, blend }));
         // **A cut is made at once.** Placed, a cutter is drawn see-through
         // over the hole it makes until the next press or another brush

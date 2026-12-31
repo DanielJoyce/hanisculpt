@@ -17,6 +17,7 @@
 //! is on the update thread, like an export, and like an export it should move
 //! to a task. It is owed.
 
+use crate::ui::Spec;
 use web_time::Instant;
 
 use hani_core::form::{FormError, level_for};
@@ -30,9 +31,9 @@ use crate::message::{FormMessage, Message};
 use crate::theme;
 
 /// The sliders' ranges, which are also what a setting is clamped to.
-pub(super) const DETAIL_RANGE: std::ops::RangeInclusive<f32> = 0.2..=10.0;
-pub(super) const AMOUNT_RANGE: std::ops::RangeInclusive<f32> = -5.0..=5.0;
-pub(super) const GAIN_RANGE: std::ops::RangeInclusive<f32> = 0.0..=3.0;
+pub(super) const DETAIL_SPEC: Spec = Spec::millimetres(0.2..=10.0);
+pub(super) const AMOUNT_SPEC: Spec = Spec::millimetres(-5.0..=5.0).signed();
+pub(super) const GAIN_SPEC: Spec = Spec::times(0.0..=3.0);
 
 /// What the application remembers for the form tools.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,11 +53,6 @@ impl Default for FormState {
     }
 }
 
-/// Into a slider's range, with a NaN sent to the bottom of it.
-fn clamped(value: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
-    if value.is_nan() { *range.start() } else { value.clamp(*range.start(), *range.end()) }
-}
-
 /// Which of the two tools.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Reshape {
@@ -68,10 +64,10 @@ impl Hani {
     pub(super) fn form_changed(&mut self, message: FormMessage) {
         match message {
             FormMessage::DetailSizeChanged(mm) => {
-                self.form.detail_mm = clamped(mm, DETAIL_RANGE);
+                self.form.detail_mm = DETAIL_SPEC.held(mm);
             }
-            FormMessage::AmountChanged(mm) => self.form.amount_mm = clamped(mm, AMOUNT_RANGE),
-            FormMessage::GainChanged(gain) => self.form.gain = clamped(gain, GAIN_RANGE),
+            FormMessage::AmountChanged(mm) => self.form.amount_mm = AMOUNT_SPEC.held(mm),
+            FormMessage::GainChanged(gain) => self.form.gain = GAIN_SPEC.held(gain),
             FormMessage::BulkApplied => self.reshape(Reshape::Bulk),
             FormMessage::DetailGainApplied => self.reshape(Reshape::DetailGain),
         }
@@ -173,35 +169,26 @@ impl Hani {
                 "form.detail",
                 "Detail is finer than",
                 form.detail_mm,
-                DETAIL_RANGE,
+                DETAIL_SPEC,
                 move |mm| changed(FormMessage::DetailSizeChanged(mm)),
-            )
-            .step(0.1)
-            .shown(format!("{:.1}", form.detail_mm))
-            .unit(" mm"),
+            ),
             crate::ui::number(
                 &self.drafts,
                 "form.bulk",
                 "Bulk",
                 form.amount_mm,
-                AMOUNT_RANGE,
+                AMOUNT_SPEC,
                 move |mm| changed(FormMessage::AmountChanged(mm)),
             )
-            .step(0.05)
-            .shown(format!("{:+.2}", form.amount_mm))
-            .unit(" mm")
             .trailing(apply(FormMessage::BulkApplied)),
             crate::ui::number(
                 &self.drafts,
                 "form.gain",
                 "Detail",
                 form.gain,
-                GAIN_RANGE,
+                GAIN_SPEC,
                 move |gain| changed(FormMessage::GainChanged(gain)),
             )
-            .step(0.05)
-            .shown(format!("{:.2}", form.gain))
-            .times()
             .trailing(apply(FormMessage::DetailGainApplied)),
             // The shell, which was the last row here, heads HOLLOW AND
             // EXTRACT now (issue 270): `app/model_tab.rs`.
@@ -395,8 +382,8 @@ mod tests {
         set(&mut app, FormMessage::DetailSizeChanged(0.0));
         set(&mut app, FormMessage::AmountChanged(99.0));
         set(&mut app, FormMessage::GainChanged(-2.0));
-        assert_eq!(app.form.detail_mm, *DETAIL_RANGE.start(), "a detail size of nothing");
-        assert_eq!(app.form.amount_mm, *AMOUNT_RANGE.end());
+        assert_eq!(app.form.detail_mm, DETAIL_SPEC.least(), "a detail size of nothing");
+        assert_eq!(app.form.amount_mm, AMOUNT_SPEC.most());
         assert_eq!(app.form.gain, 0.0);
         for nan in [
             FormMessage::DetailSizeChanged(f32::NAN),
@@ -407,11 +394,7 @@ mod tests {
         }
         assert_eq!(
             app.form,
-            FormState {
-                detail_mm: *DETAIL_RANGE.start(),
-                amount_mm: *AMOUNT_RANGE.start(),
-                gain: *GAIN_RANGE.start()
-            }
+            FormState { detail_mm: DETAIL_SPEC.least(), amount_mm: 0.0, gain: GAIN_SPEC.least() }
         );
         assert!(!app.unsaved, "a setting dirtied the document");
         drop(app.form_panel());
