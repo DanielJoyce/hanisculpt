@@ -7,7 +7,8 @@
 
 use super::Hani;
 use super::test_support::{app, update};
-use crate::message::{KeySetting, Message, SpaceMouseSetting};
+use crate::message::{AutosaveMessage, KeySetting, Message, NavigationMessage, SpaceMouseSetting};
+use crate::settings::{AUTOSAVE_EVERY, AUTOSAVE_PAUSE, ORBIT_SPEED, ZOOM_SPEED};
 use crate::spacemouse::{DEADZONE_SPEC, SPEED_SPEC, STALE_SPEC};
 use crate::ui::Spec;
 
@@ -16,7 +17,7 @@ type Sent = (Spec, fn(f32) -> Message, fn(&Hani) -> f32);
 #[test]
 fn update_holds_a_number_to_its_spec() {
     let usual = crate::spacemouse::Config::default();
-    let sent: [Sent; 10] = [
+    let sent: [Sent; 14] = [
         (
             DEADZONE_SPEC,
             |v| Message::SpaceMouse(SpaceMouseSetting::Deadzone(v)),
@@ -61,6 +62,26 @@ fn update_holds_a_number_to_its_spec() {
         (super::mask_ops::THINNER_SPEC, Message::MaskThicknessChanged, |app| {
             app.mask_thickness_voxels as f32
         }),
+        (
+            super::navigation::speed_spec(&ORBIT_SPEED),
+            |v| Message::Navigation(NavigationMessage::OrbitSpeed(v)),
+            |app| app.settings.get(&ORBIT_SPEED),
+        ),
+        (
+            super::navigation::speed_spec(&ZOOM_SPEED),
+            |v| Message::Navigation(NavigationMessage::ZoomSpeed(v)),
+            |app| app.settings.get(&ZOOM_SPEED),
+        ),
+        (
+            super::autosave::every_spec(),
+            |v| Message::Autosave(AutosaveMessage::Every(v)),
+            |app| app.settings.get(&AUTOSAVE_EVERY),
+        ),
+        (
+            super::autosave::pause_spec(),
+            |v| Message::Autosave(AutosaveMessage::Pause(v)),
+            |app| app.settings.get(&AUTOSAVE_PAUSE),
+        ),
     ];
     let mut app = app();
     for (spec, message, now) in sent {

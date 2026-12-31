@@ -32,9 +32,11 @@ use crate::message::{DockWidthMessage, PaintTouch, Rail, SketchMessage, TopMenu,
 
 /// Keys with no control, which the application keeps for itself: the file,
 /// the key, and why.
-const KEPT_FOR_ITSELF: [(&str, &str, &str); 2] = [
+const KEPT_FOR_ITSELF: [(&str, &str, &str); 4] = [
     ("settings.conf", "format", "which layout the file is in"),
     ("pen.conf", "format", "the same"),
+    ("settings.conf", "window", "the window's own edge, bar and button change it"),
+    ("settings.conf", "files.folder", "each file dialog changes it"),
 ];
 
 /// A place on the screen: how it is put up, and what draws it.
@@ -161,6 +163,7 @@ const KEYS_OF_TRANSFORM: Place = Place {
     },
     view: Hani::dock,
 };
+const SIZE_PANEL: Place = Place { put_up: |_| {}, view: |app| app.size_section().into() };
 const PAINT_FILM: Place = Place {
     put_up: |app| update(app, Message::WorkspaceChosen(Workspace::Paint)),
     view: |app| app.film_block().into(),
@@ -257,6 +260,14 @@ const CONTROLS: &[Row] = &[
     row("settings.conf", "view.field_of_view", VIEW_MENU, &["Field of view"]),
     row("settings.conf", "view.perspective", VIEW_MENU, &["Perspective"]),
     row("settings.conf", "view.perspective_key", VIEW_MENU, &["Perspective key"]),
+    row("settings.conf", "orbit.speed", PREFERENCES, &["Orbit speed"]),
+    row("settings.conf", "orbit.reversed", PREFERENCES, &["Reverse orbit"]),
+    row("settings.conf", "zoom.speed", PREFERENCES, &["Zoom speed"]),
+    row("settings.conf", "zoom.reversed", PREFERENCES, &["Reverse zoom"]),
+    row("settings.conf", "autosave.every", PREFERENCES, &["Autosave every"]),
+    row("settings.conf", "autosave.pause", PREFERENCES, &["After a pause of"]),
+    row("settings.conf", "brush.scale_with_model", SIZE_PANEL, &["scale with model"]),
+    row("settings.conf", "view.lighting", VIEW_MENU, &["Lighting"]),
     row("settings.conf", "mask.through", MASK, &["Through"]),
     row("settings.conf", "mask.feather", MASK_SHAPE, &["Feather"]),
     row("welcome.conf", "show_on_startup", PREFERENCES, &["Welcome screen on startup"]),

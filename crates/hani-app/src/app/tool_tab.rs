@@ -182,7 +182,7 @@ impl Hani {
 
     /// SIZE: how big the tool in hand is and how strongly it works, under
     /// a heading that names it.
-    fn size_section(&self) -> Panel<'_> {
+    pub(super) fn size_section(&self) -> Panel<'_> {
         let in_hand = text(match self.tool {
             Tool::Mask => "Mask".to_string(),
             _ => self.live_brush_name(),
@@ -202,10 +202,11 @@ impl Hani {
             }
             block = block.push(self.weight_number(false, takes.weight.number.on.dock));
             let scale = takes.scale_with_model.on.dock;
-            let checkbox = iced::widget::checkbox(self.dynamic_radius)
-                .label("scale with model")
-                .style(theme::tick)
-                .text_size(theme::LABEL_SIZE);
+            let checkbox =
+                iced::widget::checkbox(self.settings.get(&crate::settings::DYNAMIC_RADIUS))
+                    .label("scale with model")
+                    .style(theme::tick)
+                    .text_size(theme::LABEL_SIZE);
             block
                 .push(match scale.drawn() {
                     None => None,

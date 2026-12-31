@@ -6,6 +6,7 @@
 
 use super::read_room::ReadRoom;
 use super::*;
+use crate::settings::{AUTOSAVE_EVERY, AUTOSAVE_PAUSE};
 
 /// How often a mesh is made into a body at most, for one that comes to more
 /// than was worked out.
@@ -105,30 +106,6 @@ impl Hani {
         self.refresh_overlay();
     }
 
-    /// How long between crash-net writes.
-    ///
-    /// Two minutes was a compromise against the write itself, when the write
-    /// was on the thread that draws. That thread pays only for a copy now,
-    /// and the hand need not stop for the write (`app/autosave.rs`), so what
-    /// a shorter one would cost is the disk: the whole file each time.
-    pub(super) const AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(120);
-
-    /// How long the pointer must have been still before the crash net is
-    /// begun.
-    ///
-    /// This was here to hide a hitch: the write was on the thread that
-    /// draws, measured at **1.55 GB/s**, so a 159 MB model took 100 ms and the
-    /// 671 MB autosave seen from a real scan session about 430 ms -- some
-    /// twenty six dropped frames, every two minutes, in the middle of
-    /// sculpting. Waiting for a pause put the hitch where it was not seen.
-    ///
-    /// There is next to no hitch to hide now: a copy of the document, 2.5 to
-    /// 3.6 ms for a file of 350 MB (measured, `docs/PERFORMANCE.md`), and the
-    /// rest is another thread's (`app/autosave.rs`). The pause is kept, and
-    /// with it that a net is of work the hand had finished. What is done after
-    /// it began no longer gives it up.
-    pub(super) const AUTOSAVE_IDLE_GAP: std::time::Duration = std::time::Duration::from_secs(3);
-
     /// Where the crash net lives.
     ///
     /// `$XDG_STATE_HOME`, not the config directory: this is recoverable state
@@ -190,10 +167,11 @@ impl Hani {
         {
             return None;
         }
-        // And not while the pointer is still moving. See the constant.
+        // And not while the pointer is still moving. See the settings.
+        let seconds = |setting| std::time::Duration::from_secs_f32(self.settings.get(setting));
         Some(
-            (self.last_autosave + Self::AUTOSAVE_INTERVAL)
-                .max(self.last_activity + Self::AUTOSAVE_IDLE_GAP),
+            (self.last_autosave + seconds(&AUTOSAVE_EVERY))
+                .max(self.last_activity + seconds(&AUTOSAVE_PAUSE)),
         )
     }
 
@@ -624,6 +602,7 @@ impl Hani {
         self.project_path = Some(path.to_path_buf());
         self.unsaved = false;
         self.recent.record(path);
+        self.last_folder.used(path);
         self.publish_camera();
         self.rebuild_everything();
         self.refresh_overlay();

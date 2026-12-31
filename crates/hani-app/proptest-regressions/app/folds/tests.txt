@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 70c95882eebb5aebc082b61259e0b91aba6894fc2ad09c1ec28fbd93156be2fb # shrinks to steps = [Workspace(1), Heading(0)]
 cc e146416ad59502d683fdac368f2842c02efa0039d2bc51b36444016cb58141a4 # shrinks to steps = [Workspace(3), Tab(1)]
+cc ea729da66ba2a4935ac58545baf5e915b755d9814e252c1ad7bedc561641f6ee # shrinks to steps = [Tab(1), Tab(1), Heading(56), Workspace(0), Tab(1), Heading(52), Workspace(3), Heading(52), Rail(6), Heading(61), Heading(61), Workspace(3), Workspace(1), Tab(2), Rail(1), Heading(48), Tab(0), Rail(5), Rail(6), Rail(5), Workspace(3), Tab(3), Tab(2), Key(1), Heading(27), Tab(3), Key(7)]

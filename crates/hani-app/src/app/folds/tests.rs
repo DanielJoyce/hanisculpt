@@ -666,7 +666,7 @@ proptest! {
     /// on its Pick tab.
     #[test]
     fn each_workspace_keeps_its_own_open_panels(steps in prop::collection::vec(step(), 1..40)) {
-        let mut app = app();
+        let mut app = crate::app::test_support::app_of_its_own();
         let mut model: [Vec<bool>; Workspace::ALL.len()] = std::array::from_fn(|at| {
             PanelSection::ALL.map(|which| which.open_by_default(Workspace::ALL[at])).to_vec()
         });

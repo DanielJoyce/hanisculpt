@@ -844,6 +844,42 @@ pub enum RingMessage {
     Flat,
 }
 
+/// How the view is turned and zoomed by hand, in Preferences. See
+/// `app/navigation.rs`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NavigationMessage {
+    /// A speed, over the one it comes at, as the number is dragged or typed:
+    /// set, used at once, and owed a write.
+    OrbitSpeed(f32),
+    ZoomSpeed(f32),
+    /// Either let go, or entered: the settings written.
+    SpeedKept,
+    OrbitReversed(bool),
+    ZoomReversed(bool),
+}
+
+/// When the crash net is written, in Preferences. See `app/autosave.rs`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AutosaveMessage {
+    /// The seconds from one to the next, as the number is dragged or typed.
+    Every(f32),
+    /// The seconds the hand is still first.
+    Pause(f32),
+    /// Either let go, or entered: the settings written.
+    Kept,
+}
+
+/// The window itself. See `app/window_place.rs`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WindowMessage {
+    /// It was moved or resized.
+    Changed(iced::window::Id),
+    /// How it stands, asked after that.
+    Stands(crate::app::window_place::Stands),
+    /// How it stands as it comes up where it was left.
+    CameUp(iced::window::Id, crate::app::window_place::Stands),
+}
+
 /// The memory ceiling's number, in Preferences. See `app/ceiling.rs`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CeilingMessage {
@@ -2237,6 +2273,12 @@ pub enum Message {
     Cores(CoresMessage),
     /// The memory ceiling, in Preferences. See `app/ceiling.rs`.
     Ceiling(CeilingMessage),
+    /// The window moved, resized or come up. See `app/window_place.rs`.
+    Window(WindowMessage),
+    /// How the view is turned and zoomed by hand. See `app/navigation.rs`.
+    Navigation(NavigationMessage),
+    /// When the crash net is written. See `app/autosave.rs`.
+    Autosave(AutosaveMessage),
     Ring(RingMessage),
     /// The sketch. See `app/sketching.rs`.
     Sketch(SketchMessage),
