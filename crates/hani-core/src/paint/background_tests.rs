@@ -9,7 +9,9 @@
 use glam::{IVec3, Vec3};
 
 use crate::brick::{BrickCoord, INSIDE, OUTSIDE};
-use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, Stamp, Symmetry};
+use crate::brush::{
+    Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, MoveStroke, Stamp, Symmetry,
+};
 use crate::mesh::{BrickMesh, MeshScratch};
 use crate::paint::ball::{MOST_BALLS, Relief, relief_in_background, set_relief_in_background};
 use crate::paint::catch::{Drybrush, Sponge};
@@ -344,6 +346,45 @@ fn a_film_away_from_a_stroke_is_put_together_whole_while_it_is_down() {
         volume.restack();
         volume.take_dirty(&mut Vec::new());
         assert!(pooled == away(&volume), "the film away from the stroke was left");
+    });
+}
+
+/// A stroke of Move that carries the last of a film out of a brick leaves
+/// nothing of it there, where no mesh reads it either: nothing waits for a
+/// relief in a brick with no film (issue 238).
+#[test]
+fn a_film_carried_out_of_a_brick_is_gone_from_it() {
+    let mut volume = rods();
+    let (lo, hi) = volume.voxel_bounds(LOW, HIGH);
+    volume.edit_paint(lo, hi, |_, _, _, _| [230, 225, 215, 255]);
+    volume.add_layer("Wash", Blend::Wash).expect("room");
+    // A patch just over the border of a brick, which is at 32.
+    let (lo, hi) = (IVec3::new(32, -4, -5), IVec3::new(34, 4, 5));
+    volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
+    let brush = Brush { kind: BrushKind::Move, radius: 2.0, strength: 1.0, ..Brush::default() };
+    let from = Vec3::new(3.4, 0.0, 0.0);
+    let (mut scratch, mut stroke) = (BrushScratch::new(), MoveStroke::new());
+    in_background(|| {
+        volume.take_dirty(&mut Vec::new());
+        settle(&mut volume);
+        volume.begin_stroke();
+        stroke.begin(scratch.settle(&mut volume), &brush, from, Symmetry::OFF, Vec3::ZERO);
+        for step in 1..=6 {
+            let to = from - Vec3::X * 0.1 * step as f32;
+            stroke.drag_to(scratch.settle(&mut volume), to, 1.0);
+            volume.take_dirty(&mut Vec::new());
+        }
+        stroke.carry_paint(scratch.settle(&mut volume));
+        stroke.end(&mut volume);
+        drop(volume.end_stroke());
+        volume.take_dirty(&mut Vec::new());
+        settle(&mut volume);
+        let films = volume.layers().pooled_bricks(volume.paint());
+        assert!(films.iter().all(|coord| coord.0.x < 1), "the fixture: some of it stayed");
+        let ended = shown(&volume);
+        volume.restack();
+        volume.take_dirty(&mut Vec::new());
+        assert!(ended == shown(&volume), "the brick the film left shows some of it still");
     });
 }
 

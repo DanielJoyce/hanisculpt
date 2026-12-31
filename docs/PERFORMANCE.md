@@ -8509,8 +8509,9 @@ eight corners of each cell the surface is in, and of the voxels a stroke of Draw
 together with a film in them those were 36 in a hundred (counted, on the figure). So
 in and beside the bricks a stroke has written, a film is put together there alone
 until the stroke ends (`mesh::lines_read`); its end has the whole of it put together
-again as before, since the relief under it is worked out anew. What is drawn is the
-same to the bit.
+again as before, since the relief under it is worked out anew. What is drawn of the
+body is the same to the bit. A combining folder's result, whose surface is not the
+body's own at a joint, may show the film there late until the stroke has ended.
 
 The large project of #807, by the lead: release, 12 threads, load 8 to 12, a 3 mm
 brush, three runs of each by turns, ms, each run:

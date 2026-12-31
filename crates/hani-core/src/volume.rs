@@ -1085,7 +1085,8 @@ impl Volume {
     /// So it is in and beside the bricks whose field the stroke has written:
     /// its end ([`Volume::refresh_relief`]) has the whole film of those put
     /// together again as it is ([`Volume::films_near_touched`]), the relief
-    /// under them being worked out anew. A film is the dear part of a stack, and
+    /// under them being worked out anew; and one whose film has gone by then
+    /// is put together there and then ([`Volume::restack_where_a_film_went`]). A film is the dear part of a stack, and
     /// of the voxels one lay in under a stroke of *Draw* a mesh read 36 in a
     /// hundred (counted, issue 238). Not where the relief is worked out at once,
     /// in a test or an example, which may read any voxel of it. Asked on the
@@ -1096,6 +1097,27 @@ impl Volume {
             && crate::paint::ball::relief_in_background()
             && beside().any(|by| self.field_touched.contains_key(&BrickCoord(coord.0 + by)))
             && self.layers.pools_in(coord, &self.paint)
+    }
+
+    /// Put together again each brick of `recorded`, the layers and bricks whose
+    /// paint a stroke changed, that a film was in and none is any more: a Move
+    /// that carries the last of a wash out of a brick. What the stroke left
+    /// there ([`Volume::film_is_left_to_the_strokes_end`]) waits for no relief,
+    /// and so nothing else would come back for it.
+    fn restack_where_a_film_went(
+        &mut self,
+        recorded: impl Iterator<Item = (crate::paint::layers::LayerId, BrickCoord)>,
+    ) {
+        let films: FxHashSet<_> =
+            self.layers.metas().iter().filter(|meta| meta.pools()).map(|meta| meta.id).collect();
+        let went: FxHashSet<BrickCoord> = recorded
+            .filter(|(layer, _)| films.contains(layer))
+            .map(|(_, coord)| coord)
+            .filter(|coord| !self.layers.pools_in(*coord, &self.paint))
+            .collect();
+        for coord in went {
+            self.restack_brick(coord);
+        }
     }
 
     /// Which voxels of brick `coord` a mesh reads the paint of, over the lines
@@ -3076,6 +3098,7 @@ impl Volume {
         // The stroke is over: what reads the relief reads it fresh again.
         // See `paint/ball.rs`.
         self.refresh_relief();
+        self.restack_where_a_film_went(paints.iter().map(|(at, _)| *at));
         let _copying = tally::during(Part::Copying);
         let edit = StrokeEdit::from_recording(recorder, masks, self.mask_polarity.take());
         let (paints, drifts) = (loose(paints), loose(drifts));
