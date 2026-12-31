@@ -2360,6 +2360,24 @@ mod tests {
         }
     }
 
+    /// And it copies the bricks it visits, not the box round them: a stamp
+    /// that leans has most of its box's corners empty.
+    #[test]
+    fn a_stamp_set_down_once_copies_what_it_visits() {
+        let placement = on_a_ball(DRAGGED, Vec3::ONE, Vec3::Y, 9.0, 1.0);
+        let mut volume = ball(0.25, DRAGGED);
+        let (mut gesture, mut scratch) = (StampGesture::new(), BrushScratch::new());
+        let (pressed, tally) = counted(|| {
+            let field = scratch.settle(&mut volume);
+            gesture.press_once(field, &off_centre(), &placement, Symmetry::OFF, Vec3::ZERO)
+        });
+        assert_eq!(pressed, Ok(()));
+        let (least, most) = gesture.twins[0].copied;
+        let whole = FieldRegion::samples(least, most).expect("a box") as u64 * 4;
+        assert!(tally.copied_bytes > 0, "it read nothing");
+        assert!(tally.copied_bytes * 4 < whole * 3, "{tally:?}, of a box of {whole}");
+    }
+
     /// The drags the three tests below take between them, `mirrors` each:
     /// from every way out of the ball under none, one and two, raised and
     /// engraved by turns, so that each way out and each mirror is met both
