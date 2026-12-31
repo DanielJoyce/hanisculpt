@@ -8,12 +8,17 @@
 //! the sky, the ground and the two materials that take a colour, so that
 //! there is one colour control and not two that drift apart.
 
+use crate::ui::Spec;
 use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
 use crate::message::Message;
 use crate::theme;
 use crate::ui::Field;
+
+/// A channel of a colour as it is typed, and how far two may differ: levels
+/// of a byte.
+pub(super) const LEVEL_SPEC: Spec = Spec::whole(0.0..=255.0);
 
 /// A colour as the hex field writes it: six hex digits, no `#`.
 pub(super) fn hex_of(rgb: [u8; 3]) -> String {
@@ -67,18 +72,14 @@ pub(super) fn channels<'a>(
         .zip(["Red", "Green", "Blue"])
         .enumerate()
         .fold(column![].spacing(theme::S2), |assembled, (channel, (key, name))| {
-            assembled.push(
-                crate::ui::number(
-                    drafts,
-                    Field::of(key, of),
-                    name,
-                    f32::from(rgb[channel]),
-                    0.0..=255.0,
-                    move |level| on_channel(channel, level.round().clamp(0.0, 255.0) as u8),
-                )
-                .step(1.0)
-                .shown(rgb[channel].to_string()),
-            )
+            assembled.push(crate::ui::number(
+                drafts,
+                Field::of(key, of),
+                name,
+                f32::from(rgb[channel]),
+                LEVEL_SPEC,
+                move |level| on_channel(channel, LEVEL_SPEC.held(level).round() as u8),
+            ))
         })
         .into()
 }

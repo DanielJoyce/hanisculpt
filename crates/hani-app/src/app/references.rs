@@ -12,6 +12,7 @@
 //! sculpt's, so the model is always drawn over them. See
 //! `hani-gpu/src/reference.rs`.
 
+use crate::ui::Spec;
 use std::sync::Arc;
 
 use glam::Vec3;
@@ -25,6 +26,13 @@ use super::status::Status;
 use crate::message::{Message, ReferenceMessage};
 use crate::theme;
 use crate::ui::Field;
+
+/// How much of a reference picture shows, how wide it is and where it
+/// stands. Its lengths are a model's and not a brush's, and go by halves of
+/// a millimetre.
+const OPACITY_SPEC: Spec = Spec::percent(0.0..=1.0);
+const WIDTH_SPEC: Spec = Spec::millimetres(1.0..=2000.0).step(0.5, 1);
+const PLACE_SPEC: Spec = Spec::millimetres(-1000.0..=1000.0).step(0.5, 1);
 
 /// A picture taken in: its name, the file's bytes, and its texels.
 pub type Taken = (String, Arc<[u8]>, Arc<ReferencePicture>);
@@ -178,70 +186,46 @@ impl Hani {
                 ]
                 .spacing(theme::S3),
             )
-            .push(
-                crate::ui::number(
-                    &self.drafts,
-                    field("reference.opacity"),
-                    "Opacity",
-                    reference.opacity,
-                    0.0..=1.0,
-                    send(ReferenceMessage::Opacity),
-                )
-                .step(0.05)
-                .percent(),
-            )
-            .push(
-                crate::ui::number(
-                    &self.drafts,
-                    field("reference.width"),
-                    "Width",
-                    reference.width,
-                    1.0..=2000.0,
-                    send(ReferenceMessage::Width),
-                )
-                .step(1.0)
-                .shown(format!("{:.0}", reference.width))
-                .unit(" mm"),
-            )
-            .push(
-                crate::ui::number(
-                    &self.drafts,
-                    field("reference.across"),
-                    "Across",
-                    reference.centre[0],
-                    -1000.0..=1000.0,
-                    send(ReferenceMessage::Across),
-                )
-                .step(0.5)
-                .shown(format!("{:.0}", reference.centre[0]))
-                .unit(" mm"),
-            )
-            .push(
-                crate::ui::number(
-                    &self.drafts,
-                    field("reference.up"),
-                    "Up",
-                    reference.centre[1],
-                    -1000.0..=1000.0,
-                    send(ReferenceMessage::Up),
-                )
-                .step(0.5)
-                .shown(format!("{:.0}", reference.centre[1]))
-                .unit(" mm"),
-            )
-            .push(
-                crate::ui::number(
-                    &self.drafts,
-                    field("reference.depth"),
-                    "Depth",
-                    reference.depth,
-                    -1000.0..=1000.0,
-                    send(ReferenceMessage::Depth),
-                )
-                .step(0.5)
-                .shown(format!("{:.0}", reference.depth))
-                .unit(" mm"),
-            )
+            .push(crate::ui::number(
+                &self.drafts,
+                field("reference.opacity"),
+                "Opacity",
+                reference.opacity,
+                OPACITY_SPEC,
+                send(ReferenceMessage::Opacity),
+            ))
+            .push(crate::ui::number(
+                &self.drafts,
+                field("reference.width"),
+                "Width",
+                reference.width,
+                WIDTH_SPEC,
+                send(ReferenceMessage::Width),
+            ))
+            .push(crate::ui::number(
+                &self.drafts,
+                field("reference.across"),
+                "Across",
+                reference.centre[0],
+                PLACE_SPEC,
+                send(ReferenceMessage::Across),
+            ))
+            .push(crate::ui::number(
+                &self.drafts,
+                field("reference.up"),
+                "Up",
+                reference.centre[1],
+                PLACE_SPEC,
+                send(ReferenceMessage::Up),
+            ))
+            .push(crate::ui::number(
+                &self.drafts,
+                field("reference.depth"),
+                "Depth",
+                reference.depth,
+                PLACE_SPEC,
+                send(ReferenceMessage::Depth),
+            ))
             .push(
                 row![
                     crate::ui::button_secondary(
@@ -304,11 +288,13 @@ impl Hani {
                 match other {
                     ReferenceMessage::Shown(on) => reference.shown = on,
                     ReferenceMessage::Flipped(on) => reference.flipped = on,
-                    ReferenceMessage::Opacity(value) => reference.opacity = value.clamp(0.0, 1.0),
-                    ReferenceMessage::Width(value) => reference.width = value.max(1.0),
-                    ReferenceMessage::Across(value) => reference.centre[0] = value,
-                    ReferenceMessage::Up(value) => reference.centre[1] = value,
-                    ReferenceMessage::Depth(value) => reference.depth = value,
+                    ReferenceMessage::Opacity(value) => {
+                        reference.opacity = OPACITY_SPEC.held(value)
+                    }
+                    ReferenceMessage::Width(value) => reference.width = WIDTH_SPEC.held(value),
+                    ReferenceMessage::Across(value) => reference.centre[0] = PLACE_SPEC.held(value),
+                    ReferenceMessage::Up(value) => reference.centre[1] = PLACE_SPEC.held(value),
+                    ReferenceMessage::Depth(value) => reference.depth = PLACE_SPEC.held(value),
                     _ => {}
                 }
             }
@@ -520,6 +506,32 @@ mod tests {
         update(&mut app, Message::Reference(ReferenceMessage::Remove));
         assert!(app.references.on(Plane::Side).is_none());
         assert!(app.shared.reference_quads().is_empty());
+    }
+
+    /// Each of a picture's numbers is held to its spec, whoever sends it
+    /// (issue 444).
+    #[test]
+    fn a_pictures_numbers_are_held_to_their_specs() {
+        let mut app = app();
+        let loaded = ReferenceMessage::Loaded(Plane::Front, Some(Ok(taken(16, 12))));
+        update(&mut app, Message::Reference(loaded));
+        type Sent = (Spec, fn(f32) -> ReferenceMessage, fn(&Reference) -> f32);
+        let sent: [Sent; 5] = [
+            (OPACITY_SPEC, ReferenceMessage::Opacity, |of| of.opacity),
+            (WIDTH_SPEC, ReferenceMessage::Width, |of| of.width),
+            (PLACE_SPEC, ReferenceMessage::Across, |of| of.centre[0]),
+            (PLACE_SPEC, ReferenceMessage::Up, |of| of.centre[1]),
+            (PLACE_SPEC, ReferenceMessage::Depth, |of| of.depth),
+        ];
+        for (spec, message, now) in sent {
+            for (value, held) in
+                [(1.0e6, spec.most()), (-1.0e6, spec.least()), (f32::NAN, spec.held(0.0))]
+            {
+                update(&mut app, Message::Reference(message(value)));
+                let picture = app.references.on(Plane::Front).expect("the picture");
+                assert_eq!(now(picture), held, "{:?}", message(value));
+            }
+        }
     }
 
     #[test]

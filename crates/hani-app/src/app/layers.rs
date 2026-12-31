@@ -10,6 +10,7 @@
 //! opacity, or its name typed, is one entry however many messages it is,
 //! by [`hani_core::History::revision`].
 
+use crate::ui::Spec;
 use hani_core::paint::growth::PaintChange;
 use hani_core::paint::layers::{Blend, Holds, LayerId, LayerMeta};
 use hani_core::{Change, Entry, NodeId};
@@ -22,6 +23,9 @@ use crate::icon;
 use crate::message::{LayersMessage, Message, PanelSection};
 use crate::theme;
 use crate::ui::Field;
+
+/// A layer's opacity.
+const OPACITY_SPEC: Spec = Spec::share(0.0..=1.0);
 
 /// A gesture on one layer that is one undo entry however many messages it
 /// takes.
@@ -642,10 +646,9 @@ impl Hani {
             opacity_field(self.doc.active(), meta.id),
             "Layer opacity",
             meta.opacity,
-            0.0..=1.0,
+            OPACITY_SPEC,
             move |opacity| send(LayersMessage::Opacity(active, opacity)),
-        )
-        .shown(format!("{:.2}", meta.opacity));
+        );
 
         // Each a share of the row by what it shows, so that the row fills
         // the dock and no label is squeezed.
@@ -813,7 +816,7 @@ fn set_by(message: &LayersMessage, metas: &[LayerMeta]) -> Option<(usize, LayerM
         LayersMessage::Shown(_) => meta.visible = !meta.visible,
         LayersMessage::Locked(_) => meta.locked = !meta.locked,
         LayersMessage::Blended(_, blend) => meta.blend = *blend,
-        LayersMessage::Opacity(_, opacity) => meta.opacity = opacity.clamp(0.0, 1.0),
+        LayersMessage::Opacity(_, opacity) => meta.opacity = OPACITY_SPEC.held(*opacity),
         LayersMessage::Metal(_, on) if boxes.metal_live => {
             // Chrome is nothing without metal, and a file keeps none
             // without it (`hani_core::paint::layer_file`).

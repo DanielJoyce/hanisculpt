@@ -16,6 +16,7 @@
 //! The sizes are radii in millimetres a painter knows by their brush:
 //! five for a brush, and the drybrush's own three.
 
+use crate::ui::Spec;
 use hani_core::paint::spray::{Puff, Spray};
 use hani_core::{Brush, BrushDirection};
 use web_time::Instant;
@@ -38,7 +39,7 @@ pub(super) const DRY_SIZES: [(&str, f32); 3] = [("Small", 1.5), ("Medium", 3.0),
 
 /// How much of a full coat a second of spray lays at the middle of the
 /// spot, at most and at first.
-pub(super) const FLOW_RANGE: std::ops::RangeInclusive<f32> = 0.1..=4.0;
+pub(super) const FLOW_SPEC: Spec = Spec::share(0.1..=4.0).unit(" /s");
 const FIRST_FLOW: f32 = 1.0;
 
 /// A wait longer than this between two sprays is sprayed as this long: a
@@ -82,7 +83,7 @@ impl Hani {
     pub(super) fn airbrush_changed(&mut self, message: AirbrushMessage) {
         match message {
             AirbrushMessage::Flow(flow) => {
-                self.painting.airbrush.flow = flow.clamp(*FLOW_RANGE.start(), *FLOW_RANGE.end());
+                self.painting.airbrush.flow = FLOW_SPEC.held(flow);
             }
             AirbrushMessage::Overspray(on) => self.painting.airbrush.overspray = on,
         }
@@ -228,10 +229,9 @@ impl Hani {
                 "airbrush.flow",
                 "Flow",
                 airbrush.flow,
-                FLOW_RANGE,
+                FLOW_SPEC,
                 |flow| Message::Airbrush(AirbrushMessage::Flow(flow)),
             )
-            .unit(" /s")
             .tip("Coats a second at the middle of the spot"),
             checkbox(airbrush.overspray)
                 .label("Overspray")
@@ -530,7 +530,7 @@ mod tests {
         assert_eq!(app.brush.radius, 0.6);
         drop(app.paint_sizes(None));
         update(&mut app, Message::Airbrush(AirbrushMessage::Flow(100.0)));
-        assert_eq!(app.painting.airbrush.flow, *FLOW_RANGE.end());
+        assert_eq!(app.painting.airbrush.flow, FLOW_SPEC.most());
         drop(app.airbrush_settings());
     }
 }

@@ -9,7 +9,9 @@
 
 use super::*;
 use crate::brick::{BRICK_DIM, BrickCoord};
+use crate::brush::compound::Shape;
 use crate::brush::{BrushDirection, BrushKind};
+use crate::tally::{Grid, counted};
 use crate::testing::mask_dab;
 use glam::IVec3;
 
@@ -351,4 +353,117 @@ fn sculpting_through_a_mask_this_brush_painted_leaves_the_field_alone() {
             "a fully masked stroke moved the field at step {step}"
         );
     }
+}
+
+/// A stamp of the mask's brush is asked about the voxels of its ball, and not
+/// about the rest of the bricks it is in.
+#[test]
+fn a_mask_stamp_visits_its_ball() {
+    for op in [MaskOp::Raise, MaskOp::Blur] {
+        let mut volume = sphere();
+        let (point, normal) = surface(&volume);
+        let stamp = Stamp::new(point, normal, BrushDirection::Add);
+        if op == MaskOp::Blur {
+            // Something of more than one value to blur, everywhere.
+            volume.edit_mask(IVec3::splat(-64), IVec3::splat(64), |voxel, _, _| {
+                (voxel.element_sum() & 1) as u8 * 200
+            });
+        }
+        let brush = Brush { radius: 20.0, ..brush(BrushKind::Draw) };
+        let ((), tally) = counted(|| {
+            let mut scratch = BrushScratch::new();
+            let mut stroke = MaskStroke::new(op);
+            stroke.stamp(&brush, &mut volume, &stamp, Symmetry::OFF, Vec3::ZERO, &mut scratch);
+        });
+        // Three voxels for the rim: the ball is narrowed to with room for a
+        // rounding.
+        let ball = (4.0 / 3.0 * std::f64::consts::PI * 23.0_f64.powi(3)) as u64;
+        let visited = tally.visited_in(Grid::Mask);
+        assert!((1..=ball).contains(&visited), "{op:?}: {visited} visited, {ball} in the ball");
+    }
+}
+
+/// The bytes a cast rounds to are the ones the library's rounding gives.
+#[test]
+fn a_byte_is_rounded_as_the_library_rounds() {
+    let near = |value: f32| [value.next_down(), value, value.next_up()];
+    for half in 0..=510 {
+        for value in near(half as f32 * 0.5).into_iter().chain(near(half as f32 * 0.5 + 0.2)) {
+            let clamped = |value: f32| value.clamp(0.0, 255.0) as u8;
+            assert_eq!(byte_near(value), clamped(value.round()), "{value} to the nearest");
+            assert_eq!(byte_up(value), clamped(value.ceil()), "{value} up");
+        }
+    }
+}
+
+/// What a stamp is not asked about it would have left alone: with every voxel
+/// of its bricks asked about, the mask is the same, for each thing it does, at
+/// small sizes and large, on a brick's border and off it.
+#[test]
+fn a_mask_stamp_narrowed_to_its_ball_is_the_same_stamp() {
+    for op in [MaskOp::Raise, MaskOp::Lower, MaskOp::Blur] {
+        for (radius, centre) in [
+            (1.2, Vec3::new(31.6, 0.2, -0.4)),
+            (3.0, Vec3::new(31.5, 32.0, 0.0)),
+            (17.3, Vec3::new(20.1, -9.7, 3.3)),
+        ] {
+            let stamped = |narrowed: bool| {
+                let mut volume = sphere();
+                volume.edit_mask(IVec3::splat(-40), IVec3::splat(64), |voxel, _, _| {
+                    (voxel.x * 7 + voxel.y * 31 + voxel.z * 101).rem_euclid(256) as u8
+                });
+                let stamp = Stamp::new(centre, Vec3::X, BrushDirection::Add);
+                let brush = Brush { radius, strength: 1.0, ..brush(BrushKind::Draw) };
+                // Round, whose rim is steep: a ball a hair too small shows.
+                let round = Profile { shape: Shape::Round, plateau: 0.5 };
+                let dab = |volume: &mut Volume| {
+                    let mut scratch = BrushScratch::new();
+                    let mut stroke = MaskStroke::new(op);
+                    stroke.stamp_shaped(
+                        &brush,
+                        round,
+                        volume,
+                        &stamp,
+                        Symmetry::OFF,
+                        Vec3::ZERO,
+                        &mut scratch,
+                    );
+                };
+                match narrowed {
+                    true => dab(&mut volume),
+                    false => crate::volume::without_settled(|| dab(&mut volume)),
+                }
+                volume
+            };
+            let (narrowed, all) = (stamped(true), stamped(false));
+            let mut changed = 0;
+            for z in -24..=24 {
+                for y in -30..=52 {
+                    for x in -2..=52 {
+                        let voxel = IVec3::new(x, y, z);
+                        let (got, want) = (narrowed.mask().at(voxel), all.mask().at(voxel));
+                        assert_eq!(got, want, "{op:?} of {radius} at {voxel}");
+                        let was = (x * 7 + y * 31 + z * 101).rem_euclid(256) as u8;
+                        changed += u32::from(got != was);
+                    }
+                }
+            }
+            assert!(changed > 0, "{op:?} of {radius} changed nothing");
+        }
+    }
+}
+
+/// Blur copies the mask it reads and not the box round its stamp.
+#[test]
+fn a_blur_copies_what_it_reads() {
+    let mut volume = sphere();
+    // A mask in the bricks of one end of the stamp alone.
+    volume.edit_mask(IVec3::new(32, 0, 0), IVec3::new(63, 31, 31), |voxel, _, _| {
+        (voxel.element_sum() & 1) as u8 * 200
+    });
+    let stamp = Stamp::new(Vec3::new(24.0, 0.0, 0.0), Vec3::X, BrushDirection::Add);
+    let brush = Brush { radius: 30.0, ..brush(BrushKind::Draw) };
+    let ((), tally) = counted(|| mask_dab(&mut volume, &brush, &stamp, MaskOp::Blur));
+    let whole = 63 * 63 * 63 * 4;
+    assert!((1..whole / 2).contains(&tally.copied_bytes), "{tally:?}, of a box of {whole}");
 }

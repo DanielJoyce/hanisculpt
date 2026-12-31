@@ -97,7 +97,7 @@ use hani_core::{Brush, BrushKind, FalloffCurve};
 
 use super::picture_in_hand::Bench;
 use super::presets::Preset;
-use super::{Hani, MAX_MASK_STRENGTH, MIN_RADIUS_MM, Tool};
+use super::{Hani, MAX_MASK_STRENGTH, Tool};
 use crate::message::PaintTouch;
 
 mod since_taken;
@@ -437,7 +437,7 @@ impl Hani {
         self.settle_own();
         let owners = self.brush_owners();
         if let Some(size) = preset.size_mm {
-            let size = size.clamp(MIN_RADIUS_MM, self.max_radius());
+            let size = self.radius_spec().held(size);
             self.set_own(owners.radius, |own| own.radius = size);
         }
         let Profile { shape, plateau } = preset.profile;
@@ -503,12 +503,12 @@ impl Hani {
     /// held to what the lattice allows: for a change to the model that
     /// changes the size in hand too.
     pub(super) fn sizes_kept(&mut self, size: impl Fn(f32) -> f32) {
-        let most = self.max_radius();
+        let spec = self.radius_spec();
         for Kept { own, .. } in &mut self.owned.kept {
-            own.radius = size(own.radius).clamp(MIN_RADIUS_MM, most);
+            own.radius = spec.held(size(own.radius));
         }
         for first in &mut self.owned.first {
-            first.radius = first.radius.map(|radius| size(radius).clamp(MIN_RADIUS_MM, most));
+            first.radius = first.radius.map(|radius| spec.held(size(radius)));
         }
     }
 

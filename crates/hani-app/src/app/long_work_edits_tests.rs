@@ -864,27 +864,48 @@ fn a_split_leaves_in_hand_what_was_taken_up_meanwhile() {
 /// or named, is no matter: it lands, and is undone to the byte.
 #[test]
 fn nothing_lands_on_a_body_that_is_hidden() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Hidden {
+        ByItsEye,
+        ByItsFolder,
+        AndShownAgain,
+    }
     let coat = Message::Coats(crate::message::CoatsMessage::Spongechop);
     let smooth = Message::SmoothBody(SmoothBodyMessage::Applied);
-    type Begun<'a> = &'a dyn Fn() -> (Hani, Hold);
-    let begun: [(&str, Begun); 5] = [
-        ("a cable", &|| Work::Cable.begun()),
-        ("a straight cut", &|| Work::StraightCut.begun()),
-        ("a drawn cut", &|| Work::DrawnCut.begun()),
-        ("a coat", &|| pressed(coat.clone())),
-        ("a smooth", &|| pressed(smooth.clone())),
+    type Press<'a> = &'a dyn Fn(&mut Hani);
+    let works: [(&str, Option<Work>, Press); 5] = [
+        ("a cable", Some(Work::Cable), &|app| Work::Cable.press(app)),
+        ("a straight cut", Some(Work::StraightCut), &|app| Work::StraightCut.press(app)),
+        ("a drawn cut", Some(Work::DrawnCut), &|app| Work::DrawnCut.press(app)),
+        ("a coat", None, &|app| update(app, coat.clone())),
+        ("a smooth", None, &|app| update(app, smooth.clone())),
     ];
-    for (what, begun) in begun {
-        for shown_again in [false, true] {
-            let (mut app, hold) = begun();
-            let (body, before) = (app.doc.active(), in_a_file(&app));
-            let entries = app.history.stats().undo_entries;
+    for (what, work, press) in works {
+        for hidden in [Hidden::ByItsEye, Hidden::ByItsFolder, Hidden::AndShownAgain] {
+            let what = format!("{what}, {hidden:?}");
+            let mut app = two_bodies();
+            let body = app.doc.active();
+            if hidden == Hidden::ByItsFolder {
+                update(&mut app, Message::BodyGrouped);
+                update(&mut app, Message::BodySelected(body));
+            }
+            if let Some(work) = work {
+                work.take_up(&mut app);
+            }
+            let hold = app.long_work.hold_the_next();
+            press(&mut app);
+            assert!(app.long_work.is_running(), "{what}: {}", app.status);
+            let (before, entries) = (in_a_file(&app), app.history.stats().undo_entries);
             update(&mut app, Message::BodyRenameBegan(body));
             update(&mut app, Message::BodyRenameEdited("Head".into()));
             update(&mut app, Message::BodyRenameSubmitted);
-            update(&mut app, Message::BodyVisibilityToggled(body));
+            let folder = app.doc.nodes().iter().find(|node| node.volume().is_none());
+            let eye = folder.map_or(body, |folder| folder.id);
+            assert_eq!(eye != body, hidden == Hidden::ByItsFolder);
+            update(&mut app, Message::BodyVisibilityToggled(eye));
+            let shown_again = hidden == Hidden::AndShownAgain;
             if shown_again {
-                update(&mut app, Message::BodyVisibilityToggled(body));
+                update(&mut app, Message::BodyVisibilityToggled(eye));
             }
             let_it_land(&mut app, hold);
             let ended = app.status.ends_with("Head is hidden") && app.status.is_a_refusal();
@@ -896,7 +917,7 @@ fn nothing_lands_on_a_body_that_is_hidden() {
                 update(&mut app, Message::Undo);
                 assert!(!app.status.is_a_refusal(), "{what}: {}", app.status);
             }
-            assert_same_bytes(&in_a_file(&app), &before, what);
+            assert_same_bytes(&in_a_file(&app), &before, &what);
         }
     }
 
@@ -911,13 +932,4 @@ fn nothing_lands_on_a_body_that_is_hidden() {
         assert!(!app.long_work.is_running());
         assert!(app.status.is_a_refusal() && app.status.ends_with("is hidden"), "{}", app.status);
     }
-}
-
-/// `message` sent to the two bodies, with the worker held.
-fn pressed(message: Message) -> (Hani, Hold) {
-    let mut app = two_bodies();
-    let hold = app.long_work.hold_the_next();
-    update(&mut app, message);
-    assert!(app.long_work.is_running(), "{}", app.status);
-    (app, hold)
 }

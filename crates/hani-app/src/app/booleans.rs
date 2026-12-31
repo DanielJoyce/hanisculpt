@@ -25,6 +25,7 @@
 //! while the body in hand is inside it the rows that cut or keep are drawn
 //! see-through, so that what does the cutting can be seen and sculpted.
 
+use crate::ui::Spec;
 use hani_core::NodeId;
 use hani_core::combine::{BakeRefusal, BoolOp, BoolState, MOST_BLEND_HALVES};
 use hani_core::paint::flatten::TooManyLayers;
@@ -37,6 +38,15 @@ use super::{BodyInHand, Hani};
 use crate::message::{DockTab, Message, PanelSection};
 use crate::ui::Field;
 use crate::{icon, theme};
+
+/// How far a row's join is rounded, in voxels. By halves, which is what the
+/// engine keeps it in.
+const SOFT_SPEC: Spec = Spec::whole(0.0..=MOST_BLEND_HALVES as f32 * 0.5).step(0.5, 1).unit(" vx");
+
+/// `voxels` of rounding as the engine keeps it, held to what a join can have.
+pub(super) fn in_halves(voxels: f32) -> u8 {
+    (SOFT_SPEC.held(voxels) * 2.0).round() as u8
+}
 
 /// What the boolean controls ask for.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -153,7 +163,7 @@ impl Hani {
             }
             BooleanMessage::Soft(id, voxels) => {
                 let state = self.doc.bool_state(id);
-                let blend = (voxels * 2.0).round().clamp(0.0, f32::from(MOST_BLEND_HALVES)) as u8;
+                let blend = in_halves(voxels);
                 if let Some(hani_core::Change::Boolean { state: before, .. }) =
                     self.doc.set_bool_state(id, BoolState { blend, ..state })
                     && self.soft_drag.before.is_none()
@@ -422,12 +432,9 @@ impl Hani {
                     soft_field(id),
                     self.name_of(id),
                     soft,
-                    0.0..=f32::from(MOST_BLEND_HALVES) * 0.5,
+                    SOFT_SPEC,
                     move |voxels| Message::Boolean(BooleanMessage::Soft(id, voxels)),
                 )
-                .step(0.5)
-                .shown(format!("{soft:.1}"))
-                .unit(" vx")
                 .on_release(Message::Boolean(BooleanMessage::SoftDone))
                 .tip("How far the join to the rows above is rounded, in voxels; shapes nearer than this are drawn together"),
             );
