@@ -508,7 +508,7 @@ impl Hani {
     }
 
     fn keep_keys(&mut self, said: String) {
-        self.status = match self.keys.save() {
+        self.status = match self.keys.save(&self.places) {
             Ok(()) => Status::told(said),
             Err(why) => Status::refused(crate::files::not_kept("the keys", why)),
         };

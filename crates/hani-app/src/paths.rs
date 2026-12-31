@@ -88,13 +88,6 @@ fn data_directory() -> Option<PathBuf> {
     apart_from_config(dir_spec::data_home(), "Data")
 }
 
-/// A settings file under [`config_directory`].
-///
-/// For things the user chose and would expect to survive a reinstall.
-pub fn config_file(name: &str) -> Option<PathBuf> {
-    Places::of_user().config_file(name)
-}
-
 /// A file or a directory of the user's own making under
 /// [`data_directory`].
 ///
@@ -221,7 +214,9 @@ impl Places {
         Self::under(&test_root().join(format!("{:?}", std::thread::current().id())))
     }
 
-    /// A settings file. See [`config_file`].
+    /// A settings file, in the configuration directory.
+    ///
+    /// For things the user chose and would expect to survive a reinstall.
     pub fn config_file(&self, name: &str) -> Option<PathBuf> {
         Some(self.config.as_ref()?.join(name))
     }

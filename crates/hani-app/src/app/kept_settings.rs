@@ -24,6 +24,7 @@ use super::Hani;
 use super::status::Status;
 use crate::message::Message;
 use crate::palette::{Slot, SlotColour, SlotText};
+use crate::slicer::FILE as SLICER_FILE;
 use crate::theme;
 
 /// What *Check the printer* and *Sync filaments from printer* say with no
@@ -112,19 +113,16 @@ pub(super) fn slots_kept(slots: &[Slot], drafts: &[SlotDraft]) -> Result<Vec<Slo
 }
 
 impl KeptSettings {
-    /// What the files hold now. Empty in a test, which must not read the
-    /// user's files.
-    pub(super) fn read() -> Self {
-        if cfg!(test) {
-            return Self { port: crate::printer::MOONRAKER_PORT.to_string(), ..Self::default() };
-        }
-        let printer = crate::printer::configured(crate::printer::config_path().as_deref());
+    /// What the files in `places` hold now.
+    pub(super) fn read(places: &crate::paths::Places) -> Self {
+        let printer = crate::printer::configured(crate::printer::config_path(places).as_deref());
         Self {
             host: printer.as_ref().map(|printer| printer.host.clone()).unwrap_or_default(),
             port: printer
                 .map_or(crate::printer::MOONRAKER_PORT, |printer| printer.port)
                 .to_string(),
-            datadir: crate::paths::config_file(SLICER_FILE)
+            datadir: places
+                .config_file(SLICER_FILE)
                 .and_then(|path| std::fs::read_to_string(path).ok())
                 .and_then(|text| {
                     crate::paths::entries(&text)
@@ -178,17 +176,6 @@ impl KeptSettings {
     }
 }
 
-/// The slicer's settings file: `slicer.rs` reads `datadir` out of it.
-const SLICER_FILE: &str = "slicer.conf";
-
-/// Write a settings file, or nothing in a test.
-fn write(path: Option<std::path::PathBuf>, body: &str) -> Result<(), String> {
-    if cfg!(test) {
-        return Ok(());
-    }
-    crate::files::keep(path.as_deref(), body)
-}
-
 /// What the printer's fields hold, as a file, or why they cannot be kept.
 pub(super) fn printer_file(host: &str, port: &str) -> Result<String, String> {
     let host = host.trim();
@@ -218,7 +205,7 @@ pub(super) fn slicer_file(datadir: &str) -> Result<String, String> {
 impl Hani {
     /// Keep the updater's settings, and say so if they could not be.
     pub(super) fn keep_update_settings(&mut self) {
-        if let Err(why) = crate::update::store(&self.update_settings) {
+        if let Err(why) = crate::update::store(&self.places, &self.update_settings) {
             self.status = Status::refused(crate::files::not_kept("the update settings", why));
         }
     }
@@ -236,19 +223,25 @@ impl Hani {
             KeptMessage::Host(host) => self.kept.host = host,
             KeptMessage::Port(port) => self.kept.port = port,
             KeptMessage::PrinterKept => {
-                self.status = match printer_file(&self.kept.host, &self.kept.port)
-                    .and_then(|body| write(crate::printer::config_path(), &body))
-                {
-                    Ok(()) if self.kept.host.trim().is_empty() => Status::told("no printer set"),
-                    Ok(()) => Status::told(format!("printer set to {}", self.kept.host.trim())),
-                    Err(why) => Status::refused(crate::files::not_kept("the printer", why)),
-                };
+                self.status =
+                    match printer_file(&self.kept.host, &self.kept.port).and_then(|body| {
+                        crate::files::keep(
+                            crate::printer::config_path(&self.places).as_deref(),
+                            &body,
+                        )
+                    }) {
+                        Ok(()) if self.kept.host.trim().is_empty() => {
+                            Status::told("no printer set")
+                        }
+                        Ok(()) => Status::told(format!("printer set to {}", self.kept.host.trim())),
+                        Err(why) => Status::refused(crate::files::not_kept("the printer", why)),
+                    };
             }
             KeptMessage::Datadir(datadir) => self.kept.datadir = datadir,
             KeptMessage::DatadirKept => {
-                self.status = match slicer_file(&self.kept.datadir)
-                    .and_then(|body| write(self.places.config_file(SLICER_FILE), &body))
-                {
+                self.status = match slicer_file(&self.kept.datadir).and_then(|body| {
+                    crate::files::keep(self.places.config_file(SLICER_FILE).as_deref(), &body)
+                }) {
                     Ok(()) if self.kept.datadir.trim().is_empty() => {
                         Status::told("the slicer's presets will be looked for")
                     }
@@ -392,7 +385,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::test_support::{Scratch, app, update};
+    use crate::app::test_support::{Scratch, app, app_of_its_own, update};
     use crate::palette::Palette;
     use proptest::prelude::*;
     use proptest::strategy::ValueTree;
@@ -728,11 +721,7 @@ mod tests {
         assert!(NO_PRINTER.contains(crate::message::PanelSection::SlicerAndPrinter.title()));
         assert!(NO_PRINTER.contains("Print"));
         assert!(!NO_PRINTER.contains(".conf"));
-        assert!(
-            crate::printer::configured(crate::printer::config_path().as_deref()).is_none(),
-            "the tests' settings folder has a printer in it"
-        );
-        let mut app = app();
+        let mut app = app_of_its_own();
         for asked in [Message::PrinterChecked, Message::PaletteSyncRequested] {
             app.status = Status::default();
             update(&mut app, asked.clone());
