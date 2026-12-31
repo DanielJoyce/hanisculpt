@@ -203,7 +203,7 @@ impl Hani {
 
     /// Whether a button's row in Preferences is lit at `now`.
     pub(super) fn puck_button_lit_at(&self, button: usize, now: Instant) -> bool {
-        self.preferences
+        self.page == Some(Page::Preferences)
             && self
                 .puck_pressed
                 .get(button)
@@ -320,32 +320,15 @@ impl Hani {
         }
     }
 
-    /// Whether a modal card is up, and therefore owns the input.
+    /// Whether a card is up, and therefore owns the input: asked for the keys
+    /// (`on_key`), the pointer (`on_pointer`), a finger and the long work, of
+    /// the one order ([`Hani::top_card`]). With a list of its own for each, undo
+    /// changed the very volume a prompt was asking about, and a press beside the
+    /// bug report sculpted.
     ///
-    /// One list, read by both halves of the guard: `on_key` for the keyboard
-    /// and `on_pointer` for the pointer. Before this existed the pointer had
-    /// its own inline pair of checks and the keyboard had none at all, so
-    /// `ctrl+Z` under the unsaved-work prompt changed the very volume the
-    /// prompt was asking about, `x` flipped a mirror plane behind the card,
-    /// and `1`-`6` swapped the brush. The bug-report dialog was in neither
-    /// list, so a press beside its card sculpted.
-    ///
-    /// # Adding to this list is not automatically right
-    ///
-    /// It answers "is the document unreachable right now", and every card here
-    /// is a question the user must answer before anything else happens.
-    ///
-    /// **This comment used to say that the split preview belonged in the
-    /// keyboard guard and NOT the pointer one, and that whoever added it should
-    /// split this function in two.** That was written against a split preview
-    /// whose gesture was dragging a plane across the model. The split that
-    /// landed is split by loose parts, and its card is a question with two
-    /// buttons and no gesture at all, so it belongs in both guards and the
-    /// function stays one list.
-    ///
-    /// The warning still stands for whatever modeless overlay does eventually
-    /// take the pointer: **split this function in two at that point rather than
-    /// widening it and quietly killing the drag.**
+    /// It answers "is the document out of reach right now". Something over the
+    /// interface that takes the pointer and lets the model be worked on is not a
+    /// card.
     pub(super) fn modal_open(&self) -> bool {
         self.top_card().is_some()
     }
@@ -549,7 +532,7 @@ impl Hani {
 
                 // An open menu swallows the next press: closing it is what the
                 // click was for, and sculpting as well would be a surprise.
-                if self.put_the_cards_away() {
+                if self.menu.take().is_some() {
                     return;
                 }
                 // A press that begins something: the prompt comes back over
@@ -594,7 +577,7 @@ impl Hani {
                             if part.extremes == 1
                                 && let Some(facing) = hani_core::Facing::nearest(part.direction)
                             {
-                                self.cube_menu = Some(CubeMenu { at: position, facing });
+                                self.menu = Some(OpenMenu::Cube(CubeMenu { at: position, facing }));
                             }
                         }
                         PointerButton::Middle => {}

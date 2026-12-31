@@ -428,7 +428,6 @@ impl Message {
             | Message::ImportLoaded(_)
             | Message::Shelf(ShelfMessage::Fetched { then: AfterFetch::Open { .. }, .. }) => Class::AnswerOpensAnother,
             Message::KeyPressed { .. }
-            | Message::MenuClosed
             | Message::SizingEnded(_)
             | Message::MaskPeekEnded => Class::RoundAGesture,
             // Framing the active body is how a user gets back to what they

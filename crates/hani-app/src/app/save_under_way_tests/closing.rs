@@ -164,7 +164,7 @@ fn a_press_beside_the_card_leaves_it_up() {
         it.send(Message::CloseRequested(iced::window::Id::unique()));
         a_long_wait(&mut it);
         for menu in [None, Some(crate::message::TopMenu::File)] {
-            it.app.top_menu = menu;
+            it.app.menu = menu.map(OpenMenu::Title);
             let mut window = Window::new(iced::Size::new(1280.0, 800.0));
             let update = |app: &mut Hani, message: Message| drop(app.update(message));
             // The foot of the rail.
@@ -177,7 +177,7 @@ fn a_press_beside_the_card_leaves_it_up() {
             assert!(!sent.iter().any(|sent| matches!(sent, Message::WaitAnswered(_))), "{sent:?}");
             assert!(it.app.offers_to_go_on(), "finger: {finger}, {menu:?}: the card is gone");
             assert!(it.app.saves.under_way() && it.app.saves.held().len() == 1);
-            assert_eq!(it.app.top_menu, None, "finger: {finger}");
+            assert_eq!(it.app.menu, None, "finger: {finger}");
         }
         the_disk_is_back(&it, held);
     }

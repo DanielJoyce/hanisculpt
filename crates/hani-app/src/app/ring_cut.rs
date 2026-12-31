@@ -1073,7 +1073,7 @@ pub(super) mod tests {
     /// since issue 270, piece 3c. Until then these tests took up the cut
     /// in Sculpt, which proposed the same ring.
     pub(in crate::app) fn take_up_part(app: &mut Hani) {
-        app.welcome = false;
+        app.page = None;
         update(app, Message::WorkspaceChosen(crate::message::Workspace::Transform));
         update(app, Message::RailChosen(crate::message::Rail::Part));
         assert_eq!(app.tool, super::super::Tool::Part, "Part was not taken up: {}", app.status);
@@ -1722,7 +1722,7 @@ pub(super) mod tests {
                     continue;
                 }
                 let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-                app.welcome = false;
+                app.page = None;
                 update(&mut app, Message::WorkspaceChosen(workspace));
                 let voxel = app.doc.voxel_size();
                 let mut figure = hani_core::Volume::new(voxel);
@@ -2094,7 +2094,7 @@ pub(super) mod tests {
     fn the_way_is_part_s_alone() {
         use crate::message::Workspace;
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        app.welcome = false;
+        app.page = None;
         update(&mut app, Message::ToolChanged(super::super::Tool::Cut));
         assert_eq!(app.tool, super::super::Tool::Cut);
         update(&mut app, Message::Ring(RingMessage::Way(CutWay::Line)));

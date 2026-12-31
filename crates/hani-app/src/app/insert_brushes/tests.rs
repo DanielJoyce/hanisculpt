@@ -227,11 +227,11 @@ fn the_model_in_hand_is_chosen_from_the_row_and_taken_out() {
     // Chosen from the row, in the palette at the pointer: it is in hand,
     // and the palette is put away.
     update(&mut app, Message::Studio(StudioMessage::PaletteToggled));
-    assert!(app.studio.popup.is_some());
+    assert!(app.menu.is_some());
     drop(app.palette_popup().expect("the palette at the pointer"));
     send(&mut app, ModelsMessage::Chosen(Model::Kept(bevel)));
     assert_eq!(app.inserts.what, Some(Insert::Model(bevel)));
-    assert!(app.studio.popup.is_none());
+    assert!(app.menu.is_none());
     assert_eq!(app.live_brush_name(), name.to_uppercase());
     drop(app.view());
 

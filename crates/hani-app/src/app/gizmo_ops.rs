@@ -522,7 +522,7 @@ impl Hani {
 #[cfg(test)]
 pub(super) mod gizmo_tests {
     use super::*;
-    use crate::app::test_support::{digest, same_field};
+    use crate::app::test_support::{digest, escape, same_field};
     use hani_core::{Bake, BrickCoord, warps_made_on_this_thread};
     use iced::Vector;
 
@@ -706,7 +706,7 @@ pub(super) mod gizmo_tests {
     #[test]
     fn a_drag_goes_on_through_a_change_of_projection() {
         let mut app = app();
-        app.welcome = false;
+        app.page = None;
         arm(&mut app);
         // Off the target, where the two projections draw it apart.
         app.camera.target += app.camera.right() * 12.0;
@@ -1331,7 +1331,7 @@ pub(super) mod gizmo_tests {
         assert_ne!(digest(&app), before, "the fixture's transform changed nothing");
         let entries = app.history.stats().undo_entries;
 
-        update(&mut app, Message::MenuClosed);
+        escape(&mut app);
 
         assert!(app.gizmo.is_none(), "escape left the gizmo armed");
         assert_eq!(app.tool, Tool::Sculpt);
@@ -1386,37 +1386,48 @@ pub(super) mod gizmo_tests {
         });
         moved(&mut app, grip + along * 60.0);
         assert!(app.shared.moving_snapshot().is_some());
-        update(&mut app, Message::MenuClosed);
+        escape(&mut app);
         assert!(app.shared.moving_snapshot().is_none(), "still drawn moved after the escape");
     }
 
     #[test]
     fn escape_during_a_drag_cancels_the_drag_and_keeps_the_gizmo() {
-        let mut app = app();
-        arm(&mut app);
-        drag_the_x_arrow(&mut app, 90.0);
-        let committed = app.gizmo.expect("armed").placement;
-        assert_ne!(committed.route(app.doc.voxel_size()), Bake::Identity, "the fixture is idle");
+        for solo in [false, true] {
+            let mut app = app();
+            if solo {
+                let body = app.doc.active();
+                update(&mut app, Message::SoloEntered(body));
+            }
+            arm(&mut app);
+            drag_the_x_arrow(&mut app, 90.0);
+            let committed = app.gizmo.expect("armed").placement;
+            assert_ne!(
+                committed.route(app.doc.voxel_size()),
+                Bake::Identity,
+                "the fixture is idle"
+            );
 
-        // A second drag, escaped before its release.
-        let (grip, along) = x_shaft_grip(&app);
-        moved(&mut app, grip);
-        app.on_pointer(PointerEvent::Pressed {
-            button: PointerButton::Left,
-            position: Vector::new(grip.x, grip.y),
-            size: SIZE,
-        });
-        assert!(matches!(app.drag.map(|drag| drag.kind), Some(DragKind::Transforming(_))));
-        moved(&mut app, grip + along * 200.0);
-        update(&mut app, Message::MenuClosed);
+            // A second drag, escaped before its release.
+            let (grip, along) = x_shaft_grip(&app);
+            moved(&mut app, grip);
+            app.on_pointer(PointerEvent::Pressed {
+                button: PointerButton::Left,
+                position: Vector::new(grip.x, grip.y),
+                size: SIZE,
+            });
+            assert!(matches!(app.drag.map(|drag| drag.kind), Some(DragKind::Transforming(_))));
+            moved(&mut app, grip + along * 200.0);
+            escape(&mut app);
 
-        assert!(app.gizmo.is_some(), "escape mid-drag disarmed the whole gizmo");
-        assert!(app.drag.is_none(), "the drag survived the escape");
-        assert_eq!(
-            app.gizmo.expect("armed").placement.translation,
-            committed.translation,
-            "the cancelled drag was kept"
-        );
+            assert!(app.gizmo.is_some(), "escape mid-drag disarmed the whole gizmo");
+            assert!(app.drag.is_none(), "the drag survived the escape");
+            assert_eq!(
+                app.gizmo.expect("armed").placement.translation,
+                committed.translation,
+                "the cancelled drag was kept"
+            );
+            assert_eq!(app.solo.is_some(), solo, "solo was left in place of the drag");
+        }
     }
 
     /// ONLY BOUNDS-CHECKED EVENTS MAY CAPTURE. The gizmo claims its own disc

@@ -32,7 +32,7 @@ fn coated() -> Hani {
 /// `app`'s document a 10 mm ball, coated as [`coated`]'s is.
 fn coat(mut app: Hani) -> Hani {
     app.reset_sculpt_to(10.0);
-    app.welcome = false;
+    app.page = None;
     update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
     update(&mut app, Message::Painting(PaintingMessage::Colour([200, 0, 0])));
     update(&mut app, Message::Painting(PaintingMessage::Coated));

@@ -78,14 +78,14 @@ fn press_once(app: &mut Hani, aside: f32) {
 
 fn sculpting(kind: BrushKind) -> Hani {
     let mut app = app();
-    app.welcome = false;
+    app.page = None;
     update(&mut app, Message::BrushKindChanged(kind));
     app
 }
 
 fn painting(touch: PaintTouch) -> Hani {
     let mut app = app();
-    app.welcome = false;
+    app.page = None;
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
     update(&mut app, Message::PaintTouchChosen(touch));
     app

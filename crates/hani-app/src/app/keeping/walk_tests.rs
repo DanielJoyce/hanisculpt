@@ -131,7 +131,7 @@ fn take(app: &mut Hani, step: Step, file: &std::path::Path) {
         Step::Open => update(app, Message::OpenRecent(file.to_path_buf())),
         Step::Restart => {
             *app = app_over(app.places.clone());
-            app.welcome = false;
+            app.page = None;
             app.palette_at_start();
         }
     }
@@ -214,7 +214,7 @@ proptest! {
         steps in proptest::collection::vec(step(), 1..12)
     ) {
         let mut app = app_of_its_own_over(6.0);
-        app.welcome = false;
+        app.page = None;
         let file = app.places.data_file("walk.hani").expect("a data directory");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         app.save_project(&file);

@@ -682,7 +682,8 @@ impl Hani {
         //
         // Filtered against `Up`, so the common case of a print-ready file that
         // was already standing raises nothing.
-        self.orient_prompt = imported.resting_up.filter(|up| *up != hani_core::Facing::Up);
+        self.question =
+            imported.resting_up.filter(|up| *up != hani_core::Facing::Up).map(Question::Orient);
         self.publish_camera();
         self.rebuild_everything();
         self.refresh_overlay();

@@ -204,7 +204,7 @@ fn a_changed_size_is_still_changed_after_another_workspace_and_tool() {
     for (road, go) in roads {
         for changed in [true, false] {
             let mut app = app_of_its_own();
-            app.welcome = false;
+            app.page = None;
             choose(&mut app, "Clay");
             if changed {
                 size(&mut app, 4.5);
@@ -262,7 +262,7 @@ fn a_size_the_application_set_is_not_a_change() {
 #[test]
 fn a_brush_saved_is_as_if_taken_up_then() {
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     choose(&mut app, "Clay");
     let first = app.brush.radius;
     size(&mut app, 4.5);
@@ -287,7 +287,7 @@ fn a_brush_saved_is_as_if_taken_up_then() {
 #[test]
 fn a_size_held_down_by_a_fine_lattice_is_no_change_on_a_coarser() {
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     choose(&mut app, "Clay");
     size(&mut app, 20.0);
     assert_eq!(app.brush.radius, 20.0);
@@ -325,7 +325,7 @@ fn a_size_set_to_the_most_a_lattice_allows_stands_for_a_bigger_one_kept() {
 fn a_file_opened_leaves_the_strength_of_every_tool_alone() {
     const TOOLS: [Rail; 4] = [Rail::Brush, Rail::Move, Rail::Mask, Rail::Paint];
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     let path = |app: &Hani, at: usize| {
         app.places.data_file(&format!("strength-{at}.hani")).expect("a data directory")
     };
@@ -341,7 +341,7 @@ fn a_file_opened_leaves_the_strength_of_every_tool_alone() {
         for in_hand in TOOLS {
             let case = format!("saved with {saved_with:?}, opened with {in_hand:?}");
             let mut app = app_over(app.places.clone());
-            app.welcome = false;
+            app.page = None;
             update(&mut app, Message::RailChosen(in_hand));
             update(&mut app, Message::BrushStrengthChanged(0.31));
             let saved = path(&app, at);
@@ -365,7 +365,7 @@ fn a_brush_given_a_forgotten_ones_name_is_not_taken_for_it() {
     for away in [Rail::Brush, Rail::Move, Rail::Paint] {
         for by_hand in [false, true] {
             let mut app = app_of_its_own();
-            app.welcome = false;
+            app.page = None;
             choose(&mut app, "Clay");
             studio(&mut app, StudioMessage::LazyChanged(8.0));
             save_as(&mut app, "Gouge");
@@ -421,7 +421,7 @@ fn a_size_said_since_is_not_the_one_in_hand() {
     for restored in [false, true] {
         for away in [Rail::Brush, Rail::Move, Rail::Paint] {
             let mut app = app_of_its_own();
-            app.welcome = false;
+            app.page = None;
             let (name, now) = if restored { ("Fine crease", 1.5) } else { ("Gouge", 2.5) };
             choose(&mut app, "Fine crease");
             size(&mut app, 3.0);
@@ -486,7 +486,7 @@ fn a_strength_said_since_is_not_the_one_in_hand() {
 fn a_part_kept_over_a_changed_brush_leaves_it_changed() {
     let ball = || Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball))));
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     choose(&mut app, "Clay");
     size(&mut app, 7.0);
     update(&mut app, ball());
@@ -535,7 +535,7 @@ fn a_part_kept_over_a_changed_brush_leaves_it_changed() {
 #[test]
 fn revert_of_a_part_leaves_the_brush_under_it() {
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     choose(&mut app, "Clay");
     size(&mut app, 7.0);
     update(&mut app, Message::BrushStrengthChanged(0.6));
@@ -559,7 +559,7 @@ fn revert_of_a_part_leaves_the_brush_under_it() {
 #[test]
 fn a_part_kept_over_move_comes_back_over_the_brush_before_it() {
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     choose(&mut app, "Clay");
     studio(&mut app, StudioMessage::LazyChanged(9.0));
     update(&mut app, Message::RailChosen(Rail::Move));
@@ -581,12 +581,12 @@ fn a_part_kept_over_move_comes_back_over_the_brush_before_it() {
 fn a_brush_kept_at_its_whole_strength_comes_back_at_it() {
     for rail in [Rail::Move, Rail::Paint] {
         let mut app = app_of_its_own();
-        app.welcome = false;
+        app.page = None;
         update(&mut app, Message::RailChosen(rail));
         assert_eq!((app.brush.strength, app.max_strength()), (1.0, 1.0), "{rail:?}");
         save_as(&mut app, "Tug");
         let mut app = app_over(app.places.clone());
-        app.welcome = false;
+        app.page = None;
         app.palette_at_start();
         choose(&mut app, "Tug");
         assert_eq!((app.brush.strength, save_over(&app)), (1.0, None), "{rail:?}");
@@ -607,7 +607,7 @@ fn a_part_left_in_a_workspace_is_the_brush_it_was_kept_as() {
         (Workspace::Sculpt, true),
     ] {
         let mut app = app_of_its_own();
-        app.welcome = false;
+        app.page = None;
         choose(&mut app, "Clay");
         update(&mut app, Message::WorkspaceChosen(home));
         update(&mut app, ball.clone());
@@ -635,7 +635,7 @@ fn a_part_left_in_a_workspace_is_the_brush_it_was_kept_as() {
 #[test]
 fn a_changed_paint_brush_is_still_that_brush_after_the_mask() {
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
     save_as(&mut app, "My paint");
     size(&mut app, 5.0);
@@ -688,7 +688,7 @@ fn a_brush_saved_after_the_application_moved_it_is_unchanged() {
 #[test]
 fn a_row_of_stamps_is_unchanged_under_transforms_tools() {
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     choose(&mut app, "Rivet row");
     update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
     assert_ne!(app.tool, super::super::Tool::Sculpt);

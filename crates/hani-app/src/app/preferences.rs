@@ -22,6 +22,7 @@ use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use super::in_browser::{BROWSER, Control, drawn};
+use super::top_card::Page;
 use crate::message::Message;
 use crate::theme;
 
@@ -115,7 +116,9 @@ impl Hani {
     /// panel drawn in this build and open. The pen's readout and the lit
     /// rows ask for frames only while it is (`app/redraw.rs`).
     pub(super) fn preference_shown(&self, panel: PreferencesPanel) -> bool {
-        self.preferences && panel.listed(BROWSER) && self.preference_folds.open(panel)
+        self.page == Some(Page::Preferences)
+            && panel.listed(BROWSER)
+            && self.preference_folds.open(panel)
     }
 
     /// Edit, Preferences.

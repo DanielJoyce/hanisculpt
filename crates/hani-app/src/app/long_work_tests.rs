@@ -798,18 +798,18 @@ fn an_answer_waits_for_the_split_card() {
         let hold = app.long_work.hold_the_next();
         update(&mut app, message.clone());
         update(&mut app, Message::BodySplit);
-        assert!(app.pending_split.is_none() && app.status.starts_with("still "), "{}", app.status);
+        assert!(app.question.is_none() && app.status.starts_with("still "), "{}", app.status);
         update(&mut app, Message::LongWorkStopped);
         drop(hold);
 
         look_for_parts(&mut app);
-        assert!(app.pending_split.is_some(), "{}", app.status);
+        assert!(app.question.is_some(), "{}", app.status);
         let before = in_a_file(&app);
         let hold = app.long_work.hold_the_next();
         update(&mut app, message);
         let_it_come_and_wait(&mut app, hold);
         update(&mut app, Message::BodySplitConfirmed);
-        assert!(app.pending_split.is_some(), "the card went unanswered: {}", app.status);
+        assert!(app.question.is_some(), "the card went unanswered: {}", app.status);
         assert_same_bytes(&in_a_file(&app), &before, "the document under the card");
         update(&mut app, Message::BodySplitCancelled);
         it_lands_now(&mut app);

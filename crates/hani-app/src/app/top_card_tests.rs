@@ -9,15 +9,33 @@ use super::*;
 use crate::message::{DesignerMessage, SnipMessage};
 use crate::pen::DeviceButtons;
 
-fn escape(app: &mut Hani) {
-    let key = iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape);
-    update(app, Message::KeyPressed { key, modifiers: iced::keyboard::Modifiers::empty() });
-}
-
 /// The window, frozen for a snip.
 fn frozen() -> iced::window::Screenshot {
     let size = iced::Size::new(80, 60);
     iced::window::Screenshot { rgba: vec![0; 80 * 60 * 4].into(), size, scale_factor: 1.0 }
+}
+
+impl Hani {
+    pub(super) fn asked_to_delete(&self) -> Option<&PendingDelete> {
+        self.question.as_ref().and_then(|asked| match asked {
+            Question::Delete(it) => Some(it),
+            _ => None,
+        })
+    }
+
+    pub(super) fn asked_to_merge(&self) -> Option<&PendingMerge> {
+        self.question.as_ref().and_then(|asked| match asked {
+            Question::Merge(it) => Some(it),
+            _ => None,
+        })
+    }
+
+    pub(super) fn asked_to_split(&self) -> Option<&PendingSplit> {
+        self.question.as_ref().and_then(|asked| match asked {
+            Question::Split(it) => Some(it),
+            _ => None,
+        })
+    }
 }
 
 /// The card that is drawn.
@@ -36,11 +54,11 @@ pub(super) fn open(app: &mut Hani, card: TopCard) -> bool {
             update(app, Message::Snip(SnipMessage::Captured(frozen())));
         }
         TopCard::Welcome => update(app, Message::WelcomeOpened),
-        TopCard::Shortcuts => app.shortcuts = true,
-        TopCard::Help => app.help.open = true,
-        TopCard::About => app.about_open = true,
-        TopCard::Shelf => app.shelf.open = true,
-        TopCard::Preferences => app.preferences = true,
+        TopCard::Shortcuts => app.page = Some(Page::Shortcuts),
+        TopCard::Help => app.page = Some(Page::Help),
+        TopCard::About => app.page = Some(Page::About),
+        TopCard::Shelf => app.page = Some(Page::Shelf),
+        TopCard::Preferences => app.page = Some(Page::Preferences),
         TopCard::Designer => update(app, Message::Designer(DesignerMessage::New)),
         TopCard::Delete => {
             update(app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
@@ -60,7 +78,7 @@ pub(super) fn open(app: &mut Hani, card: TopCard) -> bool {
             }
         }
         TopCard::BugReport => update(app, Message::BugReportOpened),
-        TopCard::Orient => app.orient_prompt = Some(hani_core::Facing::Up),
+        TopCard::Orient => app.question = Some(Question::Orient(hani_core::Facing::Up)),
     }
     assert_eq!(app.top_card(), Some(card), "the fixture did not open it: {}", app.status);
     assert_eq!(drawn(app), Some(card), "it is not drawn");
@@ -70,11 +88,11 @@ pub(super) fn open(app: &mut Hani, card: TopCard) -> bool {
 #[test]
 fn the_question_of_a_quit_or_a_restart_is_over_every_other_card() {
     let mut opened = 0;
-    for card in TopCard::ALL {
+    for &card in TopCard::ALL {
         for restart in [false, true] {
             let scratch = Scratch::new("top-card");
             let mut app = app_over(scratch.places());
-            app.welcome = false;
+            app.page = None;
             with_an_update(&mut app, &scratch);
             press(&mut app, centre_of_viewport());
             release(&mut app);
@@ -130,7 +148,7 @@ fn the_question_is_over_a_snip_at_every_stage() {
         SnipMessage::Chosen,
     ];
     let mut app = app_with_unsaved_work();
-    app.welcome = false;
+    app.page = None;
     for (at, stage) in stages.into_iter().enumerate() {
         update(&mut app, Message::Snip(stage));
         // The first has no picture yet, so there is nothing of it to draw.
@@ -152,7 +170,7 @@ fn escape_at_a_card_puts_nothing_down_under_it() {
         [(TopCard::Designer, true), (TopCard::BugReport, true), (TopCard::Orient, false)]
     {
         let mut app = app();
-        app.welcome = false;
+        app.page = None;
         update(&mut app, Message::Measure(crate::message::MeasureMessage::Armed(true)));
         assert!(open(&mut app, card));
         escape(&mut app);

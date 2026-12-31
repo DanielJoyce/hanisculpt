@@ -26,7 +26,7 @@
 use super::part_tool::CutDrag;
 use super::sketch_cut_tests::v;
 use super::sketch_stroke::{STEP_PX, stroke_pixels};
-use super::test_support::{BodyBytes, app, body_bytes, tips_of, update};
+use super::test_support::{BodyBytes, app, body_bytes, escape, tips_of, update};
 use super::*;
 use crate::message::{PaintTouch, SketchMessage, StudioMessage, Workspace};
 use crate::sketch::Shape;
@@ -463,7 +463,7 @@ fn drop_and_escape_lay_nothing() {
         if drop {
             update(&mut app, Message::Sketch(SketchMessage::Drop));
         } else {
-            update(&mut app, Message::MenuClosed);
+            escape(&mut app);
         }
         assert!(sketch_gone(&app), "drop {drop}: the line stayed up");
         assert!(body_bytes(&app) == before, "drop {drop}: something was laid");

@@ -346,7 +346,7 @@ mod tests {
     #[test]
     fn each_rail_button_lights_itself_and_brush_comes_back() {
         let mut app = app();
-        app.welcome = false;
+        app.page = None;
         // A brush of the palette other than the first, so coming back to
         // the first would not pass for coming back to it.
         drop(app.update(Message::Studio(StudioMessage::PresetChosen(3))));
@@ -414,7 +414,7 @@ mod tests {
             for way in [CutWay::Ring, CutWay::Line] {
                 for alt in [false, true] {
                     let mut app = app();
-                    app.welcome = false;
+                    app.page = None;
                     drop(app.update(Message::WorkspaceChosen(workspace)));
                     press(&mut app, Rail::Part);
                     drop(app.update(Message::Ring(RingMessage::Way(way))));
@@ -453,7 +453,7 @@ mod tests {
             (Workspace::Transform, Tool::Transform, "move:"),
         ] {
             let mut app = app();
-            app.welcome = false;
+            app.page = None;
             drop(app.update(Message::WorkspaceChosen(workspace)));
             // A tool already up is put down by its own message first.
             if app.tool == tool {

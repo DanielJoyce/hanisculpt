@@ -213,7 +213,7 @@ mod tests {
     /// application built after it on the thread would otherwise read.
     fn app() -> Hani {
         let mut app = crate::app::test_support::app_of_its_own();
-        app.welcome = false;
+        app.page = None;
         app
     }
 

@@ -19,7 +19,7 @@ use super::adding::{HUNG_RUNS, Insert};
 use super::sketch_cut_tests::v;
 use super::sketch_stroke::stroke_pixels;
 use super::sketch_stroke_tests::{ball, brushing, clicked, key, moved, pressed, released};
-use super::test_support::{self, same_field, tips_of, update};
+use super::test_support::{self, escape, same_field, tips_of, update};
 use super::*;
 use crate::message::{AddMessage, SketchMessage, Workspace};
 use crate::pen::{PenAction, PenButton};
@@ -995,7 +995,7 @@ fn escape_and_the_cable_put_down_add_nothing() {
     let mut app = sketching(Insert::Laid, Shape::Line);
     let line = [on_ball(&app, -0.6, 0.0), on_ball(&app, 0.6, 0.0)];
     draw_up(&mut app, Shape::Line, &line, false);
-    update(&mut app, Message::MenuClosed);
+    escape(&mut app);
     assert!(!app.sketch.sketcher.is_up(), "Escape left the line up");
     assert_eq!(app.status, "cancelled the cable");
     assert!(app.inserts.preview.is_empty() && app.inserts.sketched.is_none(), "the tube stayed");

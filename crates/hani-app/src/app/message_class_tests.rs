@@ -158,7 +158,6 @@ walk! {
         modifiers: iced::keyboard::Modifiers::empty(),
     },
     Message::PressedNothing => Message::PressedNothing,
-    Message::MenuClosed => Message::MenuClosed,
     Message::OrientFace(_) => Message::OrientFace(hani_core::Facing::Right),
     Message::Facing(_) => Message::Facing(FacingMessage::From(hani_core::Facing::Right)),
     Message::OrientPromptAnswered(_) => Message::OrientPromptAnswered(true),
@@ -436,7 +435,6 @@ fn what_keeps_the_gizmo_armed() {
             Message::Pointer(_)
                 | Message::Frame
                 | Message::KeyPressed { .. }
-                | Message::MenuClosed
                 | Message::ToolChanged(_)
                 | Message::SizingEnded(_)
                 | Message::MaskPeekEnded
@@ -491,7 +489,6 @@ fn what_keeps_the_rename_open() {
             message,
             Message::BodyRenameEdited(_)
                 | Message::KeyPressed { .. }
-                | Message::MenuClosed
                 | Message::SizingEnded(_)
                 | Message::MaskPeekEnded
                 | Message::SaveAnswered
@@ -821,7 +818,6 @@ fn what_a_stroke_goes_on_past() {
                 // These two end the stroke themselves.
                 | Message::Undo
                 | Message::Redo
-                | Message::MenuClosed
                 | Message::SizingStarted(_)
                 | Message::SizingEnded(_)
                 | Message::BrushRadiusScaled(_)

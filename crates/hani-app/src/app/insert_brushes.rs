@@ -276,7 +276,7 @@ impl Hani {
                 if held {
                     self.add_changed(AddMessage::Chosen(Some(insert_of(model))));
                     // Choosing is what the palette at the pointer was up for.
-                    self.studio.popup = None;
+                    self.close_palette();
                 }
             }
             ModelsMessage::NewBrush => self.new_insert_brush(),

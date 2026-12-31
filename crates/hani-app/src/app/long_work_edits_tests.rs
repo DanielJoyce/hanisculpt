@@ -519,7 +519,7 @@ fn a_press_while_another_runs_is_refused_and_keeps_the_line() {
             assert!(app.status.starts_with("still smoothing "), "{work:?}: {}", app.status);
             if work == Work::Split {
                 // Its card stays up, and the answer waits for it.
-                assert!(app.pending_split.is_some());
+                assert!(app.question.is_some());
                 update(&mut app, Message::BodySplitCancelled);
             }
             let_it_land(&mut app, hold);
@@ -570,7 +570,7 @@ fn the_walk_for_parts_raises_the_card_when_it_lands() {
         let (before, entries) = (in_a_file(&app), app.history.stats());
         let hold = app.long_work.hold_the_next();
         update(&mut app, Message::BodySplit);
-        assert!(app.long_work.is_running() && app.pending_split.is_none(), "{}", app.status);
+        assert!(app.long_work.is_running() && app.question.is_none(), "{}", app.status);
         match ends {
             "landed" => let_it_land(&mut app, hold),
             "stopped" => {
@@ -581,11 +581,11 @@ fn the_walk_for_parts_raises_the_card_when_it_lands() {
             _ => {
                 update(&mut app, Message::MaskAllApplied);
                 it_ends_now(&mut app, "the model changed while its parts were looked for");
-                assert!(app.pending_split.is_none());
+                assert!(app.question.is_none());
                 continue;
             }
         }
-        assert_eq!(app.pending_split.is_some(), ends == "landed", "{ends}: {}", app.status);
+        assert_eq!(app.question.is_some(), ends == "landed", "{ends}: {}", app.status);
         assert_same_bytes(&in_a_file(&app), &before, "the document");
         assert_eq!(app.history.stats(), entries, "{ends}");
         assert!(!app.unsaved, "{ends}");
@@ -650,7 +650,7 @@ fn a_card_is_not_answered_with_a_plan_of_what_has_changed() {
             }
             update(&mut app, Message::BodySelected(source));
             look_for_parts(&mut app);
-            assert!(app.pending_split.is_some(), "{says}: {}", app.status);
+            assert!(app.question.is_some(), "{says}: {}", app.status);
             let entries = app.history.revision();
             press_the_puck(&mut app, button);
             assert_eq!(app.history.revision(), entries, "{says}: it acted behind the card");
@@ -659,7 +659,7 @@ fn a_card_is_not_answered_with_a_plan_of_what_has_changed() {
 
             let (before, solid, entries) = (in_a_file(&app), solid_in_all(&app), history(&app));
             update(&mut app, Message::BodySplitConfirmed);
-            assert!(app.pending_split.is_none(), "{says}: the card stays up");
+            assert!(app.question.is_none(), "{says}: the card stays up");
             let begun = app.long_work.is_running();
             if begun {
                 settle_long_work(&mut app);
@@ -692,12 +692,12 @@ fn the_card_goes_with_its_document() {
     app.unsaved = false;
     update(&mut app, Message::OpenRequested);
     look_for_parts(&mut app);
-    let source = app.pending_split.as_ref().expect("the card").source;
+    let source = app.asked_to_split().expect("the card").source;
     let documents = app.documents;
     update(&mut app, Message::OpenChosen(Some(path)));
     assert_ne!(app.documents, documents, "it was not opened: {}", app.status);
     assert!(app.doc.volume(source).is_some(), "the card names no body of the other document");
-    assert!(app.pending_split.is_none(), "the card of the document that went is up");
+    assert!(app.question.is_none(), "the card of the document that went is up");
 
     let (before, entries) = (in_a_file(&app), history(&app));
     update(&mut app, Message::BodySplitConfirmed);
