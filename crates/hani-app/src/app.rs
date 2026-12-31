@@ -139,7 +139,7 @@ mod tool_tab;
 // What the tool in hand takes, on each surface (issue 441), which the
 // drags and the keys ask (issue 442).
 mod takes;
-mod tool_own;
+pub(crate) mod tool_own;
 // The S and U drags and the `[` and `]` keys (issue 442).
 mod sizing;
 // PLACE and MODELS, what was ADD, on the Tool tab while a part is in hand
@@ -880,7 +880,7 @@ pub struct Hani {
     sizing: Option<sizing::Sizing>,
     /// How big the active body is, refreshed on remesh.
     /// [`hani_core::Volume::content_radius`] walks the brick map, so it is not something
-    /// to call per frame.
+    /// to call per frame. 0 until the first, which scales no brush.
     model_radius: f32,
     /// The folder the next file dialog starts in. See `last_folder.rs`.
     last_folder: LastFolder,
@@ -2303,7 +2303,9 @@ impl Hani {
         app.studio.own = brush_pictures::kept();
         // And the brush presets, for the reason the palette is, after the
         // pictures and maps one of them may name.
-        app.palette_at_start();
+        // And with it each tool as the last run left it:
+        // `app/tool_own/between_runs.rs`.
+        app.tools_at_start(|key| std::env::var_os(key));
         // A recording or a replay asked for by the environment, after the
         // welcome flag it overrides: `app/replay.rs`.
         app.replay_from_environment();
@@ -2541,7 +2543,11 @@ impl Hani {
             hover: None,
             hover_body: None,
             sizing: None,
-            model_radius: ball_mm,
+            // Not measured yet, which the first remesh does. A number here,
+            // the ball's from its middle to its surface, was another than
+            // the measure's, from its box's middle to a corner, and *Scale
+            // with model*, kept on, took it for a model that grew.
+            model_radius: 0.0,
             longest_mm: std::cell::OnceCell::new(),
             press_kept: std::cell::Cell::new(false),
             breadcrumbs: crate::breadcrumbs::Breadcrumbs::new(),
@@ -2662,7 +2668,7 @@ impl Hani {
             renaming: None,
             row_drag: None,
         };
-        app.draw_the_starting_ball();
+        app.draw_the_starting_ball(ball_mm);
         app.perf.load_ms = app.perf.remesh_ms;
         app.perf.remesh_ms = 0.0;
         app.perf.dirty_bricks = 0;
@@ -2922,11 +2928,13 @@ impl Hani {
         self.land_what_was_done_at_once();
         let message = self.a_release_unheard(message);
         let before = self.before_a_message(&message);
+        let finishes = tool_own::finishes_a_change(&message);
         let task = self.update_once(message);
         // Each live radius, falloff and strength is the tool's in hand, put
-        // away and brought out on whatever changed the tool. See
-        // `app/tool_own.rs`.
+        // away and brought out on whatever changed the tool, and kept for the
+        // next run. See `app/tool_own.rs`.
         self.settle_own();
+        self.keep_tools_after(finishes);
         // The revolve's axis with another tool taken up goes, and its
         // profile with it. See `app/revolve.rs`.
         self.revolve_follows_the_tool();
@@ -4068,6 +4076,9 @@ impl Hani {
             }
             Message::MaskAmountChanged(amount) => self.mask_amount_changed(amount),
             Message::MaskAmountReleased => self.mask_amount_released(),
+            // Nothing more is owed for it, and so the end of this update
+            // writes it: `Hani::keep_tools_after`.
+            Message::ToolNumberReleased => {}
             Message::MaskGenerated(which) => self.generate_mask(which),
             Message::MaskFeatureChanged(mm) => {
                 self.mask_feature_mm = MASK_FEATURE_SPEC.held(mm);

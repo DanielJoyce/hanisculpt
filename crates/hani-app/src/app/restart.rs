@@ -503,11 +503,7 @@ impl Hani {
         self.restart.install = Install::Leaving;
         self.net = super::net::Net::off();
         self.leave_the_export();
-        // What changed since the close was paid for (`app/flush.rs`): the
-        // window, moved while the question was up, and the folder of the save
-        // that was its answer.
-        self.keep_the_folder();
-        self.keep_settings();
+        self.keep_what_changed_since();
         // The window there is. It may not be the one that was asked to close:
         // that one is gone if the graphics card was lost while the question
         // was up, and another is open in its place.
@@ -599,6 +595,9 @@ impl Hani {
             ),
         }
         self.net.let_go();
+        // Before the start and not only in `leave`: the new build reads its
+        // settings while this window is still on its way out.
+        self.keep_what_changed_since();
         // **Start first; the window closes only if this worked.** A user who
         // clicked restart and got a closed window with nothing coming back has
         // no terminal and no way to tell whether their install survived.

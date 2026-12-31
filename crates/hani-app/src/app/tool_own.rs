@@ -70,27 +70,16 @@
 //! then on they are its own. This is not a table of defaults for each
 //! tool (issue 444).
 //!
-//! # Not kept between documents, nor between runs
+//! # Between documents, and between runs
 //!
-//! The table starts empty at each run, and again with each document opened,
-//! begun or taken in ([`Hani::tools_start_afresh`], issue 579): a size is in
-//! millimetres, and one that was right for the model that went is not for the
-//! next. Until then a small model opened after a large one had Draw at the
-//! size its file kept and Smooth at the largest its lattice allows. The tool
-//! in hand keeps its numbers, but for the radius a document keeps with its
-//! view, which is the live tool's (`Hani::apply_view`), and every other
-//! starts as a tool never set does. But for a kept brush put by, under the
-//! mask, under Move or on the other bench: its cross-section and its strength
-//! are the brush's own, no more the model's than its picture is. It has the
-//! cross-section it was put by with, for a brush that came back with another
-//! tool's was said to be changed and written over with it by *Save*; and the
-//! strength it was kept with, if it says one ([`Kept::size_is_gone`]). A
-//! strength is a share and not millimetres, so a sculpt opened gives the tool
-//! in hand none: the one saved with it was that of whatever tool was in hand
-//! then, the mask's given to Draw (issue 517). A sculpt opened
-//! again after an update is a file opened at the start of a run, and is no
-//! exception. The workbench is no other document, and what is set there is
-//! kept.
+//! Every tool comes back in the next run with the numbers it was left at
+//! (issue 588), and over another document with its falloff and its strength,
+//! which are shares. Its size, which is in millimetres, starts afresh there as
+//! a tool's never set does ([`Kept::size_is_gone`], issue 579), unless that
+//! document is the one it was set on. Which it is, and when the numbers are
+//! written, is in `app/tool_own/between_runs.rs`; which are a tool's own and
+//! which a kept brush's, in `app/tool_own/plain.rs`; how they are written, in
+//! `app/tool_own/written.rs`.
 
 use hani_core::brush::compound::{Profile, Shape};
 use hani_core::{Brush, BrushKind, FalloffCurve};
@@ -100,7 +89,14 @@ use super::presets::Preset;
 use super::{Hani, MAX_MASK_STRENGTH, Tool};
 use crate::message::PaintTouch;
 
+mod between_runs;
+mod plain;
 mod since_taken;
+mod written;
+
+use between_runs::BetweenRuns;
+pub(super) use between_runs::{Comes, finishes_a_change};
+pub(crate) use written::Sizes;
 
 /// Whose a radius, a falloff or a strength is: a tool, as a person would
 /// name one.
@@ -220,12 +216,25 @@ pub(crate) struct Owned {
     /// What the numbers were when the brush in hand was taken up. See
     /// `app/tool_own/since_taken.rs`.
     first: Vec<since_taken::First>,
+    /// What each tool has as itself, and what is kept of it. See
+    /// `app/tool_own/plain.rs`.
+    plain: Vec<plain::Plain>,
+    /// How the sizes stand to what is kept of them between runs. See
+    /// `app/tool_own/between_runs.rs`.
+    between: BetweenRuns,
 }
 
 impl Owned {
     /// The table at the start, with the live numbers `of`'s.
     pub(crate) fn new(of: Owners) -> Self {
-        Self { of, kept: Vec::new(), held: false, first: Vec::new() }
+        Self {
+            of,
+            kept: Vec::new(),
+            held: false,
+            first: Vec::new(),
+            plain: Vec::new(),
+            between: BetweenRuns::NotRead,
+        }
     }
 
     /// Whether `owner` has had a size of its own over the document in place,
@@ -440,14 +449,7 @@ impl Hani {
             let size = self.radius_spec().held(size);
             self.set_own(owners.radius, |own| own.radius = size);
         }
-        let Profile { shape, plateau } = preset.profile;
-        self.set_own(owners.falloff, |own| {
-            if let Some(curve) = shape.curve() {
-                own.falloff = curve;
-            }
-            own.round = shape == Shape::Round;
-            own.plateau = super::studio::plateau_within(plateau);
-        });
+        self.set_own(owners.falloff, |own| own.take(preset.profile));
         if let Some(strength) = preset.strength {
             self.set_own(owners.strength, |own| own.strength = strength);
         }
@@ -476,29 +478,6 @@ impl Hani {
         owner.profile(self.own(owner))
     }
 
-    /// Another document is in place: every tool but the one in hand starts
-    /// as one never set does, but for the cross-section and the strength of a
-    /// kept brush put by. See the module's heading. The kept brush a tool was
-    /// in hand as is not changed by it, nor by a change of its size or
-    /// strength made over the document that went
-    /// (`app/tool_own/since_taken.rs`).
-    pub(super) fn tools_start_afresh(&mut self) {
-        let of = self.owned.of;
-        let brushes = self.owners_of_kept_brushes();
-        self.owned.kept.retain_mut(|kept| {
-            let brush = brushes.iter().find(|(owner, _)| *owner == kept.owner);
-            if let Some((owner, says)) = brush {
-                kept.size_is_gone = true;
-                kept.own.strength = says.unwrap_or(owner.first(kept.own).strength);
-            }
-            brush.is_some()
-        });
-        for first in &mut self.owned.first {
-            first.radius.take_if(|_| first.owner != of.radius);
-            first.strength.take_if(|_| first.owner != of.strength);
-        }
-    }
-
     /// The size of every tool not in hand, made `size` of what it was and
     /// held to what the lattice allows: for a change to the model that
     /// changes the size in hand too.
@@ -509,6 +488,9 @@ impl Hani {
         }
         for first in &mut self.owned.first {
             first.radius = first.radius.map(|radius| spec.held(size(radius)));
+        }
+        for plain in self.owned.plain.iter_mut().filter(|plain| plain.sized) {
+            plain.has.radius = spec.held(size(plain.has.radius));
         }
     }
 

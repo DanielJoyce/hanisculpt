@@ -67,9 +67,9 @@ impl Hani {
     }
 
     /// What the strength of the tool in hand can be, a range a kind
-    /// ([`Hani::max_strength`]): Move and Paint start at 1, and go back to it.
+    /// (`Owner::strength_spec`): Move and Paint start at 1, and go back to it.
     pub(super) fn strength_spec(&self) -> Spec {
-        Spec::share(super::MIN_STRENGTH..=self.max_strength())
+        self.owners().strength.strength_spec()
     }
 
     /// The tool's size, as a number, drawn as `on` says (`Hani::takes`).
@@ -84,6 +84,7 @@ impl Hani {
             self.radius_spec(),
             Message::BrushRadiusChanged,
         )
+        .on_release(Message::ToolNumberReleased)
         // Live, the S drag moves it (issue 442).
         .tip(SIZE_DRAG_TIP)
         .greyed(self.greyed_why(greyed, Greyable::Radius));
@@ -116,6 +117,7 @@ impl Hani {
                 self.strength_spec(),
                 Message::BrushStrengthChanged,
             )
+            .on_release(Message::ToolNumberReleased)
             .tip(WEIGHT_DRAG_TIP)
             .greyed(greyed),
         )

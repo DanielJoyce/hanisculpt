@@ -35,11 +35,12 @@ pub(super) fn ball(voxel_size: f32, radius_mm: f32) -> Volume {
 }
 
 impl Hani {
-    /// Hand the renderer the ball the application opens with, which nobody
-    /// has written yet.
-    pub(super) fn draw_the_starting_ball(&mut self) {
+    /// Hand the renderer the ball the application opens with, `ball_mm` from
+    /// its middle to its surface, which nobody has written yet.
+    #[cfg_attr(not(test), allow(unused_variables))]
+    pub(super) fn draw_the_starting_ball(&mut self, ball_mm: f32) {
         #[cfg(test)]
-        if let Some(drawn) = tests::meshes_of_the_kept(self) {
+        if let Some(drawn) = tests::meshes_of_the_kept(self, ball_mm) {
             self.doc.take_dirty(&mut self.dirty);
             self.publish_meshed(drawn);
         }
@@ -58,6 +59,7 @@ fn seeded(voxel_size: f32, radius_mm: f32) -> Volume {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::sync::OnceLock;
 
     use glam::IVec3;
@@ -81,11 +83,19 @@ mod tests {
         (voxel_size, radius_mm) == (VOXEL_SIZE_MM, MODEL_RADIUS_MM)
     }
 
-    /// The meshes of the usual ball, if that is what `app` opened with, as
+    thread_local! {
+        /// How many starts of this thread were handed the kept meshes.
+        static HANDED: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// The meshes of the usual ball, if that is the one `app` opened with, as
     /// its body's: read from the file they are kept in, each start its own.
-    pub(super) fn meshes_of_the_kept(app: &Hani) -> Option<MeshedAhead> {
+    /// `ball_mm` is what the start was given: the application has not measured
+    /// its model yet.
+    pub(super) fn meshes_of_the_kept(app: &Hani, ball_mm: f32) -> Option<MeshedAhead> {
         let (voxel_size, body) = (app.doc.voxel_size(), app.doc.active());
-        is_the_usual(voxel_size, app.model_radius).then(|| {
+        is_the_usual(voxel_size, ball_mm).then(|| {
+            HANDED.set(HANDED.get() + 1);
             let mesh = || {
                 let mut ball = ball(voxel_size, MODEL_RADIUS_MM);
                 MeshedAhead::of(&mut [(body, &mut ball)], false, Progress::default().whole())
@@ -143,6 +153,7 @@ mod tests {
             queued
         };
         let mut app = super::super::test_support::app();
+        assert_eq!(HANDED.get(), 1, "the start was not handed the kept meshes");
         let kept = drawn(&mut app);
         let (totals, radius) = (app.doc_stats, app.model_radius);
         app.remesh_dirty();
@@ -153,5 +164,10 @@ mod tests {
         assert!(!kept.is_empty() && kept == drawn(&mut app), "the kept meshes are not the ball's");
         assert_eq!(format!("{totals:?}"), format!("{:?}", app.doc_stats));
         assert_eq!(radius, app.model_radius);
+
+        // They are the usual ball's, and no other's.
+        let other = super::super::test_support::with_ball(10.0);
+        assert_eq!(HANDED.get(), 1, "a start over another ball was handed the usual one's");
+        assert!(other.model_radius < radius, "the other ball is not a smaller one");
     }
 }

@@ -19,6 +19,7 @@ use web_time::Instant;
 
 use super::Hani;
 use super::document_io::NotOpened;
+use super::tool_own::Comes;
 
 const TRIES: u32 = 10;
 const APART: Duration = Duration::from_secs(1);
@@ -45,7 +46,7 @@ impl Hani {
 
     fn resume_with(&mut self, path: PathBuf, tries: u32, now: Instant) {
         match self.read_project(&path) {
-            Ok((doc, state)) => self.adopt_project(&path, doc, state),
+            Ok((doc, state)) => self.adopt_project(&path, doc, state, Comes::Opened(&path)),
             Err(NotOpened::NoRoom { limit }) => {
                 self.resume = (tries > 0).then(|| Resume {
                     path,

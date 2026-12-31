@@ -4,7 +4,7 @@
 //! 452). The maintainer, 2026-11-28: "every setting in a file needs to be
 //! editable in the ui".
 //!
-//! [`CONTROLS`] says of each key of each file where its control is drawn and
+//! [`controls`] says of each key of each file where its control is drawn and
 //! what it says. The test puts that place on a screen, works the control
 //! (`app/pressing.rs`) and reads the key back out of the file: it has to be
 //! another than it was. So a control that is not drawn, is greyed, or sends
@@ -32,9 +32,10 @@ use crate::message::{DockWidthMessage, PaintTouch, Rail, SketchMessage, TopMenu,
 
 /// Keys with no control, which the application keeps for itself: the file,
 /// the key, and why.
-const KEPT_FOR_ITSELF: [(&str, &str, &str); 4] = [
+const KEPT_FOR_ITSELF: [(&str, &str, &str); 5] = [
     ("settings.conf", "format", "which layout the file is in"),
     ("pen.conf", "format", "the same"),
+    ("tools.conf", "format", "the same"),
     ("settings.conf", "window", "the window's own edge, bar and button change it"),
     ("settings.conf", "files.folder", "each file dialog changes it"),
 ];
@@ -236,6 +237,67 @@ const STROKE: Place = Place {
     view: Hani::context_bar,
 };
 
+/// A tool in hand, by what puts it there, and the controls of its numbers on
+/// the bar; `flat` for the one in FALLOFF, on the dock.
+macro_rules! tool {
+    (flat $($put_up:tt)*) => {
+        Place { put_up: $($put_up)*, view: profile }
+    };
+    ($($put_up:tt)*) => {
+        Place { put_up: $($put_up)*, view: Hani::context_bar }
+    };
+}
+
+/// The rows of a sculpt brush: `$name` is what the file calls it.
+macro_rules! brush {
+    ($kind:ident, $name:literal) => {
+        shaped!($name, |app| update(app, Message::BrushKindChanged(BrushKind::$kind)))
+    };
+}
+
+/// The rows of a tool with a strength and a whole profile.
+macro_rules! shaped {
+    ($name:literal, $($put_up:tt)*) => {
+        [
+            row("tools.conf", concat!($name, ".strength"), tool!($($put_up)*), &["Strength"]),
+            row("tools.conf", concat!($name, ".falloff"), tool!($($put_up)*), &["Linear"]),
+            row("tools.conf", concat!($name, ".plateau"), tool!(flat $($put_up)*), &["Flat middle"]),
+        ]
+    };
+}
+
+/// The rows of one value of a paint tool, on Paint's bench and on Sculpt's.
+macro_rules! paint {
+    ($touch:ident, $name:literal, $says:literal, $value:literal) => {
+        [
+            row(
+                "tools.conf",
+                concat!("paint.", $name, ".", $value),
+                tool!(|app| {
+                    update(app, Message::WorkspaceChosen(Workspace::Paint));
+                    update(app, Message::PaintTouchChosen(PaintTouch::$touch));
+                }),
+                &[$says],
+            ),
+            row(
+                "tools.conf",
+                concat!("sculpt.paint.", $name, ".", $value),
+                tool!(|app| {
+                    update(app, Message::RailChosen(Rail::Paint));
+                    update(app, Message::PaintTouchChosen(PaintTouch::$touch));
+                }),
+                &[$says],
+            ),
+        ]
+    };
+}
+
+/// The shape of the edge and its flat middle, greyed as FALLOFF greys them.
+fn profile(app: &Hani) -> Element<'_, Message> {
+    let greyed = app.takes().falloff.on.dock.drawn();
+    app.profile_row(greyed.expect("a tool whose falloff is not drawn"))
+}
+
 /// Every panel Preferences lists on the desktop, one under another: the card
 /// scrolls, and what is scrolled out of it no press reaches.
 fn every_preference(app: &Hani) -> Element<'_, Message> {
@@ -250,7 +312,7 @@ fn unpainted(app: &Hani) -> Element<'_, Message> {
     iced::widget::container(app.unpainted_material_section()).width(app.dock_width()).into()
 }
 
-/// Every key there is, and its control.
+/// Every key there is, and its control, but for the tools' ([`controls`]).
 #[rustfmt::skip]
 const CONTROLS: &[Row] = &[
     row("settings.conf", "cores.threads", PREFERENCES, &["Worker threads"]),
@@ -334,6 +396,33 @@ const CONTROLS: &[Row] = &[
     row("lighting.conf", "*.lightN.highlight", LIGHTS, &["Highlight"]),
     row("lighting.conf", "*.lightN.colour", LIGHTS, &["Colour"]),
 ];
+
+/// The rows of `tools.conf`: each tool with each value that a control of it
+/// sets.
+const SHAPED: &[[Row; 3]] = &[
+    brush!(Draw, "brush.draw"),
+    brush!(Clay, "brush.clay"),
+    brush!(Smooth, "brush.smooth"),
+    brush!(Inflate, "brush.inflate"),
+    brush!(Pinch, "brush.pinch"),
+    brush!(Flatten, "brush.flatten"),
+    brush!(Move, "brush.move"),
+    shaped!("mask", |app| update(app, Message::RailChosen(Rail::Mask))),
+];
+const PAINTS: &[[Row; 2]] = &[
+    paint!(Loaded, "loaded", "Linear", "falloff"),
+    paint!(Wash, "wash", "Linear", "falloff"),
+    paint!(Contrast, "contrast", "Linear", "falloff"),
+    paint!(Drybrush, "drybrush", "Linear", "falloff"),
+    paint!(Sponge, "sponge", "Linear", "falloff"),
+    paint!(Smooth, "smooth", "Linear", "falloff"),
+    paint!(Smooth, "smooth", "Strength", "strength"),
+];
+const SIZES: &[Row] = &[row("tools.conf", "sizes", tool!(|_| {}), &["Radius"])];
+
+fn controls() -> impl Iterator<Item = &'static Row> {
+    CONTROLS.iter().chain(SIZES).chain(SHAPED.iter().flatten()).chain(PAINTS.iter().flatten())
+}
 
 /// The key a line's is one of: the second light's as the first's, one
 /// preset's or picture's as another's.
@@ -540,21 +629,21 @@ fn every_kept_key_has_a_control_that_changes_it() {
     if stands_down("the kept settings' controls") {
         return;
     }
-    let named: BTreeSet<(String, String)> = CONTROLS
-        .iter()
+    let named: BTreeSet<(String, String)> = controls()
         .map(|row| (row.file, row.key))
         .chain(KEPT_FOR_ITSELF.map(|(file, key, _)| (file, key)))
         .map(|(file, key)| (file.to_string(), key.to_string()))
         .collect();
     let mut dead = Vec::new();
     // One of the store that no control here changes is in no file.
-    let mut unnamed: BTreeSet<(String, String)> = crate::settings::ALL
-        .iter()
+    let mut unnamed: BTreeSet<(String, String)> = crate::settings::every()
         .map(|setting| (setting.file().name.to_string(), setting.key().to_string()))
         .filter(|key| !named.contains(key))
         .collect();
-    for row in CONTROLS {
+    for row in controls() {
         let mut app = app_of_its_own_over(6.0);
+        // As the application starts, or no tool's numbers are kept.
+        app.tools_at_start(|_| None);
         app.page = None;
         app.expanded = [true; PanelSection::ALL.len()];
         (row.place.put_up)(&mut app);
@@ -579,7 +668,7 @@ const NOT_SETTINGS: [(&str, &str); 3] = [
     ("{name}.conf", "a slicer's own"),
 ];
 
-/// Every settings file the code names has rows in [`CONTROLS`], so a new one
+/// Every settings file the code names has rows in [`controls`], so a new one
 /// is not kept unseen.
 #[test]
 fn every_settings_file_has_its_keys_told() {
@@ -610,7 +699,7 @@ fn every_settings_file_has_its_keys_told() {
             files.extend(here.or_else(|| all.iter().find_map(|(_, code)| called(code, name))));
         }
     }
-    let told: BTreeSet<String> = (CONTROLS.iter().map(|row| row.file))
+    let told: BTreeSet<String> = (controls().map(|row| row.file))
         .chain(NOT_SETTINGS.map(|(file, _)| file))
         .map(String::from)
         .collect();

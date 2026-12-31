@@ -94,7 +94,8 @@
 //! brushes is put away there as it was, since the brush is changed then.
 //!
 //! None of it is kept in a file: a restart begins with the application's
-//! brush in both, Draw as it was last saved ([`Hani::palette_at_start`]).
+//! brush in both, Draw as it was last saved ([`Hani::palette_at_start`]) at
+//! the numbers it was left at ([`Hani::tools_as_they_were_left`]).
 //!
 //! # A change of workspace
 //!
@@ -126,12 +127,10 @@
 //! the brush in hand with the model (`app/working_size.rs`), and the size of
 //! every other tool the same way ([`Hani::sizes_kept`]), or it would come
 //! back the size it was against a model that is not. Another document,
-//! opened, begun or taken in, starts every tool but the one in hand afresh
-//! ([`Hani::tools_start_afresh`], issue 579): the brush kept comes back with
-//! what it does, and with its size as a brush first taken up has it. Where it
-//! is in hand as a brush of the palette ([`Hani::owners_of_kept_brushes`]) its
-//! falloff is the one it had and its strength the one it was kept with, and
-//! both start afresh where not.
+//! opened, begun or taken in, starts the size of every tool but the one in
+//! hand afresh (`app/tool_own/between_runs.rs`): the brush kept comes back
+//! with what it does, its falloff and its strength, and with its size as a
+//! brush first taken up has it.
 //!
 //! A stroke open on the way out is ended there, as letting go would end it,
 //! and the drag is let go: it does not go on in the workspace entered with
@@ -151,7 +150,6 @@ use hani_core::BrushKind;
 use super::brush_setup::BrushSetup;
 use super::picture_in_hand::{Bench, InHand};
 use super::status::Status;
-use super::tool_own::Owner;
 use super::{Hani, Insert};
 use crate::message::{AddMessage, Message, Workspace};
 
@@ -354,39 +352,6 @@ impl Hani {
             held.part_from.take_if(|(_, name)| gone(name));
         }
         self.kept_as.from.take_if(|name| gone(name));
-    }
-
-    /// The tools that the brushes in hand and put by are, of those that
-    /// *Save* would write over a kept brush, or the part over them: the one
-    /// in hand or under its part, the other bench's, and the one the rail's
-    /// Brush would take up again; each with the strength its kept brush
-    /// says, if it says one. The rail's is asked of only where Move or
-    /// the paint brush has its place, for the rail keeps it after it is
-    /// taken up.
-    pub(super) fn owners_of_kept_brushes(&self) -> Vec<(Owner, Option<f32>)> {
-        let (bench, here) = (self.bench(), self.brush_under());
-        let away = match bench {
-            Bench::Shaping => Bench::Painting,
-            Bench::Painting => Bench::Shaping,
-        };
-        let mut brushes = vec![(bench, Some(&here)), (away, self.studio.other.as_ref())];
-        let aside = |(on, held): &(Bench, Option<&Held>)| {
-            let kind = held.map(|held| held.kind);
-            *on == Bench::Shaping && matches!(kind, Some(BrushKind::Move | BrushKind::Paint))
-        };
-        if brushes.iter().any(aside) {
-            brushes.push((Bench::Shaping, self.rail_last_brush.0.as_ref()));
-        }
-        brushes
-            .into_iter()
-            .filter_map(|(bench, held)| held.map(|held| (bench, held)))
-            .filter_map(|(bench, held)| {
-                let kept = self.in_hand_as_at(held.from.as_deref(), held.kind);
-                let says = kept.and_then(|at| self.studio.presets.palette()[at].0.strength);
-                (kept.is_some() || held.part_from.is_some())
-                    .then(|| (Owner::of_brush(bench, held.kind, self.catch.kind), says))
-            })
-            .collect()
     }
 
     /// A brush taken up from the palette in Transform is the shaping
