@@ -79,7 +79,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::field::{BARE, PaintBrick, PaintField, Rgba};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, brick_index};
-use crate::mesh::ReadLines;
 use crate::tally::{self, Grid};
 use crate::volume::Altered;
 use crate::volume::side_write::GridBrick;
@@ -1111,11 +1110,6 @@ impl Layers {
     /// concave the surface is at a voxel (-1..=1), and is
     /// asked only where a layer that pools has paint: it is a reading of the
     /// relief, and most voxels of a brick have none.
-    ///
-    /// With `read`, which voxels a mesh reads, a voxel none reads is left with
-    /// what it was last put together to, if it is still painted and was then:
-    /// the caller puts it together later.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn put_together(
         &self,
         coord: BrickCoord,
@@ -1124,7 +1118,6 @@ impl Layers {
         composed: &mut Composed,
         ground: [u8; 3],
         crease: impl Fn(IVec3) -> f32 + Sync,
-        read: Option<&ReadLines>,
     ) {
         let metas = self.metas();
         let field =
@@ -1179,16 +1172,8 @@ impl Layers {
             }
             let shaped = layers.iter().any(|(meta, _)| meta.pools());
             let finishing = layers.iter().any(|(meta, _)| finishes(meta));
-            let read =
-                read.map_or(u32::MAX, |lines| lines[(at.y + at.z * BRICK_DIM as i32) as usize]);
             for x in across.clone() {
                 let painted = || layers.iter().filter(|(_, row)| row[x][3] != 0);
-                if (read >> x) & 1 == 0
-                    && colour.as_ref().is_some_and(|colour| colour[x][3] != 0)
-                    && painted().next().is_some()
-                {
-                    continue;
-                }
                 // One crease for both: the finish under a film is let
                 // through by as much as the film hides, which is as thick as
                 // the crease makes it.

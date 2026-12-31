@@ -19,9 +19,7 @@ pub(crate) use kept::KeptScratch;
 // It was the `fast-surface-nets` crate, which is now what this is tested
 // against. See `mesh/nets.rs`.
 mod nets;
-pub(crate) use nets::{
-    NetsBuffer, ReadLines, lines_read, surface_nets, surface_nets_within, within_cells,
-};
+pub(crate) use nets::{NetsBuffer, surface_nets, surface_nets_within, within_cells};
 
 /// How far past a changed voxel the mesh drawn for a brick can change, in
 /// voxels: the one home of that distance, which every mark for the remesh
