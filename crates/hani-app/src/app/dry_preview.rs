@@ -89,19 +89,20 @@ impl Hani {
         let Some(centre) = self.hover else {
             return Default::default();
         };
-        let pressed = self.tablet.stamp_pressure(self.pressure_enabled, self.pressure_curve);
+        let pressed = self.pen_pressure();
         let pressure = if pressed > 0.0 { pressed } else { 1.0 };
-        let brush = self.studio.sized(self.effective_brush(), pressure);
         let normal = self.doc.active_volume().gradient_world(centre);
         let direction = self.stroke_direction();
+        let super::paint_hand::PaintHand { brush, pigment, symmetry } =
+            self.paint_hand(direction, pressure);
         let stamp = hani_core::Stamp::new(centre, normal, direction)
             .leaned(self.pen_lean())
             .with_pressure(pressure);
         let dab = hani_core::paint::catch::Dab {
             brush,
             stamp,
-            pigment: self.pigment(direction),
-            symmetry: self.framed_symmetry(),
+            pigment,
+            symmetry,
             centre: super::MIRROR_CENTRE,
         };
         let (kind, dry, sponge) = (self.catch.kind, self.catch.dry, self.catch.sponge);

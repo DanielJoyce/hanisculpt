@@ -5423,7 +5423,7 @@ fn decal_ball(
     pictures: &[(hani_core::paint::decal::Picture, glam::Vec2, f32, Vec<Option<SlotGiven>>)],
     soft: f32,
 ) -> Volume {
-    use hani_core::paint::decal::Dab;
+    use hani_core::paint::decal::{Dab, DabPaint};
     use hani_core::paint::decal_slots::{SlotInk, Slots};
     use hani_core::paint::layers::{Blend, LayerMeta};
     let mut volume = smooth_ball();
@@ -5463,7 +5463,7 @@ fn decal_ball(
         let at = (across - along * (MODEL_RADIUS * MODEL_RADIUS - across.length_squared()).sqrt())
             .normalize()
             * MODEL_RADIUS;
-        let dab = Dab { at, along, right, up, size: *size, turn: 0.0, soft, stamp: None };
+        let dab = Dab { at, along, right, up, size: *size, turn: 0.0, soft, paint: DabPaint::OWN };
         volume.begin_stroke();
         volume.dab_slots(&slots, &inks, &[dab]);
         drop(volume.end_stroke());

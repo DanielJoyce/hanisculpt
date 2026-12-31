@@ -8496,3 +8496,22 @@ does anything else asks in full. Smooth by itself is left as it was, at a brick:
 it was 129.9 to 134.7 ms at 100 and 0.8, and 105.0 to 105.5 as it is. It is out by up to
 0.96 of a voxel in those 400, by up to 2.17 in 16 of 40 strokes of twelve dabs whose size
 and pressure rise and fall together, and by 0.00001 where one dab is all there is.
+
+### A sweep of the airbrush in one pass (2026-12-31, issue 448)
+
+One move of the airbrush is up to sixteen sprays along its line. Each was a pass of its
+own over the voxels, with a write and a remesh, and the frame that delivered the move
+sprayed once more after it, for next to no time and at the full cost. The puffs of a
+move are now laid together (`Volume::spray` takes a list), and that frame leaves its
+time to the next. `what_painting_costs` in the test profile, on four cores at a load of
+about 3, a move of 25 pixels and its frame, mirrored in X, by three runs of each:
+
+| Spot | Before | One remesh a move | One pass | And one spray a frame |
+|---|---:|---:|---:|---:|
+| 2 mm | 4.1 | 4.0 to 4.2 | 2.2 | 1.6 to 1.7 |
+| 5 mm | 18.4 to 19.5 | 17.5 to 18.8 | 14.5 to 15.3 | 8.6 to 8.8 |
+| 10 mm | 58.7 to 59.9 | 57.4 to 58.6 | 53.5 to 53.8 | 28.6 to 28.9 |
+
+The figures are ms. One remesh alone, tried first, was next to nothing: of a move at
+10 mm about 11 to 18 ms went on working out what each voxel takes, 7 to 8 on laying it
+and 4 to 8 on the remesh, by a clock put round each in one run.

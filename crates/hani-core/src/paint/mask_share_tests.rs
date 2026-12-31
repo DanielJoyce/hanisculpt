@@ -15,12 +15,12 @@
 
 use glam::{IVec3, Vec3};
 
-use crate::brush::{Brush, BrushDirection, BrushKind, Stamp};
+use crate::brush::{Brush, BrushDirection, BrushKind, Stamp, Symmetry};
 use crate::mask::{PROTECTED, UNMASKED, free};
-use crate::paint::decal::{Dab, Picture};
+use crate::paint::decal::{Dab, DabPaint, Picture};
 use crate::paint::field::Rgba;
 use crate::paint::fill::{Fill, INTO_THE_LINE};
-use crate::paint::spray::Spray;
+use crate::paint::spray::{Puff, Spray};
 use crate::paint::stroke::{Lay, PaintStroke, Pigment};
 use crate::volume::Volume;
 
@@ -104,7 +104,8 @@ fn lay(volume: &mut Volume, tool: Tool) {
         }
         Tool::Airbrush => {
             let spray = Spray { pigment, radius: 3.0, overspray: false };
-            volume.spray(FRONT, -Vec3::Z, &spray, 1.0);
+            let puff = Puff { at: FRONT, direction: -Vec3::Z, spread: 1.0, amount: 1.0 };
+            volume.spray(&[puff], &spray, Symmetry::OFF, Vec3::ZERO);
         }
         Tool::Decal => {
             let picture = Picture::from_fn(8, 8, |_, _| [200, 20, 20, 255]);
@@ -116,7 +117,7 @@ fn lay(volume: &mut Volume, tool: Tool) {
                 size: 6.0,
                 turn: 0.0,
                 soft: 0.25,
-                stamp: None,
+                paint: DabPaint::OWN,
             };
             volume.dab(&picture, &[dab], None);
         }
@@ -223,7 +224,7 @@ fn every_paint_tool_takes_an_inverted_mask_as_the_protection_it_resolves_to() {
 /// inverted and cleared to free first, and the ring drawn through the door
 /// as on an upright one.
 fn ringed(voxel: f32, pressure: f32, inverted: bool) -> Volume {
-    use crate::brush::{BrushScratch, MaskOp, Symmetry};
+    use crate::brush::{BrushScratch, MaskOp};
     use crate::mask::stroke::MaskStroke;
 
     let mut volume = Volume::new(voxel);

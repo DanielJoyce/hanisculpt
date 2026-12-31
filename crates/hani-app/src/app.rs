@@ -97,6 +97,7 @@ mod insert_preview;
 // A paint shown on a slapchopped ball. See `app/paint_preview.rs`.
 #[cfg(test)]
 mod paint_charts;
+mod paint_hand;
 mod paint_preview;
 // How strongly washes and contrasts pool. See `app/pooling.rs`.
 mod pooling;
