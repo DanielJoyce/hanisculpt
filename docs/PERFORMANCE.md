@@ -5446,6 +5446,27 @@ The application's seconds are 33.8 to 34.3 for each millisecond in these three,
 where they were 39.3 to 40.0, so its cap is 975 for the 1,125 that the eight jobs
 gave: 14 in a hundred over (arithmetic).
 
+**Raised on 2026-12-31.** `main` went red after pull request 889 with every test
+passed: the engine's 863 s were 1 in a hundred over their cap. Six jobs of that
+night, five of `main` and one of a pull request on the same code as the last:
+
+| After | Yardstick | Engine | For each ms | Application | For each ms |
+|---|---:|---:|---:|---:|---:|
+| 880 | 22.9 | 480 | 21.0 | 805 | 35.2 |
+| 894 | 28.4 | 604 | 21.3 | 991 | 34.9 |
+| 893 | 25.5 | 528 | 20.7 | 888 | 34.8 |
+| 886 | 25.1 | 539 | 21.5 | 921 | 36.7 |
+| 889 | 37.0 | 863 | 23.3 | 1,383 | 37.4 |
+| 889, in 900 | 34.9 | 780 | 22.3 | 1,278 | 36.6 |
+
+No one test did it: each fix brought its own, the engine's eight and the
+application's 49 between the first row and the last, and a slow runner reads a
+little dearer for each millisecond than a quick one. The caps were 23 and 39 s
+for each millisecond, and are 25.6 and 42 (640 and 1,050 s where it takes 25):
+10 and 12 in a hundred over the dearest row, 24 and 21 over the cheapest
+(arithmetic). The dearest tests of the engine are four of the stamp's, 76 s of
+the 863 together, which are the first to look at when it is lowered again.
+
 **What it costs:** a reading every six seconds over the 412 to 699 s that the
 eight test steps took is 1.4 to 4.1 s of processor time (arithmetic; the eight
 read it every three).

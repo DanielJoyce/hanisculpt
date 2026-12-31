@@ -95,15 +95,15 @@ class Cap(NamedTuple):
         return self.fixed + (self.seconds - self.fixed) * yardstick / USUAL
 
 
-# The one place for the numbers. The first two are 11 to 17 in a hundred over
+# The one place for the numbers. The first two are 10 to 24 in a hundred over
 # what the tests took, against the yardstick, in the jobs they were measured by,
 # and the other two 11 or more (docs/PERFORMANCE.md, "A
 # yardstick for the caps"). The offscreen tests are lavapipe's work, which differs
 # less from runner to runner than the yardstick does. Every binary named here must
 # have run. One that is not named is held to OTHERS.
 CAPS = {
-    "hanisculpt": Cap(975),
-    "hani_core": Cap(575),
+    "hanisculpt": Cap(1050),
+    "hani_core": Cap(640),
     "offscreen": Cap(183, fixed=28),
     "hostile_meshes": Cap(25),
 }
