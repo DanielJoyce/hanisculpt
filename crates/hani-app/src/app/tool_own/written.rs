@@ -24,8 +24,7 @@ use hani_core::BrushKind;
 use hani_core::brush::compound::Shape;
 
 use super::{Bench, Owner};
-use crate::app::{MAX_MASK_STRENGTH, MIN_STRENGTH, most_strength};
-use crate::message::PaintTouch;
+use crate::app::{MAX_MASK_STRENGTH, MIN_STRENGTH, PaintTouch, most_strength};
 use crate::settings::Value;
 use crate::ui::Spec;
 

@@ -10,10 +10,12 @@ use crate::app::adding::{
 };
 use crate::app::maps::{self, MapOf};
 use crate::app::test_support::{charged, with_ceiling};
-use crate::app::{DocumentMessage, ImportPayload, MaskMessage, SizeMessage};
-use crate::message::{
-    AddMessage, MeasureMessage, PointerButton, PointerEvent, SmoothBodyMessage, StudioMessage,
+use crate::app::{
+    AddMessage, BrushMessage, DecalMessage, DocumentMessage, ImportPayload, MapsMessage,
+    MaskMessage, MeasureMessage, ModelsMessage, ReferenceMessage, ShelfMessage, SizeMessage,
+    SketchMessage, SmoothBodyMessage, SnipMessage, StudioMessage, ViewMessage, WorkspaceMessage,
 };
+use crate::message::{PointerButton, PointerEvent};
 use hani_core::solid::{BuiltInMap, Form};
 use iced::Vector;
 use proptest::prelude::*;
@@ -77,7 +79,7 @@ fn shown(app: &Hani) -> String {
 fn a_small_map_released_in_transform_says_it_left_nothing() {
     for kind in BuiltInMap::ALL {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         choose(&mut app, Insert::Map(MapOf::BuiltIn(kind)));
         let bodies = app.doc.body_count();
         drag(&mut app, Vector::new(3.0, 0.0));
@@ -93,7 +95,7 @@ fn a_small_map_released_in_transform_says_it_left_nothing() {
 #[test]
 fn a_body_set_down_says_so_until_the_next_press() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     choose(&mut app, Insert::Shape(Form::Ball));
     let prompt = app.prompt().expect("an insert in hand has a prompt");
     let bodies = app.doc.body_count();
@@ -177,7 +179,7 @@ fn a_change_of_workspace_keeps_nothing_said_before_it() {
     click(&mut app, Vector::new(330.0, 260.0));
     assert_eq!(app.status, "measure: and the second point");
     assert_eq!(shown(&app), app.status);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     assert!(!app.measure.armed, "measuring was not put away");
     assert!(app.said.words.is_none(), "kept: {:?}", app.said.words);
     assert_eq!(app.prompt(), None);
@@ -189,7 +191,7 @@ fn a_change_of_workspace_keeps_nothing_said_before_it() {
     // The other way, with an insert in hand and what its release said.
     drag(&mut app, Vector::new(3.0, 0.0));
     assert_eq!(shown(&app), DRAG_FURTHER);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     assert_eq!(app.inserts.what, None, "the insert was not put away");
     assert!(app.said.words.is_none(), "kept: {:?}", app.said.words);
     // Sculpt was left with measuring lit on its rail, and takes it up
@@ -288,9 +290,6 @@ const MEASURING_SAID: &str = "measure: and the second point";
 /// line down, was not so.
 #[test]
 fn a_job_that_says_nothing_leaves_what_an_action_said() {
-    use crate::message::{
-        DecalMessage, MapsMessage, ModelsMessage, ReferenceMessage, ShelfMessage, SnipMessage,
-    };
     let jobs = [
         Message::Document(DocumentMessage::ImportLoaded(ImportPayload(std::sync::Arc::new(
             std::sync::Mutex::new(None),
@@ -327,7 +326,6 @@ fn a_job_that_says_nothing_leaves_what_an_action_said() {
 /// and one that says nothing after it leaves it.
 #[test]
 fn what_a_job_says_of_its_own_is_seen_over_a_prompt() {
-    use crate::message::DecalMessage;
     let answered = Message::PrinterAnswered(Ok("idle, nozzle 24 C".to_string()));
     let unreached = Message::PrinterAnswered(Err("connection refused".to_string()));
     for (job, says) in [
@@ -373,7 +371,7 @@ fn a_file_dialogs_answer_says_its_line_as_an_action() {
 #[test]
 fn the_rebuild_button_says_its_line_over_a_prompt() {
     let mut app = with_measuring_said();
-    update(&mut app, Message::ViewRebuilt);
+    update(&mut app, Message::View(ViewMessage::Rebuilt));
     assert_eq!(app.status, "rebuilt the view; the pool is packed again");
     assert_eq!(shown(&app), app.status, "under the prompt");
     update(&mut app, Message::Wake);
@@ -385,7 +383,7 @@ fn the_rebuild_button_says_its_line_over_a_prompt() {
 #[test]
 fn the_same_words_said_again_are_seen_again() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     choose(&mut app, Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud)));
     let prompt = app.prompt().expect("a prompt");
     drag(&mut app, Vector::new(3.0, 0.0));
@@ -439,7 +437,7 @@ fn a_map_that_only_lowers_says_so() {
     let dent = exr_of(33, |u, v| -0.25 * (1.0 - (u * u + v * v) / 0.5).max(0.0));
     let name = maps::take_in("issue 283 dent.exr", &dent).expect("a map taken in");
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     choose(&mut app, Insert::Map(MapOf::Named(name)));
     let bodies = app.doc.body_count();
     drag(&mut app, Vector::new(80.0, 0.0));
@@ -536,7 +534,7 @@ fn what_a_puck_button_says_is_seen_over_a_prompt() {
 #[test]
 fn turning_or_sliding_the_view_leaves_what_was_said() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     choose(&mut app, Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud)));
     let prompt = app.prompt().expect("a prompt");
     drag(&mut app, Vector::new(3.0, 0.0));
@@ -614,7 +612,7 @@ fn a_press_takes_the_status_line_off_the_bar_and_does_not_erase_it() {
 #[test]
 fn undo_and_redo_let_go_of_what_was_said() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     choose(&mut app, Insert::Shape(Form::Ball));
     let prompt = app.prompt().expect("a prompt");
     let bodies = app.doc.body_count();
@@ -684,7 +682,7 @@ fn another_brush_of_the_same_kind_brings_its_prompt_back() {
 #[test]
 fn the_bar_draws_what_an_action_said_over_a_prompt() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     choose(&mut app, Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud)));
     let prompt = app.prompt().expect("a prompt");
     drag(&mut app, Vector::new(3.0, 0.0));
@@ -705,7 +703,7 @@ fn a_row_held_at_its_largest_is_shown_over_what_its_press_said() {
     update(&mut app, Message::Studio(StudioMessage::StampHeightChanged(1.0)));
     update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(0.25)));
     let voxel = app.doc.voxel_size();
-    update(&mut app, Message::BrushRadiusChanged(60.0 * voxel));
+    update(&mut app, Message::Brush(BrushMessage::Radius(60.0 * voxel)));
     update(&mut app, Message::Mask(MaskMessage::AllApplied));
     let from = Vector::new(300.0, 300.0);
     move_to(&mut app, from);
@@ -741,7 +739,7 @@ fn a_map_that_lowers_and_raises_is_sent_further() {
     let name = maps::take_in("issue 283 groove and lip.exr", &mixed).expect("a map taken in");
     for inverted in [false, true] {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         choose(&mut app, Insert::Map(MapOf::Named(name)));
         let bodies = app.doc.body_count();
         let keys = PointerEvent::Modifiers { shift: false, control: inverted, alt: false };
@@ -751,7 +749,7 @@ fn a_map_that_lowers_and_raises_is_sent_further() {
         assert_eq!(shown(&app), DRAG_FURTHER, "inverted {inverted}");
     }
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     choose(&mut app, Insert::Map(MapOf::Named(name)));
     let bodies = app.doc.body_count();
     drag(&mut app, Vector::new(80.0, 0.0));
@@ -768,7 +766,7 @@ fn a_map_too_slight_at_its_largest_is_not_sent_further() {
     });
     let name = maps::take_in("issue 336 slight.exr", &slight).expect("a map taken in");
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     choose(&mut app, Insert::Map(MapOf::Named(name)));
     let bodies = app.doc.body_count();
     drag(&mut app, Vector::new(20.0, 0.0));
@@ -785,7 +783,7 @@ fn a_map_too_slight_at_its_largest_is_not_sent_further() {
     let mut app = self::app();
     let bytes = charged(&app);
     with_ceiling(&mut app, bytes);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     choose(&mut app, Insert::Map(MapOf::Named(name)));
     move_to(&mut app, MIDDLE);
     press(&mut app, MIDDLE);
@@ -817,7 +815,7 @@ fn a_part_put_away_takes_its_instruction_with_it() {
     for space in [Workspace::Sculpt, Workspace::Transform] {
         for what in [Insert::Shape(Form::Ball), Insert::Hung, Insert::Laid] {
             let mut app = app();
-            update(&mut app, Message::WorkspaceChosen(space));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(space)));
             choose(&mut app, what);
             let prompt = app.prompt().expect("a prompt");
             update(&mut app, Message::Size(SizeMessage::Longest(0.0)));
@@ -860,7 +858,7 @@ fn the_same_kind_taken_up_again_brings_the_prompt_back() {
     update(&mut app, Message::Size(SizeMessage::Longest(0.0)));
     assert_eq!(shown(&app), app.status, "the fixture's refusal");
     let kind = app.brush.kind;
-    update(&mut app, Message::BrushKindChanged(kind));
+    update(&mut app, Message::Brush(BrushMessage::Kind(kind)));
     assert_eq!(Some(shown(&app).as_str()), app.prompt());
 }
 
@@ -886,7 +884,7 @@ fn a_history_step_that_gives_a_drag_up_brings_the_prompt_back() {
 #[test]
 fn a_press_on_the_cube_leaves_what_was_said() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     choose(&mut app, Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud)));
     drag(&mut app, Vector::new(3.0, 0.0));
     assert_eq!(shown(&app), DRAG_FURTHER);
@@ -944,7 +942,9 @@ fn any_step() -> impl Strategy<Value = Step> {
 
 fn take(app: &mut Hani, step: &Step) {
     match step {
-        Step::Workspace(workspace) => update(app, Message::WorkspaceChosen(*workspace)),
+        Step::Workspace(workspace) => {
+            update(app, Message::Workspace(WorkspaceMessage::Chosen(*workspace)))
+        }
         Step::Part(part) => update(app, Message::Add(AddMessage::Chosen(*part))),
         Step::Tool(tool) => update(app, Message::ToolChanged(*tool)),
         Step::Stamp(on) => update(app, Message::Studio(StudioMessage::StampToggled(*on))),
@@ -971,7 +971,7 @@ fn a_drag_of_the_scale_handle_in_a_small_document_is_a_small_job() {
     let mut app = app();
     let room = 4 * charged(&app);
     with_ceiling(&mut app, room);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     let gizmo = app.gizmo.expect("Transform puts the handles up");
     assert!(gizmo.max_scale > 1.0 && gizmo.max_scale < 2.0, "{}", gizmo.max_scale);
     let from = MIDDLE + Vector::new(3.0, 0.0);
@@ -1036,7 +1036,6 @@ proptest! {
 /// over what an Apply said.
 #[test]
 fn a_cable_s_prompt_follows_the_stroke_strip() {
-    use crate::message::SketchMessage;
     use crate::sketch::Shape;
     const LINE: &str = "Draw the line for the cable to follow";
     let shape = |app: &mut Hani, shape| {
@@ -1065,7 +1064,7 @@ fn a_cable_s_prompt_follows_the_stroke_strip() {
         // After an Apply, and one with Shift, which smooths, the prompt says
         // what the next press does.
         shape(&mut app, Some(Shape::Line));
-        update(&mut app, Message::BrushRadiusChanged(2.0));
+        update(&mut app, Message::Brush(BrushMessage::Radius(2.0)));
         for smooths in [false, true] {
             let entries = app.history.stats().undo_entries;
             let keys = |shift| PointerEvent::Modifiers { shift, control: false, alt: false };
@@ -1092,7 +1091,6 @@ fn a_cable_s_prompt_follows_the_stroke_strip() {
 /// So does a row of stamps's.
 #[test]
 fn a_row_of_stamps_prompt_follows_the_stroke_strip() {
-    use crate::message::{SketchMessage, StudioMessage};
     let mut app = app();
     update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
     update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(1.0)));
@@ -1114,7 +1112,7 @@ fn what_sets_nothing_down_says_so_wherever_it_was_let_go() {
     for space in [Workspace::Sculpt, Workspace::Transform] {
         for what in [map, Insert::Shape(Form::Ball), Insert::Laid, Insert::Hung] {
             let mut app = app();
-            update(&mut app, Message::WorkspaceChosen(space));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(space)));
             choose(&mut app, what);
             let nodes = app.doc.node_count();
             move_to(&mut app, beside);
@@ -1127,7 +1125,7 @@ fn what_sets_nothing_down_says_so_wherever_it_was_let_go() {
         }
         for what in [Insert::Laid, Insert::Hung] {
             let mut app = app();
-            update(&mut app, Message::WorkspaceChosen(space));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(space)));
             choose(&mut app, what);
             move_to(&mut app, MIDDLE);
             press(&mut app, MIDDLE);
@@ -1136,7 +1134,7 @@ fn what_sets_nothing_down_says_so_wherever_it_was_let_go() {
             assert_eq!(shown(&app), OFF_THE_MODEL, "{what:?} in {space:?}, let go of beside it");
         }
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(space));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(space)));
         choose(&mut app, Insert::Laid);
         click(&mut app, MIDDLE);
         assert_eq!(shown(&app), DRAG_FURTHER, "a cable clicked in {space:?}");

@@ -14,7 +14,8 @@ use super::Hani;
 use super::row_tests::{CENTRE, drag, line, moved};
 use super::test_support::{app, same_field, update};
 use super::tool_own::Owner;
-use crate::message::{Message, Rail, StudioMessage};
+use crate::app::{BrushMessage, Rail, StudioMessage, WorkspaceMessage};
+use crate::message::Message;
 
 /// The voxels of these fixtures, in millimetres, coarse for the sake of
 /// speed.
@@ -41,10 +42,10 @@ fn shaped(app: &mut Hani, profile: Profile) {
         app,
         match profile.shape {
             Shape::Round => Message::Studio(StudioMessage::RoundChosen),
-            Shape::Smooth => Message::FalloffChanged(FalloffCurve::Smooth),
-            Shape::Linear => Message::FalloffChanged(FalloffCurve::Linear),
-            Shape::Sharp => Message::FalloffChanged(FalloffCurve::Sharp),
-            Shape::Wide => Message::FalloffChanged(FalloffCurve::Wide),
+            Shape::Smooth => Message::Brush(BrushMessage::Falloff(FalloffCurve::Smooth)),
+            Shape::Linear => Message::Brush(BrushMessage::Falloff(FalloffCurve::Linear)),
+            Shape::Sharp => Message::Brush(BrushMessage::Falloff(FalloffCurve::Sharp)),
+            Shape::Wide => Message::Brush(BrushMessage::Falloff(FalloffCurve::Wide)),
         },
     );
     update(app, Message::Studio(StudioMessage::PlateauChanged(profile.plateau)));
@@ -69,7 +70,7 @@ fn the_ring_shows_the_cross_section_in_hand() {
             for plateau in [0.0, 0.5, 0.8, 0.95] {
                 let mut app = in_front();
                 update(&mut app, Message::RailChosen(rail));
-                update(&mut app, Message::BrushRadiusChanged(6.0));
+                update(&mut app, Message::Brush(BrushMessage::Radius(6.0)));
                 let profile = Profile { shape, plateau };
                 shaped(&mut app, profile);
                 update(&mut app, moved(CENTRE));
@@ -114,8 +115,8 @@ fn a_mask_has_the_cross_section_in_hand() {
         for plateau in [0.0, 0.7] {
             let mut app = in_front();
             update(&mut app, Message::RailChosen(Rail::Mask));
-            update(&mut app, Message::BrushRadiusChanged(6.0));
-            update(&mut app, Message::BrushStrengthChanged(0.5));
+            update(&mut app, Message::Brush(BrushMessage::Radius(6.0)));
+            update(&mut app, Message::Brush(BrushMessage::Strength(0.5)));
             let profile = Profile { shape, plateau };
             shaped(&mut app, profile);
             drag(&mut app, &[CENTRE], 1);
@@ -165,22 +166,22 @@ pub(super) fn pulled(profile: Profile, radius: f32, masked: bool) -> Hani {
     if masked {
         // Beside the bump and away from where it goes.
         update(&mut app, Message::RailChosen(Rail::Mask));
-        update(&mut app, Message::BrushRadiusChanged(5.0));
+        update(&mut app, Message::Brush(BrushMessage::Radius(5.0)));
         let left = CENTRE[0] - pixels(&app, 9.0);
         let half = pixels(&app, 6.0);
         drag(&mut app, &line([left, CENTRE[1] - half], [left, CENTRE[1] + half], 8), 1);
         assert!(!app.doc.active_volume().mask().is_free(), "the fixture masked nothing");
     }
     update(&mut app, Message::RailChosen(Rail::Brush));
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
-    update(&mut app, Message::BrushRadiusChanged(2.0));
-    update(&mut app, Message::BrushStrengthChanged(0.8));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
+    update(&mut app, Message::Brush(BrushMessage::Radius(2.0)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.8)));
     for _ in 0..4 {
         drag(&mut app, &[CENTRE], 1);
     }
     update(&mut app, Message::RailChosen(Rail::Move));
-    update(&mut app, Message::BrushRadiusChanged(radius));
-    update(&mut app, Message::BrushStrengthChanged(1.0));
+    update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(1.0)));
     shaped(&mut app, profile);
     app
 }
@@ -281,10 +282,13 @@ fn a_brush_taken_up_over_the_mask_leaves_the_masks_cross_section() {
 fn a_paint_tool_reads_no_flat_middle() {
     let painted = |profile: Profile| {
         let mut app = in_front();
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
         shaped(&mut app, profile);
-        update(&mut app, Message::FalloffChanged(FalloffCurve::Smooth));
-        update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Falloff(FalloffCurve::Smooth)));
+        update(
+            &mut app,
+            Message::Workspace(WorkspaceMessage::Chosen(crate::app::Workspace::Paint)),
+        );
         assert_eq!(app.profile_in_hand(), Profile::default());
         drag(&mut app, &line(CENTRE, [CENTRE[0] + 40.0, CENTRE[1]], 6), 1);
         app

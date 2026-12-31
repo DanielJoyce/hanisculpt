@@ -388,7 +388,7 @@ impl Hani {
             iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab)
                 if !self.modal_open() && !modifiers.command() =>
             {
-                self.update(Message::WorkspaceBack)
+                self.update(Message::Workspace(WorkspaceMessage::Back))
             }
             // Enter and Backspace: the sketch's, while one is drawn or up,
             // and nobody's otherwise. Under a card they do nothing, as every

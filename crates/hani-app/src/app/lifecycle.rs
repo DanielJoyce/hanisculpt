@@ -61,7 +61,8 @@ impl Hani {
             // `exit_on_close_request(false)`, so this is the ONLY thing that
             // ends the application -- if this subscription is ever dropped the
             // window becomes unclosable.
-            iced::window::close_requests().map(Message::CloseRequested),
+            iced::window::close_requests()
+                .map(|value| Message::TitleBar(TitleBarMessage::CloseRequested(value))),
             // Keyboard shortcuts, on events the widget tree IGNORED. They
             // lived in the shader widget for a year, captured window-wide,
             // "because the shader already receives every event" -- and that
@@ -113,7 +114,7 @@ impl Hani {
             PendingAction::OpenStored(name) => {
                 self.let_the_document_go(LetGoFor::AFile);
                 let changes = self.shelf.changes(&name);
-                self.fetch_kept(name, crate::message::AfterFetch::Open { changes })
+                self.fetch_kept(name, crate::app::AfterFetch::Open { changes })
             }
             PendingAction::OpenFetched { name, changes, found } => {
                 self.open_fetched(name, changes, found);

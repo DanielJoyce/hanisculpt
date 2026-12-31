@@ -14,7 +14,6 @@ use super::super::test_support::*;
 use super::super::*;
 use super::*;
 use crate::files::is_part;
-use crate::message::{LayersMessage, PaintTouch, PaintingMessage, WorkbenchMessage};
 use hani_core::testing::Scratch;
 
 /// Every file in `folder`, by its name.
@@ -59,8 +58,8 @@ fn painted_bodies() -> Hani {
     app.doc.add_body("Body 2", second);
     app.doc.set_active(first);
     app.remesh_dirty();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
     update(&mut app, Message::Painting(PaintingMessage::FillLike(255)));
     press(&mut app, centre_of_viewport());
     release(&mut app);
@@ -120,7 +119,7 @@ fn an_export_is_of_the_press_whatever_is_done_after_it() {
             assert!(app.status.starts_with("exported 2 of 2"), "{format:?}: {}", app.status);
 
             let hold = held_export(&mut app, format, &beside);
-            update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+            update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
             press(&mut app, centre_of_viewport());
             app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
             assert!(app.unsaved, "the stroke changed nothing");
@@ -387,9 +386,10 @@ fn a_refused_export_writes_nothing() {
 #[test]
 fn a_close_waits_for_the_export() {
     let folder = Scratch::new("export-close");
-    for asked in
-        [Message::CloseRequested(the_window()), Message::UpdateInstallRequested(the_window())]
-    {
+    for asked in [
+        Message::TitleBar(TitleBarMessage::CloseRequested(the_window())),
+        Message::Update(UpdateMessage::InstallRequested(the_window())),
+    ] {
         let mut app = app_of_its_own_over(6.0);
         let hold = held_export(&mut app, ExportFormat::Stl, &folder);
         let what = format!("{asked:?}");
@@ -434,7 +434,7 @@ fn a_close_asks_about_the_work_before_it_waits_for_the_export() {
     let mut app = app_of_its_own_over(6.0);
     app.unsaved = true;
     let hold = held_export(&mut app, ExportFormat::Stl, &folder);
-    update(&mut app, Message::CloseRequested(the_window()));
+    update(&mut app, Message::TitleBar(TitleBarMessage::CloseRequested(the_window())));
     assert!(app.confirm.is_some(), "nothing was asked: {}", app.status);
     update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     assert!(!app.is_leaving(), "it did not wait");
@@ -452,7 +452,7 @@ fn a_close_after_a_save_waits_for_the_export_too() {
         let mut app = app_of_its_own_over(6.0);
         app.unsaved = true;
         let hold = held_export(&mut app, ExportFormat::Stl, &folder);
-        update(&mut app, Message::CloseRequested(the_window()));
+        update(&mut app, Message::TitleBar(TitleBarMessage::CloseRequested(the_window())));
         let busy = HeldBack::of(&app);
         let project = folder.join("model.hani");
         update(&mut app, Message::Save(SaveMessage::ThenContinue(Some(project.clone()))));
@@ -487,7 +487,7 @@ fn a_close_does_not_go_on_after_an_export_that_failed() {
         let mut app = app_of_its_own_over(6.0);
         let hold = held_export(&mut app, ExportFormat::Stl, &gone);
         std::fs::remove_dir_all(&gone).expect("the folder goes");
-        update(&mut app, Message::CloseRequested(the_window()));
+        update(&mut app, Message::TitleBar(TitleBarMessage::CloseRequested(the_window())));
         if dies {
             hold.have_it_die();
             app.long_work.wait_for_the_answer();
@@ -499,7 +499,7 @@ fn a_close_does_not_go_on_after_an_export_that_failed() {
         assert!(app.status_line().1, "it is not said as a failure: {}", app.status);
         assert_eq!(app.window_waiting_to_close(), None);
         // Asked again, it closes.
-        update(&mut app, Message::CloseRequested(the_window()));
+        update(&mut app, Message::TitleBar(TitleBarMessage::CloseRequested(the_window())));
         assert!(app.is_leaving(), "{}", app.status);
     }
 }
@@ -510,7 +510,7 @@ fn a_close_goes_on_once_the_export_is_stopped() {
     let folder = Scratch::new("export-close-stopped");
     let mut app = app_of_its_own_over(6.0);
     let hold = held_export(&mut app, ExportFormat::Stl, &folder);
-    update(&mut app, Message::CloseRequested(the_window()));
+    update(&mut app, Message::TitleBar(TitleBarMessage::CloseRequested(the_window())));
     drop(hold);
     let task = app.update(Message::LongWorkStopped);
     for answer in answers_of(task) {
@@ -530,7 +530,7 @@ fn a_close_can_be_told_not_to_wait_for_the_export() {
     let older = older_files(&folder, ExportFormat::Stl);
     let mut app = app_of_its_own_over(6.0);
     let hold = held_export(&mut app, ExportFormat::Stl, &folder);
-    update(&mut app, Message::CloseRequested(the_window()));
+    update(&mut app, Message::TitleBar(TitleBarMessage::CloseRequested(the_window())));
     assert!(!app.offers_to_go_on());
     let long = Instant::now() + PATIENCE + READING;
     app.offer_to_go_on(long);

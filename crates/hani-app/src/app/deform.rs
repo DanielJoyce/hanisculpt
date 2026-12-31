@@ -19,7 +19,7 @@ use iced::widget::{column, row};
 
 use super::Hani;
 use super::status::Status;
-use crate::message::{DeformMessage, Message};
+use crate::message::Message;
 use crate::theme;
 
 pub(super) const TWIST_SPEC: Spec = Spec::degrees(-720.0..=720.0);
@@ -61,6 +61,16 @@ impl DeformState {
     pub fn deformation(&self) -> Deformation {
         Deformation { kind: self.kind, axis: self.axis, amount: self.amount() }
     }
+}
+
+/// The deformers' controls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DeformMessage {
+    Kind(hani_core::deform::DeformKind),
+    Axis(hani_core::deform::Axis),
+    /// Degrees for a twist or a bend, the far end's scale for a taper.
+    Amount(f32),
+    Applied,
 }
 
 impl Hani {

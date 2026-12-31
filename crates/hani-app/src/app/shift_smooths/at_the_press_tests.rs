@@ -18,9 +18,8 @@ use super::super::test_support::{BodyBytes, body_bytes, update};
 use super::tests::{across, keys, lay_then, opened};
 use super::*;
 use crate::app::adding::Insert;
-use crate::message::{
-    AddMessage, Message, PointerButton, PointerEvent, SketchMessage, StudioMessage, Workspace,
-};
+use crate::app::{AddMessage, BrushMessage, SketchMessage, StudioMessage, WorkspaceMessage};
+use crate::message::{Message, PointerButton, PointerEvent};
 use crate::pen::{PenAction, PenButton};
 use crate::sketch::Shape;
 use hani_core::BrushKind;
@@ -100,16 +99,24 @@ impl By {
 fn hold(app: &mut Hani, by: By, down: bool) {
     match by {
         By::Shift => keys(app, down),
-        By::Pen => {
-            update(app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::of(down)))
-        }
+        By::Pen => update(
+            app,
+            Message::PenButton(PenButtonMessage::Pressed(
+                PenButton::Upper,
+                crate::pen::PenPress::of(down),
+            )),
+        ),
         By::Ctrl => {
             let keys = PointerEvent::Modifiers { shift: false, control: down, alt: false };
             update(app, Message::Pointer(keys));
         }
-        By::PenInverts => {
-            update(app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::of(down)))
-        }
+        By::PenInverts => update(
+            app,
+            Message::PenButton(PenButtonMessage::Pressed(
+                PenButton::Lower,
+                crate::pen::PenPress::of(down),
+            )),
+        ),
         // The pen out of range, as it is lifted: an eraser no more.
         By::Eraser => app.tablet.simulate(crate::tablet::PenState {
             in_proximity: down,
@@ -125,10 +132,16 @@ fn hold(app: &mut Hani, by: By, down: bool) {
 /// have something to work on.
 fn holding(with: With) -> Hani {
     let mut app = opened();
-    update(&mut app, Message::PenButtonSet(PenButton::Upper, PenAction::Smooth));
-    update(&mut app, Message::PenButtonSet(PenButton::Lower, PenAction::Invert));
+    update(
+        &mut app,
+        Message::PenButton(PenButtonMessage::Set(PenButton::Upper, PenAction::Smooth)),
+    );
+    update(
+        &mut app,
+        Message::PenButton(PenButtonMessage::Set(PenButton::Lower, PenAction::Invert)),
+    );
     match with {
-        With::Brush(kind) => update(&mut app, Message::BrushKindChanged(kind)),
+        With::Brush(kind) => update(&mut app, Message::Brush(BrushMessage::Kind(kind))),
         With::Mask => {
             update(&mut app, Message::ToolChanged(Tool::Mask));
             drag(&mut app, &across(), 1);
@@ -143,7 +156,7 @@ fn holding(with: With) -> Hani {
             assert!(app.stamping(), "{with:?}");
         }
         With::Paint => {
-            update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
             assert_eq!(app.brush.kind, BrushKind::Paint, "{with:?}");
             drag(&mut app, &across(), 1);
         }
@@ -439,7 +452,7 @@ fn enter_with_a_knot_held_reads_the_keys_at_enter() {
 #[test]
 fn in_place_shift_shows_no_smoothing_while_a_part_is_set_down() {
     let mut app = opened();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
     assert_eq!(app.tool, Tool::Sculpt, "{}", app.status);
     let nodes = app.doc.node_count();

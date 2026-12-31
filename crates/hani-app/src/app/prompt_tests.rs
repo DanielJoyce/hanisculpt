@@ -108,7 +108,7 @@ fn reset_sphere_asks_as_well_since_it_shares_the_arm() {
 fn quitting_with_unsaved_work_raises_the_prompt() {
     let mut app = app_with_unsaved_work();
     let id = iced::window::Id::unique();
-    update(&mut app, Message::CloseRequested(id));
+    update(&mut app, Message::TitleBar(TitleBarMessage::CloseRequested(id)));
     assert_eq!(
         app.confirm,
         Some(PendingAction::Quit(id)),
@@ -126,7 +126,10 @@ fn a_clean_document_is_not_prompted_at_all() {
     update(&mut app, Message::Document(DocumentMessage::NewSculpt));
     assert!(app.confirm.is_none(), "a clean document was prompted");
 
-    update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+    update(
+        &mut app,
+        Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+    );
     assert!(app.confirm.is_none(), "a clean document was prompted on quit");
 
     update(&mut app, Message::Document(DocumentMessage::OpenRequested));
@@ -136,7 +139,7 @@ fn a_clean_document_is_not_prompted_at_all() {
     // to lose. Without it every assertion above is satisfied by the default.
     for action in [
         Message::Document(DocumentMessage::NewSculpt),
-        Message::CloseRequested(iced::window::Id::unique()),
+        Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
     ] {
         let mut dirty = app_with_unsaved_work();
         update(&mut dirty, action);
@@ -307,7 +310,7 @@ fn releasing_a_sizing_key_ends_the_gesture_and_no_other_release_means_anything()
             iced::window::Id::unique(),
         );
         assert!(
-            matches!(message, Some(Message::SizingEnded(_))),
+            matches!(message, Some(Message::Brush(BrushMessage::SizingEnded(_)))),
             "releasing {sizing} produced {message:?} rather than ending the sizing drag"
         );
     }
@@ -446,10 +449,10 @@ fn an_update_refusal_reaches_the_card_that_covers_the_status_line() {
     // exactly the defect being fixed.
     update(
         &mut app,
-        Message::UpdateInstalled(
+        Message::Update(UpdateMessage::Installed(
             iced::window::Id::unique(),
             Err("starting the new build failed (os error 5)".to_string()),
-        ),
+        )),
     );
 
     assert_eq!(
@@ -481,7 +484,10 @@ fn every_refusal_in_the_install_path_reaches_the_card() {
     // entry and the card's button both raise.
     {
         let mut nothing = app();
-        update(&mut nothing, Message::UpdateInstallRequested(iced::window::Id::unique()));
+        update(
+            &mut nothing,
+            Message::Update(UpdateMessage::InstallRequested(iced::window::Id::unique())),
+        );
         assert_eq!(
             nothing.update_failure.as_deref(),
             Some("download the update first"),
@@ -571,11 +577,11 @@ fn a_second_install_press_during_a_swap_does_not_wipe_what_the_card_is_saying() 
 fn a_file_menu_entry_chosen_closes_the_menu() {
     let mut app = app();
     app.page = None;
-    update(&mut app, Message::TopMenuToggled(crate::message::TopMenu::File));
-    assert_eq!(app.menu, Some(OpenMenu::Title(crate::message::TopMenu::File)));
+    update(&mut app, Message::TopMenuToggled(crate::app::TopMenu::File));
+    assert_eq!(app.menu, Some(OpenMenu::Title(crate::app::TopMenu::File)));
     update(&mut app, Message::Export(ExportMessage::Requested(ExportFormat::Stl)));
     assert_eq!(app.menu, None);
-    assert!(!closes_the_file_menu(&Message::TopMenuToggled(crate::message::TopMenu::File)));
+    assert!(!closes_the_file_menu(&Message::TopMenuToggled(crate::app::TopMenu::File)));
 }
 
 #[test]
@@ -585,11 +591,13 @@ fn the_screens_own_controls_do_not_dismiss_it() {
     // It is deliberately in none of the three classifiers, exactly like the
     // tick beside it: an unlisted variant commits an in-flight rename and
     // disarms the gizmo, and that is what the sibling control already does.
-    assert!(!dismisses_the_welcome(&Message::UpdateCheckSet(false)));
-    assert!(!dismisses_the_welcome(&Message::UpdateCheckSet(true)));
+    assert!(!dismisses_the_welcome(&Message::Update(UpdateMessage::CheckSet(false))));
+    assert!(!dismisses_the_welcome(&Message::Update(UpdateMessage::CheckSet(true))));
     assert!(!dismisses_the_welcome(&Message::WelcomeOnStartupSet(true)));
     assert!(
-        !dismisses_the_welcome(&Message::LinkOpened(crate::links::RELEASE_PAGE.into())),
+        !dismisses_the_welcome(&Message::Link(LinkMessage::Opened(
+            crate::links::RELEASE_PAGE.into()
+        ))),
         "opening the release page closed the screen it was opened from"
     );
 
@@ -690,7 +698,7 @@ fn no_shortcut_fires_while_any_modal_card_is_up() {
     check("the unsaved-work prompt", |app| {
         update(app, Message::Document(DocumentMessage::NewSculpt))
     });
-    check("the bug report", |app| update(app, Message::BugReportOpened));
+    check("the bug report", |app| update(app, Message::BugReport(BugReportMessage::Opened)));
     check("the orientation prompt", |app| {
         app.adopt_import(imported_with(Some(hani_core::Facing::Back)));
     });
@@ -750,7 +758,7 @@ fn escape_still_reaches_a_modal_through_the_key_path() {
 #[test]
 fn a_press_beside_the_bug_report_card_does_not_sculpt() {
     let mut app = app();
-    update(&mut app, Message::BugReportOpened);
+    update(&mut app, Message::BugReport(BugReportMessage::Opened));
     assert!(app.bug_report.is_some(), "the dialog never opened");
 
     let front = app.camera.eye().normalize() * MODEL_RADIUS_MM;

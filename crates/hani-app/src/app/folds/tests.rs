@@ -11,12 +11,12 @@ use super::super::Insert;
 use super::super::maps::MapName;
 use super::super::studio::TILES_BUILT;
 use super::{Block, Hani};
-use crate::app::{DocumentMessage, OutlinerMessage};
-use crate::message::{
-    AddMessage, DockTab, KeepMessage, LayersMessage, MapsMessage, Message, ModelsMessage,
-    PanelSection, PointerButton, PointerEvent, RackMessage, Rail, RevolveMessage, StudioMessage,
-    Workspace,
+use crate::app::{
+    AddMessage, DockTab, DocumentMessage, KeysMessage, LayersMessage, MapsMessage, ModelsMessage,
+    OutlinerMessage, PanelSection, RackMessage, Rail, RevolveMessage, StudioMessage, Workspace,
+    WorkspaceMessage,
 };
+use crate::message::{KeepMessage, Message, PointerButton, PointerEvent};
 
 fn app() -> Hani {
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
@@ -154,12 +154,12 @@ fn furnished() -> (Hani, hani_core::NodeId) {
     update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
     update(&mut app, Message::Boolean(BooleanMessage::WithBelow(BoolOp::Cut)));
     let folder = app.doc.nodes()[0].id;
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
-    update(&mut app, Message::LibraryKey(0));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
+    update(&mut app, Message::Keys(KeysMessage::Library(0)));
     keep_a_brush(&mut app);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     // A brush in hand, not the part kept, which Sculpt took up.
-    update(&mut app, Message::LibraryKey(0));
+    update(&mut app, Message::Keys(KeysMessage::Library(0)));
     (app, folder)
 }
 
@@ -191,14 +191,14 @@ fn every_block_of_the_dock_folds_in_every_workspace_and_tab() {
     let mut seen = vec![false; PanelSection::ALL.len()];
     let mut walk = |app: &mut Hani, joins: bool| {
         for now in Workspace::ALL {
-            update(app, Message::WorkspaceChosen(now));
+            update(app, Message::Workspace(WorkspaceMessage::Chosen(now)));
             assert_eq!(
                 tabs(app).len(),
                 if now == Workspace::Print { 3 } else { 4 },
                 "{now:?}'s tabs"
             );
             for tab in DockTab::ALL {
-                update(app, Message::DockTabChosen(tab));
+                update(app, Message::Workspace(WorkspaceMessage::TabChosen(tab)));
                 let forward = app.desk.memory[now as usize].tab;
                 if !tabs(app).contains(&tab) {
                     assert_ne!(forward, tab, "{now:?} brought forward a {tab:?} tab it has not");
@@ -236,7 +236,7 @@ fn every_block_of_the_dock_folds_in_every_workspace_and_tab() {
     walk(&mut app, true);
     // Sculpt with a shape to bake in in hand has its settings instead of
     // the brush's.
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     // The walk left Sculpt on its Scene tab, where the joins are out of
     // view: the chip brings the Model tab forward and leaves them up.
     update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
@@ -294,13 +294,15 @@ fn palette_place(name: &str) -> usize {
 fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<PanelSection>, usize)> {
     use PanelSection::*;
     let sculpt = |also: Vec<Message>| {
-        let mut messages =
-            vec![Message::WorkspaceChosen(Workspace::Sculpt), Message::LibraryKey(0)];
+        let mut messages = vec![
+            Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)),
+            Message::Keys(KeysMessage::Library(0)),
+        ];
         messages.extend(also);
         messages
     };
     let transform = |also: Vec<Message>| {
-        let mut messages = vec![Message::WorkspaceChosen(Workspace::Transform)];
+        let mut messages = vec![Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform))];
         messages.extend(also);
         messages
     };
@@ -408,7 +410,7 @@ fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<Pane
         (
             "the paint brush",
             Workspace::Paint,
-            vec![Message::WorkspaceChosen(Workspace::Paint)],
+            vec![Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint))],
             // PAINT IN HAND, from the Pick tab, and TOUCH, out of it, first
             // since issue 270, piece 4, under the head row (the one loose
             // block).
@@ -418,7 +420,10 @@ fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<Pane
         (
             "the mask in Paint",
             Workspace::Paint,
-            vec![Message::WorkspaceChosen(Workspace::Paint), Message::RailChosen(Rail::Mask)],
+            vec![
+                Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)),
+                Message::RailChosen(Rail::Mask),
+            ],
             // PAINT IN HAND, whose *Coat the body* honours the mask (the
             // review of pull request 354), and not TOUCH, which goes with
             // the paint brush as the head row does.
@@ -536,7 +541,7 @@ fn the_tool_tab_follows_what_is_in_hand() {
             update(&mut app, message);
         }
         assert_eq!(app.desk.now, now, "{what}");
-        update(&mut app, Message::DockTabChosen(DockTab::Tool));
+        update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Tool)));
         let (panels, controls) = drawn(&app, DockTab::Tool);
         let sections: Vec<PanelSection> = panels.iter().map(|(which, _)| *which).collect();
         assert_eq!(sections, want, "with {what} in hand");
@@ -571,7 +576,7 @@ fn the_dock_s_mask_is_the_card_s_but_show_mask() {
     assert!(mask.open, "MASK starts open");
     assert_eq!(mask.listed, Some(app.mask_controls(true).len() - 1), "MASK is not the card's");
     drop(mask);
-    update(&mut app, Message::DockTabChosen(DockTab::Scene));
+    update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Scene)));
     assert!(drawn(&app, DockTab::Scene).0.contains(&(PanelSection::Display, false)));
 }
 
@@ -583,9 +588,9 @@ fn the_dock_s_mask_is_the_card_s_but_show_mask() {
 #[test]
 fn what_brush_was_starts_as_it_was() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-    update(&mut app, Message::LibraryKey(0));
-    update(&mut app, Message::DockTabChosen(DockTab::Tool));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+    update(&mut app, Message::Keys(KeysMessage::Library(0)));
+    update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Tool)));
     let panels = drawn(&app, DockTab::Tool).0;
     for want in [
         (PanelSection::Size, true),
@@ -603,9 +608,9 @@ fn what_brush_was_starts_as_it_was() {
 #[test]
 fn mask_shut_stays_shut_over_another_tool() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     update(&mut app, Message::RailChosen(Rail::Mask));
-    update(&mut app, Message::DockTabChosen(DockTab::Tool));
+    update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Tool)));
     assert!(open(&app, PanelSection::Mask), "MASK starts open");
     shut(&mut app, PanelSection::Mask);
     update(&mut app, Message::RailChosen(Rail::Brush));
@@ -678,11 +683,11 @@ proptest! {
         for step in steps {
             match step {
                 Step::Workspace(at) => {
-                    update(&mut app, Message::WorkspaceChosen(Workspace::ALL[at]));
+                    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::ALL[at])));
                 }
                 Step::Tab(at) => {
                     let tab = DockTab::ALL[at];
-                    update(&mut app, Message::DockTabChosen(tab));
+                    update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(tab)));
                     if tabs(&app).contains(&tab) {
                         forward[app.desk.now as usize] = tab;
                     }
@@ -698,7 +703,7 @@ proptest! {
                     let rail = app.desk.now.rail();
                     update(&mut app, Message::RailChosen(rail[at % rail.len()]));
                 }
-                Step::Key(at) => update(&mut app, Message::LibraryKey(at)),
+                Step::Key(at) => update(&mut app, Message::Keys(KeysMessage::Library(at))),
             }
             let now = app.desk.now;
             prop_assert_eq!(app.desk.memory[now as usize].tab, forward[now as usize],
@@ -711,7 +716,7 @@ proptest! {
             }
         }
         for now in Workspace::ALL {
-            update(&mut app, Message::WorkspaceChosen(now));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
             prop_assert_eq!(app.desk.memory[now as usize].tab, forward[now as usize],
                 "{:?}'s tab forward, at the end", now);
             for tab in tabs(&app) {
@@ -730,7 +735,7 @@ proptest! {
 fn a_body_added_opens_bodies_where_it_was_added() {
     let mut app = app();
     shut(&mut app, PanelSection::Bodies);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     shut(&mut app, PanelSection::Bodies);
     let first = app.doc.nodes()[0].id;
     update(&mut app, Message::Outliner(OutlinerMessage::Selected(first)));
@@ -740,7 +745,7 @@ fn a_body_added_opens_bodies_where_it_was_added() {
         Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
     );
     assert!(open(&app, PanelSection::Bodies), "a body added left BODIES shut");
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     assert!(!open(&app, PanelSection::Bodies), "BODIES opened in another workspace");
 }
 
@@ -749,9 +754,9 @@ fn a_body_added_opens_bodies_where_it_was_added() {
 #[test]
 fn a_layer_added_opens_layers() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     shut(&mut app, PanelSection::Layers);
-    update(&mut app, Message::DockTabChosen(DockTab::Pick));
+    update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Pick)));
     let layers = app.doc.active_volume().layers().len();
     update(&mut app, Message::Layers(LayersMessage::Added));
     assert_eq!(app.doc.active_volume().layers().len(), layers + 1, "no layer was added");
@@ -788,7 +793,7 @@ fn a_brush_kept_opens_yours_and_a_key_picks_from_a_shut_group() {
     assert!(!open(&app, PanelSection::Yours), "a brush kept as {came} opened YOURS");
 
     shut(&mut app, PanelSection::SculptBrushes);
-    update(&mut app, Message::LibraryKey(2));
+    update(&mut app, Message::Keys(KeysMessage::Library(2)));
     assert_eq!(app.lit(), Some(2), "the key did not pick from a shut SCULPT");
     assert!(!open(&app, PanelSection::SculptBrushes), "picking a brush opened SCULPT");
 }
@@ -797,7 +802,7 @@ fn a_brush_kept_opens_yours_and_a_key_picks_from_a_shut_group() {
 #[test]
 fn a_map_taken_in_opens_the_maps() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     shut(&mut app, PanelSection::Maps);
     let name = fresh("Folds", |name| app.inserts.maps.iter().any(|map| map.as_str() == name));
     let name = MapName::new(&name).expect("a name");
@@ -811,7 +816,7 @@ fn a_map_taken_in_opens_the_maps() {
 #[test]
 fn a_paint_put_on_the_rack_opens_the_rack() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     shut(&mut app, PanelSection::Rack);
     let paints = app.painting.rack.rack().paints.len();
     for at in 0.. {
@@ -834,7 +839,7 @@ fn choosing_a_longer_list_opens_nothing() {
         &mut app,
         Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
     );
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     let second = app.doc.nodes().iter().map(|node| node.id).find(|id| *id != first).expect("two");
     update(&mut app, Message::Outliner(OutlinerMessage::Selected(second)));
     update(&mut app, Message::Layers(LayersMessage::Added));
@@ -867,7 +872,7 @@ fn choosing_a_longer_list_opens_nothing() {
 #[test]
 fn deleting_the_rack_in_hand_opens_nothing() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     update(&mut app, Message::Rack(RackMessage::New));
     let few = app.painting.rack.in_hand;
     update(&mut app, Message::Rack(RackMessage::New));
@@ -895,7 +900,7 @@ fn a_shut_group_of_brushes_builds_no_tile() {
     };
     for space in [Workspace::Sculpt, Workspace::Transform] {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(space));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(space)));
         let groups = app.offered();
         assert!(!groups.is_empty(), "{space:?} offers none");
         for group in &groups {
@@ -940,7 +945,7 @@ fn drag(app: &mut Hani, from: (f32, f32), to: (f32, f32)) {
 fn a_shape_set_down_opens_bodies_in_transform_and_not_in_sculpt() {
     for (now, opens) in [(Workspace::Sculpt, false), (Workspace::Transform, true)] {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(now));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
         let shapes = Workspace::Transform.palette_places().expect("the Add group").start;
         update(&mut app, Message::Studio(StudioMessage::PresetChosen(shapes)));
         assert!(app.inserting(), "no shape in hand in {now:?}");
@@ -984,7 +989,7 @@ fn a_document_put_in_place_of_another_opens_and_shuts_nothing() {
     assert!(saver.status.starts_with("saved"), "{}", saver.status);
 
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     shut(&mut app, PanelSection::Bodies);
     shut(&mut app, PanelSection::Layers);
     let (rows, active, layers) =
@@ -1013,9 +1018,9 @@ fn a_document_put_in_place_of_another_opens_and_shuts_nothing() {
 #[test]
 fn the_joins_chip_opens_a_shut_soft_joins() {
     let (mut app, folder) = furnished();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     let chip = |app: &mut Hani| update(app, Message::Boolean(BooleanMessage::Joins(folder)));
-    update(&mut app, Message::DockTabChosen(DockTab::Pick));
+    update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(DockTab::Pick)));
     shut(&mut app, PanelSection::Joins);
     chip(&mut app);
     assert_eq!(app.joins_shown(), Some(folder));

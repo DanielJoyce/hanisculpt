@@ -8,7 +8,6 @@ use super::test_support::*;
 use super::*;
 use crate::files::tests::png_declaring;
 use crate::files::{MOST_PICTURE_BYTES, Picked, Refused};
-use crate::message::{DecalMessage, ReferenceMessage, StudioMessage};
 
 /// A picture over the most, refused.
 fn refused() -> Refused {

@@ -20,7 +20,6 @@ use super::sketch_stroke_tests::{
 };
 use super::test_support::{SIZE, body_bytes, update};
 use super::*;
-use crate::message::{PaintTouch, Workspace};
 use crate::sketch::Shape;
 use std::time::Duration;
 
@@ -111,7 +110,7 @@ fn a_line_of_a_sponge_waits_for_the_shape_and_is_the_same_stroke() {
     use hani_core::paint::ball::set_relief_in_background;
     let sponge = || {
         let mut app = set_up(Setup::Paint, Some(Shape::Line));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Sponge)));
         app
     };
     let mut reference = sponge();
@@ -136,7 +135,7 @@ fn a_line_of_a_sponge_waits_for_the_shape_and_is_the_same_stroke() {
     let mut app = sponge();
     app.studio.rows.budget = Some(Duration::ZERO);
     part_of_a_line_applied(&mut app, 0.25);
-    update(&mut app, Message::BrushRadiusChanged(2.0));
+    update(&mut app, Message::Brush(BrushMessage::Radius(2.0)));
     set_relief_in_background(false);
     assert!(app.painting.waiting.is_empty(), "stamps wait for the shape after an action");
     assert!(body_bytes(&app) == reference, "an action found part of the line");
@@ -180,9 +179,9 @@ fn what_reads_the_body_finds_the_line_laid_whole() {
 
     let does: [(&str, Message); 6] = [
         ("save", Message::Save(SaveMessage::Chosen(Some(path.clone())))),
-        ("workspace", Message::WorkspaceChosen(Workspace::Paint)),
-        ("a number", Message::BrushStrengthChanged(0.7)),
-        ("a brush", Message::BrushKindChanged(hani_core::BrushKind::Inflate)),
+        ("workspace", Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint))),
+        ("a number", Message::Brush(BrushMessage::Strength(0.7))),
+        ("a brush", Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Inflate))),
         ("a new document", Message::Document(DocumentMessage::NewSculpt)),
         (
             "a press",
@@ -307,7 +306,6 @@ fn the_ring_is_on_the_surface_as_the_line_left_it() {
 /// the paint of the layer it was drawn on.
 #[test]
 fn a_layer_chosen_as_a_line_is_laid_finds_it_whole() {
-    use crate::message::LayersMessage;
     let layered = |app: &Hani| {
         let volume = app.doc.active_volume();
         let fields = volume.layer_fields();

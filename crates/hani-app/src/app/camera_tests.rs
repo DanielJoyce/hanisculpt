@@ -357,7 +357,7 @@ fn choosing_a_direction_turns_the_model_and_leaves_the_camera_alone() {
         at: Vec2::new(700.0, 20.0),
         facing: hani_core::Facing::Up,
     }));
-    update(&mut app, Message::OrientFace(hani_core::Facing::Front));
+    update(&mut app, Message::Orient(OrientMessage::Face(hani_core::Facing::Front)));
 
     // The model moved...
     assert!(
@@ -390,7 +390,7 @@ fn turning_a_face_onto_itself_changes_nothing() {
     let before = app.doc.active_volume().sample_world(above);
 
     app.menu = Some(OpenMenu::Cube(CubeMenu { at: Vec2::ZERO, facing: hani_core::Facing::Up }));
-    update(&mut app, Message::OrientFace(hani_core::Facing::Up));
+    update(&mut app, Message::Orient(OrientMessage::Face(hani_core::Facing::Up)));
 
     assert_eq!(app.doc.active_volume().sample_world(above), before);
     assert!(!app.unsaved, "a turn that did nothing still marked the document dirty");
@@ -407,9 +407,9 @@ fn turning_back_returns_the_model() {
     let before = app.doc.active_volume().sample_world(above);
 
     app.menu = Some(OpenMenu::Cube(CubeMenu { at: Vec2::ZERO, facing: hani_core::Facing::Up }));
-    update(&mut app, Message::OrientFace(hani_core::Facing::Front));
+    update(&mut app, Message::Orient(OrientMessage::Face(hani_core::Facing::Front)));
     app.menu = Some(OpenMenu::Cube(CubeMenu { at: Vec2::ZERO, facing: hani_core::Facing::Front }));
-    update(&mut app, Message::OrientFace(hani_core::Facing::Up));
+    update(&mut app, Message::Orient(OrientMessage::Face(hani_core::Facing::Up)));
 
     assert_eq!(
         app.doc.active_volume().sample_world(above),

@@ -9,7 +9,8 @@
 use super::super::cut_tests::take_up_part_with_a_line;
 use super::super::test_support::*;
 use super::*;
-use crate::message::{PointerEvent, Workspace};
+use crate::app::{Workspace, WorkspaceMessage};
+use crate::message::PointerEvent;
 use iced::Vector;
 
 /// The press and the move of a line across the middle of the view, left
@@ -54,7 +55,7 @@ fn a_change_of_workspace_drops_a_line_under_way() {
             let undo = app.history.stats();
             let bricks = app.doc.active_volume().brick_count();
             a_line_under_way(&mut app);
-            update(&mut app, Message::WorkspaceChosen(to));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(to)));
             assert!(app.drag.is_none(), "{name}, then {to:?}: the drag is still open");
             assert!(!app.sketch.sketcher.is_up(), "{name}, then {to:?}: the line is still drawn");
             release(&mut app);
@@ -84,7 +85,7 @@ fn each_cut_is_held_to_its_workspace() {
     ] {
         for (tool, taken) in [Tool::Cut, Tool::Part, Tool::Look].into_iter().zip(takes) {
             let mut app = app();
-            update(&mut app, Message::WorkspaceChosen(workspace));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
             if app.tool == tool {
                 // Print opens with nothing in hand already.
                 assert!(taken, "{workspace:?} opened with {tool:?}");
@@ -100,8 +101,8 @@ fn each_cut_is_held_to_its_workspace() {
         }
         // And the rail's road to Part, which is not the tool's message.
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(workspace));
-        update(&mut app, Message::RailChosen(crate::message::Rail::Part));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
+        update(&mut app, Message::RailChosen(crate::app::Rail::Part));
         assert_eq!(app.tool == Tool::Part, workspace == Workspace::Transform, "{workspace:?}");
     }
 }
@@ -112,7 +113,7 @@ fn each_cut_is_held_to_its_workspace() {
 #[test]
 fn print_s_drag_turns_the_view_and_changes_nothing() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
     assert_eq!(app.tool, Tool::Look);
     let undo = app.history.stats();
     let bricks = app.doc.active_volume().brick_count();
@@ -147,9 +148,9 @@ fn print_s_drag_turns_the_view_and_changes_nothing() {
 #[test]
 fn c_with_a_part_in_hand_takes_up_part() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     let shapes = Workspace::Transform.palette_places().expect("the Add group").start;
-    update(&mut app, Message::Studio(crate::message::StudioMessage::PresetChosen(shapes)));
+    update(&mut app, Message::Studio(crate::app::StudioMessage::PresetChosen(shapes)));
     assert!(app.inserting(), "no part in hand");
     update(
         &mut app,
@@ -164,7 +165,7 @@ fn c_with_a_part_in_hand_takes_up_part() {
         app.desk.memory[Workspace::Transform as usize].insert.is_some(),
         "the part was not kept for Place"
     );
-    update(&mut app, Message::Ring(crate::message::RingMessage::SeeThrough(0.5)));
+    update(&mut app, Message::Ring(crate::app::RingMessage::SeeThrough(0.5)));
     assert_eq!(app.tool, Tool::Part, "Place took over from Part");
 }
 
@@ -174,7 +175,6 @@ fn c_with_a_part_in_hand_takes_up_part() {
 /// hand; this holds it across Part taken up and put down.
 #[test]
 fn part_s_panels_come_and_go_with_part() {
-    use crate::message::PanelSection;
     let sections = |app: &Hani| -> Vec<PanelSection> {
         app.tool_tab(Workspace::Transform)
             .into_iter()
@@ -185,9 +185,9 @@ fn part_s_panels_come_and_go_with_part() {
             .collect()
     };
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     assert!(!sections(&app).contains(&PanelSection::Part), "PART with the gizmo in hand");
-    update(&mut app, Message::RailChosen(crate::message::Rail::Part));
+    update(&mut app, Message::RailChosen(crate::app::Rail::Part));
     let with_part = sections(&app);
     let at = |which| with_part.iter().position(|section| *section == which);
     assert_eq!(at(PanelSection::Part), Some(0), "{with_part:?}");
@@ -205,7 +205,7 @@ fn part_s_panels_come_and_go_with_part() {
         open.contains(&PanelSection::Part) && open.contains(&PanelSection::PartingKey),
         "PART and PARTING KEY do not start open: {open:?}"
     );
-    update(&mut app, Message::RailChosen(crate::message::Rail::Transform));
+    update(&mut app, Message::RailChosen(crate::app::Rail::Transform));
     assert!(!sections(&app).contains(&PanelSection::PartingKey), "PARTING KEY stayed");
 }
 
@@ -310,7 +310,7 @@ fn a_key_during_part_s_line_drops_it() {
         if character == "1" {
             // The part to place is still in hand: the release put nothing
             // down over it.
-            assert_eq!(app.rail_lit(), crate::message::Rail::Place, "1: Place was put down");
+            assert_eq!(app.rail_lit(), crate::app::Rail::Place, "1: Place was put down");
         } else {
             assert!(app.gizmo.is_some(), "the gizmo was not armed again");
         }

@@ -318,8 +318,8 @@ pub(super) mod tests {
     use hani_core::testing::Scratch;
 
     use crate::app::adding::Insert;
-    use crate::app::test_support;
-    use crate::message::{AddMessage, Message};
+    use crate::app::{AddMessage, test_support};
+    use crate::message::Message;
 
     /// An OpenEXR file of `width` by `height`, each pixel from `pixel`.
     pub(crate) fn exr_of(

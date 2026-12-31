@@ -50,7 +50,7 @@
 //!   such as for any other.
 //!
 //! Paint's brush, the first time Paint is opened, is the shaping brush made
-//! the paint brush, as `BrushKindChanged(Paint)` made it before there were
+//! the paint brush, as `BrushMessage::Kind(Paint)` made it before there were
 //! two: the shaping brush's lead, size from pressure and stamp height and
 //! spacing, with no pattern, and what is the paint brush's alone put away
 //! ([`Held::paint_from`]). Its size and falloff are a paint tool's own, and
@@ -111,7 +111,7 @@
 //!
 //! The brush is taken back once more after the rail, because a tool taken
 //! up on the way in may change it: Paint's painting takes up the paint
-//! brush's kind and puts the amounts of its own away (`BrushKindChanged`),
+//! brush's kind and puts the amounts of its own away (`BrushMessage::Kind`),
 //! which over the mask is how Paint comes back from it. The rail on the way
 //! in is not a hand changing the brush.
 //!
@@ -151,7 +151,8 @@ use super::brush_setup::BrushSetup;
 use super::picture_in_hand::{Bench, InHand};
 use super::status::Status;
 use super::{Hani, Insert};
-use crate::message::{AddMessage, Message, Workspace};
+use crate::app::{AddMessage, Workspace};
+use crate::message::Message;
 
 /// A brush, whole, as a bench keeps it while it is not in hand.
 #[derive(Debug, Clone)]
@@ -178,7 +179,7 @@ impl Held {
     /// The paint brush the first time Paint is opened: the shaping brush
     /// as it is then, of the paint brush's kind, with its own amounts and
     /// its stamp put away and the picture the application starts with, as
-    /// the paint brush taken up on `main` had it (`BrushKindChanged`). Its
+    /// the paint brush taken up on `main` had it (`BrushMessage::Kind`). Its
     /// numbers are the paint tool's own, the shaping brush's the first
     /// time (`app/tool_own.rs`).
     pub(super) fn paint_from(shaping: &Held) -> Self {
@@ -275,7 +276,7 @@ impl Hani {
         self.studio.presets = super::presets::Presets::load(&self.places);
         if let Some(at) = self.start_brush_kept_otherwise() {
             let status = std::mem::take(&mut self.status);
-            drop(self.studio_changed(crate::message::StudioMessage::PresetChosen(at)));
+            drop(self.studio_changed(crate::app::StudioMessage::PresetChosen(at)));
             self.status = status;
         }
         // Beside what the start says already, which is said once: a crash,

@@ -87,13 +87,13 @@ use hani_core::{Brush, BrushKind, FalloffCurve};
 use super::picture_in_hand::Bench;
 use super::presets::Preset;
 use super::{Hani, MAX_MASK_STRENGTH, Tool};
-use crate::message::PaintTouch;
 
 mod between_runs;
 mod plain;
 mod since_taken;
 mod written;
 
+use crate::app::PaintTouch;
 use between_runs::BetweenRuns;
 pub(super) use between_runs::{Comes, finishes_a_change};
 pub(crate) use written::Sizes;

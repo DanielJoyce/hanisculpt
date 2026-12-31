@@ -43,8 +43,9 @@ use iced::{Task, Vector};
 use super::phases::{self, Frame};
 use super::status::Status;
 use super::{DragKind, Hani};
+use crate::app::{BrushMessage, StudioMessage};
 use crate::camera::Lens;
-use crate::message::{Message, PointerButton, PointerEvent, StudioMessage};
+use crate::message::{Message, PointerButton, PointerEvent};
 
 /// The first line of a recording.
 const HEADING: &str = "hani-stroke 2";
@@ -661,16 +662,16 @@ impl Hani {
             BrushKind::ALL.into_iter().find(|kind| kind.label().eq_ignore_ascii_case(name));
         let chosen = match (on_palette, classic) {
             (Some(index), _) => Some(Message::Studio(StudioMessage::PresetChosen(index))),
-            (None, Some(kind)) => Some(Message::BrushKindChanged(kind)),
+            (None, Some(kind)) => Some(Message::Brush(BrushMessage::Kind(kind))),
             (None, None) => {
                 log::warn!("the recording's brush \"{name}\" is not one of this palette's");
                 None
             }
         };
-        for message in chosen
-            .into_iter()
-            .chain([Message::BrushRadiusChanged(radius), Message::BrushStrengthChanged(strength)])
-        {
+        for message in chosen.into_iter().chain([
+            Message::Brush(BrushMessage::Radius(radius)),
+            Message::Brush(BrushMessage::Strength(strength)),
+        ]) {
             drop(self.update(message));
         }
     }
@@ -692,6 +693,7 @@ impl Hani {
 mod tests {
     use super::super::phases::Phase;
     use super::*;
+    use crate::app::{AddMessage, LayersMessage, PaintingMessage, ViewMessage, WorkspaceMessage};
     use crate::tablet::Tablet;
     use hani_core::testing::tally;
 
@@ -833,8 +835,8 @@ mod tests {
             for message in [
                 Message::DynamicRadiusToggled(true),
                 Message::Navigation(NavigationMessage::ZoomSpeed(2.0)),
-                Message::BrushRadiusChanged(9.0),
-                Message::BrushStrengthChanged(1.0),
+                Message::Brush(BrushMessage::Radius(9.0)),
+                Message::Brush(BrushMessage::Strength(1.0)),
             ] {
                 drop(made.update(message));
             }
@@ -980,8 +982,8 @@ mod tests {
             .collect();
         let dragged = |per_frame| {
             let mut app = app();
-            drop(app.update(Message::BrushKindChanged(BrushKind::Move)));
-            drop(app.update(Message::BrushRadiusChanged(6.0)));
+            drop(app.update(Message::Brush(BrushMessage::Kind(BrushKind::Move))));
+            drop(app.update(Message::Brush(BrushMessage::Radius(6.0))));
             let frames = app.replay_now(Recording::drag(&points, SIZE, per_frame));
             (app, frames.iter().map(|frame| frame.stamps).sum::<u32>())
         };
@@ -1006,8 +1008,8 @@ mod tests {
         let button = PointerButton::Left;
         let moved = |left: bool| {
             let mut app = app();
-            drop(app.update(Message::BrushKindChanged(BrushKind::Move)));
-            drop(app.update(Message::BrushRadiusChanged(6.0)));
+            drop(app.update(Message::Brush(BrushMessage::Kind(BrushKind::Move))));
+            drop(app.update(Message::Brush(BrushMessage::Radius(6.0))));
             app.on_pointer(on(400.0));
             app.on_pointer(Pointed::Pressed { button, at: [400.0, 300.0], size: SIZE }.into());
             app.batching = left;
@@ -1091,7 +1093,6 @@ mod tests {
     #[ignore = "a measurement, not a test"]
     fn what_setting_a_shape_down_costs() {
         use super::super::adding::Insert;
-        use crate::message::AddMessage;
         let points: Vec<[f32; 2]> = (0..=48)
             .map(|step| [SIZE[0] / 2.0 + step as f32 * 2.5, SIZE[1] / 2.0 + step as f32 * 0.5])
             .collect();
@@ -1154,11 +1155,11 @@ mod tests {
                     crate::app::test_support::resampled_to(&mut app, voxel);
                 }
                 if creases != app.show_cavity {
-                    drop(app.update(Message::ShowCavityToggled));
+                    drop(app.update(Message::View(ViewMessage::CavityToggled)));
                 }
-                drop(app.update(Message::BrushKindChanged(kind)));
-                drop(app.update(Message::BrushRadiusChanged(radius)));
-                drop(app.update(Message::BrushStrengthChanged(0.5)));
+                drop(app.update(Message::Brush(BrushMessage::Kind(kind))));
+                drop(app.update(Message::Brush(BrushMessage::Radius(radius))));
+                drop(app.update(Message::Brush(BrushMessage::Strength(0.5))));
                 if masked {
                     feather_a_mask(app.doc.active_volume_mut());
                 }
@@ -1338,7 +1339,6 @@ mod tests {
     #[test]
     #[ignore = "a measurement, not a test"]
     fn what_a_stroke_on_paint_costs() {
-        use crate::message::{LayersMessage, PaintingMessage};
         use hani_core::paint::ball::set_relief_in_background;
         use hani_core::paint::layers::Blend;
         let path = std::env::var_os("HANI_COST_PROJECT");
@@ -1395,12 +1395,12 @@ mod tests {
                 }
                 // A project comes back in the workspace and the view it was
                 // saved in.
-                let sculpt = crate::message::Workspace::Sculpt;
-                drop(app.update(Message::WorkspaceChosen(sculpt)));
-                drop(app.update(Message::CameraFramedOnActive));
-                drop(app.update(Message::BrushKindChanged(kind)));
-                drop(app.update(Message::BrushRadiusChanged(3.0)));
-                drop(app.update(Message::BrushStrengthChanged(0.5)));
+                let sculpt = crate::app::Workspace::Sculpt;
+                drop(app.update(Message::Workspace(WorkspaceMessage::Chosen(sculpt))));
+                drop(app.update(Message::View(ViewMessage::FramedOnActive)));
+                drop(app.update(Message::Brush(BrushMessage::Kind(kind))));
+                drop(app.update(Message::Brush(BrushMessage::Radius(3.0))));
+                drop(app.update(Message::Brush(BrushMessage::Strength(0.5))));
                 let settle = |app: &mut Hani| {
                     let mut frames = Vec::new();
                     loop {
@@ -1449,7 +1449,7 @@ mod tests {
             .expect("a brush of that name on the palette");
         drop(app.update(Message::Studio(StudioMessage::PresetChosen(index))));
         let radius = app.brush.radius * times;
-        drop(app.update(Message::BrushRadiusChanged(radius)));
+        drop(app.update(Message::Brush(BrushMessage::Radius(radius))));
     }
 
     /// What a row of stamps costs (issue 279): "Rivet row" round the ball,

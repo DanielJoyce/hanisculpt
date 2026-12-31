@@ -9,19 +9,20 @@ use super::super::pressing::{Screen, stands_down};
 use super::super::status::Status;
 use super::super::test_support::{app_of_its_own, app_over, update};
 use super::*;
+use crate::app::{BrushMessage, FieldMessage, MeasureMessage};
 use crate::message::{
-    CeilingMessage, CoresMessage, LensMessage, MeasureMessage, Message, PenMessage, ScaleMessage,
+    CeilingMessage, CoresMessage, LensMessage, Message, PenMessage, ScaleMessage,
 };
 use crate::settings::{DOCK_WIDTH, FIELD_OF_VIEW, PERSPECTIVE, Settings, WORKER_THREADS};
 
 /// What the field of view's slider sends for a step, held or by an arrow key
 /// (`ui.rs`): the step, and its release owed.
 fn step(degrees: f32) -> Message {
-    Message::FieldSet(
+    Message::Field(FieldMessage::Set(
         "view.field_of_view".into(),
         Box::new(Message::Lens(LensMessage::FieldOfView(degrees))),
         crate::ui::Release::Owed(Box::new(Message::Lens(LensMessage::Kept))),
-    )
+    ))
 }
 
 fn kept(app: &Hani) -> f32 {
@@ -284,7 +285,7 @@ fn what_is_not_kept_leaves_the_line_its_room() {
     update(&mut app, Message::Lighting(LightingMessage::Global(0.7)));
     update(&mut app, Message::Lens(LensMessage::FieldOfView(51.0)));
     update(&mut app, Message::Pen(PenMessage::Curve(1.7)));
-    update(&mut app, Message::BrushRadiusScaled(1.1));
+    update(&mut app, Message::Brush(BrushMessage::RadiusScaled(1.1)));
     let due = app.settings_due().max(app.lighting_due()).expect("nothing is to be written");
     app.keep_what_is_still(due);
     assert_eq!(app.status.words(), OFFER);

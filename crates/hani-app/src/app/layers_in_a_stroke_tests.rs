@@ -15,7 +15,6 @@ use super::pressing::press_in_passes;
 use super::row_tests::{CENTRE, drag, held, line, moved, released};
 use super::test_support::{stored_mask, update, with_ball};
 use super::*;
-use crate::message::{LayersMessage, PaintTouch, PaintingMessage, RackMessage, Workspace};
 use hani_core::BrickCoord;
 use hani_core::paint::layers::{Blend, LayerId, LayerMeta};
 use hani_core::testing::{Bytes, painted_cells};
@@ -62,8 +61,8 @@ fn shift(app: &mut Hani, down: bool) {
 /// and the paint brush with a fourth colour on it.
 fn three_layers() -> Hani {
     let mut app = with_ball(8.0);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
-    update(&mut app, Message::BrushRadiusChanged(1.0));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
+    update(&mut app, Message::Brush(BrushMessage::Radius(1.0)));
     for (at, paint) in [[200, 30, 20], [20, 40, 210], [230, 200, 40]].into_iter().enumerate() {
         if at > 0 {
             update(&mut app, Message::Layers(LayersMessage::Added));
@@ -219,7 +218,7 @@ fn whatever_is_pressed_in_the_panel_ends_the_stroke_first() {
 #[test]
 fn a_click_on_a_row_ends_the_stroke_and_chooses_the_layer() {
     let mut app = three_layers();
-    update(&mut app, Message::DockTabChosen(crate::message::DockTab::Model));
+    update(&mut app, Message::Workspace(WorkspaceMessage::TabChosen(crate::app::DockTab::Model)));
     let (before, entries) = (stack(&app), app.history.stats().undo_entries);
     held(&mut app, &across()[..4], 1);
     let size = iced::Size::new(1400.0, 900.0);
@@ -245,7 +244,14 @@ fn a_click_on_a_row_ends_the_stroke_and_chooses_the_layer() {
 fn an_opacity_dragged_across_a_stroke_ends_it() {
     let to = |app: &mut Hani, opacity: f32| {
         let set = Box::new(Message::Layers(LayersMessage::Opacity(1, opacity)));
-        update(app, Message::FieldSet("layer.opacity".into(), set, crate::ui::Release::Nothing));
+        update(
+            app,
+            Message::Field(FieldMessage::Set(
+                "layer.opacity".into(),
+                set,
+                crate::ui::Release::Nothing,
+            )),
+        );
         assert_eq!(app.doc.active_volume().layers().metas()[1].opacity, opacity);
     };
     let mut app = three_layers();
@@ -277,8 +283,8 @@ fn what_else_changes_the_layers_finds_the_stroke_ended() {
         .position(|paint| paint.kind == crate::paint_index::Kind::Wash)
         .expect("a wash in the index");
     let roads = [
-        Message::Painting(PaintingMessage::Mode(crate::message::PaintMode::Glaze)),
-        Message::PaintTouchChosen(PaintTouch::Wash),
+        Message::Painting(PaintingMessage::Mode(crate::app::PaintMode::Glaze)),
+        Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Wash)),
         Message::Rack(RackMessage::Tried(wash)),
         Message::Painting(PaintingMessage::Coated),
     ];

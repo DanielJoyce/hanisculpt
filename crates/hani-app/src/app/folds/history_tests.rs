@@ -13,11 +13,11 @@ use proptest::prelude::*;
 
 use super::super::BooleanMessage;
 use super::Hani;
-use crate::app::OutlinerMessage;
-use crate::message::{
-    CoatsMessage, LayersMessage, Message, PanelSection, PointerButton, PointerEvent,
-    SpaceMouseSetting, StudioMessage, TopMenu, Workspace,
+use crate::app::{
+    BrushMessage, CoatsMessage, LayersMessage, OutlinerMessage, PanelSection, PenButtonMessage,
+    StudioMessage, TopMenu, Workspace, WorkspaceMessage,
 };
+use crate::message::{Message, PointerButton, PointerEvent, SpaceMouseSetting};
 use crate::pen::{PenAction, PenButton};
 use crate::spacemouse::ButtonAction;
 
@@ -112,9 +112,24 @@ fn step(app: &mut Hani, road: Road, again: bool) {
         }
         Road::Pen => {
             let action = if again { ButtonAction::Redo } else { ButtonAction::Undo };
-            update(app, Message::PenButtonSet(PenButton::Lower, PenAction::Run(action)));
-            update(app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::Down));
-            update(app, Message::PenButton(PenButton::Lower, crate::pen::PenPress::Up));
+            update(
+                app,
+                Message::PenButton(PenButtonMessage::Set(PenButton::Lower, PenAction::Run(action))),
+            );
+            update(
+                app,
+                Message::PenButton(PenButtonMessage::Pressed(
+                    PenButton::Lower,
+                    crate::pen::PenPress::Down,
+                )),
+            );
+            update(
+                app,
+                Message::PenButton(PenButtonMessage::Pressed(
+                    PenButton::Lower,
+                    crate::pen::PenPress::Up,
+                )),
+            );
         }
         Road::Puck => {
             let action = if again { ButtonAction::Redo } else { ButtonAction::Undo };
@@ -163,7 +178,7 @@ fn drag(app: &mut Hani, from: Vec2, to: Vec2) {
 fn undoing_a_bake_in_sculpt_opens_nothing() {
     for road in ROADS {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         let shapes = Workspace::Transform.palette_places().expect("the Add group").start;
         update(&mut app, Message::Studio(StudioMessage::PresetChosen(shapes)));
         assert!(app.inserting(), "no shape in hand");
@@ -205,7 +220,7 @@ fn a_body_undone_and_redone_opens_nothing() {
     for road in ROADS {
         for now in Workspace::ALL {
             let mut app = app();
-            update(&mut app, Message::WorkspaceChosen(now));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
             shut(&mut app, PanelSection::Bodies);
             let rows = app.doc.node_count();
             update(
@@ -238,7 +253,7 @@ fn a_body_undone_and_redone_opens_nothing() {
 fn an_undo_in_another_workspace_opens_nothing_in_either() {
     for road in ROADS {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         shut(&mut app, PanelSection::Bodies);
         update(
             &mut app,
@@ -247,7 +262,7 @@ fn an_undo_in_another_workspace_opens_nothing_in_either() {
         assert!(is_open(&app, PanelSection::Bodies), "the add left Transform's BODIES shut");
         shut(&mut app, PanelSection::Bodies);
         let rows = app.doc.node_count();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         shut(&mut app, PanelSection::Bodies);
         let before = every_workspace(&app);
         undo(&mut app, road);
@@ -256,7 +271,7 @@ fn an_undo_in_another_workspace_opens_nothing_in_either() {
         redo(&mut app, road);
         assert_eq!(app.doc.node_count(), rows, "{road:?}: the redo added nothing");
         assert_eq!(every_workspace(&app), before, "{road:?}: the redo in Sculpt");
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         assert!(!is_open(&app, PanelSection::Bodies), "{road:?}: Transform's BODIES on return");
     }
 }
@@ -268,8 +283,8 @@ fn a_layer_or_a_coat_undone_and_redone_opens_nothing() {
     for road in ROADS {
         for coat in [false, true] {
             let mut app = app();
-            update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-            update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+            update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
             shut(&mut app, PanelSection::Layers);
             shut(&mut app, PanelSection::Coats);
             let was = layers(&app);
@@ -301,7 +316,7 @@ fn a_layer_or_a_coat_undone_and_redone_opens_nothing() {
 fn an_undo_that_takes_rows_away_shuts_nothing() {
     for road in ROADS {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         update(
             &mut app,
             Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)),
@@ -362,11 +377,11 @@ fn the_history_holds_no_brush_map_or_paint() {
         .find(|name| !app.inserts.maps.iter().any(|map| map.as_str() == name))
         .and_then(|name| super::super::maps::MapName::new(&name))
         .expect("a map name");
-    update(&mut app, Message::Maps(crate::message::MapsMessage::Taken(Some(Ok(map)))));
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Maps(crate::app::MapsMessage::Taken(Some(Ok(map)))));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     // The first paint of the box that is not on the rack yet goes on it.
     for at in 0..=before.2 {
-        update(&mut app, Message::Rack(crate::message::RackMessage::Added(at)));
+        update(&mut app, Message::Rack(crate::app::RackMessage::Added(at)));
         if held(&app).2 > before.2 {
             break;
         }
@@ -437,27 +452,27 @@ proptest! {
         for add in adds {
             match add {
                 Add::Body(now) => {
-                    update(&mut app, Message::WorkspaceChosen(now));
+                    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
                     update(&mut app, Message::Outliner(OutlinerMessage::PrimitiveAdded(hani_core::PrimitiveKind::Cube)));
                 }
                 Add::Copy(now) => {
-                    update(&mut app, Message::WorkspaceChosen(now));
+                    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
                     update(&mut app, Message::Outliner(OutlinerMessage::Duplicated));
                 }
                 Add::Group(now) => {
-                    update(&mut app, Message::WorkspaceChosen(now));
+                    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
                     update(&mut app, Message::Outliner(OutlinerMessage::Grouped));
                 }
                 Add::Layer => {
-                    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+                    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
                     update(&mut app, Message::Layers(LayersMessage::Added));
                 }
                 Add::Coat => {
-                    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+                    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
                     update(&mut app, Message::Coats(CoatsMessage::BaseCoat));
                 }
                 Add::Cut => {
-                    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+                    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
                     update(&mut app, Message::Boolean(BooleanMessage::WithBelow(
                         hani_core::combine::BoolOp::Cut,
                     )));
@@ -467,7 +482,7 @@ proptest! {
         // BODIES, LAYERS and SOFT JOINS shut in some workspaces and left
         // as the adds left them in the others.
         for (at, now) in Workspace::ALL.into_iter().enumerate() {
-            update(&mut app, Message::WorkspaceChosen(now));
+            update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(now)));
             for (of, which) in
                 [PanelSection::Bodies, PanelSection::Layers, PanelSection::Joins].into_iter().enumerate()
             {
@@ -483,7 +498,7 @@ proptest! {
             match later {
                 Later::Undo(road) => undo(&mut app, ROADS[road]),
                 Later::Redo(road) => redo(&mut app, ROADS[road]),
-                Later::Workspace(at) => update(&mut app, Message::WorkspaceChosen(Workspace::ALL[at])),
+                Later::Workspace(at) => update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::ALL[at]))),
             }
             stepped.push((later, was, (app.doc.node_count(), layers(&app))));
             prop_assert_eq!(every_workspace(&app), before.clone(), "after {:?}", stepped);

@@ -12,8 +12,8 @@ use super::test_support::{
     update,
 };
 use super::{Hani, Tool};
-use crate::app::OutlinerMessage;
-use crate::message::{HollowMessage, Message, Workspace};
+use crate::app::{HollowMessage, OutlinerMessage, Workspace, WorkspaceMessage};
+use crate::message::Message;
 use crate::spacemouse::ButtonAction;
 
 /// Three bodies, the middle one in hand.
@@ -160,7 +160,7 @@ fn folder_in_hand(first: Step) -> (Hani, NodeId) {
     let folder = grouped(&mut app);
     update(&mut app, Message::Outliner(OutlinerMessage::Selected(second)));
     first(&mut app);
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::Outliner(OutlinerMessage::Selected(folder)));
     assert_eq!(app.tool, Tool::Transform);
     assert_eq!(gizmo_on(&app), Some(folder), "{}", app.status);

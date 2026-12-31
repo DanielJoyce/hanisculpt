@@ -39,7 +39,8 @@ use super::Hani;
 use super::decal_slots::{Held, KeptAt};
 use super::layers::Before;
 use super::status::Status;
-use crate::message::{DecalMessage, DecalPick, Message, PaintTouch, TakenPicture};
+use crate::app::PaintTouch;
+use crate::message::Message;
 use crate::theme;
 
 /// The directory of the user's own pictures, in the data directory.
@@ -354,6 +355,53 @@ fn keep_picture(
     unreachable!("a free name")
 }
 
+/// Which picture a decal is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecalPick {
+    BuiltIn(hani_core::paint::decal::BuiltInPicture),
+    /// One of the user's own, by its place.
+    Own(usize),
+}
+
+/// A picture taken in for a decal: the name it is kept under, which is its
+/// file's, or that with a number after it where a different picture has
+/// the name already; the picture; and whether its copy was kept, or why
+/// not (issue 423).
+#[derive(Debug, Clone)]
+pub struct TakenPicture {
+    pub name: String,
+    pub picture: std::sync::Arc<hani_core::paint::decal::Picture>,
+    pub kept: Result<(), String>,
+    /// The file it is kept as is this application's copy, and not one put
+    /// there by hand.
+    pub ours: bool,
+}
+
+/// A change to the Decal touch.
+#[derive(Debug, Clone)]
+pub enum DecalMessage {
+    Chosen(DecalPick),
+    /// As a stamp in the paint in hand, or in its own colours.
+    AsStamp(bool),
+    Soft(f32),
+    /// Ask for a picture.
+    TakeIn,
+    /// A picture picked, read, and copied among the user's own; or why it
+    /// could not be read; or nothing picked.
+    TakenIn(Option<Result<TakenPicture, String>>),
+    /// The chosen picture's slot, counted from nought, given the paint in
+    /// hand. See `app/decal_slots.rs`.
+    SlotGiven(usize),
+    /// Every slot of the chosen picture back to the file's own colour.
+    SlotsReset,
+    /// Typed in the name of the picture chosen, one taken in.
+    NameTyped(String),
+    /// Enter in it: the picture is called that.
+    Renamed,
+    /// Take the picture chosen out of the user's own, and delete its file.
+    Removed,
+}
+
 impl Hani {
     pub(super) fn decal_changed(&mut self, message: DecalMessage) -> Task<Message> {
         let decal = &mut self.painting.decal;
@@ -512,7 +560,7 @@ impl Hani {
         self.painting.decal.as_stamp
             && self.painting.varnish
             && self.on_a_varnish_layer()
-            && self.painting.mode != crate::message::PaintMode::Erase
+            && self.painting.mode != crate::app::PaintMode::Erase
     }
 
     /// Whether a drag of the paint brush is a decal's.
@@ -891,6 +939,7 @@ mod tests {
     use crate::app::decal_slots::SlotPaint;
     use crate::app::layers::Metal;
     use crate::app::test_support::covered_voxels;
+    use crate::app::{BrushMessage, PaintTouchMessage};
     use crate::message::{LensMessage, PointerButton, PointerEvent};
     use iced::Vector;
 
@@ -903,8 +952,8 @@ mod tests {
 
     fn app() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Decal));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Decal)));
         app
     }
 
@@ -955,10 +1004,7 @@ mod tests {
                 if !slotted {
                     app.painting.decal.held_mut().expect("a picture").slots = None;
                 }
-                update(
-                    &mut app,
-                    Message::Painting(crate::message::PaintingMessage::Opacity(opacity)),
-                );
+                update(&mut app, Message::Painting(crate::app::PaintingMessage::Opacity(opacity)));
                 let button = PointerButton::Left;
                 let press = PointerEvent::Pressed { button, position: CENTRE, size: SIZE };
                 update(&mut app, Message::Pointer(press));

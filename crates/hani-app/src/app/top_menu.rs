@@ -7,16 +7,39 @@ use iced::widget::{button, checkbox, column, container, row, space, text};
 use iced::{Alignment, Element, Length, Padding};
 
 use super::Hani;
+use crate::app::{BugReportMessage, LinkMessage, UpdateMessage, ViewMessage};
 use crate::app::{
     DocumentMessage, ExportFormat, ExportMessage, MaskMessage, OutlinerMessage, SaveMessage,
 };
 use crate::icon;
-use crate::message::{Message, TopMenu};
+use crate::message::Message;
 use crate::theme;
 
 /// The Help menu's *Snip and report...*, on hover.
 pub(super) const SNIP_TIP: &str =
     "A picture of part of the window, marked up, as an issue on GitHub";
+
+/// A menu on the bar along the top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TopMenu {
+    File,
+    Edit,
+    View,
+    Help,
+}
+
+impl TopMenu {
+    pub const ALL: [TopMenu; 4] = [TopMenu::File, TopMenu::Edit, TopMenu::View, TopMenu::Help];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TopMenu::File => "File",
+            TopMenu::Edit => "Edit",
+            TopMenu::View => "View",
+            TopMenu::Help => "Help",
+        }
+    }
+}
 
 impl Hani {
     /// The panel that drops from an open top bar menu.
@@ -203,12 +226,12 @@ impl Hani {
                     .push(entry(
                         "Sculpts in this browser…",
                         None,
-                        Message::Shelf(crate::message::ShelfMessage::Opened),
+                        Message::Shelf(crate::app::ShelfMessage::Opened),
                     ))
                     .push(entry(
                         "Save to computer",
                         None,
-                        Message::Shelf(crate::message::ShelfMessage::ToComputer),
+                        Message::Shelf(crate::app::ShelfMessage::ToComputer),
                     ));
                 let items = items.push(separator()).push(exports);
                 // Below the exports, because it IS an export -- of a file
@@ -247,12 +270,12 @@ impl Hani {
             ]
             .spacing(1),
             TopMenu::View => column![
-                switch("Paint", self.show_paint, Message::ShowPaintToggled),
-                switch("Creases", self.show_cavity, Message::ShowCavityToggled),
+                switch("Paint", self.show_paint, Message::View(ViewMessage::PaintToggled)),
+                switch("Creases", self.show_cavity, Message::View(ViewMessage::CavityToggled)),
                 switch(
                     "Overhangs",
                     self.overhang.shown,
-                    Message::Overhang(crate::message::OverhangMessage::Shown(!self.overhang.shown))
+                    Message::Overhang(crate::app::OverhangMessage::Shown(!self.overhang.shown))
                 ),
                 switch("Mask", self.show_mask, Message::Mask(MaskMessage::ShownToggled)),
                 // See `app/lighting.rs`.
@@ -267,17 +290,22 @@ impl Hani {
                     self.thumbnails,
                     Message::Outliner(OutlinerMessage::ThumbnailsToggled)
                 ),
-                switch("Frame stats", self.stats_open, Message::StatsToggled),
+                switch("Frame stats", self.stats_open, Message::View(ViewMessage::StatsToggled)),
                 separator(),
                 // See `app/view_lens.rs`.
                 container(self.lens_controls()).padding(theme::PAD_MENU_ITEM),
                 separator(),
-                keyed("Frame the body", "F", None, Some(Message::CameraFramedOnActive)),
+                keyed(
+                    "Frame the body",
+                    "F",
+                    None,
+                    Some(Message::View(ViewMessage::FramedOnActive))
+                ),
             ]
             .spacing(1),
             TopMenu::Help => column![
                 // See `app/help.rs`.
-                keyed("Help", "?", None, Some(Message::Help(crate::message::HelpMessage::Opened))),
+                keyed("Help", "?", None, Some(Message::Help(crate::app::HelpMessage::Opened))),
                 keyed("Keyboard shortcuts", "", None, Some(Message::ShortcutsOpened)),
                 // See `app/snip.rs`. An empty line of no height where it is
                 // not drawn, as below.
@@ -286,7 +314,7 @@ impl Hani {
                         "Snip and report\u{2026}",
                         "Ctrl ?",
                         Some(SNIP_TIP),
-                        Some(Message::Snip(crate::message::SnipMessage::Started)),
+                        Some(Message::Snip(crate::app::SnipMessage::Started)),
                     ))
                 } else {
                     space::vertical().height(0).into()
@@ -329,15 +357,27 @@ impl Hani {
                     let offer: Element<'_, Message> = if !drawn(Control::CheckForUpdates, browser) {
                         space::vertical().height(0).into()
                     } else if self.update_in_place().is_some() {
-                        entry("Restart into the update", None, Message::UpdateInstallPressed)
+                        entry(
+                            "Restart into the update",
+                            None,
+                            Message::Update(UpdateMessage::InstallPressed),
+                        )
                     } else if self.downloaded_update.is_some() {
-                        entry("Install the update and restart", None, Message::UpdateInstallPressed)
+                        entry(
+                            "Install the update and restart",
+                            None,
+                            Message::Update(UpdateMessage::InstallPressed),
+                        )
                     } else if self
                         .offer
                         .as_ref()
                         .is_some_and(|o| o.payload.is_some() && !o.requires_reinstall)
                     {
-                        entry("Download the update", None, Message::UpdateDownloadRequested)
+                        entry(
+                            "Download the update",
+                            None,
+                            Message::Update(UpdateMessage::DownloadRequested),
+                        )
                     } else {
                         space::vertical().height(0).into()
                     };
@@ -357,7 +397,8 @@ impl Hani {
                             "Go back to the previous build",
                             "",
                             Some("The one that ran before the last update"),
-                            self.can_go_back().then_some(Message::UpdateRevertRequested),
+                            self.can_go_back()
+                                .then_some(Message::Update(UpdateMessage::RevertRequested)),
                         ),
                         None => space::vertical().height(0).into(),
                     };
@@ -367,10 +408,18 @@ impl Hani {
                 entry(
                     "Copy diagnostics",
                     Some("The build, the platform and the settings, for a report"),
-                    Message::DiagnosticsCopied
+                    Message::BugReport(BugReportMessage::DiagnosticsCopied)
                 ),
-                entry("Report a bug…", Some("As an issue on GitHub"), Message::BugReportOpened),
-                entry("Open the issue tracker", Some("In the browser"), Message::IssueOpened),
+                entry(
+                    "Report a bug…",
+                    Some("As an issue on GitHub"),
+                    Message::BugReport(BugReportMessage::Opened)
+                ),
+                entry(
+                    "Open the issue tracker",
+                    Some("In the browser"),
+                    Message::Link(LinkMessage::Issues)
+                ),
             ]
             .spacing(theme::S1),
         };

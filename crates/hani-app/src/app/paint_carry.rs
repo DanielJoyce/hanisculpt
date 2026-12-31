@@ -57,7 +57,8 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::message::{Message, PaintingMessage, PointerButton, PointerEvent};
+    use crate::app::{BrushMessage, FormMessage, PaintingMessage};
+    use crate::message::{Message, PointerButton, PointerEvent};
     use hani_core::BrushKind;
     use hani_core::brick::NARROW_BAND;
     use iced::Vector;
@@ -101,14 +102,14 @@ mod tests {
     fn drawing_over_paint_keeps_it_painted() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         app.viewport_size = glam::Vec2::new(SIZE.x, SIZE.y);
-        update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
         update(&mut app, Message::Painting(PaintingMessage::Colour([200, 0, 0])));
         update(&mut app, Message::Painting(PaintingMessage::Coated));
         let (before, painted) = under_the_middle(&app);
         assert!(painted[3] > 0 && painted[0] > painted[1], "the coat: {painted:?}");
 
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
-        update(&mut app, Message::BrushStrengthChanged(0.8));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.8)));
         let band = NARROW_BAND * app.doc.voxel_size();
         let mut strokes = 0;
         while under_the_middle(&app).0.distance(before) < band * 2.0 {
@@ -135,7 +136,7 @@ mod tests {
     /// paint shown there.
     fn coated_on(mut app: Hani) -> (Hani, Vec3, [u8; 4]) {
         app.viewport_size = glam::Vec2::new(SIZE.x, SIZE.y);
-        update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
         update(&mut app, Message::Painting(PaintingMessage::Colour([200, 0, 0])));
         update(&mut app, Message::Painting(PaintingMessage::Coated));
         let (at, painted) = under_the_middle(&app);
@@ -151,7 +152,6 @@ mod tests {
     /// (issue 195).
     #[test]
     fn a_bulk_keeps_the_paint_on_what_it_moves() {
-        use crate::message::FormMessage;
         let (mut app, before, painted) = coated_on(crate::app::test_support::with_ball(10.0));
         update(&mut app, Message::Form(FormMessage::AmountChanged(2.0)));
         update(&mut app, Message::Form(FormMessage::BulkApplied));
@@ -178,8 +178,8 @@ mod tests {
             .expect("the ball ends in the view");
         let beyond = glam::Vec2::new(edge + 30.0, row);
         assert!(app.surface_under(beyond).is_none(), "the fixture: past the edge is the ball");
-        update(&mut app, Message::BrushKindChanged(BrushKind::Move));
-        update(&mut app, Message::BrushRadiusChanged(6.0));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Move)));
+        update(&mut app, Message::Brush(BrushMessage::Radius(6.0)));
         let from = Vector::new(edge - 12.0, row);
         app.on_pointer(PointerEvent::Moved { position: from, size: SIZE });
         app.on_pointer(PointerEvent::Pressed {
@@ -222,8 +222,8 @@ mod tests {
     #[test]
     fn a_drag_laid_as_the_stroke_ends_leaves_no_clay() {
         let (mut app, ..) = coated();
-        update(&mut app, Message::BrushKindChanged(BrushKind::Move));
-        update(&mut app, Message::BrushRadiusChanged(4.0));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Move)));
+        update(&mut app, Message::Brush(BrushMessage::Radius(4.0)));
         let (button, size) = (PointerButton::Left, SIZE);
         let from = Vector::new(SIZE.x * 0.5, SIZE.y * 0.5);
         app.on_pointer(PointerEvent::Pressed { button, position: from, size });
@@ -243,8 +243,8 @@ mod tests {
     fn a_long_move_leaves_no_clay_in_the_band() {
         let (mut app, ..) = coated();
         assert_eq!(bare(&app), 0, "the fixture");
-        update(&mut app, Message::BrushKindChanged(BrushKind::Move));
-        update(&mut app, Message::BrushRadiusChanged(4.0));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Move)));
+        update(&mut app, Message::Brush(BrushMessage::Radius(4.0)));
         let from = Vector::new(SIZE.x * 0.5, SIZE.y * 0.5);
         let (button, size) = (PointerButton::Left, SIZE);
         app.on_pointer(PointerEvent::Moved { position: from, size });
@@ -276,12 +276,12 @@ mod tests {
         for radius in [None, Some(10.0)] {
             let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
             app.viewport_size = glam::Vec2::new(SIZE.x, SIZE.y);
-            update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+            update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
             update(&mut app, Message::Painting(PaintingMessage::Colour([200, 0, 0])));
             update(&mut app, Message::Painting(PaintingMessage::Coated));
-            update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+            update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
             if let Some(radius) = radius {
-                update(&mut app, Message::BrushRadiusChanged(radius));
+                update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
             }
             let middle = Vector::new(SIZE.x * 0.5, SIZE.y * 0.5);
             app.on_pointer(PointerEvent::Moved { position: middle, size: SIZE });

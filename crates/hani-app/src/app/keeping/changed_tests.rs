@@ -7,8 +7,7 @@ use super::super::Insert;
 use super::super::presets::Presets;
 use super::super::test_support::{app_of_its_own, app_over, resampled_to};
 use super::*;
-use crate::app::DocumentMessage;
-use crate::message::{AddMessage, Rail};
+use crate::app::{AddMessage, BrushMessage, DocumentMessage, Rail, WorkspaceMessage};
 use hani_core::BrushKind;
 use hani_core::brush::alpha::BuiltIn;
 use hani_core::brush::compound::Actions;
@@ -34,7 +33,7 @@ fn choose(app: &mut Hani, name: &str) {
 }
 
 fn size(app: &mut Hani, size: f32) {
-    update(app, Message::BrushRadiusChanged(size));
+    update(app, Message::Brush(BrushMessage::Radius(size)));
 }
 
 fn save(app: &mut Hani) {
@@ -86,12 +85,12 @@ fn save_gives_clay_the_size_and_the_strength_set_since_it_was_taken_up() {
 
     choose(&mut app, "Draw");
     size(&mut app, 2.0);
-    update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Clay)));
     size(&mut app, 1.0);
     choose(&mut app, "Clay");
     assert_eq!(app.brush.radius, 4.5);
 
-    update(&mut app, Message::BrushStrengthChanged(0.37));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.37)));
     studio(&mut app, StudioMessage::LazyChanged(8.0));
     save(&mut app);
     assert_eq!(says(&app, "Clay"), (Some(4.5), Some(0.37)));
@@ -115,9 +114,9 @@ fn a_size_changed_and_changed_back_is_not_saved() {
     choose(&mut app, "Clay");
     let (radius, strength) = (app.brush.radius, app.brush.strength);
     size(&mut app, 7.0);
-    update(&mut app, Message::BrushStrengthChanged(strength / 2.0));
+    update(&mut app, Message::Brush(BrushMessage::Strength(strength / 2.0)));
     size(&mut app, radius);
-    update(&mut app, Message::BrushStrengthChanged(strength));
+    update(&mut app, Message::Brush(BrushMessage::Strength(strength)));
     assert_eq!(save_over(&app), None);
     let status = app.status.clone();
     save(&mut app);
@@ -138,9 +137,9 @@ fn a_size_changed_and_changed_back_is_not_saved() {
             save(&mut app);
         }
         choose(&mut app, name);
-        update(&mut app, Message::BrushRadiusScaled(1.1));
+        update(&mut app, Message::Brush(BrushMessage::RadiusScaled(1.1)));
         assert_eq!(save_over(&app).as_deref(), Some(name), "{from} mm, up");
-        update(&mut app, Message::BrushRadiusScaled(1.0 / 1.1));
+        update(&mut app, Message::Brush(BrushMessage::RadiusScaled(1.0 / 1.1)));
         drifted += usize::from(app.brush.radius != from);
         assert_eq!(save_over(&app), None, "{from} mm, up and down");
     }
@@ -179,10 +178,10 @@ fn a_changed_size_is_still_changed_after_another_workspace_and_tool() {
     type Road = fn(&mut Hani);
     let roads: [(&str, Road); 4] = [
         ("Paint", |app| {
-            update(app, Message::WorkspaceChosen(Workspace::Paint));
+            update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
             size(app, 1.5);
-            update(app, Message::BrushStrengthChanged(0.11));
-            update(app, Message::WorkspaceChosen(Workspace::Sculpt));
+            update(app, Message::Brush(BrushMessage::Strength(0.11)));
+            update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
         }),
         ("Move", |app| {
             update(app, Message::RailChosen(Rail::Move));
@@ -192,7 +191,7 @@ fn a_changed_size_is_still_changed_after_another_workspace_and_tool() {
         ("the mask", |app| {
             update(app, Message::RailChosen(Rail::Mask));
             size(app, 9.0);
-            update(app, Message::BrushStrengthChanged(0.2));
+            update(app, Message::Brush(BrushMessage::Strength(0.2)));
             assert_eq!(app.changed_from().map(|(at, ..)| at), None, "the mask is no brush");
             update(app, Message::RailChosen(Rail::Brush));
         }),
@@ -336,8 +335,8 @@ fn a_file_opened_leaves_the_strength_of_every_tool_alone() {
     std::fs::create_dir_all(path(&app, 0).parent().unwrap()).unwrap();
     for (at, saved_with) in TOOLS.into_iter().enumerate() {
         update(&mut app, Message::RailChosen(saved_with));
-        update(&mut app, Message::BrushRadiusChanged(2.25));
-        update(&mut app, Message::BrushStrengthChanged(0.77));
+        update(&mut app, Message::Brush(BrushMessage::Radius(2.25)));
+        update(&mut app, Message::Brush(BrushMessage::Strength(0.77)));
         app.save_project(&path(&app, at));
         assert!(app.status.starts_with("saved"), "{}", app.status);
     }
@@ -347,7 +346,7 @@ fn a_file_opened_leaves_the_strength_of_every_tool_alone() {
             let mut app = app_over(app.places.clone());
             app.page = None;
             update(&mut app, Message::RailChosen(in_hand));
-            update(&mut app, Message::BrushStrengthChanged(0.31));
+            update(&mut app, Message::Brush(BrushMessage::Strength(0.31)));
             let saved = path(&app, at);
             update(&mut app, Message::Document(DocumentMessage::OpenRecent(saved)));
             assert!(app.status.starts_with("opened"), "{case}: {}", app.status);
@@ -413,7 +412,7 @@ fn the_application_starts_with_its_brush_as_it_was_saved() {
     // Its family's own button takes it up at the size its tool was left at,
     // which is not the size it was saved with.
     size(&mut app, 4.0);
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
     studio(&mut app, StudioMessage::LazyChanged(8.0));
     assert_eq!((app.brush.radius, save_over(&app).as_deref()), (4.0, Some("Draw")));
 }
@@ -528,7 +527,10 @@ fn a_part_kept_over_a_changed_brush_leaves_it_changed() {
     assert_eq!(save_over(&app).as_deref(), Some("Clay"));
     // And with another workspace, or Move, between.
     for (away, back) in [
-        (Message::WorkspaceChosen(Workspace::Paint), Message::WorkspaceChosen(Workspace::Sculpt)),
+        (
+            Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)),
+            Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)),
+        ),
         (Message::RailChosen(Rail::Move), Message::RailChosen(Rail::Brush)),
     ] {
         update(&mut app, ball());
@@ -564,7 +566,7 @@ fn revert_of_a_part_leaves_the_brush_under_it() {
     app.page = None;
     choose(&mut app, "Clay");
     size(&mut app, 7.0);
-    update(&mut app, Message::BrushStrengthChanged(0.6));
+    update(&mut app, Message::Brush(BrushMessage::Strength(0.6)));
     studio(&mut app, StudioMessage::LazyChanged(9.0));
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
     save_as(&mut app, "My ball");
@@ -635,13 +637,13 @@ fn a_part_left_in_a_workspace_is_the_brush_it_was_kept_as() {
         let mut app = app_of_its_own();
         app.page = None;
         choose(&mut app, "Clay");
-        update(&mut app, Message::WorkspaceChosen(home));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(home)));
         update(&mut app, ball.clone());
         save_as(&mut app, "My ball");
         let changed = app.brush.radius + 1.0;
         size(&mut app, changed);
         assert_eq!(save_over(&app).as_deref(), Some("My ball"));
-        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
         if forgotten {
             let at = at(&app, "My ball");
             studio(&mut app, StudioMessage::PresetRemoved(at));
@@ -650,7 +652,7 @@ fn a_part_left_in_a_workspace_is_the_brush_it_was_kept_as() {
             studio(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
             assert_eq!(app.status, "imported 1: My ball");
         }
-        update(&mut app, Message::WorkspaceChosen(home));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(home)));
         assert!(app.inserting(), "{home:?}");
         let over = (!forgotten).then(|| "My ball".to_string());
         assert_eq!(save_over(&app), over, "{home:?}, forgotten {forgotten}");
@@ -663,7 +665,7 @@ fn a_part_left_in_a_workspace_is_the_brush_it_was_kept_as() {
 fn a_changed_paint_brush_is_still_that_brush_after_the_mask() {
     let mut app = app_of_its_own();
     app.page = None;
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     save_as(&mut app, "My paint");
     size(&mut app, 5.0);
     assert_eq!(save_over(&app).as_deref(), Some("My paint"));
@@ -717,7 +719,7 @@ fn a_row_of_stamps_is_unchanged_under_transforms_tools() {
     let mut app = app_of_its_own();
     app.page = None;
     choose(&mut app, "Rivet row");
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     assert_ne!(app.tool, super::super::Tool::Sculpt);
     let row = says(&app, "Rivet row").0;
     let in_hand = |app: &Hani| app.preset_now(String::new()).size_mm;
@@ -755,7 +757,7 @@ fn revert_puts_back_the_numbers_the_brush_was_taken_up_at() {
         choose(&mut app, "Clay");
         let (radius, strength) = (app.brush.radius, app.brush.strength);
         size(&mut app, 7.0);
-        update(&mut app, Message::BrushStrengthChanged(strength / 2.0));
+        update(&mut app, Message::Brush(BrushMessage::Strength(strength / 2.0)));
         if made_another {
             studio(
                 &mut app,

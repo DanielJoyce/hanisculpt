@@ -28,7 +28,7 @@ use super::preferences::PreferencesPanel;
 use super::pressing::{Screen, stands_down};
 use super::test_support::*;
 use super::*;
-use crate::message::{DockWidthMessage, PaintTouch, Rail, SketchMessage, TopMenu, Workspace};
+use crate::message::DockWidthMessage;
 
 /// Keys with no control, which the application keeps for itself: the file,
 /// the key, and why.
@@ -107,8 +107,20 @@ const SKIPPED: Place = Place {
 const PADS: Place = Place {
     put_up: |app| {
         for button in [crate::pen::PenButton::Third, crate::pen::PenButton::Pad(0)] {
-            update(app, Message::PenButton(button, crate::pen::PenPress::of(true)));
-            update(app, Message::PenButton(button, crate::pen::PenPress::of(false)));
+            update(
+                app,
+                Message::PenButton(PenButtonMessage::Pressed(
+                    button,
+                    crate::pen::PenPress::of(true),
+                )),
+            );
+            update(
+                app,
+                Message::PenButton(PenButtonMessage::Pressed(
+                    button,
+                    crate::pen::PenPress::of(false),
+                )),
+            );
         }
         update(app, Message::PreferencesOpened);
     },
@@ -150,33 +162,33 @@ const RESIN: Place = Place {
 /// The brushes, with the row that puts one on a key open.
 const KEYS_OF_SCULPT: Place = Place {
     put_up: |app| {
-        update(app, Message::WorkspaceChosen(Workspace::Sculpt));
-        update(app, Message::KeyMenuOpened(0));
+        update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
+        update(app, Message::Keys(KeysMessage::MenuOpened(0)));
     },
     view: Hani::dock,
 };
 const KEYS_OF_TRANSFORM: Place = Place {
     put_up: |app| {
-        update(app, Message::WorkspaceChosen(Workspace::Transform));
+        update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         let palette = app.studio.presets.palette();
         let place = palette.iter().position(|(preset, _)| preset.add.is_some()).expect("a part");
-        update(app, Message::KeyMenuOpened(place));
+        update(app, Message::Keys(KeysMessage::MenuOpened(place)));
     },
     view: Hani::dock,
 };
 const SIZE_PANEL: Place = Place { put_up: |_| {}, view: |app| app.size_section().into() };
 const PAINT_FILM: Place = Place {
-    put_up: |app| update(app, Message::WorkspaceChosen(Workspace::Paint)),
+    put_up: |app| update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint))),
     view: |app| app.film_block().into(),
 };
 const RACK: Place = Place {
-    put_up: |app| update(app, Message::WorkspaceChosen(Workspace::Paint)),
+    put_up: |app| update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint))),
     view: Hani::rack_panel,
 };
 const DECAL: Place = Place {
     put_up: |app| {
-        update(app, Message::WorkspaceChosen(Workspace::Paint));
-        update(app, Message::PaintTouchChosen(PaintTouch::Decal));
+        update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
+        update(app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Decal)));
     },
     view: Hani::decal_settings,
 };
@@ -195,9 +207,9 @@ const CUT: Place =
     Place { put_up: |app| update(app, Message::RailChosen(Rail::Cut)), view: Hani::context_bar };
 const PART: Place = Place {
     put_up: |app| {
-        update(app, Message::WorkspaceChosen(Workspace::Transform));
+        update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         update(app, Message::RailChosen(Rail::Part));
-        update(app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
+        update(app, Message::Ring(crate::app::RingMessage::Way(CutWay::Line)));
     },
     view: Hani::context_bar,
 };
@@ -224,8 +236,8 @@ const CUT_SHAPE: Place = Place {
 };
 const REVOLVE: Place = Place {
     put_up: |app| {
-        update(app, Message::WorkspaceChosen(Workspace::Transform));
-        update(app, Message::Revolve(crate::message::RevolveMessage::Armed(true)));
+        update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
+        update(app, Message::Revolve(crate::app::RevolveMessage::Armed(true)));
     },
     view: Hani::context_bar,
 };
@@ -251,7 +263,7 @@ macro_rules! tool {
 /// The rows of a sculpt brush: `$name` is what the file calls it.
 macro_rules! brush {
     ($kind:ident, $name:literal) => {
-        shaped!($name, |app| update(app, Message::BrushKindChanged(BrushKind::$kind)))
+        shaped!($name, |app| update(app, Message::Brush(BrushMessage::Kind(BrushKind::$kind))))
     };
 }
 
@@ -274,8 +286,8 @@ macro_rules! paint {
                 "tools.conf",
                 concat!("paint.", $name, ".", $value),
                 tool!(|app| {
-                    update(app, Message::WorkspaceChosen(Workspace::Paint));
-                    update(app, Message::PaintTouchChosen(PaintTouch::$touch));
+                    update(app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
+                    update(app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::$touch)));
                 }),
                 &[$says],
             ),
@@ -284,7 +296,7 @@ macro_rules! paint {
                 concat!("sculpt.paint.", $name, ".", $value),
                 tool!(|app| {
                     update(app, Message::RailChosen(Rail::Paint));
-                    update(app, Message::PaintTouchChosen(PaintTouch::$touch));
+                    update(app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::$touch)));
                 }),
                 &[$says],
             ),

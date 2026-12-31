@@ -59,8 +59,8 @@ use super::shelf::IfTaken;
 use super::writer::reads_back_as;
 use super::writer::{Copied, Unsaved, Writing, nobody_answered};
 use super::*;
+use crate::app::ShelfMessage;
 use crate::files::{Links, Place, PutDown, Replacement, Turn};
-use crate::message::ShelfMessage;
 use crate::web::{NotStored, Stamp};
 
 /// Whether a message lets the document go or puts another in its place, and
@@ -522,7 +522,7 @@ impl Hani {
             }
             #[cfg(target_arch = "wasm32")]
             SaveMessage::AsRequested => {
-                return self.shelf_changed(crate::message::ShelfMessage::Opened);
+                return self.shelf_changed(crate::app::ShelfMessage::Opened);
             }
             #[cfg(not(target_arch = "wasm32"))]
             SaveMessage::Requested => match self.save_target() {
@@ -1098,7 +1098,9 @@ impl Hani {
     /// of an update is not dropped, for the reason [`Hani::after_the_saves`]
     /// gives; no browser has one.
     pub(super) fn drop_what_goes_on(&mut self) -> Task<Message> {
-        self.saves.held.retain(|message| matches!(message, Message::UpdateInstalled(..)));
+        self.saves
+            .held
+            .retain(|message| matches!(message, Message::Update(UpdateMessage::Installed(..))));
         self.saves.reads = None;
         if std::mem::take(&mut self.saves.go_on) {
             return self.answer_confirm(ConfirmChoice::Cancel);
@@ -1142,7 +1144,7 @@ impl Hani {
             // All but the end of an update, which comes once: the new build is
             // in its place, and the restart asks about the work.
             let ends = held.into_iter().find_map(|message| match message {
-                Message::UpdateInstalled(id, Ok(build)) => Some((id, build)),
+                Message::Update(UpdateMessage::Installed(id, Ok(build))) => Some((id, build)),
                 _ => None,
             });
             return match ends {
@@ -1223,7 +1225,11 @@ impl Hani {
         let closes = self.window_closed_by(&message);
         // Work in no file is asked about before an export is waited for.
         let asks_first = self.document_unsaved()
-            && matches!(message, Message::CloseRequested(_) | Message::UpdateInstallRequested(_));
+            && matches!(
+                message,
+                Message::TitleBar(TitleBarMessage::CloseRequested(_))
+                    | Message::Update(UpdateMessage::InstallRequested(_))
+            );
         let exporting = self
             .exports
             .on_its_way()

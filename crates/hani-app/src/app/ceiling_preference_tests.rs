@@ -11,10 +11,7 @@
 use super::ceiling::{FLOOR, SHIPPED, bytes, machine};
 use super::*;
 use crate::app::test_support::*;
-use crate::message::{
-    CeilingMessage, CoatsMessage, LayersMessage, PaintMode, PaintTouch, PaintingMessage,
-    PointerButton, PointerEvent,
-};
+use crate::message::{CeilingMessage, PointerButton, PointerEvent};
 use crate::settings::MEMORY_CEILING;
 use hani_core::BrushKind;
 use hani_core::paint::layers::Blend;
@@ -33,7 +30,7 @@ fn coated() -> Hani {
 fn coat(mut app: Hani) -> Hani {
     app.reset_sculpt_to(10.0);
     app.page = None;
-    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Paint)));
     update(&mut app, Message::Painting(PaintingMessage::Colour([200, 0, 0])));
     update(&mut app, Message::Painting(PaintingMessage::Coated));
     assert!(!app.doc.active_volume().paint().is_empty(), "the coat laid nothing");
@@ -274,7 +271,7 @@ fn a_layer_added_copied_or_settled_is_refused_at_the_ceiling() {
 #[test]
 fn a_layer_suited_to_a_touch_is_refused_at_the_ceiling() {
     for message in [
-        Message::PaintTouchChosen(PaintTouch::Wash),
+        Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Wash)),
         Message::Painting(PaintingMessage::Mode(PaintMode::Glaze)),
     ] {
         let mut app = coated();
@@ -435,7 +432,7 @@ fn a_coat_over_itself_adds_nothing_and_is_not_refused() {
 #[test]
 fn a_fill_refused_is_not_poured_again_in_its_drag() {
     let mut app = coated_and_a_layer();
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
     update(&mut app, Message::Painting(PaintingMessage::FillLike(255)));
     under_the_charge(&mut app, 0);
     let before = kept(&app);
@@ -463,7 +460,7 @@ fn a_fill_refused_is_not_poured_again_in_its_drag() {
 #[test]
 fn a_fill_is_refused_at_the_ceiling() {
     let fill = |app: &mut Hani| {
-        update(app, Message::PaintTouchChosen(PaintTouch::Fill));
+        update(app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
         update(app, Message::Painting(PaintingMessage::FillLike(255)));
     };
     let mut refused = coated_and_a_layer();
@@ -482,7 +479,7 @@ fn a_fill_is_refused_at_the_ceiling() {
 fn a_fill_past_the_ceiling_is_poured_once() {
     let press: Vec<Message> = a_stroke().into_iter().take(2).chain(a_stroke().pop()).collect();
     let mut app = coated_and_a_layer();
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
     update(&mut app, Message::Painting(PaintingMessage::FillLike(255)));
     under_the_charge(&mut app, 0);
     for message in press {
@@ -498,7 +495,6 @@ fn a_fill_past_the_ceiling_is_poured_once() {
 /// old one's layer (issue 607). Under the shipped ceiling each is taken up.
 #[test]
 fn a_paint_whose_layer_is_refused_is_not_taken_up() {
-    use crate::message::RackMessage;
     use crate::paint_index::{Kind, index};
     let of = |kind: Kind| {
         let at = index().iter().position(|paint| paint.kind == kind).expect("in the index");
@@ -581,7 +577,7 @@ fn a_stroke_is_refused_on_a_document_past_the_ceiling() {
 
     for touch in PaintTouch::ALL.into_iter().filter(|touch| *touch != PaintTouch::Fill) {
         let mut app = coated_and_a_layer();
-        update(&mut app, Message::PaintTouchChosen(touch));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
         under_the_charge(&mut app, 1);
         let before = kept(&app);
         for message in a_stroke() {
@@ -597,7 +593,7 @@ fn a_stroke_is_refused_on_a_document_past_the_ceiling() {
                 update(&mut app, message);
             }
         }
-        update(&mut app, Message::PaintTouchChosen(touch));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
         under_the_charge(&mut app, 0);
         let revision = app.history.revision();
         for message in a_stroke() {
@@ -616,7 +612,7 @@ fn a_stroke_is_refused_on_a_document_past_the_ceiling() {
 fn a_sculpt_stroke_is_refused_on_a_document_past_the_ceiling() {
     for kind in BrushKind::ALL.into_iter().filter(|kind| *kind != BrushKind::Paint) {
         let mut app = coated();
-        update(&mut app, Message::BrushKindChanged(kind));
+        update(&mut app, Message::Brush(BrushMessage::Kind(kind)));
         under_the_charge(&mut app, 1);
         let (before, body) = (kept(&app), app.doc.active_volume().duplicated(glam::IVec3::ZERO));
         for message in a_stroke() {
@@ -634,7 +630,7 @@ fn a_sculpt_stroke_is_refused_on_a_document_past_the_ceiling() {
         );
 
         let mut app = coated();
-        update(&mut app, Message::BrushKindChanged(kind));
+        update(&mut app, Message::Brush(BrushMessage::Kind(kind)));
         under_the_charge(&mut app, 0);
         let revision = app.history.revision();
         for message in a_stroke() {
@@ -654,7 +650,7 @@ fn a_sculpt_stroke_is_refused_on_a_document_past_the_ceiling() {
 fn a_decal_is_refused_at_the_ceiling() {
     let decal = || {
         let mut app = coated();
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Decal));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Decal)));
         app
     };
     refused_at_the_charge(decal(), "the decal's layer", &a_stroke());

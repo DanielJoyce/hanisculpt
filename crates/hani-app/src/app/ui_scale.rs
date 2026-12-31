@@ -440,7 +440,7 @@ mod tests {
             other => panic!("not pixels: {other:?}"),
         };
         let mut app = app();
-        update(&mut app, Message::Designer(crate::message::DesignerMessage::New));
+        update(&mut app, Message::Designer(crate::app::DesignerMessage::New));
         let preset = super::super::presets::core()[0].clone();
         let model = simple_shapes()[0];
         let mut before = None;

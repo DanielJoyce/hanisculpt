@@ -25,7 +25,7 @@ fn installing(scratch: &Scratch) -> (Hani, Rc<Cell<u32>>) {
         count.set(count.get() + 1);
         Ok(())
     });
-    update(&mut app, Message::UpdateInstallRequested(Id::unique()));
+    update(&mut app, Message::Update(UpdateMessage::InstallRequested(Id::unique())));
     assert!(matches!(app.restart.install, Install::UnderWay { .. }), "{}", app.status);
     (app, started)
 }
@@ -64,7 +64,7 @@ fn run_all<const N: usize>(app: &mut Hani, tasks: [Task<Message>; N]) -> bool {
 }
 
 fn ends(app: &mut Hani) -> bool {
-    closes(app, Message::UpdateInstalled(Id::unique(), Ok(2)))
+    closes(app, Message::Update(UpdateMessage::Installed(Id::unique(), Ok(2))))
 }
 
 fn asks(app: &Hani) -> bool {
@@ -91,8 +91,11 @@ fn work_done_while_an_update_installs_is_asked_about_and_cancel_stays() {
 
     let (label, action) = app.update_button().expect("a button");
     assert_eq!(label, "Restart into build 2");
-    assert!(matches!(action, Some(Message::UpdateInstallPressed)), "a dead button");
-    assert!(!closes(&mut app, Message::UpdateInstallRequested(Id::unique())));
+    assert!(
+        matches!(action, Some(Message::Update(UpdateMessage::InstallPressed))),
+        "a dead button"
+    );
+    assert!(!closes(&mut app, Message::Update(UpdateMessage::InstallRequested(Id::unique()))));
     assert!(asks(&app), "the second press did not ask");
     assert_eq!(app.update_in_place(), Some("build 2"), "it installs a second time");
     assert!(closes(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard))));
@@ -124,7 +127,7 @@ fn a_restart_does_not_take_away_the_words_of_an_export_that_failed() {
     assert!(app.confirm.is_none() && started.get() == 0);
     assert_eq!(app.update_in_place(), Some("build 2"));
     // Asked again, it goes.
-    assert!(closes(&mut app, Message::UpdateInstallRequested(Id::unique())));
+    assert!(closes(&mut app, Message::Update(UpdateMessage::InstallRequested(Id::unique()))));
     assert_eq!(started.get(), 1);
 }
 
@@ -184,7 +187,7 @@ fn a_restart_with_nothing_new_to_ask_about_goes_straight_on() {
     let mut app = app_over(scratch.places());
     with_an_update(&mut app, &scratch);
     let net = work(&mut app);
-    update(&mut app, Message::UpdateInstallRequested(Id::unique()));
+    update(&mut app, Message::Update(UpdateMessage::InstallRequested(Id::unique())));
     assert!(asks(&app), "the first press did not ask");
     update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     assert!(ends(&mut app), "it asked again about what was let go");
@@ -214,7 +217,7 @@ fn a_new_build_that_will_not_start_leaves_the_window_and_its_claim() {
     drop(other);
     // And it is there to try again.
     app.restart.start = Box::new(|_| Ok(()));
-    update(&mut app, Message::UpdateInstallRequested(Id::unique()));
+    update(&mut app, Message::Update(UpdateMessage::InstallRequested(Id::unique())));
     assert!(closes(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard))));
 }
 
@@ -225,7 +228,7 @@ fn a_refused_install_asks_nothing_and_can_be_pressed_again() {
     let scratch = Scratch::new("restart-install-refused");
     let (mut app, started) = installing(&scratch);
     work(&mut app);
-    let refused = Message::UpdateInstalled(Id::unique(), Err("no".to_string()));
+    let refused = Message::Update(UpdateMessage::Installed(Id::unique(), Err("no".to_string())));
     assert!(!closes(&mut app, refused));
     assert!(app.confirm.is_none() && app.document_unsaved());
     assert_eq!((app.status.words(), started.get()), ("no", 0));
@@ -294,8 +297,8 @@ fn a_new_build_that_was_started_is_not_started_again() {
     assert!(!ends(&mut app) && asks(&app), "it did not ask");
     update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Cancel)));
     let save = app.update(Message::Save(SaveMessage::Requested));
-    let first = app.update(Message::UpdateInstallRequested(Id::unique()));
-    let second = app.update(Message::UpdateInstallRequested(Id::unique()));
+    let first = app.update(Message::Update(UpdateMessage::InstallRequested(Id::unique())));
+    let second = app.update(Message::Update(UpdateMessage::InstallRequested(Id::unique())));
     assert_eq!((app.saves.held().len(), started.get()), (2, 0), "the presses did not wait");
 
     assert!(run_all(&mut app, [save, first, second]), "the window stays: {}", app.status);
@@ -303,11 +306,14 @@ fn a_new_build_that_was_started_is_not_started_again() {
 
     app.crash_revert = Some(1);
     for (late, message) in [
-        ("a press", Message::UpdateInstallRequested(Id::unique())),
-        ("an install's end", Message::UpdateInstalled(Id::unique(), Ok(2))),
-        ("a refusal", Message::UpdateInstalled(Id::unique(), Err("no".to_string()))),
-        ("Go back", Message::UpdateRevertRequested),
-        ("a press after them", Message::UpdateInstallRequested(Id::unique())),
+        ("a press", Message::Update(UpdateMessage::InstallRequested(Id::unique()))),
+        ("an install's end", Message::Update(UpdateMessage::Installed(Id::unique(), Ok(2)))),
+        (
+            "a refusal",
+            Message::Update(UpdateMessage::Installed(Id::unique(), Err("no".to_string()))),
+        ),
+        ("Go back", Message::Update(UpdateMessage::RevertRequested)),
+        ("a press after them", Message::Update(UpdateMessage::InstallRequested(Id::unique()))),
     ] {
         closes(&mut app, message);
         assert_eq!(started.get(), 1, "{late} started it again");
@@ -374,7 +380,7 @@ fn an_answer_to_the_restart_is_not_an_answer_to_open() {
     let mut app = app_over(scratch.places());
     with_an_update(&mut app, &scratch);
     work(&mut app);
-    update(&mut app, Message::UpdateInstallRequested(Id::unique()));
+    update(&mut app, Message::Update(UpdateMessage::InstallRequested(Id::unique())));
     update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     assert!(matches!(app.restart.install, Install::UnderWay { .. }), "{}", app.status);
     let before = digest(&app);
@@ -487,7 +493,10 @@ fn a_failed_install_offers_again_only_what_is_still_there() {
         } else {
             let _ = std::fs::remove_file(&staged);
         }
-        update(&mut app, Message::UpdateInstalled(Id::unique(), Err("refused".to_string())));
+        update(
+            &mut app,
+            Message::Update(UpdateMessage::Installed(Id::unique(), Err("refused".to_string()))),
+        );
         let (label, _) = app.update_button().expect("a button");
         assert_eq!(label.starts_with("Install"), there, "{label}");
     }
@@ -500,7 +509,10 @@ fn an_offer_refused_as_too_old_is_not_offered_again() {
     let (mut app, _) = installing(&scratch);
     let offer = app.offer.clone().expect("an offer");
     crate::update::record_applied(offer.seq, offer.key_epoch, offer.build);
-    update(&mut app, Message::UpdateInstalled(Id::unique(), Err("too old".to_string())));
+    update(
+        &mut app,
+        Message::Update(UpdateMessage::Installed(Id::unique(), Err("too old".to_string()))),
+    );
     assert!(app.update_button().is_none() && app.downloaded_update.is_none());
     assert_eq!(app.update_failure.as_deref(), Some("too old"));
 }
@@ -524,7 +536,10 @@ fn an_offer_stays_where_the_floor_cannot_be_read() {
         };
         let floor = crate::update::floor().expect_err("the floor was read");
         assert_eq!(std::mem::discriminant(&floor), std::mem::discriminant(&refusal));
-        update(&mut app, Message::UpdateInstalled(Id::unique(), Err("held".to_string())));
+        update(
+            &mut app,
+            Message::Update(UpdateMessage::Installed(Id::unique(), Err("held".to_string()))),
+        );
         assert!(app.offer.is_some() && app.downloaded_update.is_some(), "{floor}");
         let _ = std::fs::remove_dir(&state).or_else(|_| std::fs::remove_file(&state));
     }
@@ -556,7 +571,10 @@ fn a_quit_while_an_update_installs_starts_nothing() {
             app.project_path = Some(scratch.join("sculpt.hani"));
             work(&mut app);
             let case = format!("{choice:?}, the install over early: {early}");
-            assert!(!closes(&mut app, Message::CloseRequested(Id::unique())), "{case}");
+            assert!(
+                !closes(&mut app, Message::TitleBar(TitleBarMessage::CloseRequested(Id::unique()))),
+                "{case}"
+            );
             if early {
                 assert!(!ends(&mut app), "{case}: the install's end closed the window");
             }
@@ -569,7 +587,7 @@ fn a_quit_while_an_update_installs_starts_nothing() {
             if !early {
                 assert!(!ends(&mut app), "{case}: closed twice");
             }
-            closes(&mut app, Message::UpdateInstallRequested(Id::unique()));
+            closes(&mut app, Message::Update(UpdateMessage::InstallRequested(Id::unique())));
             assert_eq!(started.get(), 0, "{case}: the new build was started");
             assert!(app.net.written().is_none(), "{case}: a net may still be written");
             assert_eq!(scratch.join("sculpt.hani").is_file(), choice == ConfirmChoice::Save);
@@ -588,7 +606,7 @@ fn the_end_of_the_process_waits_for_an_install() {
         let installs: &'static Installs = Box::leak(Box::default());
         app.restart.installs = installs;
         assert!(installs.wait(Duration::ZERO), "it waits for nothing");
-        let install = app.update(Message::UpdateInstallRequested(Id::unique()));
+        let install = app.update(Message::Update(UpdateMessage::InstallRequested(Id::unique())));
         assert!(!installs.wait(Duration::ZERO), "an install under way is not waited for");
         std::thread::scope(|threads| {
             let waits = threads.spawn(|| installs.wait(AT_THE_END));

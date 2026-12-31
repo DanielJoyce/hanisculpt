@@ -10,6 +10,7 @@ use at_pointer::OpenMenu;
 // The graphics adapter, for the About card. See `app/adapter.rs`.
 mod adapter;
 mod adding;
+pub(crate) use adding::{AddMessage, MapsMessage};
 mod apart;
 // The crash net, written without stopping the drawing. See `app/autosave.rs`.
 mod autosave;
@@ -46,6 +47,7 @@ mod kept_controls_tests;
 mod kept_settings;
 mod keys;
 pub(crate) use kept_settings::KeptMessage;
+pub(crate) use keys::KeysMessage;
 // The Lighting block, and the colour control it shares with the paint
 // designer. See `app/lighting.rs`.
 mod colour_field;
@@ -53,6 +55,7 @@ mod lighting;
 pub(crate) use lighting::LightingMessage;
 // The active body's layers of paint. See `app/layers.rs`.
 mod layers;
+pub(crate) use layers::LayersMessage;
 // The answer that the document may be replaced, kept until there is
 // something to put in its place. See `app/let_go.rs`.
 mod let_go;
@@ -63,17 +66,23 @@ pub(crate) use lost_card::rescue;
 pub(crate) use restart::{AT_A_PANIC, AT_THE_END, wait_for_an_install};
 // Racks of paints, and the index they are filled from. See `app/rack.rs`.
 mod rack;
+pub(crate) use rack::RackMessage;
 // The airbrush, and the Paint mode's brush sizes. See `app/airbrush.rs`.
 mod airbrush;
+pub(crate) use airbrush::AirbrushMessage;
 // The one-click coats. See `app/coats.rs`.
 mod coats;
+pub(crate) use coats::CoatsMessage;
 // The Decal touch. See `app/decal.rs`.
 mod decal;
+pub(crate) use decal::DecalMessage;
 // A decal's slots of colour. See `app/decal_slots.rs`.
 mod decal_slots;
 // The ring cut. See `app/ring_cut.rs`.
 mod ring_cut;
+pub(crate) use ring_cut::RingMessage;
 mod sketching;
+pub(crate) use sketching::SketchMessage;
 // The sketch's twin through a mirror. See `app/sketch_twin.rs`.
 mod sketch_twin;
 // What a closed sketch shades: what its cut takes (issue 399). See
@@ -101,8 +110,10 @@ mod still;
 // Where the window was left. See `app/window_place.rs`.
 pub(crate) mod window_place;
 pub use cores::ThreadsChoice;
+pub(crate) use window_place::WindowMessage;
 // The card a paint is made or changed in. See `app/designer.rs`.
 mod designer;
+pub(crate) use designer::DesignerMessage;
 // What a drybrush would catch, under the ring. See `app/dry_preview.rs`.
 mod dry_preview;
 // The coarse preview of a shape being dragged out. See `app/insert_preview.rs`.
@@ -115,8 +126,10 @@ mod paint_preview;
 // How strongly washes and contrasts pool. See `app/pooling.rs`.
 mod pooling;
 mod rail;
+pub(crate) use rail::Rail;
 mod workspace;
 pub use adding::Insert;
+pub(crate) use workspace::{DockTab, Workspace, WorkspaceMessage};
 // What was made and is kept to be asked for again, with a bound:
 // `app/cache.rs`; and the pictures of the panels, kept so:
 // `app/pictures.rs`.
@@ -135,8 +148,10 @@ pub(crate) use fit_test::FitTestMessage;
 mod library;
 // Twist, bend and taper. See `app/deform.rs`.
 mod deform;
+pub(crate) use deform::DeformMessage;
 // SIZE AND FACING's turn of the model: `app/facing.rs`.
 mod facing;
+pub(crate) use facing::FacingMessage;
 // The dock's Model and Scene tabs (issue 270, piece 2).
 mod model_tab;
 mod scene_tab;
@@ -154,6 +169,7 @@ mod place;
 // Part on Transform's rail, with PART and PARTING KEY on the Tool tab
 // (issue 270, piece 3c).
 mod part_tool;
+pub(crate) use part_tool::KeySetting;
 // Work on the document longer than a frame, beside the window:
 // `app/long_work.rs`.
 mod long_work;
@@ -165,6 +181,7 @@ mod exporting;
 pub(crate) use exporting::{ExportDetail, ExportFormat, ExportMessage};
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
 mod smooth_body;
+pub(crate) use smooth_body::SmoothBodyMessage;
 // What the engine's reports are on the status line. See `app/reports.rs`.
 mod reports;
 // What a project may come to as it is opened: `app/read_room.rs`.
@@ -178,6 +195,7 @@ use top_card::{Page, Question};
 mod escaping;
 // Reference pictures and the floor. See `app/references.rs`.
 mod references;
+pub(crate) use references::ReferenceMessage;
 // Save, Save as new and Revert for the brush in hand: `app/keeping.rs`.
 mod keeping;
 // How big the interface is drawn: `app/ui_scale.rs`.
@@ -191,18 +209,24 @@ mod dock_width;
 mod dropped_drag;
 // Which way up an insert goes on, and how deep: `app/insert_turn.rs`.
 mod insert_turn;
+pub(crate) use insert_turn::TurnMessage;
 // An insert brush: a named group of models, one in hand. Issue 218.
 mod insert_brushes;
+pub(crate) use insert_brushes::ModelsMessage;
 mod models;
 pub use models::{Model, Ready as ReadyModel};
 pub use references::Taken as ReferenceTaken;
 mod form;
+pub(crate) use form::FormMessage;
 // A line drawn beside an axis, spun into a body. See `app/revolve.rs`.
 mod revolve;
+pub(crate) use revolve::RevolveMessage;
 // Shell and extract. See `app/hollow.rs`.
 mod hollow;
+pub(crate) use hollow::HollowMessage;
 // Help: Markdown pages in a card. See `app/help.rs`.
 mod help;
+pub(crate) use help::{HelpMessage, LinkMessage};
 // Views, each of the feature it is named for (issue 457).
 mod bodies_panel;
 mod export_panels;
@@ -210,23 +234,31 @@ mod export_panels;
 mod licence;
 mod mask_panel;
 mod measure;
+pub(crate) use measure::MeasureMessage;
 mod moving;
 mod overhang;
+pub(crate) use overhang::OverhangMessage;
 mod paint_carry;
 mod painting;
+pub(crate) use painting::{
+    PaintMode, PaintTouch, PaintTouchMessage, PaintingMessage, TouchSetting,
+};
 mod paints;
 mod panel;
 mod pattern_controls;
 mod shape_reading;
 mod shelf;
+pub(crate) use shelf::{AfterFetch, ShelfMessage};
 mod spacemouse_panel;
 mod stats_readout;
 mod top_menu;
+pub(crate) use top_menu::TopMenu;
 mod welcome_card;
 // Shift smooths over an insert and the stamp in Sculpt (issue 570). See
 // `app/shift_smooths.rs`.
 mod shift_smooths;
 mod snip;
+pub(crate) use snip::SnipMessage;
 mod tips;
 mod touch;
 // A pen's samples, beside the moves they belong to. See `app/pen.rs`.
@@ -234,6 +266,7 @@ mod pen;
 // What the pen's and the tablet's buttons are set to do, and their rows in
 // Preferences. See `app/pen_buttons.rs`.
 mod pen_buttons;
+pub(crate) use pen_buttons::PenButtonMessage;
 mod pen_settings;
 // What a pen's stroke leaves, measured. See `app/pen_strokes.rs`.
 mod pen_strokes;
@@ -243,6 +276,7 @@ mod phases;
 mod offered;
 // Every block of the dock folds. See `app/folds.rs`.
 mod folds;
+pub(crate) use folds::PanelSection;
 // Edit, Preferences, in five panels that fold. See `app/preferences.rs`.
 mod preferences;
 pub(crate) use preferences::PreferencesPanel;
@@ -265,6 +299,7 @@ mod picture_in_hand;
 // The brush a workspace was left with, whole. See `app/brush_in_hand.rs`.
 mod brush_in_hand;
 mod brush_setup;
+pub(crate) use brush_setup::BrushMessage;
 // What an action said, over the prompt of the tool in hand. See
 // `app/said.rs`.
 mod said;
@@ -288,19 +323,24 @@ mod gigabytes;
 mod message_class;
 mod starting_ball;
 mod studio;
+pub(crate) use studio::{LoadedStamp, StudioMessage};
 mod swatch;
 mod workbench;
 pub use workbench::Piece;
+pub(crate) use workbench::WorkbenchMessage;
 
 // The parts of what was one `app.rs`, by what each is about. See issue 189.
 mod build_stamp;
 pub use build_stamp::{build_commit, build_label, build_number};
 mod camera_ops;
+pub(crate) use camera_ops::{OrientMessage, ViewMessage};
 mod cutting;
 mod diagnostics;
+pub(crate) use diagnostics::BugReportMessage;
 mod document_io;
 pub(crate) use document_io::{DocumentMessage, ImportPayload};
 mod flush;
+pub(crate) use flush::FieldMessage;
 mod gizmo_ops;
 mod input;
 mod lifecycle;
@@ -312,6 +352,10 @@ mod outliner;
 pub(crate) use outliner::OutlinerMessage;
 mod overlay;
 mod strokes;
+mod title_bar;
+pub(crate) use title_bar::TitleBarMessage;
+mod updating;
+pub(crate) use updating::UpdateMessage;
 mod working_size;
 pub(crate) use working_size::SizeMessage;
 
@@ -337,9 +381,7 @@ use self::let_go::LetGoFor;
 use crate::camera::OrbitCamera;
 use crate::cursor;
 use crate::gizmo;
-use crate::message::{
-    KeySetting, Message, PanelSection, PointerButton, PointerEvent, SpaceMouseSetting,
-};
+use crate::message::{Message, PointerButton, PointerEvent, SpaceMouseSetting};
 use crate::navcube;
 use crate::spacemouse::{
     Action as PuckAction, AxisBinding, ButtonAction, Config as SpaceMouseConfig, SpaceMouse,
@@ -2028,12 +2070,12 @@ fn key_event(
         }
         // See `app/window_place.rs`.
         iced::Event::Window(iced::window::Event::Opened { .. }) if !in_browser::BROWSER => {
-            Some(Message::Window(crate::message::WindowMessage::Opened(window)))
+            Some(Message::Window(crate::app::WindowMessage::Opened(window)))
         }
         iced::Event::Window(iced::window::Event::Moved(_) | iced::window::Event::Resized(_))
             if !in_browser::BROWSER =>
         {
-            Some(Message::Window(crate::message::WindowMessage::Changed(window)))
+            Some(Message::Window(crate::app::WindowMessage::Changed(window)))
         }
         // An ignored LEFT press is a blur, and nothing else in the application
         // can see one. Left only, because that is the button `text_input`
@@ -2055,8 +2097,8 @@ fn key_event(
             key: iced::keyboard::Key::Character(character),
             ..
         }) => match character.to_ascii_lowercase().as_str() {
-            "s" => Some(Message::SizingEnded(SizingTarget::Radius)),
-            "u" => Some(Message::SizingEnded(SizingTarget::Weight)),
+            "s" => Some(Message::Brush(BrushMessage::SizingEnded(SizingTarget::Radius))),
+            "u" => Some(Message::Brush(BrushMessage::SizingEnded(SizingTarget::Weight))),
             "h" => Some(Message::Mask(MaskMessage::PeekEnded)),
             _ => None,
         },
@@ -2157,7 +2199,7 @@ fn bake_placed(
 ///   is not: iced 0.14 captures `KeyReleased` for the literal `v` and nothing
 ///   else (`text_input.rs:1249-1261`), so releasing the `s`, `u` or `h` of a
 ///   body called "Head" or "Skull" arrives here Ignored, decoded by
-///   [`key_event`] into [`Message::SizingEnded`] or
+///   [`key_event`] into [`BrushMessage::SizingEnded`] or
 ///   [`MaskMessage::PeekEnded`], and the default committed the half-typed
 ///   name and closed the field. Both messages clear one field of session
 ///   state and by construction touch no document, so keeping the rename open
@@ -2428,7 +2470,7 @@ impl Hani {
         {
             boot.push(Task::perform(
                 async move { crate::update::check(running, &settings, floor).ok().flatten() },
-                Message::UpdateChecked,
+                |value| Message::Update(UpdateMessage::Checked(value)),
             ));
         }
         (app, Task::batch(boot))
@@ -2543,7 +2585,7 @@ impl Hani {
             batching: false,
             status: Status::default(),
             expanded: PanelSection::ALL
-                .map(|which| which.open_by_default(crate::message::Workspace::default())),
+                .map(|which| which.open_by_default(crate::app::Workspace::default())),
             documents: 0,
             document: 0,
             history_steps: 0,
@@ -3044,7 +3086,7 @@ impl Hani {
         // not do what it is set to: neither is anything done to the
         // document, and neither closes a rename or puts a gizmo down. See
         // `app/pen_buttons.rs`.
-        if let Message::PenButton(button, press) = message
+        if let Message::PenButton(PenButtonMessage::Pressed(button, press)) = message
             && (press != crate::pen::PenPress::Down
                 || self.device_buttons() != crate::pen::DeviceButtons::Act)
         {
@@ -3057,8 +3099,8 @@ impl Hani {
             self.make_room_to_change(0);
         }
         // A number's slider and its field send what they set inside a
-        // `FieldSet`, which says which draft to let go and what its release
-        // owes. Unwrapped first, so every guard below meets the message it
+        // `FieldMessage::Set`, which says which draft to let go and what its
+        // release owes. Unwrapped first, so every guard below meets the message it
         // carries and not the wrapper; a release paid now is dispatched
         // after it. A slider let go is what its steps owed, or nothing.
         // See `ui.rs` and `app/flush.rs`.
@@ -3070,8 +3112,10 @@ impl Hani {
         self.drafts.forget_undrawn();
         let paid = self.pay_what_others_owe(&message);
         let (message, then) = match message {
-            Message::FieldSet(key, carried, release) => (*carried, self.field_set(key, release)),
-            Message::FieldReleased(key) => match self.owed.remove(&key) {
+            Message::Field(FieldMessage::Set(key, carried, release)) => {
+                (*carried, self.field_set(key, release))
+            }
+            Message::Field(FieldMessage::Released(key)) => match self.owed.remove(&key) {
                 Some(owed) => (owed, None),
                 None => return paid,
             },
@@ -3258,146 +3302,16 @@ impl Hani {
             }
             // Taken in `update` before it gets here. See `app/redraw.rs`.
             Message::Wake | Message::CardLost | Message::CardBack | Message::PageHidden => {}
-            Message::Frame => {
-                let elapsed_ms = self.perf.record_frame();
-                // What a row of stamps had no time for in the frames
-                // before, as far as this one has. See `app/rows.rs`.
-                self.rows_frame();
-                // A finger held still on the model. See `app/touch.rs`.
-                self.touch_held();
-                // A body made since is given the pooling. See `app/pooling.rs`.
-                if self.keep_pooling() {
-                    self.remesh_dirty();
-                }
-                // The shape read in the background: what arrived filed, and
-                // stamps and films that waited on it laid. See
-                // `app/shape_reading.rs`.
-                self.relief_frame();
-                // What undo holds, packed behind the window.
-                if self.history.is_packing() {
-                    self.history.go_on_packing();
-                }
-                // Work on the document done on its own thread, put in
-                // place. See `app/long_work.rs`.
-                self.long_work_frame();
-                let exported = self.after_the_export();
-                // What was set and is still, written. See `app/still.rs`.
-                self.keep_what_is_still(Instant::now());
-                // **The update took.** Cleared on the first drawn frame, which
-                // is the earliest honest evidence that this build starts. A
-                // build that dies before here leaves the marker behind, and the
-                // next launch reverts. The cost is stated in the plan and is the
-                // right way round: a session killed inside its first frame --
-                // a broken driver, a headless run, a window closed instantly --
-                // reverts a good update, and being stuck on an older build
-                // beats being stuck with one that will not start.
-                if let Some(marker) = self.update_pending_marker.take() {
-                    let _ = std::fs::remove_file(marker);
-                }
-                if !self.facts_recorded {
-                    self.facts_recorded = true;
-                    self.record_session_facts();
-                }
-                self.record_status_change();
-                if self.advance_flight(elapsed_ms) {
-                    self.publish_camera();
-                }
-                // Explode's parts on their way apart or back. See
-                // `app/explode.rs`.
-                self.explode_frame(elapsed_ms);
-                self.drive_from_spacemouse(elapsed_ms);
-                // The airbrush, held, sprays by the frame. See
-                // `app/airbrush.rs`.
-                self.airbrush_frame();
-                let timed = self.phases.enter(phases::Phase::Save);
-                let autosaved = self.maybe_autosave();
-                self.phases.leave(timed);
-                self.request_a_thumbnail();
-                // The frame's timings are closed off, and a replay takes its
-                // next frame's worth. See `app/phases.rs` and `app/replay.rs`.
-                self.note_a_stroke();
-                let cost = self.shared.take_cost();
-                self.phases.add(phases::Phase::Upload, cost.prepare_ms);
-                self.phases.add(phases::Phase::Encode, cost.encode_ms);
-                self.phases.count(|frame| {
-                    frame.uploaded += cost.uploaded;
-                    frame.uploaded_bytes += cost.uploaded_bytes;
-                });
-                self.phases.end_frame();
-                // The monitor's size, once there is a window on one. See
-                // `app/ui_scale.rs`.
-                // And the compositor for the pen, as that is asked: once.
-                // See `app/pen.rs`.
-                let tasks = Task::batch([
-                    autosaved,
-                    exported,
-                    self.ask_the_monitor(),
-                    self.ask_for_the_pen(),
-                    self.replay_frame(),
-                ]);
-                return tasks;
-            }
-            Message::BrushKindChanged(kind) => {
-                // Remember what the outgoing brush was set to, and restore what
-                // this one was last on. While the MASK tool is live both sides
-                // are the mask's own, so choosing a different brush mid-mask
-                // leaves the mask's numbers exactly where the user put them --
-                // which is the whole point of the mask having its own.
-                self.retool(|app| app.brush.kind = kind);
-                // A classic brush chosen is the classic brush wanted: with
-                // its own curve and not the Round shape or a flat middle,
-                // which no classic brush has. Its own, and not the mask's
-                // with the mask up. The paint brush and Move, which the
-                // rail takes up by this message too, are not classic
-                // brushes: each keeps the shape it was left with.
-                self.studio.put_away();
-                // Nor a pattern, which was the last brush's (issue 445).
-                self.brush.pattern = hani_core::Pattern::default();
-                if !matches!(kind, BrushKind::Paint | BrushKind::Move) {
-                    self.set_own(self.brush_owners().falloff, |own| {
-                        own.round = false;
-                        own.plateau = 0.0;
-                    });
-                }
-                // And it is the one in hand as. See `app/keeping.rs`.
-                self.kept_as.from = None;
-                self.kept_as.took_up();
-                self.inserts.put_away();
-                self.numbers_taken_up();
-            }
-            Message::FalloffChanged(curve) => {
-                self.brush.falloff = curve;
-                // One of upstream's curves, and not the studio's own shape.
-                self.studio.falloff_chosen();
-            }
-            // Clamped rather than trusted. The slider's own range is already
-            // voxel-aware, but a message can arrive from a typed field or the
-            // right-click menu too, and at a resin lattice an unclamped 20 mm
-            // is a quarter of a second per stamp.
-            Message::BrushRadiusChanged(radius) => {
-                self.brush.radius = self.radius_spec().held(radius);
-            }
-            Message::BrushStrengthChanged(strength) => self.strength_set(strength),
+            Message::Frame => return self.frame(),
+            Message::Brush(message) => self.brush_changed(message),
             // Cards of the menus: each takes the menu it was chosen from
             // away, as the welcome screen does below.
             Message::RailChosen(which) => return self.rail_chosen(which),
-            Message::WorkspaceChosen(which) => return self.enter_workspace(which),
-            Message::WorkspaceBack => return self.enter_workspace(self.desk.last),
-            // Only a tab the workspace has: Print has no Tool tab.
-            Message::DockTabChosen(tab) => {
-                if crate::message::DockTab::of(self.desk.now).contains(&tab) {
-                    self.desk.memory[self.desk.now as usize].tab = tab;
-                }
-            }
-            Message::LibraryKey(index) => return self.library_key(index),
-            Message::KeyMenuOpened(place) => self.key_menu = Some(place),
-            Message::KeyMenuClosed => self.key_menu = None,
+            Message::Workspace(message) => return self.workspace_changed(message),
+            Message::Keys(message) => return self.keys_changed(message),
             Message::PressedElsewhere => {
                 self.menu = None;
             }
-            Message::KeyPut(key) => self.put_on_key(key),
-            Message::KeyCleared => self.clear_key(),
-            Message::KeysReset => self.reset_keys(),
             Message::PreferencesOpened => {
                 self.open_page(Page::Preferences);
             }
@@ -3439,129 +3353,12 @@ impl Hani {
             Message::WelcomeOpened => {
                 self.open_page(Page::Welcome);
             }
-            Message::UpdateChecked(answer) => {
-                // Also to the status line, and ONLY when the card is not up.
-                // The card carries the same notice with a button on it, so
-                // saying it twice would be noise -- and the person who needs
-                // the status line is exactly the one who turned the card off.
-                //
-                // `status.is_empty()` guards it because the startup crash and
-                // autosave notices are already in the line by now, and those
-                // have something for the user to DO. An update is the least
-                // urgent thing that can be said here.
-                if let Some(offer) = &answer
-                    && self.page != Some(Page::Welcome)
-                    && self.status.is_none()
-                {
-                    self.status = Status::told(format!(
-                        "{}: {}",
-                        offer.headline(),
-                        crate::links::RELEASE_PAGE
-                    ));
-                }
-                self.offer = answer;
-            }
-            Message::LinkOpened(link) => {
-                // The screen stays up: reading the release page is not
-                // choosing what to do with the application, and coming back to
-                // a dismissed welcome screen would be a surprise.
-                return self.open_link(&link);
-            }
-            Message::LinkUnopened(why) => self.status = Status::refused(why),
+            Message::Update(message) => return self.update_changed(message),
+            Message::Link(message) => return self.link_changed(message),
             // Nothing to do: `dismisses_the_welcome` already cleared the flag
             // before dispatch, which is what closes it for every other button
             // on the card too.
             Message::WelcomeClosed => {}
-            Message::UpdateDownloadRequested => {
-                if self.downloading_update {
-                    return Task::none();
-                }
-                let Some(offer) = self.offer.clone() else {
-                    return Task::none();
-                };
-                // A build that cannot be reached by replacing one file is not
-                // downloadable here at all: the payload is a bare executable and
-                // that user needs the full archive. Say so and send them to the
-                // page rather than handing them something that will not work.
-                if offer.requires_reinstall || offer.payload.is_none() {
-                    self.status = Status::refused(format!(
-                        "{} needs a full download: {}",
-                        offer.name(),
-                        crate::links::RELEASE_PAGE
-                    ));
-                    return Task::none();
-                }
-                // **Beside the binary when we can replace it, in the state
-                // directory when we cannot.** `install` ends with
-                // `rename(staged, target)`, and a cross-filesystem rename
-                // degrades to a copy -- exactly the operation that fails against
-                // a running image. So the destination is decided by whether this
-                // install is replaceable at all, and the gates answer that
-                // BEFORE 33 MB is transferred rather than after.
-                let replaceable = self
-                    .exe
-                    .as_ref()
-                    .filter(|target| {
-                        crate::update::apply::gates(target, build_number(), build_commit()).is_ok()
-                    })
-                    .map(|target| target.staging_directory());
-                let Some(into) = replaceable.or_else(crate::update::download_directory) else {
-                    self.status = Status::refused("there is nowhere to put the download");
-                    return Task::none();
-                };
-                self.downloading_update = true;
-                self.status = Status::told(format!("downloading {}…", offer.name()));
-                return Task::perform(
-                    async move { crate::update::download(&offer, &into).map_err(|why| why.to_string()) },
-                    Message::UpdateDownloaded,
-                );
-            }
-            Message::UpdateDownloaded(answer) => {
-                self.downloading_update = false;
-                match answer {
-                    // **Where it is, not just that it worked.** A user handed a
-                    // verified file and not told where it landed has been given
-                    // nothing they can act on, and there is no terminal here to
-                    // go looking with.
-                    Ok(path) => {
-                        self.status =
-                            Status::told(format!("verified and saved to {}", path.display()));
-                        self.downloaded_update = Some(path);
-                        // A download that worked answers the previous refusal.
-                        self.update_failure = None;
-                        crate::update::journal::ok(
-                            crate::update::journal::Step::Download,
-                            self.offer.as_ref().map(|o| o.build),
-                        );
-                    }
-                    Err(why) => self.update_says(crate::update::journal::Step::Download, why),
-                }
-            }
-            Message::UpdateRevertRequested => self.go_back(crate::update::previous_sha256()),
-            Message::UpdateInstalled(id, outcome) => return self.update_installed(id, outcome),
-            Message::UpdateInstallPressed => {
-                // Before the workbench is left for it.
-                if self.has_nothing_to_install() {
-                    return Task::none();
-                }
-                return iced::window::latest()
-                    .and_then(|id| Task::done(Message::UpdateInstallRequested(id)));
-            }
-            Message::UpdateInstallRequested(id) => return self.install_requested(id),
-            // Not the user's to turn on where a packager has turned it off.
-            Message::UpdateCheckSet(_) if self.updates_explained.is_some() => {}
-            Message::UpdateCheckSet(on) => {
-                self.update_settings.when =
-                    if on { crate::update::When::Always } else { crate::update::When::Never };
-                self.keep_update_settings();
-                // Turning it off also clears what a past check said. Leaving the
-                // card up would be an update notice on a screen whose switch
-                // now reads "off", which is the sort of thing that gets filed as
-                // "it still checks".
-                if !on {
-                    self.offer = None;
-                }
-            }
             Message::WelcomeOnStartupSet(show) => {
                 self.welcome_on_startup = show;
                 if let Err(why) = crate::welcome::set_on_startup(&self.places, show) {
@@ -3574,36 +3371,13 @@ impl Hani {
             Message::SymmetryAxisToggled(axis) => self.toggle_mirror(axis),
             // See `app/radial.rs`.
             Message::Radial(message) => self.radial_changed(message),
-            Message::PatternChanged(kind) => self.brush.pattern.kind = kind,
-            Message::PatternScaleChanged(scale) => {
-                self.brush.pattern.scale_mm = self.pattern_feature_spec().held(scale);
-            }
-            Message::PatternDepthChanged(depth) => {
-                self.brush.pattern.depth = pattern_controls::DEPTH_SPEC.held(depth);
-            }
-            // See `app/sizing.rs`.
-            Message::SizingStarted(what) => self.sizing_started(what),
-            Message::SizingEnded(what) => self.sizing_ended(what),
             Message::TopMenuToggled(which) => {
                 // Clicking the open one closes it, which is what a menu bar
                 // does everywhere.
                 let which = OpenMenu::Title(which);
                 self.menu = (self.menu != Some(which)).then_some(which);
             }
-            Message::DiagnosticsCopied => {
-                let report = self.diagnostics();
-                self.status = Status::told("diagnostics copied");
-                self.menu = None;
-                return iced::clipboard::write(report);
-            }
-            // Opened in the browser, and its address on the status line
-            // either way: a pop-up that is blocked says nothing.
-            Message::IssueOpened => {
-                self.menu = None;
-                let issues = crate::links::ISSUES;
-                self.status = Status::told(format!("opened the issue tracker at {issues}"));
-                return self.open_link(issues);
-            }
+            Message::BugReport(message) => return self.bug_report_changed(message),
             Message::OpenInSlicer => {
                 self.menu = None;
                 self.hand_to_slicer();
@@ -3705,52 +3479,6 @@ impl Hani {
                     Err(why) => Status::refused(format!("could not reach the printer: {why}")),
                 };
             }
-            Message::BugReportOpened => {
-                self.menu = None;
-                self.bug_report = Some(BugReport::new());
-            }
-            Message::BugReportEdited(action) => {
-                if let Some(draft) = &mut self.bug_report {
-                    draft.description.perform(action);
-                }
-            }
-            Message::BugReportDetailToggled(on) => {
-                if let Some(draft) = &mut self.bug_report {
-                    draft.with_detail = on;
-                }
-            }
-            Message::BugReportDismissed => self.bug_report = None,
-            Message::BugReportCopied => {
-                let Some(report) = self.assemble_report() else {
-                    self.status =
-                        Status::refused("could not build the report: describe the problem first");
-                    return Task::none();
-                };
-                self.status = Status::told("report copied: paste it into an issue");
-                return iced::clipboard::write(report.body());
-            }
-            // A new issue on GitHub, opened in the browser with as much of
-            // the report as a link carries, and the whole of it on the
-            // clipboard. See `report.rs`.
-            Message::BugReportSubmitted => {
-                let Some(report) = self.assemble_report() else {
-                    self.status =
-                        Status::refused("could not open an issue: describe the problem first");
-                    return Task::none();
-                };
-                self.bug_report = None;
-                let (link, cut) = report.link();
-                self.status = Status::told(if cut {
-                    "opened a new issue on GitHub; it was cut to fit, and the whole report is on \
-                     the clipboard"
-                } else {
-                    "opened a new issue on GitHub; the report is on the clipboard too"
-                }
-                .to_string());
-                let unopened = |why| format!("{why}; the report is on the clipboard");
-                let opened = self.open_link_saying(&link, unopened);
-                return Task::batch([iced::clipboard::write(report.body()), opened]);
-            }
             Message::KeyPressed { key, modifiers } => return self.on_key(key, modifiers),
             // **Deliberately empty, and it must stay empty.** The work this
             // message does happens before `dispatch` is called at all: it is
@@ -3759,157 +3487,18 @@ impl Hani {
             // left to do. Giving it a body would make every click on the panel
             // background do something, which is the opposite of what it is.
             Message::PressedNothing => {}
-            Message::FieldEdited(key, typed) => {
-                self.drafts.typed(key, typed);
-            }
-            Message::FieldDropped(key) => {
-                self.drafts.drop_draft(key);
-            }
-            // Unwrapped in `update` before it reaches here. Kept as arms
-            // rather than `unreachable!`, so a test that dispatches one
-            // directly still sees the message it carries acted on, and what
-            // its release owes paid or owed as `update` would.
-            Message::FieldSet(key, carried, release) => {
-                let then = self.field_set(key, release);
-                let task = self.dispatch(*carried);
-                return match then {
-                    Some(released) => Task::batch([task, self.dispatch(released)]),
-                    None => task,
-                };
-            }
-            Message::FieldReleased(key) => {
-                if let Some(owed) = self.owed.remove(&key) {
-                    return self.dispatch(owed);
-                }
-            }
-            Message::OrientFace(to) => {
-                // Taken rather than read: the menu asked its question and has
-                // been answered, and leaving it open over a model that just
-                // moved would invite a second turn from a face that is no
-                // longer there.
-                if let Some(OpenMenu::Cube(menu)) = self.menu.take() {
-                    self.orient(hani_core::AxisRotation::taking(menu.facing, to));
-                }
-            }
-            Message::OrientPromptAnswered(accept) => {
-                if let Some(Question::Orient(up)) = self.question.take()
-                    && accept
-                {
-                    self.orient(hani_core::AxisRotation::taking(up, hani_core::Facing::Up));
-                }
-            }
-            // Pressing the live tool goes back to sculpting, which is what
-            // makes one variant cover arming and disarming both.
-            Message::ToolChanged(tool) => {
-                // Pressed again, a tool is put down; but not from under
-                // measuring or the revolve's axis, which have the press over
-                // it: then it is the tool that is wanted.
-                let covered = self.measure.armed || self.revolve.armed;
-                let tool = if tool == self.tool && !covered { Tool::Sculpt } else { tool };
-                // The cut is Sculpt's, Part Transform's and nothing in hand
-                // Print's, by whatever road the message came: a key, the
-                // rail, a test. See `Workspace::holds`.
-                if !self.desk.now.holds(tool) {
-                    return Task::none();
-                }
-                // Leaving the gizmo COMMITS, where Escape abandons. That split
-                // is the convention every modelling tool already has, and it is
-                // the safe way round: choosing another tool is not a statement
-                // about the placement, and silently undoing it would throw away
-                // work the user can see on screen.
-                if self.tool == Tool::Transform && tool != Tool::Transform {
-                    self.disarm_gizmo(true);
-                }
-                if tool == Tool::Transform
-                    && self.gizmo.is_none()
-                    && let Err(why) = self.arm_gizmo()
-                {
-                    // Refused BEFORE the tool changes, so the strip does not
-                    // light a mode that has no gizmo under it.
-                    self.status = Status::refused(why);
-                    return Task::none();
-                }
-                // Another tool than measuring and the axis, by whatever road.
-                self.put_measuring_down();
-                // Over a part in hand, which goes down for either, or the mode
-                // would take the part up again and leave the key dead.
-                if matches!(tool, Tool::Transform | Tool::Part) {
-                    self.put_the_part_down_for_a_tool();
-                }
-                if self.revolve.armed && self.tool == tool {
-                    self.revolve_changed(crate::message::RevolveMessage::Armed(false));
-                }
-                // Through the swap so the mask's own numbers are put away and
-                // the brush's are brought back, and vice versa. See `owned`.
-                self.retool(|app| app.tool = tool);
-                self.status = Status::told(match tool {
-                    Tool::Cut => {
-                        // Names all three readings, because the shape is
-                        // inferred and a user who is not told a loop is
-                        // available will never draw one. The line is named
-                        // first: it is the default, and it is what the tool
-                        // did before it learned the other two.
-                        "cut armed: drag a line and the left of the arrow goes, or draw a \
-                         loop around what to remove"
-                            .to_string()
-                    }
-                    Tool::Part => self.part_armed_status().to_string(),
-                    Tool::Look => String::new(),
-                    // With a shape chosen on its strip, the mask draws it
-                    // (issue 388).
-                    Tool::Mask => match self.sketch.settings.mask_shape {
-                        Some(shape) => format!(
-                            "mask: draw a {}, ctrl or alt to unprotect, shift to soften",
-                            shape.name().to_lowercase()
-                        ),
-                        None => "mask: drag to protect, ctrl or alt to unprotect, \
-                                 shift to soften"
-                            .to_string(),
-                    },
-                    Tool::Transform => "move: drag an arrow, a square or a ring, snapped to \
-                                        the voxel and to quarter turns; hold shift for free"
-                        .to_string(),
-                    Tool::Sculpt => String::new(),
-                });
-            }
+            Message::Field(message) => return self.field_changed(message),
+            Message::Orient(message) => self.orient_changed(message),
+            Message::ToolChanged(tool) => return self.tool_changed(tool),
             Message::DynamicRadiusToggled(on) => {
                 self.settings.set(&crate::settings::DYNAMIC_RADIUS, on);
                 self.keep_settings();
             }
             Message::Outliner(message) => return self.outliner_changed(message),
             Message::Mask(message) => self.mask_changed(message),
-            Message::CameraFramedOnActive => self.frame_active(),
-            Message::ShowPaintToggled => self.show_paint = !self.show_paint,
+            Message::View(message) => self.view_changed(message),
             Message::Export(message) => return self.export_changed(message),
-            // Clamped on arrival to the sliders' own ranges, so a value from
-            // anywhere else cannot ask the engine for a key of no size.
-            Message::KeySettingChanged(setting) => {
-                match setting {
-                    KeySetting::Kind(kind) => self.key_spec.kind = kind,
-                    KeySetting::Radius(mm) => {
-                        self.key_spec.radius_mm = part_tool::KEY_RADIUS_SPEC.held(mm)
-                    }
-                    KeySetting::Depth(mm) => {
-                        self.key_spec.depth_mm = part_tool::KEY_DEPTH_SPEC.held(mm)
-                    }
-                    KeySetting::Clearance(mm) => {
-                        self.key_spec.clearance_mm = part_tool::KEY_CLEARANCE_SPEC.held(mm);
-                    }
-                    KeySetting::Shape(shape) => self.key_spec.shape = shape,
-                }
-                // A ring cut's pegs are planned when it is proposed: planned
-                // again, so the change shows. See `app/ring_cut.rs`.
-                self.replan_ring_keys();
-            }
-            // A remesh of everything, because the signal travels in the mesh:
-            // on, every brick has to be measured, and off, every brick has to
-            // stop paying for bytes nothing reads. No voxel changes, so no
-            // undo entry and no dirtied document.
-            Message::ShowCavityToggled => {
-                self.show_cavity = !self.show_cavity;
-                self.doc.mark_everything_dirty();
-                self.remesh_dirty();
-            }
+            Message::KeySettingChanged(setting) => self.key_setting_changed(setting),
             Message::Overhang(message) => self.overhang_changed(message),
             Message::Painting(message) => self.painting_changed(message),
             Message::Layers(message) => self.layers_changed(message),
@@ -3957,23 +3546,9 @@ impl Hani {
                     self.texture_size = size;
                 }
             }
-            Message::FlatPaintToggled => self.flat_paint = !self.flat_paint,
-            // The layer follows the touch: see `app/painting.rs`.
-            Message::PaintTouchChosen(touch) => self.touch_chosen(touch),
-            Message::PaintTouchChanged(setting) => {
-                self.catch.set(setting);
-                // What a drybrush catches follows its Catch. See
-                // `app/dry_preview.rs`.
-                self.refresh_overlay();
-            }
-            // Nothing more is owed for it, and so the end of this update
-            // writes it: `Hani::keep_tools_after`.
-            Message::ToolNumberReleased => {}
+            Message::PaintTouch(message) => self.paint_touch_changed(message),
             Message::Explode(message) => self.explode_changed(message),
-
-            Message::BrushRadiusScaled(factor) => self.radius_stepped(factor),
-            Message::PenButton(button, press) => self.pen_button(button, press),
-            Message::PenButtonSet(button, action) => self.pen_button_set(button, action),
+            Message::PenButton(message) => self.pen_button_changed(message),
             Message::Pen(message) => self.pen_changed(message),
             Message::ResetPressurePeak => self.tablet.reset_peak(),
             // Taken at the top, past the guards. See `app/pen.rs`.
@@ -3986,47 +3561,8 @@ impl Hani {
                 let open = &mut self.expanded[section as usize];
                 *open = !*open;
             }
-            Message::StatsToggled => self.stats_open = !self.stats_open,
-            Message::ViewRebuilt => self.rebuild_view(),
             Message::Document(message) => return self.document_changed(message),
-
-            // --- the window --------------------------------------------------
-            // The window is undecorated, so these four are the title bar the
-            // compositor is no longer drawing. Each needs the window's id and
-            // none of them has it, so each asks for it first.
-            Message::TitleBarDragged => {
-                return iced::window::latest().and_then(iced::window::drag);
-            }
-            // In a browser the host has the window: told, and the page left
-            // alone. See `web::tell_host`.
-            Message::TitleBarDoubleClicked if cfg!(target_arch = "wasm32") => {
-                crate::web::tell_host("maximise");
-            }
-            Message::WindowMinimise if cfg!(target_arch = "wasm32") => {
-                crate::web::tell_host("minimise");
-            }
-            Message::TitleBarDoubleClicked => {
-                return iced::window::latest().and_then(iced::window::toggle_maximize);
-            }
-            Message::WindowMinimise => {
-                return iced::window::latest().and_then(|id| iced::window::minimize(id, true));
-            }
-            // Routed through CloseRequested rather than closing directly, so
-            // the unsaved-work prompt is the same one the compositor's close
-            // button used to reach.
-            Message::ResizeStarted(direction) => {
-                return iced::window::latest()
-                    .and_then(move |id| iced::window::drag_resize(id, direction));
-            }
-            Message::WindowClose => {
-                return iced::window::latest()
-                    .and_then(|id| Task::done(Message::CloseRequested(id)));
-            }
-            // Not asked in a browser tab, where there is no quitting: see the
-            // `Quit` arm of `run_pending`. A hosting webview is asked for.
-            Message::CloseRequested(_)
-                if cfg!(target_arch = "wasm32") && !crate::web::window_buttons() => {}
-            Message::CloseRequested(id) => return self.guard(PendingAction::Quit(id)),
+            Message::TitleBar(message) => return self.title_bar_changed(message),
             Message::Save(message) => return self.save_changed(message),
             Message::FitTest(message) => return self.fit_test_changed(message),
         }

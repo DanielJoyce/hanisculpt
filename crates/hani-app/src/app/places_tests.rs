@@ -10,7 +10,6 @@
 
 use super::test_support::*;
 use super::*;
-use crate::message::StudioMessage;
 use crate::paths::Places;
 use std::path::{Path, PathBuf};
 

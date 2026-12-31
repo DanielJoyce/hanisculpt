@@ -172,7 +172,7 @@ fn a_close_waits_for_a_save_left_to_itself() {
         it.save_to(&path);
         let left = it.new_without_the_disk();
         let id = iced::window::Id::unique();
-        it.send(Message::CloseRequested(id));
+        it.send(Message::TitleBar(TitleBarMessage::CloseRequested(id)));
         it.run();
         assert!(!it.closed, "the file is not down");
         assert!(it.app.status.contains("sculpt.hani"), "{}", it.app.status);
@@ -188,7 +188,7 @@ fn a_close_waits_for_a_save_left_to_itself() {
         assert!(!it.app.offers_to_go_on());
         if fails {
             assert!(it.app.status.starts_with("could not replace "), "{}", it.app.status);
-            it.send(Message::CloseRequested(id));
+            it.send(Message::TitleBar(TitleBarMessage::CloseRequested(id)));
             it.run();
             assert!(it.closed, "the failure held the next close too");
         }

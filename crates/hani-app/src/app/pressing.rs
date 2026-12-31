@@ -5,7 +5,7 @@
 //! A test that sends a message straight to `Hani::update` says what the
 //! message does, and nothing of whether the button sends it: the reviewer
 //! of pull request 344 wired STRUCTURE's Group to `Ungrouped` and
-//! DISPLAY's Creases to `ShowPaintToggled`, and eighteen tests passed.
+//! DISPLAY's Creases to `ViewMessage::PaintToggled`, and eighteen tests passed.
 //! This module puts a view's `Element` through iced's own loop with no
 //! window (`iced_runtime::UserInterface`, as `pen/layer.rs` and
 //! `app/at_pointer.rs` do), with the application's own renderer made off
@@ -572,7 +572,7 @@ impl Operation for Words {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::OutlinerMessage;
+    use crate::app::{OutlinerMessage, ViewMessage};
     use iced::widget::{button, checkbox, column, container, scrollable, space, text};
 
     /// What a press that is refused says.
@@ -634,7 +634,9 @@ mod tests {
             text("A label"),
             button(text("Greyed")),
             button(text("Second")).on_press(Message::Outliner(OutlinerMessage::Ungrouped)),
-            checkbox(false).label("Ticked").on_toggle(|_| Message::ShowCavityToggled),
+            checkbox(false)
+                .label("Ticked")
+                .on_toggle(|_| Message::View(ViewMessage::CavityToggled)),
         ]
         .into();
         let mut screen = Screen::of(view);
@@ -643,7 +645,7 @@ mod tests {
             [Message::Outliner(OutlinerMessage::Ungrouped)]
         ));
         assert!(matches!(screen.press("First")[..], [Message::Outliner(OutlinerMessage::Grouped)]));
-        assert!(matches!(screen.press("Ticked")[..], [Message::ShowCavityToggled]));
+        assert!(matches!(screen.press("Ticked")[..], [Message::View(ViewMessage::CavityToggled)]));
         assert!(screen.press("Greyed").is_empty(), "a greyed button sent something");
         assert!(screen.press("A label").is_empty());
         assert!(screen.shows("Greyed"));

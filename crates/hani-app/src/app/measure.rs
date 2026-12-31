@@ -54,7 +54,7 @@ use iced::{Alignment, Element, Length, Point};
 use super::Hani;
 use super::status::Status;
 use crate::camera::OrbitCamera;
-use crate::message::{MeasureMessage, Message, PointerButton};
+use crate::message::{Message, PointerButton};
 use crate::theme;
 
 /// The longest the scale bar is drawn, in pixels. The bar is the longest
@@ -272,6 +272,16 @@ impl<Message> canvas::Program<Message> for Rulers {
     }
 }
 
+/// The measure's controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeasureMessage {
+    /// Begin a measurement, the next two left clicks on the model being its
+    /// two points, or with `false` put the one being taken away.
+    Armed(bool),
+    /// Clear what was measured.
+    Cleared,
+}
+
 impl Hani {
     /// Begin a measurement, put one away, or clear what was measured.
     pub(super) fn measure_changed(&mut self, message: MeasureMessage) {
@@ -280,7 +290,7 @@ impl Hani {
                 // The revolve's axis takes the left press too: one of the
                 // two at a time. See `app/revolve.rs`.
                 if self.revolve.armed {
-                    self.revolve_changed(crate::message::RevolveMessage::Armed(false));
+                    self.revolve_changed(crate::app::RevolveMessage::Armed(false));
                 }
                 self.measure = MeasureState { armed: true, ..MeasureState::default() };
                 self.leave_it_to_the_prompt();

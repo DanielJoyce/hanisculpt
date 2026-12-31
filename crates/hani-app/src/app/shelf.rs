@@ -44,7 +44,7 @@ use super::tool_own::Comes;
 use super::top_card::Page;
 use super::{Hani, PROJECT_EXTENSION, PendingAction};
 use crate::app::DocumentMessage;
-use crate::message::{AfterFetch, Message, ShelfMessage};
+use crate::message::Message;
 use crate::theme;
 use crate::web::{Found, Over, Stamp, Stored};
 
@@ -154,6 +154,54 @@ pub(crate) fn fit_name(typed: &str) -> Option<String> {
         }
         name = bare;
     }
+}
+
+/// Saving in a browser: the card of what it keeps, a save, an open, a
+/// download, a delete, and the browser's answers.
+#[derive(Debug, Clone)]
+pub enum ShelfMessage {
+    Opened,
+    Closed,
+    Listed(Result<Vec<crate::web::Stored>, String>),
+    NameTyped(String),
+    /// Keep the sculpt under the name typed.
+    SaveHere,
+    Saved {
+        name: String,
+        result: Result<crate::web::Stamp, crate::web::NotStored>,
+    },
+    /// The name was taken: write over the sculpt that has it.
+    ReplaceTaken,
+    /// The name was taken: back to the name, and nothing is written.
+    NameAgain,
+    /// Open a kept sculpt, asking first if there is work to lose.
+    Open(String),
+    /// A kept sculpt to the computer.
+    Download(String),
+    Fetched {
+        name: String,
+        result: Result<Option<crate::web::Found>, String>,
+        then: AfterFetch,
+    },
+    /// Asked once, which arms it; asked again, which carries it out.
+    Delete(String),
+    Deleted {
+        name: String,
+        result: Result<(), String>,
+    },
+    /// The sculpt open now, to the computer as a `.hani` download.
+    ToComputer,
+}
+
+/// What a kept sculpt was fetched for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterFetch {
+    /// With how often the name had changed in the store when it was asked
+    /// for (`ShelfState::changes`).
+    Open {
+        changes: u64,
+    },
+    Download,
 }
 
 impl Hani {

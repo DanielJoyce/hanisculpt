@@ -8,7 +8,6 @@
 use super::net::{DISCARDED, Found, NET, NET_NAMES, Net, Why, net_name, settle};
 use super::test_support::*;
 use super::*;
-use crate::message::WorkbenchMessage;
 use hani_core::testing::assert_file_holds;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -391,7 +390,7 @@ fn nets_on_disk(places: &crate::paths::Places) -> Vec<String> {
 
 /// Close the window as the person does, and answer Discard if asked.
 fn quit_letting_the_work_go(app: &mut Hani) {
-    update(app, Message::CloseRequested(iced::window::Id::unique()));
+    update(app, Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
     if app.confirm.is_some() {
         update(app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     }
@@ -433,7 +432,7 @@ fn nine_quits_that_let_the_work_go_leave_no_net() {
 fn restart(app: &mut Hani, scratch: &Scratch) -> iced::window::Id {
     let id = iced::window::Id::unique();
     with_an_update(app, scratch);
-    update(app, Message::UpdateInstallRequested(id));
+    update(app, Message::Update(UpdateMessage::InstallRequested(id)));
     if app.confirm.is_some() {
         update(app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
     }
@@ -466,7 +465,7 @@ fn a_restart_that_let_the_work_go_leaves_the_net_for_the_next_start() {
     interval_and_pause_gone_by(&mut app);
     update(&mut app, Message::Wake);
     assert!(app.autosave.in_flight(), "no autosave was begun: {}", app.status);
-    update(&mut app, Message::UpdateInstalled(id, Ok(2)));
+    update(&mut app, Message::Update(UpdateMessage::Installed(id, Ok(2))));
     assert_eq!(app.confirm, Some(PendingAction::Restart(id)), "it did not ask");
     update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
 
@@ -496,7 +495,7 @@ fn an_install_that_ends_on_the_workbench_leaves_the_models_net() {
     let written = std::fs::read(&net).expect("the interval wrote no net of the stroke");
     update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
     assert!(app.on_the_bench() && !app.unsaved, "the piece is not what is in hand");
-    update(&mut app, Message::UpdateInstalled(id, Ok(2)));
+    update(&mut app, Message::Update(UpdateMessage::Installed(id, Ok(2))));
     assert_eq!(app.confirm, Some(PendingAction::Restart(id)), "it did not ask about the model");
     update(&mut app, Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)));
 
@@ -523,7 +522,7 @@ fn a_restart_with_nothing_unsaved_takes_the_sessions_net_away() {
     assert!(!app.document_unsaved(), "the new sculpt is unsaved: {}", app.status);
     let id = restart(&mut app, &scratch);
     assert!(app.confirm.is_none(), "the restart asked with nothing unsaved");
-    update(&mut app, Message::UpdateInstalled(id, Ok(2)));
+    update(&mut app, Message::Update(UpdateMessage::Installed(id, Ok(2))));
     assert_eq!(nets_on_disk(&places), Vec::<String>::new(), "the restart left the net");
 }
 
@@ -536,13 +535,13 @@ fn an_install_that_refuses_changes_nothing_unsaved() {
     stroke_and_autosave(&mut app);
     let id = restart(&mut app, &scratch);
     assert!(app.document_unsaved(), "Discard marked the work saved");
-    update(&mut app, Message::UpdateInstalled(id, Err("refused".to_string())));
+    update(&mut app, Message::Update(UpdateMessage::Installed(id, Err("refused".to_string()))));
     assert!(app.unsaved, "the refusal marked the work saved");
 
     let id = restart(&mut app, &scratch);
     app.save_project(&scratch.join("mine.hani"));
     assert!(!app.unsaved, "the save failed: {}", app.status);
-    update(&mut app, Message::UpdateInstalled(id, Err("refused".to_string())));
+    update(&mut app, Message::Update(UpdateMessage::Installed(id, Err("refused".to_string()))));
     assert!(!app.unsaved, "the refusal marked a saved document unsaved");
 }
 
@@ -556,12 +555,12 @@ fn an_install_that_refuses_on_the_workbench_changes_nothing_unsaved() {
     stroke_and_autosave(&mut app);
     let id = restart(&mut app, &scratch);
     update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
-    update(&mut app, Message::UpdateInstalled(id, Err("refused".to_string())));
+    update(&mut app, Message::Update(UpdateMessage::Installed(id, Err("refused".to_string()))));
 
     assert!(app.on_the_bench(), "the refusal threw the person off the workbench");
     assert!(!app.unsaved, "the refusal marked the piece unsaved");
     assert!(app.document_unsaved(), "the refusal marked the model's work saved");
-    update(&mut app, Message::CloseRequested(id));
+    update(&mut app, Message::TitleBar(TitleBarMessage::CloseRequested(id)));
     assert!(app.confirm.is_some(), "a quit after the refusal did not ask");
 }
 

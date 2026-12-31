@@ -23,7 +23,8 @@ use super::status::Status;
 use super::swatch::{MOST_TILES, Tiles};
 use super::test_support::{app, app_of_its_own, press, release, update};
 use super::{Hani, Message, brush_pictures, library};
-use crate::message::{AddMessage, LoadedStamp, PointerEvent, StudioMessage, Workspace};
+use crate::app::{AddMessage, LoadedStamp, StudioMessage, Workspace, WorkspaceMessage};
+use crate::message::PointerEvent;
 
 /// A map's file whose shape leans about `lean` half-widths past its square:
 /// `which` tells one from another.
@@ -82,7 +83,7 @@ fn a_panel_of_more_than_the_bound_makes_its_pictures_once() {
     let shapes = palette.iter().position(|(preset, _)| preset.models.len() > 3);
     let shapes = shapes.expect("an insert brush of its own");
     for (workspace, least) in [(Workspace::Sculpt, (30, 5, 0)), (Workspace::Paint, (30, 5, 40))] {
-        update(&mut app, Message::WorkspaceChosen(workspace));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
         if workspace == Workspace::Sculpt {
             update(&mut app, Message::Studio(StudioMessage::PresetChosen(shapes)));
             app.menu = Some(OpenMenu::Palette(glam::Vec2::new(300.0, 200.0)));
@@ -269,7 +270,7 @@ fn at_the_palette_of_files(called: &str) -> (Scratch, Hani) {
     *library::library() = library::Library::open(scratch.join("library"));
     let mut app = app_of_its_own();
     app.page = None;
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     app.menu = Some(OpenMenu::Palette(glam::Vec2::new(300.0, 200.0)));
     (scratch, app)
 }
@@ -672,7 +673,7 @@ fn what_the_caches_hold() {
     for (what, workspace) in
         [("the brush palette", Workspace::Sculpt), ("a rack of 200", Workspace::Paint)]
     {
-        update(&mut app, Message::WorkspaceChosen(workspace));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
         app.menu = Some(OpenMenu::Palette(glam::Vec2::new(300.0, 200.0)));
         drop(app.view());
         let mut views = Vec::new();

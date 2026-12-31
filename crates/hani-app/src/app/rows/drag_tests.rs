@@ -14,10 +14,11 @@ use super::super::cross_section_tests::{DRAGGED, VOXEL, bump, pixels, pulled};
 use super::super::row_tests::{CENTRE, SIZE, line, moved, pressed, released};
 use super::super::test_support::{Scratch, digest, press_the_puck, resampled_to, update};
 use super::*;
-use crate::app::{ConfirmChoice, DocumentMessage, RadialMessage, SaveMessage};
-use crate::message::{
-    LayersMessage, LensMessage, PointerButton, PointerEvent, Rail, StudioMessage,
+use crate::app::{
+    ConfirmChoice, DocumentMessage, LayersMessage, RadialMessage, Rail, SaveMessage, StudioMessage,
+    TitleBarMessage,
 };
+use crate::message::{LensMessage, PointerButton, PointerEvent};
 use crate::spacemouse::ButtonAction;
 
 /// No time at all: a frame lays the one lock every frame lays.
@@ -164,7 +165,10 @@ fn what_ends_a_drag_early_finds_the_whole_of_it() {
             ("another tool", Message::RailChosen(Rail::Brush)),
             ("a flat middle set", Message::Studio(StudioMessage::PlateauChanged(0.1))),
             ("a save", Message::Save(SaveMessage::AsRequested)),
-            ("quitting", Message::CloseRequested(iced::window::Id::unique())),
+            (
+                "quitting",
+                Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+            ),
         ] {
             let (mut app, _, whole) = owing(let_go);
             update(&mut app, message);
@@ -340,7 +344,9 @@ fn what_cannot_wait_for_a_drag_waits_for_a_few_locks() {
         ("a layer", || Message::Layers(LayersMessage::Added)),
         ("a new sculpt", || Message::Document(DocumentMessage::NewSculpt)),
         ("a save", || Message::Save(SaveMessage::AsRequested)),
-        ("quitting", || Message::CloseRequested(iced::window::Id::unique())),
+        ("quitting", || {
+            Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique()))
+        }),
     ];
     for (behind, let_go) in [(Behind::OneWay, false), (Behind::Scribble, true)] {
         let (mut app, _, last) = far_behind(behind, false);

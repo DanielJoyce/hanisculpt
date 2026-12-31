@@ -12,7 +12,6 @@ use std::sync::Arc;
 use super::*;
 use crate::app::pressing::{Screen, stands_down};
 use crate::app::workbench::Piece;
-use crate::message::{AfterFetch, ShelfMessage, WorkbenchMessage};
 use crate::web::{Found, NotStored, Over, Stamp};
 
 const OVER_QUOTA: &str = "over quota";
@@ -726,7 +725,7 @@ fn a_close_held_at_the_question_waits_for_the_store_after_it() {
     browser.tell(Message::Shelf(ShelfMessage::Opened));
     browser.store("Mine");
     browser.taken("Mine");
-    browser.tell(Message::CloseRequested(iced::window::Id::unique()));
+    browser.tell(Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())));
     assert_eq!(browser.it.app.offer_due_at(), None, "nothing is written yet");
     browser.tell(Message::Shelf(ShelfMessage::ReplaceTaken));
     assert!(browser.it.app.saves.under_way(), "{}", browser.status());

@@ -12,10 +12,10 @@ use super::super::test_support::{
     most_covered, painted, same_field, update,
 };
 use super::super::{DragKind, Hani, Tool};
-use crate::app::DocumentMessage;
-use crate::message::{
-    AddMessage, Message, PointerButton, PointerEvent, Rail, SketchMessage, Workspace,
+use crate::app::{
+    AddMessage, BrushMessage, DocumentMessage, Rail, SketchMessage, Workspace, WorkspaceMessage,
 };
+use crate::message::{Message, PointerButton, PointerEvent};
 use iced::Vector;
 
 /// What any of the four could move: the brush's size and strength, the
@@ -65,7 +65,7 @@ fn started() -> Hani {
 #[test]
 fn u_in_paint_moves_the_opacity_and_the_paint_laid_after_is_at_it() {
     let mut app = started();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
     let (strength, before) = (app.brush.strength, app.painting.opacity);
     let entries = app.history.stats().undo_entries;
 
@@ -144,7 +144,7 @@ fn moved(app: &mut Hani, at: Vector) {
 fn s_and_the_brackets_size_a_cable_on_place_and_the_cable_laid_after_is_that_thick() {
     let placing = || {
         let mut app = started();
-        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
         update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Hung))));
         update(&mut app, Message::Add(AddMessage::SagChanged(0.6)));
         app
@@ -166,9 +166,9 @@ fn s_and_the_brackets_size_a_cable_on_place_and_the_cable_laid_after_is_that_thi
     assert!(radius > dragged * 1.05, "`]` took the cable's radius from {dragged} to {radius}");
 
     let mut typed = placing();
-    update(&mut typed, Message::BrushRadiusChanged(radius));
+    update(&mut typed, Message::Brush(BrushMessage::Radius(radius)));
     let mut wide = placing();
-    update(&mut wide, Message::BrushRadiusChanged(before));
+    update(&mut wide, Message::Brush(BrushMessage::Radius(before)));
     for app in [&mut sized, &mut typed, &mut wide] {
         hang(app);
     }
@@ -230,7 +230,7 @@ fn a_look_taken_up_under_a_held_s_turns_the_view() {
     moved(&mut held, middle);
     key_down(&mut held, "s");
     moved(&mut held, Vector::new(middle.x - 12.0, middle.y));
-    update(&mut held, Message::WorkspaceChosen(Workspace::Print));
+    update(&mut held, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
     assert_eq!(held.tool, Tool::Look, "Print did not put Look in hand");
     assert!(held.sizing.is_some(), "S is no longer held, so nothing here is tried");
     assert!(!held.sizing_heeded(), "Look heeded S");
@@ -242,7 +242,7 @@ fn a_look_taken_up_under_a_held_s_turns_the_view() {
     let turned = (held.camera.yaw - yaw).abs();
 
     let mut plain = started();
-    update(&mut plain, Message::WorkspaceChosen(Workspace::Print));
+    update(&mut plain, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Print)));
     moved(&mut plain, middle);
     let yaw = plain.camera.yaw;
     press_drag_release(&mut plain, middle, to);
@@ -339,7 +339,7 @@ fn a_palette_brush_of_the_same_kind_is_gone_on_from() {
         .enumerate()
         .find_map(|(at, (preset, _))| Some((at, preset.kind, preset.size_mm?)))
         .expect("a brush with a size on the palette");
-    let chosen = || Message::Studio(crate::message::StudioMessage::PresetChosen(at));
+    let chosen = || Message::Studio(crate::app::StudioMessage::PresetChosen(at));
     update(&mut app, chosen());
     let size = size.min(app.max_radius());
     held(&mut app, "s");
@@ -367,7 +367,7 @@ fn a_brush_taken_up_at_the_number_the_drag_left_is_its_own() {
     assert_eq!(app.brush.strength, most, "the fixture did not reach the end");
     key_up(&mut app, "u");
     key_down(&mut app, "2");
-    update(&mut app, Message::BrushStrengthChanged(most));
+    update(&mut app, Message::Brush(BrushMessage::Strength(most)));
     key_down(&mut app, "1");
     held(&mut app, "u");
     right(&mut app, 380.0);
@@ -384,7 +384,7 @@ fn a_number_set_under_a_held_key_is_gone_on_from() {
     let mut app = started();
     held(&mut app, "s");
     drawn(&mut app, 60.0);
-    update(&mut app, Message::BrushRadiusChanged(3.0));
+    update(&mut app, Message::Brush(BrushMessage::Radius(3.0)));
     drawn(&mut app, 72.0);
     near(app.brush.radius, 3.0 * (-S_BY_TWELVE).exp(), "after the slider");
     key_down(&mut app, "[");

@@ -6,7 +6,6 @@
 use super::test_support::*;
 use super::top_card::TopCard;
 use super::*;
-use crate::message::{DesignerMessage, SnipMessage};
 use crate::pen::DeviceButtons;
 
 /// The window, frozen for a snip.
@@ -84,7 +83,7 @@ pub(super) fn open(app: &mut Hani, card: TopCard) -> bool {
                 look_for_parts(app);
             }
         }
-        TopCard::BugReport => update(app, Message::BugReportOpened),
+        TopCard::BugReport => update(app, Message::BugReport(BugReportMessage::Opened)),
         TopCard::Orient => app.question = Some(Question::Orient(hani_core::Facing::Up)),
     }
     assert_eq!(app.top_card(), Some(card), "the fixture did not open it: {}", app.status);
@@ -105,7 +104,7 @@ fn the_question_of_a_quit_or_a_restart_is_over_every_other_card() {
             release(&mut app);
             let id = iced::window::Id::unique();
             if restart {
-                update(&mut app, Message::UpdateInstallRequested(id));
+                update(&mut app, Message::Update(UpdateMessage::InstallRequested(id)));
                 update(
                     &mut app,
                     Message::Save(SaveMessage::ConfirmAnswered(ConfirmChoice::Discard)),
@@ -120,8 +119,8 @@ fn the_question_of_a_quit_or_a_restart_is_over_every_other_card() {
             update(
                 &mut app,
                 match restart {
-                    true => Message::UpdateInstalled(id, Ok(2)),
-                    false => Message::CloseRequested(id),
+                    true => Message::Update(UpdateMessage::Installed(id, Ok(2))),
+                    false => Message::TitleBar(TitleBarMessage::CloseRequested(id)),
                 },
             );
             let case = format!("{card:?}, restart {restart}");
@@ -164,7 +163,10 @@ fn the_question_is_over_a_snip_at_every_stage() {
         // The first has no picture yet, so there is nothing of it to draw.
         let snip = (at > 0).then_some(TopCard::Snip);
         assert_eq!((app.top_card(), drawn(&app)), (Some(TopCard::Snip), snip), "stage {at}");
-        update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+        update(
+            &mut app,
+            Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+        );
         let question = Some(TopCard::Confirm);
         assert_eq!((app.top_card(), drawn(&app)), (question, question), "stage {at}");
         escape(&mut app);
@@ -180,7 +182,7 @@ fn which_way_up_is_asked_after_a_bug_report() {
     app.page = None;
     assert!(open(&mut app, TopCard::Orient) && open(&mut app, TopCard::BugReport));
     assert_eq!(app.top_card(), Some(TopCard::BugReport));
-    update(&mut app, Message::BugReportDismissed);
+    update(&mut app, Message::BugReport(BugReportMessage::Dismissed));
     assert_eq!(app.top_card(), Some(TopCard::Orient));
 }
 
@@ -190,8 +192,11 @@ fn which_way_up_is_asked_after_a_bug_report() {
 fn the_question_about_unsaved_work_leaves_no_menu() {
     let mut app = app_with_unsaved_work();
     app.page = None;
-    app.menu = Some(OpenMenu::Title(crate::message::TopMenu::File));
-    update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+    app.menu = Some(OpenMenu::Title(crate::app::TopMenu::File));
+    update(
+        &mut app,
+        Message::TitleBar(TitleBarMessage::CloseRequested(iced::window::Id::unique())),
+    );
     assert_eq!((app.top_card(), app.menu), (Some(TopCard::Confirm), None));
 }
 
@@ -204,7 +209,7 @@ fn escape_at_a_card_puts_nothing_down_under_it() {
     {
         let mut app = app();
         app.page = None;
-        update(&mut app, Message::Measure(crate::message::MeasureMessage::Armed(true)));
+        update(&mut app, Message::Measure(crate::app::MeasureMessage::Armed(true)));
         assert!(open(&mut app, card));
         escape(&mut app);
         assert!(app.measure.armed, "{card:?}: Escape put Measure down under it");

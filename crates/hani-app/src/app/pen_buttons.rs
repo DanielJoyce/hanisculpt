@@ -7,7 +7,7 @@
 //!
 //! [`crate::pen`] makes a button set to the right or the middle the mouse
 //! button it is, and hands every other one here as itself
-//! ([`Message::PenButton`]), as it does every button at all while
+//! ([`PenButtonMessage::Pressed`]), as it does every button at all while
 //! Preferences is up. So what arrives here is one of three things:
 //!
 //! - **With Preferences up, as it is pressed or by the time it is handled, a
@@ -87,7 +87,27 @@ impl PenButtonsState {
     }
 }
 
+/// A button of the pen or of the tablet: pressed or let go, or set in Preferences.
+#[derive(Debug, Clone)]
+pub enum PenButtonMessage {
+    /// A button of the pen or of the tablet pressed or let go, that is not a
+    /// mouse button: set to something else, or pressed with
+    /// Preferences up. See `pen/buttons.rs` and `app/pen_buttons.rs`.
+    Pressed(crate::pen::PenButton, crate::pen::PenPress),
+    /// What a button of the pen or the tablet is set to, from its row in
+    /// Preferences.
+    Set(crate::pen::PenButton, crate::pen::PenAction),
+}
+
 impl Hani {
+    /// What a message of the pen's buttons does.
+    pub(super) fn pen_button_changed(&mut self, message: PenButtonMessage) {
+        match message {
+            PenButtonMessage::Pressed(button, press) => self.pen_button(button, press),
+            PenButtonMessage::Set(button, action) => self.pen_button_set(button, action),
+        }
+    }
+
     /// What the pen's steps make of its buttons, for [`crate::pen::layer()`].
     pub(super) fn pen_routing(&self) -> crate::pen::Routing {
         crate::pen::Routing { buttons: self.pen_buttons.bindings, does: self.device_buttons() }
@@ -125,7 +145,7 @@ impl Hani {
         // What the pointer did before this, it did with the button as it
         // was, unless a stroke under way reads no button until its release
         // (`Hani::moves_wait_for`).
-        if !self.moves_wait_for(&Message::PenButton(button, press)) {
+        if !self.moves_wait_for(&Message::PenButton(PenButtonMessage::Pressed(button, press))) {
             self.handle_moves();
         }
         self.pen_buttons.heard(button);
@@ -248,7 +268,7 @@ impl Hani {
                         pick_list(
                             PenAction::ALL,
                             Some(self.pen_buttons.bindings.get(button)),
-                            move |action| Message::PenButtonSet(button, action),
+                            move |action| Message::PenButton(PenButtonMessage::Set(button, action)),
                         )
                         .text_size(theme::LABEL_SIZE)
                         .width(Length::Fill),
@@ -272,16 +292,17 @@ mod tests {
     use super::super::at_pointer::OpenMenu;
     use super::super::test_support::*;
     use super::*;
+    use crate::app::BrushMessage;
     use crate::spacemouse::ButtonAction;
     use hani_core::{BrushDirection, BrushKind, MirrorAxis};
     use proptest::prelude::*;
 
     fn set(app: &mut Hani, button: PenButton, action: PenAction) {
-        update(app, Message::PenButtonSet(button, action));
+        update(app, Message::PenButton(PenButtonMessage::Set(button, action)));
     }
 
     fn pen(app: &mut Hani, button: PenButton, pressed: bool) {
-        update(app, Message::PenButton(button, PenPress::of(pressed)));
+        update(app, Message::PenButton(PenButtonMessage::Pressed(button, PenPress::of(pressed))));
     }
 
     fn mirrored(app: &Hani) -> bool {
@@ -350,7 +371,7 @@ mod tests {
     #[test]
     fn a_button_set_to_smooth_smooths_while_it_is_held() {
         let mut app = app();
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
         set(&mut app, PenButton::Upper, PenAction::Smooth);
         pen(&mut app, PenButton::Upper, true);
         assert_eq!(app.effective_brush().kind, BrushKind::Smooth);
@@ -362,7 +383,7 @@ mod tests {
     #[test]
     fn a_button_set_to_carve_carves_while_it_is_held() {
         let mut app = app();
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
         set(&mut app, PenButton::Lower, PenAction::Invert);
         assert_eq!(app.stroke_direction(), BrushDirection::Add);
         pen(&mut app, PenButton::Lower, true);
@@ -379,7 +400,7 @@ mod tests {
     #[test]
     fn with_preferences_up_a_press_lights_its_row_and_is_not_acted_on() {
         let mut app = app();
-        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
         set(&mut app, PenButton::Lower, PenAction::Run(ButtonAction::ToggleSymmetry));
         set(&mut app, PenButton::Upper, PenAction::Smooth);
         set(&mut app, PenButton::Pad(0), PenAction::Invert);
@@ -446,7 +467,10 @@ mod tests {
             assert_eq!(press, PenPress::Under(DeviceButtons::Light));
             escape(&mut app);
             assert_eq!(app.page, None, "Escape did not close the card");
-            update(&mut app, Message::PenButton(PenButton::Lower, press));
+            update(
+                &mut app,
+                Message::PenButton(PenButtonMessage::Pressed(PenButton::Lower, press)),
+            );
             assert!(!mirrored(&app), "{action:?}: it was acted on");
             assert!(!app.smooth_held() && !app.inverting(), "{action:?}: it is held");
             assert!(app.menu.is_none(), "{action:?}: the card came up");
@@ -469,7 +493,7 @@ mod tests {
         let cards: [Card; 4] = [
             ("Preferences", || Message::PreferencesOpened, || Message::PreferencesClosed),
             ("Shortcuts", || Message::ShortcutsOpened, escape_key),
-            ("Help", || Message::Help(crate::message::HelpMessage::Opened), escape_key),
+            ("Help", || Message::Help(crate::app::HelpMessage::Opened), escape_key),
             ("About", || Message::About(true), || Message::About(false)),
         ];
         for (card, open, close) in cards {
@@ -490,7 +514,10 @@ mod tests {
             let press = PenPress::made(app.pen_routing().does);
             update(&mut app, close());
             assert!(!app.modal_open(), "{card} is still up");
-            update(&mut app, Message::PenButton(PenButton::Lower, press));
+            update(
+                &mut app,
+                Message::PenButton(PenButtonMessage::Pressed(PenButton::Lower, press)),
+            );
             assert!(!mirrored(&app), "the pen's press behind {card} was done as it closed");
             pen(&mut app, PenButton::Lower, false);
             update(&mut app, Message::Frame);
@@ -595,7 +622,7 @@ mod tests {
             presses in proptest::collection::vec((any_button(), any::<bool>()), 0..24),
         ) {
             let mut app = app();
-            update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+            update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
             for (button, action) in actions {
                 set(&mut app, button, action);
             }

@@ -2,158 +2,11 @@
 
 //! Messages exchanged between the widget tree and the application.
 
-use hani_core::{BrushKind, FalloffCurve, MirrorAxis, PatternKind};
+use hani_core::MirrorAxis;
 use iced::Vector;
 
-use crate::app::{SizingTarget, Tool};
+use crate::app::{KeySetting, PanelSection, Rail, Tool, TopMenu};
 use crate::spacemouse::{Action, Axis, ButtonAction, Mode};
-
-/// One setting of the key a parting puts between two parts.
-///
-/// One of the form tools' controls: thicken or thin a body, soften or
-/// exaggerate its detail. The three settings change nothing in a document;
-/// the two verbs rebuild the active body, each as one undo entry.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum FormMessage {
-    /// What counts as detail, in millimetres.
-    DetailSizeChanged(f32),
-    /// How far a bulk moves the surface, in millimetres. Negative thins.
-    AmountChanged(f32),
-    /// What the detail is multiplied by.
-    GainChanged(f32),
-    BulkApplied,
-    DetailGainApplied,
-}
-
-/// Help's card. See `app/help.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum HelpMessage {
-    Opened,
-    /// A tab, or a search result, chose this page.
-    Page(usize),
-    /// What is typed in the search box.
-    Searched(String),
-    /// A link in a page was followed.
-    Link(String),
-    Closed,
-}
-
-/// Saving in a browser: the card of what it keeps, a save, an open, a
-/// download, a delete, and the browser's answers. See `app/shelf.rs`.
-#[derive(Debug, Clone)]
-pub enum ShelfMessage {
-    Opened,
-    Closed,
-    Listed(Result<Vec<crate::web::Stored>, String>),
-    NameTyped(String),
-    /// Keep the sculpt under the name typed.
-    SaveHere,
-    Saved {
-        name: String,
-        result: Result<crate::web::Stamp, crate::web::NotStored>,
-    },
-    /// The name was taken: write over the sculpt that has it.
-    ReplaceTaken,
-    /// The name was taken: back to the name, and nothing is written.
-    NameAgain,
-    /// Open a kept sculpt, asking first if there is work to lose.
-    Open(String),
-    /// A kept sculpt to the computer.
-    Download(String),
-    Fetched {
-        name: String,
-        result: Result<Option<crate::web::Found>, String>,
-        then: AfterFetch,
-    },
-    /// Asked once, which arms it; asked again, which carries it out.
-    Delete(String),
-    Deleted {
-        name: String,
-        result: Result<(), String>,
-    },
-    /// The sculpt open now, to the computer as a `.hani` download.
-    ToComputer,
-}
-
-/// What a kept sculpt was fetched for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AfterFetch {
-    /// With how often the name had changed in the store when it was asked
-    /// for (`ShelfState::changes`).
-    Open {
-        changes: u64,
-    },
-    Download,
-}
-
-/// Snip and report: a part of the window, drawn on and described, as an
-/// issue. See `app/snip.rs`.
-#[derive(Debug, Clone)]
-pub enum SnipMessage {
-    Started,
-    /// The window as it was, frozen.
-    Captured(iced::window::Screenshot),
-    /// The drag's first corner, where it has got to, and its end.
-    Corner(iced::Point),
-    Dragged(iced::Point),
-    Chosen,
-    Ink(SnipInk),
-    /// Drawing on the picture, in its own pixels.
-    StrokeBegun(iced::Point),
-    StrokeMoved(iced::Point),
-    StrokeEnded,
-    Undone,
-    TitleTyped(String),
-    Commented(iced::widget::text_editor::Action),
-    PictureCopied,
-    PictureSaved,
-    SaveChosen(Option<std::path::PathBuf>),
-    IssueOpened,
-    Closed,
-}
-
-/// What is drawn on a snip in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SnipInk {
-    Orange,
-    White,
-    Black,
-}
-
-/// The revolve's controls. See `app/revolve.rs`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum RevolveMessage {
-    /// Put the axis up for a line to be drawn, or away.
-    Armed(bool),
-}
-
-/// Smoothing the whole body in hand. See `app/smooth_body.rs`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum SmoothBodyMessage {
-    /// How much a click smooths, `0..=1`.
-    Strength(f32),
-    /// Smooth it once.
-    Applied,
-}
-
-/// The deformers' controls. See `app/deform.rs`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum DeformMessage {
-    Kind(hani_core::deform::DeformKind),
-    Axis(hani_core::deform::Axis),
-    /// Degrees for a twist or a bend, the far end's scale for a taper.
-    Amount(f32),
-    Applied,
-}
-
-/// SIZE AND FACING's turn of the model: a face, where it is to look, and
-/// the press. See `app/facing.rs`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FacingMessage {
-    From(hani_core::Facing),
-    To(hani_core::Facing),
-    Turned,
-}
 
 /// How big the interface is drawn. See `app/ui_scale.rs`.
 #[derive(Debug, Clone, PartialEq)]
@@ -230,502 +83,6 @@ pub enum KeepMessage {
     Revert,
 }
 
-/// The reference pictures and the floor. See `app/references.rs`.
-#[derive(Debug, Clone)]
-pub enum ReferenceMessage {
-    /// Which plane the panel places.
-    Editing(hani_core::reference::Plane),
-    /// Ask for a picture for the plane being placed.
-    Load,
-    /// A picture read for a plane, or why not; `None` when the dialog was
-    /// closed.
-    Loaded(hani_core::reference::Plane, Option<Result<crate::app::ReferenceTaken, String>>),
-    Remove,
-    Shown(bool),
-    Flipped(bool),
-    Opacity(f32),
-    /// Millimetres.
-    Width(f32),
-    Across(f32),
-    Up(f32),
-    Depth(f32),
-    Floor(bool),
-}
-
-/// The shell and extract controls. See `app/hollow.rs`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum HollowMessage {
-    /// A shell's wall, in millimetres.
-    WallChanged(f32),
-    ShellApplied,
-    /// An extracted plate's thickness, in millimetres.
-    ThicknessChanged(f32),
-    /// The share of the thickness that goes into the body, nought to one.
-    InwardChanged(f32),
-    /// How far the plate is moved out along the normal, in millimetres.
-    OffsetChanged(f32),
-    /// Whether the plate is taken out of the body (peeled off) or the body
-    /// is left as it is.
-    PeelChosen(bool),
-    /// Whether the plate's thickness follows the mask.
-    FeatheredChosen(bool),
-    ExtractApplied,
-}
-
-/// One change to the studio brushes, on [`KeySetting`]'s pattern: one
-/// message with a payload and not three entries in the message table.
-/// Settings of the application and not of the document.
-#[derive(Debug, Clone, PartialEq)]
-pub enum StudioMessage {
-    /// What the brush in hand does to the surface: an amount of each of
-    /// the five things a brush can do. Amounts that are just a classic
-    /// brush's are that classic brush.
-    ActionsChosen(hani_core::brush::compound::Actions),
-    /// Give the stroke the cross-section of a ball, which no falloff curve
-    /// of the classic brush's is. Choosing one of those curves again
-    /// (`Message::FalloffChanged`) puts it away.
-    RoundChosen,
-    /// How much of the middle of the stroke is flat, as a share of its
-    /// radius.
-    PlateauChanged(f32),
-    /// Bring the palette of brushes up at the pointer, or put it away if
-    /// it is up. The `b` key.
-    PaletteToggled,
-    /// Ask for brush files to take in.
-    BrushImportRequested,
-    /// The files that were picked, each read: its name and its text, or
-    /// why it could not be read. `None` when the dialog was dismissed.
-    BrushImported(Option<Vec<Result<(String, String), String>>>),
-    /// Read the brushes directory again: for brushes put there by hand
-    /// while the application was running.
-    BrushesReloaded,
-    /// Lay the picture in hand across the tip of the brush, or take it
-    /// off. The picture is the one the stamp presses: one of the six that
-    /// come with the application, or any picture.
-    TipToggled(bool),
-    /// Whether the brush builds up, every stamp on the last, as a brush
-    /// always has; or, `false`, a stroke lays one layer however long it
-    /// dwells and however often it crosses itself.
-    BuildUpToggled(bool),
-    /// Set the brush down this many of its own widths apart along the
-    /// stroke, for separate dabs. Nothing, or less, is a line.
-    DabsChanged(f32),
-    /// How far the brush trails the pointer, in pixels. Zero is off.
-    LazyChanged(f32),
-    /// How much of the brush's size pen pressure decides, 0..=1.
-    SizeFromPressureChanged(f32),
-    /// Take up the stamp, or put it away. With it up, a drag on the model
-    /// presses the stamp image in: press where it goes, drag to size and
-    /// turn it.
-    StampToggled(bool),
-    /// Use one of the stamp images that come with the application.
-    StampChosen(hani_core::brush::alpha::BuiltIn),
-    /// How tall the stamp is, as a share of its size.
-    StampHeightChanged(f32),
-    /// Lay the stamp again and again along the drag, this many of its own
-    /// widths apart, each at the brush's size. Nothing, or less, is one
-    /// stamp sized by the drag.
-    StampAlongChanged(f32),
-    /// Ask for a picture to use as the stamp image.
-    StampImageRequested,
-    /// The picture that was chosen, read and turned into heights: its name
-    /// and the image, or why it could not be used. `None` when the dialog
-    /// was dismissed.
-    StampImageLoaded(Option<Result<LoadedStamp, String>>),
-    /// Take up one of the user's own kept pictures. See
-    /// `app/brush_pictures.rs`.
-    OwnPictureChosen(crate::app::MapName),
-    /// Take up a brush from the palette: every setting it holds, at once.
-    /// The number is its place on the palette.
-    PresetChosen(usize),
-    /// Open or close the block at the top of the palette that adds a brush:
-    /// a name for the one in hand, and brush files taken in.
-    AddToggled,
-    /// The name being typed for a brush about to be kept.
-    PresetNamed(String),
-    /// Keep the brush as it is set up now as a new one under the name typed,
-    /// which no brush has: [`KeepMessage::Save`] changes one in place.
-    PresetSaved,
-    /// Forget a brush the user kept. The number is its place on the
-    /// palette. One that came with the application stays; one kept under
-    /// the name of one that did is forgotten, and that one comes back.
-    PresetRemoved(usize),
-}
-
-/// The maps a brush that adds can stamp. See `app/maps.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum MapsMessage {
-    /// Ask for a map file to take in.
-    Requested,
-    /// The file was read and kept, or why not, or the dialog was
-    /// dismissed.
-    Taken(Option<Result<crate::app::MapName, String>>),
-}
-
-/// The controls of an insert brush's models. See `app/insert_brushes.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ModelsMessage {
-    /// Take this model of the insert brush in hand in hand.
-    Chosen(crate::app::Model),
-    /// Make an insert brush under the name typed on the palette.
-    NewBrush,
-    /// Put the active body of the sculpt into the insert brush in hand.
-    BodyAdded,
-    /// Ask for a file to put into the insert brush in hand.
-    FileRequested,
-    /// The file was read and kept, or why not, or the dialog was
-    /// dismissed.
-    FileTaken(Option<Result<crate::app::MapName, String>>),
-    /// The place for the picture of a model that is not made ready came into
-    /// view (`app/making.rs`).
-    PictureWanted(crate::app::MapName),
-    /// A making of that number is over: the model made ready, or why not.
-    Made {
-        name: crate::app::MapName,
-        number: u64,
-        made: Result<std::sync::Arc<crate::app::ReadyModel>, String>,
-    },
-    /// Take the model in hand out of the insert brush in hand.
-    Removed,
-    /// The name being typed for the model in hand, and its being given.
-    Named(String),
-    Renamed,
-}
-
-/// The controls of the brushes that add. See `app/adding.rs`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum AddMessage {
-    /// Take up something to add (a shape, a body lent as one, a cable), or
-    /// with `None` go back to an ordinary brush.
-    Chosen(Option<crate::app::Insert>),
-    /// Leave what is added as a body of its own, or bake it into the body
-    /// in hand.
-    SeparateToggled(bool),
-    /// How soft the join to the body is, in voxels.
-    BlendChanged(f32),
-    /// How far off the surface it is held.
-    LiftChanged(f32),
-    /// What is at the start of a cable, and at its end.
-    StartChosen(hani_core::solid::End),
-    EndChosen(hani_core::solid::End),
-    /// How far a hung cable sags, as a share of its span.
-    SagChanged(f32),
-}
-
-/// Which way up an insert goes on, by its picture. See
-/// `app/insert_turn.rs`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum TurnMessage {
-    /// A press on the picture: `look` for the right button, which looks
-    /// round it, and not for the left, which turns it.
-    Pressed {
-        look: bool,
-    },
-    Released,
-    Moved(iced::Point),
-    Left,
-    /// Stand the axis at this place in `insert_turn::AXES` out of the
-    /// surface.
-    Stood(usize),
-    Reset,
-}
-
-/// The workbench's controls. See `app/workbench.rs`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkbenchMessage {
-    /// Set the document aside and put a piece to try a brush on in its
-    /// place.
-    Opened(crate::app::Piece),
-    /// Throw the piece away for a fresh one.
-    Fresh,
-    /// Put the document back.
-    Left,
-}
-
-/// The measure's controls. See `app/measure.rs`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MeasureMessage {
-    /// Begin a measurement, the next two left clicks on the model being its
-    /// two points, or with `false` put the one being taken away.
-    Armed(bool),
-    /// Clear what was measured.
-    Cleared,
-}
-
-/// How a colour combines with what is under it: by the layer it goes on,
-/// which follows it (`app/layers.rs`, `suit_the_layer_to_the_brush`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PaintMode {
-    /// Covers: on a Normal layer.
-    #[default]
-    Paint,
-    /// Tints what is under it: on a Glaze layer.
-    Glaze,
-    /// Takes paint off the active layer, whatever it is.
-    Erase,
-}
-
-impl PaintMode {
-    pub const ALL: [PaintMode; 3] = [PaintMode::Paint, PaintMode::Glaze, PaintMode::Erase];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            PaintMode::Paint => "Paint",
-            PaintMode::Glaze => "Glaze",
-            PaintMode::Erase => "Erase",
-        }
-    }
-}
-
-/// The colour brush's panel. See `app/painting.rs`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum PaintingMessage {
-    /// The colour in hand, whole, as a swatch gives it.
-    Colour([u8; 3]),
-    /// One channel of it, as a slider gives it.
-    Channel(usize, u8),
-    /// How much of itself a full touch of the brush lays.
-    Opacity(f32),
-    Mode(PaintMode),
-    /// How unlike the paint it began on a fill of colour will still run
-    /// over, in levels of 255.
-    FillLike(u8),
-    /// Arm the eyedropper, or put it down again.
-    PickArmed,
-    /// Coat the whole body in the colour in hand.
-    Coated,
-    /// How strongly washes and contrasts pool, on every body. See
-    /// `app/pooling.rs`.
-    Pooling(f32),
-    /// The pooling slider let go: keep it.
-    PoolingKept,
-    /// How far round a recess washes and contrasts pool.
-    PoolingReach(f32),
-    /// How big a metallic paint's flakes are, in millimetres: *Sparkle*.
-    /// Kept with the pooling, on the same let go. See `app/pooling.rs`.
-    Sparkle(f32),
-}
-
-/// A change to the active body's layers of paint. See `app/layers.rs`.
-/// Each names a layer by its place in the stack, bottom being 0.
-#[derive(Debug, Clone, PartialEq)]
-pub enum LayersMessage {
-    /// A new layer over the active one.
-    Added,
-    /// Paint on this one.
-    Chosen(usize),
-    Shown(usize),
-    Locked(usize),
-    Blended(usize, hani_core::paint::layers::Blend),
-    Opacity(usize, f32),
-    /// Whether the layer's paint is metal, and whether that metal is
-    /// chrome (issue 270, piece 4). Chrome is nothing without metal: metal
-    /// put off puts chrome off with it.
-    Metal(usize, bool),
-    Chrome(usize, bool),
-    Renamed(usize, String),
-    /// One place up the stack, or down.
-    Raised(usize),
-    Lowered(usize),
-    /// A copy over it, made active.
-    Duplicated(usize),
-    MergedDown(usize),
-    Deleted(usize),
-    /// Every layer into one.
-    Flattened,
-}
-
-/// How the paint index is being searched. See `app/rack.rs`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SearchBy {
-    /// By the words of a name, a brand, a line or a code.
-    #[default]
-    Name,
-    /// By the paints nearest the colour in hand.
-    Colour,
-}
-
-/// Which colour of a coat a swatch is. See `app/coats.rs`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CoatColour {
-    Dark,
-    Middle,
-    Bright,
-    ChopDark,
-    ChopMiddle,
-    ChopBright,
-    Contrast,
-}
-
-/// A change to the one-click coats. See `app/coats.rs`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum CoatsMessage {
-    /// The light from above, or from where the camera is.
-    Above,
-    FromView,
-    Azimuth(f32),
-    Height(f32),
-    /// Give this colour of a coat the colour in hand.
-    Take(CoatColour),
-    /// A zenithal's middle primer, on or off.
-    Middle(bool),
-    Cone(f32),
-    Shadows(bool),
-    /// A spongechop's contrast, on or off.
-    Contrast(bool),
-    BaseCoat,
-    Zenithal,
-    Spongechop,
-    /// The finish a varnish lays.
-    Varnish(hani_core::paint::Finish),
-    VarnishCoat,
-}
-
-/// Which picture a decal is. See `app/decal.rs`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DecalPick {
-    BuiltIn(hani_core::paint::decal::BuiltInPicture),
-    /// One of the user's own, by its place.
-    Own(usize),
-}
-
-/// A picture taken in for a decal: the name it is kept under, which is its
-/// file's, or that with a number after it where a different picture has
-/// the name already; the picture; and whether its copy was kept, or why
-/// not (issue 423).
-#[derive(Debug, Clone)]
-pub struct TakenPicture {
-    pub name: String,
-    pub picture: std::sync::Arc<hani_core::paint::decal::Picture>,
-    pub kept: Result<(), String>,
-    /// The file it is kept as is this application's copy, and not one put
-    /// there by hand.
-    pub ours: bool,
-}
-
-/// A change to the Decal touch. See `app/decal.rs`.
-#[derive(Debug, Clone)]
-pub enum DecalMessage {
-    Chosen(DecalPick),
-    /// As a stamp in the paint in hand, or in its own colours.
-    AsStamp(bool),
-    Soft(f32),
-    /// Ask for a picture.
-    TakeIn,
-    /// A picture picked, read, and copied among the user's own; or why it
-    /// could not be read; or nothing picked.
-    TakenIn(Option<Result<TakenPicture, String>>),
-    /// The chosen picture's slot, counted from nought, given the paint in
-    /// hand. See `app/decal_slots.rs`.
-    SlotGiven(usize),
-    /// Every slot of the chosen picture back to the file's own colour.
-    SlotsReset,
-    /// Typed in the name of the picture chosen, one taken in.
-    NameTyped(String),
-    /// Enter in it: the picture is called that.
-    Renamed,
-    /// Take the picture chosen out of the user's own, and delete its file.
-    Removed,
-}
-
-/// A change to the airbrush. See `app/airbrush.rs`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum AirbrushMessage {
-    /// How much of a coat a second lays at the middle of the spot.
-    Flow(f32),
-    Overspray(bool),
-}
-
-/// A change to the racks of paints, or to the search that fills them.
-/// See `app/rack.rs`. A paint is named by its place on the rack in hand,
-/// or in the index.
-#[derive(Debug, Clone, PartialEq)]
-pub enum RackMessage {
-    /// Take this rack in hand.
-    Chosen(usize),
-    New,
-    Duplicated,
-    Deleted,
-    Renamed(String),
-    /// Take this paint of the rack into the brush.
-    Picked(usize),
-    Raised(usize),
-    Lowered(usize),
-    Removed(usize),
-    /// Open the index search, or shut it.
-    Searching,
-    Query(String),
-    By(SearchBy),
-    KindFilter(Option<crate::paint_index::Kind>),
-    BrandFilter(Option<&'static str>),
-    /// Take a paint of the index into the brush, without putting it on
-    /// the rack.
-    Tried(usize),
-    /// Put a paint of the index on the rack.
-    Added(usize),
-}
-
-/// The sketch the cut and Part's Line are drawn with. See
-/// `app/sketching.rs`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum SketchMessage {
-    /// The cut's shape, on its strip.
-    Shape(crate::sketch::Shape),
-    /// The cut's Edit: a finished sketch stays up to be changed.
-    Edit(bool),
-    /// The cut's Flip: the other side goes.
-    Flip(bool),
-    /// The cut's Through: a closed sketch goes all the way through.
-    Through(bool),
-    /// Part's Edit.
-    PartEdit(bool),
-    /// The mask's shape, on its strip: `None` is Brush (issue 388).
-    MaskShape(Option<crate::sketch::Shape>),
-    /// The mask's Edit.
-    MaskEdit(bool),
-    /// The mask's Flip: the other side is masked.
-    MaskFlip(bool),
-    /// The mask's Through: a closed sketch masks all the way through.
-    MaskThrough(bool),
-    /// The mask's brush's Through: thin parts are masked on both sides
-    /// (issue 695).
-    MaskBrushThrough(bool),
-    /// How far the edge of a mask's shape fades, in voxels.
-    MaskFeather(f32),
-    /// The feather's slider let go: written.
-    MaskFeatherKept,
-    /// The revolve's shape, on its strip (issue 389).
-    RevolveShape(crate::sketch::Shape),
-    /// The revolve's Edit.
-    RevolveEdit(bool),
-    /// The brush's Stroke strip: `None` is Drawn (issue 390).
-    StrokeShape(Option<crate::sketch::Shape>),
-    /// The brush's Edit, beside its Stroke strip.
-    StrokeEdit(bool),
-    /// The sketch up in Edit applied.
-    Apply,
-    /// The sketch up dropped.
-    Drop,
-}
-
-/// The ring cut. See `app/ring_cut.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum RingMessage {
-    /// Read the cut tool's drag as a ring or a line.
-    Way(crate::app::CutWay),
-    /// Split the piece the proposed cut severs into a body of its own.
-    Split,
-    /// The same, with pegs and sockets between the two.
-    Part,
-    /// Drop the proposed cut.
-    Dropped,
-    /// How much of the rest of the model is screened while a cut is
-    /// proposed, 0..=1.
-    SeeThrough(f32),
-    /// Put a bent cut's points back on its plane.
-    Flat,
-}
-
 /// How the view is turned and zoomed by hand, in Preferences. See
 /// `app/navigation.rs`.
 #[derive(Debug, Clone, PartialEq)]
@@ -751,19 +108,6 @@ pub enum AutosaveMessage {
     Kept,
 }
 
-/// The window itself. See `app/window_place.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum WindowMessage {
-    /// It is there.
-    Opened(iced::window::Id),
-    /// It was moved or resized.
-    Changed(iced::window::Id),
-    /// How it stands, asked after that.
-    Stands(iced::window::Id, crate::app::window_place::Stands),
-    /// How it stands as it comes up where it was left.
-    CameUp(iced::window::Id, crate::app::window_place::Stands),
-}
-
 /// The memory ceiling's number, in Preferences. See `app/ceiling.rs`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CeilingMessage {
@@ -781,170 +125,6 @@ pub enum CoresMessage {
     /// Time the work with each count of threads.
     Measure,
     Measured(Vec<hani_core::calibrate::Trial>),
-}
-
-/// A change in the paint designer, the card a paint is made or changed
-/// in. See `app/designer.rs`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum DesignerMessage {
-    /// Open it on the colour in hand, for a new paint.
-    New,
-    /// Open it on this paint of the rack in hand, to change it.
-    Edit(usize),
-    Close,
-    /// Put the paint on the rack and take it up.
-    Save,
-    Name(String),
-    Kind(crate::paint_index::Kind),
-    /// A metallic paint is chrome, nearly a mirror, or not.
-    Chrome(bool),
-    /// The finish a varnish lays: matte, satin or gloss.
-    Finish(hani_core::paint::Finish),
-    /// One channel of the colour, red 0, green 1, blue 2.
-    Channel(usize, u8),
-    Hex(String),
-    /// Mix this colour in, or nothing.
-    MixWith(Option<[u8; 3]>),
-    /// How much of it, 0 to 1.
-    Mix(f32),
-}
-
-/// The overhang view. See `app/overhang.rs`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum OverhangMessage {
-    /// Show where the model, printed as it stands, would need support.
-    Shown(bool),
-    /// The steepest lean from upright the printer manages, in degrees.
-    Steepest(f32),
-}
-
-/// A stamp image read from a file.
-///
-/// Behind an `Arc` because a message is cloned on its way through the
-/// runtime and an image is up to a megabyte of heights.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LoadedStamp {
-    pub name: String,
-    pub alpha: std::sync::Arc<hani_core::brush::alpha::Alpha>,
-    /// The name it is kept under among the user's own pictures, or `None`
-    /// for one only held while it is in hand. See `app/brush_pictures.rs`.
-    pub own: Option<crate::app::MapName>,
-}
-
-/// How the paint brush is put to the model. See
-/// [`hani_core::paint::catch`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PaintTouch {
-    /// Everything under the brush: a base coat, or detail.
-    #[default]
-    Loaded,
-    /// Only what stands up into a nearly dry brush.
-    Drybrush,
-    /// A speckle, as a dabbed sponge leaves.
-    Sponge,
-    /// Not a stroke at all: the paint is poured where the pointer is and
-    /// runs until a line of the model stops it.
-    Fill,
-    /// A wash: laid where the brush goes, on a layer of the Wash blend,
-    /// which pools it in the recesses by how shut in they are.
-    Wash,
-    /// A contrast paint: laid where the brush goes, on a layer of the
-    /// Contrast blend, which tints by what is under it and pools.
-    Contrast,
-    /// Sprayed along the view while the button is held.
-    /// See `app/airbrush.rs`.
-    Airbrush,
-    /// A picture dabbed on. See `app/decal.rs`.
-    Decal,
-    /// Lays no colour: draws the paint under the brush together. What Shift
-    /// does under any touch in Paint. See `app/shift_smooths.rs` and
-    /// [`hani_core::paint::smooth`].
-    Smooth,
-}
-
-impl PaintTouch {
-    pub const ALL: [PaintTouch; 9] = [
-        PaintTouch::Loaded,
-        PaintTouch::Wash,
-        PaintTouch::Contrast,
-        PaintTouch::Drybrush,
-        PaintTouch::Sponge,
-        PaintTouch::Fill,
-        PaintTouch::Airbrush,
-        PaintTouch::Decal,
-        PaintTouch::Smooth,
-    ];
-
-    /// Whether a paint taken up that is put on in no way of its own puts
-    /// this touch away for Loaded: a wash's and a contrast's, which want a
-    /// layer of their own blend, and Smooth, which lays no paint.
-    pub fn gives_way_to_a_paint(self) -> bool {
-        matches!(self, PaintTouch::Wash | PaintTouch::Contrast | PaintTouch::Smooth)
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            PaintTouch::Wash => "Wash",
-            PaintTouch::Contrast => "Contrast",
-            PaintTouch::Loaded => "Loaded",
-            PaintTouch::Drybrush => "Drybrush",
-            PaintTouch::Sponge => "Sponge",
-            PaintTouch::Fill => "Fill",
-            PaintTouch::Airbrush => "Airbrush",
-            PaintTouch::Decal => "Decal",
-            PaintTouch::Smooth => "Smooth",
-        }
-    }
-}
-
-/// One setting of the drybrush or the sponge, on [`KeySetting`]'s pattern.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum TouchSetting {
-    /// How lightly the drybrush has to touch to leave paint.
-    DryCatch(f32),
-    /// How broken into bristle lines its marks are.
-    DryStreak(f32),
-    /// The bristle marks' box: off is no streak, and on again is the
-    /// streak it was unticked at (issue 269, item 8).
-    DryMarks(bool),
-    /// How wide one bristle's mark is, in millimetres.
-    DryBristle(f32),
-    /// How far the drybrush goes before it runs out, in millimetres. Zero is
-    /// "never".
-    DryLoad(f32),
-    /// The share of a flat a sponge covers.
-    SpongeDensity(f32),
-    /// The size of one speck, in millimetres.
-    SpongeGrain(f32),
-    /// How much more of it lands on edges.
-    SpongeEdges(f32),
-    /// How far into a recess it reaches.
-    SpongeReach(f32),
-    /// How much it prefers what faces the light.
-    SpongeLight(f32),
-    SpongeFoam(hani_core::paint::catch::Foam),
-    /// Whether a fill stops at creases, and at edges.
-    FillStopsAtCreases(bool),
-    FillStopsAtEdges(bool),
-    /// How sharp a line has to be to stop one, as a share of a full crease.
-    FillSharpness(f32),
-}
-
-/// One message with a payload, on [`SpaceMouseSetting`]'s pattern, so that
-/// four controls are four values of one thing and not four entries in the
-/// message table. Settings of the application and not of the document: the
-/// clearance in particular belongs to the printer.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum KeySetting {
-    Kind(hani_core::part::KeyKind),
-    /// Radius at the cut face, in millimetres.
-    Radius(f32),
-    /// How far it reaches into the second part, in millimetres.
-    Depth(f32),
-    /// The gap left per side, in millimetres.
-    Clearance(f32),
-    /// Round or square.
-    Shape(hani_core::part::KeyShape),
 }
 
 /// Which pointer button an event refers to.
@@ -1012,437 +192,6 @@ pub enum TouchPhase {
     Up,
 }
 
-/// A menu on the bar along the top.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TopMenu {
-    File,
-    Edit,
-    View,
-    Help,
-}
-
-impl TopMenu {
-    pub const ALL: [TopMenu; 4] = [TopMenu::File, TopMenu::Edit, TopMenu::View, TopMenu::Help];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            TopMenu::File => "File",
-            TopMenu::Edit => "Edit",
-            TopMenu::View => "View",
-            TopMenu::Help => "Help",
-        }
-    }
-}
-
-/// A button of the tool rail down the left of the window. See
-/// `app/rail.rs`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Rail {
-    /// Whichever brush of the palette is in hand.
-    Brush,
-    /// Transform's: a part to add is in hand, and a drag sets it down as a
-    /// body of its own.
-    Place,
-    /// A click on the model is a point of a measurement.
-    Measure,
-    /// Upstream's Move: a drag carries the surface along.
-    Move,
-    /// The paint brush.
-    Paint,
-    Mask,
-    Transform,
-    /// Sculpt's cut, which carves and never parts.
-    Cut,
-    /// Transform's Part: the ring and the straight line that part a body
-    /// in two (issue 270, piece 3c).
-    Part,
-    /// Nothing in hand: Print's, and it has no button. A left drag turns
-    /// the view.
-    Look,
-}
-
-impl Rail {
-    pub const ALL: [Rail; 10] = [
-        Rail::Brush,
-        Rail::Place,
-        Rail::Move,
-        Rail::Paint,
-        Rail::Mask,
-        Rail::Transform,
-        Rail::Cut,
-        Rail::Part,
-        Rail::Look,
-        Rail::Measure,
-    ];
-
-    /// The word under its icon. Look has no button.
-    pub fn name(self) -> &'static str {
-        match self {
-            Rail::Brush => "Brush",
-            Rail::Place => "Place",
-            Rail::Measure => "Measure",
-            Rail::Move => "Move",
-            Rail::Paint => "Paint",
-            Rail::Mask => "Mask",
-            Rail::Transform => "Gizmo",
-            Rail::Cut => "Cut",
-            Rail::Part => "Part",
-            Rail::Look => "",
-        }
-    }
-}
-
-/// A workspace of the window: what the rail, the bar and the dock offer.
-/// See `app/workspace.rs` and `docs/WORKSPACES.md`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Workspace {
-    #[default]
-    Sculpt,
-    Transform,
-    Paint,
-    Print,
-}
-
-impl Workspace {
-    pub const ALL: [Workspace; 4] =
-        [Workspace::Sculpt, Workspace::Transform, Workspace::Paint, Workspace::Print];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Workspace::Sculpt => "Sculpt",
-            Workspace::Transform => "Transform",
-            Workspace::Paint => "Paint",
-            Workspace::Print => "Print",
-        }
-    }
-
-    /// Its key, as the switcher's tooltip says it.
-    pub fn key(self) -> &'static str {
-        match self {
-            Workspace::Sculpt => "Ctrl 1",
-            Workspace::Transform => "Ctrl 2",
-            Workspace::Paint => "Ctrl 3",
-            Workspace::Print => "Ctrl 4",
-        }
-    }
-}
-
-/// The tabs of the dock (issue 270, piece 2): what the workspace offers to
-/// pick from, the tool in hand, the model (in Paint its layers), and the
-/// scene it is seen in. See `docs/WORKSPACES.md`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DockTab {
-    /// What the workspace offers to pick from, named for what is in it.
-    #[default]
-    Pick,
-    /// The settings of the brush or the part in hand.
-    Tool,
-    /// The bodies as a whole. In Paint, the layers and the coats.
-    Model,
-    /// What the model is seen in.
-    Scene,
-}
-
-impl DockTab {
-    pub const ALL: [DockTab; 4] = [DockTab::Pick, DockTab::Tool, DockTab::Model, DockTab::Scene];
-
-    /// The tabs a workspace has, in order. Print has no Tool tab: nothing
-    /// in hand there has settings of its own.
-    pub fn of(workspace: Workspace) -> &'static [DockTab] {
-        match workspace {
-            Workspace::Print => &[DockTab::Pick, DockTab::Model, DockTab::Scene],
-            _ => &Self::ALL,
-        }
-    }
-
-    /// The tab's name in a workspace: the Pick tab is named for what is in
-    /// it, and Paint's Model tab is its layers.
-    pub fn label(self, workspace: Workspace) -> &'static str {
-        match (self, workspace) {
-            (DockTab::Pick, Workspace::Sculpt) => "Brushes",
-            (DockTab::Pick, Workspace::Transform) => "Parts",
-            (DockTab::Pick, Workspace::Paint) => "Paints",
-            (DockTab::Pick, Workspace::Print) => "Export",
-            (DockTab::Tool, _) => "Tool",
-            (DockTab::Model, Workspace::Paint) => "Layers",
-            (DockTab::Model, _) => "Model",
-            (DockTab::Scene, _) => "Scene",
-        }
-    }
-}
-
-/// A block of the dock, with a heading that folds.
-///
-/// The panel has more in it than fits a 1080 high window, and a scrollable
-/// alone left every settings section below the fold, including the SpaceMouse
-/// bindings, which made a deliberately rebindable puck practically
-/// unrebindable. Collapsing keeps every heading reachable without a scroll.
-///
-/// Every block of the dock is one of these, on both tabs and in every
-/// workspace (issue 270), and each workspace has its own open and shut
-/// (`app/workspace.rs`), held for the session and not kept in a file. See
-/// `app/folds.rs`.
-///
-/// **A variant's place in `ALL` is its index** into what is open, by
-/// `as usize`: `ALL` is in the order they are declared, which
-/// `app/folds.rs` tests.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PanelSection {
-    Bodies,
-    Workbench,
-    /// What was ADD, split in two by issue 270, piece 3b: how the part in
-    /// hand goes on, and the models of the insert brush it is one of. See
-    /// `app/place.rs`.
-    Place,
-    Models,
-    /// BRUSH, split in five by issue 270, piece 3a: the brush's size and
-    /// weight; its edge; what it does; the picture across its tip. Save,
-    /// Save as new and Revert over them are a row of their own, not a
-    /// panel. See `app/tool_tab.rs`.
-    Size,
-    Falloff,
-    Effect,
-    Tip,
-    Stroke,
-    /// The mirror planes and the radial copies. See `app/radial.rs`.
-    Symmetry,
-    /// FORM's bulk and detail gain, and DEFORM. See `app/form.rs` and
-    /// `app/deform.rs`.
-    Reshape,
-    /// FORM's shell, and EXTRACT. See `app/hollow.rs`.
-    HollowAndExtract,
-    /// The button that puts the revolve's axis up, on Transform's Pick tab
-    /// since issue 270, piece 3b. See `app/revolve.rs`.
-    Revolve,
-    References,
-    Pattern,
-    /// DETAIL's voxel size.
-    Resolution,
-    /// FILAMENTS since issue 270, piece 5: the printer's slots, for a 3MF
-    /// in colour. See `app/export_panels.rs`.
-    Filament,
-    /// The lights. See `app/lighting.rs`.
-    Lighting,
-    /// The paint layers of the active body. See `app/layers.rs`.
-    Layers,
-    /// The one-press coats. See `app/coats.rs`.
-    Coats,
-    /// The soft joins of a combining folder's rows, while its chip has
-    /// asked for them. See `app/booleans.rs`.
-    Joins,
-    /// The groups of the brush grid on the Library tab, as
-    /// `app/offered.rs` gives them.
-    SculptBrushes,
-    LinesAndStamps,
-    AddBakedIn,
-    /// The user's own brushes, in Sculpt and in Transform.
-    Yours,
-    /// Transform's group of the palette: the shapes that add.
-    ShapesAndCables,
-    /// Transform's library beyond the palette. See `app/adding.rs`.
-    BodyCopies,
-    Maps,
-    /// Paint's library. See `app/rack.rs` and `app/painting.rs`.
-    Rack,
-    PaintInHand,
-    /// Print's library. See `app/export_panels.rs`.
-    Files,
-    WithThePaint,
-    /// The Model tab's (issue 270, piece 2): BODIES' verbs, its booleans,
-    /// and DETAIL's print size with the model's facing. See
-    /// `app/model_tab.rs`.
-    Structure,
-    Combine,
-    SizeAndFacing,
-    /// The Scene tab's: the unpainted material, out of LIGHTING, and the
-    /// View menu's switches. See `app/scene_tab.rs`.
-    UnpaintedMaterial,
-    Display,
-    /// The Tool tab's, while the mask is in hand (issue 270, piece 3a).
-    /// See `app/tool_tab.rs`.
-    Mask,
-    /// The Tool tab's in Transform, while Part is in hand (issue 270,
-    /// piece 3c): the tool's own controls, and the key a parting uses,
-    /// which was PARTING KEYS on Print's Export tab. See
-    /// `app/part_tool.rs`.
-    Part,
-    PartingKey,
-    /// Paint's Tool tab (issue 270, piece 4): the touch buttons and the
-    /// chosen touch's settings, out of PAINT IN HAND. See `app/paints.rs`.
-    Touch,
-    /// Paint's Layers tab: Pooling, Pooling reach and Sparkle, out of
-    /// LAYERS, the Wash and Contrast touches and Preferences. See
-    /// `app/pooling.rs`.
-    Film,
-    /// Paint's Layers tab: the varnish coat, out of COATS. See
-    /// `app/coats.rs`.
-    Varnish,
-    /// Print's Export tab (issue 270, piece 5): the overhang view's two
-    /// controls, out of FILES. See `app/overhang.rs`.
-    Check,
-    /// Print's Export tab: the printer's address and the slicer's folder,
-    /// out of Preferences, with the File menu's two printer items as
-    /// buttons. Not drawn in the browser. See `app/kept_settings.rs`.
-    SlicerAndPrinter,
-}
-
-impl PanelSection {
-    /// Every one, in the order they are declared: each one's place here is
-    /// its index into what is open.
-    pub const ALL: [PanelSection; 45] = [
-        PanelSection::Bodies,
-        PanelSection::Workbench,
-        PanelSection::Place,
-        PanelSection::Models,
-        PanelSection::Size,
-        PanelSection::Falloff,
-        PanelSection::Effect,
-        PanelSection::Tip,
-        PanelSection::Stroke,
-        PanelSection::Symmetry,
-        PanelSection::Reshape,
-        PanelSection::HollowAndExtract,
-        PanelSection::Revolve,
-        PanelSection::References,
-        PanelSection::Pattern,
-        PanelSection::Resolution,
-        PanelSection::Filament,
-        PanelSection::Lighting,
-        PanelSection::Layers,
-        PanelSection::Coats,
-        PanelSection::Joins,
-        PanelSection::SculptBrushes,
-        PanelSection::LinesAndStamps,
-        PanelSection::AddBakedIn,
-        PanelSection::Yours,
-        PanelSection::ShapesAndCables,
-        PanelSection::BodyCopies,
-        PanelSection::Maps,
-        PanelSection::Rack,
-        PanelSection::PaintInHand,
-        PanelSection::Files,
-        PanelSection::WithThePaint,
-        PanelSection::Structure,
-        PanelSection::Combine,
-        PanelSection::SizeAndFacing,
-        PanelSection::UnpaintedMaterial,
-        PanelSection::Display,
-        PanelSection::Mask,
-        PanelSection::Part,
-        PanelSection::PartingKey,
-        PanelSection::Touch,
-        PanelSection::Film,
-        PanelSection::Varnish,
-        PanelSection::Check,
-        PanelSection::SlicerAndPrinter,
-    ];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            PanelSection::Bodies => "BODIES",
-            PanelSection::Workbench => "WORKBENCH",
-            PanelSection::Place => "PLACE",
-            PanelSection::Models => "MODELS",
-            PanelSection::Size => "SIZE",
-            PanelSection::Falloff => "FALLOFF",
-            PanelSection::Effect => "EFFECT",
-            PanelSection::Tip => "TIP",
-            PanelSection::Stroke => "STROKE",
-            PanelSection::Symmetry => "SYMMETRY",
-            PanelSection::Reshape => "RESHAPE",
-            PanelSection::HollowAndExtract => "HOLLOW AND EXTRACT",
-            PanelSection::Revolve => "A REVOLVED PROFILE",
-            PanelSection::References => "REFERENCES",
-            PanelSection::Pattern => "PATTERN",
-            PanelSection::Resolution => "RESOLUTION",
-            PanelSection::Filament => "FILAMENTS",
-            PanelSection::Lighting => "LIGHTING",
-            PanelSection::Layers => "LAYERS",
-            PanelSection::Coats => "COATS",
-            PanelSection::Joins => "SOFT JOINS",
-            PanelSection::SculptBrushes => "SCULPT",
-            PanelSection::LinesAndStamps => "LINES AND STAMPS",
-            PanelSection::AddBakedIn => "ADD BAKED IN",
-            PanelSection::Yours => "YOURS",
-            PanelSection::ShapesAndCables => "SHAPES AND CABLES",
-            PanelSection::BodyCopies => "A COPY OF A BODY",
-            PanelSection::Maps => "DISPLACEMENT MAPS",
-            PanelSection::Rack => "RACK",
-            PanelSection::PaintInHand => "PAINT IN HAND",
-            PanelSection::Files => "FILES",
-            PanelSection::WithThePaint => "WITH THE PAINT",
-            PanelSection::Structure => "STRUCTURE",
-            PanelSection::Combine => "COMBINE",
-            PanelSection::SizeAndFacing => "SIZE AND FACING",
-            PanelSection::UnpaintedMaterial => "UNPAINTED MATERIAL",
-            PanelSection::Display => "DISPLAY",
-            PanelSection::Mask => "MASK",
-            PanelSection::Part => "PART",
-            PanelSection::PartingKey => "PARTING KEY",
-            PanelSection::Touch => "TOUCH",
-            PanelSection::Film => "FILM",
-            PanelSection::Varnish => "VARNISH",
-            PanelSection::Check => "CHECK",
-            PanelSection::SlicerAndPrinter => "SLICER AND PRINTER",
-        }
-    }
-
-    /// Whether it starts open in `workspace`. The long ones start closed so
-    /// every heading is visible without scrolling: the old DETAIL, whose
-    /// advice line fell below the fold of a 1080 high window, FILAMENTS, read
-    /// at the moment somebody exports, and FORM, which works on the whole
-    /// body now and then and not stroke by stroke. COATS starts closed since
-    /// every block of the dock folds (issue 270). The other blocks that had
-    /// no heading that folds start open, so that a first launch looks as it
-    /// did.
-    ///
-    /// Since the tabs Model and Scene (issue 270, piece 2) it is a
-    /// workspace's, and a panel made from one that started shut starts
-    /// shut: RESHAPE (FORM, DEFORM), HOLLOW AND EXTRACT (FORM, EXTRACT),
-    /// RESOLUTION (DETAIL), and SIZE AND FACING (DETAIL) but in Print, where
-    /// the size is what is read. STRUCTURE and COMBINE, BODIES' verbs, are
-    /// open in Transform, where they were drawn open under the list, and
-    /// shut elsewhere. UNPAINTED MATERIAL (out of LIGHTING) and DISPLAY (the
-    /// View menu's switches) start shut.
-    ///
-    /// Since the Tool tab (issue 270, piece 3a) SIZE and FALLOFF, made from
-    /// what BRUSH showed, start open, as BRUSH did, and so does MASK.
-    /// EFFECT, made from *What it does*, starts shut as that did. TIP
-    /// starts open: *Picture across the tip* was in the open BRUSH.
-    ///
-    /// Since piece 3b PLACE and MODELS, made from the open ADD, start open,
-    /// and so does A REVOLVED PROFILE, which was the open REVOLVE.
-    ///
-    /// Since piece 3c PART and PARTING KEY start open: PARTING KEYS, which
-    /// the second was, was open on Print's Export tab, and the first is the
-    /// controls the bar has, which are always out.
-    ///
-    /// Since piece 4 TOUCH, out of the open PAINT IN HAND, and FILM, out of
-    /// the open LAYERS, start open; VARNISH, out of the shut COATS, starts
-    /// shut.
-    ///
-    /// Since piece 5 CHECK and SLICER AND PRINTER start open, and FILAMENT,
-    /// renamed FILAMENTS, still starts shut.
-    pub fn open_by_default(self, workspace: Workspace) -> bool {
-        match self {
-            PanelSection::Structure | PanelSection::Combine => workspace == Workspace::Transform,
-            PanelSection::SizeAndFacing => workspace == Workspace::Print,
-            PanelSection::Effect
-            | PanelSection::Resolution
-            | PanelSection::Filament
-            | PanelSection::Reshape
-            | PanelSection::HollowAndExtract
-            | PanelSection::References
-            | PanelSection::Lighting
-            | PanelSection::UnpaintedMaterial
-            | PanelSection::Display
-            | PanelSection::Coats
-            | PanelSection::Varnish => false,
-            _ => true,
-        }
-    }
-}
-
 /// One change to the SpaceMouse settings.
 ///
 /// Gathered into one message rather than a variant each, because there are
@@ -1487,19 +236,6 @@ pub enum Message {
     /// What it said. `Ok(None)` is a printer that does not report filament,
     /// which is a different thing from one that could not be reached.
     PaletteSynced(Result<Option<Vec<crate::printer::Filament>>, String>),
-
-    /// Open the bug report dialog.
-    BugReportOpened,
-    /// The description editor did something.
-    BugReportEdited(iced::widget::text_editor::Action),
-    /// Include the session trail and diagnostics, or do not.
-    BugReportDetailToggled(bool),
-    /// Open it as a new issue on GitHub, the whole of it on the clipboard.
-    /// See `report.rs`.
-    BugReportSubmitted,
-    /// Put the whole body on the clipboard.
-    BugReportCopied,
-    BugReportDismissed,
     /// One presented frame, asked for only while something moves or is owed
     /// one: what is on that list is `Hani::why_frames` (`app/redraw.rs`).
     Frame,
@@ -1515,31 +251,12 @@ pub enum Message {
     PageHidden,
     /// The window is open again, on a new device.
     CardBack,
-    BrushKindChanged(BrushKind),
-    BrushRadiusChanged(f32),
-    BrushStrengthChanged(f32),
-    FalloffChanged(FalloffCurve),
-    /// Which surface pattern multiplies into the brush. See
-    /// `hani_core::pattern`: one control that modifies every brush, rather
-    /// than a brush per pattern.
-    PatternChanged(PatternKind),
-    PatternScaleChanged(f32),
-    PatternDepthChanged(f32),
     /// Flip one mirror plane. A toggle rather than an explicit on/off,
     /// because both the strip button and the keyboard act on what is currently
     /// set rather than knowing it.
     SymmetryAxisToggled(MirrorAxis),
     /// Radial symmetry's copies and axis. See `app/radial.rs`.
     Radial(crate::app::RadialMessage),
-    /// Multiply the brush radius, for the keyboard nudge. Multiplicative
-    /// because the radius spans fifty to one and a fixed step would crawl at
-    /// the top and jump at the bottom.
-    BrushRadiusScaled(f32),
-    /// A hold-and-drag adjustment of one brush number has begun. ZBrush's `s`
-    /// and `u`: the fast path for radius in every sculpting tool is a drag
-    /// against a live ring, not a slider in a panel.
-    SizingStarted(SizingTarget),
-    SizingEnded(SizingTarget),
     /// Whether the radius tracks the model's size (ZBrush calls it Dynamic)
     /// rather than staying a fixed number of millimetres.
     DynamicRadiusToggled(bool),
@@ -1583,57 +300,14 @@ pub enum Message {
     /// -- `key_event` drops captured events, and the field, a row's
     /// `mouse_area` and the viewport shader all capture their own.
     PressedNothing,
-    /// Turn the model so the face the cube menu was opened on becomes this
-    /// direction.
-    OrientFace(hani_core::Facing),
     /// SIZE AND FACING's turn of the model. See `app/facing.rs`.
-    Facing(FacingMessage),
-    /// Answer the "this looks like it came in lying down" prompt. `false`
-    /// leaves the model exactly as imported.
-    OrientPromptAnswered(bool),
+    Facing(crate::app::FacingMessage),
     /// Open a top bar menu, or close it if it is the one already open.
     TopMenuToggled(TopMenu),
-    /// Put the diagnostics on the clipboard, for pasting into a bug report.
-    DiagnosticsCopied,
-    /// Open the issue tracker in the browser. See `links.rs`.
-    IssueOpened,
-    /// Typing in a number's field, by the field `ui::number` made. Held
-    /// as a draft until it is submitted. See `ui.rs`.
-    FieldEdited(crate::ui::Field, crate::ui::Draft),
-    /// A number's slider moved or its field was submitted: the draft under
-    /// the key goes, and then the message carried is acted on as if it had
-    /// come alone, and then what its release owes is owed or paid.
-    /// `Hani::update` unwraps it before anything else. See `ui.rs`.
-    FieldSet(crate::ui::Field, Box<Message>, crate::ui::Release),
-    /// A number's slider let go: what its steps owe under the key is paid,
-    /// and nothing is done if they owe nothing. See `app/flush.rs`.
-    FieldReleased(crate::ui::Field),
-    /// A field's draft is let go: it did not read as a number, or *Escape*
-    /// was pressed in the field.
-    FieldDropped(crate::ui::Field),
     /// Edit, Preferences: the card that holds the settings of the
     /// application rather than of the document. See `docs/WORKSPACES.md`.
     /// A button of the tool rail. See `app/rail.rs`.
     RailChosen(Rail),
-    /// Open a workspace. See `app/workspace.rs`.
-    WorkspaceChosen(Workspace),
-    /// Back to the workspace before this one: Tab.
-    WorkspaceBack,
-    /// A tab of the dock.
-    DockTabChosen(DockTab),
-    /// A number key, 1 to 8 as 0 to 7: the open workspace's library's
-    /// brush of that place.
-    LibraryKey(usize),
-    /// A palette tile was right clicked: offer the keys to put it on. By
-    /// its place on the palette. See `app/keys.rs`.
-    KeyMenuOpened(usize),
-    /// Put the brush whose key row is up on this key, 0 for the key 1.
-    KeyPut(usize),
-    KeyMenuClosed,
-    /// The key of the brush whose key row is up, back to the palette's own.
-    KeyCleared,
-    /// Every key of the open mode back to the palette's own.
-    KeysReset,
     /// A press that landed neither on the view nor on the card or menu that
     /// is up, which goes. See `ui/presses.rs`.
     PressedElsewhere,
@@ -1646,7 +320,7 @@ pub enum Message {
     LongWorkStopped,
     /// Help: opened, a page, a search, a link in a page, closed. See
     /// `app/help.rs`.
-    Help(HelpMessage),
+    Help(crate::app::HelpMessage),
     /// The About card, opened or closed. See `app/about.rs`.
     About(bool),
     /// The licence, opened from the About card or closed back to it. See
@@ -1663,19 +337,12 @@ pub enum Message {
     /// The Lighting block. See `app/lighting.rs`.
     Lighting(crate::app::LightingMessage),
     /// Saving in a browser. See `app/shelf.rs`.
-    Shelf(ShelfMessage),
+    Shelf(crate::app::ShelfMessage),
     /// Snip and report. See `app/snip.rs`.
-    Snip(SnipMessage),
+    Snip(crate::app::SnipMessage),
     /// How the pen was held at the step whose pointer event comes next,
     /// from the compositor. See `pen.rs` and `app/pen.rs`.
     PenSample(crate::tablet::PenState),
-    /// A button of the pen or of the tablet pressed or let go, that is not a
-    /// mouse button: set to something else, or pressed with
-    /// Preferences up. See `pen/buttons.rs` and `app/pen_buttons.rs`.
-    PenButton(crate::pen::PenButton, crate::pen::PenPress),
-    /// What a button of the pen or the tablet is set to, from its row in
-    /// Preferences.
-    PenButtonSet(crate::pen::PenButton, crate::pen::PenAction),
     /// How the pen is read. See `app/pen_settings.rs`.
     Pen(PenMessage),
     ResetPressurePeak,
@@ -1685,116 +352,31 @@ pub enum Message {
     WelcomeOpened,
     /// Dismiss it. Escape does this too.
     WelcomeClosed,
-    /// The answer from the update check: `Some` when a build worth telling the
-    /// user about is published. Never an error.
-    ///
-    /// **A different ordinal, not a different commit.** The old check compared
-    /// git SHAs, which have no order, so it could only ever say *different*.
-    /// This compares build ordinals from a signed manifest, so it can say which
-    /// is newer -- and during a rollback the offer names a LOWER one, which is
-    /// why the wording comes from [`crate::update::Offer::headline`] rather
-    /// than being written at the call site.
-    ///
-    /// A failure is silence, deliberately: an update check that reports its own
-    /// network problems is a check that interrupts people to tell them about
-    /// GitHub. See `update::check`.
-    UpdateChecked(Option<crate::update::Offer>),
-    /// Accept a verified offer: download the payload and stop there.
-    ///
-    /// **Downloads, and does not install.** The bytes are verified against the
-    /// signed manifest and left on disk; nothing is made executable and nothing
-    /// restarts until [`Self::UpdateInstallPressed`].
-    UpdateDownloadRequested,
-    /// Take the offer to go back to the build that was replaced.
-    ///
-    /// Raised only when a crash report is pending, the running ordinal matches
-    /// what this install put in place, and the kept copy is still there with a
-    /// matching digest. Offered rather than performed: the application drew a
-    /// frame, so the user is at a window and can decide. The automatic revert
-    /// exists for the user who never got one.
-    UpdateRevertRequested,
-    /// The Install button, or the one to restart into what is installed.
-    /// Resolves the window the way `WindowClose` does: the view has no window
-    /// id to hand, and `iced::window::latest()` is how this application gets
-    /// one.
-    UpdateInstallPressed,
-    /// Install the downloaded build and restart into it.
-    ///
-    /// **The update question is asked by the button, not by a modal; the WORK
-    /// question goes through `guard`.** That split is the point. `guard` only
-    /// prompts `if would_lose_work`, so routing the whole thing through it
-    /// would restart the app under anyone whose document happened to be saved --
-    /// but the consequence of pressing Install is exactly what `guard` is for,
-    /// so `PendingAction::Restart` goes through it and nothing touches the disk
-    /// until the work question is settled.
-    UpdateInstallRequested(iced::window::Id),
-    /// The new build's file is in place, or why it is not. What was done
-    /// meanwhile is asked about next, and then it is started
-    /// (`app/restart.rs`). Carries the window as the request did.
-    UpdateInstalled(iced::window::Id, Result<u64, String>),
-    /// Where the verified payload landed, or why it did not.
-    UpdateDownloaded(Result<std::path::PathBuf, String>),
-    /// The update-check tick, from either surface that carries it.
-    ///
-    /// Two surfaces on purpose: the welcome screen, and Help, because the default is `always` and a switch
-    /// reachable only from a screen the user turned off is not a switch.
-    UpdateCheckSet(bool),
-    /// Open a link in the browser: the release page, from the update
-    /// button. The link is checked against the one page it may be before
-    /// anything is spawned -- see [`crate::links::open_in_browser`].
-    LinkOpened(String),
-    /// The opener ended without opening a link: what the status line says.
-    LinkUnopened(String),
     /// The "show this on startup" tick, which is written through immediately:
     /// a preference that only lands when the dialog is dismissed the right way
     /// is one that silently forgets.
     WelcomeOnStartupSet(bool),
-    /// The title bar was pressed: start moving the window. The bar IS the
-    /// title bar -- the window is undecorated -- so this is what replaces the
-    /// one the compositor would otherwise have drawn.
-    TitleBarDragged,
-    /// Double-click on the title bar, which everywhere means maximise.
-    TitleBarDoubleClicked,
-    WindowMinimise,
-    WindowClose,
-    /// A press on one of the window's resize edges. Undecorated windows get no
-    /// resize border from the compositor, so the application draws its own.
-    ResizeStarted(iced::window::Direction),
-    /// The window manager asked to close. Carries the window, because
-    /// `exit_on_close_request(false)` means nothing closes it but us.
-    CloseRequested(iced::window::Id),
     SpaceMouse(SpaceMouseSetting),
     /// Open or close one block of the properties panel.
     SectionToggled(PanelSection),
     /// Open or close one panel of Preferences. See `app/preferences.rs`.
     PreferencesFolded(crate::app::PreferencesPanel),
-    /// Show or hide the stats readout over the viewport. Collapsed it is one
-    /// icon in the corner; open it is seven lines of numbers.
-    StatsToggled,
-    /// Hand every brick back to the mesh pool and mesh them again, from the
-    /// button on the overflow banner.
-    ///
-    /// **User-pressed and never automatic**, which was the open question and is
-    /// now the answer: it is a synchronous whole-document remesh, and spending
-    /// seconds of one uninvited mid-gesture is a worse surprise than the banner
-    /// it would silence. See [`crate::app::Hani::rebuild_view`].
-    ViewRebuilt,
     /// Choose what a left drag does. Pressing the live tool goes back to
     /// [`crate::app::Tool::Sculpt`], so this covers arming AND disarming and
     /// the cut costs no second variant.
     ToolChanged(Tool),
     /// One of the studio brush controls. See `app/studio.rs`.
-    Studio(StudioMessage),
+    Studio(crate::app::StudioMessage),
     /// One of the form tools' controls. See `app/form.rs`.
-    Form(FormMessage),
+    Form(crate::app::FormMessage),
     /// Shell or extract. See `app/hollow.rs`.
-    Hollow(HollowMessage),
+    Hollow(crate::app::HollowMessage),
     /// Twist, bend or taper. See `app/deform.rs`.
-    Deform(DeformMessage),
+    Deform(crate::app::DeformMessage),
     /// Smooth the whole body in hand. See `app/smooth_body.rs`.
-    SmoothBody(SmoothBodyMessage),
+    SmoothBody(crate::app::SmoothBodyMessage),
     /// The reference pictures and the floor. See `app/references.rs`.
-    Reference(ReferenceMessage),
+    Reference(crate::app::ReferenceMessage),
     /// Save, Save as new or Revert the brush in hand. See `app/keeping.rs`.
     Keep(KeepMessage),
     /// How big the interface is drawn. See `app/ui_scale.rs`.
@@ -1804,87 +386,55 @@ pub enum Message {
     /// How wide the dock is. See `app/dock_width.rs`.
     DockWidth(DockWidthMessage),
     /// Which way up an insert goes on. See `app/insert_turn.rs`.
-    Turn(TurnMessage),
+    Turn(crate::app::TurnMessage),
     /// The revolve's axis up or away. See `app/revolve.rs`.
-    Revolve(RevolveMessage),
+    Revolve(crate::app::RevolveMessage),
     /// One of the controls of the brushes that add. See `app/adding.rs`.
-    Add(AddMessage),
+    Add(crate::app::AddMessage),
     /// An insert brush's models: one chosen, added, taken out, renamed, or
     /// a new insert brush. See `app/insert_brushes.rs`.
-    Models(ModelsMessage),
+    Models(crate::app::ModelsMessage),
     /// A vector displacement map asked for, taken in, or the maps read
     /// again. See `app/maps.rs`.
-    Maps(MapsMessage),
+    Maps(crate::app::MapsMessage),
     /// The workbench: onto it, a fresh piece, or back. See
     /// `app/workbench.rs`.
-    Workbench(WorkbenchMessage),
+    Workbench(crate::app::WorkbenchMessage),
     /// The measure: begin one, or clear what was measured. View state: it
     /// changes no voxel and is not saved. See `app/measure.rs`.
-    Measure(MeasureMessage),
+    Measure(crate::app::MeasureMessage),
     /// How many texels on a side a baked texture is: 1024, 2048 or 4096. A
     /// setting of the application, like the export detail.
     TextureSizeChanged(u32),
-    /// Draw paint as its own colour with no light on it, or lit like the
-    /// clay. View state: a painter has to be able to see the colour laid
-    /// without the viewport's light on top.
-    FlatPaintToggled,
-    /// Draw paint, or bare clay.
-    ///
-    /// View state on the mask toggle's terms: it changes no paint, dirties no
-    /// brick and does not dirty the document. See
-    /// [`hani_gpu::Uniforms::paint_shown`].
-    ShowPaintToggled,
-    /// Draw creases darker and edges lighter than the light alone draws them,
-    /// or stop.
-    ///
-    /// View state like the two toggles above, with one difference the handler
-    /// has to honour: the signal is carried by the mesh, so switching it ON
-    /// remeshes every body with it and switching it OFF remeshes without. It
-    /// changes no voxel and does not dirty the document.
-    ShowCavityToggled,
     /// Change the key the next parting uses. It changes no voxel.
     KeySettingChanged(KeySetting),
     /// The overhang view's switch and its one setting.
-    Overhang(OverhangMessage),
+    Overhang(crate::app::OverhangMessage),
     /// The colour brush's panel.
-    Painting(PaintingMessage),
+    Painting(crate::app::PaintingMessage),
     /// The active body's layers of paint. See `app/layers.rs`.
-    Layers(LayersMessage),
+    Layers(crate::app::LayersMessage),
     /// The racks of paints. See `app/rack.rs`.
-    Rack(RackMessage),
-    Designer(DesignerMessage),
+    Rack(crate::app::RackMessage),
+    Designer(crate::app::DesignerMessage),
     Cores(CoresMessage),
     /// The memory ceiling, in Preferences. See `app/ceiling.rs`.
     Ceiling(CeilingMessage),
     /// The window moved, resized or come up. See `app/window_place.rs`.
-    Window(WindowMessage),
+    Window(crate::app::WindowMessage),
     /// How the view is turned and zoomed by hand. See `app/navigation.rs`.
     Navigation(NavigationMessage),
     /// When the crash net is written. See `app/autosave.rs`.
     Autosave(AutosaveMessage),
-    Ring(RingMessage),
+    Ring(crate::app::RingMessage),
     /// The sketch. See `app/sketching.rs`.
-    Sketch(SketchMessage),
+    Sketch(crate::app::SketchMessage),
     /// The airbrush. See `app/airbrush.rs`.
-    Airbrush(AirbrushMessage),
+    Airbrush(crate::app::AirbrushMessage),
     /// The one-click coats. See `app/coats.rs`.
-    Coats(CoatsMessage),
+    Coats(crate::app::CoatsMessage),
     /// The Decal touch. See `app/decal.rs`.
-    Decal(DecalMessage),
-    /// How the paint brush touches the model: loaded, nearly dry, or a
-    /// sponge. A setting of the brush, not of the document.
-    PaintTouchChosen(PaintTouch),
-    /// One of the settings of the drybrush or the sponge.
-    PaintTouchChanged(TouchSetting),
-    /// Put the camera back on the active body, keeping the angles.
-    ///
-    /// The recovery half of a free camera. A camera that can go anywhere can
-    /// end up anywhere, and the answer is one keystroke back rather than a
-    /// fence around where it may go.
-    CameraFramedOnActive,
-    /// The radius, the strength or the flat middle was let go of, or entered:
-    /// it is kept for the next run (`app/tool_own/between_runs.rs`).
-    ToolNumberReleased,
+    Decal(crate::app::DecalMessage),
     /// The bodies and their rows. See `app/outliner.rs`.
     Outliner(crate::app::OutlinerMessage),
     /// The hierarchy's three view buttons. See `app/explode.rs`.
@@ -1903,4 +453,31 @@ pub enum Message {
     FitTest(crate::app::FitTestMessage),
     /// The voxel size and the size of the print. See `app/working_size.rs`.
     Size(crate::app::SizeMessage),
+    /// The brush's kind, its numbers and its pattern. See `app/brush_setup.rs`.
+    Brush(crate::app::BrushMessage),
+    /// The number keys and the brushes on them. See `app/keys.rs`.
+    Keys(crate::app::KeysMessage),
+    /// The workspaces and the tabs of the dock. See `app/workspace.rs`.
+    Workspace(crate::app::WorkspaceMessage),
+    /// A button of the pen or of the tablet, pressed, or set. See
+    /// `app/pen_buttons.rs`.
+    PenButton(crate::app::PenButtonMessage),
+    /// What the view shows, and what it is framed on. See `app/camera_ops.rs`.
+    View(crate::app::ViewMessage),
+    /// The model turned from the cube's menu, or on the import's prompt. See
+    /// `app/camera_ops.rs`.
+    Orient(crate::app::OrientMessage),
+    /// How the paint brush touches the model. See `app/painting.rs`.
+    PaintTouch(crate::app::PaintTouchMessage),
+    /// The bug report, and the diagnostics copied. See `app/diagnostics.rs`.
+    BugReport(crate::app::BugReportMessage),
+    /// A link opened in the browser. See `app/help.rs`.
+    Link(crate::app::LinkMessage),
+    /// An update: looked for, downloaded, installed. See `app/updating.rs`.
+    Update(crate::app::UpdateMessage),
+    /// The bar, the buttons and the edges of the window, and its close. See
+    /// `app/title_bar.rs`.
+    TitleBar(crate::app::TitleBarMessage),
+    /// A number's field and its slider. See `app/flush.rs`.
+    Field(crate::app::FieldMessage),
 }

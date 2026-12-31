@@ -56,7 +56,7 @@
 //! What is typed is held as a draft of that field ([`drafts`]) until it is
 //! submitted with enter; a submit that does not read as a number drops the
 //! draft and leaves the value where it was. Both the slider and a submit
-//! send [`Message::FieldSet`], which clears the draft before the message it
+//! send [`FieldMessage::Set`], which clears the draft before the message it
 //! carries is acted on, and a number changed by any other road has no
 //! draft, so none outlives the value it was typed against. `Hani::update`
 //! unwraps that message first, before any of the guards that look at what a
@@ -65,9 +65,9 @@
 //!
 //! A number given an [`Number::on_release`] (one undo entry for a drag, or
 //! one write of a settings file) ends the same way whether it was dragged
-//! or typed (issue 425). `FieldSet` says what its change owes ([`Release`]):
+//! or typed (issue 425). `FieldMessage::Set` says what its change owes ([`Release`]):
 //! a step of the slider leaves the release owed until the slider is let go
-//! ([`Message::FieldReleased`]), and a value entered in the field is let go
+//! ([`FieldMessage::Released`]), and a value entered in the field is let go
 //! of at once, after it is set. The Up and Down keys over a slider, and
 //! Ctrl and the wheel, step it with no release, so what a number owes is
 //! paid as well by the next thing done that is not that number's (done by
@@ -95,6 +95,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length};
 
+use crate::app::FieldMessage;
 use crate::icon::{self, IconName};
 use crate::message::Message;
 use crate::theme;
@@ -1159,7 +1160,7 @@ impl Number<'_> {
         self.greyed.is_some()
     }
 
-    /// The name its draft is kept under (`Message::FieldEdited`).
+    /// The name its draft is kept under (`FieldMessage::Edited`).
     pub fn key(&self) -> &'static str {
         self.field.name
     }
@@ -1168,7 +1169,7 @@ impl Number<'_> {
     #[cfg(test)]
     pub(crate) fn typing(&self, typed: &str) -> Message {
         let typed = Draft { typed: typed.to_string(), over: self.value };
-        Message::FieldEdited(self.field, typed)
+        Message::Field(FieldMessage::Edited(self.field, typed))
     }
 
     /// What pressing enter in the field sends: what is typed, held to the
@@ -1200,14 +1201,18 @@ fn entered(
     on_release: Option<&Message>,
 ) -> Message {
     let Some(typed) = typed else {
-        return Message::FieldSet(field, Box::new(Message::FieldDropped(field)), Release::Nothing);
+        return Message::Field(FieldMessage::Set(
+            field,
+            Box::new(Message::Field(FieldMessage::Dropped(field))),
+            Release::Nothing,
+        ));
     };
     let release = match on_release {
         Some(released) => Release::Now(Box::new(released.clone())),
         None => Release::Nothing,
     };
     let carried = on_change(spec.held(typed));
-    Message::FieldSet(field, Box::new(carried), release)
+    Message::Field(FieldMessage::Set(field, Box::new(carried), release))
 }
 
 /// A number as it was made an element: its draft key, its spec, whether it
@@ -1309,8 +1314,9 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             let held = draft.map(str::to_string);
             let release = on_release.clone();
             let on_change = Rc::clone(&on_change);
-            let field =
-                field.on_input(move |typed| Message::FieldEdited(at, Draft { typed, over: value }));
+            let field = field.on_input(move |typed| {
+                Message::Field(FieldMessage::Edited(at, Draft { typed, over: value }))
+            });
             entry::Entry::new(field, at, held, move |typed| {
                 let typed = typed.and_then(|typed| parse_number(typed, unit));
                 entered(at, typed, &spec, &*on_change, release.as_ref())
@@ -1346,12 +1352,12 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
                 None => Release::Nothing,
             };
             let mut slide = slider(range, value, move |moved| {
-                Message::FieldSet(at, Box::new(on_change(moved)), owed())
+                Message::Field(FieldMessage::Set(at, Box::new(on_change(moved)), owed()))
             })
             .step(spec.by())
             .width(length);
             if held {
-                slide = slide.on_release(Message::FieldReleased(at));
+                slide = slide.on_release(Message::Field(FieldMessage::Released(at)));
             }
             slide.into()
         };
@@ -1431,7 +1437,7 @@ pub fn parse_number(typed: &str, unit: Unit) -> Option<f32> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::app::MaskMessage;
+    use crate::app::{BrushMessage, MaskMessage};
     use proptest::prelude::*;
 
     /// Every number any test draws reads back as the value it stands for,
@@ -2113,21 +2119,31 @@ pub(crate) mod tests {
     fn a_typed_number_is_what_the_slider_would_send() {
         let spec = Spec::millimetres(0.5..=20.0);
         let carried = |drafts: &Drafts| {
-            let number = number(drafts, "k", "Radius", 1.0, spec, Message::BrushRadiusChanged);
+            let number = number(drafts, "k", "Radius", 1.0, spec, |value| {
+                Message::Brush(BrushMessage::Radius(value))
+            });
             match number.submitted() {
-                Message::FieldSet(_, carried, Release::Nothing) => format!("{carried:?}"),
+                Message::Field(FieldMessage::Set(_, carried, Release::Nothing)) => {
+                    format!("{carried:?}")
+                }
                 other => panic!("not a FieldSet under its own key, owing nothing: {other:?}"),
             }
         };
         let mut drafts = Drafts::default();
-        assert_eq!(carried(&drafts), format!("{:?}", Message::FieldDropped("k".into())));
+        assert_eq!(
+            carried(&drafts),
+            format!("{:?}", Message::Field(FieldMessage::Dropped("k".into())))
+        );
         drafts.typed("k".into(), Draft { typed: "4.5 mm".into(), over: 1.0 });
-        assert_eq!(carried(&drafts), format!("{:?}", Message::BrushRadiusChanged(4.5)));
+        assert_eq!(carried(&drafts), format!("{:?}", Message::Brush(BrushMessage::Radius(4.5))));
         drafts.typed("k".into(), Draft { typed: "400".into(), over: 1.0 });
-        assert_eq!(carried(&drafts), format!("{:?}", Message::BrushRadiusChanged(20.0)));
+        assert_eq!(carried(&drafts), format!("{:?}", Message::Brush(BrushMessage::Radius(20.0))));
         for refused in ["big", "12 cm", "4,5"] {
             drafts.typed("k".into(), Draft { typed: refused.into(), over: 1.0 });
-            assert_eq!(carried(&drafts), format!("{:?}", Message::FieldDropped("k".into())));
+            assert_eq!(
+                carried(&drafts),
+                format!("{:?}", Message::Field(FieldMessage::Dropped("k".into())))
+            );
         }
     }
 
@@ -2143,7 +2159,7 @@ pub(crate) mod tests {
             })
             .on_release(Message::Mask(MaskMessage::AmountReleased));
             match number.submitted() {
-                Message::FieldSet(_, carried, release) => {
+                Message::Field(FieldMessage::Set(_, carried, release)) => {
                     let release = match release {
                         Release::Nothing => None,
                         Release::Now(released) => Some(format!("{released:?}")),
@@ -2164,7 +2180,10 @@ pub(crate) mod tests {
             )
         );
         drafts.typed("k".into(), Draft { typed: "none".into(), over: 0.0 });
-        assert_eq!(released(&drafts), (format!("{:?}", Message::FieldDropped("k".into())), None));
+        assert_eq!(
+            released(&drafts),
+            (format!("{:?}", Message::Field(FieldMessage::Dropped("k".into()))), None)
+        );
     }
 
     proptest! {

@@ -14,7 +14,7 @@
 
 use super::test_support::{SIZE, app, painted, press, release, update};
 use super::*;
-use crate::message::{CoatsMessage, DesignerMessage, PaintTouch, RackMessage};
+use crate::app::decal::DecalPick;
 use crate::paint_index::{self, Kind};
 use glam::IVec3;
 use hani_core::paint::Finish;
@@ -28,14 +28,14 @@ const CENTRE: Vector = Vector { x: SIZE.x / 2.0, y: SIZE.y / 2.0 };
 /// varnish put on the rack and taken up from it.
 fn varnish_in_hand() -> Hani {
     let mut app = app();
-    update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-    update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Paint));
-    update(&mut app, Message::Painting(crate::message::PaintingMessage::Colour([170, 40, 35])));
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+    update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(crate::app::Workspace::Paint)));
+    update(&mut app, Message::Painting(crate::app::PaintingMessage::Colour([170, 40, 35])));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
     press(&mut app, CENTRE);
     release(&mut app);
     assert!(!app.doc.active_volume().paint().is_empty(), "the red coat laid nothing");
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Loaded)));
     let gloss = paint_index::index()
         .iter()
         .position(|paint| paint.brand == "AKRC" && paint.name == "Gloss Varnish")
@@ -105,7 +105,7 @@ fn a_varnish_from_the_rack_is_brushed_on_clear_and_glossy() {
 fn a_varnish_is_sprayed_and_poured_as_a_finish() {
     for touch in [PaintTouch::Airbrush, PaintTouch::Fill] {
         let mut app = varnish_in_hand();
-        update(&mut app, Message::PaintTouchChosen(touch));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(touch)));
         let layers = app.doc.active_volume().layers();
         assert_eq!(layers.metas()[layers.active()].blend, Blend::Varnish, "{touch:?} left it");
         press(&mut app, CENTRE);
@@ -212,8 +212,8 @@ fn a_varnish_taken_up_while_erasing_leaves_the_layer() {
     press(&mut app, CENTRE);
     release(&mut app);
     // Back on the red, erasing.
-    update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
-    let erase = crate::message::PaintingMessage::Mode(crate::message::PaintMode::Erase);
+    update(&mut app, Message::Layers(crate::app::LayersMessage::Chosen(0)));
+    let erase = crate::app::PaintingMessage::Mode(crate::app::PaintMode::Erase);
     update(&mut app, Message::Painting(erase));
     let before = active_layer(&app);
     let red: u32 = painted(&app).iter().map(|rgba| u32::from(rgba[3])).sum();
@@ -235,7 +235,6 @@ fn a_varnish_taken_up_while_erasing_leaves_the_layer() {
 /// in hand says it is a varnish.
 #[test]
 fn a_colour_chosen_by_any_road_leaves_the_varnish() {
-    use crate::message::PaintingMessage;
     type Road<'a> = (&'a str, &'a dyn Fn(&mut Hani));
     let roads: [Road; 3] = [
         ("the hex", &|app: &mut Hani| {
@@ -270,10 +269,10 @@ fn a_colour_chosen_by_any_road_leaves_the_varnish() {
     }
     // A touch keeps the varnish in hand, and says so.
     let mut app = varnish_in_hand();
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Sponge)));
     assert_eq!(active_layer(&app).0, Blend::Varnish);
     assert!(app.lays_a_finish());
-    drop(app.library(crate::message::Workspace::Paint));
+    drop(app.library(crate::app::Workspace::Paint));
 }
 
 /// A second varnish taken up over the first goes on the same layer, which
@@ -312,9 +311,9 @@ fn stamp_hazard(app: &mut Hani) {
 
 /// The same with the button still down.
 fn drag_hazard(app: &mut Hani) {
-    use crate::message::{DecalMessage, DecalPick, PointerButton, PointerEvent};
+    use crate::message::{PointerButton, PointerEvent};
     use hani_core::paint::decal::BuiltInPicture;
-    update(app, Message::PaintTouchChosen(PaintTouch::Decal));
+    update(app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Decal)));
     update(app, Message::Decal(DecalMessage::Chosen(DecalPick::BuiltIn(BuiltInPicture::Hazard))));
     assert!(app.painting.decal.as_stamp, "the Hazard picture is a stamp");
     let pressed =
@@ -367,7 +366,7 @@ fn a_decal_is_drawn_as_it_will_be_laid() {
     for finish in [false, true] {
         let mut app = varnish_in_hand();
         if !finish {
-            let red = crate::message::PaintingMessage::Colour([170, 40, 35]);
+            let red = crate::app::PaintingMessage::Colour([170, 40, 35]);
             update(&mut app, Message::Painting(red));
         }
         drag_hazard(&mut app);
@@ -409,7 +408,7 @@ fn strongest_drawn(app: &mut Hani, protection: u8) -> f32 {
 #[test]
 fn the_fills_likeness_says_what_it_is_on_a_varnish_layer() {
     let mut app = varnish_in_hand();
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
     let tips = crate::ui::tips_drawn_by(|| {
         drop(app.fill_likeness(iced::widget::Column::new()));
     });
@@ -422,7 +421,7 @@ fn the_fills_likeness_says_what_it_is_on_a_varnish_layer() {
 #[test]
 fn a_stamp_after_a_paint_is_that_paint_on_a_decal_layer() {
     let mut app = varnish_in_hand();
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Decal));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Decal)));
     let blue = paint_index::index()
         .iter()
         .position(|paint| paint.kind == Kind::Paint && paint.rgb[2] > 150 && paint.rgb[0] < 60)
@@ -454,7 +453,7 @@ fn the_eyedropper_over_a_varnish_takes_the_colour_under_it() {
     let mut app = varnish_in_hand();
     press(&mut app, CENTRE);
     release(&mut app);
-    update(&mut app, Message::Painting(crate::message::PaintingMessage::PickArmed));
+    update(&mut app, Message::Painting(crate::app::PaintingMessage::PickArmed));
     press(&mut app, CENTRE);
     release(&mut app);
     assert_eq!(app.painting.colour, [170, 40, 35]);
@@ -470,11 +469,10 @@ fn the_eyedropper_over_a_varnish_takes_the_colour_under_it() {
 /// when Paint is chosen.
 #[test]
 fn a_varnish_taken_up_while_erasing_is_in_hand_for_paint() {
-    use crate::message::{PaintMode, PaintingMessage};
     let mut app = varnish_in_hand();
     press(&mut app, CENTRE);
     release(&mut app);
-    update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
+    update(&mut app, Message::Layers(crate::app::LayersMessage::Chosen(0)));
     update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Erase)));
     let red = painted(&app);
     let matte = paint_index::index()
@@ -490,12 +488,12 @@ fn a_varnish_taken_up_while_erasing_is_in_hand_for_paint() {
     press(&mut app, CENTRE);
     release(&mut app);
     assert!(painted(&app).iter().all(|rgba| Finish::held(*rgba) == Some(Finish::Matte)));
-    update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
+    update(&mut app, Message::Layers(crate::app::LayersMessage::Chosen(0)));
     assert!(painted(&app) == red, "a stroke laid on the red");
 
     // A colour, while erasing on a Varnish layer, then Paint.
     let top = app.doc.active_volume().layers().len() - 1;
-    update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(top)));
+    update(&mut app, Message::Layers(crate::app::LayersMessage::Chosen(top)));
     update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Erase)));
     update(&mut app, Message::Painting(PaintingMessage::Colour([10, 120, 40])));
     update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Paint)));
@@ -512,7 +510,7 @@ fn a_refused_merge_says_why_and_writes_no_undo() {
     release(&mut app);
     let revision = app.history.revision();
     let len = app.doc.active_volume().layers().len();
-    update(&mut app, Message::Layers(crate::message::LayersMessage::MergedDown(len - 1)));
+    update(&mut app, Message::Layers(crate::app::LayersMessage::MergedDown(len - 1)));
     assert_eq!(app.history.revision(), revision, "a refused merge wrote an undo entry");
     assert_eq!(app.doc.active_volume().layers().len(), len);
     assert!(app.status.contains("varnish"), "{}", app.status);
@@ -526,7 +524,6 @@ fn a_refused_merge_says_why_and_writes_no_undo() {
 /// be; after the redo the Varnish layer is back, with the varnish in hand.
 #[test]
 fn an_undo_and_a_redo_put_the_varnish_in_hand_right() {
-    use crate::message::{PaintMode, PaintingMessage};
     let mut app = varnish_in_hand();
     assert_eq!(active_layer(&app).0, Blend::Varnish);
     assert!(app.painting.varnish);
@@ -555,7 +552,7 @@ fn an_undo_and_a_redo_put_the_varnish_in_hand_right() {
 fn a_soft_edge_of_gloss_over_matte_is_never_satin() {
     let mut app = varnish_in_hand();
     update(&mut app, Message::Coats(CoatsMessage::Varnish(Finish::Matte)));
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
     press(&mut app, CENTRE);
     release(&mut app);
     let count = |app: &Hani, finish: Finish| {
@@ -565,7 +562,7 @@ fn a_soft_edge_of_gloss_over_matte_is_never_satin() {
     assert!(matte > 500 && matte == painted(&app).len(), "the matte coat laid {matte}");
 
     update(&mut app, Message::Coats(CoatsMessage::Varnish(Finish::Gloss)));
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Loaded)));
     press(&mut app, CENTRE);
     for step in [20.0, 40.0, 20.0, 0.0] {
         app.on_pointer(crate::message::PointerEvent::Moved {
@@ -580,7 +577,7 @@ fn a_soft_edge_of_gloss_over_matte_is_never_satin() {
     assert_eq!(gloss + matte, painted(&app).len());
 
     update(&mut app, Message::Coats(CoatsMessage::Varnish(Finish::Satin)));
-    update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+    update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Fill)));
     press(&mut app, CENTRE);
     release(&mut app);
     // A few voxels of gloss a layer under the surface, under matte at the

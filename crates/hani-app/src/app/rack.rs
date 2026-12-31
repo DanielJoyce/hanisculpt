@@ -38,8 +38,9 @@ use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use super::status::Status;
+use crate::app::{DesignerMessage, PaintMode, PaintTouch};
 use crate::icon;
-use crate::message::{DesignerMessage, Message, PaintMode, PaintTouch, RackMessage, SearchBy};
+use crate::message::Message;
 use crate::paint_index::{self, Filter, Kind};
 use crate::theme;
 use hani_core::paint::Finish;
@@ -663,6 +664,44 @@ fn swatch(rgb: [u8; 3]) -> iced::Color {
     iced::Color::from_rgb8(rgb[0], rgb[1], rgb[2])
 }
 
+/// How the paint index is being searched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchBy {
+    /// By the words of a name, a brand, a line or a code.
+    #[default]
+    Name,
+    /// By the paints nearest the colour in hand.
+    Colour,
+}
+
+/// A change to the racks of paints, or to the search that fills them. A
+/// paint is named by its place on the rack in hand, or in the index.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RackMessage {
+    /// Take this rack in hand.
+    Chosen(usize),
+    New,
+    Duplicated,
+    Deleted,
+    Renamed(String),
+    /// Take this paint of the rack into the brush.
+    Picked(usize),
+    Raised(usize),
+    Lowered(usize),
+    Removed(usize),
+    /// Open the index search, or shut it.
+    Searching,
+    Query(String),
+    By(SearchBy),
+    KindFilter(Option<crate::paint_index::Kind>),
+    BrandFilter(Option<&'static str>),
+    /// Take a paint of the index into the brush, without putting it on
+    /// the rack.
+    Tried(usize),
+    /// Put a paint of the index on the rack.
+    Added(usize),
+}
+
 impl Hani {
     pub(super) fn rack_changed(&mut self, message: RackMessage) {
         let state = &mut self.painting.rack;
@@ -1183,6 +1222,10 @@ mod file_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{
+        BrushMessage, KeysMessage, LayersMessage, PaintTouchMessage, PaintingMessage,
+        WorkspaceMessage,
+    };
     use proptest::prelude::*;
 
     fn update(app: &mut Hani, message: Message) {
@@ -1205,8 +1248,11 @@ mod tests {
     }
 
     fn set_up(mut app: Hani) -> Hani {
-        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
-        update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Paint));
+        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
+        update(
+            &mut app,
+            Message::Workspace(WorkspaceMessage::Chosen(crate::app::Workspace::Paint)),
+        );
         app
     }
 
@@ -1291,7 +1337,7 @@ mod tests {
     fn a_paint_chosen_takes_its_colour_and_its_kind_suits_the_layer() {
         let mut app = app_on_a_small_ball();
         let starter = Rack::starter();
-        update(&mut app, Message::LibraryKey(2));
+        update(&mut app, Message::Keys(KeysMessage::Library(2)));
         assert_eq!(
             app.painting.colour, starter.paints[2].rgb,
             "key 3 did not pick the third paint"
@@ -1310,7 +1356,7 @@ mod tests {
         rack(&mut app, RackMessage::Picked(0));
         assert_eq!(blend(&app), hani_core::paint::layers::Blend::Normal);
         // Painted, a wash makes a layer of its own over it.
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Coated));
         rack(&mut app, RackMessage::Picked(wash));
         let names: Vec<String> =
             app.doc.active_volume().layers().metas().into_iter().map(|meta| meta.name).collect();
@@ -1339,7 +1385,7 @@ mod tests {
         rack(&mut app, RackMessage::Picked(at(Kind::Contrast)));
         assert_eq!(app.catch.kind, PaintTouch::Contrast);
         assert_eq!(active(&app).blend, Blend::Contrast);
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Drybrush)));
         assert_eq!(app.catch.kind, PaintTouch::Drybrush);
         assert_eq!(active(&app).blend, Blend::Normal, "a drybrush stayed on the contrast's layer");
         rack(&mut app, RackMessage::Picked(at(Kind::Wash)));
@@ -1347,7 +1393,7 @@ mod tests {
         rack(&mut app, RackMessage::Picked(at(Kind::Paint)));
         assert_eq!(app.catch.kind, PaintTouch::Loaded, "a plain paint kept the wash's touch");
         // Smooth lays no paint, so a paint taken up is not left unlaid.
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Smooth));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Smooth)));
         rack(&mut app, RackMessage::Picked(at(Kind::Paint)));
         assert_eq!(app.catch.kind, PaintTouch::Loaded, "a paint taken up kept Smooth");
         rack(&mut app, RackMessage::Picked(at(Kind::Metallic)));
@@ -1363,7 +1409,6 @@ mod tests {
     /// Contrast unlit with a contrast paint in hand.
     #[test]
     fn the_touch_lit_is_what_the_paint_in_hand_does() {
-        use crate::message::{LayersMessage, PaintMode, PaintingMessage};
         use hani_core::paint::layers::Blend;
         let starter = Rack::starter();
         let at = |kind| {
@@ -1422,7 +1467,7 @@ mod tests {
         // A touch that is not one of the three is lit whatever the layer.
         let mut app = app_on_a_small_ball();
         rack(&mut app, RackMessage::Picked(at(Kind::Contrast)));
-        update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
+        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Sponge)));
         update(&mut app, Message::Layers(LayersMessage::Chosen(0)));
         assert_eq!(app.touch_in_hand(), PaintTouch::Sponge);
     }
@@ -1462,7 +1507,7 @@ mod tests {
         rack(&mut app, RackMessage::Added(black));
         rack(&mut app, RackMessage::Added(black));
         assert_eq!(app.painting.rack.rack().paints.len(), 1, "a paint went on twice");
-        update(&mut app, Message::Painting(crate::message::PaintingMessage::Colour([10, 200, 30])));
+        update(&mut app, Message::Painting(crate::app::PaintingMessage::Colour([10, 200, 30])));
         let design = |app: &mut Hani, message| update(app, Message::Designer(message));
         design(&mut app, DesignerMessage::New);
         design(&mut app, DesignerMessage::Save);

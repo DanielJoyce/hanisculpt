@@ -11,8 +11,8 @@ use super::super::test_support::{
     update, with_ceiling,
 };
 use super::*;
-use crate::app::OutlinerMessage;
-use crate::message::{AddMessage, Message, ModelsMessage, PointerButton, PointerEvent, Workspace};
+use crate::app::{AddMessage, ModelsMessage, OutlinerMessage, Workspace, WorkspaceMessage};
+use crate::message::{Message, PointerButton, PointerEvent};
 
 /// A new insert brush in hand with a gear in it.
 fn with_a_gear(name: &str) -> Hani {
@@ -20,7 +20,7 @@ fn with_a_gear(name: &str) -> Hani {
     let gear = models::keep(name, gear.as_bytes(), "obj").expect("kept");
     let mut app = app_of_its_own();
     app.page = None;
-    update(&mut app, Message::Studio(crate::message::StudioMessage::PresetNamed(name.to_string())));
+    update(&mut app, Message::Studio(crate::app::StudioMessage::PresetNamed(name.to_string())));
     update(&mut app, Message::Models(ModelsMessage::NewBrush));
     update(&mut app, Message::Models(ModelsMessage::FileTaken(Some(Ok(gear)))));
     assert_eq!(app.inserts.what, Some(Insert::Model(gear)), "{}", app.status);
@@ -179,9 +179,10 @@ fn a_stroke_made_meanwhile_is_kept() {
 #[test]
 fn a_model_nobody_waits_for_is_joined_as_it_lands() {
     let away = Message::Add(AddMessage::Chosen(None));
-    for (what, message) in
-        [("put away", away), ("Transform", Message::WorkspaceChosen(Workspace::Transform))]
-    {
+    for (what, message) in [
+        ("put away", away),
+        ("Transform", Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform))),
+    ] {
         let mut app = with_a_gear(&format!("Gear, {what}"));
         dragged_out(&mut app, 40.0);
         let (rows, bare) = (app.doc.node_count(), solid_voxels(&app));
@@ -345,7 +346,7 @@ fn a_model_there_is_no_longer_room_for_is_not_set_down() {
     for workspace in [Workspace::Sculpt, Workspace::Transform] {
         let mut app = with_a_gear(&format!("Gear with no room in {workspace:?}"));
         let gear = app.inserts.what;
-        update(&mut app, Message::WorkspaceChosen(workspace));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
         update(&mut app, Message::Add(AddMessage::Chosen(gear)));
         dragged_out(&mut app, 40.0);
         let before = (app.doc.node_count(), app.charged());

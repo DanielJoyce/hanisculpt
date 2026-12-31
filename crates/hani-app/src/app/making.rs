@@ -41,7 +41,8 @@ use super::maps::MapName;
 use super::models::{self, Asking, Fineness, Model, Ready};
 use super::status::Status;
 use super::{Hani, long_work};
-use crate::message::{AddMessage, Message, ModelsMessage};
+use crate::app::{AddMessage, ModelsMessage};
+use crate::message::Message;
 
 /// The models being made ready, and those that wait to be.
 pub(super) struct Makings {

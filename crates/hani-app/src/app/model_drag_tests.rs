@@ -13,7 +13,6 @@ use iced::Vector;
 use super::adding::Insert;
 use super::test_support::*;
 use super::*;
-use crate::message::{AddMessage, Workspace};
 
 /// What the ceiling has over what the document is charged here. As much as
 /// makes the largest insert half as wide again as the least there is, so that
@@ -27,7 +26,7 @@ const ROOM: u64 = 2 << 30;
 /// back.
 fn dragged_far_a_model_is_held_and_set_down(workspace: Workspace) {
     let mut app = app_of_its_own();
-    update(&mut app, Message::WorkspaceChosen(workspace));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
     update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
     let gear = models::tests::gear_obj(12, 9.0, 12.0, 4.0);
     let gear = models::keep("Gear dragged far", gear.as_bytes(), "obj").expect("kept");
@@ -91,7 +90,7 @@ fn a_model_dragged_far_in_transform_is_held_at_the_largest() {
 fn an_insert_whose_copies_pass_the_ceiling_is_not_set_down() {
     for workspace in [Workspace::Sculpt, Workspace::Transform] {
         let mut app = app_of_its_own();
-        update(&mut app, Message::WorkspaceChosen(workspace));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
         update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
         let ball = Insert::Shape(hani_core::solid::Form::Ball);
         update(&mut app, Message::Add(AddMessage::Chosen(Some(ball))));

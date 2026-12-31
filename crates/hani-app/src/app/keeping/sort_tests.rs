@@ -12,8 +12,7 @@ use proptest::prelude::*;
 use super::super::maps::{self, MapOf};
 use super::super::test_support::app_of_its_own;
 use super::*;
-use crate::app::Insert;
-use crate::message::{AddMessage, Rail, StudioMessage, Workspace};
+use crate::app::{AddMessage, Insert, Rail, WorkspaceMessage};
 use hani_core::brush::compound::Actions;
 use hani_core::solid::Form;
 
@@ -65,7 +64,7 @@ fn change(app: &mut Hani) {
 fn a_part_placed_in_transform_is_not_saved_over_draw() {
     let mut app = app();
     let draw = kept(&app, "Draw");
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::RailChosen(Rail::Place));
     assert!(app.inserting(), "Place took nothing up");
     // What the bar's Save and Revert are pressable by.
@@ -79,7 +78,7 @@ fn a_part_placed_in_transform_is_not_saved_over_draw() {
     assert_eq!(kept(&app, "Draw"), draw, "Draw is not what it was");
     assert!(!written(&app, "Draw"), "Draw was written over");
     // And Draw, taken up in Sculpt, draws.
-    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
     choose(&mut app, "Draw");
     assert!(!app.inserting(), "Draw adds");
 }
@@ -89,7 +88,7 @@ fn a_part_placed_in_transform_is_not_saved_over_draw() {
 #[test]
 fn a_part_placed_in_transform_is_kept_by_save_as_new() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::RailChosen(Rail::Place));
     update(&mut app, Message::Keep(KeepMessage::SaveAsOpened));
     update(&mut app, Message::Keep(KeepMessage::SaveAsNamed("My ball".to_string())));
@@ -115,7 +114,7 @@ fn a_part_taken_up_over_a_brush_is_not_saved_over_it() {
         let mut app = app();
         let before = kept(&app, name);
         choose(&mut app, name);
-        update(&mut app, Message::WorkspaceChosen(workspace));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
         update(&mut app, part);
         assert!(app.inserting(), "{name}: no part in hand");
         assert!(app.changed_from().is_none(), "{name}: Save offered over it");
@@ -149,7 +148,7 @@ fn a_brush_on_the_field_is_not_saved_over_an_insert_brush() {
 fn an_insert_brush_changed_is_saved_over_itself() {
     for workspace in [Workspace::Sculpt, Workspace::Transform] {
         let mut app = app();
-        update(&mut app, Message::WorkspaceChosen(workspace));
+        update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
         choose(&mut app, "Simple shapes");
         let lift = app.inserts.lift;
         update(&mut app, Message::Add(AddMessage::LiftChanged(lift + 0.25)));
@@ -286,7 +285,7 @@ fn revert_takes_up_the_brush_a_part_was_taken_up_over() {
 #[test]
 fn save_as_new_names_a_part_for_itself() {
     let mut app = app();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     update(&mut app, Message::RailChosen(Rail::Place));
     assert_eq!(app.inserts.what, Some(Insert::Shape(Form::Ball)));
     update(&mut app, Message::Keep(KeepMessage::SaveAsOpened));
@@ -443,7 +442,7 @@ proptest! {
                     Message::Studio(StudioMessage::PresetChosen(at(&app, ADDERS[which])))
                 }
                 Step::Part(which) => Message::Add(AddMessage::Chosen(parts[which])),
-                Step::Workspace(workspace) => Message::WorkspaceChosen(workspace),
+                Step::Workspace(workspace) => Message::Workspace(WorkspaceMessage::Chosen(workspace)),
                 Step::Rail(rail) => Message::RailChosen(rail),
                 Step::Change => {
                     change(&mut app);

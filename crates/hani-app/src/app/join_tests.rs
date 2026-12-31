@@ -22,7 +22,8 @@ use hani_core::solid::{Form, Placed};
 
 use super::Hani;
 use super::adding::Insert;
-use crate::message::{AddMessage, Message, PointerButton, PointerEvent};
+use crate::app::AddMessage;
+use crate::message::{Message, PointerButton, PointerEvent};
 
 const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
 

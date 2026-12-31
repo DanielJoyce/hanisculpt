@@ -10,11 +10,13 @@
 use super::super::row_tests::{CENTRE, drag, held, line};
 use super::super::test_support::{app, digest, same_field, update};
 use super::*;
-use crate::app::DocumentMessage;
 use crate::app::adding::Insert;
 use crate::app::maps::MapOf;
 use crate::app::takes::ToolInHand;
-use crate::message::{AddMessage, Message, PointerButton, PointerEvent, StudioMessage, Workspace};
+use crate::app::{
+    AddMessage, BrushMessage, DocumentMessage, KeysMessage, StudioMessage, WorkspaceMessage,
+};
+use crate::message::{Message, PointerButton, PointerEvent};
 use crate::pen::{PenAction, PenButton};
 use hani_core::BrushKind;
 use hani_core::solid::{BuiltInMap, Form};
@@ -49,11 +51,11 @@ fn every_kind(app: &Hani) -> Vec<InHand> {
 /// stamps to be laid along [`across`], as it opens otherwise.
 pub(super) fn opened() -> Hani {
     let mut app = app();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
-    update(&mut app, Message::BrushStrengthChanged(SMOOTH));
-    update(&mut app, Message::BrushRadiusChanged(SMOOTH_RADIUS));
-    update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
-    update(&mut app, Message::BrushRadiusChanged(RADIUS));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
+    update(&mut app, Message::Brush(BrushMessage::Strength(SMOOTH)));
+    update(&mut app, Message::Brush(BrushMessage::Radius(SMOOTH_RADIUS)));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Draw)));
+    update(&mut app, Message::Brush(BrushMessage::Radius(RADIUS)));
     app
 }
 
@@ -140,8 +142,8 @@ fn mirror(app: &mut Hani, way: Way) {
 fn smoothed_as(way: Way, radius: f32) -> Hani {
     let mut app = opened();
     mirror(&mut app, way);
-    update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
-    update(&mut app, Message::BrushRadiusChanged(radius));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
+    update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
     assert_eq!(app.brush.strength, SMOOTH);
     assert_eq!(app.brush.radius, radius);
     drag(&mut app, &across(), way.per_frame);
@@ -240,7 +242,7 @@ fn ctrl_cuts_with_what_is_set_down_whatever_brush_is_under_it() {
                 continue;
             }
             let mut app = opened();
-            update(&mut app, Message::BrushKindChanged(kind));
+            update(&mut app, Message::Brush(BrushMessage::Kind(kind)));
             take_up(&mut app, what);
             let control = |control| PointerEvent::Modifiers { shift: false, control, alt: false };
             assert_eq!(app.stroke_direction(), BrushDirection::Add, "{what:?} over {kind:?}");
@@ -250,7 +252,7 @@ fn ctrl_cuts_with_what_is_set_down_whatever_brush_is_under_it() {
     }
     // And the clay goes: a ball set down in the middle of the model.
     let mut app = opened();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+    update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
     take_up(&mut app, InHand::Insert(Insert::Shape(Form::Ball)));
     let before = crate::app::test_support::solid_voxels(&app);
     let held = PointerEvent::Modifiers { shift: false, control: true, alt: false };
@@ -298,7 +300,7 @@ fn while_shift_is_held_the_hand_is_smooths() {
         assert_eq!(app.prompt(), prompt, "{what:?}");
     }
     let mut app = opened();
-    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Transform)));
     take_up(&mut app, InHand::Insert(Insert::Shape(Form::Ball)));
     keys(&mut app, true);
     assert_eq!(app.tool_in_hand(), ToolInHand::Shape, "Shift changed Place");
@@ -309,12 +311,21 @@ fn while_shift_is_held_the_hand_is_smooths() {
 fn the_pens_smooth_button_smooths_over_an_insert() {
     let by_the_brush = smoothed_by_the_brush();
     let mut app = opened();
-    update(&mut app, Message::PenButtonSet(PenButton::Upper, PenAction::Smooth));
+    update(
+        &mut app,
+        Message::PenButton(PenButtonMessage::Set(PenButton::Upper, PenAction::Smooth)),
+    );
     take_up(&mut app, InHand::Insert(Insert::Shape(Form::Ball)));
     let nodes = app.doc.node_count();
-    update(&mut app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::Down));
+    update(
+        &mut app,
+        Message::PenButton(PenButtonMessage::Pressed(PenButton::Upper, crate::pen::PenPress::Down)),
+    );
     drag(&mut app, &across(), 1);
-    update(&mut app, Message::PenButton(PenButton::Upper, crate::pen::PenPress::Up));
+    update(
+        &mut app,
+        Message::PenButton(PenButtonMessage::Pressed(PenButton::Upper, crate::pen::PenPress::Up)),
+    );
     assert!(same_field(&app, &by_the_brush), "the pen's button did not smooth over the insert");
     assert_eq!(app.doc.node_count(), nodes);
     assert!(app.waiting_shape().is_none());
@@ -463,10 +474,10 @@ fn a_drag_given_up_sets_nothing_down(how: Abandoned) {
                 }
             }
             Abandoned::ByWorkspace => {
-                update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+                update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Paint)));
                 let event = PointerEvent::Released { button: PointerButton::Left };
                 update(&mut app, Message::Pointer(event));
-                update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+                update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(Workspace::Sculpt)));
             }
         }
         for _ in 0..4 {
@@ -573,7 +584,7 @@ fn a_smoothing_sets_down_nothing_left_behind(road: &str, ends: fn(&mut Hani)) {
 #[test]
 fn a_smoothing_after_a_number_key_mid_drag_sets_nothing_down() {
     a_smoothing_sets_down_nothing_left_behind("a number key", |app| {
-        update(app, Message::LibraryKey(1));
+        update(app, Message::Keys(KeysMessage::Library(1)));
         update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
     });
 }
@@ -610,7 +621,7 @@ fn shift_smooths_at_the_size_of_the_tool_in_hand_where_it_has_one() {
         let mut app = opened();
         take_up(&mut app, what);
         if let Some(own) = own {
-            update(&mut app, Message::BrushRadiusChanged(own));
+            update(&mut app, Message::Brush(BrushMessage::Radius(own)));
         }
         let size = app.brush.radius;
         keys(&mut app, true);

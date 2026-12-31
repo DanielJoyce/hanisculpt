@@ -9,7 +9,7 @@
 //!
 //! A draft lasts until one of these, and through anything else done:
 //!
-//! - its number is set, by *Enter* or by its slider (`Message::FieldSet`);
+//! - its number is set, by *Enter* or by its slider (`FieldMessage::Set`);
 //! - *Escape* in the field;
 //! - its number changes by any other road. A draft knows the value it was
 //!   typed over, and is none for a number that is no longer that. So what
