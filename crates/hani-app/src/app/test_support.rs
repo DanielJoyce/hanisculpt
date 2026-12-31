@@ -87,6 +87,12 @@ pub(super) fn answers_of(task: Task<Message>) -> Vec<iced_runtime::Action<Messag
     waited_for("a task's answers", move || pollster::block_on(answers.collect()))
 }
 
+/// The body in hand with `volume` for its field, as if it had always been.
+pub(super) fn with_field(app: &mut Hani, volume: hani_core::Volume) {
+    let body = app.doc.active();
+    app.doc.replace_volume(body, volume).expect("a body in hand");
+}
+
 /// The Detail control pressed for `voxel_size`, and its answer in place.
 pub(super) fn resampled_to(app: &mut Hani, voxel_size: f32) {
     update(app, Message::Resample(voxel_size));

@@ -536,7 +536,7 @@ impl Hani {
         let tabs =
             DockTab::of(now).iter().copied().fold(row![].spacing(theme::S1), |assembled, which| {
                 let on = which == tab;
-                assembled.push(crate::ui::tip(
+                assembled.push(
                     button(text(which.label(now)).size(theme::LABEL_SIZE).color(if on {
                         theme::TEXT
                     } else {
@@ -545,8 +545,7 @@ impl Hani {
                     .padding(iced::Padding { top: 2.0, bottom: 4.0, left: 6.0, right: 6.0 })
                     .style(if on { theme::tool_button } else { theme::section_heading })
                     .on_press(Message::DockTabChosen(which)),
-                    super::tips::dock_tab(which),
-                ))
+                )
             });
         let body =
             column(self.dock_blocks(now, tab).into_iter().map(Element::from)).spacing(theme::S4);

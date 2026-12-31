@@ -1176,7 +1176,7 @@ pub struct Hani {
     key_spec: hani_core::part::KeySpec,
     /// How the paint brush touches the model, its settings, and where the
     /// stroke in progress has got to. See `app/paints.rs`.
-    touch: paints::TouchState,
+    catch: paints::CatchState,
     /// Whether paint is drawn flat, with no light on it. View state.
     flat_paint: bool,
     /// The studio brushes: amounts no classic brush has, a lazy
@@ -2614,7 +2614,7 @@ impl Hani {
             show_cavity: false,
             export_detail: ExportDetail::default(),
             key_spec: hani_core::part::KeySpec::peg(),
-            touch: paints::TouchState::default(),
+            catch: paints::CatchState::default(),
             flat_paint: false,
             studio: studio::StudioState::default(),
             measure: measure::MeasureState::default(),
@@ -4181,7 +4181,7 @@ impl Hani {
             // The layer follows the touch: see `app/painting.rs`.
             Message::PaintTouchChosen(touch) => self.touch_chosen(touch),
             Message::PaintTouchChanged(setting) => {
-                self.touch.set(setting);
+                self.catch.set(setting);
                 // What a drybrush catches follows its Catch. See
                 // `app/dry_preview.rs`.
                 self.refresh_overlay();
@@ -4514,6 +4514,8 @@ mod pressing;
 mod prompt_tests;
 #[cfg(test)]
 mod recent_tests;
+#[cfg(test)]
+mod tips_tests;
 #[cfg(test)]
 mod top_card_tests;
 // A row of stamps as a hand lays one. See `app/row_tests.rs`.

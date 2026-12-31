@@ -721,6 +721,7 @@ impl PaintStroke {
     }
 
     /// How many bricks something is kept of for the next stamp.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn held(&self) -> usize {
         self.twins.held()
     }

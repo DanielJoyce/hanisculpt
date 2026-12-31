@@ -1441,7 +1441,7 @@ fn a_body_far_from_the_origin_does_not_resize_the_dynamic_brush() {
     let mut moved = hani_core::Volume::new(app.doc.voxel_size());
     moved.seed_sphere(Vec3::new(128.0, 0.0, 0.0), MODEL_RADIUS_MM);
     moved.mark_everything_dirty();
-    app.doc.replace_active_volume(moved);
+    crate::app::test_support::with_field(&mut app, moved);
     app.remesh_dirty();
 
     assert_eq!(

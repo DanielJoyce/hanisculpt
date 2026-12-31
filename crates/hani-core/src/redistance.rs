@@ -100,6 +100,7 @@ const SWEEPS: usize = 8;
 /// comparison never reports a fixed point and the early exit never fires.
 const SETTLED: f32 = 1.0e-3;
 
+#[cfg(test)]
 thread_local! {
     /// How many brick sweeps this thread has run inside [`Volume::redistance`].
     ///
@@ -115,9 +116,8 @@ thread_local! {
 
 /// The value of that counter. Take it before and after and compare.
 ///
-/// Test-only, unlike [`crate::transform::warps_made_on_this_thread`], which is
-/// public because the app's status line has a use for it. Nothing outside this
-/// file needs a sweep count, and CI builds with `-D warnings`.
+/// For the tests of this file alone, where the other is for the
+/// application's tests too.
 #[cfg(test)]
 fn sweeps_run_on_this_thread() -> usize {
     SWEEPS_RUN.with(std::cell::Cell::get)
@@ -313,6 +313,7 @@ impl Volume {
                 let mut writes = Vec::with_capacity(busy.len());
                 for (at, solved) in busy.into_iter().zip(solved) {
                     moved += solved.moved;
+                    #[cfg(test)]
                     SWEEPS_RUN.with(|run| run.set(run.get() + solved.sweeps));
                     tally::visited(Grid::Field, || solved.visited);
                     pending[at] = solved.marks.own;

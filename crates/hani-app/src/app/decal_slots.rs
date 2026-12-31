@@ -739,7 +739,7 @@ mod through_the_application {
             .position(|paint| paint.kind == crate::paint_index::Kind::Metallic)
             .expect("a metallic paint in the index");
         update(&mut app, Message::Rack(RackMessage::Tried(gold)));
-        assert_eq!(app.touch.kind, PaintTouch::Decal, "taking up a paint left the Decal touch");
+        assert_eq!(app.catch.kind, PaintTouch::Decal, "taking up a paint left the Decal touch");
         assert_eq!(app.painting.metal, Metal::Flakes);
         assert!(app.doc.active_volume().layers().is_plain(), "taking up a paint made a layer");
         let colour = app.painting.colour;

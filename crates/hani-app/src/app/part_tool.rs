@@ -175,7 +175,7 @@ impl Hani {
                 button(text("Print a fit test\u{2026}").size(theme::LABEL_SIZE))
                     .style(theme::tool_button)
                     .on_press(Message::FitTestRequested),
-                "Export a plate of sockets at six clearances and a peg to try them",
+                "A plate of sockets at six clearances and a peg to try them",
             ),
         ]
         .spacing(theme::S1)

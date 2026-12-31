@@ -737,17 +737,13 @@ impl Document {
     /// The field that comes out is the only copy of itself -- [`Volume`] does
     /// not implement `Clone` -- so a caller that wants to undo the swap has to
     /// be given it, not asked to have kept one. That is what
-    /// [`crate::Change::WholeVolume`] is, and it is why this is not
-    /// `replace_active_volume` with an id bolted on: that one drops the old
-    /// field on the floor, which is fine for a caller that has already rebuilt
-    /// it from itself and fatal for one that has not.
+    /// [`crate::Change::WholeVolume`] is.
     ///
     /// `None` when no such body exists, so a caller holding a stale id gets its
     /// volume back rather than a panic.
     ///
-    /// The lattice check is a `debug_assert` and not a refusal for the reason
-    /// [`Document::replace_active_volume`] gives: every caller derives the
-    /// replacement from the volume it is replacing, and
+    /// The lattice check is a `debug_assert` and not a refusal because every
+    /// caller derives the replacement from the volume it is replacing, and
     /// [`crate::Volume::warped`] keeps `voxel_size` untouched precisely so that
     /// this stays true of the gizmo as well.
     pub fn replace_volume(&mut self, id: NodeId, volume: Volume) -> Option<Volume> {
@@ -764,39 +760,6 @@ impl Document {
         // that is no longer there.
         data.recompute_bounds();
         Some(previous)
-    }
-
-    /// Swap the active body's field for another one on the SAME lattice.
-    ///
-    /// For an operation that rewrites a whole field in place and keeps the row
-    /// it belongs to. The lattice check is a `debug_assert!` rather than a
-    /// refusal because every caller derives the replacement from the volume it
-    /// is replacing.
-    ///
-    /// **Re-orienting used to be its one caller and is not any more**, because
-    /// a quarter turn turns every body rather than the active one; see
-    /// [`Document::rotate`]. What is left is the application's own test
-    /// fixtures, which is honest about how much of this is load-bearing today,
-    /// it is the shape merge and split will want, and it is not on any path a
-    /// user can reach right now.
-    pub fn replace_active_volume(&mut self, volume: Volume) {
-        debug_assert_eq!(
-            volume.voxel_size(),
-            self.voxel_size,
-            "a body may not be swapped for one on a different lattice"
-        );
-        let active = self.active;
-        let data = self
-            .nodes
-            .iter_mut()
-            .find(|node| node.id == active)
-            .and_then(|node| node.body.as_mut())
-            .expect("the active node always holds a volume");
-        data.volume = volume;
-        // In full rather than grown: the incoming field is a different one, and
-        // a box grown from the outgoing field's would be a box around geometry
-        // that is no longer there.
-        data.recompute_bounds();
     }
 
     /// Add a body at the end of the list and return its id.

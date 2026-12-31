@@ -217,8 +217,8 @@ impl Hani {
     /// it up, a fresh piece and the way back.
     pub(super) fn workbench_panel(&self) -> Element<'_, Message> {
         let changed = |message: WorkbenchMessage| Message::Workbench(message);
-        let wide = |label: &'static str, what: &'static str, message: WorkbenchMessage| {
-            crate::ui::tip(
+        let wide = |label: &'static str, what: Option<&'static str>, message: WorkbenchMessage| {
+            crate::ui::tip_maybe(
                 button(text(label).size(theme::LABEL_SIZE).width(Length::Fill).center())
                     .width(Length::Fill)
                     .padding(theme::PAD_CHOICE)
@@ -230,8 +230,8 @@ impl Hani {
         if self.on_the_bench() {
             column![
                 row![
-                    wide(FRESH, "Start the piece again", WorkbenchMessage::Fresh),
-                    wide(BACK, "Leave the bench; nothing on it is kept", WorkbenchMessage::Left),
+                    wide(FRESH, None, WorkbenchMessage::Fresh),
+                    wide(BACK, Some("Nothing on it is kept"), WorkbenchMessage::Left),
                 ]
                 .spacing(theme::S1),
             ]
@@ -240,12 +240,12 @@ impl Hani {
                 row![
                     wide(
                         "Try on a ball",
-                        "Try the brush on a ball, apart from the model",
+                        Some("Apart from the model, which is not touched"),
                         WorkbenchMessage::Opened(Piece::Ball)
                     ),
                     wide(
                         "On a copy of this",
-                        "Try the brush on a copy of the model; the model is not touched",
+                        Some("The model is not touched"),
                         WorkbenchMessage::Opened(Piece::Copy)
                     ),
                 ]
@@ -270,19 +270,16 @@ impl Hani {
             })
             .size(theme::LABEL_SIZE)
             .color(theme::ACCENT_HOT),
-            crate::ui::tip(
-                button(text(FRESH).size(theme::LABEL_SIZE))
-                    .padding(theme::S2)
-                    .style(theme::tool_button)
-                    .on_press(Message::Workbench(WorkbenchMessage::Fresh)),
-                "Start the piece again",
-            ),
+            button(text(FRESH).size(theme::LABEL_SIZE))
+                .padding(theme::S2)
+                .style(theme::tool_button)
+                .on_press(Message::Workbench(WorkbenchMessage::Fresh)),
             crate::ui::tip(
                 button(text(BACK).size(theme::LABEL_SIZE))
                     .padding(theme::S2)
                     .style(theme::tool_button_active)
                     .on_press(Message::Workbench(WorkbenchMessage::Left)),
-                "Leave the bench; nothing on it is kept",
+                "Nothing on it is kept",
             ),
         ]
         .spacing(theme::S3)

@@ -506,7 +506,7 @@ mod tests {
             app.add_catch_preview(&mut batch);
             batch.on_surface.len()
         };
-        let light = app.touch.sponge.light;
+        let light = app.catch.sponge.light;
         let on_top = (0..400)
             .map(|step| light * (step as f32 * 0.1))
             .find(|at| app.doc.active_volume().sample_world(*at) > 0.0)

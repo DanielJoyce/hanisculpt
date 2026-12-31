@@ -28,12 +28,16 @@ use crate::mesh::{BrickMesh, MeshScratch};
 use crate::paint::{ball::Relief, far_field::Region};
 use crate::volume::Volume;
 
+mod census;
 mod changes;
 mod kept_meshes;
 mod kept_regions;
 mod readings;
 mod scratch;
 pub(crate) mod sections;
+pub use census::Census;
+#[cfg(test)]
+pub(crate) use census::voxels_of;
 pub use changes::{Boxes, Changed, Kept};
 pub use kept_meshes::{meshes_read, meshes_written};
 pub use kept_regions::{regions_read, regions_written};
@@ -495,6 +499,22 @@ fn float_at(low: f32, high: f32, last: u32, step: u32) -> f32 {
     let along = step as f32 / FLOAT_STEPS as f32;
     let most = if last == FLOAT_STEPS { high } else { high.next_down() };
     (low + (high - low) * along).clamp(low, most)
+}
+
+/// Mask every voxel of `volume` whose world position `keep` accepts.
+pub fn mask_where(volume: &mut Volume, keep: impl Fn(Vec3) -> bool + Sync) {
+    let coords: Vec<BrickCoord> = volume.brick_coords().collect();
+    for coord in coords {
+        let lo = coord.origin();
+        let hi = coord.max_voxel();
+        volume.edit_mask(
+            lo,
+            hi,
+            |_, world, byte| {
+                if keep(world) { crate::mask::PROTECTED } else { byte }
+            },
+        );
+    }
 }
 
 #[cfg(test)]
