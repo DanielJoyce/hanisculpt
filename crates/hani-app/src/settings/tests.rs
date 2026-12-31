@@ -389,6 +389,47 @@ fn a_write_that_fails_says_so_once_and_is_still_owed() {
     assert_eq!(Settings::over(backend).get(&DOCK_WIDTH), 400.0);
 }
 
+/// A value offered is written where the lines the file has by then ask for
+/// it, and is what the setting is from there on; where they do not, nothing is
+/// written at all and nothing is owed. One set after it goes before it, and a
+/// write that fails owes it still.
+#[test]
+fn a_value_offered_is_written_by_what_the_file_has_then() {
+    let backend = Rc::new(Fickle::default());
+    let offered = |settings: &mut Settings, width: f32| {
+        let here = |lines: &Lines<'_>| lines.has(&DOCK_WIDTH);
+        settings.offer(&DOCK_WIDTH, move |lines| (!here(lines)).then_some(width));
+    };
+    let mut one = Settings::over(backend.clone());
+    let mut two = Settings::over(backend.clone());
+    offered(&mut one, 400.0);
+    offered(&mut two, 500.0);
+    assert!(one.owes() && !one.is_owed(&DOCK_WIDTH));
+    assert_eq!(one.get(&DOCK_WIDTH), *DOCK_WIDTH.default(), "before it is taken");
+    backend.refuses.set(true);
+    one.keep().expect_err("a refused write was not said");
+    assert!(one.owes(), "a write that failed is no longer owed");
+    backend.refuses.set(false);
+    one.keep().expect("kept");
+    assert_eq!(one.get(&DOCK_WIDTH), 400.0);
+    let writes = backend.writes.get();
+    two.keep().expect("nothing to keep");
+    assert!(!two.owes());
+    assert_eq!(backend.writes.get(), writes, "written with nothing taken");
+    assert_eq!(Settings::over(backend.clone()).get(&DOCK_WIDTH), 400.0);
+    // With another of the file owed, that one alone is written.
+    offered(&mut two, 500.0);
+    two.set(&PERSPECTIVE, false);
+    two.keep().expect("kept");
+    let read = Settings::over(backend.clone());
+    assert_eq!((read.get(&DOCK_WIDTH), read.get(&PERSPECTIVE)), (400.0, false));
+    // What is set is written whatever is there.
+    offered(&mut two, 500.0);
+    two.set(&DOCK_WIDTH, 450.0);
+    two.keep().expect("kept");
+    assert_eq!(Settings::over(backend).get(&DOCK_WIDTH), 450.0);
+}
+
 /// Two copies of the application over the same file: each writes the lines
 /// of what it changed and no other, so neither puts back what the other had
 /// changed. What both changed is the last to write's, and each goes on

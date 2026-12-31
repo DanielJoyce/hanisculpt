@@ -141,6 +141,16 @@ impl Sizes {
         self.of.get(owner.name()).copied()
     }
 
+    /// These, and the size of each tool of `others` that has none here. None
+    /// where the two are not of one sculpt, or there is no such tool.
+    pub(super) fn and_the_places_of(mut self, others: &Self) -> Option<Self> {
+        let had = self.of.len();
+        for (name, size) in &others.of {
+            self.of.entry(name.clone()).or_insert(*size);
+        }
+        (self.sculpt == others.sculpt && self.of.len() > had).then_some(self)
+    }
+
     /// Those of tools this build does not know.
     pub(super) fn strangers(&self) -> BTreeMap<String, f32> {
         let known = |name: &String| NAMED.iter().any(|(_, known)| known == name);

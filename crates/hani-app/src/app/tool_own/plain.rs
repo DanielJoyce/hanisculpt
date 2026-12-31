@@ -16,17 +16,19 @@
 //! # Other than what is kept
 //!
 //! Each tool has two sets of numbers here: what the file was given last, or
-//! what the start read of it, and what the tool has. A value is written where
-//! the two differ and nowhere else. A tool that is only taken up starts with
-//! the numbers in hand ([`Owner::first`]), which nobody set on it, and so the
-//! two are the same and nothing is written; but for its strength, which starts
-//! at its kind's own whatever is in hand, and is another only by a hand or by
-//! the kept brush it was in hand as before.
+//! what the start read of it, and what the tool has. Of a tool the file has a
+//! line of, a value is written where the two differ and nowhere else.
 //!
-//! The first value set on a tool the file has nothing of has all of them
-//! written ([`Plain::is_new`]). With its strength alone, a falloff it started
-//! with from Draw would be whatever Draw's is by the next start, and not the
-//! one it was left with.
+//! A tool taken up in this run that the file has no line of is written whole,
+//! though nothing was set on it ([`Plain::is_new`]). It started with the
+//! numbers in hand ([`Owner::first`]), which are another tool's, and those
+//! will be others by the next start. Whether there is a line is asked of the
+//! file as it is written, so that a copy of the application which only took
+//! the tool up says nothing over what another copy set on it. The size has its
+//! place in the row of the sizes by the same rule ([`Plain::placed`]).
+//!
+//! Of the tool in hand at a start nothing is written until it is set: it has
+//! what the palette gives it, and will at the next start too.
 
 use hani_core::BrushKind;
 
@@ -44,16 +46,22 @@ pub(super) struct Plain {
     /// Whether it has a size of its own over the document in place. Until
     /// then the size in both is nobody's.
     pub sized: bool,
-    /// Whether the file has no line of its falloff, flat middle or strength.
+    /// Whether nothing is to be written for its having one: it is in the row
+    /// of the sizes, or was offered to it, or the start gave it one.
+    pub placed: bool,
+    /// Whether it was taken up in this run, with the numbers in hand, and the
+    /// file was not offered them yet.
     pub is_new: bool,
 }
 
 impl Plain {
-    /// It has this size, and nothing is to be written for it.
-    pub(super) fn is_sized_at(&mut self, radius: f32) {
+    /// It has this size, which nobody set by hand: whether the row of the
+    /// sizes has it is `placed`.
+    pub(super) fn is_sized_at(&mut self, radius: f32, placed: bool) {
         self.given.radius = radius;
         self.has.radius = radius;
         self.sized = true;
+        self.placed = placed;
     }
 
     /// Whether its size is another than the file was given, over a document
@@ -65,12 +73,19 @@ impl Plain {
 
 impl Hani {
     /// `owner` as the start leaves it, which is what the file has of it, or
-    /// what a tool that `is_new` there starts with.
-    pub(super) fn plain_as_read(&mut self, owner: Owner, is_new: bool) {
+    /// what a tool that is not there starts with.
+    pub(super) fn plain_as_read(&mut self, owner: Owner) {
         let own = self.own(owner);
         let sized = self.has_a_size(owner);
         self.owned.plain.retain(|plain| plain.owner != owner);
-        self.owned.plain.push(Plain { owner, given: own, has: own, sized, is_new });
+        self.owned.plain.push(Plain {
+            owner,
+            given: own,
+            has: own,
+            sized,
+            placed: true,
+            is_new: false,
+        });
     }
 
     /// Note what the brush in hand has, and the mask where it is, if each is in
@@ -103,14 +118,20 @@ impl Hani {
             return;
         }
         let at = at.unwrap_or_else(|| {
-            let given = Own { strength: owner.first(own).strength, ..own };
-            self.owned.plain.push(Plain { owner, given, has: own, sized: false, is_new: true });
+            self.owned.plain.push(Plain {
+                owner,
+                given: own,
+                has: own,
+                sized: false,
+                placed: false,
+                is_new: true,
+            });
             self.owned.plain.len() - 1
         });
         let plain = &mut self.owned.plain[at];
         plain.has = Own { radius: plain.has.radius, ..own };
         if sized && !plain.sized {
-            plain.is_sized_at(own.radius);
+            plain.is_sized_at(own.radius, false);
         } else if sized {
             plain.has.radius = own.radius;
         }

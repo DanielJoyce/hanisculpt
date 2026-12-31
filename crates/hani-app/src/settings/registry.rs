@@ -171,6 +171,11 @@ impl ToolRows {
         let strength = self.strength.as_ref().map(|row| row as &dyn Described);
         [falloff, plateau, strength].into_iter().flatten()
     }
+
+    /// Whether `lines` have one of them.
+    pub fn are_in(&self, lines: &super::Lines<'_>) -> bool {
+        self.every().any(|row| lines.has(row))
+    }
 }
 
 static TOOL_ROWS: LazyLock<Vec<ToolRows>> =

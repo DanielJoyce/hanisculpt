@@ -444,9 +444,88 @@ fn a_run_that_sets_no_size_leaves_the_sculpt_its_sizes() {
         let mut app = again(app);
         does(&mut app, &kept);
         let mut app = again(app);
+        // Taken up on the ball, it was given no size on that sculpt.
+        assert!(!written(&app).contains("brush.inflate:"), "{case}: {}", written(&app));
         open(&mut app, &kept.first());
         assert_eq!(sizes(&mut app, case), expected, "{case}");
     }
+}
+
+/// A tool picked and worked with, and no number of it moved, is what it was
+/// left at in the next run: at the size and the falloff that were in hand as
+/// it was picked, and not at the ones in hand then.
+#[test]
+fn a_tool_only_worked_with_is_as_it_was_left_in_the_next_run() {
+    let kept = Sculpts::new("588-worked-with");
+    let smooth = Owner::Brush(BrushKind::Smooth);
+    let picked: [(&str, fn(&mut Hani), Owner); 4] = [
+        ("Smooth", |app| brush(app, BrushKind::Smooth), smooth),
+        ("the mask", |app| update(app, Message::RailChosen(Rail::Mask)), Owner::Mask),
+        (
+            "the paint brush",
+            |app| update(app, Message::RailChosen(Rail::Paint)),
+            Owner::Paint(super::super::Bench::Shaping, PaintTouch::Loaded),
+        ),
+        ("Inflate", |app| brush(app, BrushKind::Inflate), Owner::Brush(BrushKind::Inflate)),
+    ];
+    for (case, pick, owner) in picked {
+        for in_hand_at_the_close in [true, false] {
+            let mut app = started(Places::of_its_own("588-worked-with-own"));
+            open(&mut app, &kept.first());
+            brush(&mut app, BrushKind::Clay);
+            update(&mut app, Message::BrushRadiusChanged(8.0));
+            update(&mut app, Message::BrushStrengthChanged(0.6));
+            update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));
+            pick(&mut app);
+            press(&mut app, centre_of_viewport());
+            release(&mut app);
+            if !in_hand_at_the_close {
+                brush(&mut app, BrushKind::Clay);
+            }
+            let left = (8.0, shares(&app, owner));
+            assert_eq!(left.1.0.shape, Shape::Sharp, "{case}");
+            let mut app = again(app);
+            open(&mut app, &kept.first());
+            let now = (app.own(owner).radius, shares(&app, owner));
+            assert_eq!(now, left, "{case}, in hand: {in_hand_at_the_close}");
+        }
+    }
+}
+
+/// A tool taken up while a size of another could not be written has its place
+/// in the row as that one is, once it can be.
+#[test]
+fn a_tool_taken_up_while_the_sizes_are_owed_has_its_place_among_them() {
+    let mut app = started(Places::of_its_own("588-owed"));
+    // A folder in the file's place is neither read nor written over.
+    let in_its_place = file(&app);
+    std::fs::create_dir_all(&in_its_place).expect("a folder");
+    brush(&mut app, BrushKind::Clay);
+    update(&mut app, Message::BrushRadiusChanged(2.0));
+    assert!(app.settings.is_owed(&crate::settings::TOOL_SIZES), "it was written");
+    brush(&mut app, BrushKind::Smooth);
+    std::fs::remove_dir(&in_its_place).expect("nothing in it");
+    let text = written(&again(app));
+    assert!(text.contains("brush.clay:2 ") && text.contains("brush.smooth:2"), "{text}");
+}
+
+/// A size that only the lattice in place holds down is set by nobody, and the
+/// one that was left stays in the file.
+#[test]
+fn a_size_held_down_by_the_lattice_is_not_written() {
+    let places = Places::of_its_own("588-held-down");
+    let path = places.config_file("tools.conf").expect("a settings folder");
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("making it");
+    let most = crate::app::MAX_RADIUS_MM;
+    let kept =
+        format!("format = 1\nsizes = brush.clay:{most} brush.draw:3\nbrush.clay.strength = 0.3\n");
+    std::fs::write(&path, &kept).expect("writing");
+    let mut app = started(places);
+    app.doc = hani_core::Document::from_volume(hani_core::Volume::new(0.05)).into();
+    brush(&mut app, BrushKind::Clay);
+    assert!(app.brush.radius < most, "nothing holds {most} down");
+    brush(&mut app, BrushKind::Draw);
+    assert_eq!(written(&again(app)), kept);
 }
 
 /// The sizes are written as another sculpt is opened, so that a run killed
@@ -855,10 +934,11 @@ fn a_file_with_nonsense_in_it() {
     assert!(!written(&app).contains("brush.twist:3"), "{}", written(&app));
 }
 
-/// A start and a close write nothing, nor does a tool only taken up; and of a
-/// tool that is set, a value this build cannot read stays as it is.
+/// A start and a close write nothing. A tool taken up that the file has
+/// nothing of is written whole, once; of one it has a line of, what is set and
+/// nothing else, so that a value this build cannot read stays as it is.
 #[test]
-fn only_what_is_set_is_written() {
+fn a_tool_with_a_line_has_only_what_is_set_written() {
     let take_up = |app: &mut Hani| {
         for kind in TOOLS {
             brush(app, kind);
@@ -868,8 +948,18 @@ fn only_what_is_set_is_written() {
     let mut app = again(started(Places::of_its_own("588-nothing")));
     assert_eq!(written(&app), "", "a start and a close");
     take_up(&mut app);
-    let app = again(app);
-    assert_eq!(written(&app), "", "tools taken up");
+    let mut app = again(app);
+    let text = written(&app);
+    for tool in ["brush.clay", "brush.smooth", "mask"] {
+        for value in ["falloff", "plateau", "strength"] {
+            assert!(text.contains(&format!("\n{tool}.{value} = ")), "{tool}.{value}:\n{text}");
+        }
+        assert!(text.contains(&format!("{tool}:")), "the size of {tool}:\n{text}");
+    }
+    // The tool of every start, which has its own numbers there without one.
+    assert!(!text.contains("brush.draw."), "{text}");
+    take_up(&mut app);
+    assert_eq!(written(&again(app)), text, "taken up again");
 
     let places = Places::of_its_own("588-unread");
     let path = places.config_file("tools.conf").expect("a settings folder");
@@ -877,17 +967,23 @@ fn only_what_is_set_is_written() {
     let kept = "format = 1\nbrush.draw.falloff = Finch\nbrush.draw.plateau = 0\n\
                 brush.clay.falloff = Finch\nmask.strength = lots\n";
     std::fs::write(&path, kept).expect("writing");
+    // But for the row of the sizes, and for Smooth, which it has nothing of.
+    let of_the_others = |app: &Hani| {
+        let of_it = |line: &&str| !line.starts_with("sizes") && !line.starts_with("brush.smooth");
+        written(app).split_inclusive('\n').filter(of_it).collect::<String>()
+    };
     let mut app = again(started(places));
+    assert_eq!(written(&app), kept, "a start and a close");
     take_up(&mut app);
     let mut app = again(app);
-    assert_eq!(written(&app), kept);
+    assert_eq!(of_the_others(&app), kept);
     for kind in [BrushKind::Draw, BrushKind::Clay] {
         brush(&mut app, kind);
         update(&mut app, Message::BrushStrengthChanged(0.31));
     }
     update(&mut app, Message::RailChosen(Rail::Mask));
     update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));
-    let text = written(&again(app));
+    let text = of_the_others(&again(app));
     let lines = "brush.draw.strength = 0.31\nbrush.clay.strength = 0.31\nmask.falloff = Sharp\n";
     assert_eq!(text, format!("{kept}{lines}"));
 }
@@ -1029,6 +1125,39 @@ fn two_copies_keep_what_each_changed() {
     }
     let clay = started(app.places.clone()).own(Owner::Brush(BrushKind::Clay));
     assert_eq!((clay.strength, clay.falloff), (0.51, FalloffCurve::Wide));
+}
+
+/// The same of a tool the file had nothing of as the copies started: the first
+/// to take it up has it written whole, and the others say of it only what was
+/// set on them, whichever is written last. A copy that takes up a second tool
+/// has a place written for that one, and says nothing over the first's size;
+/// a size set by another copy after it takes the place away.
+#[test]
+fn copies_that_take_up_a_new_tool_keep_what_each_set() {
+    for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+        let places = Places::of_its_own("588-two-new");
+        let mut copies = [(); 3].map(|()| started(places.clone()));
+        for at in order {
+            let copy = &mut copies[at];
+            brush(copy, BrushKind::Clay);
+            match at {
+                0 => {
+                    update(copy, Message::BrushRadiusChanged(2.0));
+                    update(copy, Message::BrushStrengthChanged(0.71));
+                }
+                1 => update(copy, Message::FalloffChanged(FalloffCurve::Wide)),
+                _ => brush(copy, BrushKind::Smooth),
+            }
+            update(copy, Message::CloseRequested(iced::window::Id::unique()));
+        }
+        let next = started(places);
+        let clay = next.own(Owner::Brush(BrushKind::Clay));
+        let left = (clay.radius, clay.strength, clay.falloff);
+        assert_eq!(left, (2.0, 0.71, FalloffCurve::Wide), "{order:?}");
+        // The sizes are one row, and a copy that sets one writes its own.
+        let text = written(&next);
+        assert_eq!(text.contains("brush.smooth:"), order[2] == 2, "{order:?}: {text}");
+    }
 }
 
 /// An application that read none of the last run's numbers, which a replay's

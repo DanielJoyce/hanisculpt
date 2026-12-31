@@ -41,18 +41,22 @@
 //!
 //! Until something is opened or begun, the sizes go on being the ones of the
 //! sculpt they were kept with, as long as none is changed: the application
-//! started and closed again leaves them as they were. One set on the ball
-//! makes them all the ball's.
+//! started and closed again leaves them as they were, and a tool taken up on
+//! the ball has no place among them. One set on the ball makes them all the
+//! ball's.
 //!
 //! # When they are written
 //!
 //! At the end of a message that finishes a change ([`finishes_a_change`]), and
 //! at a close, where one of them is other than what the file was given last,
-//! and that value alone (`app/tool_own/plain.rs`). A slider owes its release
-//! while it is dragged, a drag of the size (S) or the strength (U) is moves of
-//! the pointer until its key is up, and the bracket keys repeat while they are
-//! held: none is written at each step, and what the brackets set is written at
-//! the next thing done.
+//! and that value alone; a tool the file has nothing of, whole
+//! (`app/tool_own/plain.rs`). What the answer to the question of a close
+//! changed is written as the window goes (`Hani::keep_what_changed_since`).
+//!
+//! A slider owes its release while it is dragged, a drag of the size (S) or the
+//! strength (U) is moves of the pointer until its key is up, and the bracket
+//! keys repeat while they are held: none is written at each step, and what the
+//! brackets set is written at the next thing done.
 //!
 //! The sizes are written too as another document is put in place, so that the
 //! file never has one sculpt's name with another's sizes, whatever becomes of
@@ -65,7 +69,7 @@ use std::path::{Path, PathBuf};
 use super::plain::Plain;
 use super::{Hani, Own, Owner, Sizes};
 use crate::message::Message;
-use crate::settings::{TOOL_SIZES, tool_rows};
+use crate::settings::{Lines, Setting, Settings, TOOL_SIZES, ToolRows, Value, tool_rows};
 
 /// How the sizes stand to what was kept of them.
 #[derive(Debug, Clone)]
@@ -127,6 +131,28 @@ fn one_file(a: &Path, b: &Path) -> bool {
     whole(a) == whole(b) || crate::files::same_file(&real(a), &real(b))
 }
 
+/// Of a tool's `rows`, have this one kept: what it `has`, where that is other
+/// than what the file was `given`; and where all of them are `offered`, that
+/// too if the file has none of them. Whether there is anything to write.
+fn keep_row<T: Value>(
+    settings: &mut Settings,
+    rows: &'static ToolRows,
+    row: Option<&Setting<Option<T>>>,
+    [given, has]: [T; 2],
+    offered: bool,
+) -> bool {
+    let Some(row) = row else {
+        return false;
+    };
+    let set = given != has;
+    if set {
+        settings.set(row, Some(has));
+    } else if offered {
+        settings.offer(row, move |lines| (!rows.are_in(lines)).then(|| Some(has.clone())));
+    }
+    set || offered
+}
+
 impl Hani {
     /// The palette, and each tool as the last run left it: after the palette,
     /// whose Draw is in hand by then. By `asked` of the environment, a replay
@@ -153,13 +179,10 @@ impl Hani {
             let plateau = rows.plateau.as_ref().and_then(|row| self.settings.get(row));
             let strength = rows.strength.as_ref().and_then(|row| self.settings.get(row));
             let size = sizes.get(owner);
-            // A line this build can make nothing of is one all the same, and
-            // is left as it is.
-            let is_new = !rows.every().any(|row| self.settings.had_a_line(row));
-            if is_new && size.is_none() {
+            if size.is_none() && falloff.is_none() && plateau.is_none() && strength.is_none() {
                 continue;
             }
-            read.push((owner, is_new));
+            read.push(owner);
             self.set_own(owner, |own| {
                 if let Some(shape) = falloff {
                     own.take_the_shape(shape);
@@ -175,11 +198,11 @@ impl Hani {
         self.brush.radius = self.fitted(self.brush.radius);
         self.numbers_taken_up();
         let live = self.owned.of.falloff;
-        if read.iter().all(|(owner, _)| *owner != live) {
-            read.push((live, true));
+        if !read.contains(&live) {
+            read.push(live);
         }
-        for (owner, is_new) in read {
-            self.plain_as_read(owner, is_new);
+        for owner in read {
+            self.plain_as_read(owner);
         }
         self.owned.between = BetweenRuns::AsLeft(sizes);
     }
@@ -243,14 +266,14 @@ impl Hani {
                 // Each was read at the start, and has been here since.
                 let plain = self.owned.plain.iter_mut().find(|plain| plain.owner == owner);
                 if let Some(plain) = plain {
-                    plain.is_sized_at(size);
+                    plain.is_sized_at(size, true);
                 }
             }
         }
         if !matches!(self.owned.between, BetweenRuns::NotRead) {
             // The sculpt they were kept with is what the file has already,
             // unless a size was set on the ball before it was opened.
-            let to_write = left == Sizes::NONE || self.settings.get(&TOOL_SIZES) != left;
+            let to_write = self.settings.get(&TOOL_SIZES) != left;
             self.owned.between = BetweenRuns::Here { strangers: left.strangers(), to_write };
         }
         let own = left.get(in_hand).is_some();
@@ -279,13 +302,13 @@ impl Hani {
     }
 
     /// Set each of the store's rows whose value is other than it was given
-    /// last, and say whether one was.
+    /// last, offer the ones of a tool that may have none, and say whether
+    /// there was one.
     pub(in crate::app) fn set_what_tools_have(&mut self) -> bool {
         if matches!(self.owned.between, BetweenRuns::NotRead) {
             return false;
         }
         self.note_the_plain();
-        let spec = self.radius_spec();
         let mut other = false;
         for rows in tool_rows() {
             let of = |plain: &&mut Plain| plain.owner == rows.owner;
@@ -293,25 +316,14 @@ impl Hani {
                 continue;
             };
             let [given, has] = [plain.given, plain.has].map(|own| rows.owner.profile(own));
-            let shape = rows.falloff.as_ref().map(|row| (row, given.shape != has.shape));
-            let plateau = rows.plateau.as_ref().map(|row| (row, given.plateau != has.plateau));
-            let strength = rows.strength.as_ref();
-            let strength = strength.map(|row| (row, plain.given.strength != plain.has.strength));
-            let is_set = plain.size_is_set(spec)
-                || shape.is_some_and(|(_, set)| set)
-                || plateau.is_some_and(|(_, set)| set)
-                || strength.is_some_and(|(_, set)| set);
-            let all = plain.is_new && is_set;
-            if let Some((row, _)) = shape.filter(|(_, set)| all || *set) {
-                other |= self.settings.set_if_other(row, Some(has.shape));
-            }
-            if let Some((row, _)) = plateau.filter(|(_, set)| all || *set) {
-                other |= self.settings.set_if_other(row, Some(has.plateau));
-            }
-            if let Some((row, _)) = strength.filter(|(_, set)| all || *set) {
-                other |= self.settings.set_if_other(row, Some(plain.has.strength));
-            }
-            plain.is_new &= !is_set;
+            let strength = [plain.given.strength, plain.has.strength];
+            let offered = std::mem::take(&mut plain.is_new);
+            let settings = &mut self.settings;
+            let shape = [given.shape, has.shape];
+            let plateau = [given.plateau, has.plateau];
+            other |= keep_row(settings, rows, rows.falloff.as_ref(), shape, offered);
+            other |= keep_row(settings, rows, rows.plateau.as_ref(), plateau, offered);
+            other |= keep_row(settings, rows, rows.strength.as_ref(), strength, offered);
             plain.given = Own { radius: plain.given.radius, ..plain.has };
         }
         // After them, which ask whether a size was set.
@@ -320,7 +332,8 @@ impl Hani {
 
     /// The same of the one row of the sizes: set where a tool's is other than
     /// it was, where the document has just been put in place, and where it is
-    /// in another file than the row says, saved there since.
+    /// in another file than the row says, saved there since. Else a tool that
+    /// has no place in it is offered one, if the row is of this document.
     fn set_the_sizes(&mut self) -> bool {
         let here = self.sizes_are_of();
         let spec = self.radius_spec();
@@ -333,7 +346,11 @@ impl Hani {
         };
         let elsewhere =
             here.is_some() && here.as_deref() != self.settings.get(&TOOL_SIZES).sculpt();
-        if !(to_write || elsewhere || plain.iter().any(|plain| plain.size_is_set(spec))) {
+        let set = to_write
+            || elsewhere
+            || self.settings.is_owed(&TOOL_SIZES)
+            || plain.iter().any(|plain| plain.size_is_set(spec));
+        if !set && plain.iter().all(|plain| plain.placed) {
             return false;
         }
         let mut of = strangers;
@@ -342,11 +359,18 @@ impl Hani {
                 plain.given.radius = plain.has.radius;
             }
             of.insert(plain.owner.name().to_string(), plain.given.radius);
+            plain.placed = true;
+        }
+        let of = Sizes::on(here.as_deref(), of);
+        if !set {
+            let now = |lines: &Lines<'_>| lines.get(&TOOL_SIZES);
+            self.settings.offer(&TOOL_SIZES, move |lines| now(lines).and_the_places_of(&of));
+            return true;
         }
         if let BetweenRuns::Here { to_write, .. } = &mut self.owned.between {
             *to_write = false;
         }
-        self.settings.set_if_other(&TOOL_SIZES, Sizes::on(here.as_deref(), of))
+        self.settings.set_if_other(&TOOL_SIZES, of)
     }
 
     /// At the end of a message, with what the tools have noted:
