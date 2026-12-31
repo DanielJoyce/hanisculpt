@@ -307,7 +307,7 @@ impl Volume {
                 let &BrickPreview { coord, lo, hi, mask, .. } = preview;
                 let verdict = Brings::<Brick>::verdict(edit, 0, preview);
                 let field = verdict.within(lo, hi);
-                let mask = masked.then(|| BrickPreview { coord, lo, hi, uniform: mask, mask });
+                let mask = masked.then_some(BrickPreview { coord, lo, hi, uniform: mask, mask });
                 let mask = mask.and_then(|preview| match every {
                     true => Some((lo, hi)),
                     false => Brings::<MaskBrick>::verdict(edit, 0, &preview).within(lo, hi),
