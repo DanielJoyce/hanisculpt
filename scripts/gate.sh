@@ -115,6 +115,7 @@
 # The docs step builds the documents of every crate, private items and all, and
 # a warning fails it: a link to a thing that was renamed or taken away, most of
 # all (issue 545). A comment in a test module is not in them.
+# RUSTFLAGS is clippy's, or every dependency would be checked over again.
 #
 # The reach step is `scripts/gate_reach_test.py`: the rule of `--changed`
 # answers a table of cases as it should, and its rows name the files outside
@@ -454,7 +455,7 @@ for step in $steps; do
         fmt) run fmt cargo fmt --all -- --check ;;
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
         wasm) run wasm clippy_for_the_browser ;;
-        docs) RUSTDOCFLAGS="-D warnings" run docs "$serial" doc --workspace --no-deps --document-private-items --keep-going ;;
+        docs) RUSTFLAGS="-D warnings" RUSTDOCFLAGS="-D warnings" run docs "$serial" doc --workspace --no-deps --document-private-items --keep-going ;;
         core | gpu | app) run "$step" "$serial" nextest run ${packages[$step]} ${wanted[@]+-- "${wanted[@]}"} ;;
         release) RUSTFLAGS="-D warnings" run release "$serial" check --release --workspace --tests ;;
     esac
