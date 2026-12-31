@@ -22,7 +22,9 @@
 //! goes over and else as it fails, and again only by what a person sets with
 //! a write of its own; those words go when a write is kept.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use super::Hani;
 use super::status::Status;
