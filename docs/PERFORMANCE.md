@@ -7485,6 +7485,44 @@ half the time a merge says 45 to 49 per cent, a drawn cut 48 to 53, a revolve 47
 to 51 and a straight cut 79, whose cutting is quicker than the drawn one's and
 is weighed with it.
 
+### The crumbs a cut leaves, taken off with it (issue 400, 2026-12-31)
+
+Not a change made for speed: a cut now looks for the pieces of 64 voxels or
+fewer that it left of a larger one and takes them off (`cut/crumbs.rs`), in the
+bricks it changed and those beside them, beside the window with the rest of the
+cut. `what_a_sketched_cut_costs`, release, one build with the step switched off
+and on in turn, two runs of each, the worst of three cuts; 12 threads, load 6.5
+to 8.2. The step's own time is by a timer put in by hand and not kept, all six
+cuts:
+
+| Drawn | In place without, ms | In place with, ms | The step, ms |
+|---|---:|---:|---:|
+| A straight line | 35, 36 | 38, 39 | 2.1 to 5.2 |
+| The bowed drag | 41, 46 | 52, 45 | 2.0 to 7.4 |
+| A loop, to its depth | 56, 68 | 49, 82 | 2.7 to 10.7 |
+| The same loop, through | 48, 37 | 31, 63 | 2.7 to 4.1 |
+| A jagged loop of 4001 points, to its depth | 238, 202 | 234, 234 | 17 to 45 |
+| A jagged open line of 3600 | 547, 545 | 559, 595 | 20 to 48 |
+| A slanting hatch of 80 strokes, through | 696, 660 | 731, 714 | 54 to 61 |
+
+The last three left 3606, 5370 and 39987 loose pieces, and leave 0, 0 and 15.
+What each crumb was cut from is counted in the field as it was, up to 512
+voxels, and is in these figures.
+
+A crumb of a body in which the walk met nothing larger has the largest piece to
+be found. The body was walked whole for it; now its bricks are asked first
+whether one holds a piece of more than 64 by itself. A shell 1.6 voxels thick,
+none of whose 4446 bricks is solid throughout, beside a block cut down to two
+crumbs, four cuts in each of two runs of either, by turns, load 3.3 to 7.7: the
+step took 47 to 67 ms walked whole and 0.8 to 1.5 ms asked, of a cut of 0.6 to
+1.0 ms. Those two are by a probe not kept.
+
+The review of the pull request timed what is above before that was mended, on a
+shell of 3402 bricks beside a ball, with the machine to itself, load 4 to 6,
+three runs each, against the commit before: Part 72 to 80 ms where it was 62 to
+65, and a split along the mask 127 to 166 where it was 102 to 187. The ring cut
+was not timed.
+
 ### A sketched cut's release, measured as the window sends it (issue 397, 2026-12-31)
 
 Not a change made for speed: the section above took the cut and the count of

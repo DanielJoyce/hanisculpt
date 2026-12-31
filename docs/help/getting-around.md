@@ -283,7 +283,9 @@ as it was. A number typed and not entered is not in use yet.
 - **M** picks the mask: masked parts are protected from brushes, and a softly
   painted mask protects softly. The line across a soft edge, where the
   tint steps, is where the mask is half: a *Fill* stops there, and
-  *Extract* and *Split off* cut there.
+  *Extract* and *Split off* cut there. *Split off* gives small specks to the
+  other body: a stray dab of mask, or a spot missed inside the mask, of 64
+  voxels or fewer is not a loose piece of its own.
 - **Masking both sides of a thin part, or one.** With the mask's **Brush**,
   **Through** on the bar is on to begin with: a stroke masks an ear, a wing
   or a cloak on both sides at once. Off, it masks the side the brush is on,
@@ -494,10 +496,15 @@ as it was. A number typed and not entered is not in use yet.
   - With **Ctrl** held when the line is finished, it masks instead of
     cutting. It never parts a body in two.
   - The status line says the shape, how many bricks were cut and how
-    deep, and how many loose pieces the cut left.
+    deep, and how many loose pieces the cut left. A crumb the cut leaves
+    by itself, of 64 voxels or fewer, goes with it and is not counted,
+    unless a part of it is masked. What was small before the cut, a rivet
+    or a bead of 512 voxels or fewer, leaves no crumbs: what the cut
+    does not take of it stays.
 - **Part**, in Transform (**C**, or its button on the rail), parts a body
-  and takes nothing away. Choose **Ring** or **Line** on the bar over the
-  view or in PART:
+  and takes nothing away but such crumbs, on either side, and none with a
+  key in it. Choose **Ring** or **Line** on the bar over the view or in
+  PART:
   - with **Ring**, drag a ring round an arm, a head or a spur; a cut is
     fitted at its narrowest place and drawn as a band on the surface.
     Drag its handles to slide and tilt it, and the points on the band to

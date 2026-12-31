@@ -39,6 +39,7 @@ use rustc_hash::FxHashMap;
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND, OUTSIDE, brick_index};
 
+use super::crumbs::{Before, drop_crumbs};
 use crate::apart::{Division, TakingApart, Undivided};
 use crate::part::{Key, put_keys};
 use crate::progress::{Progress, Shared, Stretch, Told, goes_on};
@@ -1107,6 +1108,11 @@ impl TakingApart {
                 let (first, second) =
                     if piece_in_front { (&mut rest, &mut piece) } else { (&mut piece, &mut rest) };
                 put_keys(first, second, keys, volume.voxel_size());
+                if goes_on(told) {
+                    let before = Before::Body(volume, keys);
+                    drop_crumbs(&mut piece, before, told);
+                    drop_crumbs(&mut rest, before, told);
+                }
                 (*piece, *rest)
             }
             Severed::NotRound => return Err(Undivided::NotRound),
