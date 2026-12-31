@@ -84,6 +84,14 @@ pub(crate) enum Refused {
     Over(OverCeiling),
 }
 
+impl From<std::io::Error> for Refused {
+    /// The section's bytes ended too soon. Where it was the file that did, or
+    /// that failed, its piece keeps that ([`super::piece::Piece::failure`]).
+    fn from(_: std::io::Error) -> Refused {
+        Refused::Unreadable
+    }
+}
+
 impl From<OverCeiling> for Refused {
     fn from(over: OverCeiling) -> Refused {
         Refused::Over(over)
@@ -129,18 +137,18 @@ impl Charge {
     /// never past it. A total exactly at the ceiling is inside it.
     ///
     /// **What is charged is the bricks, not all a read asks the allocator
-    /// for.** A map's spare buckets and its regrowth, and a section's bytes
-    /// held whole while it is decoded, are not charged. They are small
-    /// beside a dense brick and large beside a uniform one: a section of
-    /// uniform paint bricks read under exactly its charge peaked at 1.10
-    /// times it for 1,000 bricks, 2.50 for 100,000 and 4.76 for 1,000,000,
-    /// measured with a counting allocator in review of issue 529. So a read
-    /// is bounded to about five times the ceiling for a file of uniform
-    /// bricks. A dense brick written whole is as many bytes in its section
-    /// as in memory, and the section is grown by doubling as it is read, so
-    /// for those the bound is about three times the section's share, by
-    /// arithmetic and not measured. A packed brick is read to one buffer
-    /// that a whole grid uses again, never longer than a dense brick.
+    /// for.** A map's spare buckets, the mark that has each brick meshed and
+    /// what a grid keeps beside its bricks are not charged. They are nothing
+    /// beside a dense brick, and the most of a uniform one: at its height a
+    /// read of dense bricks takes what they are charged, and one of uniform
+    /// bricks, where a map has just doubled, 5.7 times it for a body, 7.8 for
+    /// a mask and 3.3 for paint, measured with a counting allocator
+    /// (`tests/what_a_read_takes.rs`, which holds it to that). All but a little
+    /// of that is what the document goes on holding. Nothing is held twice on
+    /// the way: a map has its room taken once and a section is decoded as it is
+    /// read (issue 557), where the same four took 2.3, 7.2, 9.4 and 6.8 times.
+    /// A packed brick is read to one buffer that a whole grid uses again,
+    /// never longer than a dense brick.
     ///
     /// The reader charges one brick at a time, before it allocates it; the
     /// writer charges a census row at a time. The total is the same either
@@ -171,11 +179,10 @@ impl Charge {
     }
 
     /// Whether a section of bricks `length` bytes long in the file could fit,
-    /// without charging it: a length refused before a byte of it is read,
-    /// since the section is held whole while it is decoded. A brick is never
-    /// longer in the file than it is charged once read (its coordinate, its
-    /// tag, and at most its array), so a section longer than what is left and
-    /// [`BESIDE_BRICKS`] holds bricks that do not fit.
+    /// without charging it: a length refused before a byte of it is read. A
+    /// brick is never longer in the file than it is charged once read (its
+    /// coordinate, its tag, and at most its array), so a section longer than
+    /// what is left and [`BESIDE_BRICKS`] holds bricks that do not fit.
     pub(crate) fn could_hold_a_section(&self, length: u64) -> Result<(), OverCeiling> {
         let bytes = self.total.saturating_add(length);
         if bytes.saturating_sub(BESIDE_BRICKS) > self.limit {

@@ -215,12 +215,26 @@ impl Hani {
     pub(super) fn put_down(&mut self, goes: Goes, made: Volume, drawn: Option<MeshedAhead>) {
         let Goes { name, on, separate, .. } = &goes;
         let below = self.doc.index_of(*on).zip(self.doc.node(*on).map(hani_core::Node::depth));
+        if !separate && below.is_none() {
+            self.say(format!("{name} not placed: the body it was set down on is gone"));
+            return;
+        }
+        // How far a drag may go is held to the room there is by one copy of
+        // what it sets down, and is never less than a brush
+        // (`Hani::largest_insert_mm`): what the mirrors and the copies round
+        // an axis come to together is known here (issue 277), and so is what
+        // was done to the document while a model was made. A cut takes away,
+        // and is not asked. One joined into a body is charged as a whole
+        // body beside it, though the join shares bricks with the body: the safe
+        // side, and near the ceiling one may be refused that would have fitted.
+        let growth = hani_core::project::charged_body(&made).total();
+        let takes_away = goes.cut && !separate;
+        if !takes_away && let Some(past) = self.room().past_the_ceiling(growth) {
+            self.say(super::ceiling::past_words(name, past));
+            return;
+        }
         if !separate {
-            if below.is_some() {
-                self.place(made, goes);
-            } else {
-                self.say(format!("{name} not placed: the body it was set down on is gone"));
-            }
+            self.place(made, goes);
             return;
         }
         if self.has_no_room_for(name) {
@@ -229,7 +243,7 @@ impl Hani {
         let name = name.clone();
         // Directly below the body it was set down on, at its depth.
         let (at, depth) = below.map_or((self.doc.node_count(), 0), |(at, depth)| (at + 1, depth));
-        self.make_room_to_change(hani_core::project::charged_body(&made).total());
+        self.make_room_to_change(growth);
         let active = self.doc.active();
         let id = self.doc.insert_body(at, depth, name.clone(), made);
         // Its planes through its own middle. See `app/symmetry_frame.rs`.

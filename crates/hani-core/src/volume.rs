@@ -1420,6 +1420,7 @@ impl Volume {
     /// `mask` is a parameter and never `self.mask`, which is what lets this
     /// iterate one field while dirtying the volume that is about to hold it.
     fn mark_mask_bricks_dirty(&mut self, mask: &MaskField) {
+        self.dirty.expect(mask.brick_coords().len());
         for coord in mask.brick_coords() {
             self.dirty.mesh_alone(coord.origin(), coord.max_voxel());
         }
@@ -1540,6 +1541,25 @@ impl Volume {
     pub(crate) fn duplicated_as_seen(&self) -> Volume {
         let mut copy = self.duplicated(IVec3::ZERO);
         copy.layers.put_together_as(&self.layers);
+        copy
+    }
+
+    /// [`Volume::duplicated_as_seen`] to be gone on with where this one is:
+    /// the relief its films are put together from is shared with it, and
+    /// marked is only what is still to be put together here. Nothing is put
+    /// together for it, and so nothing kept that this body does not keep too.
+    pub(crate) fn duplicated_to_go_on(&self) -> Volume {
+        let mut copy = self.duplicated_as_seen();
+        copy.dirty = self.dirty.to_put_together();
+        // Unless a layer reads the shape there is no film to put together.
+        if self.layers_read_the_shape() {
+            copy.field_generation = self.field_generation;
+            copy.field_touched = self.field_touched.clone();
+            copy.relief = self.relief.for_a_copy(self.pooling_reach);
+            for coord in self.relief.films_waiting() {
+                copy.dirty.brick_alone(coord);
+            }
+        }
         copy
     }
 
@@ -2031,6 +2051,7 @@ impl Volume {
     /// This is a load time operation, used after seeding or opening a model.
     /// It is proportional to the whole volume and so must never run per frame.
     pub fn mark_everything_dirty(&mut self) {
+        self.dirty.expect(self.bricks.len());
         for coord in self.bricks.keys() {
             self.dirty.unwritten(coord.origin(), coord.max_voxel());
         }
@@ -3016,17 +3037,17 @@ impl Volume {
                     // back too.
                     let altered = Altered::of_field(coord, bricks.get(&coord), prior.as_ref());
                     match (prior, bricks.get_mut(&coord)) {
-                        (Some(Brick::Dense(was)), Some(brick @ Brick::Dense(_))) => {
+                        (Some(Brick::Dense(was)), Some(Brick::Dense(voxels))) => {
                             // The very voxels the record holds, or a copy of
                             // them that nothing has changed.
                             if altered.is_none() {
                                 continue;
                             }
-                            // Into the 128 KB it has, with no new ones. A
-                            // share of the record's was tried, and the next
-                            // edit then allocates every brick again.
-                            brick.open().copy_from_slice(was.as_slice());
-                            tally::copied(|| size_of_val(was.as_slice()));
+                            // Into the 128 KB it has, with no new ones, unless
+                            // a copy of the body shares them. A share of the
+                            // record's every time was tried, and the next edit
+                            // then allocates every brick again.
+                            voxels.put_back(was);
                         }
                         (Some(was), _) => {
                             bricks.insert(coord, was.clone());
@@ -3329,6 +3350,12 @@ impl Volume {
             Some(Brick::Uniform(value)) => Some(*value),
             Some(Brick::Dense(_)) => None,
         }
+    }
+
+    /// Room for `count` more bricks, taken at once: a map grown as they come
+    /// is held twice over at its last doubling.
+    pub(crate) fn expect_bricks(&mut self, count: usize) {
+        self.bricks.reserve(count);
     }
 
     /// Put a brick in directly. Used when building a volume from another one.

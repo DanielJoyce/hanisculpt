@@ -39,10 +39,12 @@
 
 use contracts::debug_ensures;
 use glam::IVec3;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use super::field::{PaintBrick, PaintField, Rgba, stored};
 use crate::brick::{BrickCoord, Kind, Malformed, Stored, read_stored};
 use crate::io::project::charge::{BrickOf, Charge, OverCeiling, Refused};
+use crate::io::project::piece::Piece;
 use crate::io::project::streams::Wanted;
 use crate::io::project::{BRICK_HEAD, ProjectError};
 
@@ -129,7 +131,8 @@ impl From<Malformed> for PaintFileError {
 }
 
 impl From<std::io::Error> for PaintFileError {
-    /// Bytes in memory give no other error than their end.
+    /// Where it was no more than the section's end is the piece's to say
+    /// ([`Piece::failure`]).
     fn from(_: std::io::Error) -> PaintFileError {
         PaintFileError::Truncated
     }
@@ -153,7 +156,8 @@ impl From<PaintFileError> for Refused {
 /// The fewest bytes a brick of paint can take in a file: a uniform brick's.
 const LEAST_BRICK: u64 = BRICK_HEAD + size_of::<Rgba>() as u64;
 
-/// Read a section back into one field for each of `bodies` bodies.
+/// Read a section back into one field for each of `bodies` bodies, all that
+/// is left of `piece`.
 ///
 /// Each brick is charged to `charge` at what it costs in memory before it
 /// is allocated, and each body's count at the least its bricks can cost
@@ -167,52 +171,49 @@ const LEAST_BRICK: u64 = BRICK_HEAD + size_of::<Rgba>() as u64;
     "a field for each body, or no fields"
 )]
 pub(crate) fn decode(
-    bytes: &[u8],
+    piece: &mut Piece<'_>,
     bodies: usize,
     charge: &mut Charge,
 ) -> Result<Vec<PaintField>, PaintFileError> {
-    let mut rest = bytes;
-    fn take<const N: usize>(rest: &mut &[u8]) -> Result<[u8; N], PaintFileError> {
-        let (head, tail) = rest.split_first_chunk().ok_or(PaintFileError::Truncated)?;
-        *rest = tail;
-        Ok(*head)
-    }
-
-    let claimed = u32::from_le_bytes(take(&mut rest)?);
+    let claimed = u32::from_le_bytes(piece.array()?);
     if claimed as usize != bodies {
         return Err(PaintFileError::Bodies { section: claimed, document: bodies });
     }
     let mut fields = Vec::with_capacity(bodies);
     let mut scratch = Vec::new();
     for _ in 0..bodies {
-        let mut field = PaintField::default();
-        let bricks = u32::from_le_bytes(take(&mut rest)?);
+        let bricks = u32::from_le_bytes(piece.array()?);
         // More than the section has bytes for is a section cut short, and no
         // paint too large for the ceiling.
-        if u64::from(bricks) * LEAST_BRICK > rest.len() as u64 {
+        if u64::from(bricks) * LEAST_BRICK > piece.left() {
             return Err(PaintFileError::Truncated);
         }
         charge.could_hold(BrickOf::Paint, u64::from(bricks))?;
+        // The map's room at once: grown as the bricks came, it was held twice
+        // over at the last doubling.
+        let room = piece.room_for(bricks as usize, LEAST_BRICK);
+        let mut read = FxHashMap::with_capacity_and_hasher(room, FxBuildHasher);
         for _ in 0..bricks {
-            let mut component = || take(&mut rest).map(i32::from_le_bytes);
+            let mut component = || piece.array().map(i32::from_le_bytes);
             let coord = BrickCoord(IVec3::new(component()?, component()?, component()?));
             if !coord.within_reach() {
                 return Err(PaintFileError::OutOfReach);
             }
-            let [tag] = take(&mut rest)?;
+            let [tag] = piece.array()?;
             let kind = Kind::of(tag).ok_or(PaintFileError::UnknownKind(tag))?;
             charge.bricks(BrickOf::Paint, kind != Kind::Uniform, 1)?;
             let admit = |paint| Ok(stored(paint));
             let brick: PaintBrick =
-                read_stored::<_, PaintFileError>(kind, &mut rest, &mut scratch, admit)?;
-            field.insert(coord, brick);
+                read_stored::<_, PaintFileError>(kind, piece, &mut scratch, admit)?;
+            read.insert(coord, brick);
         }
+        let mut field = PaintField::default().successor(read);
         // A brick of one value written as runs or whole, or a brick of
         // bare, is stored the way an edit would have left it.
         field.collapse();
         fields.push(field);
     }
-    if !rest.is_empty() {
+    if piece.left() != 0 {
         return Err(PaintFileError::Trailing);
     }
     Ok(fields)
@@ -231,7 +232,9 @@ mod tests {
     /// The section read under the document's ceiling, which no test here
     /// comes near: the charge has tests of its own in the project's.
     fn decode(bytes: &[u8], bodies: usize) -> Result<Vec<PaintField>, PaintFileError> {
-        super::decode(bytes, bodies, &mut Charge::document())
+        let length = bytes.len() as u64;
+        let mut rest = bytes;
+        super::decode(&mut Piece::new(&mut rest, length, true), bodies, &mut Charge::document())
     }
     use crate::volume::Volume;
     use glam::Vec3;

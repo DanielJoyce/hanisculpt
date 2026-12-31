@@ -213,6 +213,19 @@ impl<T: Copy> Voxels<T> {
         Arc::make_mut(&mut self.0)
     }
 
+    /// These voxels made `was` again, which a stroke's record holds: into the
+    /// memory they have, so that the next write finds it there, and where
+    /// another body shares them, by sharing the record's. To write them would
+    /// copy what is there first, only to write over it (issue 661).
+    pub(crate) fn put_back(&mut self, was: &Self) {
+        if self.is_shared() {
+            *self = was.clone();
+        } else {
+            self.writable().copy_from_slice(was.as_slice());
+            tally::copied(|| size_of_val(was.as_slice()));
+        }
+    }
+
     /// These voxels as they are now, for the record of a brick about to be
     /// written.
     ///

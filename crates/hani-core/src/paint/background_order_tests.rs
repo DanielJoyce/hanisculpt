@@ -9,6 +9,7 @@ use glam::Vec3;
 use proptest::prelude::*;
 
 use super::background_tests::{HIGH, LOW, VOXEL, in_background, rods, shown};
+use crate::paint::far_field::Region;
 use crate::paint::layers::Blend;
 use crate::testing::{Patience, float_in};
 use crate::undo::StrokeEdit;
@@ -58,6 +59,12 @@ enum Step {
     Ahead,
     /// Everything asked for is worked out here and now.
     Finish,
+    /// What a ball this size and the films read here is, and no more: a
+    /// press while a stamp waits.
+    FinishHere {
+        at: Vec3,
+        ball: f32,
+    },
 }
 
 impl Step {
@@ -100,6 +107,11 @@ impl Step {
             }
             Step::Ahead => volume.ask_relief_ahead(),
             Step::Finish => volume.finish_relief(),
+            Step::FinishHere { at, ball } => {
+                let here = [Region { lo: at - 0.6, hi: at + 0.6 }];
+                volume.finish_relief_over(ball, &here);
+                volume.finish_films_over(&here);
+            }
         }
     }
 }
@@ -297,8 +309,7 @@ fn nothing_is_asked_for_ahead_where_nobody_works_ahead() {
     assert!(!volume.relief_busy(), "asked for, and nobody to work it out");
 }
 
-/// An export, or an action while a stamp waits for the shape
-/// (`finish_relief`), while the field is being copied for what is to be sent
+/// Everything finished (`finish_relief`) while the field is being copied for what is to be sent
 /// off, which takes a big body several frames: all of it is worked out
 /// there and then, and nothing is left marked as being worked out. (Left
 /// so, the status line read the shape for ever, and nothing could ask for
@@ -364,6 +375,7 @@ fn step() -> impl Strategy<Value = Step> {
         2 => (at(), float_in(0.3..1.6)).prop_map(|(at, ball)| Step::Ask { at, ball }),
         1 => Just(Step::Ahead),
         1 => Just(Step::Finish),
+        2 => (at(), float_in(0.3..1.6)).prop_map(|(at, ball)| Step::FinishHere { at, ball }),
     ]
 }
 
