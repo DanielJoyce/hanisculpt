@@ -1441,8 +1441,11 @@ fn the_pieces_an_open_line_leaves_are_the_planes_or_the_rules() {
     assert!(caps.len() >= 3 && caps[2] > 1000, "the U past the ball left {caps:?}");
 }
 
-/// What a cut costs at its release, by what is drawn, in a new document
-/// seen as it opens: the best of three, in milliseconds. A Line across the
+/// What a cut costs, by what is drawn, in a new document seen as it opens:
+/// its release, the longest frame until it is in place and how long that
+/// takes, each the worst of three, in milliseconds. The cut itself is worked
+/// out beside the window (`app/long_work.rs`), and the release is sent as the
+/// window sends it: [`release`] waits for the cut. A Line across the
 /// middle of the ball, the bowed drag of the reproduction drawn Freehand, and
 /// a Freehand loop 100 px round its middle, to its depth and through. Not a
 /// claim: run by hand,
@@ -1491,7 +1494,9 @@ fn what_a_sketched_cut_costs() {
         ("slanting hatch of 80 strokes, through", Shape::Freehand, true, hatch),
     ];
     for (name, shape, through, path) in cases {
-        let (mut best, mut status) = (f32::INFINITY, String::new());
+        let ms = |since: web_time::Instant| since.elapsed().as_secs_f32() * 1000.0;
+        let (mut released, mut frame, mut placed) = (0.0_f32, 0.0_f32, 0.0_f32);
+        let mut status = String::new();
         for _ in 0..3 {
             let mut app = cut_armed(shape);
             update(&mut app, Message::Sketch(SketchMessage::Through(through)));
@@ -1500,11 +1505,22 @@ fn what_a_sketched_cut_costs() {
                 app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
             }
             let started = web_time::Instant::now();
-            release(&mut app);
-            best = best.min(started.elapsed().as_secs_f32() * 1000.0);
+            app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
+            released = released.max(ms(started));
+            assert!(app.long_work.is_running(), "{name}: nothing was begun: {}", app.status);
+            while app.long_work.is_running() {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                let drawn = web_time::Instant::now();
+                update(&mut app, Message::Frame);
+                frame = frame.max(ms(drawn));
+            }
+            placed = placed.max(ms(started));
             status = app.status.clone();
         }
-        eprintln!("{name}: {best:.1} ms ({status})");
+        eprintln!(
+            "{name}: released in {released:.1} ms, frames to {frame:.1}, in place after \
+             {placed:.0} ({status})"
+        );
     }
 }
 
