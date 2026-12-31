@@ -741,8 +741,7 @@ impl Volume {
             front_of(from) != front_of(to) && disc.within((world(from) + world(to)) * 0.5)
         };
 
-        // The seeds: solid voxels within a voxel of the disc, on each side, all
-        // of them, so that what neither walk reached is further off than that.
+        // The seeds: solid voxels within a voxel of the disc, on each side.
         let mut labels = Labels::default();
         let mut queues = [VecDeque::new(), VecDeque::new()];
         let (u, v) = disc.axes();
@@ -750,7 +749,9 @@ impl Volume {
         for j in -span..=span {
             for i in -span..=span {
                 let on = disc.centre + (u * i as f32 + v * j as f32) * voxel;
-                let within = disc.within(on);
+                if !disc.within(on) {
+                    continue;
+                }
                 let on = disc.on_cut(on);
                 // The voxels round the point within a voxel of the plane,
                 // on both sides: the eight corners of one cell found only
@@ -758,8 +759,7 @@ impl Volume {
                 let base = (on / voxel).round().as_ivec3();
                 for near in NEAR {
                     let cell = base + near;
-                    if !(within || disc.within(world(cell)))
-                        || disc.side(world(cell)).abs() > voxel
+                    if disc.side(world(cell)).abs() > voxel
                         || !solid(cell)
                         || labels.get(cell) != UNSEEN
                     {
@@ -1087,8 +1087,7 @@ impl Volume {
                         {
                             // This body's own past its face, and what is round
                             // it: a loose part, or what came round the rim. The
-                            // disc does not touch it, or a walk had been seeded
-                            // there, and the other body has none of it.
+                            // other body has none of it.
                             original
                         } else {
                             original.max(past).min(OUTSIDE)
@@ -1790,6 +1789,7 @@ mod tests {
             proptest::prop_assert!((arm + body).abs_diff(whole) <= face, "{} + {} against {}", arm, body, whole);
         }
     }
+
     /// Two blocks a voxel to a millimetre, and a pillar between them that
     /// [`across_the_pillar`] severs, away from both.
     const PILLAR: [Block; 3] =
@@ -1882,6 +1882,28 @@ mod tests {
                 {
                     assert_eq!(holds.sample_voxel(at), volume.sample_voxel(at), "{first:?}, {at}");
                 }
+            }
+        }
+    }
+
+    /// **Nor one with the other body a voxel from it**: the empty voxel between
+    /// is as near to the one as to the other, and is the loose part's.
+    #[test]
+    fn a_loose_part_a_voxel_from_the_other_body_keeps_its_surface() {
+        // On either hand of the pillar, along two axes.
+        for (first, past) in [
+            ([8, 3, 18], [15, 5, 22]),
+            ([25, 3, 18], [32, 5, 22]),
+            ([18, 3, 8], [22, 5, 15]),
+            ([18, 3, 25], [22, 5, 32]),
+        ] {
+            let blocks = [&PILLAR[..], &[(first, past)]].concat();
+            for blocks in [turned_over(&blocks), blocks] {
+                let volume = body_of(&blocks);
+                let disc = across_the_pillar(30.0);
+                let halves = severed(&volume, &disc).expect("severed");
+                let cut = |at: IVec3| (disc.side(at.as_vec3()), disc.within(at.as_vec3()));
+                assert_eq!(what_is_wrong(&volume, halves.each_ref(), cut), None, "{first:?}");
             }
         }
     }
