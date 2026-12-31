@@ -36,7 +36,8 @@ impl Hani {
     /// which re-measures for the camera and the mirror plane and leaves the
     /// brush alone.
     pub(super) fn rescale_radius(&mut self, previous_model_radius: f32) {
-        if !self.dynamic_radius || previous_model_radius <= 0.0 || self.model_radius <= 0.0 {
+        let dynamic = self.settings.get(&crate::settings::DYNAMIC_RADIUS);
+        if !dynamic || previous_model_radius <= 0.0 || self.model_radius <= 0.0 {
             return;
         }
         let factor = self.model_radius / previous_model_radius;

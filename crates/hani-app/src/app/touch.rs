@@ -157,7 +157,7 @@ impl Hani {
                         if apart > 1.0 && now_apart > 1.0 {
                             // Apart is closer: the distance shrinks by as much
                             // as the spread grows.
-                            let factor = apart / now_apart;
+                            let factor = self.zoom_as_set(apart / now_apart);
                             let anchor = self
                                 .pick(now_middle)
                                 .map_or(self.camera.target, |(_, hit)| hit.position);

@@ -24,15 +24,15 @@ use super::status::Status;
 use crate::message::Message;
 
 /// Ask where the fit test goes. In a browser, a download of this name.
-async fn pick_fit_test_target() -> Option<std::path::PathBuf> {
+async fn pick_fit_test_target(near: crate::last_folder::LastFolder) -> Option<std::path::PathBuf> {
     let title = "Save a fit test to print".to_string();
-    crate::files::pick_save(title, "STL", "stl", "fit-test.stl".to_string()).await
+    crate::files::pick_save(near, title, "STL", "stl", "fit-test.stl".to_string()).await
 }
 
 impl Hani {
     /// The first half: ask for a path.
     pub(super) fn fit_test_requested(&self) -> Task<Message> {
-        Task::perform(pick_fit_test_target(), Message::FitTestChosen)
+        Task::perform(pick_fit_test_target(self.last_folder.clone()), Message::FitTestChosen)
     }
 
     /// The second half: make the test for the key as it is set, and write

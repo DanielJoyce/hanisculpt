@@ -31,15 +31,15 @@
 
 use super::*;
 use crate::message::{
-    AddMessage, AfterFetch, AirbrushMessage, CeilingMessage, CoatsMessage, ConfirmChoice,
-    CoresMessage, DecalMessage, DeformMessage, DesignerMessage, DockTab, DockWidthMessage,
-    ExportDetail, ExportFormat, FacingMessage, FormMessage, HelpMessage, HollowMessage,
-    ImportPayload, KeepMessage, KeySetting, LayersMessage, LensMessage, MapsMessage, MaskGenerator,
-    MeasureMessage, ModelsMessage, OverhangMessage, PaintTouch, PaintingMessage, PanelSection,
-    PenMessage, PointerButton, PointerEvent, RackMessage, Rail, ReferenceMessage, RevolveMessage,
-    RingMessage, ScaleMessage, ShelfMessage, SketchMessage, SmoothBodyMessage, SnipMessage,
-    SpaceMouseSetting, StudioMessage, TopMenu, TouchPhase, TouchSetting, TurnMessage, WaitChoice,
-    WorkbenchMessage, Workspace,
+    AddMessage, AfterFetch, AirbrushMessage, AutosaveMessage, CeilingMessage, CoatsMessage,
+    ConfirmChoice, CoresMessage, DecalMessage, DeformMessage, DesignerMessage, DockTab,
+    DockWidthMessage, ExportDetail, ExportFormat, FacingMessage, FormMessage, HelpMessage,
+    HollowMessage, ImportPayload, KeepMessage, KeySetting, LayersMessage, LensMessage, MapsMessage,
+    MaskGenerator, MeasureMessage, ModelsMessage, NavigationMessage, OverhangMessage, PaintTouch,
+    PaintingMessage, PanelSection, PenMessage, PointerButton, PointerEvent, RackMessage, Rail,
+    ReferenceMessage, RevolveMessage, RingMessage, ScaleMessage, ShelfMessage, SketchMessage,
+    SmoothBodyMessage, SnipMessage, SpaceMouseSetting, StudioMessage, TopMenu, TouchPhase,
+    TouchSetting, TurnMessage, WaitChoice, WindowMessage, WorkbenchMessage, Workspace,
 };
 use iced::Vector;
 
@@ -354,6 +354,10 @@ walk! {
     Message::Scale(_) => Message::Scale(ScaleMessage::Applied),
     Message::Lens(_) => Message::Lens(LensMessage::FieldOfView(40.0)),
     Message::Ceiling(_) => Message::Ceiling(CeilingMessage::Set(4.0)),
+    Message::Window(_) =>
+        Message::Window(WindowMessage::Changed(iced::window::Id::unique())),
+    Message::Navigation(_) => Message::Navigation(NavigationMessage::SpeedKept),
+    Message::Autosave(_) => Message::Autosave(AutosaveMessage::Kept),
     Message::DockWidth(_) => Message::DockWidth(DockWidthMessage::Grabbed),
     Message::Turn(TurnMessage::Moved(_)) =>
         Message::Turn(TurnMessage::Moved(iced::Point::new(1.0, 1.0))),
@@ -522,6 +526,7 @@ fn by_itself(message: &Message) -> bool {
             | Message::PenSample(_)
             | Message::UpdateChecked(_)
             | Message::GraphicsNamed(_)
+            | Message::Window(_)
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left)
             | Message::KeyPressed {
@@ -657,6 +662,7 @@ fn what_lets_rows_wait() {
                 | Message::CardBack
                 | Message::UpdateChecked(_)
                 | Message::GraphicsNamed(_)
+                | Message::Window(_)
                 | Message::Scale(
                     ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_)
                 )
@@ -835,6 +841,7 @@ fn what_a_stroke_goes_on_past() {
                 | Message::PageHidden
                 | Message::CardBack
                 | Message::GraphicsNamed(_)
+                | Message::Window(_)
                 | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
                 // An answer that changes nothing in hand.
                 | Message::PrinterAnswered(_)

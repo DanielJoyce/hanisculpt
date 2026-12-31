@@ -36,7 +36,6 @@ use crate::message::{
     PanelSection, PenMessage, Rail, SketchMessage, StudioMessage, Workspace,
 };
 use crate::pen::{PenAction, PenButton};
-use crate::settings::{PEN_PRESSURE, PEN_TILT};
 use crate::spacemouse::ButtonAction;
 use crate::ui::{Drawn, Greyed, Spec, greyed_tips_drawn_by, numbers_drawn_by, tips_drawn_by};
 
@@ -1527,7 +1526,7 @@ fn probes() -> Vec<Probe> {
             app.studio.build_up.to_string()
         }),
         probe("scale with model", Row::Draw, vec![Message::DynamicRadiusToggled(true)], |app| {
-            app.dynamic_radius.to_string()
+            app.settings.get(&crate::settings::DYNAMIC_RADIUS).to_string()
         }),
         probe(
             "size from pressure",
@@ -1619,8 +1618,8 @@ fn small_window() -> Hani {
 
 /// Where a parameter is kept, found by keeping it: set off its default, the
 /// brush kept as a preset and the sculpt saved; then a new window over the
-/// same folders, where it is back if it is the settings' and must not be
-/// until the preset is taken up if it is not,
+/// same folders, where it is back if it is the settings', and not until the
+/// preset is taken up if it is the brush's;
 /// and another new window of its own, where the sculpt is opened.
 fn kept_by_trial(probe: &Probe, folder: &std::path::Path) -> Kept {
     let name = probe.name;
@@ -1639,18 +1638,10 @@ fn kept_by_trial(probe: &Probe, folder: &std::path::Path) -> Kept {
     assert!(first.status.starts_with("saved"), "{name}: {}", first.status);
 
     let mut again = set_up_in(app_over(first.places.clone()), probe.row);
-    // The pen's is back whatever is in hand, and nothing else may be.
-    let is_the_pens = first.settings.get(&PEN_PRESSURE) != *PEN_PRESSURE.default()
-        || first.settings.get(&PEN_TILT) != *PEN_TILT.default();
-    if is_the_pens {
-        assert_eq!((probe.read)(&again), set, "{name}: not back in a new window");
+    // The settings', which is back whatever is in hand.
+    if (probe.read)(&again) == set {
         return Kept::Settings;
     }
-    assert_ne!(
-        (probe.read)(&again),
-        set,
-        "{name}: back in a new window, which the description has no word for"
-    );
     // A test's window is not given the brushes at its start (`Hani::new`).
     again.studio.presets = super::super::presets::Presets::load(&again.places);
     let place = again
