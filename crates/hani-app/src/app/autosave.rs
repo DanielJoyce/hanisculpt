@@ -34,6 +34,7 @@ use iced::Task;
 
 use super::Hani;
 use super::save_waits::PATIENCE;
+use super::status::Status;
 use super::writer::{Unsaved, Writer, Writing, nobody_answered};
 use crate::files::{Links, Replacement};
 use crate::message::Message;
@@ -255,7 +256,7 @@ impl Hani {
         self.last_autosave = Instant::now();
         if !self.autosave.failure_said && !self.saves.say_a_failure_in(&self.status) {
             self.autosave.failure_said = true;
-            self.status = format!("could not autosave: {why}");
+            self.status = Status::refused(format!("could not autosave: {why}"));
         }
     }
 
@@ -353,6 +354,7 @@ mod tests {
         interval_and_pause_gone_by, painted_all_over, update, waited_for, with_ceiling,
         wrote_a_net,
     };
+    use crate::app::top_card::Page;
     use crate::message::{Message, PointerButton, PointerEvent};
     use crate::tablet::Tablet;
     use hani_core::BrushKind;
@@ -585,7 +587,7 @@ mod tests {
             (false, Message::PenButton(button, crate::pen::PenPress::Up)),
             (true, Message::PenButton(button, crate::pen::PenPress::Down)),
         ] {
-            app.preferences = preferences;
+            app.page = preferences.then_some(Page::Preferences);
             interval_and_pause_gone_by(&mut app);
             let position = centre_of_viewport();
             update(&mut app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));
@@ -895,7 +897,7 @@ mod tests {
             }
 
             for said in ["could not autosave: ", "quiet"] {
-                app.status = "quiet".to_string();
+                app.status = Status::told("quiet");
                 interval_and_pause_gone_by(&mut app);
                 update(&mut app, Message::Wake);
                 assert!(app.status.starts_with(said), "{how}: {}", app.status);
@@ -977,7 +979,7 @@ mod tests {
         app.reset_sculpt_to(6.0);
         carve(&mut app);
         let fails = |app: &mut Hani, how: &str, said: &str| {
-            app.status = "quiet".to_string();
+            app.status = Status::told("quiet");
             app.autosave.writer.settle_or_fail();
             update(app, Message::SaveAnswered);
             waits_for_the_interval(app, how);

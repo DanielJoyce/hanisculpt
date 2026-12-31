@@ -1055,7 +1055,9 @@ rough as a mouse's, and let a stroke that builds up climb its own tipped work.
 
 The **PEN** panel names the tablet it found, shows its pressure range where
 the kernel is what it was read from, and gives a live reading: enough to
-confirm a tablet works in seconds. If it says no tablet was found:
+confirm a tablet works in seconds. Whether pressure is read, its curve and
+whether tilt steers a stroke are kept in `pen.conf`, whatever brush is in
+hand. If it says no tablet was found:
 
 ```fish
 cargo run --release -p hani-app -- --tablets
@@ -1227,11 +1229,13 @@ path is a working reference to check it against.
 
 ## Licence
 
-AGPL-3.0-only. See [LICENSE](LICENSE).
+AGPL-3.0-only. See [LICENSE](LICENSE), which the program shows too, from
+**Help, About HaniSculpt**.
 
-Every dependency is permissively licensed. Exactly one
-names the GPL at all: `self_cell` is `Apache-2.0 OR GPL-2.0-only`, a choice,
-and it is taken under Apache-2.0. Nothing about the AGPL here is inherited.
+Every dependency is permissively licensed but one, the `contracts` macro, which
+is MPL-2.0 and runs only while compiling. Exactly one names the GPL at all:
+`self_cell` is `Apache-2.0 OR GPL-2.0-only`, a choice, and it is taken under
+Apache-2.0. Nothing about the AGPL here is inherited.
 [NOTICE.md](NOTICE.md) has the full accounting and how to re-check it.
 
 Contributions are welcome under an inbound-relicensing grant; see

@@ -412,7 +412,7 @@ fn what_a_model_holds() {
     for (separate, pixels) in [(true, 160.0), (true, 350.0), (false, 160.0), (false, 350.0)] {
         forget_made();
         let mut app = app_of_its_own();
-        app.welcome = false;
+        app.page = None;
         app.makings.beside = true;
         drop(app.update(Message::Add(AddMessage::SeparateToggled(separate))));
         let started = web_time::Instant::now();

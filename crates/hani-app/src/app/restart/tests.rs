@@ -227,7 +227,7 @@ fn a_refused_install_asks_nothing_and_can_be_pressed_again() {
     let refused = Message::UpdateInstalled(Id::unique(), Err("no".to_string()));
     assert!(!closes(&mut app, refused));
     assert!(app.confirm.is_none() && app.document_unsaved());
-    assert_eq!((app.status.as_str(), started.get()), ("no", 0));
+    assert_eq!((app.status.words(), started.get()), ("no", 0));
     let (label, _) = app.update_button().expect("a button");
     assert_eq!(label, "Install build 2 and restart");
 }
@@ -238,9 +238,9 @@ fn the_question_is_not_under_the_welcome_screen() {
     let scratch = Scratch::new("restart-welcome");
     let (mut app, _) = installing(&scratch);
     work(&mut app);
-    app.welcome = true;
+    app.page = Some(Page::Welcome);
     ends(&mut app);
-    assert!(asks(&app) && !app.welcome, "the question is under the welcome screen");
+    assert!(asks(&app) && app.page.is_none(), "the question is under the welcome screen");
 }
 
 /// A question that is up is not changed under the pointer: its Discard is of

@@ -22,7 +22,7 @@ use crate::spacemouse::ButtonAction;
 
 fn app() -> Hani {
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-    app.welcome = false;
+    app.page = None;
     app
 }
 
@@ -99,7 +99,7 @@ fn step(app: &mut Hani, road: Road, again: bool) {
         Road::Menu => {
             update(app, Message::TopMenuToggled(TopMenu::Edit));
             update(app, if again { Message::Redo } else { Message::Undo });
-            if app.top_menu.is_some() {
+            if app.menu.is_some() {
                 update(app, Message::TopMenuToggled(TopMenu::Edit));
             }
         }
@@ -420,7 +420,7 @@ proptest! {
     ) {
         // What the panels do hangs on no size: a tenth of the bricks.
         let mut app = super::super::test_support::with_ball(10.0);
-        app.welcome = false;
+        app.page = None;
         for add in adds {
             match add {
                 Add::Body(now) => {

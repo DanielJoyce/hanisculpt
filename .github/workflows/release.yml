@@ -42,7 +42,6 @@ on:
       - '**'
       - '!**.md'
       - '!docs/**'
-      - '!LICENSE'
       - '!.gitignore'
       # What the agents' workflow is made of (docs/AGENT-WORKFLOW.md): none
       # of it is in a build.
@@ -66,7 +65,8 @@ on:
       - '!scripts/test_cost_test.py'
       - '!scripts/trees.sh'
       - '!scripts/yardstick.rs'
-      # The Help pages are compiled into the application (issue 618). Last,
+      # The Help pages are compiled into the application (issue 618), as
+      # LICENSE is, which no line above leaves out for that reason. Last,
       # since the last line that matches a file decides.
       - 'docs/help/**'
   workflow_dispatch:
@@ -280,7 +280,9 @@ jobs:
           exe=target/release/hanisculpt
           [ "${{ matrix.os }}" = "windows-latest" ] && exe=target/release/hanisculpt.exe
           "$exe" --version
-          "$exe" --version | grep -qx "build = ${HANI_BUILD:?}"
+          # Not `grep -q`, which ends at the match: `pipefail` would take the
+          # line after it, written to a closed pipe, for a failure.
+          "$exe" --version | grep -x "build = ${HANI_BUILD:?}" >/dev/null
 
       - name: Package (Linux)
         if: matrix.os == 'ubuntu-latest'

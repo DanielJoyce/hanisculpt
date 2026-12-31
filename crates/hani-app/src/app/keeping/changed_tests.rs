@@ -204,7 +204,7 @@ fn a_changed_size_is_still_changed_after_another_workspace_and_tool() {
     for (road, go) in roads {
         for changed in [true, false] {
             let mut app = app_of_its_own();
-            app.welcome = false;
+            app.page = None;
             choose(&mut app, "Clay");
             if changed {
                 size(&mut app, 4.5);
@@ -262,7 +262,7 @@ fn a_size_the_application_set_is_not_a_change() {
 #[test]
 fn a_brush_saved_is_as_if_taken_up_then() {
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     choose(&mut app, "Clay");
     let first = app.brush.radius;
     size(&mut app, 4.5);
@@ -287,7 +287,7 @@ fn a_brush_saved_is_as_if_taken_up_then() {
 #[test]
 fn a_size_held_down_by_a_fine_lattice_is_no_change_on_a_coarser() {
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     choose(&mut app, "Clay");
     size(&mut app, 20.0);
     assert_eq!(app.brush.radius, 20.0);
@@ -325,7 +325,7 @@ fn a_size_set_to_the_most_a_lattice_allows_stands_for_a_bigger_one_kept() {
 fn a_file_opened_leaves_the_strength_of_every_tool_alone() {
     const TOOLS: [Rail; 4] = [Rail::Brush, Rail::Move, Rail::Mask, Rail::Paint];
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     let path = |app: &Hani, at: usize| {
         app.places.data_file(&format!("strength-{at}.hani")).expect("a data directory")
     };
@@ -341,7 +341,7 @@ fn a_file_opened_leaves_the_strength_of_every_tool_alone() {
         for in_hand in TOOLS {
             let case = format!("saved with {saved_with:?}, opened with {in_hand:?}");
             let mut app = app_over(app.places.clone());
-            app.welcome = false;
+            app.page = None;
             update(&mut app, Message::RailChosen(in_hand));
             update(&mut app, Message::BrushStrengthChanged(0.31));
             let saved = path(&app, at);
@@ -365,7 +365,7 @@ fn a_brush_given_a_forgotten_ones_name_is_not_taken_for_it() {
     for away in [Rail::Brush, Rail::Move, Rail::Paint] {
         for by_hand in [false, true] {
             let mut app = app_of_its_own();
-            app.welcome = false;
+            app.page = None;
             choose(&mut app, "Clay");
             studio(&mut app, StudioMessage::LazyChanged(8.0));
             save_as(&mut app, "Gouge");
@@ -377,7 +377,8 @@ fn a_brush_given_a_forgotten_ones_name_is_not_taken_for_it() {
             } else {
                 studio(&mut app, StudioMessage::PresetRemoved(gouge));
             }
-            let file = ("g.brush".to_string(), "Gouge = brush:Draw, size:2\n".to_string());
+            let file =
+                ("g.brush".to_string(), "format = 1\nGouge = brush:Draw, size:2\n".to_string());
             studio(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
             assert_eq!(app.status, "imported 1: Gouge");
             let came = app.studio.presets.clone();
@@ -413,6 +414,28 @@ fn the_application_starts_with_its_brush_as_it_was_saved() {
     assert_eq!((app.brush.radius, save_over(&app).as_deref()), (4.0, Some("Draw")));
 }
 
+/// A brush file that is not read is said at the start and when the brushes
+/// are read again, beside what else there is to say: a crash is said once,
+/// and the notice stood in its place.
+#[test]
+fn an_unread_brush_file_is_said_beside_the_rest() {
+    let mut app = app_of_its_own();
+    save_as(&mut app, "Mine");
+    let kept = app.places.data_file("brushes").expect("a data directory");
+    std::fs::write(kept.join("old.brush"), "Old = brush:Clay\n").expect("writing");
+    let unread = "brushes not read: old.brush does not begin with format = 1";
+    let mut app = app_over(app.places.clone());
+    app.status = Status::refused("the last session crashed");
+    app.palette_at_start();
+    assert_eq!(app.status, format!("the last session crashed; {unread}"));
+    app.status = Status::default();
+    app.palette_at_start();
+    assert_eq!(app.status, unread);
+    studio(&mut app, StudioMessage::BrushesReloaded);
+    assert_eq!(app.status, format!("brushes read again: 1 of your own; {unread}"));
+    assert!(app.status.is_a_refusal(), "a file not read is a refusal");
+}
+
 /// A brush whose file says another size since, read again, and one whose
 /// first size is restored: what is in hand is not that, says so, and
 /// Revert takes it up. In hand or put by, and a file opened after it.
@@ -421,7 +444,7 @@ fn a_size_said_since_is_not_the_one_in_hand() {
     for restored in [false, true] {
         for away in [Rail::Brush, Rail::Move, Rail::Paint] {
             let mut app = app_of_its_own();
-            app.welcome = false;
+            app.page = None;
             let (name, now) = if restored { ("Fine crease", 1.5) } else { ("Gouge", 2.5) };
             choose(&mut app, "Fine crease");
             size(&mut app, 3.0);
@@ -486,7 +509,7 @@ fn a_strength_said_since_is_not_the_one_in_hand() {
 fn a_part_kept_over_a_changed_brush_leaves_it_changed() {
     let ball = || Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball))));
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     choose(&mut app, "Clay");
     size(&mut app, 7.0);
     update(&mut app, ball());
@@ -524,7 +547,7 @@ fn a_part_kept_over_a_changed_brush_leaves_it_changed() {
     save_as(&mut app, "My other ball");
     let gouge = at(&app, "Gouge");
     studio(&mut app, StudioMessage::PresetRemoved(gouge));
-    let file = ("g.brush".to_string(), "Gouge = brush:Clay, size:2\n".to_string());
+    let file = ("g.brush".to_string(), "format = 1\nGouge = brush:Clay, size:2\n".to_string());
     studio(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
     update(&mut app, Message::Add(AddMessage::Chosen(None)));
     assert_eq!(save_over(&app).as_deref(), Some("Clay"), "the new Gouge is not in hand");
@@ -535,7 +558,7 @@ fn a_part_kept_over_a_changed_brush_leaves_it_changed() {
 #[test]
 fn revert_of_a_part_leaves_the_brush_under_it() {
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     choose(&mut app, "Clay");
     size(&mut app, 7.0);
     update(&mut app, Message::BrushStrengthChanged(0.6));
@@ -559,7 +582,7 @@ fn revert_of_a_part_leaves_the_brush_under_it() {
 #[test]
 fn a_part_kept_over_move_comes_back_over_the_brush_before_it() {
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     choose(&mut app, "Clay");
     studio(&mut app, StudioMessage::LazyChanged(9.0));
     update(&mut app, Message::RailChosen(Rail::Move));
@@ -581,12 +604,12 @@ fn a_part_kept_over_move_comes_back_over_the_brush_before_it() {
 fn a_brush_kept_at_its_whole_strength_comes_back_at_it() {
     for rail in [Rail::Move, Rail::Paint] {
         let mut app = app_of_its_own();
-        app.welcome = false;
+        app.page = None;
         update(&mut app, Message::RailChosen(rail));
         assert_eq!((app.brush.strength, app.max_strength()), (1.0, 1.0), "{rail:?}");
         save_as(&mut app, "Tug");
         let mut app = app_over(app.places.clone());
-        app.welcome = false;
+        app.page = None;
         app.palette_at_start();
         choose(&mut app, "Tug");
         assert_eq!((app.brush.strength, save_over(&app)), (1.0, None), "{rail:?}");
@@ -607,7 +630,7 @@ fn a_part_left_in_a_workspace_is_the_brush_it_was_kept_as() {
         (Workspace::Sculpt, true),
     ] {
         let mut app = app_of_its_own();
-        app.welcome = false;
+        app.page = None;
         choose(&mut app, "Clay");
         update(&mut app, Message::WorkspaceChosen(home));
         update(&mut app, ball.clone());
@@ -619,7 +642,8 @@ fn a_part_left_in_a_workspace_is_the_brush_it_was_kept_as() {
         if forgotten {
             let at = at(&app, "My ball");
             studio(&mut app, StudioMessage::PresetRemoved(at));
-            let file = ("b.brush".to_string(), "My ball = add:ball, size:2\n".to_string());
+            let file =
+                ("b.brush".to_string(), "format = 1\nMy ball = add:ball, size:2\n".to_string());
             studio(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
             assert_eq!(app.status, "imported 1: My ball");
         }
@@ -635,7 +659,7 @@ fn a_part_left_in_a_workspace_is_the_brush_it_was_kept_as() {
 #[test]
 fn a_changed_paint_brush_is_still_that_brush_after_the_mask() {
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
     save_as(&mut app, "My paint");
     size(&mut app, 5.0);
@@ -688,7 +712,7 @@ fn a_brush_saved_after_the_application_moved_it_is_unchanged() {
 #[test]
 fn a_row_of_stamps_is_unchanged_under_transforms_tools() {
     let mut app = app_of_its_own();
-    app.welcome = false;
+    app.page = None;
     choose(&mut app, "Rivet row");
     update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
     assert_ne!(app.tool, super::super::Tool::Sculpt);
@@ -705,7 +729,7 @@ fn a_row_of_stamps_is_unchanged_under_transforms_tools() {
 #[test]
 fn a_size_held_down_by_the_document_is_not_written_over() {
     let mut app = app_of_its_own();
-    let file = ("big.brush".to_string(), "Big = brush:Clay, size:90\n".to_string());
+    let file = ("big.brush".to_string(), "format = 1\nBig = brush:Clay, size:90\n".to_string());
     studio(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
     choose(&mut app, "Big");
     assert!(app.brush.radius < 90.0, "the document allows it: {}", app.brush.radius);
@@ -781,7 +805,8 @@ fn the_heading_names_the_brush_save_goes_over() {
     assert_eq!(app.status, "brush saved: Draw");
     assert_eq!(app.live_brush_name(), "DRAW");
 
-    let file = ("mine.brush".to_string(), "Mine = add:Models, model:Ball\n".to_string());
+    let file =
+        ("mine.brush".to_string(), "format = 1\nMine = add:Models, model:Ball\n".to_string());
     studio(&mut app, StudioMessage::BrushImported(Some(vec![Ok(file)])));
     choose(&mut app, "Mine");
     assert_eq!(app.live_brush_name(), "MINE");

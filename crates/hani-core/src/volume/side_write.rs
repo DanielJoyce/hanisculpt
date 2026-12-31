@@ -20,24 +20,22 @@
 //! The field has a write of its own (`Volume::edit_planned_across_cores`):
 //! its edits take runs of voxels and leave out settled ones. The plan, and
 //! [`Lifted`], a brick out of its map and opened at its first change, are the
-//! parts all three share.
+//! parts all three share. An edit that moves all three by one warp writes them
+//! in one pass, through [`super::together`], which is made of the parts here.
 
 use glam::IVec3;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::brick::{
-    BRICK_DIM, BRICK_VOXELS, Block, Brick, BrickCoord, OUTSIDE, Parts, brick_index,
-};
+use crate::brick::{BRICK_VOXELS, Block, Brick, BrickCoord, OUTSIDE, Parts, brick_index};
 use crate::mask::MaskBrick;
 use crate::paint::field::{BARE, PaintBrick, Rgba};
 use crate::tally::{Grid, Visited};
 
+use super::Held;
 use super::altered::{Altered, Row, row_at};
 use super::kept::KeptBricks;
 use super::plan::Visit;
-use super::settled::{Bits, NO_BITS};
-use super::{Held, Leave};
 
 /// A brick of one of a body's three grids, the field, the mask and the paint:
 /// a tile of one value, or a value a voxel.
@@ -202,7 +200,7 @@ impl SideBrick for PaintBrick {
 pub(crate) type Recorded<B> = FxHashMap<BrickCoord, Option<B>>;
 
 /// A brick out of its map while an edit writes it, and what the edit did.
-pub(super) struct Lifted<B> {
+pub(crate) struct Lifted<B> {
     /// The brick, or the tile that one which is not there reads as.
     pub(super) brick: B,
     /// Whether it was in the map.
@@ -218,7 +216,7 @@ pub(super) struct Lifted<B> {
 
 impl<B: GridBrick> Lifted<B> {
     /// Lift the brick at `coord` out of `bricks`: [`Bricks::lift`].
-    pub(super) fn out_of(
+    pub(crate) fn out_of(
         bricks: &mut impl Bricks<B>,
         recorder: Option<&Recorded<B>>,
         coord: BrickCoord,
@@ -247,9 +245,14 @@ impl<B: GridBrick> Lifted<B> {
         (self.brick.open(), self.prior.as_ref())
     }
 
+    /// Whether a voxel of it has changed.
+    pub(crate) fn changed(&self) -> bool {
+        self.changed
+    }
+
     /// Put the brick back into its map, and what it was into the stroke's
     /// record.
-    pub(super) fn put_back(
+    pub(crate) fn put_back(
         self,
         bricks: &mut impl Bricks<B>,
         recorder: Option<&mut Recorded<B>>,
@@ -285,7 +288,13 @@ pub(super) enum Writing<'a, B: GridBrick> {
     ToWrite(&'a mut [B::Value]),
 }
 
-impl<B: GridBrick> Opened<'_, B> {
+impl<'a, B: GridBrick> Opened<'a, B> {
+    /// `lifted` to be written, `recorded` being what the open stroke has of
+    /// it, for an edit that asks for [`Opened::before`].
+    pub(super) fn of(lifted: &'a mut Lifted<B>, recorded: Option<&'a Option<B>>) -> Self {
+        Opened { voxels: Writing::AsItWas(lifted), recorded }
+    }
+
     /// What the voxel at `index` holds.
     #[inline]
     pub(crate) fn held(&self, index: usize) -> B::Value {
@@ -312,23 +321,39 @@ impl<B: GridBrick> Opened<'_, B> {
         if self.held(index) == value {
             return;
         }
+        self.open();
+        if let Writing::ToWrite(voxels) = &mut self.voxels {
+            voxels[index] = value;
+        }
+    }
+
+    /// Have the brick's voxels to write, at its first change.
+    #[inline]
+    fn open(&mut self) {
         if let Writing::AsItWas(_) = self.voxels
             && let Writing::AsItWas(lifted) =
                 std::mem::replace(&mut self.voxels, Writing::ToWrite(&mut []))
         {
             self.voxels = Writing::ToWrite(lifted.open().0);
         }
-        if let Writing::ToWrite(voxels) = &mut self.voxels {
-            voxels[index] = value;
-        }
     }
 
     /// The row that begins at `index`, as it is.
     #[inline]
-    fn row(&self, index: usize) -> Row<B::Value> {
+    pub(super) fn row(&self, index: usize) -> Row<B::Value> {
         match &self.voxels {
             Writing::ToWrite(voxels) => *row_at(voxels, index),
             Writing::AsItWas(lifted) => lifted.brick.held().row(index),
+        }
+    }
+
+    /// Write all of the row that begins at `index`, something of which has
+    /// changed.
+    #[inline]
+    pub(super) fn put_row(&mut self, index: usize, values: &Row<B::Value>) {
+        self.open();
+        if let Writing::ToWrite(voxels) = &mut self.voxels {
+            voxels[index..index + values.len()].copy_from_slice(values);
         }
     }
 
@@ -341,34 +366,6 @@ impl<B: GridBrick> Opened<'_, B> {
         coord: BrickCoord,
         lo: IVec3,
         hi: IVec3,
-        each: impl FnMut(&mut Self, IVec3, usize),
-    ) -> Altered {
-        self.each_voxel_but(&NO_BITS, coord, lo, hi, each)
-    }
-
-    /// What `leave` says of the brick, for [`Opened::each_voxel_but`]: the
-    /// voxels that the edit would give back as they are. See
-    /// [`Volume::edit_voxels_leaving`].
-    ///
-    /// [`Volume::edit_voxels_leaving`]: crate::Volume::edit_voxels_leaving
-    pub(crate) fn left(&self, coord: BrickCoord, leave: Option<&Leave<'_, B::Value>>) -> Bits {
-        let mut left = NO_BITS;
-        if let (Some(leave), Writing::AsItWas(lifted)) = (leave, &self.voxels)
-            && !super::shortcuts_off()
-        {
-            leave(coord, lifted.brick.held(), &mut left);
-        }
-        left
-    }
-
-    /// [`Opened::each_voxel`], passing over the voxels with a bit in `left`.
-    #[inline]
-    pub(crate) fn each_voxel_but(
-        &mut self,
-        left: &Bits,
-        coord: BrickCoord,
-        lo: IVec3,
-        hi: IVec3,
         mut each: impl FnMut(&mut Self, IVec3, usize),
     ) -> Altered {
         let mut visited = Visited::of(B::GRID);
@@ -377,19 +374,10 @@ impl<B: GridBrick> Opened<'_, B> {
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
                 let row = brick_index(0, (y - origin.y) as usize, (z - origin.z) as usize);
-                let left = left[row / BRICK_DIM];
-                let (from, count) = (lo.x - origin.x, hi.x - lo.x + 1);
-                let wanted = !left & (u32::MAX >> (BRICK_DIM as i32 - count)) << from;
-                if wanted == 0 {
-                    continue;
-                }
-                visited.add(|| wanted.count_ones() as usize);
+                visited.add(|| (hi.x - lo.x + 1) as usize);
                 let known = altered.holds(IVec3::new(lo.x, y, z), IVec3::new(hi.x, y, z));
                 let was = (!known).then(|| self.row(row));
                 for x in lo.x..=hi.x {
-                    if left >> (x - origin.x) & 1 != 0 {
-                        continue;
-                    }
                     let voxel = IVec3::new(x, y, z);
                     let local = voxel - origin;
                     let index = brick_index(local.x as usize, local.y as usize, local.z as usize);
@@ -435,7 +423,7 @@ pub(crate) fn write_bricks<B: SideBrick, T: Send>(
     let across = visits.len() > 1 && voxels >= B::ACROSS_FROM;
     let write = |visit: &mut Visit<T>, lifted: &mut Lifted<B>, recorder: Option<&Recorded<B>>| {
         let recorded = recorder.and_then(|recorder| recorder.get(&visit.coord));
-        let altered = edit(visit, &mut Opened { voxels: Writing::AsItWas(lifted), recorded });
+        let altered = edit(visit, &mut Opened::of(lifted, recorded));
         debug_assert_eq!(altered.is_none(), !lifted.changed, "opened at its first change");
         altered
     };

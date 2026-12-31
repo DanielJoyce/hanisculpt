@@ -10,7 +10,9 @@ use iced::keyboard::key::Named;
 use super::*;
 use crate::app::ring_cut::CutWay;
 use crate::app::sketching::SketchSettings;
-use crate::app::test_support::{SIZE, app, land_what_was_begun, press, release, tips_of, update};
+use crate::app::test_support::{
+    SIZE, app, escape, land_what_was_begun, press, release, tips_of, update,
+};
 use crate::message::{MeasureMessage, PointerEvent, Workspace};
 use hani_core::brush::MirrorAxis;
 
@@ -41,11 +43,6 @@ fn key(app: &mut Hani, named: Named) {
         },
     );
     land_what_was_begun(app);
-}
-
-/// Escape, as the application hears it.
-fn escape(app: &mut Hani) {
-    update(app, Message::MenuClosed);
 }
 
 /// The application with the axis up and the pointer over the view, and
@@ -628,7 +625,7 @@ fn spun(app: &mut Hani, edit: bool, bodies: usize) -> Result<(), String> {
     if edit {
         key(app, Named::Enter);
     }
-    if app.doc.body_count() == bodies + 1 { Ok(()) } else { Err(app.status.clone()) }
+    if app.doc.body_count() == bodies + 1 { Ok(()) } else { Err(app.status.to_string()) }
 }
 
 /// **A ball drawn from the axis round and back to it is solid.** Its ends

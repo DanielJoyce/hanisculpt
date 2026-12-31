@@ -128,6 +128,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::at_pointer::OpenMenu;
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -163,8 +164,10 @@ mod tests {
     #[test]
     fn the_dock_turns_the_model_as_the_cube_does() {
         let mut by_cube = lopsided();
-        by_cube.cube_menu =
-            Some(super::super::CubeMenu { at: glam::Vec2::ZERO, facing: Facing::Up });
+        by_cube.menu = Some(OpenMenu::Cube(super::super::CubeMenu {
+            at: glam::Vec2::ZERO,
+            facing: Facing::Up,
+        }));
         update(&mut by_cube, Message::OrientFace(Facing::Front));
         let cube_in_front = by_cube.doc.active_volume().sample_world(IN_FRONT);
         assert!(cube_in_front < 0.0, "the cube's turn is not the fixture's");

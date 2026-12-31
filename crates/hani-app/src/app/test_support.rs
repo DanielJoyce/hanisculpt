@@ -20,6 +20,17 @@ pub(super) fn update(app: &mut Hani, message: Message) {
     drop(task);
 }
 
+/// Escape, as the window sends it.
+pub(super) fn escape_key() -> Message {
+    let key = iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape);
+    Message::KeyPressed { key, modifiers: iced::keyboard::Modifiers::empty() }
+}
+
+/// Escape pressed.
+pub(super) fn escape(app: &mut Hani) {
+    update(app, escape_key());
+}
+
 /// Wait for the long work that runs beside the window, and send the frame
 /// that puts its answer in place. It waits on the worker's answer, not on a
 /// clock.

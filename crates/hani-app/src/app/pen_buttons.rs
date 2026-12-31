@@ -36,6 +36,8 @@ use iced::{Element, Length};
 use web_time::Instant;
 
 use super::Hani;
+use super::status::Status;
+use super::top_card::Page;
 use crate::message::Message;
 use crate::pen::{DeviceButtons, PenAction, PenButton, PenPress};
 use crate::theme;
@@ -54,7 +56,8 @@ enum Doing {
 /// What the buttons are set to, and what is held.
 #[derive(Debug, Default)]
 pub(super) struct PenButtonsState {
-    /// What each is set to, as kept in `pen.conf`. See `pen/buttons.rs`.
+    /// What each is set to, as the settings store has it. See
+    /// `pen/buttons.rs`.
     pub bindings: crate::pen::PenButtons,
     /// The buttons down, each with what its press began.
     held: Vec<(PenButton, Doing)>,
@@ -202,21 +205,17 @@ impl Hani {
     /// was pressed there a moment ago.
     pub(super) fn pen_button_lit(&self, button: PenButton) -> bool {
         let state = &self.pen_buttons;
-        self.preferences
+        self.page == Some(Page::Preferences)
             && (state.held.contains(&(button, Doing::Lit))
                 || state.tried.iter().any(|(tried, at)| *tried == button && super::lit_since(*at)))
     }
 
     /// A row's choice: kept at once.
     pub(super) fn pen_button_set(&mut self, button: PenButton, action: PenAction) {
-        self.pen_buttons.bindings.set(button, action);
-        self.status = match self.pen_buttons.bindings.keep() {
-            Ok(()) => format!("{}: {}", button.label(), action.label()),
-            Err(why) => {
-                let set = format!("{}: {},", button.label(), action.label());
-                crate::files::not_kept(set, why)
-            }
-        };
+        self.pen_buttons.bindings.set_in(&mut self.settings, button, action);
+        if self.keep_settings() {
+            self.status = Status::told(format!("{}: {}", button.label(), action.label()));
+        }
     }
 
     /// The buttons with a row: the two on every pen, a third once one has
@@ -264,19 +263,12 @@ impl Hani {
 
 #[cfg(test)]
 mod tests {
+    use super::super::at_pointer::OpenMenu;
     use super::super::test_support::*;
     use super::*;
     use crate::spacemouse::ButtonAction;
     use hani_core::{BrushDirection, BrushKind, MirrorAxis};
     use proptest::prelude::*;
-
-    /// Escape, as the window sends it.
-    fn escape() -> Message {
-        Message::KeyPressed {
-            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
-            modifiers: iced::keyboard::Modifiers::default(),
-        }
-    }
 
     fn set(app: &mut Hani, button: PenButton, action: PenAction) {
         update(app, Message::PenButtonSet(button, action));
@@ -344,7 +336,7 @@ mod tests {
         assert!(app.menu.is_none(), "a press with Preferences up opened it");
         update(&mut app, Message::PreferencesClosed);
         pen(&mut app, PenButton::Lower, true);
-        assert_eq!(app.menu, Some(glam::Vec2::new(120.0, 90.0)));
+        assert_eq!(app.menu, Some(OpenMenu::Tool(glam::Vec2::new(120.0, 90.0))));
         pen(&mut app, PenButton::Lower, false);
         assert!(app.menu.is_some(), "the release put it away");
     }
@@ -446,8 +438,8 @@ mod tests {
             update(&mut app, Message::PreferencesOpened);
             let press = PenPress::made(app.pen_routing().does);
             assert_eq!(press, PenPress::Under(DeviceButtons::Light));
-            update(&mut app, escape());
-            assert!(!app.preferences, "Escape did not close the card");
+            escape(&mut app);
+            assert_eq!(app.page, None, "Escape did not close the card");
             update(&mut app, Message::PenButton(PenButton::Lower, press));
             assert!(!mirrored(&app), "{action:?}: it was acted on");
             assert!(!app.smooth_held() && !app.inverting(), "{action:?}: it is held");
@@ -470,8 +462,8 @@ mod tests {
         type Card = (&'static str, fn() -> Message, fn() -> Message);
         let cards: [Card; 4] = [
             ("Preferences", || Message::PreferencesOpened, || Message::PreferencesClosed),
-            ("Shortcuts", || Message::ShortcutsOpened, escape),
-            ("Help", || Message::Help(crate::message::HelpMessage::Opened), escape),
+            ("Shortcuts", || Message::ShortcutsOpened, escape_key),
+            ("Help", || Message::Help(crate::message::HelpMessage::Opened), escape_key),
             ("About", || Message::About(true), || Message::About(false)),
         ];
         for (card, open, close) in cards {
@@ -550,9 +542,24 @@ mod tests {
         assert_eq!(app.pen_routing().buttons, app.pen_buttons.bindings);
         assert!(app.pen_button_rows().contains(&PenButton::Pad(5)), "a set button has no row");
         assert!(app.status.contains("Tablet button 6"), "{}", app.status);
+        assert!(!app.status.is_a_refusal(), "{}", app.status);
         update(&mut app, Message::PreferencesOpened);
         assert_eq!(app.pen_routing().does, DeviceButtons::Light);
         drop(app.view());
+    }
+
+    /// A button set that could not be kept is said to be so, and not only
+    /// what it was set to.
+    #[test]
+    fn a_choice_that_is_not_kept_is_said_to_be_so() {
+        let places = app_of_its_own().places.clone();
+        let file = places.config_file("pen.conf").expect("a settings folder");
+        std::fs::create_dir_all(file.parent().expect("a file is in a folder")).expect("it is made");
+        std::fs::write(&file, "format = 2\n").expect("a newer build's file");
+        let mut app = app_over(places);
+        set(&mut app, PenButton::Lower, PenAction::Smooth);
+        assert!(app.status.contains("not kept"), "{}", app.status);
+        assert!(app.status.is_a_refusal(), "{}", app.status);
     }
 
     fn any_button() -> impl Strategy<Value = PenButton> {

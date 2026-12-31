@@ -593,20 +593,17 @@ fn a_name_that_is_taken_is_asked_about() {
             match reply {
                 "replace" => browser.tell(Message::Shelf(ShelfMessage::ReplaceTaken)),
                 "cancel" => browser.tell(Message::Shelf(ShelfMessage::NameAgain)),
-                _ => browser.tell(Message::KeyPressed {
-                    key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
-                    modifiers: iced::keyboard::Modifiers::empty(),
-                }),
+                _ => browser.tell(escape_key()),
             }
             assert_eq!(browser.asked(), None, "{case}");
             if reply == "replace" {
                 assert!(browser.writes_over(), "{case}");
                 browser.answer_and_run("Mine", Ok(()));
                 assert_eq!(browser.name(), Some("Mine"), "{case}");
-                assert!(!browser.unsaved() && !browser.it.app.shelf.open, "{case}");
+                assert!(!browser.unsaved() && browser.it.app.page.is_none(), "{case}");
             } else {
                 assert!(!browser.it.app.saves.under_way(), "{case}: it was written");
-                assert!(browser.it.app.shelf.open, "{case}: not back at the name");
+                assert_eq!(browser.it.app.page, Some(Page::Shelf), "{case}: not back at the name");
                 let name = if from_the_card { typed } else { "Mine" };
                 assert_eq!(browser.it.app.shelf.name, name, "{case}");
                 assert!(browser.unsaved(), "{case}");
@@ -705,14 +702,14 @@ fn a_save_that_waits_is_asked_about_for_itself() {
     assert_eq!(browser.name(), Some("Four"));
 }
 
-/// The question up over the shelf's card and Preferences.
-fn asked_over_two_cards(name: &str) -> Browser {
+/// The question up over Preferences, opened since the sculpt was kept.
+fn asked_over_preferences(name: &str) -> Browser {
     let mut browser = Browser::new(name);
     browser.tell(Message::Shelf(ShelfMessage::Opened));
     browser.store("Mine");
     browser.tell(Message::PreferencesOpened);
     browser.taken("Mine");
-    assert!(browser.it.app.shelf.open && browser.it.app.preferences, "the fixture needs both");
+    assert_eq!(browser.it.app.page, Some(Page::Preferences));
     browser
 }
 
@@ -739,7 +736,7 @@ fn the_question_is_on_top_and_its_buttons_do_what_they_say() {
     if stands_down("the buttons of the question about a taken name") {
         return;
     }
-    let browser = asked_over_two_cards("question-on-screen");
+    let browser = asked_over_preferences("question-on-screen");
     let mut screen = Screen::of(browser.it.app.view());
     assert!(screen.shows("Name taken"));
     assert!(screen.shows("Saving will replace the sculpt kept as Mine."));
@@ -752,18 +749,14 @@ fn the_question_is_on_top_and_its_buttons_do_what_they_say() {
 /// Escape answers the card that is drawn, and then the one under it.
 #[test]
 fn escape_answers_the_question_before_the_cards_under_it() {
-    let mut browser = asked_over_two_cards("escape-at-the-question");
+    let mut browser = asked_over_preferences("escape-at-the-question");
     let mut escape = || {
-        browser.tell(Message::KeyPressed {
-            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
-            modifiers: iced::keyboard::Modifiers::empty(),
-        });
+        browser.tell(escape_key());
         let app = &browser.it.app;
-        (app.shelf.asks(), app.shelf.open, app.preferences)
+        (app.shelf.asks(), app.page)
     };
-    assert_eq!(escape(), (false, true, true), "it closed what is under the question");
-    assert_eq!(escape(), (false, false, true), "it closed what is under the shelf");
-    assert_eq!(escape(), (false, false, false));
+    assert_eq!(escape(), (false, Some(Page::Shelf)), "it is not back at the name");
+    assert_eq!(escape(), (false, None));
 }
 
 /// *Replace* pressed with another save still under way, and *Save* again

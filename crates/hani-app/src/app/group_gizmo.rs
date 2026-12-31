@@ -25,6 +25,7 @@
 use glam::{Mat4, Vec3};
 use hani_core::{NodeId, Similarity, Volume};
 
+use super::status::Status;
 use super::{BodyInHand, Hani};
 use crate::gizmo::Gizmo;
 
@@ -170,7 +171,12 @@ impl Hani {
         self.refresh_model_radius();
         self.remesh_dirty();
         self.unsaved = true;
-        self.status = Self::bake_summary(&gizmo.placement, route, voxel_size, started.elapsed());
+        self.status = Status::told(Self::bake_summary(
+            &gizmo.placement,
+            route,
+            voxel_size,
+            started.elapsed(),
+        ));
     }
 
     /// Put every body's field back as it was when the gizmo armed.
@@ -220,7 +226,7 @@ impl Hani {
             return;
         }
         if self.restore_group() {
-            self.status = "put the folder back where it was".to_string();
+            self.status = Status::told("put the folder back where it was");
         }
     }
 

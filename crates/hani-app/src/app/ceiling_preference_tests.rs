@@ -32,7 +32,7 @@ fn coated() -> Hani {
 /// `app`'s document a 10 mm ball, coated as [`coated`]'s is.
 fn coat(mut app: Hani) -> Hani {
     app.reset_sculpt_to(10.0);
-    app.welcome = false;
+    app.page = None;
     update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
     update(&mut app, Message::Painting(PaintingMessage::Colour([200, 0, 0])));
     update(&mut app, Message::Painting(PaintingMessage::Coated));
@@ -336,7 +336,7 @@ fn what_takes_nothing_is_not_refused_past_the_ceiling() {
     for grows in [LayersMessage::Metal(0, true), LayersMessage::Blended(0, Blend::Glaze)] {
         update(&mut app, Message::Layers(grows));
         assert!(app.status.starts_with("no room for the layer's setting: "), "{}", app.status);
-        app.status.clear();
+        app.status = Status::default();
     }
     update(&mut app, Message::Layers(LayersMessage::Added));
     assert!(app.status.starts_with("no room for a new layer: "), "{}", app.status);

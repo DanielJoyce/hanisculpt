@@ -33,7 +33,7 @@ use std::path::Path;
 
 use contracts::debug_ensures;
 
-use super::{LONGEST_NAME, Preset, Presets, files_in, lines_of, named};
+use super::{LONGEST_NAME, Preset, Presets, files_in, named, read};
 
 /// Why a new brush was not given the name typed for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,10 +103,7 @@ impl Taken {
         // Every name in the files, and not `Presets::load_from`, which
         // stops at as many brushes as the palette holds.
         for file in directory.map(files_in).unwrap_or_default() {
-            let Ok(text) = std::fs::read_to_string(&file) else {
-                continue;
-            };
-            for preset in lines_of(&text) {
+            for preset in read(&file).unwrap_or_default() {
                 taken.add(&preset);
             }
         }
@@ -184,7 +181,7 @@ fn counting_on(name: &str) -> impl Iterator<Item = String> + use<> {
 mod tests {
     use proptest::prelude::*;
 
-    use super::super::Preset;
+    use super::super::{Preset, lines_of};
     use super::*;
 
     fn holding(names: &[&str]) -> Presets {

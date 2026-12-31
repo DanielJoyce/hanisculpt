@@ -62,11 +62,6 @@ fn key(app: &mut Hani, named: Named) {
     land_what_was_begun(app);
 }
 
-/// Escape, as the application hears it.
-fn escape(app: &mut Hani) {
-    update(app, Message::MenuClosed);
-}
-
 /// Whether the ball is solid above and below its middle: a Line drawn left
 /// to right across the middle takes the top.
 fn top_and_bottom(app: &Hani) -> (bool, bool) {

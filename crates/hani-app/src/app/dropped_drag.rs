@@ -76,6 +76,7 @@
 //! nothing.
 
 use super::part_tool::CutDrag;
+use super::status::Status;
 use super::{DragKind, Hani};
 use crate::message::{Message, PointerButton, PointerEvent};
 
@@ -187,7 +188,7 @@ impl Hani {
                     }
                 }
                 if abandoned {
-                    self.status = "cancelled the drag".to_string();
+                    self.status = Status::told("cancelled the drag");
                 } else {
                     self.rebake_gizmo();
                 }

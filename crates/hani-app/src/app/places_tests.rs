@@ -208,7 +208,7 @@ fn built_by_a_test_in_a_process_of_its_own() {
     update(&mut app, Message::Studio(StudioMessage::LazyChanged(12.0)));
     update(&mut app, Message::Keep(crate::message::KeepMessage::Save));
     assert_eq!(app.status, "brush saved: Canary");
-    let file = ("finch.brush".to_string(), "Finch = brush:Clay\n".to_string());
+    let file = ("finch.brush".to_string(), "format = 1\nFinch = brush:Clay\n".to_string());
     update(&mut app, Message::Studio(StudioMessage::BrushImported(Some(vec![Ok(file)]))));
     let brushes = app.places.data_file("brushes").expect("a test's places are never none");
     assert!(brushes.starts_with(crate::paths::test_root()), "{}", brushes.display());

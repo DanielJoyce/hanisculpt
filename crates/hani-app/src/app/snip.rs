@@ -43,6 +43,7 @@ use iced::widget::{button, canvas, column, container, row, space, text, text_edi
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Size, Task, mouse};
 
 use super::Hani;
+use super::status::Status;
 use crate::message::{Message, SnipInk, SnipMessage};
 use crate::theme;
 
@@ -243,7 +244,7 @@ impl Hani {
             Stage::Card(_) => true,
             Stage::Waiting | Stage::Choosing { .. } => {
                 self.snip.stage = Stage::Off;
-                self.status = "snip put away".into();
+                self.status = Status::told("snip put away");
                 true
             }
         }
@@ -256,11 +257,10 @@ impl Hani {
             // Chromium), so there is no snip in a browser.
             #[cfg(target_arch = "wasm32")]
             SnipMessage::Started => {
-                self.status = "snip and report is in the desktop version".into();
+                self.status = Status::refused("snip and report is in the desktop version");
             }
             #[cfg(not(target_arch = "wasm32"))]
             SnipMessage::Started => {
-                self.top_menu = None;
                 self.menu = None;
                 self.snip.stage = Stage::Waiting;
                 return iced::window::latest()
@@ -278,7 +278,8 @@ impl Hani {
                 );
                 self.snip.stage =
                     Stage::Choosing { shot: Shot { screenshot, handle }, from: None, to: None };
-                self.status = "drag across a part of the window, or click for all of it".into();
+                self.status =
+                    Status::told("drag across a part of the window, or click for all of it");
             }
             SnipMessage::Corner(at) => {
                 if let Stage::Choosing { from, to, .. } = &mut self.snip.stage {
@@ -362,7 +363,7 @@ impl Hani {
         let screenshot = &shot.screenshot;
         let part = region(*from, *to, screenshot.size, screenshot.scale_factor);
         let Ok(cropped) = screenshot.crop(part) else {
-            self.status = "could not take that part of the window".into();
+            self.status = Status::refused("could not take that part of the window");
             self.snip.stage = Stage::Off;
             return;
         };
@@ -380,7 +381,7 @@ impl Hani {
             title: String::new(),
             comment: text_editor::Content::new(),
         }));
-        self.status = format!("snipped {width} by {height}");
+        self.status = Status::told(format!("snipped {width} by {height}"));
     }
 
     /// The picture, with what is drawn on it, to the clipboard; in a
@@ -408,11 +409,11 @@ impl Hani {
             };
             match copied {
                 Ok(()) => {
-                    self.status = "the picture is on the clipboard".into();
+                    self.status = Status::told("the picture is on the clipboard");
                     true
                 }
                 Err(why) => {
-                    self.status = format!("could not copy the picture: {why}");
+                    self.status = Status::refused(format!("could not copy the picture: {why}"));
                     false
                 }
             }
@@ -443,8 +444,10 @@ impl Hani {
                 .map_err(|error| error.to_string())
         });
         self.status = match written {
-            Ok(()) => format!("saved the picture to {}", crate::files::shown_path(path)),
-            Err(why) => format!("could not save the picture: {why}"),
+            Ok(()) => {
+                Status::told(format!("saved the picture to {}", crate::files::shown_path(path)))
+            }
+            Err(why) => Status::refused(format!("could not save the picture: {why}")),
         };
     }
 
@@ -719,7 +722,7 @@ mod tests {
 
     fn app() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        app.welcome = false;
+        app.page = None;
         app
     }
 

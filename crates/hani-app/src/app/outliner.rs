@@ -73,13 +73,13 @@ impl Hani {
     /// selected is visible in the panel, and a mirror plane going off is not
     /// visible anywhere else. A caller that set its own status after selecting
     /// would silently eat that refusal.
-    pub(super) fn select_body_saying(&mut self, body: NodeId, note: String) {
+    pub(super) fn select_body_saying(&mut self, body: NodeId, note: impl Into<String>) {
         if body == self.doc.active() {
             return;
         }
         self.doc.set_active(body);
         self.refresh_model_radius();
-        self.status = note;
+        self.status = Status::told(note);
         self.refuse_mirrors_the_body_does_not_straddle("turned off");
     }
 
@@ -99,19 +99,19 @@ impl Hani {
         // ignored. The reader's own clamps do not cover this: nothing built by
         // the interface goes through the reader.
         if self.doc.body_count() >= hani_core::MAX_BODIES {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "could not add a {}: this document holds {} bodies, which is the limit",
                 kind.label().to_lowercase(),
                 self.doc.body_count()
-            );
+            ));
             return;
         }
         if self.doc.node_count() >= hani_core::MAX_NODES {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "could not add a {}: this document holds {} rows, which is the limit",
                 kind.label().to_lowercase(),
                 self.doc.node_count()
-            );
+            ));
             return;
         }
 
@@ -138,12 +138,12 @@ impl Hani {
         };
         let (bytes, vertices) = hani_core::primitive::cost(kind, self.doc.voxel_size(), half);
         if let Some((why, workable)) = self.room_with(headroom).no_room_for(bytes, vertices) {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "could not add a {} {:.1} mm across: {why} ({:.1} mm)",
                 kind.label().to_lowercase(),
                 half * 2.0,
                 half * 2.0 * workable,
-            );
+            ));
             return;
         }
 
@@ -202,17 +202,17 @@ impl Hani {
         // interface goes through the reader, so the reader's clamps do not
         // cover this.
         if self.doc.body_count() >= hani_core::MAX_BODIES {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "could not duplicate: this document holds {} bodies, which is the limit",
                 self.doc.body_count()
-            );
+            ));
             return;
         }
         if self.doc.node_count() >= hani_core::MAX_NODES {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "could not duplicate: this document holds {} rows, which is the limit",
                 self.doc.node_count()
-            );
+            ));
             return;
         }
         let Some(at) = self.doc.index_of(id) else {
@@ -239,7 +239,7 @@ impl Hani {
         // the byte.
         let charge = hani_core::project::charged_body(source).total();
         if let Some(why) = self.no_room_to_duplicate(charge, source.stats().dense_bricks) {
-            self.status = format!("could not duplicate {name}: {why}");
+            self.status = Status::refused(format!("could not duplicate {name}: {why}"));
             return;
         }
 
@@ -334,7 +334,8 @@ impl Hani {
         let target = match self.doc.merge_target(source) {
             hani_core::MergeTarget::Body(target) => target,
             hani_core::MergeTarget::Bottom => {
-                self.status = format!("could not merge {name}: there is no body below it");
+                self.status =
+                    Status::refused(format!("could not merge {name}: there is no body below it"));
                 return;
             }
             hani_core::MergeTarget::Folder(folder) => {
@@ -342,19 +343,19 @@ impl Hani {
                     .doc
                     .node(folder)
                     .map_or_else(|| "a folder".to_string(), |node| node.name.clone());
-                self.status = format!(
+                self.status = Status::refused(format!(
                     "could not merge {name}: {folder} is a folder, and a merge joins two bodies"
-                );
+                ));
                 return;
             }
         };
 
         if let Err(TooManyLayers(needed)) = self.doc.merge_has_room(source) {
             let into = self.doc.node(target).map_or_else(String::new, |node| node.name.clone());
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "could not merge {name}: {into} may need {needed} layers of paint, more than \
                  {MAX_LAYERS}; flatten its layers or merge some first"
-            );
+            ));
             return;
         }
 
@@ -367,14 +368,14 @@ impl Hani {
         if plan.bytes() >= self.merge_prompt_bytes {
             let target_name =
                 self.doc.node(target).map_or_else(String::new, |node| node.name.clone());
-            self.pending_merge = Some(PendingMerge {
+            self.question = Some(Question::Merge(PendingMerge {
                 source,
                 source_name: name,
                 target_name,
                 bytes: plan.bytes(),
                 stroke_bytes: plan.stroke_bytes,
                 reclaim_bytes: plan.reclaim_bytes,
-            });
+            }));
             return;
         }
         self.apply_merge(source);
@@ -434,16 +435,17 @@ impl Hani {
     ) {
         let in_hand = self.doc.active();
         let Some((outcome, taken)) = self.doc.take_merged(merged) else {
-            self.status = format!("{from} not merged: {into} is not below it any more");
+            self.status =
+                Status::refused(format!("{from} not merged: {into} is not below it any more"));
             return;
         };
         self.let_go_of([source]);
 
-        self.status = if outcome.bricks == 0 {
+        self.status = Status::told(if outcome.bricks == 0 {
             format!("merged {from} into {into}; it was already inside it")
         } else {
             format!("merged {from} into {into}; {} bricks changed", outcome.bricks)
-        };
+        });
         // After the merge's own line, so an eviction wins the status.
         let name = format!("merged {from} into {into}");
         self.commit(outcome.entry, BodyInHand::Was(in_hand), name);
@@ -492,14 +494,14 @@ impl Hani {
             .and_then(|index| self.shown.get(index).copied())
             .unwrap_or(true);
         if !visible {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "could not split {name}: it is not on screen, and its parts would not be either"
-            );
+            ));
             return;
         }
 
         if let Some(why) = self.doc.split_guard(source, &self.room()) {
-            self.status = format!("could not split {name}: {why}");
+            self.status = Status::refused(format!("could not split {name}: {why}"));
             return;
         }
 
@@ -516,14 +518,16 @@ impl Hani {
             let plan = taking.walked(progress.whole())?;
             Some(Box::new(move |app: &mut Hani, _| {
                 if plan.is_one_piece() {
-                    app.status = format!("{name} is one connected part: there is nothing to split");
+                    app.status = Status::refused(format!(
+                        "{name} is one connected part: there is nothing to split"
+                    ));
                     return;
                 }
-                app.status = format!("{name} is in {} parts", plan.found());
+                app.status = Status::told(format!("{name} is in {} parts", plan.found()));
                 // What the walk began with, still: a landing is run only when
                 // the document is judged to be that.
                 let of = Witness::of(app, Of::Document);
-                app.pending_split = Some(PendingSplit { source, name, plan, of });
+                app.question = Some(Question::Split(PendingSplit { source, name, plan, of }));
             }))
         });
     }
@@ -531,7 +535,8 @@ impl Hani {
     /// Run the split the card was asked about, unless the document has changed
     /// under the card: a button of the puck acts behind one (issue 655).
     pub(super) fn apply_split(&mut self) {
-        let Some(PendingSplit { source, name, plan, of }) = self.pending_split.take() else {
+        let Some(Question::Split(PendingSplit { source, name, plan, of })) = self.question.take()
+        else {
             return;
         };
         let (found, swept) = (plan.found(), plan.swept());
@@ -550,7 +555,7 @@ impl Hani {
             changed: "the model changed while it was being split",
         };
         if Witness::of(self, Of::Document) != of {
-            self.status = format!("{}: {}", words.not_done, words.changed);
+            self.status = Status::refused(format!("{}: {}", words.not_done, words.changed));
             return;
         }
         self.begin_taking_apart(source, words, move |taking, telling| {
@@ -626,7 +631,7 @@ impl Hani {
         // a space.
         let name = hani_core::name_that_fits(typed.trim()).trim_end();
         if name.is_empty() {
-            self.status = format!("a body needs a name: kept {}", before.name);
+            self.status = Status::refused(format!("a body needs a name: kept {}", before.name));
             return;
         }
         if name == before.name {
@@ -637,8 +642,8 @@ impl Hani {
         let change = self.outline_change(|doc| doc.set_meta(&after));
         // The name is written to the file, so changing it is a change to the
         // document.
-        self.status = format!("renamed {} to {name}", before.name);
-        self.commit(Entry::new(vec![change]), BodyInHand::Stays, self.status.clone());
+        self.status = Status::told(format!("renamed {} to {name}", before.name));
+        self.commit(Entry::new(vec![change]), BodyInHand::Stays, self.status.to_string());
     }
 
     /// Snapshot the outline, make one edit to it, and hand back the change that
@@ -665,7 +670,7 @@ impl Hani {
 
     /// Throw a rename away and leave the row exactly as it was.
     ///
-    /// Escape, by way of `MenuClosed`. Nothing to undo, because nothing was
+    /// Escape. Nothing to undo, because nothing was
     /// ever written to the document: the typed text only ever lived in
     /// `renaming`.
     pub(super) fn cancel_rename(&mut self) {
@@ -696,8 +701,10 @@ impl Hani {
             return;
         };
         if !self.in_solo_scope(id) {
-            self.status =
-                format!("solo is on; leave it before changing {}'s eye", before_meta.name);
+            self.status = Status::refused(format!(
+                "solo is on; leave it before changing {}'s eye",
+                before_meta.name
+            ));
             return;
         }
         let outline_before = self.doc.outline();
@@ -732,9 +739,9 @@ impl Hani {
                 }
                 None => {
                     self.doc.set_meta(&before_meta);
-                    self.status =
-                        "cannot hide the last visible body: there would be nothing to sculpt"
-                            .to_string();
+                    self.status = Status::refused(
+                        "cannot hide the last visible body: there would be nothing to sculpt",
+                    );
                     return;
                 }
             }
@@ -750,7 +757,7 @@ impl Hani {
                 self.body_picked();
                 self.select_body_saying(next, note);
             }
-            None => self.status = note,
+            None => self.status = Status::told(note),
         }
         self.commit(Entry::new(vec![change]), BodyInHand::Was(in_hand), done);
     }
@@ -779,11 +786,11 @@ impl Hani {
             .map(|node| NodeMeta { visible: true, ..node.meta() })
             .collect();
         if hidden.is_empty() {
-            self.status = if left_solo {
+            self.status = Status::told(if left_solo {
                 "left solo; everything is showing".to_string()
             } else {
                 "everything is already showing".to_string()
-            };
+            });
             return;
         }
 
@@ -799,11 +806,11 @@ impl Hani {
             BodyInHand::Stays,
             format!("showed {shown} hidden {rows}"),
         );
-        self.status = if left_solo {
+        self.status = Status::told(if left_solo {
             format!("left solo, showing {shown} hidden {rows}")
         } else {
             format!("showing {shown} hidden {rows}")
-        };
+        });
     }
 
     // --- solo, which is a MODE ------------------------------------------------
@@ -873,7 +880,7 @@ impl Hani {
 
         self.solo = Some(id);
         if closed.is_empty() {
-            self.status = format!("solo: {name}; escape leaves it");
+            self.status = Status::told(format!("solo: {name}; escape leaves it"));
             return;
         }
 
@@ -885,7 +892,7 @@ impl Hani {
         // Turning an eye on is written to the file, so this half of the gesture
         // is a change to the document even though the mode itself is not.
         self.commit(Entry::new(vec![change]), BodyInHand::Stays, format!("showed {name}"));
-        self.status = format!("solo: {name}; its eye was off and is now on");
+        self.status = Status::told(format!("solo: {name}; its eye was off and is now on"));
     }
 
     /// Leave solo.
@@ -903,7 +910,7 @@ impl Hani {
     /// armed cut does not first announce leaving a mode nobody was in.
     pub(super) fn exit_solo(&mut self) {
         if self.solo.take().is_some() {
-            self.status = "left solo".to_string();
+            self.status = Status::told("left solo");
         }
     }
 
@@ -945,7 +952,7 @@ impl Hani {
     /// rather than the exception.
     fn delete_row(&mut self, id: NodeId) {
         if self.doc.subtree_body_count(id) >= self.doc.body_count() {
-            self.status = "cannot delete the last body: a sculpt always holds one".to_string();
+            self.status = Status::refused("cannot delete the last body: a sculpt always holds one");
             return;
         }
         let Some(node) = self.doc.node(id) else {
@@ -955,7 +962,7 @@ impl Hani {
         let bytes = self.subtree_bytes(id);
         if bytes >= self.delete_prompt_bytes {
             let bodies = self.doc.subtree_body_count(id);
-            self.pending_delete = Some(PendingDelete { id, name, bytes, bodies });
+            self.question = Some(Question::Delete(PendingDelete { id, name, bytes, bodies }));
             return;
         }
         self.remove_body(id);
@@ -1006,14 +1013,14 @@ impl Hani {
         let bodies = gone.len();
         self.let_go_of(gone);
 
-        self.status = if bodies > 1 {
+        self.status = Status::told(if bodies > 1 {
             format!("deleted {name} and the {bodies} bodies in it")
         } else {
             format!("deleted {name}")
-        };
+        });
         // After the delete's own line, so an eviction that took an older
         // deleted body with it wins the status.
-        self.commit(Entry::new(changes), BodyInHand::Was(in_hand), self.status.clone());
+        self.commit(Entry::new(changes), BodyInHand::Was(in_hand), self.status.to_string());
         self.refresh_model_radius();
         self.remesh_dirty();
         self.refresh_overlay();
@@ -1035,27 +1042,27 @@ impl Hani {
     pub(super) fn group_active_body(&mut self) {
         let id = self.doc.active();
         if self.doc.node_count() >= hani_core::MAX_NODES {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "could not group: this document holds {} rows, which is the limit",
                 self.doc.node_count()
-            );
+            ));
             return;
         }
         let name = self.next_group_name();
         let Some((folder, changes)) = self.doc.group(id, name.clone()) else {
-            self.status = format!(
+            self.status = Status::refused(format!(
                 "could not group: {} folders deep is as far as the panel goes",
                 hani_core::MAX_DEPTH
-            );
+            ));
             return;
         };
         let _ = folder;
 
         // The tree is written to the file, so grouping is a change to the
         // document.
-        self.status = format!("grouped into {name}");
+        self.status = Status::told(format!("grouped into {name}"));
         let in_hand = BodyInHand::Was(self.doc.active());
-        self.commit(Entry::new(changes), in_hand, self.status.clone());
+        self.commit(Entry::new(changes), in_hand, self.status.to_string());
     }
 
     /// Dissolve the folder the active row sits in; its children rise out of it.
@@ -1066,7 +1073,7 @@ impl Hani {
     /// then ctrl+shift+G leaves the document exactly as it was.
     pub(super) fn ungroup_active_body(&mut self) {
         let Some(parent) = self.doc.parent_of(self.doc.active()) else {
-            self.status = "nothing to ungroup: this row is not in a folder".to_string();
+            self.status = Status::refused("nothing to ungroup: this row is not in a folder");
             return;
         };
         let name = self.doc.node(parent).map_or_else(String::new, |node| node.name.clone());
@@ -1074,9 +1081,9 @@ impl Hani {
             return;
         };
 
-        self.status = format!("dissolved {name}");
+        self.status = Status::told(format!("dissolved {name}"));
         let in_hand = BodyInHand::Was(self.doc.active());
-        self.commit(Entry::new(changes), in_hand, self.status.clone());
+        self.commit(Entry::new(changes), in_hand, self.status.to_string());
     }
 
     /// Pick a row up. The row's own press, and nothing more than arming.
@@ -1183,7 +1190,7 @@ impl Hani {
                         let name = self.doc.node(id).map_or("that row", |node| node.name.as_str());
                         format!("{name} {}", refusal.reason())
                     };
-                    self.status = line;
+                    self.status = Status::refused(line);
                 }
                 self.row_drag = Some(RowDrag {
                     id,
@@ -1221,7 +1228,7 @@ impl Hani {
 
         let name = self.doc.node(drag.id).map_or_else(String::new, |node| node.name.clone());
         let now = self.doc.parent_of(drag.id);
-        self.status = if was == now {
+        self.status = Status::told(if was == now {
             // A pure reorder among its own siblings. Saying "into Group 1"
             // here would be true and useless -- it was already in Group 1.
             format!("moved {name}")
@@ -1230,11 +1237,11 @@ impl Hani {
                 Some(folder) => format!("moved {name} into {}", folder.name),
                 None => format!("moved {name} out to the top level"),
             }
-        };
+        });
         // The tree is written to the file, so a reorder is a change to the
         // document even though not one voxel moved.
         let in_hand = BodyInHand::Was(self.doc.active());
-        self.commit(Entry::new(changes), in_hand, self.status.clone());
+        self.commit(Entry::new(changes), in_hand, self.status.to_string());
     }
 
     /// Fold a folder's children away, or show them again.
@@ -1321,7 +1328,7 @@ impl Hani {
                 continue;
             }
             self.set_symmetry(self.symmetry_settings().with_axis(axis, false));
-            self.status = self.mirror_refusal(axis, verb);
+            self.status = Status::refused(self.mirror_refusal(axis, verb));
         }
         // And the radial axis. See `app/symmetry_frame.rs`.
         self.refuse_radial_off_axis(verb);
@@ -1380,7 +1387,7 @@ impl Hani {
         } else if self.mirror_straddles(axis) {
             self.set_symmetry_recorded(settings.with_axis(axis, true));
         } else {
-            self.status = self.mirror_refusal(axis, "refused");
+            self.status = Status::refused(self.mirror_refusal(axis, "refused"));
         }
         // **The planes are part of what the overlay draws, so changing them has
         // to rebuild it.** `refresh_overlay`'s own doc already lists "a brush or
@@ -1572,7 +1579,8 @@ impl Hani {
             self.doc.node(id).map_or_else(|| "that row".to_string(), |node| node.name.clone());
         self.solo = None;
         self.doc.display_visibility(None, &mut self.shown);
-        self.status = format!("left solo: {name} is hidden, so it was showing nothing");
+        self.status =
+            Status::told(format!("left solo: {name} is hidden, so it was showing nothing"));
     }
 
     /// What an undo or a redo did with the hand, to be said after what it
@@ -1865,6 +1873,7 @@ mod visibility_tests {
 #[cfg(test)]
 mod solo_tests {
     use super::*;
+    use crate::app::test_support::{escape, escape_key};
     use hani_core::NodeMeta;
 
     fn update(app: &mut Hani, message: Message) {
@@ -2192,11 +2201,11 @@ mod solo_tests {
         update(&mut app, Message::SoloEntered(first));
         assert!(app.tool == Tool::Cut && app.solo.is_some(), "the fixture did not arm both modes");
 
-        update(&mut app, Message::MenuClosed);
+        escape(&mut app);
         assert_eq!(app.solo, None, "escape did not leave solo");
         assert_eq!(app.tool, Tool::Cut, "escape disarmed the cut on its way past solo");
 
-        update(&mut app, Message::MenuClosed);
+        escape(&mut app);
         assert_ne!(app.tool, Tool::Cut, "the second escape did not reach the cut");
     }
 
@@ -2345,7 +2354,7 @@ mod solo_tests {
             Message::SoloEntered(second),
             Message::EveryBodyShown,
             Message::SoloEntered(first),
-            Message::MenuClosed,
+            escape_key(),
             Message::Frame,
         ];
         for message in messages {
@@ -2369,7 +2378,9 @@ mod body_panel_tests {
     use super::*;
     use hani_core::{MAX_BODIES, NodeMeta, PrimitiveKind};
 
-    use crate::app::test_support::{Scratch, land_what_was_begun, look_for_parts, merge_down};
+    use crate::app::test_support::{
+        Scratch, escape, escape_key, land_what_was_begun, look_for_parts, merge_down,
+    };
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -2979,7 +2990,7 @@ mod body_panel_tests {
         update(&mut app, Message::BodyDeleted);
         assert_eq!(app.doc.body_count(), 1);
         assert!(app.status.contains("cannot delete the last body"), "{}", app.status);
-        assert!(app.pending_delete.is_none(), "the last body raised a prompt");
+        assert!(app.question.is_none(), "the last body raised a prompt");
     }
 
     /// A delete big enough that undo may not hold it asks first, names the size,
@@ -2998,7 +3009,7 @@ mod body_panel_tests {
         app.delete_prompt_bytes = bytes;
 
         update(&mut app, Message::BodyDeleted);
-        let pending = app.pending_delete.as_ref().expect("a large delete did not ask");
+        let pending = app.asked_to_delete().expect("a large delete did not ask");
         assert_eq!(pending.id, cube);
         assert_eq!(pending.bytes, bytes);
         assert_eq!(app.doc.body_count(), 2, "the prompt deleted the body anyway");
@@ -3006,7 +3017,7 @@ mod body_panel_tests {
 
         update(&mut app, Message::BodyDeleteCancelled);
         assert_eq!(app.doc.body_count(), 2, "cancelling deleted the body");
-        assert!(app.pending_delete.is_none());
+        assert!(app.question.is_none());
 
         // ...and confirming goes through.
         update(&mut app, Message::BodyDeleted);
@@ -3077,7 +3088,7 @@ mod body_panel_tests {
         merge_down(&mut app);
         assert_eq!(app.doc.body_count(), 2, "it merged");
         assert!(app.status.contains("layers of paint"), "{}", app.status);
-        assert!(app.pending_merge.is_none());
+        assert!(app.question.is_none());
 
         app.doc.volume_mut(lower).expect("a field").delete_layer(1);
         merge_down(&mut app);
@@ -3165,7 +3176,7 @@ mod body_panel_tests {
         app.merge_prompt_bytes = plan.bytes();
 
         merge_down(&mut app);
-        let pending = app.pending_merge.as_ref().expect("a large merge did not ask");
+        let pending = app.asked_to_merge().expect("a large merge did not ask");
         assert_eq!(pending.source, upper);
         assert_eq!(pending.bytes, plan.bytes());
         assert_eq!(pending.stroke_bytes, plan.stroke_bytes);
@@ -3176,13 +3187,13 @@ mod body_panel_tests {
         update(&mut app, Message::BodyMergeCancelled);
         assert_eq!(app.doc.body_count(), 2, "cancelling merged the bodies");
         assert!(!app.unsaved, "cancelling dirtied the document");
-        assert!(app.pending_merge.is_none());
+        assert!(app.question.is_none());
 
         // Escape is the other way out, and it means the same harmless thing.
         merge_down(&mut app);
-        assert!(app.pending_merge.is_some());
-        update(&mut app, Message::MenuClosed);
-        assert!(app.pending_merge.is_none(), "escape left the merge prompt up");
+        assert!(app.question.is_some());
+        escape(&mut app);
+        assert!(app.question.is_none(), "escape left the merge prompt up");
         assert_eq!(app.doc.body_count(), 2, "escape merged the bodies");
 
         // ...and confirming goes through.
@@ -3212,15 +3223,12 @@ mod body_panel_tests {
             app.merge_prompt_bytes = 0;
             update(&mut app, Message::OpenRequested);
             update(&mut app, ask);
-            assert!(app.pending_delete.is_some() || app.pending_merge.is_some(), "{says}: no card");
+            assert!(app.question.is_some(), "{says}: no card");
             let documents = app.documents;
             update(&mut app, Message::OpenChosen(Some(path.clone())));
             assert_ne!(app.documents, documents, "{says}: it was not opened: {}", app.status);
             assert!(app.doc.volume(upper).is_some(), "{says}: the card names no body of the other");
-            assert!(
-                app.pending_delete.is_none() && app.pending_merge.is_none(),
-                "{says}: it is up"
-            );
+            assert!(app.question.is_none(), "{says}: it is up");
 
             update(&mut app, yes);
             land_what_was_begun(&mut app);
@@ -3908,13 +3916,13 @@ mod body_panel_tests {
             }),
             ("open the tool menu", |app| open_the_tool_menu(app)),
             ("open the tool menu while masking", |app| {
-                update(app, Message::MenuClosed);
+                escape(app);
                 if app.tool != Tool::Mask {
                     update(app, Message::ToolChanged(Tool::Mask));
                 }
                 open_the_tool_menu(app);
             }),
-            ("close the tool menu", |app| update(app, Message::MenuClosed)),
+            ("close the tool menu", |app| escape(app)),
         ];
 
         for rows in [1usize, 2, 12, 64] {
@@ -4171,7 +4179,7 @@ mod body_panel_tests {
 
         let was = shape(&app);
         update(&mut app, Message::FolderDeleted(folder));
-        let pending = app.pending_delete.as_ref().expect("the prompt did not open");
+        let pending = app.asked_to_delete().expect("the prompt did not open");
         assert_eq!(pending.bytes, summed, "the prompt named one body's size, not the folder's");
         assert_eq!(shape(&app), was, "the prompt deleted before it asked");
 
@@ -4774,7 +4782,7 @@ mod body_panel_tests {
         let entries = app.history.stats().undo_entries;
 
         look_for_parts(&mut app);
-        let pending = app.pending_split.as_ref().expect("split raised no card");
+        let pending = app.asked_to_split().expect("split raised no card");
         assert_eq!(pending.plan.found(), 2, "the walk did not find the two parts");
         assert!(!pending.plan.has_fragments(), "a cube and a ball are not debris");
         assert_eq!(app.doc.body_count(), 1, "the card split it anyway");
@@ -4786,7 +4794,7 @@ mod body_panel_tests {
         assert_eq!(app.doc.body_count(), 2, "confirming did not split: {}", app.status);
         assert!(app.doc.node(source).is_none(), "the source row survived its own split");
         assert!(app.unsaved, "splitting did not mark the document unsaved");
-        assert!(app.pending_split.is_none(), "the card stayed up");
+        assert!(app.question.is_none(), "the card stayed up");
         assert_eq!(app.history.stats().undo_entries, entries + 1, "a split is not one entry");
         assert!(app.status.contains("into 2 parts"), "the split said nothing: {}", app.status);
 
@@ -4800,14 +4808,14 @@ mod body_panel_tests {
     /// reason it is safe to ask.
     #[test]
     fn cancelling_a_split_leaves_the_document_exactly_as_it_was() {
-        for cancel in [Message::BodySplitCancelled, Message::MenuClosed] {
+        for cancel in [Message::BodySplitCancelled, escape_key()] {
             let mut app = one_body_of_two_parts();
             let entries = app.history.stats().undo_entries;
             look_for_parts(&mut app);
-            assert!(app.pending_split.is_some(), "split raised no card");
+            assert!(app.question.is_some(), "split raised no card");
 
             update(&mut app, cancel);
-            assert!(app.pending_split.is_none(), "the card stayed up");
+            assert!(app.question.is_none(), "the card stayed up");
             assert_eq!(app.doc.body_count(), 1, "cancelling split it anyway");
             assert!(!app.unsaved, "cancelling dirtied the document");
             assert_eq!(app.history.stats().undo_entries, entries, "cancelling recorded an entry");
@@ -4830,7 +4838,7 @@ mod body_panel_tests {
                 modifiers: iced::keyboard::Modifiers::default(),
             },
         );
-        assert!(app.pending_split.is_none(), "escape did not reach the card");
+        assert!(app.question.is_none(), "escape did not reach the card");
         assert_eq!(app.tool, Tool::Cut, "escape went past the card and disarmed the cut as well");
     }
 
@@ -4840,7 +4848,7 @@ mod body_panel_tests {
     fn a_body_that_is_one_piece_says_so_and_raises_no_card() {
         let mut app = app();
         look_for_parts(&mut app);
-        assert!(app.pending_split.is_none(), "one connected ball raised a card");
+        assert!(app.question.is_none(), "one connected ball raised a card");
         assert_eq!(app.doc.body_count(), 1);
         assert!(!app.unsaved, "a refused split dirtied the document");
         assert!(
@@ -4865,7 +4873,7 @@ mod body_panel_tests {
         app.unsaved = false;
 
         look_for_parts(&mut app);
-        assert!(app.pending_split.is_none(), "a hidden body raised a card");
+        assert!(app.question.is_none(), "a hidden body raised a card");
         assert_eq!(app.doc.body_count(), 2, "a hidden body was split anyway");
         assert!(
             app.status.contains("not on screen"),
@@ -4910,6 +4918,7 @@ mod body_panel_tests {
 #[cfg(test)]
 mod rename_tests {
     use super::*;
+    use crate::app::test_support::{escape, escape_key};
     use hani_core::{MAX_NAME_BYTES, PrimitiveKind};
 
     fn update(app: &mut Hani, message: Message) {
@@ -5068,7 +5077,7 @@ mod rename_tests {
         let entries = app.history.stats().undo_entries;
 
         type_into_the_field(&mut app, first, "Discarded");
-        update(&mut app, Message::MenuClosed);
+        escape(&mut app);
 
         assert!(app.renaming.is_none(), "escape left the field open");
         assert_eq!(name_of(&app, first), was, "escape committed the name it was meant to discard");
@@ -5081,7 +5090,7 @@ mod rename_tests {
     }
 
     /// Escape against a rename must not also disarm the cut, which is the other
-    /// thing Escape does. The early return in the `MenuClosed` arm is what says
+    /// thing Escape does. The early return in `app/escaping.rs` is what says
     /// so, and without it one press would undo two decisions.
     #[test]
     fn escape_against_a_rename_leaves_an_armed_cut_armed() {
@@ -5091,7 +5100,7 @@ mod rename_tests {
         assert_eq!(app.tool, Tool::Cut, "the cut did not arm");
 
         type_into_the_field(&mut app, first, "Discarded");
-        update(&mut app, Message::MenuClosed);
+        escape(&mut app);
 
         assert!(app.renaming.is_none(), "escape left the field open");
         assert_eq!(app.tool, Tool::Cut, "escaping a rename also disarmed the cut");
@@ -5388,7 +5397,7 @@ mod rename_tests {
                 key: iced::keyboard::Key::Character("1".into()),
                 modifiers: iced::keyboard::Modifiers::empty(),
             },
-            Message::MenuClosed,
+            escape_key(),
             Message::Frame,
             Message::Pointer(PointerEvent::Moved {
                 position: iced::Vector::new(1.0, 1.0),

@@ -627,6 +627,9 @@ fn the_status_line_says_how_far_it_is_and_what_came_of_it() {
     assert!(app.frames_for(Why::LongWork), "no frame would come to say it");
     update(&mut app, Message::Frame);
     assert_eq!(app.status, "resampling to 0.500 mm 0%");
+    let said = app.status.clone();
+    update(&mut app, Message::Frame);
+    assert!(app.status.is(&said), "said again with nothing new to say");
     assert_eq!(app.status_shown().0, prompt, "how far it is hides the prompt");
     hold.let_it_work();
     update(&mut app, Message::Frame);
@@ -798,18 +801,18 @@ fn an_answer_waits_for_the_split_card() {
         let hold = app.long_work.hold_the_next();
         update(&mut app, message.clone());
         update(&mut app, Message::BodySplit);
-        assert!(app.pending_split.is_none() && app.status.starts_with("still "), "{}", app.status);
+        assert!(app.question.is_none() && app.status.starts_with("still "), "{}", app.status);
         update(&mut app, Message::LongWorkStopped);
         drop(hold);
 
         look_for_parts(&mut app);
-        assert!(app.pending_split.is_some(), "{}", app.status);
+        assert!(app.question.is_some(), "{}", app.status);
         let before = in_a_file(&app);
         let hold = app.long_work.hold_the_next();
         update(&mut app, message);
         let_it_come_and_wait(&mut app, hold);
         update(&mut app, Message::BodySplitConfirmed);
-        assert!(app.pending_split.is_some(), "the card went unanswered: {}", app.status);
+        assert!(app.question.is_some(), "the card went unanswered: {}", app.status);
         assert_same_bytes(&in_a_file(&app), &before, "the document under the card");
         update(&mut app, Message::BodySplitCancelled);
         it_lands_now(&mut app);

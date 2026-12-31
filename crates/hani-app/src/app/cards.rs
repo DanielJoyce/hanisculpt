@@ -60,11 +60,11 @@ const SHORTCUTS: [(&str, &str); 28] = [
 ];
 
 impl Hani {
-    /// What the status bar's line says, and whether it says that something
-    /// failed: what [`Hani::status_bar`] draws.
+    /// What the status bar's line says, and whether it is a refusal: what
+    /// [`Hani::status_bar`] draws.
     pub(super) fn status_line(&self) -> (&str, bool) {
         let (shown, status) = self.status_shown();
-        (shown, status && (shown.contains("not exported") || shown.contains("could not")))
+        (shown, status && self.status.is_a_refusal())
     }
 
     /// The foot of the window: what the last action did, and three readings.
@@ -156,6 +156,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::escape;
     use crate::message::{PanelSection, TopMenu};
 
     fn app() -> Hani {
@@ -166,29 +167,19 @@ mod tests {
         drop(app.update(message));
     }
 
-    fn escape(app: &mut Hani) {
-        update(
-            app,
-            Message::KeyPressed {
-                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
-                modifiers: iced::keyboard::Modifiers::default(),
-            },
-        );
-    }
-
     /// Each card of the menus is a modal: it takes its menu away, holds the
     /// keys while it is up, and goes on Escape or on its own Close.
     #[test]
     fn the_cards_of_the_menus_open_hold_the_keys_and_close() {
         let mut app = app();
-        app.welcome = false;
+        app.page = None;
         for (open, close) in [
             (Message::PreferencesOpened, Message::PreferencesClosed),
             (Message::ShortcutsOpened, Message::ShortcutsClosed),
         ] {
             update(&mut app, Message::TopMenuToggled(TopMenu::Edit));
             update(&mut app, open.clone());
-            assert!(app.top_menu.is_none(), "the menu stayed open under {open:?}");
+            assert!(app.menu.is_none(), "the menu stayed open under {open:?}");
             assert!(app.modal_open(), "{open:?} is not modal");
             // A key behind the card does nothing: here, X would mirror.
             let mirrored = app.symmetry_settings();
@@ -251,7 +242,7 @@ mod tests {
         let (_, says) = SHORTCUTS.iter().find(|(key, _)| *key == "1 to 8").expect("the line");
         for workspace in Workspace::ALL {
             let mut app = app();
-            app.welcome = false;
+            app.page = None;
             update(&mut app, Message::WorkspaceChosen(workspace));
             let in_hand = |app: &Hani| (app.lit(), app.painting.colour);
             let before = in_hand(&app);

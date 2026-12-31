@@ -20,6 +20,7 @@ use iced::Task;
 
 use super::Hani;
 use super::exporting::{CameTo, part, put_in_place, words_for};
+use super::status::Status;
 use crate::message::Message;
 
 /// Ask where the fit test goes. In a browser, a download of this name.
@@ -43,7 +44,7 @@ impl Hani {
         let words = words_for("making a fit test".to_string(), "no fit test".to_string());
         let (key, voxel_size, to) = (self.key_spec, self.doc.voxel_size(), path.to_path_buf());
         let write = move |progress: &Progress| write(key, voxel_size, &to, progress);
-        self.begin_writing(words, path, write, Hani::say);
+        self.begin_writing(words, path, write, |app, said| app.say(Status::told(said)));
     }
 }
 

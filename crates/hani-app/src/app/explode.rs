@@ -34,6 +34,7 @@ use iced::Element;
 use iced::widget::row;
 
 use super::Hani;
+use super::status::Status;
 use crate::message::{Message, PointerButton};
 use crate::{icon, theme};
 use hani_core::NodeId;
@@ -175,7 +176,7 @@ impl Hani {
             && self.gizmo.is_none()
             && let Err(why) = self.arm_gizmo()
         {
-            self.status = why;
+            self.status = Status::refused(why);
         }
         self.refresh_gizmo();
     }
@@ -203,7 +204,7 @@ impl Hani {
         }
         let drawn = self.explode.boxes.len();
         if drawn < 2 {
-            self.status = "only one body is drawn".to_string();
+            self.status = Status::refused("only one body is drawn");
             return;
         }
         // The gizmo is drawn where the body IS, which while apart is not
@@ -218,7 +219,7 @@ impl Hani {
         }
         self.hover = None;
         self.hover_body = None;
-        self.status = "pick a part; escape brings them back".to_string();
+        self.status = Status::told("pick a part; escape brings them back");
         self.publish_spread();
         self.frame_apart();
     }
@@ -356,12 +357,12 @@ impl Hani {
             // Solo hides what this shows through, so the two are one or the
             // other.
             self.exit_solo();
-            self.status = format!(
+            self.status = Status::told(format!(
                 "{} solid, the rest see-through; escape leaves it",
                 self.active_body_name()
-            );
+            ));
         } else {
-            self.status = "every body solid again".to_string();
+            self.status = Status::told("every body solid again");
         }
         self.publish_visibility();
     }
@@ -411,7 +412,7 @@ impl Hani {
             let note = format!("selected {name}");
             if body == self.doc.active() {
                 self.body_picked();
-                self.status = note;
+                self.status = Status::told(note);
             } else {
                 self.select_body(body);
             }

@@ -53,6 +53,7 @@ use iced::{Alignment, Element};
 use super::apart::Said;
 use super::long_work::Words;
 use super::part_tool::CutDrag;
+use super::status::Status;
 use super::{DragKind, Hani};
 use crate::message::{Message, RingMessage};
 use crate::theme;
@@ -313,7 +314,7 @@ impl Hani {
             }
         }
         let Some((body, hit)) = self.pick(pixel) else {
-            self.status = "start the ring on the model".to_string();
+            self.status = Status::refused("start the ring on the model");
             return;
         };
         let (_, along) = self.ray_through(pixel);
@@ -387,7 +388,7 @@ impl Hani {
         let px = self.ring_cut.radius_px;
         let first = px * self.world_per_pixel(press.at);
         let Some(near) = volume.disc_across(press.at, press.along, first) else {
-            self.status = "nothing solid under the ring".to_string();
+            self.status = Status::refused("nothing solid under the ring");
             self.refresh_overlay();
             return;
         };
@@ -397,7 +398,7 @@ impl Hani {
         let Some(disc) = volume.propose_cut(press.at, press.along, press.facing, radius) else {
             self.ring_cut.proposal = None;
             self.status =
-                "the ring is not round a part: draw it round a limb or a spur".to_string();
+                Status::refused("the ring is not round a part: draw it round a limb or a spur");
             self.refresh_overlay();
             return;
         };
@@ -417,7 +418,7 @@ impl Hani {
             points: Vec::new(),
         });
         self.fit_the_ring();
-        self.status = format!("a ring round {:.1} mm", radius * 2.0);
+        self.status = Status::told(format!("a ring round {:.1} mm", radius * 2.0));
         self.refresh_overlay();
     }
 
@@ -653,18 +654,19 @@ impl Hani {
             return;
         };
         let Some(disc) = proposal.disc else {
-            self.status = "not split: the ring is not round a part where it is".to_string();
+            self.status = Status::refused("not split: the ring is not round a part where it is");
             return;
         };
         let source = proposal.body;
         let name = self.doc.node(source).map(|node| node.name.clone()).unwrap_or_default();
         if let Some(why) = self.doc.split_guard(source, &self.room()) {
-            self.status = format!("could not split {name}: {why}");
+            self.status = Status::refused(format!("could not split {name}: {why}"));
             return;
         }
         let keys = if keyed { proposal.keys.clone() } else { Vec::new() };
         if keyed && keys.is_empty() {
-            self.status = format!("not parted: the cut across {name} has no room for a key");
+            self.status =
+                Status::refused(format!("not parted: the cut across {name} has no room for a key"));
             return;
         }
         let words = Words {
@@ -1073,7 +1075,7 @@ pub(super) mod tests {
     /// since issue 270, piece 3c. Until then these tests took up the cut
     /// in Sculpt, which proposed the same ring.
     pub(in crate::app) fn take_up_part(app: &mut Hani) {
-        app.welcome = false;
+        app.page = None;
         update(app, Message::WorkspaceChosen(crate::message::Workspace::Transform));
         update(app, Message::RailChosen(crate::message::Rail::Part));
         assert_eq!(app.tool, super::super::Tool::Part, "Part was not taken up: {}", app.status);
@@ -1722,7 +1724,7 @@ pub(super) mod tests {
                     continue;
                 }
                 let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-                app.welcome = false;
+                app.page = None;
                 update(&mut app, Message::WorkspaceChosen(workspace));
                 let voxel = app.doc.voxel_size();
                 let mut figure = hani_core::Volume::new(voxel);
@@ -1980,6 +1982,22 @@ pub(super) mod tests {
         }
     }
 
+    /// Escape is for the menu, then for the ring, and then for Part.
+    #[test]
+    fn escape_puts_the_ring_down_after_a_menu_and_before_part() {
+        let mut app = armed_with_a_cut();
+        app.menu = Some(crate::app::OpenMenu::Palette(glam::Vec2::new(300.0, 200.0)));
+        let state = |app: &Hani| (app.menu.is_some(), app.ring_cut.proposal.is_some(), app.tool);
+        assert_eq!(state(&app), (true, true, crate::app::Tool::Part));
+        for next in [(false, true, crate::app::Tool::Part), (false, false, crate::app::Tool::Part)]
+        {
+            crate::app::test_support::escape(&mut app);
+            assert_eq!(state(&app), next);
+        }
+        crate::app::test_support::escape(&mut app);
+        assert_ne!(app.tool, crate::app::Tool::Part);
+    }
+
     /// A new working size leaves the body elsewhere than under the ring,
     /// which is in millimetres (issue 769).
     #[test]
@@ -2094,7 +2112,7 @@ pub(super) mod tests {
     fn the_way_is_part_s_alone() {
         use crate::message::Workspace;
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        app.welcome = false;
+        app.page = None;
         update(&mut app, Message::ToolChanged(super::super::Tool::Cut));
         assert_eq!(app.tool, super::super::Tool::Cut);
         update(&mut app, Message::Ring(RingMessage::Way(CutWay::Line)));

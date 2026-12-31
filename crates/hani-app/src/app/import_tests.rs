@@ -78,8 +78,8 @@ fn a_mesh_that_cannot_be_read_reports_and_changes_nothing() {
     update(&mut app, Message::ImportLoaded(payload));
 
     assert!(
-        app.status.contains("could not"),
-        "the failure does not contain the substring the header colours as an error: {}",
+        app.status.is_a_refusal() && app.status.contains("could not import"),
+        "the failure is not said as one: {}",
         app.status
     );
     assert_eq!(
@@ -166,9 +166,8 @@ fn imported_under_the_cursor(resting_up: Option<hani_core::Facing>) -> crate::me
 fn an_import_that_came_in_lying_down_raises_the_prompt() {
     let mut app = app();
     app.adopt_import(imported_with(Some(hani_core::Facing::Back)));
-    assert_eq!(
-        app.orient_prompt,
-        Some(hani_core::Facing::Back),
+    assert!(
+        matches!(app.question, Some(Question::Orient(hani_core::Facing::Back))),
         "the model is on its back and nothing offered to stand it up"
     );
 }
@@ -181,14 +180,14 @@ fn an_import_that_is_already_upright_is_not_asked_about() {
     // this wrong would put a dialog in front of nearly every print file.
     let mut app = app();
     app.adopt_import(imported_with(Some(hani_core::Facing::Up)));
-    assert!(app.orient_prompt.is_none(), "an upright model was asked about");
+    assert!(app.question.is_none(), "an upright model was asked about");
 }
 
 #[test]
 fn an_import_with_no_tell_is_not_guessed_at() {
     let mut app = app();
     app.adopt_import(imported_with(None));
-    assert!(app.orient_prompt.is_none());
+    assert!(app.question.is_none());
 }
 
 #[test]
@@ -203,7 +202,7 @@ fn accepting_the_prompt_stands_the_model_up() {
 
     update(&mut app, Message::OrientPromptAnswered(true));
 
-    assert!(app.orient_prompt.is_none(), "the prompt stayed up after being answered");
+    assert!(app.question.is_none(), "the prompt stayed up after being answered");
     assert!(
         app.doc.active_volume().sample_world(turned) < 0.0,
         "the model did not turn the way promised"
@@ -219,7 +218,7 @@ fn declining_the_prompt_leaves_the_model_exactly_as_imported() {
 
     update(&mut app, Message::OrientPromptAnswered(false));
 
-    assert!(app.orient_prompt.is_none());
+    assert!(app.question.is_none());
     assert_eq!(
         app.doc.active_volume().sample_world(above),
         before,
@@ -235,7 +234,7 @@ fn a_press_behind_the_orientation_prompt_does_not_sculpt() {
     // carves the model the user is being asked about.
     let mut app = app();
     app.adopt_import(imported_under_the_cursor(Some(hani_core::Facing::Back)));
-    assert!(app.orient_prompt.is_some());
+    assert!(app.question.is_some());
 
     let probe = app.camera.eye().normalize() * MODEL_RADIUS_MM;
     let before = app.doc.active_volume().sample_world(probe);
@@ -263,9 +262,9 @@ fn escape_declines_the_orientation_prompt() {
     let above = Vec3::new(0.0, 20.0, 0.0);
     let before = app.doc.active_volume().sample_world(above);
 
-    update(&mut app, Message::MenuClosed);
+    escape(&mut app);
 
-    assert!(app.orient_prompt.is_none(), "escape did not dismiss it");
+    assert!(app.question.is_none(), "escape did not dismiss it");
     assert_eq!(app.doc.active_volume().sample_world(above), before, "escape turned the model");
 }
 

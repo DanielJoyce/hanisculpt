@@ -72,12 +72,12 @@ fn an_autosave_past_the_ceiling_is_said_once_and_again_after_one_fits() {
     );
     assert!(!wrote_a_net(&app), "an autosave past the ceiling was written");
 
-    app.status = "quiet".to_string();
+    app.status = Status::told("quiet");
     wait_out_the_interval(&mut app);
     assert_eq!(app.status, "quiet", "the refusal was said again on the next interval");
 
     update(&mut app, Message::Layers(LayersMessage::Deleted(1)));
-    app.status = "quiet".to_string();
+    app.status = Status::told("quiet");
     wait_out_the_interval(&mut app);
     assert!(wrote_a_net(&app), "with a layer removed the autosave did not go through");
     assert_eq!(app.status, "quiet", "an autosave that fitted spoke");
@@ -118,7 +118,7 @@ fn a_refusal_after_a_save_is_said_anew() {
     assert!(app.status.starts_with("saved"), "the save under the ceiling said: {}", app.status);
 
     add_a_coated_layer_past(&mut app, ceiling);
-    app.status = "quiet".to_string();
+    app.status = Status::told("quiet");
     wait_out_the_interval(&mut app);
     assert!(
         app.status.starts_with("could not autosave: ") && app.status.ends_with(WHAT_TO_DO),
@@ -155,7 +155,7 @@ fn a_refusal_of_a_document_opened_after_one_is_said() {
         app.status
     );
     add_a_coated_layer_past(&mut app, ceiling);
-    app.status = "quiet".to_string();
+    app.status = Status::told("quiet");
     wait_out_the_interval(&mut app);
     assert!(
         app.status.starts_with("could not autosave: ") && app.status.ends_with(WHAT_TO_DO),
@@ -176,7 +176,7 @@ fn where_no_net_is_written_the_ceiling_is_not_said() {
     let offered = directory.join("autosave.hani");
     for net in [crate::app::net::Net::off(), crate::app::net::Net::offering(offered.clone())] {
         app.net = net;
-        app.status = "quiet".to_string();
+        app.status = Status::told("quiet");
         wait_out_the_interval(&mut app);
         assert_eq!(app.status, "quiet", "the ceiling was said where no net is written");
         assert!(!offered.exists(), "a net was written where none is");

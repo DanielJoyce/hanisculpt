@@ -19,6 +19,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length, Padding};
 
+use super::at_pointer::OpenMenu;
 use super::{
     COARSEST_VOXEL_MM, FINEST_VOXEL_MM, Hani, PuckAction, SpaceMouseConfig, SpaceMouseSetting,
 };
@@ -27,8 +28,10 @@ use glam::Vec2;
 use crate::app::MaskCard;
 use crate::icon;
 use crate::message::{
-    ConfirmChoice, ExportDetail, ExportFormat, MaskGenerator, Message, PanelSection, TopMenu,
+    ConfirmChoice, ExportDetail, ExportFormat, MaskGenerator, Message, PanelSection, PenMessage,
+    TopMenu,
 };
+use crate::settings::{Described, PEN_CURVE};
 use crate::spacemouse::{self, ButtonAction};
 use crate::tablet::Diagnosis;
 use crate::theme;
@@ -167,7 +170,7 @@ impl Hani {
         let timed = self.phases.enter(super::phases::Phase::View);
         self.drafts.begin_view();
         self.pictures.begin_view();
-        let elsewhere = self.a_card_is_up().then_some(Message::PressedElsewhere);
+        let elsewhere = self.menu.is_some().then_some(Message::PressedElsewhere);
         let built = crate::ui::presses::whole(self.build_view(), &self.press_kept, elsewhere);
         // While the dock's handle is held, what follows the pointer over
         // the whole window. See `app/dock_width.rs`. A stack whether it is
@@ -227,20 +230,20 @@ impl Hani {
             Some(banner) => scene.push(banner),
             None => scene,
         };
-        let scene = match (self.menu, self.cube_menu) {
-            // Mutually exclusive by construction -- opening either swallows the
-            // press that would have opened the other -- but ordered anyway
-            // rather than left to whichever `stack!` happened to draw last.
-            (Some(at), _) => {
+        let scene = match self.menu {
+            Some(OpenMenu::Tool(at)) => {
                 scene.push(self.drafts.drawing(Surface::Pointer, || self.tool_menu(at)))
             }
-            (None, Some(cube)) => scene.push(self.cube_menu_card(cube)),
-            // The palette of brushes at the pointer, over everything. See
-            // `app/studio.rs`.
-            (None, None) => match self.drafts.drawing(Surface::Pointer, || self.palette_popup()) {
-                Some(palette) => scene.push(palette),
-                None => scene,
-            },
+            Some(OpenMenu::Cube(cube)) => scene.push(self.cube_menu_card(cube)),
+            // The palette of brushes at the pointer. See `app/studio.rs`.
+            Some(OpenMenu::Palette(_)) => {
+                match self.drafts.drawing(Surface::Pointer, || self.palette_popup()) {
+                    Some(palette) => scene.push(palette),
+                    None => scene,
+                }
+            }
+            // Over the whole window, below.
+            Some(OpenMenu::Title(_)) | None => scene,
         };
 
         let body = column![
@@ -278,16 +281,16 @@ impl Hani {
             return stack![body, card, self.resize_frame()].into();
         }
 
-        match self.top_menu {
+        match self.menu {
             // Over everything, and offset down past the bar it drops from.
-            Some(which) => stack![
+            Some(OpenMenu::Title(which)) => stack![
                 body,
                 container(crate::ui::presses::keeps(self.top_menu_panel(which), &self.press_kept))
                     .padding(Padding { top: 40.0, ..Padding::ZERO }),
                 self.resize_frame(),
             ]
             .into(),
-            None => stack![body, self.resize_frame()].into(),
+            _ => stack![body, self.resize_frame()].into(),
         }
     }
 
@@ -382,7 +385,7 @@ impl Hani {
             |assembled, menu| {
                 let button = button(text(menu.label()).size(theme::TEXT_SIZE_SMALL))
                     .padding(theme::PAD_BUTTON)
-                    .style(if self.top_menu == Some(menu) {
+                    .style(if self.menu == Some(OpenMenu::Title(menu)) {
                         theme::tool_button_active
                     } else {
                         theme::section_heading
@@ -3364,16 +3367,17 @@ impl Hani {
             status,
             checkbox(self.pressure_enabled)
                 .label("Pressure")
-                .on_toggle(Message::PressureToggled)
+                .on_toggle(|on| Message::Pen(PenMessage::Pressure(on)))
                 .text_size(theme::LABEL_SIZE),
             crate::ui::number(
                 &self.drafts,
-                "pen.curve",
+                PEN_CURVE.key(),
                 "Curve",
                 self.pressure_curve,
-                0.30..=3.00,
-                Message::PressureCurveChanged
+                PEN_CURVE.range().clone(),
+                |curve| Message::Pen(PenMessage::Curve(curve))
             )
+            .on_release(Message::Pen(PenMessage::CurveKept))
             .step(0.05)
             .shown(format!("{:.2}", self.pressure_curve)),
             // What the curve does to a press, drawn: pressure along, the
@@ -3384,7 +3388,7 @@ impl Hani {
             ))),
             checkbox(self.tilt_enabled)
                 .label("Tilt steers stroke")
-                .on_toggle(Message::TiltToggled)
+                .on_toggle(|on| Message::Pen(PenMessage::Tilt(on)))
                 .text_size(theme::LABEL_SIZE),
             text(capabilities.unwrap_or_default()).size(theme::LABEL_SIZE).color(theme::TEXT_MUTE),
             row![

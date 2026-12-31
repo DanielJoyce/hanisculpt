@@ -80,6 +80,7 @@ use iced::Task;
 
 use super::dropped_drag::Ending;
 use super::lost_card::Lendable;
+use super::status::Status;
 use super::{Document, DragKind, Hani, PendingAction};
 use crate::message::Message;
 use crate::ui::{Field, Release};
@@ -167,16 +168,16 @@ impl Hani {
     /// frame in place of from each feature, and the flush above already
     /// pays what is left at a close.
     pub(super) fn keep_settings(&mut self) -> bool {
-        let said = self.settings.unkept().map(ToString::to_string);
         match self.settings.keep() {
             Ok(()) => {
-                if said.is_some_and(|said| said == self.status) {
-                    self.status.clear();
+                if self.said.unkept.take().is_some_and(|said| said.is(&self.status)) {
+                    self.status = Status::default();
                 }
                 true
             }
             Err(unkept) => {
-                self.status = unkept.to_string();
+                self.status = Status::refused(unkept.to_string());
+                self.said.unkept = Some(self.status.clone());
                 false
             }
         }
@@ -256,11 +257,6 @@ impl Hani {
         // A sketch up was drawn over the document that went. See
         // `app/sketching.rs`.
         self.drop_the_sketch();
-        // A card that is up asks about a body of the document that went, by an
-        // id that the next one has as well (issue 804).
-        self.pending_delete = None;
-        self.pending_merge = None;
-        self.pending_split = None;
         self.let_go_of_what_it_named();
         (gone, paid)
     }
@@ -311,7 +307,9 @@ impl Hani {
         // The points measured; whether the model that lay down is to be
         // stood up; and the turn that was made of it (issue 346).
         self.measure.forget_the_points();
-        self.orient_prompt = None;
+        // What is asked about a body of the document that went, by an id that
+        // the next one has as well (issue 804), and which way up it goes.
+        self.question = None;
         self.facing.spent = false;
         // Another document's layer is another layer, whatever its number: a
         // varnish is in hand on a Varnish layer and on no other (issue 339).

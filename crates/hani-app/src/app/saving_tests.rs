@@ -457,7 +457,7 @@ fn an_autosave_this_build_cannot_read_is_kept_rather_than_overwritten() {
 
     let mut older = Hani::with_tablet(crate::tablet::Tablet::inert());
     older.net = crate::app::net::Net::at(path.clone());
-    let said = older.settle_net_at_start().expect("a refused net is said");
+    let said = older.settle_net_at_start();
     let aside = directory.join("autosave-unreadable-1.hani");
     assert!(said.ends_with(&format!("kept as {}", crate::files::shown_path(&aside))), "{said}");
 
@@ -472,7 +472,7 @@ fn an_autosave_this_build_cannot_read_is_kept_rather_than_overwritten() {
     // A second one does not overwrite the first.
     std::fs::write(&path, &from_the_future).expect("write failed");
     older.net = crate::app::net::Net::at(path.clone());
-    let said = older.settle_net_at_start().expect("the second should be kept too");
+    let said = older.settle_net_at_start();
     assert!(said.ends_with("autosave-unreadable-2.hani"), "{said}");
     assert!(aside.exists(), "the second refusal destroyed the first one");
 
@@ -480,8 +480,8 @@ fn an_autosave_this_build_cannot_read_is_kept_rather_than_overwritten() {
     std::fs::write(&path, &good).expect("write failed");
     older.net = crate::app::net::Net::at(path.clone());
     assert_eq!(
-        older.settle_net_at_start().as_deref(),
-        Some("an autosave from a previous session is in File > Recover"),
+        older.settle_net_at_start(),
+        "an autosave from a previous session is in File > Recover",
         "a good autosave was not offered"
     );
     assert!(path.exists(), "a readable autosave was taken away from File > Recover");
@@ -501,7 +501,7 @@ fn an_autosave_set_aside_is_not_put_over_what_is_there() {
 
     let mut older = Hani::with_tablet(crate::tablet::Tablet::inert());
     older.net = crate::app::net::Net::at(path.clone());
-    let said = older.settle_net_at_start().expect("it should have been kept");
+    let said = older.settle_net_at_start();
     let aside = directory.join("autosave-unreadable-2.hani");
     assert!(said.ends_with(&format!("kept as {}", crate::files::shown_path(&aside))), "{said}");
     assert_eq!(std::fs::read(&aside).ok().as_deref(), Some(&b"not a project"[..]));
@@ -833,7 +833,7 @@ fn a_failed_autosave_leaves_the_last_one_recoverable() {
     let blocked = crate::files::InTheWay::of(&path);
     app.write_autosave();
     assert!(app.status.starts_with("could not autosave: "), "{}", app.status);
-    app.status = "what the user last did".to_string();
+    app.status = Status::told("what the user last did");
     app.write_autosave();
 
     assert_eq!(app.status, "what the user last did", "it was said at the second try as well");

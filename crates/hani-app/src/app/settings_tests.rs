@@ -12,7 +12,11 @@
 use super::test_support::{app, app_of_its_own, app_over, update};
 use super::*;
 use crate::camera::Lens;
-use crate::message::{CoresMessage, DockWidthMessage, LensMessage, ScaleMessage, SketchMessage};
+use crate::message::{
+    CoresMessage, DockWidthMessage, LensMessage, PenMessage, ScaleMessage, SketchMessage,
+    StudioMessage,
+};
+use crate::pen::{PenAction, PenButton};
 use crate::settings::{
     DOCK_WIDTH, FIELD_OF_VIEW, FreeLetter, INTERFACE_SCALE, MASK_FEATHER, PERSPECTIVE,
     PERSPECTIVE_KEY, Value, WORKER_THREADS,
@@ -110,6 +114,51 @@ fn every_control_changes_its_setting_and_the_next_start_has_them_all() {
     assert_changed(&app_over(places));
 }
 
+/// The pen's settings are the pen's: on, off and on what curve, its lean and
+/// each button, kept in one file by their controls and there at the next
+/// start, whatever brush is taken up. The curve is written as it is let go
+/// and not at each step. A stroke drawn as a shape, which lends the hand
+/// for as long as it is laid, keeps nothing (issue 445).
+#[test]
+fn the_pens_settings_are_there_at_the_next_start_whatever_brush_is_in_hand() {
+    let mut app = app_of_its_own();
+    let file = app.places.config_file("pen.conf").expect("a test's places have a folder");
+    for button in [PenButton::Lower, PenButton::Pad(2)] {
+        update(&mut app, Message::PenButtonSet(button, PenAction::Smooth));
+    }
+    update(&mut app, Message::Pen(PenMessage::Pressure(false)));
+    update(&mut app, Message::Pen(PenMessage::Tilt(false)));
+    let before = std::fs::read_to_string(&file).expect("the pen's file");
+    assert_eq!(
+        before,
+        "format = 1\nbutton.lower = smooth\nbuttons.tablet = none, none, smooth\n\
+         pressure.on = false\ntilt.on = false\n"
+    );
+    update(&mut app, Message::Pen(PenMessage::Curve(0.6)));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before, "written at a step of the drag");
+    update(&mut app, Message::Pen(PenMessage::CurveKept));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{before}pressure.curve = 0.6\n"));
+
+    let pen = |app: &Hani| {
+        let buttons = app.pen_routing().buttons;
+        assert_eq!(buttons.get(PenButton::Lower), PenAction::Smooth);
+        assert_eq!(buttons.get(PenButton::Upper), PenAction::Middle);
+        assert_eq!(buttons.get(PenButton::Pad(2)), PenAction::Smooth);
+        assert_eq!(
+            (app.pressure_enabled, app.pressure_curve, app.tilt_enabled),
+            (false, 0.6, false)
+        );
+    };
+    pen(&app);
+    let mut again = app_over(app.places.clone());
+    pen(&again);
+    let palette = again.studio.presets.palette().len();
+    for at in 0..palette {
+        update(&mut again, Message::Studio(StudioMessage::PresetChosen(at)));
+        pen(&again);
+    }
+}
+
 /// An application started over folders of its own whose settings file is
 /// `bytes`, as another copy or a person left it, and where that file is.
 fn app_finding(bytes: &[u8]) -> (Hani, std::path::PathBuf) {
@@ -142,7 +191,7 @@ fn a_settings_file_not_ours_to_write_is_left_as_it_is_and_the_status_line_says_w
         assert_eq!(app.settings.get(&FIELD_OF_VIEW), *FIELD_OF_VIEW.default());
         let mut said = Vec::new();
         for change in changes() {
-            app.status.clear();
+            app.status = Status::default();
             for message in change {
                 update(&mut app, message);
             }
@@ -195,7 +244,7 @@ fn a_keep_that_succeeds_takes_the_refusal_off_the_status_line() {
         update(&mut app, message);
     }
     assert_eq!(app.status, refusal);
-    app.status = "Saved".to_string();
+    app.status = Status::told("Saved");
     std::fs::write(&file, "format = 1\n").expect("the file, mended");
     for message in lens {
         update(&mut app, message);
@@ -224,7 +273,7 @@ fn a_write_that_fails_is_said_on_the_status_line_and_is_still_owed() {
     }
     let mut said = Vec::new();
     for change in changes() {
-        app.status.clear();
+        app.status = Status::default();
         for message in change {
             update(&mut app, message);
         }
@@ -256,7 +305,7 @@ fn a_folder_where_the_file_goes_is_said_on_the_status_line_and_is_still_owed() {
     let mut app = app_over(places.clone());
     let mut said = Vec::new();
     for change in changes() {
-        app.status.clear();
+        app.status = Status::default();
         for message in change {
             update(&mut app, message);
         }

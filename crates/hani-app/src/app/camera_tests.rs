@@ -229,7 +229,7 @@ fn the_menu_closes_on_escape_and_on_a_click_elsewhere() {
     space(&mut app);
     assert!(app.menu.is_some());
 
-    update(&mut app, Message::MenuClosed);
+    escape(&mut app);
     assert!(app.menu.is_none(), "escape did not close it");
 
     // Open again, then click elsewhere: the click closes it and must not
@@ -297,8 +297,7 @@ fn a_right_click_on_the_cube_opens_the_cubes_menu_and_not_the_brushs() {
     right_press(&mut app, cube_centre());
     right_release(&mut app);
 
-    assert!(app.cube_menu.is_some(), "the cube's own menu did not open");
-    assert!(app.menu.is_none(), "the brush menu opened on top of the cube");
+    assert!(matches!(app.menu, Some(OpenMenu::Cube(_))), "not the cube's own: {:?}", app.menu);
     assert!(app.drag.is_none(), "the press started an orbit");
     assert!(app.flight.is_none(), "a right click flew the camera as though it were a left one");
 }
@@ -313,7 +312,7 @@ fn a_left_click_on_the_cube_still_flies_the_camera() {
     release(&mut app);
 
     assert!(app.flight.is_some(), "the left click stopped moving the camera");
-    assert!(app.cube_menu.is_none(), "a left click opened the orientation menu");
+    assert!(app.menu.is_none(), "a left click opened the orientation menu");
 }
 
 #[test]
@@ -322,13 +321,13 @@ fn the_next_press_closes_the_cube_menu_without_sculpting() {
     let probe = app.camera.eye().normalize() * MODEL_RADIUS_MM;
     right_press(&mut app, cube_centre());
     right_release(&mut app);
-    assert!(app.cube_menu.is_some());
+    assert!(app.menu.is_some());
 
     let before = app.doc.active_volume().sample_world(probe);
     press(&mut app, centre_of_viewport());
     release(&mut app);
 
-    assert!(app.cube_menu.is_none(), "the menu stayed open");
+    assert!(app.menu.is_none(), "the menu stayed open");
     assert_eq!(
         app.doc.active_volume().sample_world(probe),
         before,
@@ -341,8 +340,8 @@ fn escape_closes_the_cube_menu() {
     let mut app = app();
     right_press(&mut app, cube_centre());
     right_release(&mut app);
-    update(&mut app, Message::MenuClosed);
-    assert!(app.cube_menu.is_none());
+    escape(&mut app);
+    assert!(app.menu.is_none());
 }
 
 #[test]
@@ -354,7 +353,10 @@ fn choosing_a_direction_turns_the_model_and_leaves_the_camera_alone() {
     let in_front = Vec3::new(0.0, 0.0, 30.0);
     assert!(app.doc.active_volume().sample_world(above) < 0.0, "the fixture is wrong");
 
-    app.cube_menu = Some(CubeMenu { at: Vec2::new(700.0, 20.0), facing: hani_core::Facing::Up });
+    app.menu = Some(OpenMenu::Cube(CubeMenu {
+        at: Vec2::new(700.0, 20.0),
+        facing: hani_core::Facing::Up,
+    }));
     update(&mut app, Message::OrientFace(hani_core::Facing::Front));
 
     // The model moved...
@@ -371,7 +373,7 @@ fn choosing_a_direction_turns_the_model_and_leaves_the_camera_alone() {
     // export land upright.
     assert_eq!((app.camera.yaw, app.camera.pitch, app.camera.roll), (yaw, pitch, roll));
 
-    assert!(app.cube_menu.is_none(), "the menu stayed open over a model that had moved");
+    assert!(app.menu.is_none(), "the menu stayed open over a model that had moved");
     assert!(app.unsaved, "a turned model is unsaved work");
     assert!(!app.history.can_undo(), "history outlived the volume it named bricks of");
     assert!(app.perf.dirty_bricks > 0, "nothing was remeshed, so the turn is invisible");
@@ -387,7 +389,7 @@ fn turning_a_face_onto_itself_changes_nothing() {
     let above = Vec3::new(0.0, 30.0, 0.0);
     let before = app.doc.active_volume().sample_world(above);
 
-    app.cube_menu = Some(CubeMenu { at: Vec2::ZERO, facing: hani_core::Facing::Up });
+    app.menu = Some(OpenMenu::Cube(CubeMenu { at: Vec2::ZERO, facing: hani_core::Facing::Up }));
     update(&mut app, Message::OrientFace(hani_core::Facing::Up));
 
     assert_eq!(app.doc.active_volume().sample_world(above), before);
@@ -404,9 +406,9 @@ fn turning_back_returns_the_model() {
     let above = Vec3::new(0.0, 30.0, 0.0);
     let before = app.doc.active_volume().sample_world(above);
 
-    app.cube_menu = Some(CubeMenu { at: Vec2::ZERO, facing: hani_core::Facing::Up });
+    app.menu = Some(OpenMenu::Cube(CubeMenu { at: Vec2::ZERO, facing: hani_core::Facing::Up }));
     update(&mut app, Message::OrientFace(hani_core::Facing::Front));
-    app.cube_menu = Some(CubeMenu { at: Vec2::ZERO, facing: hani_core::Facing::Front });
+    app.menu = Some(OpenMenu::Cube(CubeMenu { at: Vec2::ZERO, facing: hani_core::Facing::Front }));
     update(&mut app, Message::OrientFace(hani_core::Facing::Up));
 
     assert_eq!(

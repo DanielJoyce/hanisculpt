@@ -15,11 +15,13 @@ use hani_core::solid::Form;
 use hani_core::{BrushKind, Facing, FalloffCurve, NodeId, PrimitiveKind, Volume};
 
 use super::adding::{Insert, PLACED};
+use super::at_pointer::OpenMenu;
 use super::booleans::BooleanMessage;
 use super::row_tests::{CENTRE, SIZE, drag, line, moved, pressed, released};
 use super::test_support::{
     Scratch, app_of_its_own_over, digest, imported_with, solid_voxels, update, with_ball,
 };
+use super::top_card::Question;
 use super::workbench::Piece;
 use super::{CubeMenu, Hani, Tool};
 use crate::message::{
@@ -802,7 +804,7 @@ fn a_turn_is_spent_on_the_model_it_turned() {
         assert!(!turns(&mut app), "{road:?}: and is not spent by that");
     }
     let mut app = turned();
-    app.cube_menu = Some(CubeMenu { at: Vec2::ZERO, facing: Facing::Front });
+    app.menu = Some(OpenMenu::Cube(CubeMenu { at: Vec2::ZERO, facing: Facing::Front }));
     update(&mut app, Message::OrientFace(Facing::Up));
     assert!(turns(&mut app), "Turn is greyed after the cube turned the model back");
     assert!(!turns(&mut app));
@@ -1157,7 +1159,7 @@ fn what_is_measured_shown_or_asked_goes_with_its_document() {
         update(&mut app, pressed(CENTRE));
         update(&mut app, released());
         assert!(app.measure.from.is_some(), "{road:?}: nothing was measured from");
-        app.orient_prompt = Some(Facing::Front);
+        app.question = Some(Question::Orient(Facing::Front));
         // A row pressed, the button still down, and the ring over the model.
         let body = app.doc.active();
         update(&mut app, Message::BodySelected(body));
@@ -1170,7 +1172,7 @@ fn what_is_measured_shown_or_asked_goes_with_its_document() {
         assert!(app.overhang.plate.is_none(), "{road:?}: the old model's plate stayed");
         assert!(app.measure.from.is_none(), "{road:?}: a point of the old model stayed");
         assert!(app.measure.armed, "{road:?}: the measure was put down");
-        assert!(app.orient_prompt.is_none(), "{road:?}: the question outlived its model");
+        assert!(app.question.is_none(), "{road:?}: the question outlived its model");
         assert!(app.row_drag.is_none(), "{road:?}");
         update(&mut app, Message::BodyGrouped);
         let theirs = a_folder(&app);
@@ -1421,7 +1423,7 @@ fn a_file_opened_in_the_middle_of_a_stroke_starts_the_tools_afresh() {
 /// is that brush, and Clay is under it, changed.
 fn a_part_kept_over_a_changed_clay() -> Hani {
     let mut app = app_of_its_own_over(8.0);
-    app.welcome = false;
+    app.page = None;
     update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
     let clay = app.studio.presets.palette().iter().position(|(held, _)| held.name == "Clay");
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(clay.expect("Clay"))));
@@ -1507,7 +1509,7 @@ fn a_kept_parts_name_does_not_pass_to_another_part() {
     for road in ROADS {
         for lent in [false, true] {
             let mut app = app_of_its_own_over(8.0);
-            app.welcome = false;
+            app.page = None;
             update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
             update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Cone)))));
             keep_as(&mut app, "My cone");
@@ -1546,7 +1548,7 @@ fn a_kept_brush_put_by_is_not_changed_by_another_document() {
                     continue;
                 }
                 let mut app = app_of_its_own_over(8.0);
-                app.welcome = false;
+                app.page = None;
                 update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
                 update(&mut app, Message::BrushRadiusChanged(2.5));
                 take_a_brush(&mut app, BrushKind::Clay);
@@ -1607,12 +1609,12 @@ fn a_kept_brush_that_says_no_strength_or_is_deleted_starts_as_its_kind() {
         for deleted in [false, true] {
             let case = format!("{road:?}, deleted {deleted}");
             let mut app = app_of_its_own_over(8.0);
-            app.welcome = false;
+            app.page = None;
             update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
             let line = if deleted {
-                "Finch = brush:Clay, strength:0.42\n"
+                "format = 1\nFinch = brush:Clay, strength:0.42\n"
             } else {
-                "Finch = brush:Clay\n"
+                "format = 1\nFinch = brush:Clay\n"
             };
             let file = ("finch.brush".to_string(), line.to_string());
             update(&mut app, Message::Studio(StudioMessage::BrushImported(Some(vec![Ok(file)]))));
@@ -1691,7 +1693,7 @@ fn a_brush_put_by_keeps_its_cross_section_over_another_document() {
     let brushes = ["Bead", "Band", "Clay", "My clay", "Draw"];
     let start = |name: &str| {
         let mut app = app_of_its_own_over(8.0);
-        app.welcome = false;
+        app.page = None;
         update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
         if name == "My clay" {
             take_up(&mut app, "Clay");
@@ -1749,7 +1751,7 @@ fn a_changed_brush_put_by_comes_back_as_changed() {
         for away in Away::ALL {
             let case = format!("away to {away:?}, over it {part:?}");
             let mut app = app_of_its_own_over(8.0);
-            app.welcome = false;
+            app.page = None;
             take_up(&mut app, "Bead");
             let round = app.profile_in_hand();
             update(&mut app, Message::Studio(StudioMessage::PlateauChanged(0.25)));
@@ -1775,7 +1777,7 @@ fn a_changed_brush_put_by_comes_back_as_changed() {
 fn a_brush_put_down_for_another_starts_afresh_whole() {
     let kept = kept("579-put-down");
     let mut app = app_of_its_own_over(8.0);
-    app.welcome = false;
+    app.page = None;
     take_up(&mut app, "Clay");
     update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));
     Away::Move.go(&mut app);
@@ -1794,7 +1796,7 @@ fn a_brush_put_down_for_another_starts_afresh_whole() {
 fn a_mesh_taken_in_does_not_change_the_kept_brush_in_hand() {
     let kept = kept("579-import");
     let mut app = app_of_its_own_over(8.0);
-    app.welcome = false;
+    app.page = None;
     update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
     take_a_brush(&mut app, BrushKind::Clay);
     update(&mut app, Message::BrushRadiusChanged(2.5));

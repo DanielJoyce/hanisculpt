@@ -64,6 +64,7 @@ use iced::{Element, Length, Point};
 use super::long_work::{Of, Words, made_then_meshed};
 use super::part_tool::CutDrag;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
+use super::status::Status;
 use super::{Drag, DragKind, Hani, Tool};
 use crate::camera::OrbitCamera;
 use crate::message::{Message, PointerButton, RevolveMessage, SketchMessage};
@@ -226,10 +227,10 @@ impl Hani {
                 }
                 self.revolve = RevolveState { armed, with: armed.then_some(self.tool) };
                 if armed {
-                    self.status = match whose {
+                    self.status = Status::told(match whose {
                         Some(whose) => format!("revolve: {whose} put away; draw beside the axis"),
                         None => "revolve: draw a line beside the axis".to_string(),
-                    };
+                    });
                 }
             }
         }
@@ -248,7 +249,7 @@ impl Hani {
         let another = self.revolve.with != Some(self.tool);
         if self.revolve.armed && (another || self.inserting()) {
             self.revolve_changed(RevolveMessage::Armed(false));
-            self.status = "revolve put away".to_string();
+            self.status = Status::told("revolve put away");
         }
     }
 
@@ -262,7 +263,7 @@ impl Hani {
             return true;
         }
         self.revolve_changed(RevolveMessage::Armed(false));
-        self.status = "revolve put away".to_string();
+        self.status = Status::told("revolve put away");
         true
     }
 
@@ -343,7 +344,7 @@ impl Hani {
         let spinning = match hani_core::revolve::spinning(voxel_size, &how) {
             Ok(spinning) => spinning,
             Err(why) => {
-                self.status = format!("nothing revolved: {why}");
+                self.status = Status::refused(format!("nothing revolved: {why}"));
                 return false;
             }
         };

@@ -157,11 +157,9 @@ impl Hani {
     pub(super) fn guard(&mut self, action: PendingAction) -> Task<Message> {
         let flushed = if action.closes().is_some() { self.flush_settings() } else { Task::none() };
         if self.would_lose_work(&action) {
-            // The prompt is about to draw over the viewport, and a menu left
-            // open would sit on top of it. So would the welcome screen, which
-            // has the button that installs an update on it.
-            self.welcome = false;
-            self.top_menu = None;
+            // The welcome screen has answered what it asked, and a menu is done
+            // with: neither is there again once the question is answered.
+            self.close_page(Page::Welcome);
             self.menu = None;
             self.confirm = Some(action);
             return flushed;
@@ -199,7 +197,7 @@ impl Hani {
                 match self.confirm.take() {
                     // In place of "importing ...", which was up till now.
                     Some(PendingAction::ImportRead(_)) => {
-                        self.status = "the mesh was not imported".to_string();
+                        self.status = Status::told("the mesh was not imported");
                     }
                     Some(PendingAction::Restart(_)) => self.say_it_is_in_place(),
                     _ => {}
@@ -269,6 +267,6 @@ impl Hani {
     /// (`app/restart.rs`).
     pub(super) fn update_shows(&mut self, why: String) {
         self.update_failure = Some(why.clone());
-        self.status = why;
+        self.status = Status::refused(why);
     }
 }

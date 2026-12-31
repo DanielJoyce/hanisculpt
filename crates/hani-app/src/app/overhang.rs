@@ -34,6 +34,7 @@ use iced::Element;
 use iced::widget::{checkbox, column};
 
 use super::Hani;
+use super::status::Status;
 use crate::message::{Message, OverhangMessage};
 use crate::theme;
 
@@ -73,7 +74,8 @@ impl Hani {
             OverhangMessage::Shown(shown) => {
                 self.overhang.shown = shown;
                 if shown {
-                    self.status = "overhangs shown, for the model printed as it stands".to_string();
+                    self.status =
+                        Status::told("overhangs shown, for the model printed as it stands");
                 }
             }
             OverhangMessage::Steepest(degrees) => {

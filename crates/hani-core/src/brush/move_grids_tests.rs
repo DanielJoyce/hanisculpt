@@ -29,7 +29,7 @@ const RADIUS: f32 = 30.0;
 
 /// What is masked before the Move.
 #[derive(Clone, Copy, Debug)]
-enum Masking {
+pub(super) enum Masking {
     None,
     /// A soft ball of protection, about a place on the surface.
     Soft(Vec3, f32),
@@ -49,7 +49,7 @@ fn tile(voxel: IVec3) -> usize {
 /// A ball in three layers of paint under `masking`: the lowest layer coats
 /// all of it in stripes, the next every other brick, with bare ones between,
 /// and the top one a corner and nothing else.
-fn body(masking: Masking, inverted: bool) -> Volume {
+pub(super) fn body(masking: Masking, inverted: bool) -> Volume {
     let mut volume = Volume::new(1.0);
     volume.seed_sphere(CENTRE, RADIUS);
     let (lo, hi) = (IVec3::splat(8), IVec3::splat(88));
@@ -85,7 +85,7 @@ fn body(masking: Masking, inverted: bool) -> Volume {
 
 /// `volume` after a Move by `drag` that rounds to no whole voxel, so that the
 /// next one starts from paint that has drifted (`paint/drift.rs`).
-fn drifted(mut volume: Volume, (brush, at): (&Brush, Vec3), drag: Vec3) -> Volume {
+pub(super) fn drifted(mut volume: Volume, (brush, at): (&Brush, Vec3), drag: Vec3) -> Volume {
     volume.begin_stroke();
     let mut stroke = MoveStroke::new();
     let mut scratch = BrushScratch::new();
@@ -164,7 +164,7 @@ fn place() -> impl Strategy<Value = Vec3> {
 
 /// Somewhere by the ball's surface and a border between bricks, where what a
 /// brick pulls from the one beside it is decided.
-fn grip() -> impl Strategy<Value = Vec3> {
+pub(super) fn grip() -> impl Strategy<Value = Vec3> {
     (place(), 0..3_usize, -5.0_f32..5.0).prop_map(|(mut at, axis, off)| {
         let side = BRICK_DIM as f32;
         at[axis] = (at[axis] / side).round() * side + off;
@@ -172,7 +172,7 @@ fn grip() -> impl Strategy<Value = Vec3> {
     })
 }
 
-fn masking() -> impl Strategy<Value = Masking> {
+pub(super) fn masking() -> impl Strategy<Value = Masking> {
     prop_oneof![
         1 => Just(Masking::None),
         1 => (place(), 8.0_f32..30.0).prop_map(|(at, radius)| Masking::Soft(at, radius)),

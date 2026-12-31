@@ -145,7 +145,7 @@ fn a_brush_is_not_kept_over_the_users_own_or_itself() {
     update(&mut app, Message::Keep(KeepMessage::Save));
     assert_eq!(app.status, "brush saved: Écaille");
     assert_eq!(app.studio.presets.list.len(), 1);
-    assert_eq!(app.studio.presets.list[0].lazy_px, 20.0);
+    assert_eq!(app.studio.presets.list[0].setup.lazy_px, 20.0);
     let after = files(&app);
     assert_eq!(after.keys().collect::<Vec<_>>(), before.keys().collect::<Vec<_>>());
     assert_ne!(after, before, "Save wrote nothing");

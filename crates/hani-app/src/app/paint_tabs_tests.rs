@@ -17,7 +17,7 @@ const FILM: [&str; 3] = ["paint.pooling", "paint.pooling_reach", "paint.sparkle"
 
 fn app() -> Hani {
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-    app.welcome = false;
+    app.page = None;
     app
 }
 
@@ -114,7 +114,7 @@ fn the_opacity_is_sizes_alone() {
 #[test]
 fn coat_the_bodys_opacity_is_drawn_with_the_mask_in_hand() {
     let mut app = crate::app::test_support::with_ball(10.0);
-    app.welcome = false;
+    app.page = None;
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
     open_everything(&mut app);
     update(&mut app, Message::RailChosen(Rail::Mask));
@@ -201,7 +201,7 @@ fn the_films_numbers_are_drawn_in_film_alone() {
     }
     assert_eq!(keys_of(|| app.film_block()), FILM, "FILM does not draw its three");
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
-    app.studio.popup = Some(glam::Vec2::new(300.0, 200.0));
+    app.menu = Some(OpenMenu::Palette(glam::Vec2::new(300.0, 200.0)));
     let elsewhere = [
         ("Preferences", keys_of(|| app.preferences_card())),
         ("the Space card", keys_of(|| app.colour_picker(app.takes().weight.number.on.card))),
@@ -222,7 +222,7 @@ fn the_space_card_and_the_paints_menu_are_as_they_were() {
     for touch in PaintTouch::ALL {
         update(&mut app, Message::PaintTouchChosen(touch));
         // Up at the pointer, as P puts it.
-        app.studio.popup = Some(glam::Vec2::new(300.0, 200.0));
+        app.menu = Some(OpenMenu::Palette(glam::Vec2::new(300.0, 200.0)));
         assert!(app.palette_popup().is_some(), "the PAINTS menu is not up");
         assert_eq!(
             keys_of(|| app.colour_picker(app.takes().weight.number.on.card)),

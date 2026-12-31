@@ -39,6 +39,8 @@ use iced::{Alignment, Element, Length, Task};
 use super::let_go::LetGoFor;
 use super::panel::{Reply, question_card};
 use super::saving::SaveTo;
+use super::status::Status;
+use super::top_card::Page;
 use super::{Hani, PROJECT_EXTENSION, PendingAction};
 use crate::message::{AfterFetch, Message, ShelfMessage};
 use crate::theme;
@@ -47,7 +49,6 @@ use crate::web::{Found, Over, Stamp, Stored};
 /// The card's state.
 #[derive(Debug, Default)]
 pub(crate) struct ShelfState {
-    pub open: bool,
     /// The name to save under, as typed.
     pub name: String,
     /// What is kept, newest first, as last listed.
@@ -212,7 +213,10 @@ impl Hani {
         match self.project_bytes() {
             Ok(bytes) => self.begin_store(name, bytes, if_taken, go_on),
             Err(why) => {
-                self.status = format!("could not save {}: {why}", crate::files::shown(&name));
+                self.status = Status::refused(format!(
+                    "could not save {}: {why}",
+                    crate::files::shown(&name)
+                ));
                 Task::none()
             }
         }
@@ -220,8 +224,7 @@ impl Hani {
 
     /// The card up, and what is kept asked for.
     fn shelf_opened(&mut self) -> Task<Message> {
-        self.top_menu = None;
-        self.shelf.open = true;
+        self.open_page(Page::Shelf);
         self.shelf.armed = None;
         self.shelf.name = self.sculpt_name().unwrap_or_else(crate::web::fresh_name);
         self.shelf_listed()
@@ -234,20 +237,21 @@ impl Hani {
     pub(super) fn shelf_changed(&mut self, message: ShelfMessage) -> Task<Message> {
         match message {
             ShelfMessage::Opened => return self.shelf_opened(),
-            ShelfMessage::Closed => self.shelf.open = false,
+            ShelfMessage::Closed => self.close_page(Page::Shelf),
             ShelfMessage::Listed(Ok(stored)) => self.shelf.stored = stored,
             ShelfMessage::Listed(Err(why)) => {
                 self.shelf.stored.clear();
-                self.status = format!("could not list what this browser keeps: {why}");
+                self.status =
+                    Status::refused(format!("could not list what this browser keeps: {why}"));
             }
             ShelfMessage::NameTyped(name) => self.shelf.name = name,
             ShelfMessage::SaveHere => match fit_name(&self.shelf.name) {
                 Some(name) => return self.keep(name, IfTaken::Ask, false),
-                None => self.status = "could not save: give the sculpt a name".into(),
+                None => self.status = Status::refused("could not save: give the sculpt a name"),
             },
             ShelfMessage::Saved { name, result } => {
                 if result.is_ok() {
-                    self.shelf.open = false;
+                    self.close_page(Page::Shelf);
                 }
                 return self.stored_in_browser(name, result);
             }
@@ -266,7 +270,7 @@ impl Hani {
                 // What waited for the save does not go ahead without it.
                 let dropped = Task::batch([self.drop_what_goes_on(), self.after_the_saves()]);
                 // A card still up has the name as it was typed.
-                if self.shelf.open {
+                if self.page == Some(Page::Shelf) {
                     return dropped;
                 }
                 let opened = self.shelf_opened();
@@ -274,7 +278,7 @@ impl Hani {
                 return Task::batch([dropped, opened]);
             }
             ShelfMessage::Open(name) => {
-                self.shelf.open = false;
+                self.close_page(Page::Shelf);
                 return self.guard(PendingAction::OpenStored(name));
             }
             ShelfMessage::Download(name) => return self.fetch_kept(name, AfterFetch::Download),
@@ -292,14 +296,16 @@ impl Hani {
                         AfterFetch::Download => self.hand_over(&file, &found.bytes),
                     },
                     Ok(None) => {
-                        self.status = format!(
+                        self.status = Status::refused(format!(
                             "could not open {}: it is not kept here",
                             crate::files::shown(&name)
-                        )
+                        ))
                     }
                     Err(why) => {
-                        self.status =
-                            format!("could not read {}: {why}", crate::files::shown(&name))
+                        self.status = Status::refused(format!(
+                            "could not read {}: {why}",
+                            crate::files::shown(&name)
+                        ))
                     }
                 }
             }
@@ -327,26 +333,32 @@ impl Hani {
                         if !self.saves.go_to(&SaveTo::Browser(name.clone())) {
                             self.deleting_in_browser(&name);
                         }
-                        self.status =
-                            format!("deleted {} from this browser", crate::files::shown(&name))
+                        self.status = Status::told(format!(
+                            "deleted {} from this browser",
+                            crate::files::shown(&name)
+                        ))
                     }
                     Err(why) => {
-                        self.status =
-                            format!("could not delete {}: {why}", crate::files::shown(&name))
+                        self.status = Status::refused(format!(
+                            "could not delete {}: {why}",
+                            crate::files::shown(&name)
+                        ))
                     }
                 }
                 return self.shelf_listed();
             }
             ShelfMessage::ToComputer => {
                 let name = fit_name(&self.shelf.name)
-                    .filter(|_| self.shelf.open)
+                    .filter(|_| self.page == Some(Page::Shelf))
                     .or_else(|| self.sculpt_name())
                     .unwrap_or_else(|| "sculpt".to_string());
                 match self.project_bytes() {
                     Ok(bytes) => self.hand_over(&format!("{name}.{PROJECT_EXTENSION}"), &bytes),
                     Err(why) => {
-                        self.status =
-                            format!("could not save {}: {why}", crate::files::shown(&name))
+                        self.status = Status::refused(format!(
+                            "could not save {}: {why}",
+                            crate::files::shown(&name)
+                        ))
                     }
                 }
             }
@@ -383,14 +395,11 @@ impl Hani {
         let to = self.places.data_file(file).unwrap_or_else(|| file.into());
         let written = crate::files::replace(&to, |out| out.write_all(bytes));
         self.status = match written {
-            Ok(()) => format!("saved {} to the computer", crate::files::shown(file)),
-            Err(error) => format!("could not save {}: {error}", crate::files::shown(file)),
+            Ok(()) => Status::told(format!("saved {} to the computer", crate::files::shown(file))),
+            Err(error) => {
+                Status::refused(format!("could not save {}: {error}", crate::files::shown(file)))
+            }
         };
-    }
-
-    /// Escape: close the card, and say whether it was open.
-    pub(super) fn shelf_escaped(&mut self) -> bool {
-        std::mem::replace(&mut self.shelf.open, false)
     }
 
     /// Ask the browser to warn before the page is left while there is work
@@ -539,12 +548,13 @@ use std::io::Write;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::escape;
     use crate::message::ConfirmChoice;
     use crate::web::NotStored;
 
     fn app() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        app.welcome = false;
+        app.page = None;
         app
     }
 
@@ -604,7 +614,7 @@ mod tests {
         app.unsaved = true;
         assert!(app.project_path.is_none());
         drop(app.shelf_save());
-        assert!(app.shelf.open, "the card did not come up to name it");
+        assert_eq!(app.page, Some(Page::Shelf), "the card did not come up to name it");
         shelf(&mut app, ShelfMessage::NameTyped("  Haniko.hani ".into()));
         shelf(&mut app, ShelfMessage::SaveHere);
         // Counted as saved once the browser says so.
@@ -612,7 +622,7 @@ mod tests {
         shelf(&mut app, ShelfMessage::Saved { name: "Haniko".into(), result: Ok(Stamp(1)) });
         assert!(!app.document_unsaved());
         assert_eq!(app.document_name(), "Haniko.hani");
-        assert!(!app.shelf.open);
+        assert_eq!(app.page, None);
         assert!(app.status.contains("saved Haniko"), "{}", app.status);
     }
 
@@ -640,7 +650,7 @@ mod tests {
         update(&mut app, Message::NewSculpt);
         assert_eq!(app.confirm, Some(PendingAction::NewSculpt));
         drop(app.shelf_save_and_go_on());
-        assert!(!app.shelf.open, "the prompt's save asked for a name");
+        assert_eq!(app.page, None, "the prompt's save asked for a name");
         shelf(
             &mut app,
             ShelfMessage::Saved {
@@ -661,10 +671,10 @@ mod tests {
     #[test]
     fn opening_a_kept_sculpt_asks_first_when_there_is_unsaved_work() {
         let mut app = app();
-        app.shelf.open = true;
+        app.page = Some(Page::Shelf);
         app.unsaved = true;
         shelf(&mut app, ShelfMessage::Open("Kept".into()));
-        assert!(!app.shelf.open);
+        assert_eq!(app.page, None);
         assert_eq!(app.confirm, Some(PendingAction::OpenStored("Kept".into())));
     }
 
@@ -676,8 +686,8 @@ mod tests {
         assert_eq!(app.shelf.armed.as_deref(), Some("Kept"));
         shelf(&mut app, ShelfMessage::Delete("Kept".into()));
         assert_eq!(app.shelf.armed, None);
-        assert!(app.shelf_escaped());
-        assert!(!app.shelf.open);
+        escape(&mut app);
+        assert_eq!(app.page, None);
     }
 
     #[test]

@@ -23,6 +23,7 @@ use super::brush_in_hand::Held;
 use super::dropped_drag::Ending;
 use super::folds::{Block, Panel};
 use super::picture_in_hand::Bench;
+use super::status::Status;
 use super::{Hani, Tool};
 use crate::message::{
     AddMessage, DockTab, MeasureMessage, Message, PanelSection, Rail, RevolveMessage,
@@ -312,7 +313,7 @@ impl Hani {
         if tool == Rail::Measure && !self.measure.armed {
             self.measure_changed(MeasureMessage::Armed(true));
         }
-        self.status = format!("{} workspace", to.label());
+        self.status = Status::told(format!("{} workspace", to.label()));
         // The shape read ahead of the first stamp. See
         // `app/shape_reading.rs`.
         if to == Workspace::Paint {
@@ -354,12 +355,12 @@ impl Hani {
     /// The tool taken up here is nobody's press, so its hint is not written
     /// over what the message said, `before` being the status line as it was
     /// before it (issue 327).
-    pub(super) fn keep_to_the_mode(&mut self, before: &str) -> iced::Task<Message> {
+    pub(super) fn keep_to_the_mode(&mut self, before: &Status) -> iced::Task<Message> {
         if self.keeping {
             return iced::Task::none();
         }
         self.keeping = true;
-        let said = (!self.status.is_empty() && self.status != before).then(|| self.status.clone());
+        let said = (!self.status.is_none() && !self.status.is(before)).then(|| self.status.clone());
         let now = self.desk.now;
         let mut task = iced::Task::none();
         // A part taken up in Transform, from its palette or by a key, is
@@ -508,8 +509,8 @@ impl Hani {
 
     fn keep_keys(&mut self, said: String) {
         self.status = match self.keys.save() {
-            Ok(()) => said,
-            Err(why) => crate::files::not_kept("the keys", why),
+            Ok(()) => Status::told(said),
+            Err(why) => Status::refused(crate::files::not_kept("the keys", why)),
         };
     }
 
@@ -634,7 +635,7 @@ mod tests {
 
     fn app() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        app.welcome = false;
+        app.page = None;
         app
     }
 

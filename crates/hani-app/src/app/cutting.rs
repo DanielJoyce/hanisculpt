@@ -512,7 +512,8 @@ impl Hani {
             "cut"
         };
         let (Some(&first), Some(&last)) = (line.first(), line.last()) else {
-            self.status = format!("{verb} cancelled: draw a line across the model");
+            self.status =
+                Status::refused(format!("{verb} cancelled: draw a line across the model"));
             self.refresh_overlay();
             return;
         };
@@ -521,7 +522,7 @@ impl Hani {
         // one body, so neither the cap nor the mirror applies to it.
         if parts {
             let Some(plane) = self.line_plane(first, last, false) else {
-                self.status = "part cancelled: that line has no direction".to_string();
+                self.status = Status::refused("part cancelled: that line has no direction");
                 self.refresh_overlay();
                 return;
             };
@@ -558,13 +559,15 @@ impl Hani {
         let (cutter, depth, region) = match built {
             Ok(built) => built,
             Err(Refusal::Small) => {
-                self.status =
-                    format!("{verb} cancelled: the {name} encloses less than the voxel grid holds");
+                self.status = Status::refused(format!(
+                    "{verb} cancelled: the {name} encloses less than the voxel grid holds"
+                ));
                 self.refresh_overlay();
                 return;
             }
             Err(Refusal::Shapeless) => {
-                self.status = format!("{verb} cancelled: that {name} has no direction");
+                self.status =
+                    Status::refused(format!("{verb} cancelled: that {name} has no direction"));
                 self.refresh_overlay();
                 return;
             }
@@ -610,7 +613,7 @@ impl Hani {
         self.put_cut_down();
         let cutting = self.doc.cutting(cutters, &self.drawn_nodes());
         if cutting.misses() {
-            self.status = "the cut missed the model".to_string();
+            self.status = Status::refused("the cut missed the model");
             return;
         }
         let region = region.unwrap_or_else(|| "along the Line".to_string());
@@ -642,10 +645,10 @@ impl Hani {
                 String::new()
             };
             let CutSaid { region, mirrored, depth } = how;
-            self.status = format!(
+            self.status = Status::told(format!(
                 "cut {} bricks {region}{body_count}{mirrored}{depth}{loose}",
                 outcome.bricks,
-            );
+            ));
             // After the cut's own message on purpose: an eviction that took
             // a deleted body with it outranks a count of bricks.
             if let Some(entry) = outcome.entry {
@@ -660,7 +663,7 @@ impl Hani {
             // mask that blocked the whole cut, and a line that passed over a
             // body and found only empty space inside its box. One that went
             // nowhere near anything was said at the press.
-            self.status = if outcome.bricks_spared_by_mask > 0 {
+            self.status = Status::refused(if outcome.bricks_spared_by_mask > 0 {
                 // **The mask comes first, and it names the body.** Otherwise
                 // a cut that does nothing because of protection painted
                 // minutes ago reports itself as a miss, and sends the user to
@@ -679,7 +682,7 @@ impl Hani {
                     "the cut crossed {} bodies and found nothing to remove",
                     outcome.bodies_crossed
                 )
-            };
+            });
         }
     }
 

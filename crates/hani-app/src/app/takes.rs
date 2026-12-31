@@ -109,9 +109,9 @@ pub(super) enum Heeds {
     Refused,
 }
 
-/// Where a parameter's value is kept between runs. No brush parameter is
-/// kept in a settings file of its own: what is kept is kept in a preset
-/// (`app/presets.rs`) or in the project.
+/// Where a parameter's value is kept between runs. What is the brush's is
+/// kept in a preset (`app/presets.rs`), what is the body's in the project,
+/// and what is the pen's in the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kept {
     /// In a brush preset.
@@ -121,6 +121,8 @@ pub(super) enum Kept {
     /// In a brush preset, and in the project's view as well, which sets it
     /// again when the project is opened (`apply_view`).
     PresetAndDocument,
+    /// In the settings, whatever brush is in hand (`app/pen_settings.rs`).
+    Settings,
     /// Not kept: a new window starts from the default.
     Not,
 }
@@ -668,10 +670,10 @@ impl Hani {
             on: numbers_on,
             keys: keyed(numbers_on, key),
             range: Range::Carried(range),
-            kept: Kept::Not,
+            kept: Kept::Preset,
         };
         let pattern = Pattern {
-            choice: Choice { on: choice_on, kept: Kept::Not },
+            choice: Choice { on: choice_on, kept: Kept::Preset },
             feature: pattern_number(FEATURE_KEY, self.pattern_feature_range()),
             depth: pattern_number(DEPTH_KEY, DEPTH_RANGE),
         };
@@ -763,7 +765,7 @@ impl Hani {
             size_from_pressure,
             scale_with_model,
             lazy,
-            pressure: Pen { heeds: heeded(reads.pressure), kept: Kept::Not },
+            pressure: Pen { heeds: heeded(reads.pressure), kept: Kept::Settings },
             tilt: Pen {
                 heeds: heeded(
                     reads.tilt
@@ -775,7 +777,7 @@ impl Hani {
                             _ => true,
                         },
                 ),
-                kept: Kept::Not,
+                kept: Kept::Settings,
             },
             stamp,
             stroke_shape,

@@ -428,7 +428,6 @@ impl Message {
             | Message::ImportLoaded(_)
             | Message::Shelf(ShelfMessage::Fetched { then: AfterFetch::Open { .. }, .. }) => Class::AnswerOpensAnother,
             Message::KeyPressed { .. }
-            | Message::MenuClosed
             | Message::SizingEnded(_)
             | Message::MaskPeekEnded => Class::RoundAGesture,
             // Framing the active body is how a user gets back to what they
@@ -532,14 +531,13 @@ impl Message {
             | Message::LongWorkStopped
             | Message::Help(..)
             | Message::About(..)
+            | Message::Licence(..)
             | Message::Boolean(..)
             | Message::Kept(..)
             | Message::Lighting(..)
             | Message::Snip(SnipMessage::Started | SnipMessage::Corner(..) | SnipMessage::Dragged(..) | SnipMessage::Chosen | SnipMessage::Ink(..) | SnipMessage::StrokeBegun(..) | SnipMessage::StrokeMoved(..) | SnipMessage::StrokeEnded | SnipMessage::Undone | SnipMessage::TitleTyped(..) | SnipMessage::Commented(..) | SnipMessage::PictureCopied | SnipMessage::PictureSaved | SnipMessage::IssueOpened | SnipMessage::Closed)
             | Message::PenButtonSet(..)
-            | Message::PressureToggled(..)
-            | Message::PressureCurveChanged(..)
-            | Message::TiltToggled(..)
+            | Message::Pen(..)
             | Message::ResetPressurePeak
             | Message::RecentCleared
             | Message::RecentForgotten(..)

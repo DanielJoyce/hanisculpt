@@ -10,6 +10,7 @@
 
 use proptest::prelude::*;
 
+use hani_core::PatternKind;
 use hani_core::brush::compound::Actions;
 use hani_core::solid::Form;
 
@@ -32,6 +33,7 @@ enum Step {
     /// How far apart the stamps of a row are: none, and it is no row.
     Along(f32),
     Lead(f32),
+    Pattern(PatternKind),
     Part(Option<Insert>),
     Rail(Rail),
     Workspace(Workspace),
@@ -62,6 +64,7 @@ fn step() -> impl Strategy<Value = Step> {
         1 => any::<bool>().prop_map(Step::Stamp),
         2 => select(vec![0.0, 1.5]).prop_map(Step::Along),
         1 => select(vec![0.0, 9.0]).prop_map(Step::Lead),
+        1 => select(vec![PatternKind::None, PatternKind::Scales]).prop_map(Step::Pattern),
         2 => select(vec![None, Some(Insert::Shape(Form::Ball)), Some(Insert::Laid)])
             .prop_map(Step::Part),
         3 => select(vec![Rail::Move, Rail::Paint, Rail::Brush, Rail::Mask]).prop_map(Step::Rail),
@@ -108,6 +111,7 @@ fn take(app: &mut Hani, step: Step, file: &std::path::Path) {
         Step::Stamp(on) => studio(app, StudioMessage::StampToggled(on)),
         Step::Along(along) => studio(app, StudioMessage::StampAlongChanged(along)),
         Step::Lead(lead) => studio(app, StudioMessage::LazyChanged(lead)),
+        Step::Pattern(kind) => update(app, Message::PatternChanged(kind)),
         Step::Part(part) => update(app, Message::Add(AddMessage::Chosen(part))),
         Step::Rail(rail) => update(app, Message::RailChosen(rail)),
         Step::Workspace(workspace) => update(app, Message::WorkspaceChosen(workspace)),
@@ -131,7 +135,7 @@ fn take(app: &mut Hani, step: Step, file: &std::path::Path) {
         Step::Open => update(app, Message::OpenRecent(file.to_path_buf())),
         Step::Restart => {
             *app = app_over(app.places.clone());
-            app.welcome = false;
+            app.page = None;
             app.palette_at_start();
         }
     }
@@ -214,7 +218,7 @@ proptest! {
         steps in proptest::collection::vec(step(), 1..12)
     ) {
         let mut app = app_of_its_own_over(6.0);
-        app.welcome = false;
+        app.page = None;
         let file = app.places.data_file("walk.hani").expect("a data directory");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         app.save_project(&file);
@@ -309,7 +313,7 @@ proptest! {
             prop_assert_eq!(app.lit(), as_kept.then_some(now.taken.at));
             prop_assert!(changed || as_kept, "unchanged, and not as it is kept");
 
-            let status = app.status.as_str();
+            let status = app.status.words();
             let fresh = match step {
                 Step::Choose(name) => kept.name == name,
                 Step::Save => status.starts_with("brush saved"),

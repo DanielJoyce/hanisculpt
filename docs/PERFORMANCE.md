@@ -111,6 +111,8 @@ so it need not be alone. The second is times by cause, on the thread that
 draws, and does. **Run the first before making one operation quicker**, to see
 whether others pay for the same thing, and both after a change to a door they
 share. `app/engine_profile.rs`, over the counters of `hani_core::testing::tally`.
+A pass over all the grids at once, which is Move's, is charged whole to *Visiting the
+field*: the mask's and the paint's columns have none of it (issue 860).
 On a machine with a graphics card the second also puts the meshes in a renderer's
 buffers, and its last six columns say what that took.
 The third is of strokes made while a resample, or a Smooth of the whole body,
@@ -177,7 +179,9 @@ core are run with
 HANI_CARGO_ALONE=1 scripts/cargo-serial.sh nextest run --release -p hani-core --run-ignored only --no-capture NAME
 ```
 
-and those of the application with `-p hani-app`. `scripts/instruments_test.py`
+and those of the application with `-p hani-app`. A test under nextest by that script has
+one thread of rayon, also alone: for a time on all of them it is `test --release`, as
+above. `scripts/instruments_test.py`
 fails for an ignored test, or a bench, that no file under `docs/` names.
 
 | Test | What it is for |
@@ -3177,7 +3181,8 @@ Each is one hitch at the release of a cut, not a cost a stamp or a frame.
 Not done, for a ticket: a cut drawn round or through at over 80 ms,
 against the 15 to 20 ms a feature may land at. (Issue 397: how the time
 divides, and what was mended of it on 2026-12-23, is in "An outline by its
-near edges", below.)
+near edges", below; what its release still holds is in "A sketched cut's
+release, measured as the window sends it".)
 
 What a move of the pointer costs while a Freehand line of 4001 points is
 dragged, with the mirror's twin and without it (`what_a_move_costs`, the
@@ -4893,13 +4898,15 @@ Not done, for tickets:
 
 - The loose pieces' count is 12 to 22 ms of every sketched cut, a straight
   line's too, and is now the dearest part of a loop. It does not depend on
-  the outline.
+  the outline. (Beside the window since issue 679, and 5 to 9 ms of the
+  ordinary ones: "A sketched cut's release, measured as the window sends it".)
 - The ring of 50 mm at 144 ms is one hitch at Revolve, and grows with the
   bricks it makes; a line of thousands of wiggles still takes 0.15 to 0.4 s
-  to cut. Making the body off the interface's thread would hide both.
+  to cut. Making the body off the interface's thread would hide both. (Both
+  are made beside the window since issue 679.)
 - A box behind the eye still measures every edge.
-- A tight scribble over a ball still takes near half a second at its release,
-  as many edges being near every voxel of it.
+- A tight scribble over a ball still takes near half a second, as many edges
+  being near every voxel of it. (Beside the window since issue 679.)
 
 ### A cap on what the tests cost (2026-12-23, issue 650)
 
@@ -5464,6 +5471,27 @@ took 538.)
 The application's seconds are 33.8 to 34.3 for each millisecond in these three,
 where they were 39.3 to 40.0, so its cap is 975 for the 1,125 that the eight jobs
 gave: 14 in a hundred over (arithmetic).
+
+**Raised on 2026-12-31.** `main` went red after pull request 889 with every test
+passed: the engine's 863 s were 1 in a hundred over their cap. Six jobs of that
+night, five of `main` and one of a pull request on the same code as the last:
+
+| After | Yardstick | Engine | For each ms | Application | For each ms |
+|---|---:|---:|---:|---:|---:|
+| 880 | 22.9 | 480 | 21.0 | 805 | 35.2 |
+| 894 | 28.4 | 604 | 21.3 | 991 | 34.9 |
+| 893 | 25.5 | 528 | 20.7 | 888 | 34.8 |
+| 886 | 25.1 | 539 | 21.5 | 921 | 36.7 |
+| 889 | 37.0 | 863 | 23.3 | 1,383 | 37.4 |
+| 889, in 900 | 34.9 | 780 | 22.3 | 1,278 | 36.6 |
+
+No one test did it: each fix brought its own, the engine's eight and the
+application's 49 between the first row and the last, and a slow runner reads a
+little dearer for each millisecond than a quick one. The caps were 23 and 39 s
+for each millisecond, and are 25.6 and 42 (640 and 1,050 s where it takes 25):
+10 and 12 in a hundred over the dearest row, 24 and 21 over the cheapest
+(arithmetic). The dearest tests of the engine are four of the stamp's, 76 s of
+the 863 together, which are the first to look at when it is lowered again.
 
 **What it costs:** a reading every six seconds over the 412 to 699 s that the
 eight test steps took is 1.4 to 4.1 s of processor time (arithmetic; the eight
@@ -7369,6 +7397,34 @@ half the time a merge says 45 to 49 per cent, a drawn cut 48 to 53, a revolve 47
 to 51 and a straight cut 79, whose cutting is quicker than the drawn one's and
 is weighed with it.
 
+### A sketched cut's release, measured as the window sends it (issue 397, 2026-12-31)
+
+Not a change made for speed: the section above took the cut and the count of
+its loose pieces out of the release, and `what_a_sketched_cut_costs`
+(`app/sketch_cut_tests.rs`, ignored) went on timing the whole of it, since the
+tests' helper for a release waits for the cut. It sends the release alone now,
+and then frames until the cut is in place. Release, two runs one after the
+other, each the worst of three; a cloud container of four processors, load 3.2
+and 3.3 after:
+
+| Drawn | The release, ms | Longest frame, ms | In place after, ms |
+|---|---:|---:|---:|
+| A straight line | 1.0, 1.0 | 0.2, 0.2 | 26, 23 |
+| The bowed drag | 0.5, 0.5 | 0.2, 0.2 | 38, 35 |
+| A loop, to its depth | 2.8, 2.7 | 0.2, 0.2 | 50, 46 |
+| The same loop, through | 1.0, 0.8 | 0.2, 0.2 | 39, 36 |
+| A jagged loop of 4001 points, to its depth | 12.4, 12.5 | 0.3, 0.5 | 189, 181 |
+| A jagged open line of 3600 | 3.1, 3.1 | 0.3, 0.4 | 431, 439 |
+| A slanting hatch of 80 strokes, through | 1.2, 1.2 | 0.2, 0.3 | 545, 556 |
+
+The count of loose pieces, by a timer put in by hand and not kept, three runs
+at load 3.2: 5.1 to 9.1 ms of the first four, 7.4 to 12.2 of the jagged two and
+17.0 to 19.5 of the hatch, which leaves 39,987 of them.
+
+Not done: the hatch is still over half a second in coming, with the status line
+and Stop meanwhile. In a browser, which has no thread to give, the page waits
+for the whole of it; that was not measured.
+
 ### A body taken apart beside the window (issue 667, 2026-12-25)
 
 Split into loose parts, the split along the mask, Part with its keys and the
@@ -8031,7 +8087,8 @@ then doing the same work twice a frame. Three things were done:
 
 - **An edit says by the voxel what it leaves alone, and is told what the brick
   holds** (`Leave` in `volume.rs`), at the mask's and the paint's doors as at
-  the field's. Move is the first to use it there: the lock knows which blocks of
+  the field's (since issue 860 all three are asked in one pass: the
+  next section). Move is the first to use it there: the lock knows which blocks of
   4 voxels held one value (`brush/locked_fills.rs`), and a block that comes from
   one value and holds it is passed over. Blocks of 8 were tried and are slower.
 - **Of the moves of one frame only the last drag is laid**, and any that uses
@@ -8087,6 +8144,113 @@ before it may now not have been laid.
 partial everywhere. On this machine it is within its budget at a radius of 12
 voxels (1.7 ms by the 95th, of 4) and over at 40 (11.0 of 4) and at 80 (51 of 8),
 where Draw, Smooth, Pinch and the plain Move are over as well.
+
+### Where a Move's voxel comes from is worked out once (2026-12-30, issue 860)
+
+A lock of Move wrote the field, then the mask, then each layer of the paint, and each
+of these planned the bricks and worked out again where every voxel comes from: the
+falloff of every copy of the brush, the mask, the drag. Over a mask with *Radial* 8
+the mask's pass was 34 ms of a lock of 100. This is the engine's part, which one write
+of all the grids takes away (`Volume::edit_together` in `volume/together.rs`): one
+plan, one source a voxel, and each grid still visits only the voxels it asked for. And
+a copy of the brush that does not reach the box being written is no longer asked about
+at each voxel of it (`Warp::over`): most of eight round an axis do not. What a lock
+leaves is the same to the bit.
+
+One lock, radius 40 voxels, flat to 0.95 (the first row: not at all), the core alone, by
+a probe since taken out, release, both versions built first and run by turns, three
+times each, milliseconds, the lowest and the highest of three medians:
+
+| | One thread, before | after | All threads, before | after |
+|---|---:|---:|---:|---:|
+| One brush, no mask | 7.6 to 7.7 | 8.2 to 8.3 | 2.2 to 4.4 | 2.0 to 4.9 |
+| One brush, masked | 8.5 to 8.9 | 7.0 | 2.6 to 2.9 | 1.8 to 2.7 |
+| *Radial* 8, no mask | 118 to 119 | 73 to 75 | 42 to 49 | 18 to 27 |
+| *Radial* 8, masked | 143 | 78 to 79 | 56 to 71 | 22 to 26 |
+| Three mirrors, masked | 126 to 129 | 95 | 36 to 42 | 28 to 33 |
+| *Radial* 8, masked and painted | 260 to 261 | 173 to 177 | 126 to 175 | 67 to 117 |
+
+The load was 2.4 to 6.6 on one thread and 5.0 to 7.3 on all of them. The gain with
+copies and no mask is of copies that keep apart, as these do. With *Radial* 8 crowded
+round the axis, where every copy reaches every box, the review of pull request 896 has
+138 ms before and 141 after on one thread.
+
+**One brush with no mask is slower.** It has nothing to share, and pays for the way the
+rest is shared. By the table that is 0.6 ms a lock on one thread, which is about 1 ms an
+event of the application, and on all threads it was lost in the noise. The review's
+scene shows it there too: a ball of 15 mm on a lattice of 0.2, 60 locks of each by
+turns, the medians, load 5 to 8 on all threads and 1.6 to 5 on one:
+
+| A lock, no mask, ms | Before | After | |
+|---|---:|---:|---:|
+| 8 mm, flat to 0.95, all threads, two runs | 1.30, 1.26 | 1.40, 1.35 | 7 % |
+| 8 mm, flat to 0.95, one thread | 5.81 | 6.52 | 12 % |
+| 8 mm, curve to the middle, one thread | 6.09 | 6.81 | 12 % |
+| 3 mm, one thread | 0.83 | 0.96 | 16 % |
+
+In the application, a drag of 18 mm in events of 3 mm, a frame after each, a brush of
+8 mm on a lattice of 0.2, flat to 0.95 over a mask, all threads, the median of 13 runs
+by turns and the lowest and highest, load 5.2 to 8.8. "Waits" is how long another tool
+does, chosen as the pen is lifted, for what the drag is still owed:
+
+| | Before, ms | After, ms |
+|---|---:|---:|
+| One brush, an event | 18.4 (14.6 to 25.8) | 14.4 (12.9 to 23.7) |
+| One brush, the frames owed after it (5 to 8) | 120 (56 to 168) | 79 (54 to 103) |
+| One brush, another tool waits | 90 (44 to 137) | 68 (37 to 92) |
+| *Radial* 8, the worst frame | 117 (81 to 190) | 83 (76 to 140) |
+| *Radial* 8, another tool waits | 436 (330 to 612) | 306 (226 to 347) |
+| Three mirrors, the worst frame | 148 (122 to 214) | 97 (75 to 162) |
+| Three mirrors, another tool waits | 578 (476 to 724) | 408 (284 to 564) |
+| One brush, curve to the middle, no mask, an event | 7.4 (4.6 to 14.2) | 8.1 (5.1 to 14.9) |
+| The same, in events of 0.5 mm | 5.6 (3.1 to 7.6) | 5.4 (3.5 to 10.7) |
+
+The issue has 1,207 and 1,724 ms for these waits, and no change since brought them
+down: they are of one thread. The probe they are from ran under nextest, for which
+`scripts/cargo-serial.sh` gives rayon one thread, and a window has them all. The same
+probe as above on one thread (`RAYON_NUM_THREADS=1`), three runs of each by turns, load
+1.5 to 3.5:
+
+| On one thread | Before, ms | After, ms |
+|---|---:|---:|
+| *Radial* 8, another tool waits | 1,168 (1,159 to 1,177) | 730 (724 to 738) |
+| Three mirrors, another tool waits | 1,649 (1,633 to 1,683) | 1,172 (1,172 to 1,183) |
+| One brush, an event | 29.9 (29.7 to 30.3) | 25.4 (25.3 to 25.4) |
+| One brush, curve to the middle, no mask, an event | 16.0 (15.9 to 16.2) | 17.5 (15.2 to 17.7) |
+| The same, in events of 0.5 mm | 11.6 (11.5 to 12.0) | 12.6 (12.6 to 12.8) |
+
+**Copies whose boxes meet at a corner** now lock as far round themselves as copies a
+diameter apart or less always have. They did not, and voxels in such a corner were read
+from past the copy, up to 1.8 voxels wrong (the review: *Radial* 4 gripped 1.45 radii
+off the axis, a brush of 16 voxels). It is a lock that costs more and no event.
+*Radial* 4 on a ball of 150 voxels, a brush of 40, no mask, release, 11 of each by turns
+in one build, the medians in ms, load 3 to 5. "First" is a lock whose memory is new,
+"again" one in the memory of the lock before it:
+
+| Apart, in diameters | Curve, first, before | after | again, before | after | Flat to 0.95, again, before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| 0.95, all threads | 12.2 | 12.5 | 2.8 | 2.8 | 2.3 | 2.2 |
+| 1.01 | 2.1 | 12.3 | 0.9 | 2.7 | 1.9 | 1.9 |
+| 1.1 | 3.4 | 17.5 | 1.5 | 3.1 | 2.1 | 2.4 |
+| 1.3 | 3.3 | 17.5 | 1.6 | 3.3 | 1.9 | 2.3 |
+| 1.45 | 3.1 | 3.5 | 1.6 | 1.5 | 2.1 | 1.9 |
+| 1.1, one thread | 4.2 | 14.5 | 3.5 | 5.8 | 3.5 | 3.6 |
+| 1.3, one thread | 4.1 | 15.1 | 3.4 | 6.3 | 3.3 | 3.6 |
+
+On one thread an event is within 0.8 ms of what it was in every row, of 28 to 43. The
+boxes of *Radial* 4 along the lattice part at 1.41 diameters; in a turned frame two can
+meet at up to 1.73 (arithmetic).
+
+**What is left of a lock,** with *Radial* 8 over a mask: 6 to 7 ms of 22 to 26 are the
+copies it reads from, and the rest is the warp itself. With paint the copies are 27 to
+43 ms and what the paint is out by, worked out as the lock is let go, 12 to 22.
+
+**Tried and dropped:** one warp for the whole drag in place of locks. Traced back
+through the drag at each voxel it was 2,779 ms an event over a mask, flat to 0.95; as a
+map carried from event to event 21.6 ms for one brush, with no undo, paint or remesh in
+it, about 1,040 ms for the drag with *Radial* 8 by arithmetic where the locks took at
+most 1,170, and slower than the locks on the plain curve. Writing a voxel at a time in
+place of a row was 7.7 ms against 7.5 for the warp of one brush.
 
 ### What sculpting on a painted model costs (2026-12-27, issue 238)
 
