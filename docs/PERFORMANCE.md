@@ -8316,12 +8316,32 @@ background. The first row's ball, half a second after Paint is entered, stamps o
 2 mm brush (a ball of 1 mm) on its far side; before, the engine's call alone; after,
 with the stamps laid and the films put together, two runs, load 7 to 18:
 
-| The brush's ball | Before issue 557 | With the relief in parts | After, one stamp | After, 20 stamps over 19 mm |
+| The brush's ball | Before issue 557 | With the relief in parts | After, one stamp | After, 20 stamps of one size over 19 mm |
 |---|---:|---:|---:|---:|
 | Never used on the body | 15.4 s | 21.0, 21.2 s | 0.43, 0.57 s | 0.98, 1.1 s |
 | Used before, asked for all over it | 19.2 s | 25.6 s | 0.52, 0.62 s | 1.4, 1.8 s |
 
-One stamp of a 10 mm brush holds it 2.1 and 2.5 s. What is left is the flood: of one
+The pen's pressure changes the brush's size, and so the ball. Each ball the waiting
+stamps read is worked out once (`Tally::times_rolled`), so a pen that wavers costs
+little more than one that does not, and one pressed on steadily a flood for each of the
+balls it goes through. Twenty stamps, the first line of the table, after issue 557, six
+runs each, load 14 to 18, on a machine that others built on:
+
+| Brush | Size along the stroke | Least to most | Median |
+|---|---|---:|---:|
+| 2 mm | one | 0.71 to 1.45 s | 0.85 s |
+| 2 mm | pressed on, from half to all of it | 1.78 to 5.57 s | 1.89 s |
+| 4 mm | one | 1.41 to 2.27 s | 1.98 s |
+| 4 mm | to and fro between two balls | 1.46 to 3.05 s | 1.53 s |
+| 4 mm | within a hundredth | 1.10 to 2.04 s | 1.85 s |
+| 4 mm | pressed on, from half to all of it | 2.16 to 5.76 s | 2.91 s |
+
+A stamp asks for its ball a band (three voxels) past its own box, since the foot of a
+voxel at its edge lies out there. On ground whose shape nobody has read, 200 strokes of
+40 stamps with it and 200 without, turn about: 12.97 ms a stamp against 12.91 for a
+2 mm brush, 17.74 against 17.50 for a 4 mm one (medians).
+
+One stamp of a 10 mm brush holds the window 2.1 and 2.5 s. What is left is the flood: of one
 stamp 0.17 to 0.21 s for its ball and 0.33 to 0.47 for the 144 chunks under four bricks
 of film, beside a background that has every thread at work; finding the bricks is
 0.3 ms. A brick finished so is taken out of what is asked for and out of a copy being
