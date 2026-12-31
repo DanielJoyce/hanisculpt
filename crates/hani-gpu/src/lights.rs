@@ -86,14 +86,13 @@ pub const MAX_LIGHTS: usize = 4;
 
 /// The smallest GGX alpha (the square of the roughness) a light's highlight
 /// is drawn at: a light is a soft box of some size and not a point, so on a
-/// mirror it is a soft bright patch and not a speck. The shader has the
-/// other copy.
+/// mirror it is a soft bright patch and not a speck.
 pub const LIGHT_SIZE: f32 = 0.05;
 
 /// How much brighter the sky is drawn above the horizon, and the ground
 /// darker below it, in what a smooth surface reflects: a fraction of their
 /// colours, which fades as the surface roughens so that a rough one sees
-/// the hemisphere's average. The shader has the other copy.
+/// the hemisphere's average.
 pub const HORIZON: f32 = 0.75;
 
 /// How bright the room round the model is in what a smooth surface
@@ -102,13 +101,12 @@ pub const HORIZON: f32 = 0.75;
 /// lights the room it is in, and a metal shows that: bright on the side
 /// toward the light and dark away from it, which is what lets a metal be
 /// read under the default rig, whose global light is only a dim floor. The
-/// shader has the other copy.
+/// shader has the power as a cube, and is not handed it.
 pub const ROOM: f32 = 0.7;
 pub const ROOM_POWER: f32 = 3.0;
 
 /// How much of the light behind a thin edge comes through a material that
-/// lets light in (resin): a share of its `through` colour. The shader has
-/// the other copy.
+/// lets light in (resin): a share of its `through` colour.
 pub const THIN_GLOW: f32 = 0.6;
 
 /// One light.
@@ -210,8 +208,11 @@ fn fill_strength() -> f32 {
     luma(matcap::FILL_COLOUR) / luma(matcap::BASE)
 }
 
+/// How much of a linear colour's lightness each channel is (Rec. 709).
+pub const LUMA: Vec3 = Vec3::new(0.2126, 0.7152, 0.0722);
+
 fn luma(colour: Vec3) -> f32 {
-    colour.dot(Vec3::new(0.2126, 0.7152, 0.0722))
+    colour.dot(LUMA)
 }
 
 /// The roughness of the clay's highlight and of unvarnished paint's: the
@@ -234,7 +235,9 @@ pub const FLAKE_SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.05..=1.0;
 
 /// What the colour of a paint, linear, is multiplied by before it is lit:
 /// a paint's colour is drawn a little under its full value, as it always
-/// was (the shader's `PAINT_EXPOSURE` before this).
+/// was. The lit side of the matcap runs to about 1.4 times the clay's own
+/// luminance, so a white paint still clips at the highlight, as white plastic
+/// does, while the rest of the lit side keeps its gradient.
 pub const PAINT_EXPOSURE: f32 = 0.8;
 
 /// What a surface is at a pixel: what the shading model is given.
@@ -938,33 +941,13 @@ mod tests {
         assert_eq!(Material::default(), Material::Clay);
     }
 
-    /// The shader's constants are these: read out of its source.
-    #[test]
-    fn the_shaders_constants_are_these() {
-        let shader = include_str!("shaders/sculpt.wgsl");
-        let read = |name: &str| -> f32 {
-            shader
-                .lines()
-                .find_map(|line| line.trim().strip_prefix(&format!("const {name}: f32 = ")))
-                .and_then(|rest| rest.trim_end_matches(';').trim().parse().ok())
-                .unwrap_or_else(|| panic!("sculpt.wgsl declares `const {name}: f32 = <n>;`"))
-        };
-        assert_eq!(read("LIGHT_SIZE"), LIGHT_SIZE);
-        assert_eq!(read("HORIZON"), HORIZON);
-        assert_eq!(read("THIN_GLOW"), THIN_GLOW);
-        assert_eq!(read("ROOM"), ROOM);
-        assert_eq!(read("ROOM_POWER"), ROOM_POWER);
-        assert_eq!(read("RIM_POWER"), matcap::RIM_POWER);
-        assert_eq!(read("CLEAR_COAT_F0"), CLEAR_COAT_F0);
-    }
-
     /// The sculpt shader translates to GLSL ES 3.00, which is what the
     /// browser build's WebGL2 runs: naga, as wgpu's GL backend uses it,
     /// writes both stages. This is not running it in a browser.
     #[test]
     fn the_shader_translates_for_webgl2() {
-        let module = naga::front::wgsl::parse_str(include_str!("shaders/sculpt.wgsl"))
-            .expect("sculpt.wgsl parses");
+        let module =
+            naga::front::wgsl::parse_str(&crate::shaders::sculpt()).expect("sculpt.wgsl parses");
         let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::empty(),
@@ -996,23 +979,6 @@ mod tests {
             .unwrap_or_else(|error| panic!("{entry} does not translate: {error}"));
             writer.write().unwrap_or_else(|error| panic!("{entry} does not translate: {error}"));
             assert!(out.contains("#version 300 es"), "{entry}");
-        }
-    }
-
-    /// The shader's metals are `hani_core::paint::Finish`'s: a metallic
-    /// paint's roughness and chrome's, read out of its source. A varnish's
-    /// roughness reaches the shader on the vertex, from the engine.
-    #[test]
-    fn the_shaders_finishes_are_the_engines() {
-        use hani_core::paint::Finish;
-        let shader = include_str!("shaders/sculpt.wgsl");
-        for (name, finish) in
-            [("METALLIC_ROUGHNESS", Finish::Metallic), ("CHROME_ROUGHNESS", Finish::Chrome)]
-        {
-            let (rough, metal) = finish.roughness_and_metal();
-            assert_eq!(metal, 1.0, "{finish} is a metal");
-            let line = format!("const {name}: f32 = {rough:?};");
-            assert!(shader.contains(&line), "sculpt.wgsl lacks `{line}`");
         }
     }
 
