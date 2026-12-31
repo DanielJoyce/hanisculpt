@@ -8901,10 +8901,24 @@ skipped, 300 of them, of one or two dabs whose size a pen changes:
 | The push, and a brick more for the blur | 1 | 0.000002 |
 
 and 1.9 for the last of them in 400 of two or three dabs. So a layer that smooths and
-does anything else asks in full. Smooth by itself is left as it was, at a brick: in full
-it was 129.9 to 134.7 ms at 100 and 0.8, and 105.0 to 105.5 as it is. It is out by up to
-0.96 of a voxel in those 400, by up to 2.17 in 16 of 40 strokes of twelve dabs whose size
-and pressure rise and fall together, and by 0.00001 where one dab is all there is.
+does anything else asks in full.
+
+**Smooth by itself does too, since issue 887.** It was left at a brick for its cost, and was
+out by up to 0.96 of a voxel in those 400 strokes, by up to 2.17 in 16 of 40 of twelve dabs
+whose size and pressure rise and fall together, and by 0.00001 where one dab is all there
+is. `what_a_layer_costs`, milliseconds a stamp, best of five, three runs of each by turns,
+four cores at a load of 1.5 to 3.7, nothing else running:
+
+| Smooth, as a layer | A brick away (wrong) | In full |
+|---|---:|---:|
+| 100, 0.8 | 104, 100, 118 | 116, 134, 115 |
+| 48, 0.3 | 27.7, 26.2, 32.3 | 27.3, 31.0, 26.3 |
+| 24, 0.3 | 6.5, 6.7, 7.9 | 5.9, 7.9, 7.3 |
+| 12, 0.3 | 3.9, 3.8, 4.5 | 3.6, 4.3, 5.0 |
+| 8, 0.3 | 1.9, 2.0, 2.3 | 2.0, 2.1, 2.5 |
+
+About 12 more at the largest, by the middle of the three. The others are within what they
+differ by from run to run, and at 24 and under it asks what it asked.
 
 ### A sweep of the airbrush in one pass (2026-12-31, issue 448)
 
