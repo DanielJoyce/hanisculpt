@@ -127,7 +127,7 @@ mod tests {
                  bodies. Delete or merge a row first",
             ),
             (
-                too_big(Some(0.1165)),
+                too_big(Some(0.1172)),
                 "it needs about 4.0 GB of memory and the document has 2.0 GB left of a 6 GB \
                  ceiling. A split holds the original and the parts at the same time, so \
                  resampling to about 0.117 mm first is what would fit",
