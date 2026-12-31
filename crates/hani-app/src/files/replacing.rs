@@ -33,7 +33,7 @@
 //! - **Parts left by a crash.** A part is named `.<process>-<thread>-<slot>.part`
 //!   ([`Part`]): hidden, of an extension no reader takes, and not named for
 //!   the file, so that a file whose name fits the file system is never
-//!   refused for its part's. [`is_part`] is the one test of whether a name
+//!   refused for its part's. [`Part::of`] is the one test of whether a name
 //!   is one, asked by the maker and the sweeper alike. [`sweep_under`] takes
 //!   away, from the folders the application keeps its files in, the parts
 //!   at least [`STALE`] old that another process left: a part a running

@@ -276,7 +276,11 @@ fn shared_out(colour: Rgba, finish: FinishAmounts) -> [Rgba; 3] {
     // What the metal layers leave of what is under them, as laid.
     let rest = (1.0 - k1) * (1.0 - k2);
     let a = f32::from(colour[3]) / 255.0;
-    let plain = if rest > 0.0 { byte(1.0 - (1.0 - a) / rest) } else { 0 };
+    // Within a level of it they are the whole of it, and the plain layer is
+    // left bare: the rounding of three bytes would lay a brick of paint that
+    // nobody can see, and make three layers of two (issue 557).
+    let short = rest >= 1.0 || a - (1.0 - rest) > 1.0 / 255.0;
+    let plain = if short && rest > 0.0 { byte(1.0 - (1.0 - a) / rest) } else { 0 };
     let [r, g, b, _] = colour;
     let of = |coverage: u8| if coverage == 0 { BARE } else { [r, g, b, coverage] };
     [of(plain), of(flakes), of(chrome)]
@@ -298,10 +302,12 @@ fn coat_of(finish: FinishAmounts) -> [Rgba; 2] {
     let clear = [Finish::Gloss, Finish::Satin, Finish::Matte];
     let roughness = |finish: Finish| finish.roughness_and_metal().0;
     let varnish = |finish: Finish, amount: f32| finish.coat(byte(amount));
-    // One of the three, as nearly as a byte holds a roughness, is laid whole
-    // on the one layer: satin's reads back a little rougher than it is, and
-    // took a second layer for a 255th of a coat of matte.
-    if let Some(one) = clear.into_iter().find(|one| byte(roughness(*one)) == byte(rough)) {
+    // One of the three, within the level a byte of roughness is out by, is
+    // laid whole on the one layer: satin's reads back a little rougher than
+    // it is, and took a second layer for a 255th of a coat of matte; and a
+    // gloss that a paint half hides reads back a level off (issue 557).
+    let is = |one: &Finish| byte(roughness(*one)).abs_diff(byte(rough)) <= 1;
+    if let Some(one) = clear.into_iter().find(is) {
         return [varnish(one, coat), BARE];
     }
     if rough <= roughness(Finish::Gloss) {
@@ -389,6 +395,25 @@ mod tests {
             assert!((back.metal - metal).abs() <= 2.0 / 255.0, "{finish:?} came back {back:?}");
             assert!((back.flake - flake).abs() <= 2.0 / 255.0, "{finish:?} came back {back:?}");
             assert_eq!(composite_voxel(layers(), 0.0, CLAY), colour, "{finish:?}");
+        }
+    }
+
+    /// A thin coat that is metal through and through leaves the plain layer
+    /// bare, at every coverage and every share of flakes, though its amounts
+    /// are bytes: a level's rounding made two layers of metal three.
+    #[test]
+    fn metal_through_and_through_leaves_no_plain_paint() {
+        for coverage in 1u8..=255 {
+            for flake in 0..=coverage {
+                let share = |byte: u8| f32::from(byte) / 255.0;
+                let finish = FinishAmounts {
+                    metal: share(coverage),
+                    flake: share(flake),
+                    ..FinishAmounts::NONE
+                };
+                let [plain, ..] = shared_out([200, 160, 40, coverage], finish);
+                assert_eq!(plain, BARE, "{flake} of flakes in {coverage}");
+            }
         }
     }
 

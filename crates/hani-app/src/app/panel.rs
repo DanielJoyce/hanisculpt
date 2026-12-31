@@ -1430,7 +1430,7 @@ impl Hani {
     /// **Split off is here because this card is the only mask surface that
     /// survives the tool being disarmed.** `mask_block`'s own copy of it is
     /// behind `self.tool == Tool::Mask` AND an open tool menu, and a ctrl cut
-    /// drag lands in `Tool::Sculpt` (`finish_cut`), so that gate is shut before
+    /// drag lands in `Tool::Sculpt` (`put_cut_down`), so that gate is shut before
     /// the status line naming the verb can even be read. It was named as being
     /// in the BODIES panel, which has no such button -- the Split icon there is
     /// `Message::BodySplit`, a different operation -- and a beta user hunted for

@@ -18,7 +18,7 @@
 //!   so that a shape being dragged out can be set again and again without
 //!   the tries piling up, and the runs of a cable meet without a bulge.
 //! * [`body`] builds solids into a body of their own.
-//! * [`lifted`] is what a stroke added to a body, as a body of its own:
+//! * [`lifted()`] is what a stroke added to a body, as a body of its own:
 //!   what a map stamped becomes when it is not left in the body it was
 //!   stamped on (`solid/lifted.rs`).
 //!

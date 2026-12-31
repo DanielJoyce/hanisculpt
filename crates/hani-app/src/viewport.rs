@@ -1537,7 +1537,7 @@ impl shader::Primitive for SculptPrimitive {
     /// iced's render pass has `depth_stencil_attachment: None`
     /// (`iced_wgpu-0.14.0/src/lib.rs:452`), so depth-tested 3D can never ride
     /// it -- which is why the viewport returns `false` here and takes a pass of
-    /// its own in [`Self::render`], and why the thumbnail's 3D happened
+    /// its own in `render`, and why the thumbnail's 3D happened
     /// offscreen during `prepare` and all that is left for this call is a
     /// textured quad. iced has already set the pass's viewport and scissor to
     /// this row's bounds (`lib.rs:551`, `:560`), so the blit needs no rectangle

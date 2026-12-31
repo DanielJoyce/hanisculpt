@@ -1440,6 +1440,7 @@ impl Document {
     pub fn growth_guard(&self, pool_headroom: u64, ceiling: u64) -> GrowthGuard {
         GrowthGuard {
             charged: crate::project::charged(self) as f64,
+            beside: 0.0,
             pool_headroom: pool_headroom as f64,
             ceiling: ceiling as f64,
         }
@@ -1512,10 +1513,10 @@ impl Document {
     ///
     /// # The gate also spends no steps crossing the air in front of the model
     ///
-    /// [`crate::raycast`] is bounded at `MAX_STEPS`, and starting the march
+    /// [`crate::raycast()`] is bounded at `MAX_STEPS`, and starting the march
     /// where the ray ENTERS the body's box spends none of them on the empty
     /// space before it. That used to be load bearing on its own -- a step was
-    /// at most [`NARROW_BAND`] voxels, which is 46 mm of total travel at a
+    /// at most [`crate::brick::NARROW_BAND`] voxels, which is 46 mm of total travel at a
     /// 0.03 mm voxel, and the cursor quietly stopped working at the finest
     /// lattice. The march now skips a whole brick at a time through empty
     /// space and has the reach unaided, so this is headroom rather than the
@@ -2297,8 +2298,11 @@ impl std::fmt::Display for Gigabytes {
 /// figure a sum over every body rather than the active one's.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GrowthGuard {
-    /// What the whole document is charged now, as the writer charges it.
+    /// What the whole document is charged now, as the writer charges it, and
+    /// what is held beside its bodies.
     charged: f64,
+    /// What of that is not its bodies' ([`GrowthGuard::beside`]).
+    beside: f64,
     /// Vertices the mesh pool can still hand out: capacity minus WATERMARK.
     pool_headroom: f64,
     /// The most the document may be charged: the application's ceiling.
@@ -2323,7 +2327,37 @@ impl GrowthGuard {
     /// [`crate::split::SplitPlan`]'s, has no way to do that without this.
     #[cfg(test)]
     pub(crate) fn of(charged: f64, pool_headroom: f64) -> Self {
-        Self { charged, pool_headroom, ceiling: MAX_VOLUME_BYTES }
+        Self { charged, beside: 0.0, pool_headroom, ceiling: MAX_VOLUME_BYTES }
+    }
+
+    /// The guard with `bytes` more held that are the document's and not its
+    /// bodies': its reference pictures, which the engine keeps no texels of
+    /// and the application does. They are under the ceiling with everything
+    /// else, and no voxel size makes them less.
+    #[must_use]
+    pub fn beside(self, bytes: u64) -> Self {
+        let bytes = bytes as f64;
+        Self { charged: self.charged + bytes, beside: self.beside + bytes, ..self }
+    }
+
+    /// How many times over the room there is for them bodies of `bodies`
+    /// bytes in all are: by the square law, the square of what would make the
+    /// voxel coarse enough.
+    pub fn times_over(&self, bodies: f64) -> f64 {
+        bodies / (self.ceiling - self.beside).max(1.0)
+    }
+
+    /// What the document would come to with `growth` bytes more, and how many
+    /// times over the room for it its bodies would then be; `None` where that
+    /// is inside the ceiling.
+    pub(crate) fn over_the_ceiling(&self, growth: f64) -> Option<(f64, f64)> {
+        let wanted = self.charged + growth;
+        (wanted > self.ceiling).then(|| (wanted, self.times_over(wanted - self.beside)))
+    }
+
+    /// The ceiling the document is held to, in bytes.
+    pub(crate) fn ceiling(&self) -> f64 {
+        self.ceiling
     }
 
     /// What the document would come to with `growth` bytes more, refused

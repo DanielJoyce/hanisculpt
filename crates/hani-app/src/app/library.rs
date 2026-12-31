@@ -13,7 +13,7 @@
 //! in twice was two files, and a name was a file.
 //!
 //! * **An item is its bytes.** Each is one file in `items`, called by the
-//!   SHA-256 of its bytes ([`hash`]). Bytes the library already has, taken
+//!   SHA-256 of its bytes ([`struct@Hash`]). Bytes the library already has, taken
 //!   in again under any name, are the item they were: nothing more is
 //!   kept but the name, and what was taken in says which item it is.
 //! * **The index** says what each is called, and what kind of thing it

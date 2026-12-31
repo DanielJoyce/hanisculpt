@@ -13,8 +13,8 @@
 //! **Nothing of this is in a shipped build.** The hooks below are empty there
 //! and take what they would count as a closure that is never called. They count
 //! under `cfg(test)` and under the `test-support` feature, and only once a test
-//! asks: see [`counted`] and [`count_everywhere`], which
-//! [`crate::testing::tally`] hands to the application's tests.
+//! asks: see `counted` and `count_everywhere`, which
+//! `crate::testing::tally` hands to the application's tests.
 //!
 //! # What is counted, and what is not
 //!
@@ -35,6 +35,11 @@
 //!   pick, a pass over a brick to see whether it holds one value) is no visit.
 //! - **Bricks marked**: what is handed over to be meshed again, once for each
 //!   time it is handed over.
+//! - **Chunks of the relief worked out**: what the rolling ball works out
+//!   (`paint/ball.rs`), each time. On the thread that is counted and not in the
+//!   background, whose threads have no tally: so this is what a press waits for.
+//!   And the times it set about it, whatever the chunks: each works a margin out
+//!   that it shares with no other, and there is one at least for every ball.
 //!
 //! How many voxels *changed* is not counted here. A body before and a body
 //! after say it, and say it whatever road the change came by, so a writer that
@@ -66,9 +71,9 @@ pub enum Part {
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use off::*;
 #[cfg(any(test, feature = "test-support"))]
-pub use on::{Spent, Tally, clock, count_everywhere, counted, spent, taken};
+pub use on::{Spent, Tally, clock, count_everywhere, counted, counted_here, spent, taken};
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use on::{Visited, copied, during, marked, visited};
+pub(crate) use on::{Visited, copied, during, marked, rolled, visited};
 
 /// The hooks as they are shipped: nothing.
 #[cfg(not(any(test, feature = "test-support")))]
@@ -83,6 +88,9 @@ mod off {
 
     #[inline(always)]
     pub(crate) fn marked(_bricks: impl FnOnce() -> usize) {}
+
+    #[inline(always)]
+    pub(crate) fn rolled(_chunks: impl FnOnce() -> usize) {}
 
     #[inline(always)]
     pub(crate) fn during(_part: Part) -> During {
@@ -124,6 +132,10 @@ mod on {
         /// By [`Grid`]: the field, the mask, the paint.
         pub visited: [u64; 3],
         pub marked: u64,
+        /// Chunks of the relief worked out.
+        pub rolled: u64,
+        /// How many times some of them were, together.
+        pub times_rolled: u64,
     }
 
     impl Tally {
@@ -141,6 +153,8 @@ mod on {
         copied: AtomicU64,
         visited: [AtomicU64; 3],
         marked: AtomicU64,
+        rolled: AtomicU64,
+        times_rolled: AtomicU64,
     }
 
     impl Counters {
@@ -149,6 +163,8 @@ mod on {
                 copied: AtomicU64::new(0),
                 visited: [const { AtomicU64::new(0) }; 3],
                 marked: AtomicU64::new(0),
+                rolled: AtomicU64::new(0),
+                times_rolled: AtomicU64::new(0),
             }
         }
 
@@ -157,6 +173,8 @@ mod on {
                 copied_bytes: self.copied.swap(0, Ordering::Relaxed),
                 visited: [0, 1, 2].map(|grid| self.visited[grid].swap(0, Ordering::Relaxed)),
                 marked: self.marked.swap(0, Ordering::Relaxed),
+                rolled: self.rolled.swap(0, Ordering::Relaxed),
+                times_rolled: self.times_rolled.swap(0, Ordering::Relaxed),
             }
         }
     }
@@ -167,7 +185,7 @@ mod on {
 
     thread_local! {
         /// The one this thread counts into, set on the threads of a pool made
-        /// by [`counted`]. Tests run beside one another, and a count they all
+        /// by `counted`. Tests run beside one another, and a count they all
         /// shared would be of all of them.
         static MINE: RefCell<Option<Arc<Counters>>> = const { RefCell::new(None) };
         static CLOCK: RefCell<Option<Clock>> = const { RefCell::new(None) };
@@ -198,6 +216,13 @@ mod on {
     pub(crate) fn marked(bricks: impl FnOnce() -> usize) {
         with(|counters| {
             counters.marked.fetch_add(bricks() as u64, Ordering::Relaxed);
+        });
+    }
+
+    pub(crate) fn rolled(chunks: impl FnOnce() -> usize) {
+        with(|counters| {
+            counters.rolled.fetch_add(chunks() as u64, Ordering::Relaxed);
+            counters.times_rolled.fetch_add(1, Ordering::Relaxed);
         });
     }
 
@@ -247,6 +272,17 @@ mod on {
             .build()
             .expect("four threads");
         let result = pool.install(work);
+        (result, counters.take())
+    }
+
+    /// The same of what this thread does itself, for what has to stay on it
+    /// (a window's application). What it hands to other threads is not
+    /// counted: chunks of the relief are, as they are where they are asked for.
+    pub fn counted_here<R>(work: impl FnOnce() -> R) -> (R, Tally) {
+        let counters = Arc::new(Counters::nought());
+        let before = MINE.replace(Some(Arc::clone(&counters)));
+        let result = work();
+        MINE.set(before);
         (result, counters.take())
     }
 

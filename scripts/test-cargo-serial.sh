@@ -164,6 +164,9 @@ serial "$toy/b" check
 rule "a check has a folder of its own" test -d "$toy/b/target/check/debug/deps"
 rule "and does not check the dependency again" not compiled some-dep
 rule "but does check the worktree's crates" compiled engine
+serial "$toy/b" doc --no-deps
+rule "the documents go in the checks' folder" test -d "$toy/b/target/check/doc"
+rule "and are written from what a check made of the dependency" not compiled some-dep
 printf 'broken' >"$toy/b/crates/engine/src/lib.rs"
 touch -d 2001-01-01 "$toy/b/crates/engine/src/lib.rs"
 worktree c

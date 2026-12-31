@@ -58,7 +58,7 @@
 //! argmin's mask.** Protection is a veto and vetoes union; a rule that let the
 //! incoming body win would let an unmasked source strip protection along the
 //! exact seam the merge just created. That half is live -- see the end of
-//! [`Volume::union_from`] -- and, like the field and paint halves, it is in
+//! [`Volume::union_telling`] -- and, like the field and paint halves, it is in
 //! the undo entry: `union_max_from` hands back the bricks it overwrote, and
 //! `Volume::union_mask_from` records them (issue 424).
 
@@ -211,9 +211,9 @@ impl Volume {
         self.union_telling(other, None).written
     }
 
-    /// [`Volume::union_from`], told to `steps` in [`UNION_STEPS`], with the
-    /// layers it added. Stopped, it leaves a union half made, in a stroke
-    /// still open.
+    /// The union of another volume into this one, told to `steps` in
+    /// [`UNION_STEPS`], with the layers it added. Stopped, it leaves a union
+    /// half made, in a stroke still open.
     pub(crate) fn union_telling(&mut self, other: &Volume, steps: Option<&Steps<'_>>) -> Union {
         assert_eq!(
             self.voxel_size(),
@@ -773,8 +773,8 @@ mod tests {
 
     /// The same rule read the other way round, and this is the direction that
     /// depends on the call: the protection has to ARRIVE in a target that had
-    /// none, so deleting the `union_max_from` at the end of
-    /// [`Volume::union_from`] fails here.
+    /// none, so deleting the `union_mask_from` at the end of
+    /// [`Volume::union_telling`] fails here.
     ///
     /// The test above cannot see that deletion. It masks the TARGET and asserts
     /// the target is still masked, which is true of a merge that never touches

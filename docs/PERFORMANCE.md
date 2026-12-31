@@ -161,6 +161,71 @@ before then after:
 The painted fixture held 325 dense colour bricks (10.2 MB) before; after,
 its coat dirties 1000 bricks of the body's paint.
 
+The core has two more benches, each a backstop and not a target, and each run
+with no HaniSculpt open: `benches/import.rs` (`cargo bench -p hani-core
+--bench import`) times reading a mesh and voxelising it, and fails for a cost
+an order of magnitude over; `benches/scale.rs` (`--bench scale`) times the
+sculpt loop at ten million triangles, takes most of a gigabyte and gates
+nothing. CI runs all three beside each other, for information.
+
+### Costs that a test prints
+
+Ignored tests, each of which prints what one operation costs. Those of the
+core are run with
+
+```bash
+HANI_CARGO_ALONE=1 scripts/cargo-serial.sh nextest run --release -p hani-core --run-ignored only --no-capture NAME
+```
+
+and those of the application with `-p hani-app`. `scripts/instruments_test.py`
+fails for an ignored test, or a bench, that no file under `docs/` names.
+
+| Test | What it is for |
+|---|---|
+| `what_a_bulk_costs` | FORM on a ball of 30 mm: the pyramid, the warp, the redistance and a gain, each by itself, and how far a ball shrinks with all its detail off |
+| `the_cost_of_a_pyramid_is_printed` | the form pyramid alone, which the FORM panel builds |
+| `the_cost_of_decimating_is_printed` | what decimating an export takes, and the triangles it saves |
+| `what_a_stamp_costs` | a stamp of a map, by its size, on a ball |
+| `what_a_map_over_the_end_costs` | a map stamped over the end of a model, and what of it is taking off what does not reach the body |
+| `what_a_wide_join_costs` | a soft join, by its width, of a knob and of a cable |
+| `what_a_stamp_of_smooth_costs` | the Smooth touch of paint beside a loaded brush over the same paint |
+| `what_a_paint_s_picture_costs` | the application's: the rack's picture of a paint, by its size and its kind |
+
+### Tests that print what something measures
+
+Not costs: each prints a number to be read when what it looks at is changed.
+Run as above, without `--release` where time does not matter.
+
+| Test | What it is for |
+|---|---|
+| `what_is_left_of_a_wall` | how a thin wall wears away under passes of Smooth |
+| `standing_table` | how tall each form stands after two passes of Smooth, by the gain, at radii of 6, 12, 20 and 30; `HANI_RADII=8,16` for others, and `HANI_FRAMES` set to anything to smooth by frames |
+| `what_the_faces_of_a_plate_measure` | how rough Extract's faces and side wall are, from a hard mask and from a feathered one |
+| `sweep_near_the_fit` | how far the rolling ball's reading is from the truth where a ball just fits a slot, for the allowances of the property beside it (issue 556) |
+| `how_many_orders_go_wrong` | of `HANI_ORDERS` random orders of paint and smoothing (1500), how many end with a film waiting for ever or in other paint; minutes long |
+| `measure_what_strength_does_to_a_pass` | the application's: how tall one, five and fifteen passes stand, by the strength |
+| `measure_a_pen_as_a_hand_holds_it` | the application's: the table at the head of `app/pen_strokes.rs`, a pen's pressure and lean on a shaking hand |
+
+### Ignored tests that are none of these
+
+- `every_crest_of_a_close_row_is_convex_and_no_gap` fails, and is kept for
+  that: a drybrush's ball over tubes finer than its lattice. Its head says what
+  was tried.
+- `the_four_parts_of_the_reference_model_are_found_where_a_brick_walk_finds_two`
+  reads a model that is not in the repository: `~/Models/basic150.stl`, or the
+  file `HANI_BASIC150` names.
+- `diagnose` (`tests/diagnose_import.rs`) says whether a fault in an import was
+  in the file or was made here: `HANI_DIAGNOSE=/path/to/model.obj`, and
+  `HANI_DIAGNOSE_VOXEL` for another voxel than 0.25 mm.
+- `the_real_channel_comes_through_curl_and_verifies` and
+  `a_github_release_asset_is_followed_through_its_redirect` ask GitHub, for a
+  change to the updates or to the network code.
+- `regenerate_the_committed_export_goldens` writes the export goldens, and
+  only with `HANI_REGENERATE_EXPORT_GOLDENS=1` besides. It is a decision that
+  the export is to change, not a check.
+- `built_by_a_test_in_a_process_of_its_own` is started by another test and does
+  nothing by hand.
+
 ### The brush matrix in full
 
 `one_action_is_the_classic_brush_of_that_name` holds the compound brush of
@@ -8273,6 +8338,128 @@ over. Twenty of them, milliseconds a stamp, by a probe of the review of pull req
 871 (best of three or four, load 3.6 to 3.9): Draw at 48, 4.7 before and 10.9 after;
 Draw at 100, 33 and 77; Draw with half a smooth at 100, 45 and 103. In a row of spaced
 dabs at 100: Draw 61.8 and 62.8, Clay 61.9 and 67.8.
+
+### What the memory ceiling missed (issues 557, 661 and 679, 2026-12-30)
+
+Changes made for the memory, and one of them costs time. A release build with a
+counting allocator, 12 threads, load (`uptime`) 6 to 13, MB of 2^20 bytes. A ball in a
+coat with a wash over the whole of it.
+
+**A wash's relief** (`examples/what_a_relief_takes.rs -- VOXEL REACH RADIUS`), worked out
+in the background as entering Paint asks for it:
+
+| Ball, voxel, rolling ball (mm) | Most held, before | After | Kept, before | After | Until it is there, before | After | Longest frame, before | After |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 30, 0.1, 0.5 | 1,317 | 519 | 278 | 157 | 8.8 s | 13.1 to 13.6 s | 15.3 ms | 13.6 to 22.4 ms |
+| 30, 0.1, 1.0 | 369 | 293 | 69 | 40 | 2.3 s | 2.8 s | 6.2 ms | 5.0 ms |
+| 30, 0.05, 0.25 | 5,321 | 1,069 | 1,125 | 625 | 40 s | 58 s | 105.6 ms | 121.8 ms |
+
+The surface was flooded at once. It is flooded 2,048 chunks at a time, each part with
+the margin that its result depends on, stage by stage, so the relief is one flood's to
+the bit. What is held beyond what is kept is then 253 to 444 MB in the three rows,
+where it was 300 to 4,196; what is kept grows with the surface that pools, and is
+counted in `most_composed` as one dense brick of paint for each brick that pools. How
+many at a time, on the first row, worked out here and now:
+
+| Chunks at a time | Most held | Time |
+|---:|---:|---:|
+| 512 | 362 | 20.9 to 21.4 s |
+| 1,024 | 439 | 15.9 s |
+| **2,048** | 517 | 13.1 to 13.7 s |
+| 4,096 | 715 | 11.5 to 12.1 s |
+| all of them | 1,319 | 8.6 to 9.0 s |
+
+Several balls are worked out one after another and not at once. With those of three
+touches (0.63, 0.75 and 1 mm) besides the pooling's, the first row is 890 MB at the
+most, 528 kept, in 44.6 and 45.5 s, where it was 25.3 s.
+
+**A press while a drybrush's stamp waits.** A press, an undo or another brush chosen
+has the stamps that wait laid first, and that worked out everything asked for of every
+ball, all over the body, on the window's thread. It works out what those stamps and the
+films under them read (`PaintStroke::lay_waiting`), and the rest goes on in the
+background. The first row's ball, half a second after Paint is entered, stamps of a
+2 mm brush (a ball of 1 mm) on its far side; before, the engine's call alone; after,
+with the stamps laid and the films put together, two runs, load 7 to 18:
+
+| The brush's ball | Before issue 557 | With the relief in parts | After, one stamp | After, 20 stamps of one size over 19 mm |
+|---|---:|---:|---:|---:|
+| Never used on the body | 15.4 s | 21.0, 21.2 s | 0.43, 0.57 s | 0.98, 1.1 s |
+| Used before, asked for all over it | 19.2 s | 25.6 s | 0.52, 0.62 s | 1.4, 1.8 s |
+
+The pen's pressure changes the brush's size, and so the ball. Each ball the waiting
+stamps read is worked out once (`Tally::times_rolled`), so a pen that wavers costs
+little more than one that does not, and one pressed on steadily a flood for each of the
+balls it goes through. Twenty stamps, the first line of the table, after issue 557, six
+runs each, load 14 to 18, on a machine that others built on:
+
+| Brush | Size along the stroke | Least to most | Median |
+|---|---|---:|---:|
+| 2 mm | one | 0.71 to 1.45 s | 0.85 s |
+| 2 mm | pressed on, from half to all of it | 1.78 to 5.57 s | 1.89 s |
+| 4 mm | one | 1.41 to 2.27 s | 1.98 s |
+| 4 mm | to and fro between two balls | 1.46 to 3.05 s | 1.53 s |
+| 4 mm | within a hundredth | 1.10 to 2.04 s | 1.85 s |
+| 4 mm | pressed on, from half to all of it | 2.16 to 5.76 s | 2.91 s |
+
+A stamp asks for its ball a band (three voxels) past its own box, since the foot of a
+voxel at its edge lies out there. On ground whose shape nobody has read, 200 strokes of
+40 stamps with it and 200 without, turn about: 12.97 ms a stamp against 12.91 for a
+2 mm brush, 17.74 against 17.50 for a 4 mm one (medians).
+
+One stamp of a 10 mm brush holds the window 2.1 and 2.5 s. What is left is the flood: of one
+stamp 0.17 to 0.21 s for its ball and 0.33 to 0.47 for the 144 chunks under four bricks
+of film, beside a background that has every thread at work; finding the bricks is
+0.3 ms. A brick finished so is taken out of what is asked for and out of a copy being
+made; one already being worked out is worked out twice, and is the same.
+
+Who needs all of it: nobody. An export needs every film and no brush's ball
+(`Volume::finish_films`). A press, an undo, a save, a flatten, another brush, what a row
+owes and the end of a gesture need what waits, and no more.
+
+A wash's stroke is not slower. `shape_costs` with `HANI_SHAPE_ROUND_THREE=1`, the best
+of five, the worst frame:
+
+| | Before | After, two runs |
+|---|---:|---:|
+| A sculpt stamp while the whole wash waits for the relief | 6.91 ms | 7.06, 7.29 ms |
+| A frame on the relief meanwhile, the mean and the worst | 0.06, 0.20 ms | 0.06, 1.44 and 0.06, 0.37 ms |
+| The end of a stroke over a wash | 1.7 ms | 1.5, 1.7 ms |
+| The chunks under it ready | 137 ms | 137, 137 ms |
+| The worst frame that puts the wash together again | 10.9 ms | 6.7, 6.6 ms |
+| A drybrush of 1 mm and of 5 mm, never used, ready to lay | 50, 67 ms | 51, 69 and 67, 84 ms |
+
+**The copy a long work holds** (`Volume::to_write_aside`), of the 30 mm ball at 0.1 mm
+with two layers and a mask, charged 1,209 MB (these of 10^6 bytes): 239.2 MB of its own
+before, for it put the layers together anew in the press, and 2.7 after, for it shares
+what the body composed.
+
+**A file read** (`tests/what_a_read_takes.rs`, the test profile, 229,377 bricks of one
+value each), as multiples of what the file is charged:
+
+| | Most held, before | After | Kept, before | After |
+|---|---:|---:|---:|---:|
+| A body | 7.22 | 5.72 | 5.71 | 5.72 |
+| Eight bodies | 5.91 | 5.72 | 5.72 | 5.72 |
+| A mask | 9.35 | 7.76 | 7.84 | 7.76 |
+| Paint, a colour a brick | 6.82 | 3.27 | 3.76 | 2.69 |
+| Paint, a colour a voxel | 2.28 | 1.00 | 1.00 | 1.00 |
+
+Such a file is the worst there is: a brick of one value is charged little, and what is
+left is the maps' own room and the marks for the remesh, which the opened document
+holds.
+
+**Tried and dropped:** plain parts with the margin a stroke's few chunks have, of which
+up to 21 blocks in 278 differed from one flood; that margin made wider for every flood,
+which a wash's stroke would pay on each stamp; a job for each region, filed as it is
+done, with which the film arrives in patches; and two dense bricks charged for each
+that pools, which brings the 0.05 mm ball to 5,557 of the 6,144 MB there are where one
+brings it to 4,602 (arithmetic).
+
+**Not done:** the balls that a drybrush and a sponge ask for are at most four, and not in
+the charge: 371 MB for the three above. A body hollowed all over keeps up to 162 KB of
+relief a brick, against the 131 counted. Neither was looked at on a screen. Four balls
+share nothing: each has a reach of its own, and most a lattice of their own, so one
+part's flood does not serve another's. A press with 20 stamps waiting still holds the window past a second.
 
 ### An edit that reads from more than a brick away (2026-12-30, issue 874)
 

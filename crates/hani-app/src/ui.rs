@@ -406,9 +406,9 @@ pub(crate) fn tips_drawn_by<T>(draw: impl FnOnce() -> T) -> Vec<String> {
 /// What a control does not say on the screen, shown when the pointer rests on
 /// `content`: a phrase, with the key that does the same after two spaces.
 ///
-/// A control with no word on it, or with an abbreviation ([`says_nothing`]),
+/// A control with no word on it, or with an abbreviation (`says_nothing`),
 /// has one; elsewhere it is for what the label, the icon and the place do not
-/// say, and one that says its label again is refused ([`repeats`]):
+/// say, and one that says its label again is refused (`repeats`):
 /// `app/tips_tests.rs` asks both of what is drawn (issue 206).
 pub fn tip<'a>(
     content: impl Into<Element<'a, Message>>,

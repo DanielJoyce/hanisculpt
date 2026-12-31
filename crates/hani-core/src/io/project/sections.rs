@@ -33,11 +33,14 @@
 //! brick of paint, and what a stack is put together into, at what it takes
 //! in memory and not what it took on disk: one past the document's ceiling
 //! is [`ProjectError::TooMuchData`], at the section's name. The writer
-//! charges the same at the same rates, in [`super::refuse_bytes`].
+//! charges the same at the same rates, in [`super::refuse_bytes`]. A section
+//! is decoded as it is read ([`Piece`]), so that its bytes are not held beside
+//! what they expand to.
 
 use std::io::{Read, Write};
 
 use super::charge::{Charge, Refused};
+use super::piece::Piece;
 use super::streams::Wanted;
 use super::{Charged, ProjectError, ProjectState, Result, Source, read_u64, write_u64};
 use crate::body::{Document, Node, NodeId};
@@ -102,7 +105,7 @@ struct Row {
     /// The section's bytes into the document and the state, what they hold
     /// in memory charged to the document's total as they are read (the paint
     /// and the layers; the rest hold what their bytes hold, under their cap).
-    decode: fn(&[u8], &mut Document, &mut ProjectState, &mut Charge) -> Decoded,
+    decode: fn(&mut Piece<'_>, &mut Document, &mut ProjectState, &mut Charge) -> Decoded,
 }
 
 /// A section's bytes, or `None` where the document has nothing for it.
@@ -224,16 +227,17 @@ pub(super) fn read(
                 .could_hold_a_section(length)
                 .map_err(|over| over.at(Charged::Section(row.section)))?,
         }
-        // Grown as the bytes arrive rather than allocated at the length
-        // claimed, so a claim the file does not meet costs what it holds.
-        let mut bytes = Vec::new();
-        let read = input.take(length).read_to_end(&mut bytes)?;
-        if read as u64 != length {
-            return Err(ProjectError::Truncated);
-        }
-        match (row.decode)(&bytes, doc, state, charge) {
-            Ok(()) => {}
-            Err(Refused::Unreadable) => return Err(ProjectError::UnreadableSection(row.section)),
+        let whole = input.left.is_some();
+        let mut piece = Piece::new(input, length, whole);
+        match (row.decode)(&mut piece, doc, state, charge) {
+            Ok(()) if piece.left() == 0 => {}
+            // A file that ends in the section is cut short, and says so
+            // whatever its last bytes came to.
+            Ok(()) | Err(Refused::Unreadable) => {
+                return Err(piece
+                    .failure()
+                    .map_or(ProjectError::UnreadableSection(row.section), ProjectError::from));
+            }
             Err(Refused::Over(over)) => return Err(over.at(Charged::Section(row.section))),
         }
     }
@@ -272,12 +276,12 @@ fn encode_paint(doc: &Document, _: &ProjectState, wanted: Wanted) -> Encoded {
 }
 
 fn decode_paint(
-    bytes: &[u8],
+    piece: &mut Piece<'_>,
     doc: &mut Document,
     _: &mut ProjectState,
     charge: &mut Charge,
 ) -> Decoded {
-    let fields = crate::paint::file::decode(bytes, doc.body_count(), charge)?;
+    let fields = crate::paint::file::decode(piece, doc.body_count(), charge)?;
     for ((_, volume), field) in doc.bodies_mut().zip(fields) {
         *volume.paint_mut() = field;
     }
@@ -295,12 +299,12 @@ fn encode_layers(doc: &Document, _: &ProjectState, wanted: Wanted) -> Encoded {
 }
 
 fn decode_layers(
-    bytes: &[u8],
+    piece: &mut Piece<'_>,
     doc: &mut Document,
     _: &mut ProjectState,
     charge: &mut Charge,
 ) -> Decoded {
-    let stacks = crate::paint::layer_file::decode(bytes, doc.body_count(), charge)?;
+    let stacks = crate::paint::layer_file::decode(piece, doc.body_count(), charge)?;
     for ((_, volume), stack) in doc.bodies_mut().zip(stacks) {
         if let Some(stack) = stack {
             volume.restore_layers(stack);
@@ -310,12 +314,13 @@ fn decode_layers(
 }
 
 fn decode_references(
-    bytes: &[u8],
+    piece: &mut Piece<'_>,
     _: &mut Document,
     state: &mut ProjectState,
     _: &mut Charge,
 ) -> Decoded {
-    let references = crate::reference::References::decode(bytes).ok_or(Refused::Unreadable)?;
+    let references =
+        crate::reference::References::decode(&piece.rest()?).ok_or(Refused::Unreadable)?;
     state.references = references;
     Ok(())
 }
@@ -327,12 +332,13 @@ fn ids(doc: &Document) -> Vec<NodeId> {
 }
 
 fn decode_combine(
-    bytes: &[u8],
+    piece: &mut Piece<'_>,
     doc: &mut Document,
     _: &mut ProjectState,
     _: &mut Charge,
 ) -> Decoded {
-    let rows = crate::combine::decode(bytes, doc.node_count()).ok_or(Refused::Unreadable)?;
+    let rows =
+        crate::combine::decode(&piece.rest()?, doc.node_count()).ok_or(Refused::Unreadable)?;
     let ids = ids(doc);
     for (index, state) in rows {
         doc.set_bool_state(ids[index], state);
@@ -341,13 +347,13 @@ fn decode_combine(
 }
 
 fn decode_symmetry(
-    bytes: &[u8],
+    piece: &mut Piece<'_>,
     doc: &mut Document,
     _: &mut ProjectState,
     _: &mut Charge,
 ) -> Decoded {
-    let rows =
-        crate::symmetry_frames::decode(bytes, doc.node_count()).ok_or(Refused::Unreadable)?;
+    let rows = crate::symmetry_frames::decode(&piece.rest()?, doc.node_count())
+        .ok_or(Refused::Unreadable)?;
     let ids = ids(doc);
     for (index, symmetry) in rows {
         let id = ids[index];

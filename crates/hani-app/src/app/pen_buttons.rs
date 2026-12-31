@@ -85,7 +85,7 @@ impl PenButtonsState {
 }
 
 impl Hani {
-    /// What the pen's steps make of its buttons, for [`crate::pen::layer`].
+    /// What the pen's steps make of its buttons, for [`crate::pen::layer()`].
     pub(super) fn pen_routing(&self) -> crate::pen::Routing {
         crate::pen::Routing { buttons: self.pen_buttons.bindings, does: self.device_buttons() }
     }

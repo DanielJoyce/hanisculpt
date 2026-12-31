@@ -92,6 +92,7 @@ use std::cmp::Ordering;
 use std::io::{Read, Write};
 
 use glam::{IVec3, Vec3};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use crate::body::{Document, MAX_BODIES, MAX_DEPTH, MAX_NODES, Node, NodeId, NodeMeta};
 use crate::brick::{
@@ -103,6 +104,7 @@ use crate::volume::{Volume, VolumeStats};
 pub(crate) mod charge;
 #[cfg(test)]
 mod charge_tests;
+pub(crate) mod piece;
 mod sections;
 pub(crate) mod streams;
 pub use charge::MAX_DOCUMENT_BYTES;
@@ -255,7 +257,7 @@ const RESERVED_MASK_FLAGS: u8 = !MASK_FLAG_INVERTED;
 /// Solo looks like a view setting, and it is a view MODE -- which is not the
 /// same thing. Reopening a file would bring back a mode the user left an hour
 /// ago. Solo lives on `Hani` and reaches
-/// [`crate::resolve_visibility`] as a parameter; [`write`] takes a `&Document`
+/// [`crate::resolve_visibility`] as a parameter; [`write()`] takes a `&Document`
 /// and a `&ProjectState` and solo is a field of neither, so there is no
 /// expression that can hand it to the writer. That is not discipline -- the
 /// call does not typecheck.
@@ -636,7 +638,7 @@ pub fn write(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Resu
     write_under(out, doc, state, MAX_DOCUMENT_BYTES)
 }
 
-/// [`write`] under a memory ceiling of `ceiling` bytes in place of
+/// [`write()`] under a memory ceiling of `ceiling` bytes in place of
 /// [`MAX_DOCUMENT_BYTES`]: refused, before a byte goes out, where the
 /// document would cost more than that once read back. The application passes
 /// the one set in Preferences.
@@ -1064,6 +1066,13 @@ impl<R: Read> Read for Source<'_, R> {
 }
 
 impl<R> Source<'_, R> {
+    /// Room for `count` bricks to make at once, once [`Source::could_hold`]
+    /// has let them by: none where the length is not known, since only the
+    /// bytes themselves would then show the count a lie.
+    fn room_for(&self, count: u64) -> usize {
+        self.left.map_or(0, |_| usize::try_from(count).unwrap_or(0))
+    }
+
     /// Refuse, as a file cut short, a claim of `count` things of at least
     /// `each` bytes that the rest of the file cannot hold.
     fn could_hold(&self, count: u64, each: u64) -> Result<()> {
@@ -1345,13 +1354,14 @@ fn read_within(
 
 /// One body's brick stream, into a volume of its own.
 fn read_bricks(
-    input: &mut impl Read,
+    input: &mut Source<'_, impl Read>,
     count: u64,
     voxel_size: f32,
     charge: &mut Charge,
     progress: &mut Progress,
 ) -> Result<Volume> {
     let mut volume = Volume::new(voxel_size);
+    volume.expect_bricks(input.room_for(count));
     let mut scratch = Vec::new();
     for _ in 0..count {
         // Counted here rather than after the insert, so that a file whose very
@@ -1426,6 +1436,7 @@ fn read_mask(
     input.could_hold(count, LEAST_MASK_BRICK)?;
     charge.could_hold(BrickOf::Mask, count).map_err(|over| over.at(Charged::Bodies))?;
     let mut scratch = Vec::new();
+    let mut bricks = FxHashMap::with_capacity_and_hasher(input.room_for(count), FxBuildHasher);
 
     for _ in 0..count {
         let coord = read_brick_coord(input)?;
@@ -1437,8 +1448,11 @@ fn read_mask(
         // Every byte in 0..=255 is a legal protection value, so unlike a
         // distance there is nothing here to refuse or repair.
         let brick: MaskBrick = read_stored(kind, input, &mut scratch, Result::Ok)?;
-        mask.restore_brick(coord, Some(brick));
+        bricks.insert(coord, brick);
     }
+    // Made whole of its map, as a grid made elsewhere is: put in one at a time
+    // each brick would be noted as written too.
+    *mask = mask.successor(bricks);
     Ok(())
 }
 
