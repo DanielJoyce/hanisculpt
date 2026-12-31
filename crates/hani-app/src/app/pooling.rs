@@ -38,10 +38,12 @@ use super::Hani;
 use super::status::Status;
 use crate::message::{Message, PaintingMessage};
 
-/// How fast films darken with depth, how far they pool, and how big a
-/// metallic's flakes are: by hundredths of a millimetre, a flake being a few.
+/// How fast films darken with depth.
 const POOLING_SPEC: Spec = Spec::share(POOLING_RANGE);
+/// How far they pool.
 const POOLING_REACH_SPEC: Spec = Spec::millimetres(POOLING_REACH_RANGE);
+/// How big a metallic's flakes are: by hundredths of a millimetre, a flake
+/// being a few.
 const SPARKLE_SPEC: Spec = Spec::millimetres(FLAKE_SIZE_RANGE).step(0.01, 2);
 
 /// The setting's file.

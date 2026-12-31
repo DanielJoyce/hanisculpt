@@ -92,6 +92,7 @@ pub(super) const LAZY_SPEC: Spec = Spec::whole(0.0..=80.0).unit(" px").word(0.0,
 /// How far apart the stamps of a row may be, centre to centre, in stamp
 /// widths. Half a width is stamps overlapping by half, which is a rope or
 /// a row of scales; past four the row is not read as a row.
+/// By tenths, a width being the brush's own and not a share of something.
 pub(super) const ALONG_SPEC: Spec = Spec::share(0.5..=4.0).step(0.1, 1).unit(" wide");
 
 /// How far apart a built-up stroke's dabs are, in the same widths, or

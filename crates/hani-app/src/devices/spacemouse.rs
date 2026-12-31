@@ -247,7 +247,8 @@ pub const BUTTON_COUNT: usize = 2;
 /// What the puck's numbers can be, whether set in Preferences or read from
 /// the file: the counts an axis is still under, how long with no event makes
 /// it let go, and each speed as a multiple of its default, which is how it is
-/// shown, 6e-7 being a number nobody can reason about.
+/// shown, 6e-7 being a number nobody can reason about. The time goes by tens, a
+/// millisecond of it being nothing a hand can tell.
 pub const DEADZONE_SPEC: Spec = Spec::whole(0.0..=120.0);
 pub const STALE_SPEC: Spec = Spec::whole(20.0..=1000.0).step(10.0, 0).unit(" ms");
 pub const SPEED_SPEC: Spec = Spec::times(0.1..=5.0);

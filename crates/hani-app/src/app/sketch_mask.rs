@@ -44,7 +44,8 @@ use crate::message::{Message, SketchMessage};
 use crate::settings::{Described, MASK_FEATHER, MASK_THROUGH};
 use crate::sketch::Shape;
 
-/// What the feather can be: its setting's range.
+/// What the feather can be: its setting's range, by halves of a voxel, since
+/// it is voxels that show it.
 fn feather_spec() -> Spec {
     Spec::whole(MASK_FEATHER.range().clone()).step(0.5, 1).unit(" voxels")
 }
