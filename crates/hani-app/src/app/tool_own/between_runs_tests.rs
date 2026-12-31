@@ -458,7 +458,8 @@ fn a_run_that_sets_no_size_leaves_the_sculpt_its_sizes() {
 fn a_tool_only_worked_with_is_as_it_was_left_in_the_next_run() {
     let kept = Sculpts::new("588-worked-with");
     let smooth = Owner::Brush(BrushKind::Smooth);
-    let picked: [(&str, fn(&mut Hani), Owner); 4] = [
+    type Pick = fn(&mut Hani);
+    let picked: [(&str, Pick, Owner); 4] = [
         ("Smooth", |app| brush(app, BrushKind::Smooth), smooth),
         ("the mask", |app| update(app, Message::RailChosen(Rail::Mask)), Owner::Mask),
         (
