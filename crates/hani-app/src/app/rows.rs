@@ -835,15 +835,13 @@ impl Hani {
             let placement = Placement { centre: trail.at, normal, up, radius, height };
             let symmetry = self.framed_symmetry();
             let studio = &mut self.studio;
-            studio.gesture.begin();
-            let pressed = studio.gesture.apply(
+            let pressed = studio.gesture.press_once(
                 self.brush_scratch.settle(self.doc.active_volume_mut()),
                 &studio.alpha,
                 &placement,
                 symmetry,
                 super::MIRROR_CENTRE,
             );
-            studio.gesture.end();
             // `lay` holds the radius to the largest that is pressed.
             debug_assert_ne!(pressed, Err(StampError::TooBig), "a held stamp was refused");
             if pressed.is_ok() {

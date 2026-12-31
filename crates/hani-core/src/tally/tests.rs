@@ -337,7 +337,8 @@ fn what_another_thread_does_is_not_counted() {
 }
 
 /// By a clock that is told the time: ten of visiting, four of them copying
-/// inside it, then three of nothing's, two of meshing and one of scanning.
+/// inside it, then three of nothing's, two of meshing, one of scanning, two of
+/// planning and one of marking.
 #[test]
 fn each_moment_is_charged_once_to_the_innermost_part() {
     let start = Instant::now();
@@ -351,11 +352,25 @@ fn each_moment_is_charged_once_to_the_innermost_part() {
     clock.end(at(15));
     clock.begin(Part::Scanning, at(15));
     clock.end(at(16));
+    clock.begin(Part::Planning, at(16));
+    clock.end(at(18));
+    clock.begin(Part::Marking, at(18));
+    clock.end(at(19));
     let ms = Duration::from_millis;
     let spent = clock.taken(at(20));
     let visiting = [ms(0), ms(6), ms(0)];
-    let wanted = Spent { copying: ms(4), visiting, scanning: ms(1), meshing: ms(2) };
+    let mut wanted = Spent {
+        planning: ms(2),
+        copying: ms(4),
+        visiting,
+        scanning: ms(1),
+        marking: ms(1),
+        meshing: ms(2),
+    };
     assert_eq!(spent, wanted);
+    assert_eq!(spent.all(), ms(16), "nothing's three and the last one are nobody's");
+    wanted += spent;
+    assert_eq!(wanted.all(), ms(32));
     assert_eq!(clock.taken(at(30)), Spent::default(), "handed over once");
 }
 
@@ -392,7 +407,7 @@ fn the_doors_charge_their_time_to_the_grid_they_write() {
         volume.edit_paint_bricks(&mut visits, |(), _, _, _, _, _, _| red);
     });
     assert_eq!(bricks, [false, false, true], "the paint's door for a stroke's own bricks");
-    // The three share a plan, which charges nobody of its own.
+    // The three share a plan, whose time is planning and no grid's.
     let field = grids_charged(&mut || volume.edit_voxels(TEN.0, TEN.1, |_, _, _| INSIDE));
     assert_eq!(field, [true, false, false], "the field's door");
 

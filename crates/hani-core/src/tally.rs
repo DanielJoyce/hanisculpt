@@ -59,12 +59,19 @@ pub enum Grid {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 pub enum Part {
+    /// Working out which bricks an edit goes to, and which voxels of them it
+    /// cannot change: `Plan::make` and the lines of `volume/settled.rs`.
+    Planning,
     Copying,
     Visiting(Grid),
     /// Reading voxel after voxel and writing none: the search of a stamp's box
     /// for surface that is new, the look for bricks of one value at the end of
     /// a stroke, the share of a body that is masked. Timed and not counted.
     Scanning,
+    /// Putting back what an edit across the cores wrote, with the stroke's
+    /// record of it, and marking what it changed. An edit on one core does
+    /// both a brick at a time, in its visit.
+    Marking,
     Meshing,
 }
 
@@ -302,11 +309,35 @@ mod on {
     /// How long this thread spent on each [`Part`].
     #[derive(Debug, Default, Clone, Copy, PartialEq)]
     pub struct Spent {
+        pub planning: Duration,
         pub copying: Duration,
         /// By [`Grid`], as the voxels are counted.
         pub visiting: [Duration; 3],
         pub scanning: Duration,
+        pub marking: Duration,
         pub meshing: Duration,
+    }
+
+    impl Spent {
+        /// All of it together. What is left of a stretch of time without it is
+        /// the operation's own.
+        pub fn all(&self) -> Duration {
+            let visiting: Duration = self.visiting.iter().sum();
+            self.planning + self.copying + visiting + self.scanning + self.marking + self.meshing
+        }
+    }
+
+    impl std::ops::AddAssign for Spent {
+        fn add_assign(&mut self, more: Spent) {
+            self.planning += more.planning;
+            self.copying += more.copying;
+            for (grid, more) in self.visiting.iter_mut().zip(more.visiting) {
+                *grid += more;
+            }
+            self.scanning += more.scanning;
+            self.marking += more.marking;
+            self.meshing += more.meshing;
+        }
     }
 
     /// A clock that charges each moment to the innermost part under way, so
@@ -342,9 +373,11 @@ mod on {
         fn charge(&mut self, now: Instant) {
             let passed = now - std::mem::replace(&mut self.since, now);
             match self.under_way.last() {
+                Some(Part::Planning) => self.spent.planning += passed,
                 Some(Part::Copying) => self.spent.copying += passed,
                 Some(Part::Visiting(grid)) => self.spent.visiting[*grid as usize] += passed,
                 Some(Part::Scanning) => self.spent.scanning += passed,
+                Some(Part::Marking) => self.spent.marking += passed,
                 Some(Part::Meshing) => self.spent.meshing += passed,
                 None => {}
             }

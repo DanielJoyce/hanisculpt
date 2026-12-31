@@ -91,6 +91,7 @@ pub mod symmetry_frames;
 mod falloff;
 #[cfg(test)]
 mod falloff_tests;
+pub(crate) mod footprint;
 // What a brush does, and which way.
 mod kind;
 #[cfg(test)]

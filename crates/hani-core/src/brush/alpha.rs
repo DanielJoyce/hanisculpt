@@ -22,6 +22,8 @@
 //! pixels are not black fades to the surface over its last texel instead of
 //! leaving a cliff the shape of the square.
 
+use crate::region::floor_parts;
+
 /// The most texels along one side of an alpha. A stamp is a few dozen voxels
 /// across on the model, so anything finer than this is detail no voxel will
 /// hold, and a 16 megapixel photograph dropped onto the window is not 64 MB
@@ -239,9 +241,9 @@ impl Alpha {
         // it.
         let x = (u + 1.0) * 0.5 * self.size as f32 - 0.5;
         let y = (1.0 - v) * 0.5 * self.size as f32 - 0.5;
-        let (column, row) = (x.floor(), y.floor());
-        let (fx, fy) = (x - column, y - row);
-        let (column, row) = (column as i64, row as i64);
+        let ((column, x_whole), (row, y_whole)) = (floor_parts(x), floor_parts(y));
+        let (fx, fy) = (x - x_whole, y - y_whole);
+        let (column, row) = (i64::from(column), i64::from(row));
         let top = self.texel(column, row) * (1.0 - fx) + self.texel(column + 1, row) * fx;
         let bottom =
             self.texel(column, row + 1) * (1.0 - fx) + self.texel(column + 1, row + 1) * fx;
