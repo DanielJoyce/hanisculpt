@@ -19,8 +19,8 @@ use iced::Element;
 use super::*;
 
 /// A page over the whole window that a person opens and closes. One at a time:
-/// each takes the whole of the input, so none is opened from another by hand,
-/// and one opened by an answer takes the other's place.
+/// each takes the whole of the input, and one opened from another, as a browser's
+/// welcome opens the shelf, takes its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     /// See [`crate::welcome`].
@@ -99,8 +99,10 @@ cards! {
     Delete,
     Merge,
     Split,
-    Orient,
+    /// Over which way up an import points: the file may be read while the
+    /// report is written, and the question waits for it.
     BugReport,
+    Orient,
 }
 
 impl Hani {

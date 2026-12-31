@@ -162,6 +162,29 @@ fn the_question_is_over_a_snip_at_every_stage() {
     }
 }
 
+/// A file may be read in while a bug report is written: the question about it
+/// comes after the report, and does not take the window from it.
+#[test]
+fn which_way_up_is_asked_after_a_bug_report() {
+    let mut app = app();
+    app.page = None;
+    assert!(open(&mut app, TopCard::Orient) && open(&mut app, TopCard::BugReport));
+    assert_eq!(app.top_card(), Some(TopCard::BugReport));
+    update(&mut app, Message::BugReportDismissed);
+    assert_eq!(app.top_card(), Some(TopCard::Orient));
+}
+
+/// The question about unsaved work ends the menu it was asked from: it is not
+/// there again once the question is answered.
+#[test]
+fn the_question_about_unsaved_work_leaves_no_menu() {
+    let mut app = app_with_unsaved_work();
+    app.page = None;
+    app.menu = Some(OpenMenu::Title(crate::message::TopMenu::File));
+    update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+    assert_eq!((app.top_card(), app.menu), (Some(TopCard::Confirm), None));
+}
+
 /// Escape at a card is for the card, whether it goes or stays: what is in
 /// hand under it is there afterwards.
 #[test]

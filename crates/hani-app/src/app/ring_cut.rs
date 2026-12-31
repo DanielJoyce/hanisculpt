@@ -1980,6 +1980,22 @@ pub(super) mod tests {
         }
     }
 
+    /// Escape is for the menu, then for the ring, and then for Part.
+    #[test]
+    fn escape_puts_the_ring_down_after_a_menu_and_before_part() {
+        let mut app = armed_with_a_cut();
+        app.menu = Some(crate::app::OpenMenu::Palette(glam::Vec2::new(300.0, 200.0)));
+        let state = |app: &Hani| (app.menu.is_some(), app.ring_cut.proposal.is_some(), app.tool);
+        assert_eq!(state(&app), (true, true, crate::app::Tool::Part));
+        for next in [(false, true, crate::app::Tool::Part), (false, false, crate::app::Tool::Part)]
+        {
+            crate::app::test_support::escape(&mut app);
+            assert_eq!(state(&app), next);
+        }
+        crate::app::test_support::escape(&mut app);
+        assert_ne!(app.tool, crate::app::Tool::Part);
+    }
+
     /// A new working size leaves the body elsewhere than under the ring,
     /// which is in millimetres (issue 769).
     #[test]

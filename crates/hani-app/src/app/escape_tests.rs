@@ -25,7 +25,7 @@ fn bring_up(app: &mut Hani, menu: &str) {
 }
 
 /// What a person may be in the middle of, by the messages that begin it.
-const UNDER: [&str; 11] = [
+const UNDER: [&str; 12] = [
     "a rename",
     "the shapes to add",
     "the row of keys",
@@ -36,6 +36,7 @@ const UNDER: [&str; 11] = [
     "see-through",
     "the gizmo",
     "the cut",
+    "a line being drawn",
     "part",
 ];
 
@@ -52,6 +53,15 @@ fn begin(app: &mut Hani, what: &str) {
         "see-through" => update(app, Message::OthersSeeThroughToggled),
         "the gizmo" => update(app, Message::ToolChanged(Tool::Transform)),
         "the cut" => update(app, Message::ToolChanged(Tool::Cut)),
+        "a line being drawn" => {
+            // Taken up again, it is put down.
+            if app.tool != Tool::Cut {
+                update(app, Message::ToolChanged(Tool::Cut));
+            }
+            press(app, iced::Vector::new(SIZE.x * 0.2, SIZE.y * 0.5));
+            let position = iced::Vector::new(SIZE.x * 0.5, SIZE.y * 0.4);
+            app.on_pointer(crate::message::PointerEvent::Moved { position, size: SIZE });
+        }
         _ => {
             update(app, Message::WorkspaceChosen(Workspace::Transform));
             update(app, Message::ToolChanged(Tool::Part));
@@ -72,6 +82,7 @@ fn is_so(app: &Hani, what: &str) -> bool {
         "see-through" => app.explode.see_through,
         "the gizmo" => app.tool == Tool::Transform,
         "the cut" => app.tool == Tool::Cut,
+        "a line being drawn" => app.sketch.sketcher.is_up(),
         _ => app.tool == Tool::Part,
     }
 }

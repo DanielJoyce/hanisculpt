@@ -4334,6 +4334,8 @@ mod paint_tabs_tests;
 // A picture refused, said one way by each that picks one (issue 433). See
 // `app/picture_picking_tests.rs`.
 #[cfg(test)]
+mod escape_tests;
+#[cfg(test)]
 mod picture_picking_tests;
 #[cfg(test)]
 mod places_tests;
@@ -4342,8 +4344,6 @@ mod preview_pictures;
 #[cfg(test)]
 mod settings_tests;
 // A press on what a view draws (issue 345). See `app/pressing.rs`.
-#[cfg(test)]
-mod escape_tests;
 #[cfg(test)]
 mod pressing;
 #[cfg(test)]

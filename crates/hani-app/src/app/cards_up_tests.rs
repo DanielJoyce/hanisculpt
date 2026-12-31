@@ -160,8 +160,6 @@ fn a_card_and_the_menu_buttons_keep_their_presses() {
         let mut app = with(up);
         press(&mut app, "Edit");
         assert_eq!(app.menu, Some(OpenMenu::Title(TopMenu::Edit)), "{up:?}");
-        app.menu = None;
-        assert!(app.menu.is_none(), "{up:?} is up under the menu");
     }
 }
 

@@ -1417,6 +1417,10 @@ pub(super) mod gizmo_tests {
             });
             assert!(matches!(app.drag.map(|drag| drag.kind), Some(DragKind::Transforming(_))));
             moved(&mut app, grip + along * 200.0);
+            // A menu that came up meanwhile is what the first press is for.
+            app.menu = Some(OpenMenu::Title(crate::message::TopMenu::Edit));
+            escape(&mut app);
+            assert!(app.menu.is_none() && app.drag.is_some(), "the drag went with the menu");
             escape(&mut app);
 
             assert!(app.gizmo.is_some(), "escape mid-drag disarmed the whole gizmo");
