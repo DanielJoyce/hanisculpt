@@ -1108,7 +1108,7 @@ fn undo_restores_the_field_exactly() {
         let entry = outcome.entry.unwrap_or_else(|| panic!("{what}: the cut changed nothing"));
         let mut history = History::new(256 * 1024 * 1024);
         history.push(entry);
-        assert!(matches!(history.undo(&mut doc, &visible), UndoOutcome::Applied(_)));
+        assert!(matches!(history.undo(&mut doc), UndoOutcome::Applied(_)));
         assert_same_field(
             doc.volume(id).unwrap(),
             &ball(VOXEL, Vec3::new(2.0, 0.0, 0.0), 14.0),
@@ -1135,7 +1135,7 @@ fn a_cut_and_its_undo_mark_what_they_draw_differently() {
 
         let mut history = History::new(256 * 1024 * 1024);
         history.push(entry);
-        assert!(matches!(history.undo(&mut doc, &visible), UndoOutcome::Applied(_)));
+        assert!(matches!(history.undo(&mut doc), UndoOutcome::Applied(_)));
         marks.hold(doc.volume_mut(id).unwrap(), what);
         let undone = meshes(doc.volume(id).unwrap());
         assert!(undone == whole, "{what}: undo did not put it back");

@@ -1417,8 +1417,7 @@ mod tests {
         assert!(names[0].ends_with(" A") && names[1].ends_with(" B"), "{names:?}");
         history.push(outcome.entry);
 
-        let visible = vec![true; doc.node_count()];
-        let undone = history.undo(&mut doc, &visible);
+        let undone = history.undo(&mut doc);
         assert!(matches!(undone, UndoOutcome::Applied(_)), "there was nothing to undo");
         assert_eq!(doc.body_count(), 1, "undoing left {} bodies", doc.body_count());
         assert_same_field(
@@ -1427,8 +1426,7 @@ mod tests {
             "the body after undoing a part",
         );
 
-        let visible = vec![true; doc.node_count()];
-        let redone = history.redo(&mut doc, &visible);
+        let redone = history.redo(&mut doc);
         assert!(matches!(redone, UndoOutcome::Applied(_)), "there was nothing to redo");
         assert_eq!(doc.body_count(), 2);
         assert!(doc.volume(outcome.bodies[0]).is_some() && doc.volume(outcome.bodies[1]).is_some());

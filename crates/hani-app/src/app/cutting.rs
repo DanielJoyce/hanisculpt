@@ -637,10 +637,6 @@ impl Hani {
     /// Put a finished cut in place, as one undo entry, or say why it took
     /// nothing.
     fn put_cut_in_place(&mut self, away: hani_core::CutAway, how: &CutSaid, loose: &str) {
-        if let Some(why) = self.the_hidden_of(away.bodies()) {
-            self.say(Status::refused(format!("not cut: {why}")));
-            return;
-        }
         let (outcome, taken) = self.doc.take_cut(away);
         if outcome.bricks > 0 {
             let body_count = if outcome.bodies_cut.len() > 1 {

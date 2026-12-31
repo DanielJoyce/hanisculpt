@@ -88,6 +88,8 @@ use crate::volume::Volume;
 
 #[cfg(test)]
 mod hand_tests;
+#[cfg(test)]
+mod hidden_tests;
 mod packing;
 
 use packing::{Away, Sides};
@@ -410,8 +412,8 @@ pub enum Change {
     /// **The whole outline, both sides, over a FIXED id set.** That is what
     /// lets one variant cover rename, the eye, collapse, reorder, group and
     /// ungroup: a reparent is a permutation *plus* a depth edit, and neither
-    /// half is expressible without the other. Its inverse is the pair swapped,
-    /// which is why there is no second variant for "just the eye".
+    /// half is expressible without the other. Its inverse is another one, which
+    /// is why there is no second variant for "just the eye".
     ///
     /// A hundred and twenty-eight rows at some eighty bytes each is about
     /// 10 KB against a 256 MB budget. A group or an ungroup records this
@@ -589,9 +591,21 @@ impl Change {
                     same_ids(&before, &after),
                     "an outline change is a permutation over a fixed id set"
                 );
-                doc.set_outline(&before);
-                // The inverse is the pair swapped, which applies `after`.
-                Change::Outline { before: after, after: before }
+                // Only the eyes this change moved: one that an undo above it
+                // opened ([`to_show`]) stays open. And so the inverse
+                // holds the outline as it is now, which may not be `after`.
+                let now = doc.outline();
+                let eye = |metas: &[NodeMeta], id| {
+                    metas.iter().find(|meta| meta.id == id).map(|meta| meta.visible)
+                };
+                let mut back = before;
+                for meta in &mut back {
+                    if eye(&after, meta.id) == Some(meta.visible) {
+                        meta.visible = eye(&now, meta.id).unwrap_or(meta.visible);
+                    }
+                }
+                doc.set_outline(&back);
+                Change::Outline { before: now, after: back }
             }
             Change::Boolean { id, state } => {
                 let before = doc.put_bool_state(id, state);
@@ -720,6 +734,49 @@ fn same_ids(before: &[NodeMeta], after: &[NodeMeta]) -> bool {
     ids(before) == ids(after)
 }
 
+/// The closed eyes, a body's own and those of the folders over it, that hide
+/// what `changes` are of: opened by a step of the history, so that nothing
+/// changes out of sight.
+///
+/// Until issue 908 such a step was refused, and showing the body as the
+/// refusal asked was an entry of its own, whose undo hid it again: nothing
+/// under it could be undone any more.
+///
+/// **A change of the rows and of their settings opens nothing**, as the list
+/// shows it whatever the eyes say. Opening one would do harm besides:
+///
+/// - `NodeRemoved` puts back a body that is not in the document, with the
+///   eye it had, which a person closed.
+/// - `NodeAdded` takes one out. A folder opened for it would stay open over
+///   what is still in it.
+/// - `Outline` is how the eye itself is undone.
+fn to_show(changes: &[Change], doc: &Document) -> Vec<NodeId> {
+    let mut closed = Vec::new();
+    for change in changes {
+        let body = match change {
+            Change::Bricks { body, .. }
+            | Change::WholeMask { body, .. }
+            | Change::WholeVolume { body, .. }
+            | Change::Layers { body, .. }
+            | Change::LayerSettings { body, .. }
+            | Change::LayersAdded { body, .. }
+            | Change::LayersTaken { body, .. } => *body,
+            Change::NodeAdded { .. }
+            | Change::NodeRemoved { .. }
+            | Change::Outline { .. }
+            | Change::Boolean { .. }
+            | Change::SymmetryFrame { .. }
+            | Change::Symmetry { .. } => continue,
+        };
+        for row in doc.closed_eyes_over(body) {
+            if !closed.contains(&row) {
+                closed.push(row);
+            }
+        }
+    }
+    closed
+}
+
 /// One gesture: everything it changed, across every body it touched.
 pub struct Entry {
     changes: Vec<Change>,
@@ -733,6 +790,25 @@ pub struct Entry {
     reclaim_bytes: usize,
     /// Where the operation moved the hand, if it did.
     hand: Option<Hand>,
+    /// The eyes that the step that made this one opened, which applying it
+    /// closes again.
+    opened: Opened,
+}
+
+/// The rows whose eyes a step of the history opened ([`to_show`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Opened {
+    /// Before its changes were made.
+    before: Vec<NodeId>,
+    /// After them: a body they changed was put under a folder that is hidden,
+    /// as by undoing the bake of one.
+    after: Vec<NodeId>,
+}
+
+impl Opened {
+    fn rows(&self) -> Vec<NodeId> {
+        self.before.iter().chain(&self.after).copied().collect()
+    }
 }
 
 /// The body in hand before an operation and the one after it. Two different
@@ -760,7 +836,15 @@ impl Entry {
     pub fn new(changes: Vec<Change>) -> Self {
         let stroke_bytes = changes.iter().map(Change::stroke_bytes).sum();
         let reclaim_bytes = changes.iter().map(Change::reclaim_bytes).sum();
-        Self { changes, name: String::new(), serial: 0, stroke_bytes, reclaim_bytes, hand: None }
+        Self {
+            changes,
+            name: String::new(),
+            serial: 0,
+            stroke_bytes,
+            reclaim_bytes,
+            hand: None,
+            opened: Opened::default(),
+        }
     }
 
     /// This entry, called `name`. Its undo and its redo keep the name.
@@ -843,51 +927,6 @@ impl Entry {
         self.changes.first().map(Change::node)
     }
 
-    /// The first body this entry would change that the user cannot see, if
-    /// there is one.
-    ///
-    /// **Two of the five changes are deliberately NOT gated, and both reasons
-    /// were arrived at by trying it the other way.**
-    ///
-    /// `NodeRemoved` restores a node that is not in the document, so there is
-    /// no resolved visibility to read and its own eye bit is the only input.
-    /// Gating on that bit deadlocks: the body cannot be un-hidden, because it
-    /// is not in the tree to click, so the entry can never be applied and it
-    /// blocks every older entry behind it for the rest of the session.
-    ///
-    /// `Change::Outline` is how the eye itself is undone. Gating it means that
-    /// undoing a hide is refused *because of the hide*, and the user is told to
-    /// reveal the body by hand -- which is the very thing they pressed ctrl+Z
-    /// to do. It is also visible in the panel whatever the eye says, so nothing
-    /// is happening off screen.
-    fn blocked_by(&self, doc: &Document, visible: &[bool]) -> Option<NodeId> {
-        self.changes.iter().find_map(|change| {
-            let id = match change {
-                Change::Bricks { body, .. } => *body,
-                Change::WholeMask { body, .. } => *body,
-                Change::WholeVolume { body, .. } => *body,
-                Change::Layers { body, .. }
-                | Change::LayerSettings { body, .. }
-                | Change::LayersAdded { body, .. }
-                | Change::LayersTaken { body, .. } => *body,
-                Change::NodeAdded { id, .. } => *id,
-                Change::NodeRemoved { .. }
-                | Change::Outline { .. }
-                | Change::Boolean { .. }
-                | Change::SymmetryFrame { .. }
-                | Change::Symmetry { .. } => {
-                    return None;
-                }
-            };
-            // A node that is not in the document, or a mask too short to cover
-            // it, counts as visible: refusing on a missing answer would be the
-            // deadlock above with an extra step.
-            let hidden =
-                doc.index_of(id).and_then(|index| visible.get(index)).is_some_and(|shown| !shown);
-            hidden.then_some(id)
-        })
-    }
-
     /// Apply every change and hand back the entry that would undo this one.
     ///
     /// Reverse order, inverses collected as they are produced. The module doc
@@ -900,10 +939,17 @@ impl Entry {
     /// case left is a body in hand that this takes out of the document: the
     /// first that this puts there is in hand after it, or the nearest row if
     /// it puts none ([`Document::remove`]), and the inverse gives it back.
+    ///
+    /// **What it changes is in view**: the eyes over it are opened, those that are
+    /// closed before the changes and those that are after, and the inverse closes
+    /// each where this opened it.
     #[contracts::debug_ensures(doc.volume(doc.active()).is_some())]
     fn apply(self, doc: &mut Document) -> Self {
         let in_hand = doc.active();
         let hand = self.hand;
+        let before = to_show(&self.changes, doc);
+        doc.set_eyes(&before, true);
+        doc.set_eyes(&self.opened.after, false);
         let mut inverses = Vec::with_capacity(self.changes.len());
         for change in self.changes.into_iter().rev() {
             inverses.push(change.apply(doc));
@@ -924,29 +970,41 @@ impl Entry {
         if let Some(next) = next.filter(|id| doc.volume(*id).is_some()) {
             doc.set_active(next);
         }
+        let after = to_show(&inverses, doc);
+        doc.set_eyes(&after, true);
+        doc.set_eyes(&self.opened.before, false);
+        let opened = Opened { before, after };
         let hand = match hand {
             Some(Hand { before, after }) => Hand::moved(after, before),
             None => Hand::moved(in_hand, doc.active()),
         };
-        Self { hand, ..Self::new(inverses).named(self.name) }
+        Self { hand, opened, ..Self::new(inverses).named(self.name) }
     }
 }
 
 /// What an undo or a redo did, and to what.
 ///
-/// `Refused` carries the first body in the way so that the caller has a name to
-/// print. Undo deliberately does NOT reveal or select that body itself: the eye
-/// bit is persisted, undoable document state, so writing it from inside undo
-/// would destroy a deliberate hide and mark the file dirty for a change the
-/// user never made.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// It is applied whole or there is nothing to apply: a body that is hidden is
+/// shown as part of the step ([`Applied::opened`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UndoOutcome {
-    /// Applied whole. The node named is the first the entry touched.
-    Applied(NodeId),
-    /// Applied nothing, because this body is not on screen.
-    Refused(NodeId),
+    /// Applied whole.
+    Applied(Applied),
     /// The stack was empty.
     Nothing,
+}
+
+/// A step of the history, as it went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Applied {
+    /// The first node the entry touched.
+    pub touched: NodeId,
+    /// The rows whose eyes it opened, so that what it changed is seen: a body's
+    /// own, and those of the folders over it.
+    pub opened: Vec<NodeId>,
+    /// The rows whose eyes it closed again, the step the other way having opened
+    /// them.
+    pub closed: Vec<NodeId>,
 }
 
 /// What the history is holding, for the debug overlay.
@@ -1196,48 +1254,25 @@ impl History {
 
     /// Undo the most recent gesture.
     ///
-    /// `visible` is the resolved display visibility, indexed by NODE position,
-    /// and an entry is refused WHOLE if any body it would change is not in it.
-    /// A partial apply is the screen-contradicting-the-engine failure this
-    /// design guards against everywhere else, and half a split is not a state
-    /// the document's invariants survive.
+    /// Whole or not at all: half a split is not a state the document's
+    /// invariants survive. A body it changes that is hidden is shown with it, and
+    /// hidden again by the redo.
     ///
     /// Applying an entry hands back its inverse, so the redo stack is built
     /// from the state that was actually replaced rather than from a guess.
-    pub fn undo(&mut self, doc: &mut Document, visible: &[bool]) -> UndoOutcome {
-        debug_assert_eq!(
-            visible.len(),
-            doc.node_count(),
-            "the visibility mask is indexed by node position and must cover every node"
-        );
-        let Some(entry) = self.undo.back() else {
+    pub fn undo(&mut self, doc: &mut Document) -> UndoOutcome {
+        let Some(entry) = self.undo.pop_back() else {
             return UndoOutcome::Nothing;
         };
-        if let Some(hidden) = entry.blocked_by(doc, visible) {
-            // Left on the stack, not popped and pushed back: a refusal must
-            // cost nothing, so that pressing ctrl+Z against a hidden body is a
-            // message rather than a rearrangement of history.
-            return UndoOutcome::Refused(hidden);
-        }
-        let entry = self.undo.pop_back().expect("checked just above");
         self.count(entry.is_of_content());
         self.apply(entry, doc, |history, inverse| history.redo.push_back(inverse))
     }
 
-    /// Redo the most recently undone gesture, under the same refusal.
-    pub fn redo(&mut self, doc: &mut Document, visible: &[bool]) -> UndoOutcome {
-        debug_assert_eq!(
-            visible.len(),
-            doc.node_count(),
-            "the visibility mask is indexed by node position and must cover every node"
-        );
-        let Some(entry) = self.redo.back() else {
+    /// Redo the most recently undone gesture, in the same way.
+    pub fn redo(&mut self, doc: &mut Document) -> UndoOutcome {
+        let Some(entry) = self.redo.pop_back() else {
             return UndoOutcome::Nothing;
         };
-        if let Some(hidden) = entry.blocked_by(doc, visible) {
-            return UndoOutcome::Refused(hidden);
-        }
-        let entry = self.redo.pop_back().expect("checked just above");
         self.count(entry.is_of_content());
         self.apply(entry, doc, |history, inverse| history.undo.push_back(inverse))
     }
@@ -1265,13 +1300,15 @@ impl History {
         // this entry's LAST one, which is not what "the body undo touched"
         // means to anything asking.
         let touched = entry.first_node().expect("an entry always holds at least one change");
+        let closed = entry.opened.rows();
         let mut inverse = entry.apply(doc);
         inverse.serial = self.next_serial();
         self.bytes += inverse.stroke_bytes;
         self.reclaim_bytes += inverse.reclaim_bytes;
+        let opened = inverse.opened.rows();
         keep(self, inverse);
         self.trim();
-        UndoOutcome::Applied(touched)
+        UndoOutcome::Applied(Applied { touched, opened, closed })
     }
 
     /// What it holds, to undo and to redo, at `factor` times its size: called
@@ -1430,26 +1467,17 @@ mod tests {
         Entry::stroke(body, volume.end_stroke().expect("the stroke changed something"))
     }
 
-    /// Nothing is hidden, which is what every test here means unless it says
-    /// otherwise. Rebuilt per call because entries add and remove nodes and the
-    /// mask is indexed by position.
-    fn all_shown(doc: &Document) -> Vec<bool> {
-        vec![true; doc.node_count()]
-    }
-
     fn undo(history: &mut History, doc: &mut Document) -> UndoOutcome {
-        let shown = all_shown(doc);
-        history.undo(doc, &shown)
+        history.undo(doc)
     }
 
     fn redo(history: &mut History, doc: &mut Document) -> UndoOutcome {
-        let shown = all_shown(doc);
-        history.redo(doc, &shown)
+        history.redo(doc)
     }
 
     fn applied(outcome: UndoOutcome) -> NodeId {
         match outcome {
-            UndoOutcome::Applied(id) => id,
+            UndoOutcome::Applied(step) => step.touched,
             other => panic!("expected the entry to apply, got {other:?}"),
         }
     }
@@ -2107,42 +2135,51 @@ mod tests {
         assert_eq!(stats.reclaim_bytes, 0, "the evicted body is still being counted");
     }
 
-    // ------------------------------------------------------- the refusal
+    // ------------------------------------------------- what is hidden
 
+    /// A change to a body that is hidden, by its own eye and by two folders over
+    /// it, is undone with all three opened, and nothing else's; the redo makes
+    /// the change and closes them, and the undo after it opens them again.
     #[test]
-    fn an_entry_naming_a_hidden_body_is_refused_whole_and_costs_nothing() {
+    fn a_change_to_a_hidden_body_is_undone_in_view_and_redone_as_it_was() {
         let (mut doc, brush, mut scratch) = sculpted();
         let hidden = doc.add_body("Body 2", heavy(1.0));
+        let beside = doc.add_body("Body 3", heavy(1.0));
+        let (inner, _) = doc.group(hidden, "Inner").expect("a folder");
+        let (outer, _) = doc.group(inner, "Outer").expect("a folder");
         let probe = Vec3::new(16.0, 0.0, 0.0);
         let mut history = History::default();
-        let entry = stroke_on(&mut doc, hidden, &brush, &mut scratch, probe);
-        history.push(entry);
-        let sculpted_value = doc.volume(hidden).expect("the second body").sample_world(probe);
-        let before = history.stats();
+        let at = |doc: &Document| doc.volume(hidden).expect("the body").sample_world(probe);
+        let before = at(&doc);
+        history.push(stroke_on(&mut doc, hidden, &brush, &mut scratch, probe));
+        let after = at(&doc);
+        assert_ne!(before, after, "the fixture's stroke did nothing");
+        doc.set_eyes(&[hidden, inner, outer, beside], false);
+        let was = doc.outline();
 
-        let mut shown = all_shown(&doc);
-        shown[doc.index_of(hidden).expect("the second body")] = false;
-        assert_eq!(history.undo(&mut doc, &shown), UndoOutcome::Refused(hidden));
-        assert_eq!(
-            doc.volume(hidden).expect("the second body").sample_world(probe),
-            sculpted_value,
-            "a refused undo changed the field anyway"
-        );
-        assert_eq!(history.stats(), before, "a refusal must leave the stacks exactly as they were");
+        for _ in 0..2 {
+            let UndoOutcome::Applied(step) = history.undo(&mut doc) else {
+                panic!("nothing was undone");
+            };
+            assert_eq!(step.opened, [hidden, inner, outer]);
+            assert_eq!((at(&doc), step.closed.len()), (before, 0));
+            assert!(!doc.node(beside).expect("a body").visible, "another's eye was opened");
+            let mut shown = Vec::new();
+            doc.saved_visibility(&mut shown);
+            assert!(shown[doc.index_of(hidden).expect("the body")], "it is not in view");
 
-        // Revealing it is all it takes; the entry was never consumed.
-        applied(undo(&mut history, &mut doc));
-        assert_ne!(
-            doc.volume(hidden).expect("the second body").sample_world(probe),
-            sculpted_value
-        );
+            let UndoOutcome::Applied(step) = history.redo(&mut doc) else {
+                panic!("nothing was redone");
+            };
+            assert_eq!((step.opened.len(), &step.closed[..]), (0, &[hidden, inner, outer][..]));
+            assert_eq!((at(&doc), doc.outline()), (after, was.clone()));
+        }
     }
 
-    /// The refusal must never cover a body that is NOT in the document: it
-    /// could not be revealed, so the entry would be unreachable forever and it
-    /// would block every older entry behind it.
+    /// A body deleted while it was hidden comes back with its eye closed, as a
+    /// person left it.
     #[test]
-    fn restoring_a_body_that_was_hidden_when_it_was_deleted_is_not_refused() {
+    fn a_body_that_was_hidden_when_it_was_deleted_comes_back_hidden() {
         let mut doc = Document::new(1.0);
         doc.active_volume_mut().seed_sphere(Vec3::ZERO, 24.0);
         let doomed = doc.add_body("Body 2", heavy(1.0));
@@ -2160,10 +2197,10 @@ mod tests {
         assert!(!doc.node(doomed).expect("the restored body").visible, "its eye was rewritten");
     }
 
-    /// Undoing a hide must not be refused BY the hide, which is the other way
-    /// the blanket rule deadlocks.
+    /// Undoing a hide is that and no more: it opens the eye by being undone, and
+    /// says of none that it was opened for something else.
     #[test]
-    fn undoing_a_hide_is_not_refused_by_the_hide_it_undoes() {
+    fn undoing_a_hide_opens_the_eye_and_nothing_besides() {
         let mut doc = Document::new(1.0);
         doc.active_volume_mut().seed_sphere(Vec3::ZERO, 24.0);
         let other = doc.add_body("Body 2", heavy(1.0));
@@ -2178,9 +2215,8 @@ mod tests {
             after: doc.outline(),
         }]));
 
-        let mut shown = all_shown(&doc);
-        shown[doc.index_of(other).expect("the second body")] = false;
-        assert_eq!(history.undo(&mut doc, &shown), UndoOutcome::Applied(other));
+        let step = Applied { touched: other, opened: Vec::new(), closed: Vec::new() };
+        assert_eq!(history.undo(&mut doc), UndoOutcome::Applied(step));
         assert!(doc.node(other).expect("the second body").visible, "the eye was not put back");
     }
 
@@ -2300,8 +2336,7 @@ mod tests {
         doc.volume_mut(body).expect("a body").take_dirty(&mut Vec::new());
         let mut history = History::new(DEFAULT_HISTORY_BUDGET);
         history.push(entry);
-        let shown = all_shown(&doc);
-        history.undo(&mut doc, &shown);
+        history.undo(&mut doc);
 
         let mut dirty = Vec::new();
         doc.volume_mut(body).expect("a body").take_dirty(&mut dirty);
@@ -2312,7 +2347,7 @@ mod tests {
             "undo did not put the mask back"
         );
 
-        history.redo(&mut doc, &shown);
+        history.redo(&mut doc);
         let again: Vec<u8> = (0..40)
             .map(|step| {
                 let cell = glam::IVec3::new(24 - step / 4, step % 4, 0);
@@ -2497,9 +2532,9 @@ mod tests {
         assert!(!dirty.is_empty(), "clearing the mask marked nothing for a remesh");
     }
 
-    /// A mask change on a hidden body is refused like any other edit to one.
+    /// A mask change on a hidden body shows it like any other edit to one.
     #[test]
-    fn a_whole_mask_change_on_a_hidden_body_is_refused_rather_than_applied() {
+    fn a_whole_mask_change_on_a_hidden_body_shows_it() {
         let (mut doc, _) = masked();
         let body = doc.active();
         let volume = doc.volume_mut(body).expect("a body");
@@ -2508,12 +2543,10 @@ mod tests {
 
         let mut history = History::new(DEFAULT_HISTORY_BUDGET);
         history.push(Entry::new(vec![Change::WholeMask { body, mask: Box::new(old) }]));
-        let hidden = vec![false; doc.node_count()];
-        assert_eq!(history.undo(&mut doc, &hidden), UndoOutcome::Refused(body));
-        assert!(
-            doc.volume(body).expect("a body").mask().is_free(),
-            "the refused undo put the mask back anyway"
-        );
+        doc.set_eyes(&[body], false);
+        applied(history.undo(&mut doc));
+        assert!(!doc.volume(body).expect("a body").mask().is_free(), "the mask did not come back");
+        assert!(doc.node(body).expect("a body").visible, "it came back out of sight");
     }
 
     // ------------------------------------------------- a whole field replaced
@@ -2784,10 +2817,10 @@ mod tests {
         );
     }
 
-    /// A bake on a hidden body is refused for the same reason a stroke on one
-    /// is: the field would change with nothing on screen saying so.
+    /// A bake on a hidden body shows it for the same reason a stroke on one
+    /// does: the field would change with nothing on screen saying so.
     #[test]
-    fn undoing_a_bake_on_a_hidden_body_is_refused() {
+    fn undoing_a_bake_on_a_hidden_body_shows_it() {
         let (mut doc, _, _) = sculpted();
         let body = doc.active();
         let moved = doc.volume(body).expect("a body").shifted(glam::IVec3::new(2, 0, 0));
@@ -2795,7 +2828,9 @@ mod tests {
 
         let mut history = History::new(DEFAULT_HISTORY_BUDGET);
         history.push(Entry::new(vec![Change::WholeVolume { body, volume: Box::new(previous) }]));
-        assert_eq!(history.undo(&mut doc, &[false]), UndoOutcome::Refused(body));
+        doc.set_eyes(&[body], false);
+        assert_eq!(applied(history.undo(&mut doc)), body);
+        assert!(doc.node(body).expect("a body").visible, "it went back out of sight");
     }
 
     /// The name an entry was given goes back and forth with it, and is read
@@ -2815,7 +2850,7 @@ mod tests {
         for _ in 0..2 {
             assert!(matches!(undo(&mut history, &mut doc), UndoOutcome::Applied(_)));
             assert_eq!((history.undo_name(), history.redo_name()), (Some("first"), Some("second")));
-            assert!(matches!(history.redo(&mut doc, &[true]), UndoOutcome::Applied(_)));
+            assert!(matches!(history.redo(&mut doc), UndoOutcome::Applied(_)));
             assert_eq!((history.undo_name(), history.redo_name()), (Some("second"), None));
         }
     }
