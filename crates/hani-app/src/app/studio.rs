@@ -71,6 +71,13 @@ use super::takes::Greyable;
 use crate::message::{LoadedStamp, Message, ModelsMessage, StudioMessage};
 use crate::theme;
 
+#[cfg(test)]
+thread_local! {
+    /// How many brushes' tiles were built on this thread, drawn or not: a
+    /// test of issue 341, whose fault was tiles built and thrown away.
+    pub(super) static TILES_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// How tall a stamp is, as a share of half its width. At 1 a dome is a
 /// hemisphere.
 pub(super) const HEIGHT_RANGE: std::ops::RangeInclusive<f32> = 0.02..=1.0;
@@ -1202,19 +1209,15 @@ impl Hani {
         if actions.level > 0.0 {
             amounts = amounts
                 .push(
-                    amount(
-                        "amount.plane",
-                        "Plane",
-                        -1.0..=1.0,
-                        actions.plane,
-                        |actions, plane| Actions { plane, ..actions },
-                    )
+                    amount("amount.plane", "Plane", -1.0..=1.0, actions.plane, |actions, plane| {
+                        Actions { plane, ..actions }
+                    })
                     .shown(if actions.plane == 0.0 {
                         "surface".to_string()
                     } else {
                         format!("{:+.2}", actions.plane)
                     })
-                    .tip("How far above the surface Level's plane is, or below it, in radii of the brush"),
+                    .tip("Above the surface, or below it, in radii of the brush"),
                 )
                 .push(crate::ui::segmented_unless(
                     Side::ALL.map(|side| (side, side.label(), super::tips::side(side))),
@@ -1262,17 +1265,17 @@ impl Hani {
                 .align_y(iced::Alignment::Center),
                 keys,
                 row![
-                    crate::ui::tip_unless(
+                    crate::ui::tip_if_greyed(
                         crate::ui::button_secondary("Clear", clears.then_some(Message::KeyCleared)),
-                        "Give its key back to the palette's own brush",
+                        "Clear",
                         (!clears).then_some("It is on no key you gave it"),
                     ),
-                    crate::ui::tip_unless(
+                    crate::ui::tip_if_greyed(
                         crate::ui::button_secondary(
                             "Reset all",
                             resets.then_some(Message::KeysReset),
                         ),
-                        "Give every key back to the palette's own brushes",
+                        "Reset all",
                         (!resets).then_some("Every key is the palette's own"),
                     ),
                 ]
@@ -1319,12 +1322,9 @@ impl Hani {
                     .padding(theme::PAD_FIELD)
                     .size(theme::LABEL_SIZE)
                     .width(Length::Fill),
-                crate::ui::tip(
-                    button(text("Keep").size(theme::LABEL_SIZE))
-                        .style(theme::tool_button)
-                        .on_press_maybe(keeps.then(|| changed(StudioMessage::PresetSaved))),
-                    "Keep the brush in hand as one of your own, under this name"
-                ),
+                button(text("Keep").size(theme::LABEL_SIZE))
+                    .style(theme::tool_button)
+                    .on_press_maybe(keeps.then(|| changed(StudioMessage::PresetSaved))),
             ]
             .spacing(theme::S1),
             // An insert brush of this name, with no models yet, to add
@@ -1336,27 +1336,22 @@ impl Hani {
                 .width(Length::Fill)
                 .style(theme::tool_button)
                 .on_press(Message::Models(ModelsMessage::NewBrush)),
-                "Make an insert brush under this name, to add models to"
+                "Under this name, to add models to"
             ),
             // A brush is a file, and files come from elsewhere: take some
             // in, or read the directory again after putting some there by
             // hand.
             row![
-                crate::ui::tip(
-                    button(
-                        text("Import\u{2026}").size(theme::LABEL_SIZE).width(Length::Fill).center()
-                    )
+                button(text("Import\u{2026}").size(theme::LABEL_SIZE).width(Length::Fill).center())
                     .width(Length::Fill)
                     .style(theme::tool_button)
                     .on_press(changed(StudioMessage::BrushImportRequested)),
-                    "Take in brush files from elsewhere"
-                ),
                 crate::ui::tip(
                     button(text("Read again").size(theme::LABEL_SIZE).width(Length::Fill).center())
                         .width(Length::Fill)
                         .style(theme::tool_button)
                         .on_press(changed(StudioMessage::BrushesReloaded)),
-                    "Read the brushes again, after adding brush files by hand"
+                    "After adding brush files by hand"
                 ),
             ]
             .spacing(theme::S1),
@@ -1432,6 +1427,8 @@ impl Hani {
 
     /// A brush's picture, at the pixels its tile has on the screen.
     pub(super) fn tile_picture(&self, preset: &Preset) -> super::swatch::Shown {
+        #[cfg(test)]
+        TILES_BUILT.with(|built| built.set(built.get() + 1));
         self.tile_picture_of(preset, &self.asking())
     }
 
@@ -1499,18 +1496,15 @@ impl Hani {
             } else {
                 face.into()
             };
-            crate::ui::tip(
-                button(face)
-                    .width(Length::Fill)
-                    .padding(iced::Padding { top: 3.0, bottom: 3.0, left: 2.0, right: 2.0 })
-                    .style(if lit == Some(index) {
-                        theme::tool_button_active
-                    } else {
-                        theme::tool_button
-                    })
-                    .on_press(Message::Studio(StudioMessage::PresetChosen(index))),
-                "Take this brush; a right click puts it on a key",
-            )
+            button(face)
+                .width(Length::Fill)
+                .padding(iced::Padding { top: 3.0, bottom: 3.0, left: 2.0, right: 2.0 })
+                .style(if lit == Some(index) {
+                    theme::tool_button_active
+                } else {
+                    theme::tool_button
+                })
+                .on_press(Message::Studio(StudioMessage::PresetChosen(index)))
         };
         // A right click on a tile offers the keys to put it on.
         let brush = |index: usize| {
@@ -1602,7 +1596,7 @@ impl Hani {
             pictures =
                 pictures.push(kinds.iter().fold(row![].spacing(theme::S1), |assembled, kind| {
                     let live = self.studio.built_in == Some(*kind);
-                    assembled.push(crate::ui::tip_unless(
+                    assembled.push(crate::ui::tip_if_greyed(
                         button(text(kind.label()).size(theme::LABEL_SIZE))
                             .width(Length::Fill)
                             .style(if live {
@@ -1621,7 +1615,7 @@ impl Hani {
         for names in self.studio.own.chunks(3) {
             let mut line = names.iter().fold(row![].spacing(theme::S1), |assembled, name| {
                 let live = self.studio.built_in.is_none() && self.studio.own_in_hand == Some(*name);
-                assembled.push(crate::ui::tip_unless(
+                assembled.push(crate::ui::tip_if_greyed(
                     button(text(name.as_str().to_string()).size(theme::LABEL_SIZE))
                         .width(Length::Fill)
                         .style(if live { theme::tool_button_active } else { theme::tool_button })
@@ -1638,7 +1632,7 @@ impl Hani {
         // A picture in hand that is not kept: one from before pictures were.
         let unkept = self.studio.built_in.is_none() && self.studio.own_in_hand.is_none();
         pictures
-            .push(crate::ui::tip_unless(
+            .push(crate::ui::tip_if_greyed(
                 button(
                     text(if unkept {
                         format!("Picture: {}", self.studio.alpha_name)

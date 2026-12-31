@@ -174,6 +174,7 @@ impl Shape {
         read.into_iter().map(|(drawn, _)| drawn).collect()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn held(&self) -> usize {
         self.bricks.len()
     }

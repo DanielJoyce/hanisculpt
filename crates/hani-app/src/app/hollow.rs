@@ -232,10 +232,7 @@ impl Hani {
         .step(0.1)
         .shown(format!("{:.2}", self.hollow.wall_mm))
         .unit(" mm")
-        .trailing(crate::ui::tip(
-            crate::ui::button_secondary("Apply", Some(changed(HollowMessage::ShellApplied))),
-            "Hollow the body to this wall",
-        ))
+        .trailing(crate::ui::button_secondary("Apply", Some(changed(HollowMessage::ShellApplied))))
         .into()
     }
 
@@ -291,16 +288,9 @@ impl Hani {
                 self.hollow.peel,
                 move |peel| changed(HollowMessage::PeelChosen(peel)),
             ),
-            row![crate::ui::tip(
-                crate::ui::button_secondary(
-                    "Extract",
-                    Some(changed(HollowMessage::ExtractApplied))
-                ),
-                if self.hollow.peel {
-                    "The masked area as a new body, taken out of this one"
-                } else {
-                    "The masked area as a new body, this one left as it is"
-                },
+            row![crate::ui::button_secondary(
+                "Extract",
+                Some(changed(HollowMessage::ExtractApplied))
             )],
         ]
         .spacing(theme::S2)
@@ -355,7 +345,7 @@ mod tests {
         let source = app.doc.active();
         let outer = outer_radius(app.doc.active_volume(), Vec3::Y);
         let cap = outer * 0.7;
-        hani_core::extract::mask_where(app.doc.active_volume_mut(), |world| world.y > cap);
+        hani_core::testing::mask_where(app.doc.active_volume_mut(), |world| world.y > cap);
         let bodies = app.doc.body_count();
         update(&mut app, Message::Hollow(HollowMessage::ThicknessChanged(1.0)));
         update(&mut app, Message::Hollow(HollowMessage::InwardChanged(0.0)));
@@ -379,7 +369,7 @@ mod tests {
         let mut app = app();
         let source = app.doc.active();
         let outer = outer_radius(app.doc.active_volume(), Vec3::Y);
-        hani_core::extract::mask_where(app.doc.active_volume_mut(), |world| world.y > outer * 0.7);
+        hani_core::testing::mask_where(app.doc.active_volume_mut(), |world| world.y > outer * 0.7);
         let inside = Vec3::Y * (outer - 0.4);
         let body_at = |app: &Hani| app.doc.volume(source).expect("body").sample_world(inside);
         update(&mut app, Message::Hollow(HollowMessage::ThicknessChanged(1.0)));

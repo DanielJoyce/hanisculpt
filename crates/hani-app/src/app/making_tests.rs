@@ -159,7 +159,6 @@ fn the_model_in_hand_is_taken_up_again_when_the_brushes_are_read_again() {
         let same = app.inserts.lent.as_ref().expect("in hand still");
         assert!(Arc::ptr_eq(&first, same), "it was made again");
 
-        library::library().remove(library::Kind::Shape, gear).expect("it was there");
         assert_eq!(kept(&name, teeth[1]), gear);
         let task = app.update(Message::Studio(StudioMessage::BrushesReloaded));
         assert!(app.inserts.lent.is_none() || !beside_it, "the old file's is in hand");
@@ -179,7 +178,6 @@ fn a_making_of_the_old_file_is_ended_when_the_brushes_are_read_again() {
     let gear = kept("Gear under way", 24);
     let mut app = beside("Under way read again", &[gear]);
     let of_the_old = chosen(&mut app, gear);
-    library::library().remove(library::Kind::Shape, gear).expect("it was there");
     assert_eq!(kept("Gear under way", 25), gear);
     let of_the_new = app.update(Message::Studio(StudioMessage::BrushesReloaded));
     heard(&mut app, of_the_new);
@@ -204,7 +202,7 @@ fn a_model_in_hand_that_is_gone_is_put_away_when_the_brushes_are_read_again() {
             heard(&mut app, task);
         }
         assert!(app.inserts.lent.is_some());
-        library::library().remove(library::Kind::Shape, gear).expect("it was there");
+        *library::library() = library::Library::session();
         let task = app.update(Message::Studio(StudioMessage::BrushesReloaded));
         heard(&mut app, task);
         assert!(app.inserts.lent.is_none());

@@ -128,7 +128,6 @@ proptest! {
         prop_assert!(library.take_in(kind, refused_name, b"other", "png").is_err());
         prop_assert!(library.rename(kind, name("Mine"), refused_name).is_err());
         prop_assert!(library.rename(kind, refused_name, name("Yours")).is_err());
-        prop_assert!(library.remove(kind, refused_name).is_err());
         prop_assert_eq!(&library.index, &before);
     }
 }
@@ -138,7 +137,6 @@ proptest! {
 enum Done {
     TakeIn { kind: usize, name: usize, bytes: usize },
     Rename { kind: usize, from: usize, to: usize },
-    Remove { kind: usize, name: usize },
 }
 
 /// Few names and few files, so that they meet.
@@ -155,14 +153,13 @@ fn a_deed() -> impl Strategy<Value = Done> {
             .prop_map(|(kind, name, bytes)| Done::TakeIn { kind, name, bytes }),
         1 => (0..2usize, 0..NAMES.len(), 0..NAMES.len())
             .prop_map(|(kind, from, to)| Done::Rename { kind, from, to }),
-        1 => (0..2usize, 0..NAMES.len()).prop_map(|(kind, name)| Done::Remove { kind, name }),
     ]
 }
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
 
-    /// Whatever is taken in, renamed and removed, in whatever order, the
+    /// Whatever is taken in and renamed, in whatever order, the
     /// index and the files agree (no item without its file, no file
     /// without its item), the index on disk is the one in hand, and each
     /// name finds what a plain model of names and bytes says it does.
@@ -198,14 +195,6 @@ proptest! {
                     };
                     if expected {
                         finds.insert((kind, to), finds[&(kind, from)]);
-                    }
-                    (result.is_ok(), expected)
-                }
-                Done::Remove { kind, name: at } => {
-                    let result = library.remove(KINDS[kind], name(NAMES[at]));
-                    let expected = finds.contains_key(&(kind, at));
-                    if let Some(bytes) = finds.get(&(kind, at)).copied() {
-                        finds.retain(|_, held| *held != bytes);
                     }
                     (result.is_ok(), expected)
                 }

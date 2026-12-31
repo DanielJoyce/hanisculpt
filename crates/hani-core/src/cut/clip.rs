@@ -259,6 +259,7 @@ pub(crate) enum Cut {
 /// about which arm each brick took, which no count of what *changed* can
 /// settle: a plane and a loop that remove the same bricks can reach that
 /// result having promoted wildly different numbers of them to dense.
+/// `benches/budget.rs` prints them beside what a cut cost.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ClipCounts {
     /// Bricks whose contents changed.

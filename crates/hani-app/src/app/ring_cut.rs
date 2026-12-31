@@ -849,8 +849,7 @@ impl Hani {
                 (
                     CutWay::Line,
                     "Line",
-                    "Drag a straight line across the body to part it in two, with keys where \
-                     the cut is wide enough",
+                    "A straight line across the body parts it in two, with keys where the cut is wide enough",
                 ),
             ],
             self.ring_cut.way,
@@ -876,7 +875,7 @@ impl Hani {
                 .on_press_maybe(
                     proposal.disc.is_some().then_some(Message::Ring(RingMessage::Split)),
                 ),
-            "Cut the body along the ring into two bodies, with no pegs",
+            "Along the ring, with no pegs",
         ));
         controls.push(crate::ui::tip(
             button(text("Part with pegs").size(theme::LABEL_SIZE))
@@ -886,7 +885,7 @@ impl Hani {
                     (proposal.disc.is_some() && !proposal.keys.is_empty())
                         .then_some(Message::Ring(RingMessage::Part)),
                 ),
-            "Cut along the ring with pegs and sockets so the parts fit back",
+            "Along the ring, so that the parts fit back",
         ));
         controls.push(crate::ui::tip(
             crate::ui::button_secondary("Drop", Some(Message::Ring(RingMessage::Dropped))),
@@ -1183,7 +1182,7 @@ pub(super) mod tests {
             (ball.min(along.max(round)) / voxel)
                 .clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
         });
-        app.doc.replace_active_volume(figure);
+        crate::app::test_support::with_field(&mut app, figure);
         take_up_part(&mut app);
         // The cut a ring round the arm proposes, set as if proposed: where
         // the arm is on the screen depends on the camera.
@@ -1252,7 +1251,7 @@ pub(super) mod tests {
             (ball.min(along.max(round)) / voxel)
                 .clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
         });
-        app.doc.replace_active_volume(figure);
+        crate::app::test_support::with_field(&mut app, figure);
         take_up_part(&mut app);
         let body = app.doc.active();
         set_proposal(&mut app, body, &Disc::round(Vec3::new(16.0, 0.0, 0.0), Vec3::X, 4.0));
@@ -1738,7 +1737,7 @@ pub(super) mod tests {
                             .clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
                     },
                 );
-                app.doc.replace_active_volume(figure);
+                crate::app::test_support::with_field(&mut app, figure);
                 let solid =
                     |app: &Hani, at: Vec3| app.doc.bodies().any(|(_, v)| v.sample_world(at) < 0.0);
                 assert!(points.iter().all(|at| solid(&app, *at)), "the figure is not whole");

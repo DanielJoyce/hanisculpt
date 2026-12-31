@@ -138,7 +138,7 @@ fn coat_the_bodys_opacity_is_drawn_with_the_mask_in_hand() {
     assert_eq!(opacity(&app), [true], "live on a Varnish layer, where nothing reads it");
     update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
     assert_eq!(opacity(&app), [false]);
-    app.touch.kind = PaintTouch::Smooth;
+    app.catch.kind = PaintTouch::Smooth;
     assert_eq!(opacity(&app), [true], "live under Smooth, with the coat greyed");
 }
 
@@ -167,13 +167,13 @@ fn a_varnish_greys_the_opacity_it_does_not_read() {
         assert_eq!(app.why_greyed(super::takes::Greyable::Weight), why::VARNISH_UNWEIGHED);
     }
     app.painting.mode = PaintMode::Paint;
-    app.touch.kind = PaintTouch::Decal;
+    app.catch.kind = PaintTouch::Decal;
     app.painting.decal.as_stamp = true;
     app.painting.varnish = false;
     assert_eq!(weight(&app), live, "a stamp in a colour");
     app.painting.varnish = true;
     assert_eq!(weight(&app), greyed, "a stamp of the varnish");
-    app.touch.kind = PaintTouch::Smooth;
+    app.catch.kind = PaintTouch::Smooth;
     assert_eq!(weight(&app), live, "Smooth's strength");
 }
 
@@ -270,8 +270,8 @@ fn the_layers_tab_has_each_control_once() {
     assert_eq!(count(&tips_of(|| app.coats_block()), APPLY), 0, "COATS still draws the varnish");
     assert_eq!(count(&tips_of(|| app.varnish_block()), APPLY), 1);
     let layers = tips_of(|| app.layers_block());
-    assert!(layers.iter().any(|tip| tip.contains("is metal")), "no Metal in LAYERS: {layers:?}");
-    assert!(layers.iter().any(|tip| tip.contains("a mirror")), "no Chrome in LAYERS: {layers:?}");
+    assert!(layers.iter().any(|tip| tip.contains("With flakes")), "no Metal in LAYERS: {layers:?}");
+    assert!(layers.iter().any(|tip| tip.contains("A mirror")), "no Chrome in LAYERS: {layers:?}");
     let pick = tips_of(|| app.dock_blocks(Workspace::Paint, DockTab::Pick));
     assert_eq!(count(&pick, app.coat_tip()), 0, "PAINT IN HAND is on the Pick tab");
     assert_eq!(keys_of(|| app.dock_blocks(Workspace::Paint, DockTab::Pick)), Vec::<&str>::new());

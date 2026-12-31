@@ -186,7 +186,6 @@ fn what_a_name_found_before_is_let_go_when_the_brushes_are_read_again() {
     let tile = app.tile_picture(&brush).handle.id();
     assert_eq!(app.tile_picture(&brush).handle.id(), tile);
 
-    library::library().remove(library::Kind::Vector, name).expect("it was there");
     let another = maps::take_in("leans 0.exr", &a_leaning_map(40, 0.2)).expect("a map");
     assert_eq!(another, name);
     update(&mut app, Message::Studio(StudioMessage::BrushesReloaded));

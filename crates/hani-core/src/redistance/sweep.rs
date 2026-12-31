@@ -128,6 +128,8 @@ pub(super) struct Solved {
     pub(super) marks: Marks,
     /// How many voxels moved by more than [`SETTLED`].
     pub(super) moved: usize,
+    /// How many sweeps it took, for the tests.
+    #[cfg(test)]
     pub(super) sweeps: usize,
     /// How many voxels were worked out.
     pub(super) visited: usize,
@@ -148,9 +150,14 @@ pub(super) fn solve(
 
     let mut marks = Marks { own: *own, ..Marks::NONE };
     let mut lowered = NO_BITS;
-    let (mut sweeps, mut visited) = (0, 0);
+    let mut visited = 0;
+    #[cfg(test)]
+    let mut sweeps = 0;
     for sweep in 0..SWEEPS {
-        sweeps += 1;
+        #[cfg(test)]
+        {
+            sweeps += 1;
+        }
         if sweep_once(grid, &mut marks, &mut lowered, &mut visited, sweep) == 0 && stop_when_settled
         {
             break;
@@ -169,7 +176,14 @@ pub(super) fn solve(
             (index as u16, now)
         })
         .collect();
-    Solved { written, marks, moved, sweeps, visited }
+    Solved {
+        written,
+        marks,
+        moved,
+        #[cfg(test)]
+        sweeps,
+        visited,
+    }
 }
 
 /// One Godunov sweep in one of the eight diagonal directions, over the

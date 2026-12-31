@@ -75,7 +75,11 @@ fn painted_bodies() -> Hani {
 }
 
 /// Begin an export of `format` to `folder` with its thread held.
-fn held_export(app: &mut Hani, format: ExportFormat, folder: &Path) -> long_work::Hold {
+pub(in crate::app) fn held_export(
+    app: &mut Hani,
+    format: ExportFormat,
+    folder: &Path,
+) -> long_work::Hold {
     let hold = app.long_work.hold_the_next();
     update(app, Message::ExportChosen(format, Some(target(folder, format))));
     assert!(app.long_work.is_running(), "no export was begun: {}", app.status);

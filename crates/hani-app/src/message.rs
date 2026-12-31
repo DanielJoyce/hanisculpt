@@ -1140,6 +1140,22 @@ impl Rail {
         Rail::Look,
         Rail::Measure,
     ];
+
+    /// The word under its icon. Look has no button.
+    pub fn name(self) -> &'static str {
+        match self {
+            Rail::Brush => "Brush",
+            Rail::Place => "Place",
+            Rail::Measure => "Measure",
+            Rail::Move => "Move",
+            Rail::Paint => "Paint",
+            Rail::Mask => "Mask",
+            Rail::Transform => "Gizmo",
+            Rail::Cut => "Cut",
+            Rail::Part => "Part",
+            Rail::Look => "",
+        }
+    }
 }
 
 /// A workspace of the window: what the rail, the bar and the dock offer.

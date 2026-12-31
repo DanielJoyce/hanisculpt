@@ -551,7 +551,7 @@ impl Hani {
         }
         match self.brush.kind {
             BrushKind::Move => ToolInHand::Move,
-            BrushKind::Paint => match self.touch.kind {
+            BrushKind::Paint => match self.catch.kind {
                 PaintTouch::Fill => ToolInHand::Fill,
                 PaintTouch::Airbrush => ToolInHand::Airbrush,
                 PaintTouch::Decal => ToolInHand::Decal { as_stamp: self.painting.decal.as_stamp },

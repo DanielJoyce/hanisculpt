@@ -582,21 +582,18 @@ impl Hani {
             row![
                 crate::ui::tip(
                     crate::ui::button_secondary("Add body", Some(send(ModelsMessage::BodyAdded))),
-                    "Keep the active body's shape as a model of this brush",
+                    "The active body's shape, as a model of this brush",
                 ),
                 crate::ui::tip(
                     crate::ui::button_secondary(
                         "Add file\u{2026}",
                         Some(send(ModelsMessage::FileRequested))
                     ),
-                    "Keep an OBJ, STL, 3MF or HaniSculpt file as a model of this brush",
+                    "An OBJ, STL, 3MF or HaniSculpt file",
                 ),
-                crate::ui::tip(
-                    crate::ui::button_secondary(
-                        "Remove",
-                        in_hand.map(|_| send(ModelsMessage::Removed))
-                    ),
-                    "Take the model in hand out of this brush",
+                crate::ui::button_secondary(
+                    "Remove",
+                    in_hand.map(|_| send(ModelsMessage::Removed))
                 ),
             ]
             .spacing(theme::S1),

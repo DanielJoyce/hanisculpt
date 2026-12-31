@@ -174,7 +174,7 @@ impl Hani {
                 "Smooth",
                 Some(Message::SmoothBody(SmoothBodyMessage::Applied)),
             ),
-            "Smooth the whole body once, less what the mask protects; click again for more",
+            "The whole body, less what the mask protects; again for more",
         ))
         .into()
     }

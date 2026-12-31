@@ -216,10 +216,10 @@ impl Hani {
 
     /// The touch a stroke of the paint brush lays with: Smooth where Shift
     /// makes it one, or the touch picked. What a stroke does asks this;
-    /// `touch.kind` is what the panel shows picked, which Shift leaves
+    /// `catch.kind` is what the panel shows picked, which Shift leaves
     /// alone.
     pub(super) fn stroke_touch(&self) -> PaintTouch {
-        if self.blends_by_shift() { PaintTouch::Smooth } else { self.touch.kind }
+        if self.blends_by_shift() { PaintTouch::Smooth } else { self.catch.kind }
     }
 
     /// Whether the pointer's moves kept for the frame (`Hani::pointer_in`)

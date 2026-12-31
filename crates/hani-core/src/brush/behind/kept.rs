@@ -70,6 +70,7 @@ impl Kept {
     }
 
     /// How many bricks something is held of.
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn held(&self) -> usize {
         self.sides.iter().map(|(_, bricks)| bricks.len()).sum::<usize>() + self.shape.held()
     }

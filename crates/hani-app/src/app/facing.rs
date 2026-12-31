@@ -114,12 +114,9 @@ impl Hani {
                 "Where that face is to look",
             ),
             space().width(Length::Fill),
-            crate::ui::tip(
-                crate::ui::button_secondary(
-                    "Turn",
-                    self.facing.turns().then_some(Message::Facing(FacingMessage::Turned)),
-                ),
-                "Turn the whole model; turning it back is the undo",
+            crate::ui::button_secondary(
+                "Turn",
+                self.facing.turns().then_some(Message::Facing(FacingMessage::Turned)),
             ),
         ]
         .spacing(theme::S1)
@@ -145,7 +142,7 @@ mod tests {
         let mut volume = hani_core::Volume::new(app.doc.voxel_size());
         volume.seed_sphere(Vec3::new(0.0, 30.0, 0.0), 8.0);
         volume.mark_everything_dirty();
-        app.doc.replace_active_volume(volume);
+        crate::app::test_support::with_field(&mut app, volume);
         app.remesh_dirty();
         app
     }

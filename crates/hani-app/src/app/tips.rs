@@ -1,24 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What a button does, shown when the pointer rests on it.
+//! What a control's label does not say, shown when the pointer rests on it.
 //!
-//! Found by the maintainer on 2026-11-27: "Many buttons are missing
-//! tooltips." Every button that showed only an icon already had one (a
-//! test in `ui.rs` holds them to it); a button with a word on it had none,
-//! and a word such as Glaze, Wash or Sharpen does not say what it does.
-//! The interface is controls, not prose (the house style), so what a
-//! control does is said here, on hover, and not in a caption beside it.
+//! The maintainer on 2026-11-27: "Many buttons are missing tooltips." So every
+//! button was given one, and on issue 206: "it added them to everything and
+//! most just aren't very useful." The rule since: a button with no word on it,
+//! or with an abbreviation, has a tip; elsewhere there is one only where it
+//! says what the label, the icon and the place do not (a word such as Glaze or
+//! Wash, a unit, a key). `app/tips_tests.rs` holds it.
 //!
 //! One function an enum, over all of its variants, so a variant added
 //! later cannot be missed: the match is exhaustive. A test holds every tip
 //! to a line a tooltip can carry.
 
 use hani_core::FalloffCurve;
-use hani_core::MaskFilter;
 use hani_core::paint::catch::Foam;
 use hani_core::paint::layers::Blend;
 
-use crate::message::{ExportFormat, MaskGenerator, PaintMode, PaintTouch, TopMenu};
+use crate::message::{ExportFormat, MaskGenerator, PaintMode, PaintTouch};
 
 pub(super) fn paint_mode(mode: PaintMode) -> &'static str {
     match mode {
@@ -60,14 +59,8 @@ pub(super) fn falloff(curve: FalloffCurve) -> &'static str {
     }
 }
 
-pub(super) fn mask_filter(filter: MaskFilter) -> &'static str {
-    match filter {
-        MaskFilter::Blur => "Softens the mask's edge; drag Amount",
-        MaskFilter::Sharpen => "Hardens the mask's edge; drag Amount",
-        MaskFilter::Grow => "Spreads the mask outward; drag Amount",
-        MaskFilter::Shrink => "Pulls the mask in; drag Amount",
-    }
-}
+/// The same of each: what they do is their names.
+pub(super) const MASK_FILTER: &str = "Drag Amount to apply it";
 
 pub(super) fn mask_generator(generator: MaskGenerator) -> &'static str {
     match generator {
@@ -91,8 +84,8 @@ pub(super) fn blend(blend: Blend) -> &'static str {
 
 pub(super) fn key_shape(shape: hani_core::part::KeyShape) -> &'static str {
     match shape {
-        hani_core::part::KeyShape::Round => "Round pegs",
-        hani_core::part::KeyShape::Square => "Square pegs, which cannot turn in their sockets",
+        hani_core::part::KeyShape::Round => "One by itself can turn in its socket",
+        hani_core::part::KeyShape::Square => "Cannot turn in their sockets",
     }
 }
 
@@ -114,15 +107,6 @@ pub(super) fn reference_plane(plane: hani_core::reference::Plane) -> &'static st
     }
 }
 
-pub(super) fn dock_tab(tab: crate::message::DockTab) -> &'static str {
-    match tab {
-        crate::message::DockTab::Pick => "What this workspace offers to pick from",
-        crate::message::DockTab::Tool => "The settings of what is in hand",
-        crate::message::DockTab::Model => "What is done to the bodies; in Paint, the layers",
-        crate::message::DockTab::Scene => "The lights, the references and what is shown",
-    }
-}
-
 pub(super) fn cable_end(end: hani_core::solid::End) -> &'static str {
     use hani_core::solid::End;
     match end {
@@ -130,15 +114,6 @@ pub(super) fn cable_end(end: hani_core::solid::End) -> &'static str {
         End::Collar => "A short sleeve wider than the cable: a ferrule, a plug",
         End::Ball => "A ball: a knob, a joint",
         End::Flange => "A thin wide disc: a flange, a washer",
-    }
-}
-
-pub(super) fn top_menu(menu: TopMenu) -> &'static str {
-    match menu {
-        TopMenu::File => "New, open, save, import and export",
-        TopMenu::Edit => "Undo, the mask and Preferences",
-        TopMenu::View => "What is drawn over the model, and framing it",
-        TopMenu::Help => "Help, the keys, a bug report, About and updates",
     }
 }
 
@@ -162,15 +137,6 @@ pub(super) fn pattern(kind: hani_core::PatternKind) -> &'static str {
         PatternKind::Hair => "Combed strands along the stroke",
         PatternKind::Weave => "A basket weave of bands over and under",
         PatternKind::Cracks => "A thin network of lines, for crazing",
-    }
-}
-
-pub(super) fn primitive(kind: hani_core::PrimitiveKind) -> &'static str {
-    use hani_core::PrimitiveKind;
-    match kind {
-        PrimitiveKind::Cube => "A new body: a cube",
-        PrimitiveKind::Sphere => "A new body: a ball",
-        PrimitiveKind::Cylinder => "A new body: a cylinder",
     }
 }
 
@@ -226,18 +192,15 @@ mod tests {
         all.extend(PaintTouch::ALL.map(touch));
         all.extend(Foam::ALL.map(foam));
         all.extend(FalloffCurve::ALL.map(falloff));
-        all.extend(MaskFilter::ALL.map(mask_filter));
+        all.push(MASK_FILTER);
         all.extend(MaskGenerator::ALL.map(mask_generator));
         all.extend(Blend::ALL.map(blend));
         all.extend(hani_core::part::KeyShape::ALL.map(key_shape));
         all.extend(hani_core::brush::compound::Side::ALL.map(side));
         all.extend(hani_core::reference::Plane::ALL.map(reference_plane));
-        all.extend(crate::message::DockTab::ALL.map(dock_tab));
         all.extend(hani_core::solid::End::ALL.map(cable_end));
-        all.extend(TopMenu::ALL.map(top_menu));
         all.extend(ExportFormat::ALL.map(export));
         all.extend(hani_core::PatternKind::ALL.map(pattern));
-        all.extend(hani_core::PrimitiveKind::ALL.map(primitive));
         all.extend(hani_core::brush::compound::Shape::ALL.map(profile));
         all.extend(hani_core::deform::DeformKind::ALL.map(deform));
         all.extend(hani_core::deform::Axis::ALL.map(deform_axis));

@@ -58,7 +58,7 @@ fn sum_of(volume: &Volume) -> u64 {
     let masked = !volume.mask().is_free();
     let mut sum = 0xcbf2_9ce4_8422_2325_u64;
     let mut region = FieldRegion::new();
-    let mut paint = PaintRegion::new();
+    let mut paint = PaintRegion::default();
     for coord in coords {
         coord.0.to_array().iter().for_each(|at| fold(&mut sum, *at as u32));
         let (lo, hi) = (coord.origin(), coord.max_voxel());
