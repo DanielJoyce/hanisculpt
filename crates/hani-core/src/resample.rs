@@ -423,8 +423,8 @@ mod tests {
         );
         assert!(
             fine_report.is_printable(),
-            "a resampled model must still print: {}",
-            fine_report.summary()
+            "a resampled model must still print: {:?}",
+            fine_report
         );
     }
 
@@ -434,7 +434,7 @@ mod tests {
         let coarse = fine.resampled(2.0);
         let (_, report) = coarse.export_mesh();
 
-        assert!(report.is_printable(), "{}", report.summary());
+        assert!(report.is_printable(), "{:?}", report);
         assert!((measured_radius(&coarse) - RADIUS).abs() < 2.5);
     }
 

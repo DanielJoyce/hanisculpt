@@ -153,6 +153,8 @@ mod making;
 mod exporting;
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
 mod smooth_body;
+// What the engine's reports are on the status line. See `app/reports.rs`.
+mod reports;
 // What a project may come to as it is opened: `app/read_room.rs`.
 mod read_room;
 // The sculpt open when an update was put in, opened again: `app/resume.rs`.

@@ -95,7 +95,7 @@ fn diagnose() {
     let (min, max) = extent(&mesh);
     let size = max - min;
     println!("\nTHE FILE ITSELF");
-    println!("  {}", source.summary());
+    println!("  {:?}", source);
     println!("  non-manifold edges: {}", source.non_manifold_edges);
     // Scale-dependent, and the check that produces it compares a cross product
     // against f32::EPSILON. A model authored at 0.1 mm has triangles whose
@@ -178,7 +178,7 @@ fn diagnose() {
         let took = started.elapsed().as_secs_f64() * 1000.0;
 
         println!("\nAT {voxel} mm, {label} ({took:.0} ms)");
-        println!("  {}", report.summary());
+        println!("  {:?}", report);
         println!(
             "  surface lost to thin walls: {} of {} triangles ({:.2}%)",
             report.lost_triangles,
@@ -195,7 +195,7 @@ fn diagnose() {
         );
 
         let (out, out_report) = volume.export_mesh();
-        println!("  back out: {}", out_report.summary());
+        println!("  back out: {:?}", out_report);
         let (one_sided, over_used, same_dir) = manifold_triple(&out);
         println!(
             "  the three \"non-manifold\" defects: {one_sided} one-sided, \
