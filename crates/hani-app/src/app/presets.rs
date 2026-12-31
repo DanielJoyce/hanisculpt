@@ -1648,8 +1648,8 @@ mod tests {
     }
 
     /// Every brush, shape, side and picture there is can be named in the
-    /// file, in any letter case, and a line as it was written before a
-    /// brush had amounts still reads as the brush it was.
+    /// file, in any letter case, and a line that says a brush's kind and no
+    /// amounts reads as that brush.
     #[test]
     fn every_brush_shape_side_and_picture_can_be_named() {
         let read = |line: &str| Presets::of_lines(line).list.remove(0);

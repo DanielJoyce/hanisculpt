@@ -150,7 +150,9 @@ Nothing new but this: the same picture or map taken in twice is listed once.
 Measured with `what_the_library_costs_a_start` (`library/tests.rs`,
 `cargo test --release -p hani-app -- --ignored --nocapture
 what_the_library_costs_a_start`) on the build machine, with 330 items, before
-the folders used before the library stopped being read (issue 436):
+the folders used before the library stopped being read (issue 436); its items
+had 400 names between them then, and have one each now, so its index is a
+little shorter:
 
 | | Milliseconds |
 |---|---|

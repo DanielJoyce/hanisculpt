@@ -337,14 +337,14 @@ impl Library {
         self.reload();
         self.writable()?;
         let (taken, gone) = self.keep(kind, name, bytes, extension)?;
-        self.save()?;
+        self.save().map_err(|why| not_kept(name, &why))?;
         self.forget_files(gone);
         Ok(taken)
     }
 
-    /// The change [`take_in`](Self::take_in) makes, with
-    /// the item's file written but the index not: what was left with no name
-    /// is handed back, for its file to go once the index no longer names it.
+    /// The change [`take_in`](Self::take_in) makes, with the item's file
+    /// written but the index not: what was left with no name is handed back,
+    /// for its file to go once the index no longer names it.
     fn keep(
         &mut self,
         kind: Kind,
@@ -368,11 +368,12 @@ impl Library {
                 }
                 // The index may name a file somebody took away.
                 let file = item.file_name();
-                self.write_file(hash, &file, bytes)?;
+                self.write_file(hash, &file, bytes).map_err(|why| not_kept(name, &why))?;
                 (at, false)
             }
             None => {
-                self.write_file(hash, &index::file_name(hash, &extension), bytes)?;
+                self.write_file(hash, &index::file_name(hash, &extension), bytes)
+                    .map_err(|why| not_kept(name, &why))?;
                 self.index.items.push(Item {
                     hash,
                     kind,
@@ -391,8 +392,8 @@ impl Library {
     }
 
     /// Keep an item's bytes: its file written by the one writer
-    /// (`files/replacing.rs`), unless it is there;
-    /// or, held for the session, held.
+    /// (`files/replacing.rs`), unless it is there; or, held for the session,
+    /// held.
     fn write_file(&mut self, hash: Hash, file_name: &str, bytes: &[u8]) -> Result<(), String> {
         let Some(items) = self.items_directory() else {
             self.held.entry(hash).or_insert_with(|| Arc::from(bytes));
@@ -577,6 +578,12 @@ impl Library {
         }
         Ok(())
     }
+}
+
+/// What is said of `name` when a file of the library's cannot be written: the
+/// file's own name is a hash, which says nothing to a person.
+fn not_kept(name: MapName, why: &str) -> String {
+    format!("{} could not be kept in the library: {why}", name.as_str())
 }
 
 /// Whether a file of `items` called `name` is one the library wrote and

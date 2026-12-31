@@ -160,13 +160,16 @@ proptest! {
     /// Whatever is taken in and renamed, in whatever order, the
     /// index and the files agree (no item without its file, no file
     /// without its item), the index on disk is the one in hand, and each
-    /// name finds what a plain model of names and bytes says it does.
+    /// name finds what a plain model of names and bytes says it does: kept in
+    /// a directory and held for the session alike.
     #[test]
     fn the_index_and_the_files_agree_whatever_is_done(
         deeds in proptest::collection::vec(a_deed(), 1..24),
+        kept in any::<bool>(),
     ) {
         let scratch = Scratch::new("deeds");
-        let mut library = Library::open(scratch.library());
+        let mut library =
+            if kept { Library::open(scratch.library()) } else { Library::session() };
         // The model: which bytes each name of a kind finds, and the kind
         // each of the bytes was taken in as.
         let mut finds: HashMap<(usize, usize), usize> = HashMap::new();
@@ -199,7 +202,9 @@ proptest! {
             };
             prop_assert_eq!(done.0, done.1, "{:?} did not do what the model says", deed);
             prop_assert_eq!(library.agrees(), Ok(()), "after {:?}", deed);
-            prop_assert_eq!(&Library::open(scratch.library()).index, &library.index);
+            if kept {
+                prop_assert_eq!(&Library::open(scratch.library()).index, &library.index);
+            }
             for (kind, kind_now) in KINDS.iter().enumerate() {
                 for (at, text) in NAMES.iter().enumerate() {
                     let wanted = finds.get(&(kind, at)).map(|bytes| Hash::of(&blob(*bytes)));
@@ -327,9 +332,29 @@ fn an_item_that_cannot_be_written_leaves_the_library_as_it_was() {
     assert_eq!(Library::open(scratch.library()).index, library.index);
 }
 
+/// Stopped between an item's file and the index, taking in leaves a file
+/// nothing names; taken in again, it is an item as any other. What is said
+/// names the item, and not only the file, which is called by a hash.
+#[test]
+fn an_item_the_index_did_not_come_to_name_is_taken_in_again() {
+    let scratch = Scratch::new("no-index");
+    let mut library = Library::open(scratch.library());
+    library.take_in(Kind::Vector, name("Kept"), b"kept", "exr").unwrap();
+    let blocked = crate::files::InTheWay::of(&scratch.library().join("any"));
+    let why = library.take_in(Kind::Vector, name("New"), b"new", "exr").unwrap_err();
+    drop(blocked);
+    assert!(why.starts_with("New could not be kept in the library: "), "{why}");
+    assert!(library.agrees().is_ok(), "the file was not written before the index");
+
+    let mut again = Library::open(scratch.library());
+    assert!(again.agrees().is_err(), "nothing was left between the two");
+    assert!(again.take_in(Kind::Vector, name("New"), b"new", "exr").unwrap().new);
+    assert_eq!(again.agrees(), Ok(()));
+}
+
 /// An item's file changed on the disk is not handed out as the item, nor what
-/// is read from it kept under the item's hash; taken in again
-/// it is put right, though it was as long.
+/// is read from it kept under the item's hash; taken in again it is put right,
+/// though it was as long.
 #[test]
 fn a_file_changed_on_the_disk_is_not_the_item() {
     use crate::app::{brush_pictures, maps};
