@@ -34,7 +34,7 @@
 //!   takes it in hand. The pictures are traced on the processor against
 //!   the model's own field, as the picture of which way up it goes on is
 //!   (`app/insert_turn.rs`), drawn the first time they are shown and kept
-//!   for the session.
+//!   (`app/pictures.rs`).
 //! * **Add body** keeps the active body of the sculpt as a model (its shape:
 //!   no paint, no mask) and puts it in the brush in hand; **Add file…** a
 //!   file of a kind the application opens; **Remove** takes the one in hand
@@ -44,15 +44,13 @@
 //! * **New insert brush**, on the palette's *+ Add a brush*, makes one under
 //!   the name typed there, with no models, and takes it up.
 
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
-
 use contracts::debug_ensures;
 use iced::widget::image::Handle;
 use iced::widget::{button, column, image, row, text_input};
 use iced::{Element, Length};
 
 use super::adding::{AddState, Insert, Setup};
+use super::cache::Cache;
 use super::insert_turn::{Pictured, Sheet};
 use super::library;
 use super::models::{self, Asking, MOST_MODELS, Model, SIMPLE_SHAPES};
@@ -188,7 +186,7 @@ impl AddState {
 /// What a model's picture is kept under: what it is, and for one kept, the
 /// bytes it is kept as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum PictureOf {
+pub(super) enum PictureOf {
     BuiltIn(u8),
     Kept(Hash),
 }
@@ -196,23 +194,32 @@ enum PictureOf {
 /// A picture kept, one a model, with what it was made at: its pixels, and
 /// the memory ceiling, as a model kept as a project may be past another
 /// (`app/ceiling.rs`).
-struct Kept {
+#[derive(Clone)]
+pub(super) struct Kept {
     size: (u32, u32),
     ceiling: u64,
     handle: Handle,
 }
 
-type Pictures = HashMap<PictureOf, Kept>;
+/// How many models' pictures are kept: more than twice what an insert brush
+/// holds ([`MOST_MODELS`]), and all one shows if it holds more
+/// (`app/cache.rs`). At 33 kB each at 200% (arithmetic), 4 MB.
+const MOST_MODEL_PICTURES: usize = 128;
 
-fn pictures() -> std::sync::MutexGuard<'static, Pictures> {
-    static PICTURES: LazyLock<Mutex<Pictures>> = LazyLock::new(Mutex::default);
-    PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+/// The pictures of the models of insert brushes, in the window's own cache of
+/// them (`app/pictures.rs`).
+pub(super) struct ModelPictures(pub(super) Cache<PictureOf, Kept>);
+
+impl Default for ModelPictures {
+    fn default() -> Self {
+        Self(Cache::of_count(MOST_MODEL_PICTURES))
+    }
 }
 
 /// The pixels of a model's picture, standing as it goes on: RGBA, `width` by
 /// `height`. Nothing for a model that cannot be found or
 /// made ready, or is not yet (`app/models.rs`).
-fn drawn(model: Model, asking: Asking, (width, height): (u32, u32)) -> Option<Vec<u8>> {
+fn drawn(model: Model, asking: &Asking, (width, height): (u32, u32)) -> Option<Vec<u8>> {
     let sheet = Sheet { width, height, span: PICTURE_SPAN, surface: false };
     match model {
         Model::BuiltIn(form) => {
@@ -229,13 +236,18 @@ fn drawn(model: Model, asking: Asking, (width, height): (u32, u32)) -> Option<Ve
 }
 
 /// A model's picture at `size` in pixels, drawn the first time it is wanted
-/// and kept for the session by what the model is made of. One wanted at
+/// and kept in `pictures` by what the model is made of. One wanted at
 /// another size takes the place of the one kept. A kept model's is drawn again
 /// when the memory ceiling has changed too, so that one the ceiling refuses to
 /// set down shows no picture, and shows it once the ceiling is raised (issue
 /// 607). One there was no room for is asked for again
 /// (`models::ready_to_picture`).
-fn picture(model: Model, asking: Asking, size: (u32, u32)) -> Option<Handle> {
+fn picture(
+    pictures: &ModelPictures,
+    model: Model,
+    asking: &Asking,
+    size: (u32, u32),
+) -> Option<Handle> {
     let key = match model {
         Model::BuiltIn(form) => PictureOf::BuiltIn(form as u8),
         Model::Kept(name) => {
@@ -243,14 +255,14 @@ fn picture(model: Model, asking: Asking, size: (u32, u32)) -> Option<Handle> {
         }
     };
     let ceiling = asking.room.ceiling();
-    if let Some(kept) = pictures().get(&key)
-        && kept.size == size
-        && (matches!(key, PictureOf::BuiltIn(_)) || kept.ceiling == ceiling)
-    {
-        return Some(kept.handle.clone());
+    let will_do = |kept: &Kept| {
+        kept.size == size && (matches!(key, PictureOf::BuiltIn(_)) || kept.ceiling == ceiling)
+    };
+    if let Some(kept) = pictures.0.get_if(&key, will_do) {
+        return Some(kept.handle);
     }
     let handle = Handle::from_rgba(size.0, size.1, drawn(model, asking, size)?);
-    pictures().insert(key, Kept { size, ceiling, handle: handle.clone() });
+    pictures.0.put(key, Kept { size, ceiling, handle: handle.clone() });
     Some(handle)
 }
 
@@ -488,8 +500,14 @@ impl Hani {
 
     /// A model's picture, at the pixels it has on its button.
     pub(super) fn model_picture(&self, model: Model) -> Option<Handle> {
+        self.model_picture_of(model, &self.asking())
+    }
+
+    /// [`Hani::model_picture`], of a model that may be in `asking`.
+    pub(super) fn model_picture_of(&self, model: Model, asking: &Asking) -> Option<Handle> {
         let pixels = |logical| self.picture_pixels(logical) as u32;
-        picture(model, self.asking(), (pixels(PICTURE_WIDTH), pixels(PICTURE_HEIGHT)))
+        let size = (pixels(PICTURE_WIDTH), pixels(PICTURE_HEIGHT));
+        picture(&self.pictures.models, model, asking, size)
     }
 
     /// `face`, which has no picture of `model` in it because that is not made
@@ -500,9 +518,9 @@ impl Hani {
         model: Model,
         face: Element<'a, Message>,
     ) -> Element<'a, Message> {
-        let Asking { room, beside } = self.asking();
+        let asking = self.asking();
         match model {
-            Model::Kept(name) if beside && models::is_yet_to_be_made(name, room) => {
+            Model::Kept(name) if asking.beside && models::is_yet_to_be_made(name, &asking) => {
                 iced::widget::sensor(face)
                     .key(name)
                     .on_show(move |_| Message::Models(ModelsMessage::PictureWanted(name)))

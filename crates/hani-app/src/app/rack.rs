@@ -953,7 +953,7 @@ impl Hani {
                 let pixels = self.picture_pixels(PICTURE);
                 swatches = swatches.push(
                     crate::ui::picture_button(
-                        super::paint_preview::of_paint(
+                        self.pictures.paints.of_paint(
                             paint.rgb,
                             paint.kind,
                             paint.is_chrome(),
@@ -1035,7 +1035,7 @@ impl Hani {
             };
             block = block.push(
                 row![
-                    image(super::paint_preview::of_paint(
+                    image(self.pictures.paints.of_paint(
                         paint.rgb,
                         paint.kind,
                         paint.is_chrome(),

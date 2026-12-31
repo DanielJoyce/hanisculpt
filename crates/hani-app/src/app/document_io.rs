@@ -554,7 +554,19 @@ impl Hani {
                 return Err(NotOpened::Unopenable);
             }
         };
-        self.read_room().read(&mut reader, length).map_err(|refused| {
+        let mut read = self.read_room().read(&mut reader, length);
+        // Before it is refused for what the machine has left, what is kept
+        // here only to save its making is let go, and it is tried once more,
+        // held to no less than there was and what came free.
+        if let Some(spare) =
+            read.as_ref().err().and_then(super::read_room::Refusal::held_by_the_machine)
+            && let freed @ 1.. = super::read_room::let_what_is_kept_go()
+            && let Ok((mut reader, length)) = crate::files::open(path)
+        {
+            let room = self.read_room().with_at_least(spare.saturating_add(freed));
+            read = room.read(&mut reader, length);
+        }
+        read.map_err(|refused| {
             // The message says what was expected as well as what was found,
             // because "a file from a different build" and "a partial
             // download" look identical without it.
