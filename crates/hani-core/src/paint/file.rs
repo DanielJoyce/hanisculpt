@@ -70,26 +70,6 @@ pub enum PaintFileError {
     TooMuch { bytes: u64, limit: u64 },
 }
 
-impl std::fmt::Display for PaintFileError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            PaintFileError::Truncated => f.write_str("the paint is cut short"),
-            PaintFileError::Bodies { section, document } => {
-                write!(f, "the paint is for {section} bodies and the file holds {document}")
-            }
-            PaintFileError::UnknownKind(kind) => {
-                write!(f, "a paint brick of unknown kind ({kind})")
-            }
-            PaintFileError::BadRuns => f.write_str("a paint brick's runs do not make a brick"),
-            PaintFileError::Trailing => f.write_str("there is something after the last paint"),
-            PaintFileError::OutOfReach => f.write_str("a paint brick lies out of reach"),
-            PaintFileError::TooMuch { bytes, limit } => {
-                write!(f, "with its paint the file comes to {bytes} bytes, past {limit}")
-            }
-        }
-    }
-}
-
 /// [`encode_while`] of paint nobody gives up.
 #[cfg(test)]
 pub(crate) fn encode<'a>(bodies: impl Iterator<Item = &'a PaintField> + Clone) -> Option<Vec<u8>> {
@@ -463,15 +443,6 @@ mod tests {
         hollow.extend_from_slice(&[9, 9, 9, 0]);
         let read = decode(&brick(RUNS, &hollow), 1).expect("a brick of no coverage");
         assert!(read[0].is_empty(), "paint with no coverage was kept");
-        for error in [
-            PaintFileError::Truncated,
-            PaintFileError::Bodies { section: 1, document: 2 },
-            PaintFileError::UnknownKind(9),
-            PaintFileError::BadRuns,
-            PaintFileError::Trailing,
-        ] {
-            assert!(!error.to_string().is_empty());
-        }
     }
 
     /// A painted document saved and opened has its paint, body for body.

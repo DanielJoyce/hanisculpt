@@ -48,18 +48,6 @@ pub enum AlphaError {
     NotFinite,
 }
 
-impl std::fmt::Display for AlphaError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            AlphaError::TooSmall => f.write_str("a stamp needs at least two pixels a side"),
-            AlphaError::WrongCount { expected, found } => {
-                write!(f, "a stamp of that size has {expected} heights and {found} were given")
-            }
-            AlphaError::NotFinite => f.write_str("a stamp holds a height that is not a number"),
-        }
-    }
-}
-
 /// The alphas that come with the application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuiltIn {
@@ -366,13 +354,6 @@ mod tests {
         assert!((alpha.sample(0.0, 0.0) - 1.0).abs() < 1.0e-6);
         let alpha = Alpha::from_heights(4, 4, &[-7.0; 16]).unwrap();
         assert_eq!(alpha.sample(0.0, 0.0), 0.0);
-        for error in [
-            AlphaError::TooSmall,
-            AlphaError::NotFinite,
-            AlphaError::WrongCount { expected: 1, found: 2 },
-        ] {
-            assert!(!error.to_string().is_empty());
-        }
     }
 
     /// Whatever heights and whatever sizes, an alpha is either refused or

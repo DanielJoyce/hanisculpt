@@ -63,6 +63,54 @@ const ZIP64_ESCAPE_16: u16 = 0xFFFF;
 const METHOD_STORED: u16 = 0;
 const METHOD_DEFLATE: u16 = 8;
 
+/// What is wrong with a 3MF's ZIP container. A `name` is an entry's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ZipFault {
+    /// Too few bytes for the record at a container's end.
+    TooShort,
+    /// No such record: not a ZIP.
+    NoDirectory,
+    /// It ends, or points, outside its own bytes.
+    Truncated,
+    NoZip64Locator,
+    NoZip64Directory,
+    /// The directory ends before the count of entries it states.
+    FewerEntries,
+    /// What its entries say they unpack to, together, past the most read.
+    UnpacksToTooMuch {
+        bytes: u64,
+        limit: u64,
+    },
+    NoFileHeader {
+        name: String,
+    },
+    /// Stored as it is, and yet of two sizes.
+    SizesDisagree {
+        name: String,
+    },
+    /// Compressed in a way that is not read.
+    Method {
+        name: String,
+        method: u16,
+    },
+    Checksum {
+        name: String,
+    },
+    /// It inflates past the size it declares, which is how a bomb hides.
+    InflatesPastItsSize {
+        name: String,
+    },
+    NotDeflate {
+        name: String,
+    },
+    /// It inflates to fewer bytes than it declares.
+    CutShort {
+        name: String,
+        declared: usize,
+        inflated: u64,
+    },
+}
+
 /// A ZIP opened for reading, with its central directory already parsed.
 pub(super) struct Archive<'a> {
     bytes: &'a [u8],
@@ -117,14 +165,16 @@ impl<'a> Archive<'a> {
             at = next;
         }
 
-        let declared: u64 = entries.iter().map(|entry| entry.uncompressed_size).sum();
+        // Saturating: a ZIP64 size is any 64 bits the file likes, and two that
+        // wrapped to a small total would pass.
+        let declared =
+            entries.iter().fold(0u64, |sum, entry| sum.saturating_add(entry.uncompressed_size));
         if declared > MAX_UNCOMPRESSED_BYTES {
-            return Err(ImportError::Malformed(format!(
-                "it declares that it unpacks to {:.1} GB, over the {:.0} GB limit: either it is \
-                 corrupt or it is built to exhaust memory",
-                declared as f64 / (1024.0 * 1024.0 * 1024.0),
-                MAX_UNCOMPRESSED_BYTES as f64 / (1024.0 * 1024.0 * 1024.0),
-            )));
+            return Err(ZipFault::UnpacksToTooMuch {
+                bytes: declared,
+                limit: MAX_UNCOMPRESSED_BYTES,
+            }
+            .into());
         }
 
         Ok(Self { bytes, entries })
@@ -147,10 +197,7 @@ impl<'a> Archive<'a> {
     fn read_entry(&self, entry: &Entry) -> Result<Vec<u8>, ImportError> {
         let header = usize::try_from(entry.header_offset).map_err(|_| truncated())?;
         if u32_at(self.bytes, header) != Some(LOCAL_HEADER_SIGNATURE) {
-            return Err(ImportError::Malformed(format!(
-                "the entry for `{}` does not point at a file header",
-                entry.name
-            )));
+            return Err(ZipFault::NoFileHeader { name: entry.name.clone() }.into());
         }
         // Only these two come from the local header: they describe the length
         // of the header itself, and the specification allows them to differ
@@ -171,20 +218,13 @@ impl<'a> Archive<'a> {
         let unpacked = match entry.method {
             METHOD_STORED => {
                 if data.len() != declared {
-                    return Err(ImportError::Malformed(format!(
-                        "`{}` is stored but its two sizes disagree",
-                        entry.name
-                    )));
+                    return Err(ZipFault::SizesDisagree { name: entry.name.clone() }.into());
                 }
                 data.to_vec()
             }
             METHOD_DEFLATE => inflate(data, declared, &entry.name)?,
             other => {
-                return Err(ImportError::Unsupported(format!(
-                    "`{}` inside it is compressed with method {other}, and only stored and \
-                     deflate are read",
-                    entry.name
-                )));
+                return Err(ZipFault::Method { name: entry.name.clone(), method: other }.into());
             }
         };
 
@@ -192,10 +232,7 @@ impl<'a> Archive<'a> {
         // exactly the right length out of the wrong bytes, which is what a
         // partial download looks like.
         if crc32(&unpacked) != entry.crc {
-            return Err(ImportError::Malformed(format!(
-                "`{}` inside it is corrupt: its checksum does not match",
-                entry.name
-            )));
+            return Err(ZipFault::Checksum { name: entry.name.clone() }.into());
         }
         Ok(unpacked)
     }
@@ -225,17 +262,14 @@ fn inflate(data: &[u8], declared: usize, name: &str) -> Result<Vec<u8>, ImportEr
         Err(error) => Err(error),
     }
     .map_err(|error| match error {
-        yazi::Error::Overflow => ImportError::Malformed(format!(
-            "`{name}` inside it inflates to more than it declares, which is how a zip bomb hides"
-        )),
-        _ => ImportError::Malformed(format!("`{name}` inside it is not valid deflate data")),
+        yazi::Error::Overflow => ZipFault::InflatesPastItsSize { name: name.to_string() },
+        _ => ZipFault::NotDeflate { name: name.to_string() },
     })?;
 
     if written != declared as u64 {
-        return Err(ImportError::Malformed(format!(
-            "`{name}` inside it is truncated: it declares {declared} bytes and inflates to \
-             {written}"
-        )));
+        return Err(
+            ZipFault::CutShort { name: name.to_string(), declared, inflated: written }.into()
+        );
     }
     Ok(out)
 }
@@ -250,9 +284,7 @@ fn inflate(data: &[u8], declared: usize, name: &str) -> Result<Vec<u8>, ImportEr
 /// check is what tells a real record from a coincidence.
 fn find_eocd(bytes: &[u8]) -> Result<usize, ImportError> {
     if bytes.len() < EOCD_FIXED_BYTES {
-        return Err(ImportError::Malformed(
-            "it is too short to be a ZIP container, so it is not a 3MF".to_string(),
-        ));
+        return Err(ZipFault::TooShort.into());
     }
     let last = bytes.len() - EOCD_FIXED_BYTES;
     let first = last.saturating_sub(MAX_COMMENT_BYTES);
@@ -266,27 +298,19 @@ fn find_eocd(bytes: &[u8]) -> Result<usize, ImportError> {
             return Ok(at);
         }
     }
-    Err(ImportError::Malformed(
-        "it has no ZIP directory at the end, so it is not a 3MF package".to_string(),
-    ))
+    Err(ZipFault::NoDirectory.into())
 }
 
 /// Follow the ZIP64 locator that sits immediately before the ordinary record.
 fn find_zip64_eocd(bytes: &[u8], eocd: usize) -> Result<usize, ImportError> {
-    let locator = eocd.checked_sub(20).ok_or_else(|| {
-        ImportError::Malformed("it claims to be ZIP64 but has no ZIP64 locator".to_string())
-    })?;
+    let locator = eocd.checked_sub(20).ok_or(ZipFault::NoZip64Locator)?;
     if u32_at(bytes, locator) != Some(ZIP64_LOCATOR_SIGNATURE) {
-        return Err(ImportError::Malformed(
-            "it claims to be ZIP64 but has no ZIP64 locator".to_string(),
-        ));
+        return Err(ZipFault::NoZip64Locator.into());
     }
     let offset = u64_at(bytes, locator + 8).ok_or_else(truncated)?;
     let at = usize::try_from(offset).map_err(|_| truncated())?;
     if u32_at(bytes, at) != Some(ZIP64_EOCD_SIGNATURE) {
-        return Err(ImportError::Malformed(
-            "its ZIP64 locator does not point at a ZIP64 directory".to_string(),
-        ));
+        return Err(ZipFault::NoZip64Directory.into());
     }
     Ok(at)
 }
@@ -294,9 +318,7 @@ fn find_zip64_eocd(bytes: &[u8], eocd: usize) -> Result<usize, ImportError> {
 /// Read one central directory entry, returning it and where the next one starts.
 fn read_central_entry(bytes: &[u8], at: usize, end: usize) -> Result<(Entry, usize), ImportError> {
     if u32_at(bytes, at) != Some(CENTRAL_SIGNATURE) {
-        return Err(ImportError::Malformed(
-            "its ZIP directory has fewer entries than it says".to_string(),
-        ));
+        return Err(ZipFault::FewerEntries.into());
     }
     let method = u16_at(bytes, at + 10).ok_or_else(truncated)?;
     let crc = u32_at(bytes, at + 16).ok_or_else(truncated)?;
@@ -388,7 +410,7 @@ fn read_zip64_extra(
 /// Every length and offset read here comes out of the file itself, so a
 /// truncated download has to reach this rather than a panic on a slice.
 fn truncated() -> ImportError {
-    ImportError::Malformed("the ZIP container inside it is truncated".to_string())
+    ZipFault::Truncated.into()
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {

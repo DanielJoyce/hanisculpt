@@ -268,6 +268,10 @@ use crate::last_folder::LastFolder;
 use status::Status;
 // The words for a refused project file. See `app/refused_project.rs`.
 mod refused_project;
+// The words for a mesh that is not imported. See `app/refused_mesh.rs`.
+pub(crate) mod refused_mesh;
+// And for a tool that did nothing. See `app/refused_tools.rs`.
+mod refused_tools;
 // What the guards of `update` ask of a message, for every message, in one
 // place. See `app/message_class.rs`.
 mod message_class;
@@ -4248,7 +4252,10 @@ impl Hani {
                             .replace_now(LetGoFor::AFile, Some(PendingAction::ImportRead(read)));
                     }
                     Some(Err(error)) => {
-                        self.status = Status::refused(format!("could not import: {error}"));
+                        self.status = Status::refused(format!(
+                            "could not import: {}",
+                            refused_mesh::words(&error)
+                        ));
                         log::error!("{}", self.status);
                         return self.replace_now(LetGoFor::AFile, None);
                     }

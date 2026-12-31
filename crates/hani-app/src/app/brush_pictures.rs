@@ -64,7 +64,7 @@ fn heights(picture: image::DynamicImage) -> Result<Alpha, String> {
     // heights written out would be 256 MiB for a stamp of 512 a side
     // (arithmetic).
     let level = |at: usize| f32::from(picture.as_raw()[at]) / f32::from(u16::MAX);
-    Alpha::from_heights_by(width, height, level).map_err(|error| error.to_string())
+    Alpha::from_heights_by(width, height, level).map_err(super::refused_tools::alpha)
 }
 
 /// The name a picture file is kept under: its file's name without the
