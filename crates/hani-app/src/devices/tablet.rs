@@ -1088,10 +1088,9 @@ mod backend {
 #[cfg(target_os = "windows")]
 mod backend {
     use super::Shared;
-    use crate::raw_input::{self, PAGE_DIGITIZER};
+    use crate::raw_input::{self, PAGE_DIGITIZER, Preparsed};
     use glam::Vec2;
     use std::sync::Arc;
-    use windows_sys::Win32::Devices::HumanInterfaceDevice::PHIDP_PREPARSED_DATA;
 
     pub const SUPPORTED: bool = true;
 
@@ -1132,10 +1131,8 @@ mod backend {
         raw_input::devices()
             .into_iter()
             .map(|device| {
-                let preparsed = raw_input::preparsed(device.handle);
-                let data = preparsed.as_ref().map(|bytes| bytes.as_ptr() as PHIDP_PREPARSED_DATA);
-                let range =
-                    |usage| data.and_then(|data| raw_input::range(data, PAGE_DIGITIZER, usage));
+                let data = raw_input::preparsed(device.handle);
+                let range = |usage| data.as_ref()?.range(PAGE_DIGITIZER, usage);
                 super::HidSummary {
                     vendor: device.vendor,
                     product: device.product,
@@ -1143,9 +1140,9 @@ mod backend {
                     usage: device.usage,
                     pressure: range(USAGE_TIP_PRESSURE),
                     has_tilt: range(USAGE_X_TILT).is_some(),
-                    has_eraser: data.is_some_and(|data| {
-                        raw_input::has_button(data, PAGE_DIGITIZER, USAGE_ERASER)
-                    }),
+                    has_eraser: data
+                        .as_ref()
+                        .is_some_and(|data| data.has_button(PAGE_DIGITIZER, USAGE_ERASER)),
                     path: device.path,
                 }
             })
@@ -1196,8 +1193,8 @@ mod backend {
         }
     }
 
-    fn decode(shared: &Arc<Shared>, data: PHIDP_PREPARSED_DATA, report: &[u8]) {
-        let at = |usage| raw_input::button(data, report, PAGE_DIGITIZER, usage);
+    fn decode(shared: &Arc<Shared>, data: &Preparsed, report: &[u8]) {
+        let at = |usage| data.button(report, PAGE_DIGITIZER, usage);
         let (tip, eraser, in_range) = (at(USAGE_TIP_SWITCH), at(USAGE_ERASER), at(USAGE_IN_RANGE));
         let pressure = scaled(data, report, USAGE_TIP_PRESSURE);
 
@@ -1235,16 +1232,16 @@ mod backend {
     }
 
     /// A usage normalised to 0..1 against the range the device declares.
-    fn scaled(data: PHIDP_PREPARSED_DATA, report: &[u8], usage: u16) -> Option<f32> {
-        let raw = raw_input::value(data, report, PAGE_DIGITIZER, usage)?;
-        let (minimum, maximum) = raw_input::range(data, PAGE_DIGITIZER, usage)?;
+    fn scaled(data: &Preparsed, report: &[u8], usage: u16) -> Option<f32> {
+        let raw = data.value(report, PAGE_DIGITIZER, usage)?;
+        let (minimum, maximum) = data.range(PAGE_DIGITIZER, usage)?;
         Some(super::normalise(raw, minimum, maximum))
     }
 
     /// The same, for a usage that swings both ways, like tilt.
-    fn signed(data: PHIDP_PREPARSED_DATA, report: &[u8], usage: u16) -> Option<f32> {
-        let raw = raw_input::value(data, report, PAGE_DIGITIZER, usage)?;
-        let (minimum, maximum) = raw_input::range(data, PAGE_DIGITIZER, usage)?;
+    fn signed(data: &Preparsed, report: &[u8], usage: u16) -> Option<f32> {
+        let raw = data.value(report, PAGE_DIGITIZER, usage)?;
+        let (minimum, maximum) = data.range(PAGE_DIGITIZER, usage)?;
         Some(super::normalise_signed(raw, minimum, maximum))
     }
 }

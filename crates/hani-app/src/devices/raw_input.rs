@@ -23,17 +23,20 @@
 //!
 //! HID reports are vendor specific and the descriptor that explains them is a
 //! small language. Windows has already parsed it. Asking by usage --
-//! [`value`], [`button`] -- means a tablet and a puck are read by the same four
+//! [`Preparsed::value`], [`Preparsed::button`] -- means a tablet and a puck are read by the same few
 //! functions, and a device with an unusual report layout is the OS's problem
 //! rather than ours.
 
+use std::mem::offset_of;
+
+use super::hid;
 use windows_sys::Win32::Devices::HumanInterfaceDevice::{
     HIDP_BUTTON_CAPS, HIDP_STATUS_SUCCESS, HIDP_VALUE_CAPS, HidP_GetButtonCaps, HidP_GetUsageValue,
     HidP_GetUsages, HidP_GetValueCaps, HidP_Input, PHIDP_PREPARSED_DATA,
 };
 use windows_sys::Win32::Foundation::{GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Input::{
-    GetRawInputData, GetRawInputDeviceInfoW, GetRawInputDeviceList, HRAWINPUT, RAWINPUT,
+    GetRawInputData, GetRawInputDeviceInfoW, GetRawInputDeviceList, HRAWINPUT, RAWHID, RAWINPUT,
     RAWINPUTDEVICE, RAWINPUTDEVICELIST, RAWINPUTHEADER, RID_DEVICE_INFO, RID_INPUT,
     RIDEV_INPUTSINK, RIDI_DEVICEINFO, RIDI_DEVICENAME, RIDI_PREPARSEDDATA, RIM_TYPEHID,
     RegisterRawInputDevices,
@@ -90,9 +93,11 @@ impl std::fmt::Display for PumpFailure {
 pub fn pump(
     class: &str,
     usages: &[(u16, u16)],
-    on_report: impl Fn(PHIDP_PREPARSED_DATA, &[u8]),
+    on_report: impl Fn(&Preparsed, &[u8]),
 ) -> Result<(), PumpFailure> {
     let class_name: Vec<u16> = class.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: a plain C struct of integers, pointers and an optional function,
+    // for each of which zero is a value: no style, no instance, no procedure.
     let mut descriptor: WNDCLASSW = unsafe { std::mem::zeroed() };
     descriptor.lpfnWndProc = Some(wndproc);
     descriptor.lpszClassName = class_name.as_ptr();
@@ -100,10 +105,16 @@ pub fn pump(
     // the class already exists -- is followed by a window creation that then
     // succeeds against it, and any other failure is reported by that creation
     // failing.
+    // SAFETY: the pointer is to a live local, and the name in it is
+    // `class_name`, which ends in a zero and lives to the end of this function.
+    // Windows copies both. `wndproc` has the signature the field asks for.
     unsafe { RegisterClassW(&descriptor) };
 
     // `HWND_MESSAGE` is a window that is never shown, never focused and never
     // in the taskbar. It exists only to be something Raw Input can deliver to.
+    // SAFETY: both names are `class_name`, live and ended by a zero. The
+    // parent is the one that means a message-only window, and the menu, the
+    // instance and the parameter may each be null.
     let window = unsafe {
         CreateWindowExW(
             0,
@@ -121,6 +132,7 @@ pub fn pump(
         )
     };
     if window.is_null() {
+        // SAFETY: it asks nothing; it reads this thread's last error.
         return Err(PumpFailure::Window(unsafe { GetLastError() }));
     }
 
@@ -144,9 +156,12 @@ pub fn pump(
             dwFlags: RIDEV_INPUTSINK,
             hwndTarget: window,
         };
+        // SAFETY: a pointer to one live `RAWINPUTDEVICE`, said to be one, and
+        // its size. The window in it was made above, by this thread.
         let registered =
             unsafe { RegisterRawInputDevices(&device, 1, size_of::<RAWINPUTDEVICE>() as u32) };
         if registered == 0 {
+            // SAFETY: as above.
             let error = unsafe { GetLastError() };
             log::warn!(
                 "{class}: Raw Input refused page {usage_page:#04X} usage {usage:#04X}, error {error}"
@@ -158,13 +173,17 @@ pub fn pump(
         return Err(PumpFailure::Registration(failed));
     }
 
+    // SAFETY: a plain C struct of integers and a window handle that may be null.
     let mut message: MSG = unsafe { std::mem::zeroed() };
     // Returns -1 on error, 0 on WM_QUIT, positive otherwise -- so `> 0` is the
     // only correct test, and `!= 0` would spin forever on an error.
+    // SAFETY: the pointer is to a live local that is written over; a null window
+    // asks for every message of this thread.
     while unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) } > 0 {
         if message.message == WM_INPUT {
             deliver(message.lParam as isize as HRAWINPUT, &on_report);
         }
+        // SAFETY: the message `GetMessageW` has just filled in.
         unsafe { DispatchMessageW(&message) };
     }
     Ok(())
@@ -172,7 +191,12 @@ pub fn pump(
 
 /// Nothing to do: `WM_INPUT` is taken from the message loop rather than from
 /// the procedure, so there is no state to keep between them.
+///
+/// # Safety
+///
+/// For Windows to call, with a message of a window of this class.
 unsafe extern "system" fn wndproc(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: the four arguments as Windows gave them to this procedure.
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
@@ -181,139 +205,252 @@ unsafe extern "system" fn wndproc(window: HWND, message: u32, w: WPARAM, l: LPAR
 /// A single message can carry several reports -- `dwCount` above one is a
 /// device that batched them -- and dropping the tail would quietly lose input
 /// under exactly the fast movement that produces batching.
-fn deliver(handle: HRAWINPUT, on_report: &impl Fn(PHIDP_PREPARSED_DATA, &[u8])) {
+fn deliver(handle: HRAWINPUT, on_report: &impl Fn(&Preparsed, &[u8])) {
     let header = size_of::<RAWINPUTHEADER>() as u32;
     let mut size = 0u32;
-    if unsafe { GetRawInputData(handle, RID_INPUT, std::ptr::null_mut(), &mut size, header) } != 0
-        || size == 0
-    {
+    // SAFETY: `handle` is the one a `WM_INPUT` of this thread carries, good
+    // until that message is dispatched, which is after this. A null buffer asks
+    // only for the size, which is written to a live local.
+    if unsafe { GetRawInputData(handle, RID_INPUT, std::ptr::null_mut(), &mut size, header) } != 0 {
         return;
     }
-    let mut buffer = vec![0u8; size as usize];
+    let mut buffer = Aligned::of(size);
+    // SAFETY: as above, with a buffer of at least the `size` bytes it is said
+    // to have, aligned as a `RAWINPUT` is.
     let read = unsafe {
         GetRawInputData(handle, RID_INPUT, buffer.as_mut_ptr().cast(), &mut size, header)
     };
-    if read != size {
+    // Where the reports begin, and so the least there is to read of a HID
+    // device's input, whose struct ends in an array of any length.
+    let start = offset_of!(RAWINPUT, data) + offset_of!(RAWHID, bRawData);
+    if read != size || (read as usize) < start {
         return;
     }
 
-    let raw = buffer.as_ptr() as *const RAWINPUT;
-    let hid = unsafe { &(*raw).data.hid };
-    let (count, stride) = (hid.dwCount as usize, hid.dwSizeHid as usize);
+    // Read through the pointer, field by field, and never borrowed whole: a
+    // short report's buffer ends before a `RAWINPUT` does, which has room for a
+    // mouse's.
+    let input = buffer.as_ptr().cast::<RAWINPUT>();
+    // SAFETY: the buffer is aligned for a `RAWINPUT` and `start` bytes of it
+    // were written, which the header is within.
+    let (kind, device) = unsafe { ((*input).header.dwType, (*input).header.hDevice) };
+    if kind != RIM_TYPEHID {
+        return;
+    }
+    // SAFETY: as above, for the two counts ahead of the reports. They are the
+    // union's field for a HID device, which `kind` says this is.
+    let (stride, count) =
+        unsafe { ((*input).data.hid.dwSizeHid as usize, (*input).data.hid.dwCount as usize) };
     if count == 0 || stride == 0 {
         return;
     }
 
-    let Some(preparsed) = preparsed_data(unsafe { (*raw).header.hDevice }) else {
+    let Some(preparsed) = preparsed(device) else {
         return;
     };
-    let data = preparsed.as_ptr() as PHIDP_PREPARSED_DATA;
-    let reports = hid.bRawData.as_ptr();
-    for index in 0..count {
-        let report = unsafe { std::slice::from_raw_parts(reports.add(index * stride), stride) };
-        on_report(data, report);
+    for report in hid::reports(&buffer.bytes()[..read as usize], start, stride, count) {
+        on_report(&preparsed, report);
     }
 }
 
-/// The device's parsed report descriptor, which Windows keeps for us.
-fn preparsed_data(device: *mut core::ffi::c_void) -> Option<Vec<u8>> {
+/// Bytes for Windows to write a struct of its own into, aligned for any that
+/// is asked for here: a vector of bytes promises an alignment of one.
+struct Aligned(Vec<u64>);
+
+const _: () = assert!(align_of::<RAWINPUT>() <= align_of::<u64>());
+
+impl Aligned {
+    /// At least `bytes` bytes, all zero.
+    fn of(bytes: u32) -> Self {
+        Self(vec![0; (bytes as usize).div_ceil(size_of::<u64>())])
+    }
+
+    fn as_ptr(&self) -> *const u64 {
+        self.0.as_ptr()
+    }
+
+    fn as_mut_ptr(&mut self) -> *mut u64 {
+        self.0.as_mut_ptr()
+    }
+
+    fn bytes(&self) -> &[u8] {
+        // SAFETY: the vector's own memory, every byte of it set and borrowed as
+        // long as `self` is; a byte has no alignment to keep and no value that
+        // is not one.
+        unsafe { std::slice::from_raw_parts(self.0.as_ptr().cast(), size_of_val(&self.0[..])) }
+    }
+}
+
+/// A device's report descriptor as Windows keeps it, parsed: what each `HidP_*`
+/// question is asked against.
+///
+/// A type of its own, so that those can be asked only of what
+/// `RIDI_PREPARSEDDATA` gave. They were safe functions that took the address as
+/// a number, any number.
+pub struct Preparsed(Aligned);
+
+/// The parsed report descriptor of a device, which can be asked about its
+/// usages before any report has arrived.
+pub fn preparsed(device: HANDLE) -> Option<Preparsed> {
     let mut size = 0u32;
+    // SAFETY: a null buffer asks only for the size, which is written to a live
+    // local. A device that has gone is an error and no fault.
     unsafe { GetRawInputDeviceInfoW(device, RIDI_PREPARSEDDATA, std::ptr::null_mut(), &mut size) };
     if size == 0 {
         return None;
     }
-    let mut buffer = vec![0u8; size as usize];
+    let mut buffer = Aligned::of(size);
+    // SAFETY: a buffer of at least the `size` bytes it is said to have.
     let read = unsafe {
         GetRawInputDeviceInfoW(device, RIDI_PREPARSEDDATA, buffer.as_mut_ptr().cast(), &mut size)
     };
     // The bytes written, or -1 as a `u32` when the buffer was short.
-    if read == u32::MAX || read == 0 { None } else { Some(buffer) }
+    if read == u32::MAX || read == 0 { None } else { Some(Preparsed(buffer)) }
 }
 
-/// The raw value of a usage in this report, if the device carries it.
-pub fn value(
-    data: PHIDP_PREPARSED_DATA,
-    report: &[u8],
-    usage_page: u16,
-    usage: u16,
-) -> Option<i32> {
-    let mut out = 0u32;
-    let status = unsafe {
-        HidP_GetUsageValue(
-            HidP_Input,
-            usage_page,
-            0,
-            usage,
-            &mut out,
-            data,
-            report.as_ptr() as *mut u8,
-            report.len() as u32,
-        )
-    };
-    (status == HIDP_STATUS_SUCCESS).then_some(out as i32)
-}
-
-/// Whether a button usage is asserted in this report.
-///
-/// `HidP_GetUsages` fills the usages that are ON, so one the device has but is
-/// not asserting comes back absent. `None` is "this call failed", not "up".
-pub fn button(
-    data: PHIDP_PREPARSED_DATA,
-    report: &[u8],
-    usage_page: u16,
-    usage: u16,
-) -> Option<bool> {
-    Some(pressed(data, report, usage_page)?.contains(&usage))
-}
-
-/// Every button usage asserted in this report, for a caller that wants them
-/// all rather than asking one at a time.
-pub fn pressed(data: PHIDP_PREPARSED_DATA, report: &[u8], usage_page: u16) -> Option<Vec<u16>> {
-    // Thirty-two is past any puck's button count and costs a third of a cache
-    // line; a device with more simply has its extras ignored rather than
-    // overflowing anything.
-    let mut list = [0u16; 32];
-    let mut length = list.len() as u32;
-    let status = unsafe {
-        HidP_GetUsages(
-            HidP_Input,
-            usage_page,
-            0,
-            list.as_mut_ptr(),
-            &mut length,
-            data,
-            report.as_ptr() as *mut u8,
-            report.len() as u32,
-        )
-    };
-    (status == HIDP_STATUS_SUCCESS).then(|| list[..length as usize].to_vec())
-}
-
-/// The logical range the device declares for a usage.
-///
-/// Read rather than assumed: a tablet reporting 0..8191 and one reporting
-/// 0..1023 are both ordinary, and assuming either would give the other eight
-/// times the pressure or an eighth of it.
-pub fn range(data: PHIDP_PREPARSED_DATA, usage_page: u16, usage: u16) -> Option<(i32, i32)> {
-    let mut count = 0u16;
-    // The count first, from a null buffer: the caps array is per device, and a
-    // fixed guess would either truncate a rich device or waste a page on a
-    // plain one.
-    unsafe { HidP_GetValueCaps(HidP_Input, std::ptr::null_mut(), &mut count, data) };
-    if count == 0 {
-        return None;
+impl Preparsed {
+    fn data(&self) -> PHIDP_PREPARSED_DATA {
+        self.0.as_ptr() as PHIDP_PREPARSED_DATA
     }
-    let mut caps: Vec<HIDP_VALUE_CAPS> = vec![unsafe { std::mem::zeroed() }; count as usize];
-    let status = unsafe { HidP_GetValueCaps(HidP_Input, caps.as_mut_ptr(), &mut count, data) };
-    if status != HIDP_STATUS_SUCCESS {
-        return None;
+
+    /// The value of a usage in this report, if the device carries it, with its
+    /// sign where the device declares a range that goes below nothing.
+    ///
+    /// **`HidP_GetUsageValue` does not sign extend**: see [`hid::signed`].
+    pub fn value(&self, report: &[u8], usage_page: u16, usage: u16) -> Option<i32> {
+        let mut out = 0u32;
+        // SAFETY: the data is what `RIDI_PREPARSEDDATA` gave, alive in `self`.
+        // The report is read and not written, and is as long as it is said to
+        // be: one of another length than the device's is refused by its status.
+        let status = unsafe {
+            HidP_GetUsageValue(
+                HidP_Input,
+                usage_page,
+                0,
+                usage,
+                &mut out,
+                self.data(),
+                report.as_ptr().cast_mut(),
+                report.len() as u32,
+            )
+        };
+        if status != HIDP_STATUS_SUCCESS {
+            return None;
+        }
+        Some(match self.caps(usage_page, usage) {
+            Some(caps) if caps.LogicalMin < 0 => hid::signed(out, caps.BitSize),
+            _ => out as i32,
+        })
     }
-    caps[..count as usize].iter().find_map(|cap| {
-        let matches = cap.UsagePage == usage_page
-            && !cap.IsRange
-            && unsafe { cap.Anonymous.NotRange.Usage } == usage;
-        matches.then_some((cap.LogicalMin, cap.LogicalMax))
-    })
+
+    /// Whether a button usage is asserted in this report.
+    ///
+    /// `HidP_GetUsages` fills the usages that are ON, so one the device has but
+    /// is not asserting comes back absent. `None` is "this call failed", not
+    /// "up".
+    pub fn button(&self, report: &[u8], usage_page: u16, usage: u16) -> Option<bool> {
+        Some(self.pressed(report, usage_page)?.contains(&usage))
+    }
+
+    /// Every button usage asserted in this report, for a caller that wants them
+    /// all rather than asking one at a time.
+    pub fn pressed(&self, report: &[u8], usage_page: u16) -> Option<Vec<u16>> {
+        // Thirty-two is past any puck's button count; for a device with more
+        // down at once the call fails, and overflows nothing.
+        let mut list = [0u16; 32];
+        let mut length = list.len() as u32;
+        // SAFETY: as in `value`; and the list has the room `length` says.
+        let status = unsafe {
+            HidP_GetUsages(
+                HidP_Input,
+                usage_page,
+                0,
+                list.as_mut_ptr(),
+                &mut length,
+                self.data(),
+                report.as_ptr().cast_mut(),
+                report.len() as u32,
+            )
+        };
+        (status == HIDP_STATUS_SUCCESS).then(|| list[..length as usize].to_vec())
+    }
+
+    /// The logical range the device declares for a usage.
+    ///
+    /// Read rather than assumed: a tablet reporting 0..8191 and one reporting
+    /// 0..1023 are both ordinary, and assuming either would give the other eight
+    /// times the pressure or an eighth of it.
+    pub fn range(&self, usage_page: u16, usage: u16) -> Option<(i32, i32)> {
+        self.caps(usage_page, usage).map(|caps| (caps.LogicalMin, caps.LogicalMax))
+    }
+
+    /// What the device declares of a value usage.
+    fn caps(&self, usage_page: u16, usage: u16) -> Option<HIDP_VALUE_CAPS> {
+        let mut count = 0u16;
+        // The count first, from a null buffer: the caps array is per device, and
+        // a fixed guess would either truncate a rich device or waste a page on a
+        // plain one.
+        // SAFETY: the data is what `RIDI_PREPARSEDDATA` gave, alive in `self`.
+        // An array said to have no room is not written to, null or not.
+        unsafe { HidP_GetValueCaps(HidP_Input, std::ptr::null_mut(), &mut count, self.data()) };
+        if count == 0 {
+            return None;
+        }
+        // SAFETY: a plain C struct of integers and booleans; zero is each one's
+        // nought or `false`.
+        let mut caps: Vec<HIDP_VALUE_CAPS> = vec![unsafe { std::mem::zeroed() }; count as usize];
+        // SAFETY: as above, with an array of the `count` it is said to have.
+        let status =
+            unsafe { HidP_GetValueCaps(HidP_Input, caps.as_mut_ptr(), &mut count, self.data()) };
+        if status != HIDP_STATUS_SUCCESS {
+            return None;
+        }
+        caps[..count as usize]
+            .iter()
+            .find(|cap| {
+                cap.UsagePage == usage_page
+                    && !cap.IsRange
+                    // SAFETY: both fields of the union are integers alone, so
+                    // any bits are a value; `IsRange` says it is this one.
+                    && unsafe { cap.Anonymous.NotRange.Usage } == usage
+            })
+            .copied()
+    }
+
+    /// Whether the device declares a button usage at all, whatever its state.
+    ///
+    /// [`Self::button`] answers for one report; this answers for the device,
+    /// which is what a panel that says "eraser" before the pen has been turned
+    /// over needs.
+    pub fn has_button(&self, usage_page: u16, usage: u16) -> bool {
+        let mut count = 0u16;
+        // SAFETY: as the first call of `caps`.
+        unsafe { HidP_GetButtonCaps(HidP_Input, std::ptr::null_mut(), &mut count, self.data()) };
+        if count == 0 {
+            return false;
+        }
+        // SAFETY: as in `caps`: integers and booleans.
+        let mut caps: Vec<HIDP_BUTTON_CAPS> = vec![unsafe { std::mem::zeroed() }; count as usize];
+        // SAFETY: as the second call of `caps`.
+        let status =
+            unsafe { HidP_GetButtonCaps(HidP_Input, caps.as_mut_ptr(), &mut count, self.data()) };
+        if status != HIDP_STATUS_SUCCESS {
+            return false;
+        }
+        caps[..count as usize].iter().any(|cap| {
+            cap.UsagePage == usage_page
+                && if cap.IsRange {
+                    // SAFETY: integers alone in either field of the union, and
+                    // `IsRange` says it is this one.
+                    let range = unsafe { cap.Anonymous.Range };
+                    (range.UsageMin..=range.UsageMax).contains(&usage)
+                } else {
+                    // SAFETY: the same, and it is the other.
+                    let single = unsafe { cap.Anonymous.NotRange.Usage };
+                    single == usage
+                }
+        })
+    }
 }
 
 /// One HID device Windows knows about, as Raw Input describes it.
@@ -340,12 +477,17 @@ pub struct HidDevice {
 pub fn devices() -> Vec<HidDevice> {
     let mut count = 0u32;
     let size = size_of::<RAWINPUTDEVICELIST>() as u32;
+    // SAFETY: a null list asks only for the count, which is written to a live
+    // local; the size is that of the struct the list is of.
     if unsafe { GetRawInputDeviceList(std::ptr::null_mut(), &mut count, size) } == u32::MAX
         || count == 0
     {
         return Vec::new();
     }
+    // SAFETY: a plain C struct of a handle that may be null and an integer.
     let mut list: Vec<RAWINPUTDEVICELIST> = vec![unsafe { std::mem::zeroed() }; count as usize];
+    // SAFETY: as above, with room for the `count` it is said to have. A device
+    // plugged in since makes it fail and write nothing past that.
     let got = unsafe { GetRawInputDeviceList(list.as_mut_ptr(), &mut count, size) };
     if got == u32::MAX {
         return Vec::new();
@@ -355,9 +497,12 @@ pub fn devices() -> Vec<HidDevice> {
     list.into_iter()
         .filter(|entry| entry.dwType == RIM_TYPEHID)
         .filter_map(|entry| {
+            // SAFETY: a plain C struct of integers, and a union of such.
             let mut info: RID_DEVICE_INFO = unsafe { std::mem::zeroed() };
             info.cbSize = size_of::<RID_DEVICE_INFO>() as u32;
             let mut size = info.cbSize;
+            // SAFETY: the pointer is to a live struct of the `size` it is said
+            // to have, which `cbSize` in it says too.
             let read = unsafe {
                 GetRawInputDeviceInfoW(
                     entry.hDevice,
@@ -369,6 +514,8 @@ pub fn devices() -> Vec<HidDevice> {
             if read == u32::MAX || info.dwType != RIM_TYPEHID {
                 return None;
             }
+            // SAFETY: integers alone in every field of the union, and `dwType`
+            // says it is this one.
             let hid = unsafe { info.Anonymous.hid };
             Some(HidDevice {
                 handle: entry.hDevice,
@@ -385,11 +532,14 @@ pub fn devices() -> Vec<HidDevice> {
 /// The device interface path, or an empty string when Windows will not say.
 fn device_name(device: HANDLE) -> String {
     let mut length = 0u32;
+    // SAFETY: a null buffer asks only for the length, in characters, which is
+    // written to a live local.
     unsafe { GetRawInputDeviceInfoW(device, RIDI_DEVICENAME, std::ptr::null_mut(), &mut length) };
     if length == 0 {
         return String::new();
     }
     let mut buffer: Vec<u16> = vec![0; length as usize];
+    // SAFETY: a buffer of the `length` characters it is said to have.
     let read = unsafe {
         GetRawInputDeviceInfoW(device, RIDI_DEVICENAME, buffer.as_mut_ptr().cast(), &mut length)
     };
@@ -398,37 +548,4 @@ fn device_name(device: HANDLE) -> String {
     }
     let end = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..end])
-}
-
-/// The preparsed report descriptor of a device, for asking about its usages
-/// before any report has arrived.
-pub fn preparsed(device: HANDLE) -> Option<Vec<u8>> {
-    preparsed_data(device)
-}
-
-/// Whether the device declares a button usage at all, whatever its state.
-///
-/// [`button`] answers for one report; this answers for the device, which is
-/// what a panel that says "eraser" before the pen has been turned over needs.
-pub fn has_button(data: PHIDP_PREPARSED_DATA, usage_page: u16, usage: u16) -> bool {
-    let mut count = 0u16;
-    unsafe { HidP_GetButtonCaps(HidP_Input, std::ptr::null_mut(), &mut count, data) };
-    if count == 0 {
-        return false;
-    }
-    let mut caps: Vec<HIDP_BUTTON_CAPS> = vec![unsafe { std::mem::zeroed() }; count as usize];
-    let status = unsafe { HidP_GetButtonCaps(HidP_Input, caps.as_mut_ptr(), &mut count, data) };
-    if status != HIDP_STATUS_SUCCESS {
-        return false;
-    }
-    caps[..count as usize].iter().any(|cap| {
-        cap.UsagePage == usage_page
-            && if cap.IsRange {
-                let range = unsafe { cap.Anonymous.Range };
-                (range.UsageMin..=range.UsageMax).contains(&usage)
-            } else {
-                let single = unsafe { cap.Anonymous.NotRange.Usage };
-                single == usage
-            }
-    })
 }

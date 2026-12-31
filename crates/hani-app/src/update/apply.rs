@@ -440,6 +440,8 @@ fn directory_is_safe(directory: &Path) -> Result<(), Refusal> {
         }
         // Someone else's directory is not ours to write in, whatever the bits
         // say about us.
+        // SAFETY: `getuid` takes nothing, cannot fail and touches no memory of
+        // ours; it is declared below as the C library has it.
         let uid = unsafe { libc_getuid() };
         if !cfg!(target_os = "macos") && metadata.uid() != uid {
             return Err(Refusal::CannotReplace(format!(
