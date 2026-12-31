@@ -28,9 +28,6 @@ use std::path::{Path, PathBuf};
 
 use crate::paths::Places;
 
-/// The settings' file, whose one line is `datadir`.
-pub(crate) const FILE: &str = "slicer.conf";
-
 /// OrcaSlicer's flatpak app ids, current first.
 ///
 /// `io.github.softfever.OrcaSlicer` is the pre-2.3.2 id. It is gone from
@@ -380,27 +377,16 @@ fn discover(roots: &[PathBuf]) -> Vec<PathBuf> {
     found.into_iter().map(|(_, path)| path).collect()
 }
 
-/// An explicit datadir, for an installation nothing here can find.
-///
-/// The escape hatch that makes the rest of this safe to be wrong about: a
-/// packaging format or a fork that no probe here knows is one line in
-/// `slicer.conf`, rather than a bug report and a wait for a release.
-fn configured_datadir(places: &Places) -> Option<PathBuf> {
-    let path = places.config_file(FILE)?;
-    let text = std::fs::read_to_string(path).ok()?;
-    crate::paths::entries(&text)
-        .find(|(key, _)| *key == "datadir")
-        .map(|(_, value)| PathBuf::from(value))
-        .filter(|path| path.is_absolute() && path.is_dir())
-}
-
 /// The preset directory to read, if there is one.
 ///
-/// In order: what the user wrote down, then the conventional location for the
-/// binary we would actually launch, then anything that looks like one anywhere.
-fn datadir(places: &Places) -> Option<PathBuf> {
-    if let Some(configured) = configured_datadir(places) {
-        return Some(configured);
+/// In order: the folder that is `kept` (`settings::SLICER_PRESETS`), if it is
+/// there, then the conventional location for the binary we would actually
+/// launch, then anything that looks like one anywhere. The first makes the
+/// rest safe to be wrong about: for a packaging format or a fork that no probe
+/// here knows, a person types the folder in *Presets*.
+fn datadir(places: &Places, kept: Option<&Path>) -> Option<PathBuf> {
+    if let Some(kept) = kept.filter(|kept| kept.is_dir()) {
+        return Some(kept.to_path_buf());
     }
     let roots = places.slicer_roots();
     let conventional = roots.datadir_for(find(places).as_deref());
@@ -542,8 +528,8 @@ fn printable_area(
 /// makes Orca invent a project-custom preset named after the file and write
 /// *that* name into its config, so the last-selected machine can be a preset
 /// that exists nowhere on disk.
-pub(crate) fn plate_centre(places: &Places) -> Option<(f32, f32)> {
-    let datadir = datadir(places)?;
+pub(crate) fn plate_centre(places: &Places, kept: Option<&Path>) -> Option<(f32, f32)> {
+    let datadir = datadir(places, kept)?;
     let conf = std::fs::read_to_string(conf_path(&datadir)?).ok()?;
     let machine = active_machine(&conf)?;
     let area = printable_area(&machine_presets(&datadir), &machine)?;
@@ -740,9 +726,10 @@ fn sibling_machines(
 /// falls back to the minimal settings: worse binding, but never a wrong one.
 fn project_settings(
     places: &Places,
+    kept: Option<&Path>,
     slots: usize,
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
-    let datadir = datadir(places)?;
+    let datadir = datadir(places, kept)?;
     let conf = std::fs::read_to_string(conf_path(&datadir)?).ok()?;
     let machine = active_machine(&conf)?;
 
@@ -803,9 +790,10 @@ fn project_settings(
 /// the user the preset's colours rather than the ones their sculpt declares.
 pub(crate) fn project_settings_body(
     places: &Places,
+    kept: Option<&Path>,
     palette: &crate::palette::Palette,
 ) -> Option<String> {
-    let mut config = project_settings(places, palette.slots.len())?;
+    let mut config = project_settings(places, kept, palette.slots.len())?;
     let filaments = palette.as_filaments();
     config.insert("filament_colour".into(), filaments.colours.into());
     config.insert("filament_type".into(), filaments.materials.into());

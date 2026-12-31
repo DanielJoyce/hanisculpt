@@ -86,7 +86,6 @@ mod ui;
 mod update;
 mod viewport;
 mod web;
-mod welcome;
 
 use app::Hani;
 

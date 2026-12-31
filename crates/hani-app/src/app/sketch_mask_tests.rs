@@ -39,7 +39,7 @@ fn mask_armed(shape: Option<Shape>) -> Hani {
     update(&mut app, Message::ToolChanged(Tool::Mask));
     assert_eq!(app.tool, Tool::Mask, "the mask was not taken up");
     update(&mut app, Message::Sketch(SketchMessage::MaskShape(shape)));
-    assert_eq!(app.sketch.settings.mask_shape, shape, "the shape was not chosen");
+    assert_eq!(app.sketch_settings().mask_shape, shape, "the shape was not chosen");
     app
 }
 
@@ -420,7 +420,7 @@ fn a_closed_shape_masks_to_the_depth_the_cut_stops_at() {
 fn a_new_document_s_closed_mask_goes_right_through() {
     let ring = ring_round_the_middle();
     let mut app = mask_straight_on(Some(Shape::Freehand));
-    assert!(app.sketch.settings.mask_through, "Through is not on in a new document");
+    assert!(app.sketch_settings().mask_through, "Through is not on in a new document");
     drawn_and_released(&mut app, &ring);
     assert!(app.status.contains("all the way through"), "{}", app.status);
     assert_eq!(protection(&app, Vec3::new(0.0, 0.0, -29.0)), 255, "the far side behind");
@@ -923,49 +923,12 @@ fn a_wide_feather_leaves_the_wall_behind_a_closed_shape_free() {
     }
 }
 
-// --- kept -----------------------------------------------------------------
-
-/// **The mask's settings are kept and read back**, nonsense reads as the
-/// default, and the cut's are untouched by the mask's controls.
+/// The mask's Flip is its own, and not the cut's.
 #[test]
-fn the_mask_s_settings_are_kept_beside_the_cut_s() {
-    use super::sketching::SketchSettings;
-    let default = SketchSettings::default();
-    for text in ["mask_shape = spiral\nmask_edit = maybe\nmask_through = 2\n", "mask_shape =\n"] {
-        assert_eq!(SketchSettings::from_setting(text), default, "{text:?}");
-    }
-    let read = SketchSettings::from_setting("mask_shape = curve\nmask_shape = brush\n");
-    assert_eq!(read.mask_shape, None, "brush did not read as Brush");
-    for shape in std::iter::once(None).chain(Shape::ALL.map(Some)) {
-        for bits in 0..4_u8 {
-            let settings = SketchSettings {
-                mask_shape: shape,
-                mask_edit: bits & 1 != 0,
-                mask_through: bits & 2 != 0,
-                ..default
-            };
-            assert_eq!(SketchSettings::from_setting(&settings.setting()), settings);
-        }
-    }
-
+fn the_mask_s_flip_leaves_the_cut_s() {
     let mut app = mask_armed(Some(Shape::Polyline));
-    let cut = app.sketch.settings;
-    update(&mut app, Message::Sketch(SketchMessage::MaskEdit(true)));
-    // Off, since it is on by default: a change, for the cut's to be
-    // compared across.
-    update(&mut app, Message::Sketch(SketchMessage::MaskThrough(false)));
     update(&mut app, Message::Sketch(SketchMessage::MaskFlip(true)));
-    let now = app.sketch.settings;
-    assert_eq!(
-        (now.cut_shape, now.cut_edit, now.cut_through, now.part_edit),
-        (cut.cut_shape, cut.cut_edit, cut.cut_through, cut.part_edit),
-        "the mask's controls changed the cut's settings"
-    );
-    assert!(!app.sketch.flip, "the mask's Flip flipped the cut");
-    assert_eq!(
-        (now.mask_shape, now.mask_edit, now.mask_through),
-        (Some(Shape::Polyline), true, false)
-    );
+    assert!(app.sketch.mask_flip && !app.sketch.flip);
 }
 
 // --- the bar --------------------------------------------------------------

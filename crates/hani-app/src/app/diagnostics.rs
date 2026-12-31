@@ -100,7 +100,7 @@ impl Hani {
             build_number()
                 .map_or_else(|| "none (not a release build)".to_string(), |n| n.to_string())
         );
-        let _ = writeln!(out, "updates: {}", crate::update::outcome_line(&self.update_settings));
+        let _ = writeln!(out, "updates: {}", crate::update::outcome_line(&self.update_settings()));
         // **The update history, verbatim, and this is the route by which a
         // failed update reaches a maintainer at all.** A Windows release build
         // has no console, so before the journal existed a refused install left

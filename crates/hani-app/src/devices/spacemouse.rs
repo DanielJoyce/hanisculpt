@@ -45,6 +45,11 @@ use web_time::Instant;
 use glam::Vec2;
 
 use crate::camera::OrbitCamera;
+use crate::settings::{
+    PUCK_BUTTON_1, PUCK_BUTTON_2, PUCK_DEADZONE, PUCK_MODE, PUCK_ORBIT_AZ, PUCK_ORBIT_POLAR,
+    PUCK_ORBIT_SPEED, PUCK_PAN_SPEED, PUCK_PAN_X, PUCK_PAN_Y, PUCK_ROLL, PUCK_STILL_AFTER,
+    PUCK_ZOOM, PUCK_ZOOM_SPEED, Setting, Settings, Value, by_its_word,
+};
 use crate::ui::Spec;
 
 /// The puck's six raw axes, in the order the kernel reports them.
@@ -91,10 +96,6 @@ impl Axis {
             Axis::Rz => "Twist",
         }
     }
-
-    fn parse(text: &str) -> Option<Axis> {
-        Axis::ALL.into_iter().find(|axis| axis.key() == text)
-    }
 }
 
 /// A camera movement an axis can be bound to.
@@ -117,17 +118,6 @@ impl Action {
         Action::OrbitPolar,
         Action::Roll,
     ];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Action::PanX => "pan_x",
-            Action::PanY => "pan_y",
-            Action::Zoom => "zoom",
-            Action::OrbitAz => "orbit_az",
-            Action::OrbitPolar => "orbit_polar",
-            Action::Roll => "roll",
-        }
-    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -183,10 +173,6 @@ impl ButtonAction {
             ButtonAction::ToggleSymmetry => "Toggle symmetry",
         }
     }
-
-    fn parse(text: &str) -> Option<ButtonAction> {
-        ButtonAction::ALL.into_iter().find(|action| action.key() == text)
-    }
 }
 
 impl std::fmt::Display for Axis {
@@ -225,6 +211,16 @@ pub enum Mode {
 }
 
 impl Mode {
+    const ALL: [Mode; 2] = [Mode::Object, Mode::Camera];
+
+    /// The word in the settings file.
+    fn key(self) -> &'static str {
+        match self {
+            Mode::Object => "object",
+            Mode::Camera => "camera",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Mode::Object => "Object",
@@ -246,12 +242,20 @@ pub const BUTTON_COUNT: usize = 2;
 
 /// What the puck's numbers can be, whether set in Preferences or read from
 /// the file: the counts an axis is still under, how long with no event makes
-/// it let go, and each speed as a multiple of its default, which is how it is
-/// shown, 6e-7 being a number nobody can reason about. The time goes by tens, a
+/// it let go, and each speed as a multiple of the one it comes at, 6e-7 being
+/// a number nobody can reason about. The time goes by tens, a
 /// millisecond of it being nothing a hand can tell.
 pub const DEADZONE_SPEC: Spec = Spec::whole(0.0..=120.0);
 pub const STALE_SPEC: Spec = Spec::whole(20.0..=1000.0).step(10.0, 0).unit(" ms");
 pub const SPEED_SPEC: Spec = Spec::times(0.1..=5.0);
+
+/// How fast it pans at a speed of one: the fraction of the view height per
+/// axis unit per millisecond.
+const PAN_SENS: f32 = 6.0e-7;
+/// How fast it zooms: the natural log of the factor.
+const ZOOM_SENS: f32 = 7.0e-7;
+/// How fast it turns the view: radians.
+const ORBIT_SENS: f32 = 2.2e-6;
 
 /// Everything tunable about the puck.
 ///
@@ -264,12 +268,12 @@ pub struct Config {
     /// Ignore any axis whose magnitude is below this. The cap does not sit
     /// perfectly still and its rest reading wanders by a few counts.
     pub deadzone: f32,
-    /// Fraction of the view height per axis unit per millisecond.
-    pub pan_sens: f32,
-    /// Natural log of the zoom factor per axis unit per millisecond.
-    pub zoom_sens: f32,
-    /// Radians per axis unit per millisecond.
-    pub orbit_sens: f32,
+    /// Over [`PAN_SENS`].
+    pub pan_speed: f32,
+    /// Over [`ZOOM_SENS`].
+    pub zoom_speed: f32,
+    /// Over [`ORBIT_SENS`].
+    pub orbit_speed: f32,
     /// Treat the puck as centred after this long with no event. See the module
     /// documentation: this is not a nicety, it is what stops the last
     /// deflection steering forever.
@@ -281,40 +285,15 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let bind = |source, invert| AxisBinding { source, invert };
         Self {
-            mode: Mode::Object,
-            deadzone: 24.0,
-            pan_sens: 6.0e-7,
-            zoom_sens: 7.0e-7,
-            orbit_sens: 2.2e-6,
-            stale_ms: 120,
-            // Which axis drives what is SindriCAD's map, verbatim. The invert
-            // flags are NOT: every one of them is the opposite of SindriCAD's,
-            // and deliberately so.
-            //
-            // SindriCAD drives `camera-controls`, whose `truck` and `tumble`
-            // move the camera and leave it to the caller to negate for
-            // object-style motion, which is what its `modeSign` is for.
-            // `OrbitCamera` already bakes that negation in, because a mouse
-            // drag has to carry the model with the cursor. Porting the sign
-            // convention verbatim on top of that double-negates, and every
-            // axis comes out backwards on the real device.
-            //
-            // These are a starting point to tune from, not a finished answer:
-            // the two conventions differ per axis rather than uniformly, so
-            // the flags below will not all be right. Flip them in the
-            // settings panel, then the file at `Config::path` is what
-            // should be pasted back in here to lock the defaults in.
-            bind: [
-                bind(Axis::Tx, true),  // pan x
-                bind(Axis::Tz, true),  // pan y
-                bind(Axis::Ty, true),  // zoom
-                bind(Axis::Rz, false), // orbit azimuth
-                bind(Axis::Rx, true),  // orbit polar
-                bind(Axis::Ry, true),  // roll
-            ],
-            buttons: [ButtonAction::Undo, ButtonAction::Redo],
+            mode: *PUCK_MODE.default(),
+            deadzone: *PUCK_DEADZONE.default(),
+            pan_speed: *PUCK_PAN_SPEED.default(),
+            zoom_speed: *PUCK_ZOOM_SPEED.default(),
+            orbit_speed: *PUCK_ORBIT_SPEED.default(),
+            stale_ms: *PUCK_STILL_AFTER.default() as u64,
+            bind: Action::ALL.map(|action| *action.setting().default()),
+            buttons: BUTTONS.map(|button| *button.default()),
         }
     }
 }
@@ -380,12 +359,13 @@ impl Config {
 
         let (pan_x, pan_y) = (self.value(Action::PanX, motion), self.value(Action::PanY, motion));
         if pan_x != 0.0 || pan_y != 0.0 {
-            // pan_sens is a fraction of the view height, and `pan` takes
+            // PAN_SENS is a fraction of the view height, and `pan` takes
             // pixels over that same height, so the two cancel and the puck
             // moves the view by a constant fraction of what is on screen at
             // any zoom. Fixed world unit steps are exactly what made
             // SindriCAD's puck feel a hundred times too fast at mm scale.
-            let fraction = Vec2::new(pan_x, pan_y) * (self.pan_sens * elapsed_ms * sign);
+            let fraction =
+                Vec2::new(pan_x, pan_y) * (PAN_SENS * self.pan_speed * elapsed_ms * sign);
             camera.pan(fraction * viewport_height, viewport_height);
             moved = true;
         }
@@ -395,21 +375,21 @@ impl Config {
         // positive axis zooms in, matching the wheel.
         let zoom = self.value(Action::Zoom, motion);
         if zoom != 0.0 {
-            camera.zoom_by((-zoom * self.zoom_sens * elapsed_ms).exp());
+            camera.zoom_by((-zoom * ZOOM_SENS * self.zoom_speed * elapsed_ms).exp());
             moved = true;
         }
 
+        let orbit = ORBIT_SENS * self.orbit_speed;
         let azimuth = self.value(Action::OrbitAz, motion);
         let polar = self.value(Action::OrbitPolar, motion);
         if azimuth != 0.0 || polar != 0.0 {
-            camera.orbit_radians(Vec2::new(azimuth, polar) * (self.orbit_sens * elapsed_ms * sign));
+            camera.orbit_radians(Vec2::new(azimuth, polar) * (orbit * elapsed_ms * sign));
             moved = true;
         }
 
         let roll = self.value(Action::Roll, motion);
         if roll != 0.0 {
-            camera.roll =
-                crate::camera::wrap_angle(camera.roll + roll * self.orbit_sens * elapsed_ms * sign);
+            camera.roll = crate::camera::wrap_angle(camera.roll + roll * orbit * elapsed_ms * sign);
             moved = true;
         }
 
@@ -640,7 +620,7 @@ pub struct SpaceMouse {
 
 impl SpaceMouse {
     /// The scanner started, with the default settings: the application
-    /// reads what is kept from its places when it is built (`Config::load`).
+    /// reads what is kept from its places when it is built (`Config::of`).
     pub fn start() -> Self {
         let shared = Arc::new(Shared::new());
         backend::spawn(Arc::clone(&shared));
@@ -769,134 +749,85 @@ pub fn report() -> String {
     backend::report()
 }
 
-// --- configuration file ----------------------------------------------------
+// --- what is kept ------------------------------------------------------------
+
+by_its_word!(Mode, ButtonAction);
+
+/// The axis by its name, with a `-` before it where it is inverted.
+impl Value for AxisBinding {
+    type Range = ();
+
+    fn parsed(text: &str) -> Option<Self> {
+        let (invert, name) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest.trim_start()),
+            None => (false, text),
+        };
+        let source = Axis::ALL.into_iter().find(|axis| axis.key() == name)?;
+        Some(Self { source, invert })
+    }
+
+    fn written(&self) -> String {
+        format!("{}{}", if self.invert { "-" } else { "" }, self.source.key())
+    }
+
+    fn held(self, (): &Self::Range) -> Self {
+        self
+    }
+
+    #[cfg(test)]
+    fn ends((): &Self::Range) -> Option<(f32, f32)> {
+        None
+    }
+}
+
+/// The setting of each button, the first first.
+const BUTTONS: [&Setting<ButtonAction>; BUTTON_COUNT] = [&PUCK_BUTTON_1, &PUCK_BUTTON_2];
+
+impl Action {
+    /// The setting of which axis drives it.
+    fn setting(self) -> &'static Setting<AxisBinding> {
+        match self {
+            Action::PanX => &PUCK_PAN_X,
+            Action::PanY => &PUCK_PAN_Y,
+            Action::Zoom => &PUCK_ZOOM,
+            Action::OrbitAz => &PUCK_ORBIT_AZ,
+            Action::OrbitPolar => &PUCK_ORBIT_POLAR,
+            Action::Roll => &PUCK_ROLL,
+        }
+    }
+}
 
 impl Config {
-    /// Where the puck's settings live, in `places`.
-    pub fn path(places: &crate::paths::Places) -> Option<std::path::PathBuf> {
-        places.config_file("spacemouse.conf")
-    }
-
-    /// Read the settings, falling back to the defaults for anything missing or
-    /// unparseable.
-    ///
-    /// A broken config file must never stop the application starting, and must
-    /// never leave an action unbound: an unbound action would be a hole in the
-    /// motion loop rather than a setting.
-    pub fn load(places: &crate::paths::Places) -> Config {
-        let Some(path) = Self::path(places) else {
-            return Config::default();
-        };
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return Config::default();
-        };
-        let mut config = Config::default();
-        config.merge(&text);
-        config
-    }
-
-    fn merge(&mut self, text: &str) {
-        let usual = Config::default();
-        for (key, value) in crate::paths::entries(text) {
-            // An unknown key or an unparseable value leaves the default in
-            // place rather than failing the whole file, so a config written by
-            // a newer version still mostly works.
-            match key {
-                "mode" => match value {
-                    "object" => self.mode = Mode::Object,
-                    "camera" => self.mode = Mode::Camera,
-                    _ => {}
-                },
-                "deadzone" => {
-                    if let Ok(parsed) = value.parse::<f32>()
-                        && parsed.is_finite()
-                    {
-                        self.deadzone = DEADZONE_SPEC.held(parsed);
-                    }
-                }
-                "pan_sens" => set_speed(&mut self.pan_sens, usual.pan_sens, value),
-                "zoom_sens" => set_speed(&mut self.zoom_sens, usual.zoom_sens, value),
-                "orbit_sens" => set_speed(&mut self.orbit_sens, usual.orbit_sens, value),
-                "stale_ms" => {
-                    if let Ok(parsed) = value.parse::<u64>() {
-                        self.stale_ms = STALE_SPEC.held(parsed as f32) as u64;
-                    }
-                }
-                _ => {
-                    if let (Some(action), Some(binding)) =
-                        (Action::ALL.into_iter().find(|a| a.key() == key), parse_binding(value))
-                    {
-                        self.set_binding(action, binding);
-                    } else if let (Some(index), Some(action)) =
-                        (button_index(key), ButtonAction::parse(value))
-                    {
-                        self.buttons[index] = action;
-                    }
-                }
-            }
+    /// What `settings` say of the puck.
+    pub fn of(settings: &Settings) -> Self {
+        Self {
+            mode: settings.get(&PUCK_MODE),
+            deadzone: settings.get(&PUCK_DEADZONE),
+            pan_speed: settings.get(&PUCK_PAN_SPEED),
+            zoom_speed: settings.get(&PUCK_ZOOM_SPEED),
+            orbit_speed: settings.get(&PUCK_ORBIT_SPEED),
+            stale_ms: settings.get(&PUCK_STILL_AFTER) as u64,
+            bind: Action::ALL.map(|action| settings.get(action.setting())),
+            buttons: BUTTONS.map(|button| settings.get(button)),
         }
     }
 
-    pub fn to_text(self) -> String {
-        use std::fmt::Write;
-        let mut out = String::new();
-        let _ = writeln!(out, "# HaniSculpt SpaceMouse settings.");
-        let _ = writeln!(out, "# An axis may be prefixed with - to invert it.\n");
-        let _ = writeln!(
-            out,
-            "mode = {}",
-            match self.mode {
-                Mode::Object => "object",
-                Mode::Camera => "camera",
-            }
-        );
-        let _ = writeln!(out, "deadzone = {}", self.deadzone);
-        let _ = writeln!(out, "pan_sens = {:e}", self.pan_sens);
-        let _ = writeln!(out, "zoom_sens = {:e}", self.zoom_sens);
-        let _ = writeln!(out, "orbit_sens = {:e}", self.orbit_sens);
-        let _ = writeln!(out, "stale_ms = {}\n", self.stale_ms);
+    /// Set what of this is another than `settings` have, which owe it a
+    /// write.
+    pub fn set_in(&self, settings: &mut Settings) {
+        settings.set_if_other(&PUCK_MODE, self.mode);
+        settings.set_if_other(&PUCK_DEADZONE, self.deadzone);
+        settings.set_if_other(&PUCK_PAN_SPEED, self.pan_speed);
+        settings.set_if_other(&PUCK_ZOOM_SPEED, self.zoom_speed);
+        settings.set_if_other(&PUCK_ORBIT_SPEED, self.orbit_speed);
+        settings.set_if_other(&PUCK_STILL_AFTER, self.stale_ms as f32);
         for action in Action::ALL {
-            let binding = self.binding(action);
-            let sign = if binding.invert { "-" } else { "" };
-            let _ = writeln!(out, "{} = {sign}{}", action.key(), binding.source.key());
+            settings.set_if_other(action.setting(), self.binding(action));
         }
-        let _ = writeln!(out);
-        for (index, action) in self.buttons.iter().enumerate() {
-            let _ = writeln!(out, "button_{} = {}", index + 1, action.key());
+        for (button, action) in BUTTONS.into_iter().zip(self.buttons) {
+            settings.set_if_other(button, action);
         }
-        out
     }
-
-    /// Write the settings out, or say why not: the caller puts that on the
-    /// status line, as the other kept settings do, and sculpting goes on.
-    pub fn save(&self, places: &crate::paths::Places) -> Result<(), String> {
-        crate::files::keep(Self::path(places).as_deref(), &self.to_text())
-    }
-}
-
-/// A speed read from the file, held to [`SPEED_SPEC`] times its `usual`;
-/// one of nothing or less is no speed, and leaves the default.
-fn set_speed(field: &mut f32, usual: f32, value: &str) {
-    if let Ok(parsed) = value.parse::<f32>()
-        && parsed.is_finite()
-        && parsed > 0.0
-    {
-        *field = SPEED_SPEC.scaled(usual).held(parsed);
-    }
-}
-
-fn parse_binding(value: &str) -> Option<AxisBinding> {
-    let (invert, name) = match value.strip_prefix('-') {
-        Some(rest) => (true, rest.trim()),
-        None => (false, value),
-    };
-    Axis::parse(name).map(|source| AxisBinding { source, invert })
-}
-
-fn button_index(key: &str) -> Option<usize> {
-    let number: usize = key.strip_prefix("button_")?.parse().ok()?;
-    // The file counts buttons from one, the array from zero.
-    number.checked_sub(1).filter(|index| *index < BUTTON_COUNT)
 }
 
 #[cfg(target_os = "linux")]
@@ -1366,9 +1297,8 @@ mod tests {
     fn the_defaults_are_the_values_sindricad_tuned() {
         let config = Config::default();
         assert_eq!(config.deadzone, 24.0);
-        assert_eq!(config.pan_sens, 6.0e-7);
-        assert_eq!(config.zoom_sens, 7.0e-7);
-        assert_eq!(config.orbit_sens, 2.2e-6);
+        assert_eq!((config.pan_speed, config.zoom_speed, config.orbit_speed), (1.0, 1.0, 1.0));
+        assert_eq!((PAN_SENS, ZOOM_SENS, ORBIT_SENS), (6.0e-7, 7.0e-7, 2.2e-6));
         assert_eq!(config.stale_ms, 120);
         assert_eq!(config.mode, Mode::Object);
 
@@ -1381,7 +1311,7 @@ mod tests {
             (Action::OrbitPolar, Axis::Rx),
             (Action::Roll, Axis::Ry),
         ] {
-            assert_eq!(config.binding(action).source, source, "{} moved axis", action.key());
+            assert_eq!(config.binding(action).source, source, "{action:?} moved axis");
         }
         assert_eq!(config.buttons, [ButtonAction::Undo, ButtonAction::Redo]);
     }
@@ -1496,19 +1426,13 @@ mod tests {
             assert_ne!(
                 config.binding(action).invert,
                 sindricad_invert,
-                "{} matches SindriCAD's flag, which double-negates against OrbitCamera",
-                action.key()
+                "{action:?} matches SindriCAD's flag, which double-negates against OrbitCamera"
             );
         }
     }
 
     #[test]
-    fn every_action_and_axis_has_a_distinct_key() {
-        let mut keys: Vec<&str> = Action::ALL.iter().map(|a| a.key()).collect();
-        keys.sort_unstable();
-        keys.dedup();
-        assert_eq!(keys.len(), Action::ALL.len());
-
+    fn every_axis_has_a_distinct_key() {
         let mut keys: Vec<&str> = Axis::ALL.iter().map(|a| a.key()).collect();
         keys.sort_unstable();
         keys.dedup();
@@ -1751,101 +1675,54 @@ mod tests {
         assert!(puck.take_presses().is_empty());
     }
 
-    // --- configuration ------------------------------------------------------
+    // --- what is kept ------------------------------------------------------
 
+    /// Every setting of the puck comes back as it was set, each from a line of
+    /// its own, and what is as it was is not written.
     #[test]
-    fn the_settings_survive_a_round_trip_through_the_file_format() {
-        let mut written = Config {
+    fn the_settings_come_back_as_they_were_set() {
+        let memory = std::rc::Rc::new(crate::settings::backend::Memory::default());
+        let mut settings = Settings::over(memory.clone());
+        let usual = Config::default();
+        assert_eq!(Config::of(&settings), usual);
+        usual.set_in(&mut settings);
+        assert!(!settings.owes(), "what is as it was is owed a write");
+
+        let turned = |binding: AxisBinding| AxisBinding {
+            source: Axis::ALL[(binding.source as usize + 1) % 6],
+            invert: !binding.invert,
+        };
+        let set = Config {
             mode: Mode::Camera,
             deadzone: 30.0,
-            pan_sens: 1.5e-6,
+            pan_speed: 2.5,
+            zoom_speed: 0.3,
+            orbit_speed: 4.0,
             stale_ms: 200,
+            bind: usual.bind.map(turned),
             buttons: [ButtonAction::ToggleSymmetry, ButtonAction::FrameModel],
-            ..Config::default()
         };
-        written.set_binding(Action::Roll, AxisBinding { source: Axis::Rz, invert: true });
-
-        let mut read = Config::default();
-        read.merge(&written.to_text());
-        assert_eq!(read, written);
+        set.set_in(&mut settings);
+        settings.keep().expect("kept");
+        assert_eq!(Config::of(&Settings::over(memory)), set);
     }
 
-    /// A broken config must never stop the application starting, and must
-    /// never leave an action unbound: an unbound action would be a hole in
-    /// the motion loop rather than a setting.
+    /// An axis is written with its sign, and one that is no axis is none, so
+    /// that the default stands: an action is never left with no axis.
     #[test]
-    fn a_corrupt_config_falls_back_to_the_defaults_without_unbinding_anything() {
-        let mut config = Config::default();
-        config.merge(
-            "this line has no equals sign\n\
-             mode = sideways\n\
-             deadzone = banana\n\
-             pan_sens = -3\n\
-             zoom_sens = 0\n\
-             stale_ms = 0\n\
-             orbit_az = qq\n\
-             pan_x =\n\
-             button_1 = explode\n\
-             button_9 = undo\n\
-             unknown_key = tx\n\
-             # a comment\n",
-        );
-
-        assert_eq!(config.mode, Config::default().mode);
-        assert_eq!(config.deadzone, Config::default().deadzone);
-        assert_eq!(config.pan_sens, Config::default().pan_sens, "a negative sensitivity");
-        assert_eq!(config.zoom_sens, Config::default().zoom_sens, "a zero sensitivity");
-        assert_eq!(config.stale_ms, 20, "a zero timeout would make the puck permanently stale");
-        assert_eq!(config.buttons, Config::default().buttons);
-        for action in Action::ALL {
-            assert_eq!(
-                config.binding(action),
-                Config::default().binding(action),
-                "{} lost its binding",
-                action.key()
-            );
+    fn an_axis_is_written_and_read_back_with_its_sign() {
+        for source in Axis::ALL {
+            for invert in [false, true] {
+                let binding = AxisBinding { source, invert };
+                assert_eq!(AxisBinding::parsed(&binding.written()), Some(binding));
+            }
         }
-    }
-
-    /// The file's numbers are held to what Preferences offers (issue 444).
-    #[test]
-    fn a_number_in_the_file_is_held_to_its_spec() {
-        let (usual, mut config) = (Config::default(), Config::default());
-        config.merge("deadzone = nan\n");
-        assert_eq!(config.deadzone, usual.deadzone);
-        config.merge("deadzone = 9000\npan_sens = 1\nzoom_sens = 1e-30\nstale_ms = 90000\n");
-        assert_eq!(config.deadzone, DEADZONE_SPEC.most());
-        assert_eq!(config.pan_sens, SPEED_SPEC.scaled(usual.pan_sens).most());
-        assert_eq!(config.zoom_sens, SPEED_SPEC.scaled(usual.zoom_sens).least());
-        assert_eq!(config.stale_ms, 1000);
-    }
-
-    #[test]
-    fn an_inverted_axis_is_written_and_read_back_with_its_sign() {
-        assert_eq!(parse_binding("-rz"), Some(AxisBinding { source: Axis::Rz, invert: true }));
-        assert_eq!(parse_binding("rz"), Some(AxisBinding { source: Axis::Rz, invert: false }));
-        assert_eq!(parse_binding("nonsense"), None);
-        // Whichever action happens to be inverted in the defaults must survive
-        // being written out and read back.
-        let text = Config::default().to_text();
-        for action in Action::ALL {
-            let binding = Config::default().binding(action);
-            let sign = if binding.invert { "-" } else { "" };
-            assert!(
-                text.contains(&format!("{} = {sign}{}", action.key(), binding.source.key())),
-                "{} did not round trip, file said:\n{text}",
-                action.key()
-            );
+        let inverted = Some(AxisBinding { source: Axis::Rz, invert: true });
+        assert_eq!(AxisBinding::parsed("-rz"), inverted);
+        assert_eq!(AxisBinding::parsed("- rz"), inverted, "a space after the sign");
+        for text in ["", "-", "nonsense", "--rz"] {
+            assert_eq!(AxisBinding::parsed(text), None, "{text:?}");
         }
-    }
-
-    #[test]
-    fn button_numbering_runs_from_one_in_the_file_and_from_zero_in_the_array() {
-        assert_eq!(button_index("button_1"), Some(0));
-        assert_eq!(button_index("button_2"), Some(1));
-        assert_eq!(button_index("button_0"), None, "there is no button zero");
-        assert_eq!(button_index("button_3"), None, "beyond what can be bound");
-        assert_eq!(button_index("buttons"), None);
     }
 }
 

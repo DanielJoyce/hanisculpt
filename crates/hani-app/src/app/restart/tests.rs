@@ -408,13 +408,13 @@ fn going_back_names_and_skips_the_build_it_takes_out() {
         let pending = Pending { build: 2, attempt: 0, resume: None, path: target.path.clone() };
         apply::write_marker(&marker, &pending).expect("the marker");
         app.crash_revert = Some(1);
-        app.update_settings.skip_build = None;
+        app.settings.set(&crate::settings::UPDATE_SKIP, None);
         app.restart.install = install.clone();
 
         assert_eq!(app.can_go_back(), out.is_some(), "{install:?}: Help's entry");
         app.go_back(Some(kept));
 
-        let skipped = app.update_settings.skip_build;
+        let skipped = app.settings.get(&crate::settings::UPDATE_SKIP);
         assert_eq!(skipped, out.map(|(build, _)| build), "{install:?}");
         match out {
             Some((_, said)) => {

@@ -383,18 +383,18 @@ fn an_action_from_the_welcome_screen_dismisses_it_so_its_prompt_is_reachable() {
     );
 }
 
-/// The tick must not dismiss the screen it is a setting for, and neither
-/// must reading an article.
-///
-/// **Asked of the rule and not by sending the message**, deliberately.
-/// `WelcomeOnStartupSet` writes through to the real
-/// `$XDG_CONFIG_HOME/hanisculpt/welcome.conf`, so driving it here would
-/// reach into the config of whoever is running the suite -- and two such
-/// tests in parallel would race on one file. `dismisses_the_welcome` is a
-/// pure function of the message, so it can be asked directly; that the
-/// preference round-trips is
-/// `welcome::tests::the_preference_survives_being_written_and_read_back`,
-/// which uses a path of its own for the same reason.
+/// The tick must not dismiss the screen it is a setting for, and it is kept.
+#[test]
+fn the_welcome_screen_s_own_tick_leaves_it_up() {
+    use crate::settings::{Settings, WELCOME_SHOWN};
+    let mut app = app_of_its_own();
+    assert!(app.settings.get(&WELCOME_SHOWN), "a first run does not show it");
+    app.page = Some(Page::Welcome);
+    update(&mut app, Message::WelcomeOnStartupSet(false));
+    assert_eq!(app.page, Some(Page::Welcome));
+    assert!(!Settings::load(&app.places).get(&WELCOME_SHOWN), "it is not kept");
+}
+
 /// **`with_devices` must not resolve the executable, and the crash-revert
 /// offer must therefore not be decided there.**
 ///

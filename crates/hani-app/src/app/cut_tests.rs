@@ -26,13 +26,13 @@ use iced::Vector;
 fn take_up_freehand(app: &mut Hani) {
     update(app, Message::ToolChanged(Tool::Cut));
     update(app, Message::Sketch(SketchMessage::Shape(Shape::Freehand)));
-    assert_eq!(app.sketch.settings.cut_shape, Shape::Freehand, "Freehand was not chosen");
+    assert_eq!(app.sketch_settings().cut_shape, Shape::Freehand, "Freehand was not chosen");
 }
 
 /// The cut's Through toggle, set.
 fn through(app: &mut Hani, on: bool) {
     update(app, Message::Sketch(SketchMessage::Through(on)));
-    assert_eq!(app.sketch.settings.cut_through, on, "Through did not change");
+    assert_eq!(app.sketch_settings().cut_through, on, "Through did not change");
 }
 
 // --- the plane cut -------------------------------------------------------
@@ -599,7 +599,7 @@ fn a_new_document_s_closed_cut_goes_right_through() {
     ball.publish_camera();
     let toward_camera = (ball.camera.eye() - ball.camera.target).normalize();
     take_up_freehand(&mut ball);
-    assert!(ball.sketch.settings.cut_through, "Through is not on in a new document");
+    assert!(ball.sketch_settings().cut_through, "Through is not on in a new document");
     drag_loop(&mut ball, &loop_around(SIZE.y * 0.06, 20));
     assert!(ball.status.contains("all the way through"), "{}", ball.status);
     let far = -toward_camera * (MODEL_RADIUS_MM - 1.0);

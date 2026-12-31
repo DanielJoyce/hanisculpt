@@ -63,7 +63,7 @@ pub(super) fn cut_armed(shape: Shape) -> Hani {
     update(&mut app, Message::ToolChanged(Tool::Cut));
     assert_eq!(app.tool, Tool::Cut, "the cut did not arm");
     update(&mut app, Message::Sketch(SketchMessage::Shape(shape)));
-    assert_eq!(app.sketch.settings.cut_shape, shape, "the shape was not chosen");
+    assert_eq!(app.sketch_settings().cut_shape, shape, "the shape was not chosen");
     app
 }
 

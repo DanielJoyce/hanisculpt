@@ -30,11 +30,10 @@
 //!
 //! # Kept
 //!
-//! In `sketch.conf`: the cut's shape, its Edit and its Through, Part's
+//! On the settings store: the cut's shape, its Edit and its Through, Part's
 //! Edit, and the mask's shape (Brush or one of the four), its Edit and its
 //! Through (issue 388), each with its control on the bar. Flip is not kept:
-//! it is off each time the cut, or the mask, is taken up. A browser keeps
-//! no settings file: there the settings last until the page is left.
+//! it is off each time the cut, or the mask, is taken up.
 
 use glam::{Vec2, Vec3};
 use iced::widget::{button, canvas, container, text};
@@ -49,11 +48,12 @@ use super::status::Status;
 use super::takes::Greyable;
 use super::{CLICK_SLOP_PX, Hani, Tool};
 use crate::message::{Message, SketchMessage};
-use crate::sketch::{self, Event, Offer, Shape, Sketcher, Undrawn};
+use crate::settings::{
+    CUT_EDIT, CUT_SHAPE, CUT_THROUGH, MASK_EDIT, MASK_SHAPE, MASK_SHAPE_THROUGH, PART_EDIT,
+    REVOLVE_EDIT, REVOLVE_SHAPE, STROKE_EDIT, Setting, Settings, Value,
+};
+use crate::sketch::{self, Event, MaskShape, Offer, Shape, Sketcher, Undrawn};
 use crate::theme;
-
-/// The settings' file.
-const FILE: &str = "sketch.conf";
 
 /// How wide the cut's strip of shapes is on the bar.
 pub(super) const STRIP_WIDTH: f32 = 280.0;
@@ -84,100 +84,21 @@ pub(super) struct SketchSettings {
     pub stroke_edit: bool,
 }
 
-impl Default for SketchSettings {
-    /// The lead's decisions on issues 387 and 388: the cut a Line, the mask
-    /// Brush, Edit off for both, and Through on for both. The maintainer, on
-    /// 2026-12-14: "A closed shape should be a "cylinder" that punches
-    /// through." And the lead's on issue 389: the revolve Freehand, with
-    /// Edit on. And the lead's on issue 390: the brush's Edit off.
-    fn default() -> Self {
-        Self {
-            cut_shape: Shape::Line,
-            cut_edit: false,
-            cut_through: true,
-            part_edit: false,
-            mask_shape: None,
-            mask_edit: false,
-            mask_through: true,
-            revolve_shape: Shape::Freehand,
-            revolve_edit: true,
-            stroke_edit: false,
-        }
-    }
-}
-
-/// The word in the settings file for the mask's Brush.
-const BRUSH_KEY: &str = "brush";
-
 impl SketchSettings {
-    /// The settings as kept in `places`, or the defaults.
-    pub(super) fn kept(places: &crate::paths::Places) -> Self {
-        let text = places.config_file(FILE).and_then(|path| std::fs::read_to_string(path).ok());
-        Self::from_setting(text.as_deref().unwrap_or(""))
-    }
-
-    /// Read from the file's text. What is not understood is the default:
-    /// nonsense in the file does not stop the application.
-    pub(super) fn from_setting(text: &str) -> Self {
-        let mut settings = Self::default();
-        let flag = |value: &str, default: bool| match value {
-            "true" => true,
-            "false" => false,
-            _ => default,
-        };
-        for (key, value) in crate::paths::entries(text) {
-            match key {
-                "cut_shape" => {
-                    settings.cut_shape = Shape::from_key(value).unwrap_or(settings.cut_shape);
-                }
-                "cut_edit" => settings.cut_edit = flag(value, settings.cut_edit),
-                "cut_through" => settings.cut_through = flag(value, settings.cut_through),
-                "part_edit" => settings.part_edit = flag(value, settings.part_edit),
-                "mask_shape" => {
-                    settings.mask_shape = match value {
-                        BRUSH_KEY => None,
-                        _ => Shape::from_key(value).or(settings.mask_shape),
-                    };
-                }
-                "mask_edit" => settings.mask_edit = flag(value, settings.mask_edit),
-                "mask_through" => settings.mask_through = flag(value, settings.mask_through),
-                "revolve_shape" => {
-                    settings.revolve_shape =
-                        Shape::from_key(value).unwrap_or(settings.revolve_shape);
-                }
-                "revolve_edit" => settings.revolve_edit = flag(value, settings.revolve_edit),
-                "stroke_edit" => settings.stroke_edit = flag(value, settings.stroke_edit),
-                _ => {}
-            }
+    /// What `settings` say of the sketch.
+    pub(super) fn of(settings: &Settings) -> Self {
+        Self {
+            cut_shape: settings.get(&CUT_SHAPE),
+            cut_edit: settings.get(&CUT_EDIT),
+            cut_through: settings.get(&CUT_THROUGH),
+            part_edit: settings.get(&PART_EDIT),
+            mask_shape: settings.get(&MASK_SHAPE).0,
+            mask_edit: settings.get(&MASK_EDIT),
+            mask_through: settings.get(&MASK_SHAPE_THROUGH),
+            revolve_shape: settings.get(&REVOLVE_SHAPE),
+            revolve_edit: settings.get(&REVOLVE_EDIT),
+            stroke_edit: settings.get(&STROKE_EDIT),
         }
-        settings
-    }
-
-    pub(super) fn setting(&self) -> String {
-        format!(
-            "cut_shape = {}\ncut_edit = {}\ncut_through = {}\npart_edit = {}\n\
-             mask_shape = {}\nmask_edit = {}\nmask_through = {}\n\
-             revolve_shape = {}\nrevolve_edit = {}\nstroke_edit = {}\n",
-            self.cut_shape.key(),
-            self.cut_edit,
-            self.cut_through,
-            self.part_edit,
-            self.mask_shape.map_or(BRUSH_KEY, Shape::key),
-            self.mask_edit,
-            self.mask_through,
-            self.revolve_shape.key(),
-            self.revolve_edit,
-            self.stroke_edit
-        )
-    }
-
-    /// Write the settings out to `places`. In a browser nothing is kept, and
-    /// a switch of the bar does not say so at each press.
-    fn keep(&self, places: &crate::paths::Places) -> Result<(), String> {
-        if cfg!(target_arch = "wasm32") {
-            return Ok(());
-        }
-        crate::files::keep(places.config_file(FILE).as_deref(), &self.setting())
     }
 }
 
@@ -188,8 +109,6 @@ pub(super) struct Sketching {
     pub sketcher: Sketcher,
     /// What the sketch up was begun for.
     pub purpose: Option<CutDrag>,
-    /// What is kept.
-    pub settings: SketchSettings,
     /// The cut's Flip: the other side goes. Off each time the cut is taken
     /// up.
     pub flip: bool,
@@ -388,21 +307,21 @@ impl Hani {
     /// Whether a sketch for `what` stays up in Edit when it is finished.
     fn sketch_edit(&self, what: CutDrag) -> bool {
         match what {
-            CutDrag::Line => self.sketch.settings.part_edit,
-            CutDrag::Carve | CutDrag::Ring => self.sketch.settings.cut_edit,
-            CutDrag::Mask => self.sketch.settings.mask_edit,
-            CutDrag::Revolve => self.sketch.settings.revolve_edit,
-            CutDrag::Stroke => self.sketch.settings.stroke_edit,
+            CutDrag::Line => self.sketch_settings().part_edit,
+            CutDrag::Carve | CutDrag::Ring => self.sketch_settings().cut_edit,
+            CutDrag::Mask => self.sketch_settings().mask_edit,
+            CutDrag::Revolve => self.sketch_settings().revolve_edit,
+            CutDrag::Stroke => self.sketch_settings().stroke_edit,
         }
     }
 
     /// The shape a sketch for `what` is drawn as.
     fn sketch_shape(&self, what: CutDrag) -> Shape {
         match what {
-            CutDrag::Mask => self.sketch.settings.mask_shape.unwrap_or_default(),
-            CutDrag::Revolve => self.sketch.settings.revolve_shape,
+            CutDrag::Mask => self.sketch_settings().mask_shape.unwrap_or_default(),
+            CutDrag::Revolve => self.sketch_settings().revolve_shape,
             CutDrag::Stroke => self.sketch.stroke_shape.unwrap_or_default(),
-            CutDrag::Carve | CutDrag::Line | CutDrag::Ring => self.sketch.settings.cut_shape,
+            CutDrag::Carve | CutDrag::Line | CutDrag::Ring => self.sketch_settings().cut_shape,
         }
     }
 
@@ -647,27 +566,27 @@ impl Hani {
 
     /// A control of the bar.
     pub(super) fn sketch_changed(&mut self, message: SketchMessage) {
-        let before = self.sketch.settings;
+        let before = self.sketch_settings();
         match message {
             SketchMessage::Shape(shape) => {
-                self.sketch.settings.cut_shape = shape;
+                self.keep_of_the_sketch(&CUT_SHAPE, shape);
                 if shape != before.cut_shape {
                     self.sketch_reshaped(CutDrag::Carve);
                 }
             }
-            SketchMessage::Edit(on) => self.sketch.settings.cut_edit = on,
+            SketchMessage::Edit(on) => self.keep_of_the_sketch(&CUT_EDIT, on),
             SketchMessage::Flip(on) => self.sketch.flip = on,
-            SketchMessage::Through(on) => self.sketch.settings.cut_through = on,
-            SketchMessage::PartEdit(on) => self.sketch.settings.part_edit = on,
+            SketchMessage::Through(on) => self.keep_of_the_sketch(&CUT_THROUGH, on),
+            SketchMessage::PartEdit(on) => self.keep_of_the_sketch(&PART_EDIT, on),
             SketchMessage::MaskShape(shape) => {
-                self.sketch.settings.mask_shape = shape;
+                self.keep_of_the_sketch(&MASK_SHAPE, MaskShape(shape));
                 if shape != before.mask_shape {
                     self.sketch_reshaped(CutDrag::Mask);
                 }
             }
-            SketchMessage::MaskEdit(on) => self.sketch.settings.mask_edit = on,
+            SketchMessage::MaskEdit(on) => self.keep_of_the_sketch(&MASK_EDIT, on),
             SketchMessage::MaskFlip(on) => self.sketch.mask_flip = on,
-            SketchMessage::MaskThrough(on) => self.sketch.settings.mask_through = on,
+            SketchMessage::MaskThrough(on) => self.keep_of_the_sketch(&MASK_SHAPE_THROUGH, on),
             SketchMessage::MaskBrushThrough(on) => {
                 self.settings.set(&crate::settings::MASK_THROUGH, on);
                 self.keep_settings();
@@ -679,12 +598,12 @@ impl Hani {
                 self.keep_settings();
             }
             SketchMessage::RevolveShape(shape) => {
-                self.sketch.settings.revolve_shape = shape;
+                self.keep_of_the_sketch(&REVOLVE_SHAPE, shape);
                 if shape != before.revolve_shape {
                     self.sketch_reshaped(CutDrag::Revolve);
                 }
             }
-            SketchMessage::RevolveEdit(on) => self.sketch.settings.revolve_edit = on,
+            SketchMessage::RevolveEdit(on) => self.keep_of_the_sketch(&REVOLVE_EDIT, on),
             SketchMessage::StrokeShape(shape) => {
                 let was = self.sketch.stroke_shape;
                 self.sketch.stroke_shape = shape;
@@ -692,7 +611,7 @@ impl Hani {
                     self.sketch_reshaped(CutDrag::Stroke);
                 }
             }
-            SketchMessage::StrokeEdit(on) => self.sketch.settings.stroke_edit = on,
+            SketchMessage::StrokeEdit(on) => self.keep_of_the_sketch(&STROKE_EDIT, on),
             SketchMessage::Apply => {
                 if let Some(what) = self.sketch.purpose {
                     let event = self.sketch.sketcher.apply(CLICK_SLOP_PX);
@@ -703,11 +622,19 @@ impl Hani {
                 self.sketch_escaped();
             }
         }
-        if self.sketch.settings != before
-            && let Err(why) = self.sketch.settings.keep(&self.places)
-        {
-            self.status = Status::refused(crate::files::not_kept("the sketch's settings", why));
+    }
+
+    /// Have one of the sketch's settings be `value`, and keep it if it was
+    /// another.
+    fn keep_of_the_sketch<T: Value>(&mut self, setting: &Setting<T>, value: T) {
+        if self.settings.set_if_other(setting, value) {
+            self.keep_settings();
         }
+    }
+
+    /// The sketch's settings, as they are kept.
+    pub(super) fn sketch_settings(&self) -> SketchSettings {
+        SketchSettings::of(&self.settings)
     }
 
     /// The camera's frame, or nothing for a camera with no direction.
@@ -807,13 +734,13 @@ impl Hani {
     /// shape always goes through: both can be live again with another
     /// shape or Flip off, so the toggle is greyed and not hidden.
     pub(super) fn through_is_live(&self) -> bool {
-        self.sketch.settings.cut_shape != Shape::Line && !self.sketch.flip
+        self.sketch_settings().cut_shape != Shape::Line && !self.sketch.flip
     }
 
     /// Whether the shape on the strip of the tool in hand, the mask's or the
     /// cut's, is a Line: why its Through is greyed, where it is.
     pub(super) fn sketches_a_line(&self) -> bool {
-        let settings = &self.sketch.settings;
+        let settings = self.sketch_settings();
         let shape = match self.tool {
             Tool::Mask => settings.mask_shape,
             _ => Some(settings.cut_shape),
@@ -825,7 +752,7 @@ impl Hani {
     /// nothing.
     pub(super) fn sketch_bar(&self) -> Vec<Element<'_, Message>> {
         let switch = |label, on, message, says| bar_toggle(label, on, message, says, None);
-        let settings = self.sketch.settings;
+        let settings = self.sketch_settings();
         let mut controls: Vec<Element<'_, Message>> = Vec::new();
         let what = match self.tool {
             // The revolve is armed from Transform's Pick tab, and its bar is

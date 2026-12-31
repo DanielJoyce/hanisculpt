@@ -79,7 +79,7 @@ impl Hani {
         self.shared.set_paint_view(crate::viewport::PaintView {
             shown: self.show_paint,
             flat: self.flat_paint,
-            sparkle: self.painting.sparkle,
+            sparkle: self.settings.get(&crate::settings::FILM_SPARKLE),
         });
         let overhang = self.overhang_view();
         self.shared.set_cavity_view(crate::viewport::CavityView {

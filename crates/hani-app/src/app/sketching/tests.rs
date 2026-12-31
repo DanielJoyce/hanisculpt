@@ -22,7 +22,7 @@ fn cut_with(shape: Shape) -> Hani {
     update(&mut app, Message::ToolChanged(Tool::Cut));
     update(&mut app, Message::Sketch(SketchMessage::Shape(shape)));
     assert_eq!(app.tool, Tool::Cut, "the cut was not taken up");
-    assert_eq!(app.sketch.settings.cut_shape, shape, "the shape was not chosen");
+    assert_eq!(app.sketch_settings().cut_shape, shape, "the shape was not chosen");
     app
 }
 
@@ -74,50 +74,52 @@ fn top_and_bottom(app: &Hani) -> (bool, bool) {
 
 // --- kept -----------------------------------------------------------------
 
+/// Each control of the bar that is kept changes its own setting and no other,
+/// and it is there at the next start. What a start has with nothing kept is as
+/// it was decided (issues 387 to 390).
 #[test]
-fn nonsense_in_the_kept_file_is_the_default() {
-    let default = SketchSettings::default();
-    for text in [
-        "",
-        "cut_shape = spiral\ncut_edit = maybe\ncut_through = 7\npart_edit =\n",
-        "\u{0}\u{1}not a setting at all\n= = =\n",
-        "cut_shape\ncut_edit\n",
-    ] {
-        assert_eq!(SketchSettings::from_setting(text), default, "{text:?}");
+fn every_control_of_the_bar_is_kept_and_changes_its_own_setting_alone() {
+    let mut app = app_of_its_own();
+    let mut wanted = SketchSettings {
+        cut_shape: Shape::Line,
+        cut_edit: false,
+        cut_through: true,
+        part_edit: false,
+        mask_shape: None,
+        mask_edit: false,
+        mask_through: true,
+        revolve_shape: Shape::Freehand,
+        revolve_edit: true,
+        stroke_edit: false,
+    };
+    assert_eq!(app.sketch_settings(), wanted, "with nothing kept");
+    type Sent = (SketchMessage, fn(&mut SketchSettings));
+    let sent: [Sent; 13] = [
+        (SketchMessage::Shape(Shape::Curve), |kept| kept.cut_shape = Shape::Curve),
+        (SketchMessage::Edit(true), |kept| kept.cut_edit = true),
+        (SketchMessage::Through(false), |kept| kept.cut_through = false),
+        (SketchMessage::PartEdit(true), |kept| kept.part_edit = true),
+        (SketchMessage::MaskEdit(true), |kept| kept.mask_edit = true),
+        (SketchMessage::MaskThrough(false), |kept| kept.mask_through = false),
+        (SketchMessage::RevolveShape(Shape::Line), |kept| kept.revolve_shape = Shape::Line),
+        (SketchMessage::RevolveEdit(false), |kept| kept.revolve_edit = false),
+        (SketchMessage::StrokeEdit(true), |kept| kept.stroke_edit = true),
+        (SketchMessage::MaskShape(Some(Shape::Line)), |kept| kept.mask_shape = Some(Shape::Line)),
+        // Its brush again.
+        (SketchMessage::MaskShape(None), |kept| kept.mask_shape = None),
+        (SketchMessage::MaskShape(Some(Shape::Curve)), |kept| kept.mask_shape = Some(Shape::Curve)),
+        // The strip is not kept.
+        (SketchMessage::StrokeShape(Some(Shape::Polyline)), |_| {}),
+    ];
+    for (message, changed) in sent {
+        let said = format!("{message:?}");
+        update(&mut app, Message::Sketch(message));
+        changed(&mut wanted);
+        assert_eq!(app.sketch_settings(), wanted, "after {said}");
+        let again = Settings::load(&app.places);
+        assert_eq!(SketchSettings::of(&again), wanted, "at the next start, after {said}");
     }
-    // One good line among bad ones is read, and the rest left alone.
-    let read = SketchSettings::from_setting("cut_edit = sure\ncut_shape = curve\n");
-    assert_eq!(read, SketchSettings { cut_shape: Shape::Curve, ..default });
-}
-
-/// Through is on by default (issue 388); a file that holds it off keeps it
-/// off.
-#[test]
-fn a_kept_through_off_stays_off() {
-    let default = SketchSettings::default();
-    assert!(default.cut_through && default.mask_through, "{default:?}");
-    let read = SketchSettings::from_setting(
-        "cut_through = false
-mask_through = false
-",
-    );
-    assert_eq!(read, SketchSettings { cut_through: false, mask_through: false, ..default });
-}
-
-#[test]
-fn every_setting_comes_back_as_it_was_kept() {
-    for shape in Shape::ALL {
-        for bits in 0..8_u8 {
-            let settings = SketchSettings {
-                cut_shape: shape,
-                cut_edit: bits & 1 != 0,
-                cut_through: bits & 2 != 0,
-                part_edit: bits & 4 != 0,
-                ..SketchSettings::default()
-            };
-            assert_eq!(SketchSettings::from_setting(&settings.setting()), settings);
-        }
-    }
+    assert_eq!(app_over(app.places.clone()).sketch.stroke_shape, None, "a start is not Drawn");
 }
 
 // --- the bar --------------------------------------------------------------

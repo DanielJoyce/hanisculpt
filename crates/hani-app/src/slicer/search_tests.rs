@@ -222,13 +222,13 @@ fn the_presets_of_every_packaging_are_found() {
     for (os, road) in roads {
         let scratch = Scratch::new("presets-alone");
         let places = places(&scratch, &machine(&scratch, os));
-        assert_eq!(datadir(&places), None, "{os}: presets where no slicer has been");
-        assert_eq!(plate_centre(&places), None);
+        assert_eq!(datadir(&places, None), None, "{os}: presets where no slicer has been");
+        assert_eq!(plate_centre(&places, None), None);
 
         let presets = scratch.join("machine").join(road);
         lay_presets(&presets, 200, 1);
-        assert_eq!(datadir(&places), Some(presets), "{os}: {road} was not found");
-        assert_eq!(plate_centre(&places), Some((100.0, 50.0)), "{os}: {road}");
+        assert_eq!(datadir(&places, None), Some(presets), "{os}: {road} was not found");
+        assert_eq!(plate_centre(&places, None), Some((100.0, 50.0)), "{os}: {road}");
     }
 
     // And where `$XDG_CONFIG_HOME` says.
@@ -236,7 +236,7 @@ fn the_presets_of_every_packaging_are_found() {
     let config = scratch.join("elsewhere");
     let roots = Roots { config_home: Some(config.clone()), ..machine(&scratch, "linux") };
     lay_presets(&config.join("OrcaSlicer"), 200, 1);
-    assert_eq!(datadir(&places(&scratch, &roots)), Some(config.join("OrcaSlicer")));
+    assert_eq!(datadir(&places(&scratch, &roots), None), Some(config.join("OrcaSlicer")));
 }
 
 /// In order: what the user wrote down, then the presets of the slicer that
@@ -254,19 +254,19 @@ fn the_presets_read_are_those_of_the_slicer_that_would_be_opened() {
     lay_presets(&newer, 20, 200);
     lay_presets(&named, 50, 1);
 
-    assert_eq!(datadir(&places), Some(newer), "not the one last used");
+    assert_eq!(datadir(&places, None), Some(newer), "not the one last used");
     lay_presets(&sandboxed, 30, 1);
     lay_presets(&native, 40, 2);
-    assert_eq!(datadir(&places), Some(native), "not where a native slicer keeps them");
+    assert_eq!(datadir(&places, None), Some(native), "not where a native slicer keeps them");
     let flatpak = "machine/var/lib/flatpak/exports/bin/com.orcaslicer.OrcaSlicer";
     lay(&scratch.join(flatpak), "");
-    assert_eq!(datadir(&places), Some(sandboxed.clone()), "not the flatpak's own");
+    assert_eq!(datadir(&places, None), Some(sandboxed.clone()), "not the flatpak's own");
 
-    let conf = places.config_file("slicer.conf").expect("a scratch folder");
-    lay(&conf, &format!("datadir = {}\n", named.display()));
-    assert_eq!(datadir(&places), Some(named), "not the folder the user named");
-    lay(&conf, "datadir = not/a/whole/path\n");
-    assert_eq!(datadir(&places), Some(sandboxed), "a folder that is not there is no folder");
+    let kept = Some(named.as_path());
+    assert_eq!(datadir(&places, kept), Some(named.clone()), "not the folder the user named");
+    let gone = named.join("gone");
+    let found = datadir(&places, Some(&gone));
+    assert_eq!(found, Some(sandboxed), "a folder that is not there is no folder");
 }
 
 /// An installation as they are: the machine selected is the user's own copy
@@ -301,10 +301,10 @@ fn an_exports_settings_bind_the_presets_and_carry_no_secret() {
     let places = places(&scratch, &machine(&scratch, "linux"));
     let mut palette = crate::palette::Palette::default();
     palette.slots[0].colour = crate::palette::SlotColour::read("#ABCDEF").expect("a colour");
-    assert_eq!(project_settings_body(&places, &palette), None, "settings from no slicer");
+    assert_eq!(project_settings_body(&places, None, &palette), None, "settings from no slicer");
 
     lay_a_whole_install(&scratch.join("machine/home"));
-    let body = project_settings_body(&places, &palette).expect("a whole install");
+    let body = project_settings_body(&places, None, &palette).expect("a whole install");
     let parsed: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
     let slots = palette.slots.len();
 

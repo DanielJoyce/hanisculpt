@@ -8,7 +8,7 @@
 //! as the window gives them (`row_tests::drag`).
 
 use super::super::row_tests::{CENTRE, drag, held, line};
-use super::super::test_support::{app, digest, same_field, update};
+use super::super::test_support::{app_of_its_own, digest, same_field, update};
 use super::*;
 use crate::app::adding::Insert;
 use crate::app::maps::MapOf;
@@ -47,7 +47,7 @@ fn every_kind(app: &Hani) -> Vec<InHand> {
 /// and Draw in hand again at [`RADIUS`], a brush small enough for a row of
 /// stamps to be laid along [`across`], as it opens otherwise.
 pub(super) fn opened() -> Hani {
-    let mut app = app();
+    let mut app = app_of_its_own();
     update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
     update(&mut app, Message::BrushStrengthChanged(SMOOTH));
     update(&mut app, Message::BrushRadiusChanged(SMOOTH_RADIUS));

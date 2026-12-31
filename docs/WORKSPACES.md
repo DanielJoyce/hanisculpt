@@ -155,20 +155,21 @@ out there is in `app/in_browser.rs`, one function, and in
 |---|---|---|---|
 | `pen.conf` | whether pressure is read (`pressure.on`), its curve (`pressure.curve`), whether the lean steers a stroke (`tilt.on`) | *Pressure*, *Curve*, *Tilt steers stroke* | PEN, Preferences |
 | `pen.conf` | what each of the pen's and the tablet's buttons does | a choice a button | TABLET BUTTONS, Preferences |
-| `update.conf` | whether to check for updates; the build skipped | *Check for updates*; *Offer it again* | THIS APPLICATION, Preferences; the tick is in the Help menu and on the welcome screen too |
-| `welcome.conf` | whether the welcome screen shows at startup | *Welcome screen on startup* | THIS APPLICATION, Preferences; *Show this screen on startup* on the welcome screen |
+| `settings.conf` | whether to check for updates (`update.check`); the build skipped (`update.skip`) | *Check for updates*; *Offer it again* | THIS APPLICATION, Preferences; the tick is in the Help menu and on the welcome screen too |
+| `settings.conf` | whether the welcome screen shows at startup (`welcome.show`) | *Welcome screen on startup* | THIS APPLICATION, Preferences; *Show this screen on startup* on the welcome screen |
 | `settings.conf` | the worker threads (`cores.threads`) | *Worker threads*, *Measure* | THIS APPLICATION, Preferences |
 | `settings.conf` | the interface's size (`interface.scale`) | *Size*, *Apply*, *Reset to auto* | INTERFACE SIZE, Preferences |
 | `settings.conf` | the dock's width (`dock.width`) | the handle, dragged; a double press puts it back | between the viewport and the dock, in every workspace |
 | `settings.conf` | the lens (`view.field_of_view`, `view.perspective`) and the key that switches it (`view.perspective_key`) | *Field of view*; *Perspective* and its key; *Perspective key* | the View menu |
-| `paint.conf` | Pooling, Pooling reach, Sparkle | three numbers | FILM, Paint's Layers tab |
-| `printer.conf` | the printer's host and port | *Host*, *Port* | SLICER AND PRINTER, Print's Export tab |
-| `slicer.conf` | the slicer's presets folder | *Presets* | SLICER AND PRINTER, Print's Export tab |
+| `settings.conf` | Pooling, Pooling reach, Sparkle (`film.*`) | three numbers | FILM, Paint's Layers tab |
+| `settings.conf` | the printer's host and port (`printer.host`, `printer.port`) | *Host*, *Port* | SLICER AND PRINTER, Print's Export tab |
+| `settings.conf` | the slicer's presets folder (`slicer.presets`) | *Presets* | SLICER AND PRINTER, Print's Export tab |
 | `filaments.conf` | the filament slots | a name, a colour and a material a slot | FILAMENTS, Print's Export tab |
+| `settings.conf` | the shape, Edit and Through of the cut, the mask and the revolve, and Edit of Part's Line and of the Stroke strip (`cut.*`, `mask.*`, `revolve.*`, `part.edit`, `stroke.edit`) | the strip and the switches | the bar, with that tool in hand |
 | `spacemouse.conf` | the SpaceMouse's settings | SPACEMOUSE's controls | SPACEMOUSE, Preferences |
 | `keys.conf` | the brush on each number key | a palette tile right-clicked, then a key, *Clear* or *Reset all* | the palette, Sculpt's Brushes tab and Transform's Parts tab |
 | `lighting.conf` | the lit preset, the lights and global light of each preset changed, and the unpainted material | the presets, LIGHTING's other controls and its *Reset*; UNPAINTED MATERIAL's controls and its *Reset* | LIGHTING and UNPAINTED MATERIAL, the Scene tab; View, Lighting opens LIGHTING |
-| `rack.conf` | which rack is in hand | the rack's choice | RACK, Paint's Paints tab |
+| `settings.conf` | which rack is in hand (`rack.in_hand`) | the rack's choice | RACK, Paint's Paints tab |
 | `decal-slots.conf` | the colours given to the slots of the decals that come with the application | a slot's swatch, *Reset* | TOUCH with the Decal touch chosen, Paint's Tool tab |
 | `recent` | the files opened lately | the cross on a row, and *Clear recent files* | the File menu |
 
@@ -1593,8 +1594,8 @@ Opacity; the menu the rack's swatches, the touch buttons and the sizes.
 - **What starts open.** PAINT IN HAND, TOUCH, LAYERS and FILM start
   open; COATS and VARNISH start shut.
 - **Nothing new is kept in a file.** The touch settings are the
-  session's, as they were. Pooling, Pooling reach and Sparkle are kept in
-  `paint.conf` as before, and FILM is their control. A layer's metal and
+  session's, as they were. Pooling, Pooling reach and Sparkle are kept
+  as before, and FILM is their control. A layer's metal and
   chrome are kept in the document, as they were.
 - **The engine's own numbers are not offered.** How thick each film lies
   on a flat, in a crease and on an edge, and how much it hides, are

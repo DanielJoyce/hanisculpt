@@ -207,7 +207,7 @@ impl Hani {
             designer.is_chrome(),
             designer.finish,
             self.picture_pixels(PICTURE),
-            self.painting.pooling,
+            self.settings.get(&crate::settings::FILM_POOLING),
         )
     }
 

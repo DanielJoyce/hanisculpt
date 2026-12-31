@@ -149,26 +149,7 @@ impl std::fmt::Display for PenAction {
     }
 }
 
-impl Value for PenAction {
-    type Range = ();
-
-    fn parsed(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|action| action.key() == text)
-    }
-
-    fn written(&self) -> String {
-        self.key().to_string()
-    }
-
-    fn held(self, (): &Self::Range) -> Self {
-        self
-    }
-
-    #[cfg(test)]
-    fn ends((): &Self::Range) -> Option<(f32, f32)> {
-        None
-    }
-}
+crate::settings::by_its_word!(PenAction);
 
 /// What each of the tablet's own buttons is set to, in their order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

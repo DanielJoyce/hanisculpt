@@ -16,7 +16,6 @@ type Sent = (Spec, fn(f32) -> Message, fn(&Hani) -> f32);
 
 #[test]
 fn update_holds_a_number_to_its_spec() {
-    let usual = crate::spacemouse::Config::default();
     let sent: [Sent; 14] = [
         (
             DEADZONE_SPEC,
@@ -29,19 +28,19 @@ fn update_holds_a_number_to_its_spec() {
             |app| app.spacemouse.config.stale_ms as f32,
         ),
         (
-            SPEED_SPEC.scaled(usual.pan_sens),
-            |v| Message::SpaceMouse(SpaceMouseSetting::PanSens(v)),
-            |app| app.spacemouse.config.pan_sens,
+            SPEED_SPEC,
+            |v| Message::SpaceMouse(SpaceMouseSetting::PanSpeed(v)),
+            |app| app.spacemouse.config.pan_speed,
         ),
         (
-            SPEED_SPEC.scaled(usual.zoom_sens),
-            |v| Message::SpaceMouse(SpaceMouseSetting::ZoomSens(v)),
-            |app| app.spacemouse.config.zoom_sens,
+            SPEED_SPEC,
+            |v| Message::SpaceMouse(SpaceMouseSetting::ZoomSpeed(v)),
+            |app| app.spacemouse.config.zoom_speed,
         ),
         (
-            SPEED_SPEC.scaled(usual.orbit_sens),
-            |v| Message::SpaceMouse(SpaceMouseSetting::OrbitSens(v)),
-            |app| app.spacemouse.config.orbit_sens,
+            SPEED_SPEC,
+            |v| Message::SpaceMouse(SpaceMouseSetting::OrbitSpeed(v)),
+            |app| app.spacemouse.config.orbit_speed,
         ),
         (
             super::part_tool::KEY_RADIUS_SPEC,

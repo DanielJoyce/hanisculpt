@@ -90,8 +90,8 @@ In scope:
   itself.
 - the read-only Moonraker query to a printer you configure on your own LAN.
   This leg is plain HTTP by necessity and is deliberately kept separate from
-  the HTTPS one; the host in `printer.conf` is validated when it is read, not
-  only when it is written.
+  the HTTPS one; the host is validated when it is read from the settings, not
+  only when it is typed.
 - reading input devices directly, below the window system, on all three
   platforms: `evdev` (`/dev/input`) on Linux for a SpaceMouse, and for a pen
   under X11 (under Wayland the compositor gives the pen), which requires membership of the
@@ -121,7 +121,8 @@ updates on launch, downloads them, verifies them, and, on Linux and Windows,
 replaces its own executable; on macOS it replaces the whole `.app` bundle. The
 check has a tick on the welcome screen and in the Help menu and is on by
 default. `HANI_NO_SELF_UPDATE=1` downloads and verifies without installing,
-and `check_for_updates = never` in `update.conf` stops it entirely.
+and `update.check = false` in `settings.conf`, which is what the tick writes,
+stops it entirely.
 
 One thing to weigh, stated here rather than buried: **the swap itself has only
 been performed for real on Linux.** Windows and macOS share the same signed

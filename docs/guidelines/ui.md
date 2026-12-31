@@ -4,7 +4,6 @@ paths:
   - crates/hani-app/src/ui.rs
   - crates/hani-app/src/ui/
   - crates/hani-app/src/theme.rs
-  - crates/hani-app/src/welcome.rs
   - crates/hani-app/src/app/panel.rs
   - crates/hani-app/src/app/folds.rs
   - crates/hani-app/src/app/top_menu.rs

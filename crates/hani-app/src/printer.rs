@@ -34,6 +34,8 @@
 //! are separate modules with separate constructors, and this one refuses
 //! anything that is not `http://` at a validated bare host.
 
+use crate::settings::{AUTO, PRINTER_HOST, PRINTER_PORT, Settings, Value};
+
 /// Moonraker's default port, and the U1's.
 pub(crate) const MOONRAKER_PORT: u16 = 7125;
 
@@ -51,9 +53,7 @@ const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
 /// `evil.example/x?` or `user@elsewhere` turns the format string into a URL
 /// pointing somewhere else entirely.
 ///
-/// **Validated on read as well as on write**, which is a deliberate departure
-/// from SindriCAD -- it checks on upsert and then trusts its registry, so a
-/// hand-edited file carries whatever it likes into that format string.
+/// Asked wherever a [`Host`] is made, and again before each request.
 pub(crate) fn valid_host(host: &str) -> bool {
     !host.is_empty()
         && host.len() <= 253
@@ -441,17 +441,6 @@ mod tests {
         assert!(why.contains("is not a host"), "it tried to connect anyway: {why}");
     }
 
-    /// The config file this application names is the one it reads.
-    ///
-    /// `printer` was the odd name out among four `.conf` files, and a correct
-    /// `printer.conf` sat unread on the author's own machine for a fortnight
-    /// while the application reported no printer at all.
-    #[test]
-    fn the_printer_config_is_named_like_every_other_config() {
-        let path = config_path(&crate::paths::Places::of_user()).expect("a settings folder");
-        let name = path.file_name().and_then(std::ffi::OsStr::to_str).unwrap_or_default();
-        assert_eq!(name, "printer.conf", "the printer config resolved to {name:?}");
-    }
     /// Against the real machine, when there is one. Skips loudly otherwise, the
     /// way the uinput device tests do, because a test that needs hardware must
     /// not fail on a machine that does not have it.
@@ -505,129 +494,89 @@ mod tests {
     }
 }
 
-/// Where the printer's address is kept: `printer.conf`, named like every
-/// other configuration file of the application.
-pub(crate) fn config_path(places: &crate::paths::Places) -> Option<std::path::PathBuf> {
-    places.config_file("printer.conf")
+/// The printer's host: a name or an address ([`valid_host`]).
+///
+/// **There is no other way to one than [`Value::parsed`]**, from the field and
+/// from the settings file alike, which a person may edit by hand: SindriCAD
+/// validates on upsert and then trusts its registry, so a hand-edited file
+/// carries whatever it likes into a URL. A host called `auto` is refused: that
+/// is what the file says of no printer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Host(String);
+
+impl Host {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
-/// Where the printer's address is kept, and what is in it.
-///
-/// A flat `key = value` file, the same shape `spacemouse.conf` uses, because
-/// this workspace already has a parser-shaped-like-that and adding a config
-/// format is a dependency and a second thing to get wrong. Two keys:
-///
-/// ```text
-/// host = 192.0.2.46
-/// port = 7125
-/// ```
-///
-/// **Seeded empty, and there is no discovery.** SindriCAD's registry ships with
-/// its author's own LAN addresses in it, which is a machine nobody else has. A
-/// printer here is something the user writes down once.
+impl Value for Host {
+    type Range = ();
+
+    fn parsed(text: &str) -> Option<Self> {
+        (valid_host(text) && text != AUTO).then(|| Self(text.to_string()))
+    }
+
+    fn written(&self) -> String {
+        self.0.clone()
+    }
+
+    fn held(self, (): &Self::Range) -> Self {
+        self
+    }
+
+    #[cfg(test)]
+    fn ends((): &Self::Range) -> Option<(f32, f32)> {
+        None
+    }
+}
+
+/// The printer that is asked.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Printer {
     pub host: String,
     pub port: u16,
 }
 
-/// Read the configured printer, if there is one and it is usable.
-///
-/// The host is validated **on read** as well as on write. SindriCAD validates
-/// on upsert and then trusts its registry, so a hand-edited file carries
-/// whatever it likes into a URL; this is a file a user is expected to edit by
-/// hand, which makes that gap the normal case rather than the exotic one.
-pub(crate) fn configured(from: Option<&std::path::Path>) -> Option<Printer> {
-    let text = std::fs::read_to_string(from?).ok()?;
-    let mut host = None;
-    let mut port = MOONRAKER_PORT;
-    for (key, value) in crate::paths::entries(&text) {
-        match key {
-            "host" => host = Some(value.to_string()),
-            // An unparseable port leaves the default rather than failing the
-            // whole file: the same forgiveness the spacemouse config gives.
-            "port" => port = value.parse().unwrap_or(MOONRAKER_PORT),
-            _ => {}
-        }
-    }
-    let host = host.filter(|host| valid_host(host))?;
-    Some(Printer { host, port })
+/// The printer that is kept, if there is one. **There is none to start with,
+/// and no discovery.** SindriCAD's registry ships with its author's own LAN
+/// addresses in it, which is a machine nobody else has.
+pub(crate) fn configured(settings: &Settings) -> Option<Printer> {
+    let host = settings.get(&PRINTER_HOST)?.0;
+    Some(Printer { host, port: settings.get(&PRINTER_PORT).get() })
 }
 
 #[cfg(test)]
 mod config_tests {
     use super::*;
-    use std::io::Write;
+    use crate::settings::SETTINGS;
+    use crate::settings::backend::{Backend, Memory};
 
-    /// A file in a folder of the call's own, which goes with the folder.
-    /// Named apart from its contents: a body containing a slash makes a
-    /// path that is not a file name, which is a confusing way for a test to
-    /// fail.
-    fn write(body: &str) -> (hani_core::testing::Scratch, std::path::PathBuf) {
-        let folder = hani_core::testing::Scratch::new("printer");
-        let path = folder.join("printer.conf");
-        let mut file = std::fs::File::create(&path).expect("a temp file");
-        file.write_all(body.as_bytes()).expect("write");
-        (folder, path)
+    /// The printer of a settings file that says `lines`.
+    fn read(lines: &str) -> Option<Printer> {
+        let memory = Memory::default();
+        memory.write(&SETTINGS, &format!("format = 1\n{lines}")).expect("memory");
+        configured(&Settings::over(std::rc::Rc::new(memory)))
     }
 
+    /// A printer is its host, with the usual port where the file has none or
+    /// what is none; and a host no URL may be made of is no printer, though
+    /// it was written in the file by hand.
     #[test]
-    fn a_written_down_printer_is_read_back() {
-        let (_folder, path) = write(
-            "# my machine
-host = 192.0.2.46
-port = 7125
-",
-        );
-        assert_eq!(
-            configured(Some(&path)),
-            Some(Printer { host: "192.0.2.46".into(), port: 7125 })
-        );
-    }
-
-    #[test]
-    fn the_port_is_optional_and_defaults() {
-        let (_folder, path) = write(
-            "host = printer.local
-",
-        );
-        assert_eq!(configured(Some(&path)).map(|p| p.port), Some(MOONRAKER_PORT));
-    }
-
-    #[test]
-    fn a_hand_edited_file_cannot_smuggle_a_url_in_as_a_host() {
-        // The gap SindriCAD leaves: it validates on write and trusts on read,
-        // and this is a file a user is meant to edit.
-        let (_folder, path) = write(
-            "host = evil.example/x?a=b
-",
-        );
-        assert_eq!(configured(Some(&path)), None, "a non-host was accepted from the file");
-    }
-
-    #[test]
-    fn nonsense_leaves_the_defaults_rather_than_failing_the_file() {
-        let (_folder, path) = write(
-            "host = printer.local
-port = banana
-nonsense
-unknown = 3
-",
-        );
-        assert_eq!(
-            configured(Some(&path)),
-            Some(Printer { host: "printer.local".into(), port: MOONRAKER_PORT })
-        );
-    }
-
-    #[test]
-    fn no_file_and_no_host_are_both_simply_no_printer() {
-        assert_eq!(configured(None), None);
-        assert_eq!(configured(Some(std::path::Path::new("/nowhere/at/all"))), None);
-        let (_folder, path) = write(
-            "port = 7125
-",
-        );
-        assert_eq!(configured(Some(&path)), None);
+    fn a_printer_is_a_host_that_is_one() {
+        let printer = |host: &str, port| Some(Printer { host: host.into(), port });
+        for (lines, wanted) in [
+            ("printer.host = 192.0.2.46\nprinter.port = 80\n", printer("192.0.2.46", 80)),
+            ("printer.host = printer.local\n", printer("printer.local", MOONRAKER_PORT)),
+            ("printer.host = here # mine\nprinter.port = 0\n", printer("here", MOONRAKER_PORT)),
+            ("printer.host = here\nprinter.port = 70000\n", printer("here", MOONRAKER_PORT)),
+            ("printer.host = evil.example/x?a=b\n", None),
+            ("printer.host = user@elsewhere\n", None),
+            ("printer.host = auto\n", None),
+            ("printer.host =\n", None),
+            ("printer.port = 80\n", None),
+        ] {
+            assert_eq!(read(lines), wanted, "{lines:?}");
+        }
     }
 }

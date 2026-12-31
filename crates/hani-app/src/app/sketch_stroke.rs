@@ -57,7 +57,7 @@
 //! stamped as a row (Along above zero) is a run of stamps, and is laid
 //! along the line as a row.
 //!
-//! Edit is kept in `sketch.conf`. The strip is not kept: it is Drawn at
+//! Edit is kept. The strip is not kept: it is Drawn at
 //! each start.
 
 use glam::Vec2;
@@ -280,7 +280,7 @@ impl Hani {
         if shape.is_none() {
             return controls;
         }
-        let edit = self.sketch.settings.stroke_edit;
+        let edit = self.sketch_settings().stroke_edit;
         controls.push(bar_toggle(
             "Edit",
             edit,

@@ -200,6 +200,7 @@ impl Hani {
             palette: self.palette.clone(),
             bare: self.bare_colour(),
             places: self.places.clone(),
+            presets: self.settings.get(&crate::settings::SLICER_PRESETS),
             steepest: self.overhang.shown.then_some(self.overhang.steepest),
             path: path.to_path_buf(),
         }
@@ -326,6 +327,8 @@ struct Export {
     bare: [u8; 3],
     /// Where the slicer's presets are found.
     places: Places,
+    /// The folder of the slicer's presets that is kept, if one is.
+    presets: Option<PathBuf>,
     /// The steepest the printer manages, if the overhang view is on.
     steepest: Option<f32>,
     path: PathBuf,
@@ -385,16 +388,16 @@ impl Export {
             return Some(Err(format!("not exported, {}", reports::not_exported(&why))));
         }
         let paint = self.painted(&mut bodies, progress.stretch(meshed..painted))?;
-        let Self { doc, bodies: of, format, palette, places, steepest, path, .. } = self;
+        let Self { doc, bodies: of, format, palette, places, presets, steepest, path, .. } = self;
         // What the person has changed since is no longer held twice.
         drop(doc);
 
         // Only a 3MF asks the user's OrcaSlicer presets, off the disk.
         let settings = (format == ExportFormat::ThreeMf)
-            .then(|| crate::slicer::project_settings_body(&places, &palette))
+            .then(|| crate::slicer::project_settings_body(&places, presets.as_deref(), &palette))
             .flatten();
         let plate_centre = (format == ExportFormat::ThreeMf)
-            .then(|| crate::slicer::plate_centre(&places))
+            .then(|| crate::slicer::plate_centre(&places, presets.as_deref()))
             .flatten();
         let project = threemf::Project {
             filaments: palette.as_filaments(),

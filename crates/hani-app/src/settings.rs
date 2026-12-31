@@ -4,10 +4,11 @@
 //! and written through one door (issue 450).
 //!
 //! There were eighteen settings files, each with a reader, a writer, a
-//! range and a wording for a failure of its own. This is the one store
-//! they are being moved to. What is on it is in the registry
-//! (`settings/registry.rs`); a file that is not there yet still has its own
-//! reader, and issue 450 is the ticket that makes the two roads one.
+//! range and a wording for a failure of its own. Every setting that is one
+//! value is here now, and in the registry (`settings/registry.rs`). What is a
+//! list or a table that is written whole keeps a file and a writer of its own:
+//! the lights, the number keys, the filament slots, the slots of the decals and
+//! the recent files.
 //!
 //! **The shape.**
 //!
@@ -51,6 +52,10 @@
 //!   file: the line of a key this run did not set is not touched.
 //! - *A value that is not one* (it does not parse, or it is a number that
 //!   is not finite) is the default.
+//! - *A comment may follow a value,* from a `#` on, but not where the value
+//!   may have a `#` in it, a path or a name: that is the whole line
+//!   ([`Value::HAS_A_HASH`]). No quotes are read or written, so a text is
+//!   without the spaces at its ends, and one of two lines is no value.
 //! - *A `format` line heads every file the store begins,* and says which
 //!   build can read it (a byte-order mark before it, or a comment after
 //!   its number, changes nothing). The first `format` entry of a file
@@ -107,18 +112,26 @@ use std::rc::Rc;
 
 pub use backend::{Backend, File, Found};
 #[cfg(test)]
+pub use registry::SETTINGS;
+#[cfg(test)]
 pub use registry::every;
 pub use registry::{
-    AUTOSAVE_EVERY, AUTOSAVE_PAUSE, DOCK_WIDTH, DYNAMIC_RADIUS, Described, FIELD_OF_VIEW,
-    INTERFACE_SCALE, LAST_FOLDER, LIGHTING_SHOWN, MASK_FEATHER, MASK_THROUGH, MEMORY_CEILING,
-    ORBIT_REVERSED, ORBIT_SPEED, PAD_BUTTONS, PEN_CURVE, PEN_LOWER, PEN_PRESSURE, PEN_THIRD,
-    PEN_TILT, PEN_UPPER, PERSPECTIVE, PERSPECTIVE_KEY, Setting, TOOL_SIZES, ToolRows, WINDOW,
-    WORKER_THREADS, ZOOM_REVERSED, ZOOM_SPEED, tool_rows,
+    AUTOSAVE_EVERY, AUTOSAVE_PAUSE, CUT_EDIT, CUT_SHAPE, CUT_THROUGH, DOCK_WIDTH, DYNAMIC_RADIUS,
+    Described, FIELD_OF_VIEW, FILM_POOLING, FILM_REACH, FILM_SPARKLE, INTERFACE_SCALE, LAST_FOLDER,
+    LIGHTING_SHOWN, MASK_EDIT, MASK_FEATHER, MASK_SHAPE, MASK_SHAPE_THROUGH, MASK_THROUGH,
+    MEMORY_CEILING, ORBIT_REVERSED, ORBIT_SPEED, PAD_BUTTONS, PART_EDIT, PEN_CURVE, PEN_LOWER,
+    PEN_PRESSURE, PEN_THIRD, PEN_TILT, PEN_UPPER, PERSPECTIVE, PERSPECTIVE_KEY, PRINTER_HOST,
+    PRINTER_PORT, PUCK_BUTTON_1, PUCK_BUTTON_2, PUCK_DEADZONE, PUCK_MODE, PUCK_ORBIT_AZ,
+    PUCK_ORBIT_POLAR, PUCK_ORBIT_SPEED, PUCK_PAN_SPEED, PUCK_PAN_X, PUCK_PAN_Y, PUCK_ROLL,
+    PUCK_STILL_AFTER, PUCK_ZOOM, PUCK_ZOOM_SPEED, RACK_IN_HAND, REVOLVE_EDIT, REVOLVE_SHAPE,
+    SLICER_PRESETS, STROKE_EDIT, Setting, TOOL_SIZES, ToolRows, UPDATE_CHECK, UPDATE_SKIP,
+    WELCOME_SHOWN, WINDOW, WORKER_THREADS, ZOOM_REVERSED, ZOOM_SPEED, tool_rows,
 };
 pub use value::FreeLetter;
 #[cfg(test)]
 pub use value::Most;
-pub use value::Value;
+pub(crate) use value::by_its_word;
+pub use value::{AUTO, Value};
 
 /// The layout of a file the store writes: a `format` line, then a
 /// `key = value` line for each setting that has been set. A key whose
@@ -189,8 +202,9 @@ impl<'a> Lines<'a> {
 
     /// What `setting`, of this file, is by its line: its default with none.
     pub fn get<T: Value>(&self, setting: &Setting<T>) -> T {
-        let read = self.0.get(setting.key()).and_then(|text| T::parsed(text));
-        read.unwrap_or_else(|| setting.default().clone()).held(setting.range())
+        let line = self.0.get(setting.key());
+        let default = || setting.default().clone().held(setting.range());
+        line.map_or_else(default, |text| setting.value(text))
     }
 }
 
@@ -457,12 +471,16 @@ fn standing(text: &str) -> Standing {
     let Some((_, format)) = crate::paths::entries(text).find(|(key, _)| *key == FORMAT_KEY) else {
         return if text.trim().is_empty() { Standing::Older } else { Standing::None };
     };
-    let format = format.split('#').next().unwrap_or_default().trim_end();
-    match format.parse::<u32>() {
+    match before_a_comment(format).parse::<u32>() {
         Ok(FORMAT) => Standing::Ours,
         Ok(older) if older < FORMAT => Standing::Older,
         _ => Standing::Newer,
     }
+}
+
+/// What a line's value is without the comment that may follow it.
+fn before_a_comment(text: &str) -> &str {
+    text.split('#').next().unwrap_or_default().trim_end()
 }
 
 /// `found` with every line of each key of `owed` made `key = value`, and

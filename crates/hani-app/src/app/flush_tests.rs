@@ -7,7 +7,6 @@
 //! its own, and reads back what the folders hold.
 
 use super::super::lighting::{LightingMessage, LightingState};
-use super::super::pooling;
 use super::super::test_support::{Scratch, app_of_its_own, update, with_an_update};
 use super::*;
 use crate::message::{DockWidthMessage, PaintingMessage, SpaceMouseSetting};
@@ -68,6 +67,11 @@ fn a_close_mid_drag_keeps_the_width_held() {
     assert!(app.dock_width.held(), "the close let go of the handle");
 }
 
+/// The pooling there would be at the next start.
+fn kept_pooling(app: &Hani) -> f32 {
+    crate::settings::Settings::load(&app.places).get(&crate::settings::FILM_POOLING)
+}
+
 /// What the Pooling slider sends for a step, held or by an arrow key
 /// (`ui.rs`): the step, and its release owed.
 fn pooling_step(pooling: f32) -> Message {
@@ -84,9 +88,9 @@ fn pooling_step(pooling: f32) -> Message {
 fn a_close_pays_a_slider_not_let_go() {
     let mut app = app_of_its_own();
     update(&mut app, pooling_step(2.5));
-    assert_eq!(pooling::kept(&app.places).pooling, hani_core::paint::occlusion::POOLING);
+    assert_eq!(kept_pooling(&app), hani_core::paint::occlusion::POOLING);
     close(&mut app);
-    assert_eq!(pooling::kept(&app.places).pooling, 2.5, "the step owed was not paid");
+    assert_eq!(kept_pooling(&app), 2.5, "the step owed was not paid");
     assert!(app.owed.is_empty());
     // The slider let go after: it owes nothing now, and writes nothing.
     let written = files(&app);
@@ -148,15 +152,13 @@ fn the_puck_s_numbers_entered_are_kept() {
         update(&mut app, typing);
         let entered = app.spacemouse_numbers()[which].submitted();
         update(&mut app, entered);
-        let kept = crate::devices::spacemouse::Config::load(&app.places);
+        let kept =
+            crate::devices::spacemouse::Config::of(&crate::settings::Settings::load(&app.places));
         assert_eq!(kept, app.spacemouse.config, "{key} entered was not kept");
     }
-    let defaults = crate::devices::spacemouse::Config::default();
     let config = &app.spacemouse.config;
     assert_eq!((config.deadzone, config.stale_ms), (40.0, 300));
-    assert_ne!(config.pan_sens, defaults.pan_sens);
-    assert_ne!(config.zoom_sens, defaults.zoom_sens);
-    assert_ne!(config.orbit_sens, defaults.orbit_sens);
+    assert_eq!((config.pan_speed, config.zoom_speed, config.orbit_speed), (2.0, 0.5, 3.0));
 }
 
 /// The Up and Down keys over the Pooling slider, with frames between: nothing is
@@ -172,7 +174,7 @@ fn a_run_of_arrow_steps_is_kept_by_the_next_thing_done() {
     }
     assert_eq!(files(&app), before, "a step or a frame wrote");
     update(&mut app, Message::PressedNothing);
-    assert_eq!(pooling::kept(&app.places).pooling, 2.3, "the next thing done did not keep it");
+    assert_eq!(kept_pooling(&app), 2.3, "the next thing done did not keep it");
     assert!(app.owed.is_empty(), "the run is still owed");
 }
 
@@ -189,7 +191,7 @@ fn a_step_of_another_number_keeps_the_first() {
         crate::ui::Release::Owed(Box::new(Message::SpaceMouse(SpaceMouseSetting::Save))),
     );
     update(&mut app, deadzone.clone());
-    assert_eq!(pooling::kept(&app.places).pooling, 2.5, "the first number was not kept");
+    assert_eq!(kept_pooling(&app), 2.5, "the first number was not kept");
     assert_eq!(
         app.owed.keys().map(|field| field.name).collect::<Vec<_>>(),
         ["spacemouse.deadzone"]
@@ -206,7 +208,7 @@ fn the_rebuild_button_keeps_a_step_owed() {
     let mut app = app_of_its_own();
     update(&mut app, pooling_step(2.4));
     update(&mut app, Message::ViewRebuilt);
-    assert_eq!(pooling::kept(&app.places).pooling, 2.4, "the press did not keep it");
+    assert_eq!(kept_pooling(&app), 2.4, "the press did not keep it");
     assert!(app.owed.is_empty(), "the step is still owed");
 }
 
@@ -220,7 +222,7 @@ fn a_replay_that_quits_keeps_what_is_owed() {
     app.begin_replay(recording, 0, true);
     update(&mut app, Message::Frame);
     assert!(!app.replay.playing(), "the replay is not over");
-    assert_eq!(pooling::kept(&app.places).pooling, 2.5, "the replay quit past the flush");
+    assert_eq!(kept_pooling(&app), 2.5, "the replay quit past the flush");
 }
 
 /// An update installed closes the window by the close's door: the lights
@@ -235,18 +237,16 @@ fn a_restart_for_an_update_keeps_the_lights_not_yet_kept() {
     assert_eq!(kept, app.lighting.setting, "the restart closed past the flush");
 }
 
-/// A SpaceMouse setting that cannot be written says so on the status line,
-/// as the other kept settings do (issue 496). Before, only the log heard.
+/// A SpaceMouse setting that cannot be written is said on the status bar, as
+/// every setting's is (issue 496, and `app/still.rs`). Once, only the log
+/// heard.
 #[test]
 fn a_spacemouse_setting_not_written_says_so() {
     let mut app = app_of_its_own();
-    let path = crate::devices::spacemouse::Config::path(&app.places).expect("a settings folder");
+    let path = app.places.config_file("spacemouse.conf").expect("a settings folder");
     // A folder where the file goes: the write is refused.
     std::fs::create_dir_all(&path).unwrap();
     update(&mut app, Message::SpaceMouse(SpaceMouseSetting::InvertAll));
-    assert!(
-        app.status.starts_with("the SpaceMouse settings not kept: "),
-        "the status said: {}",
-        app.status
-    );
+    let said = app.not_kept().expect("nothing is said");
+    assert!(said.contains("spacemouse.conf"), "said: {said}");
 }

@@ -56,13 +56,13 @@ const MASK_STRIP_WIDTH: f32 = STRIP_WIDTH * 5.0 / 4.0;
 impl Hani {
     /// Whether the mask in hand draws a shape rather than brushing.
     pub(super) fn mask_sketches(&self) -> bool {
-        self.tool == Tool::Mask && self.sketch.settings.mask_shape.is_some()
+        self.tool == Tool::Mask && self.sketch_settings().mask_shape.is_some()
     }
 
     /// Whether the mask's Through can be pressed: greyed for a Line and
     /// with Flip on, as the cut's is (`through_is_live`).
     pub(super) fn mask_through_is_live(&self) -> bool {
-        self.sketch.settings.mask_shape != Some(Shape::Line) && !self.sketch.mask_flip
+        self.sketch_settings().mask_shape != Some(Shape::Line) && !self.sketch.mask_flip
     }
 
     /// How far a stroke of the mask's brush begun now goes into the model.
@@ -157,7 +157,7 @@ impl Hani {
     /// The mask's controls on the bar: the strip, with Brush chosen its
     /// Through, and with a shape its Edit, Flip, Through and Feather.
     pub(super) fn mask_sketch_bar(&self) -> Vec<Element<'_, Message>> {
-        let settings = self.sketch.settings;
+        let settings = self.sketch_settings();
         let mut controls: Vec<Element<'_, Message>> = vec![
             container(crate::ui::segmented_tips(
                 std::iter::once((None, "Brush", "Paint the mask with the brush")).chain(

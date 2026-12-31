@@ -349,7 +349,7 @@ drybrushed is a layer set to Contrast by hand in LAYERS.
 
 **Pooling.** A glaze pools now too, less than a contrast, as asked. The
 default *Pooling* is 2.25, from 1.5 (`occlusion::POOLING`); a value the
-user has set and kept in `paint.conf` is kept. A Glaze layer is now one
+user has set and kept is kept. A Glaze layer is now one
 whose look reads the shape, so a merge down or a flatten keeps it at no
 crease, as a wash's and a contrast's already were.
 
@@ -560,7 +560,7 @@ search, each result tried by pressing its name and put on by its plus),
 and New colour (the colour in hand, a name and a kind; since moved into
 the paint designer, below). Each rack is a
 file, `racks/<name>.rack` in the data directory; which is in hand is
-`rack.conf` in the settings. A first run has a Starter rack of twelve
+a setting (`rack.in_hand`). A first run has a Starter rack of twelve
 Citadel paints, a wash and a contrast among them. The fixed range of
 swatches the colour brush had is gone; the rack is in its place.
 
@@ -1831,14 +1831,14 @@ Wash or Contrast layer pools by the occlusion: the occlusion is
 multiplied by it before it is a crease (`occlusion::crease_of`). It is on
 every body (`Volume::set_pooling`, which puts the pooling layers together
 again), a body made later is given it on the next frame, and it is kept
-as a setting, `paint.conf`, when the slider is let go
+as a setting (`film.pooling`) when the slider is let go
 (`app/pooling.rs`). It was 1 before; it is 1.5 unless set.
 
 **Pooling reach**, beside it since 2026-11-28, is how far round a recess
 the occlusion looks: its rays' steps (0.5, 1, 2 and 4 mm) are multiplied
 by it, from a quarter to four times, and the slider shows the longest
-step. Held, kept and given to every body the same way, in `paint.conf` as
-`reach`. Both are shown in LAYERS, in the Wash and Contrast touches'
+step. Held, kept and given to every body the same way, as
+`film.reach`. Both are shown in LAYERS, in the Wash and Contrast touches'
 settings, and in Preferences under PAINT (in FILM, on Paint's Layers tab, alone
 since issue 270, piece 4).
 
@@ -1875,8 +1875,7 @@ over the surface. A film lies as thick as a point lies deep under the
 ball rolled over it (the closing of the solid by the ball) and as thin as
 the surface is convex at the ball's size (round two; round one read how
 far it stood out of the ball rolled inside). *Pooling reach* is
-the ball's radius in millimetres (a `paint.conf` kept before reads as
-the same number, now millimetres); *Pooling* how fast depth turns into
+the ball's radius in millimetres; *Pooling* how fast depth turns into
 tone. The drybrush reads a ball half the brush's size, so a large brush
 catches broad forms a small one does not; the sponge is that ball, and
 *Into recesses* is how far its foam gives. The distances the ball needs,
@@ -2160,9 +2159,8 @@ in metallic paints. Just a global is fine for now."
 **Sparkle**, in millimetres, beside *Pooling* in LAYERS and in Preferences
 under PAINT (in FILM alone since issue 270, piece 4): how big each of a metallic paint's flakes is drawn, from
 0.05 mm to 1 mm, 0.2 mm (the size the shader had as a constant) unless set.
-One size for every metallic in every body. It is kept in `paint.conf` as
-`sparkle`, beside `pooling` and `reach`, when the number is let go; a
-`paint.conf` from before reads 0.2 (`app/pooling.rs`). The shader is
+One size for every metallic in every body. It is kept as
+`film.sparkle` when the number is let go (`app/pooling.rs`). The shader is
 handed it each frame in a new word of its uniforms,
 `hani_gpu::Uniforms::sparkle` (16 bytes; the block was 208 bytes before
 the arrays and is 224), so a change is a write of the uniforms and no

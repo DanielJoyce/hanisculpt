@@ -177,8 +177,7 @@ fn a_test_build_leaves_the_users_files_alone() {
 ///
 /// It builds the application as every test does, keeps a brush, saves one
 /// that came and takes one in from a file, saves, and clears a
-/// skipped build, which writes `update.conf` through the free functions of
-/// `crate::paths`. And it checks the folder those give a test build, with
+/// skipped build, which writes the settings. And it checks the folder those give a test build, with
 /// the same canaries in it, so that the fence on them is not all that
 /// stands between the constructor and the user's files.
 #[test]

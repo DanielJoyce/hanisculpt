@@ -164,6 +164,9 @@ impl Sizes {
 impl Value for Sizes {
     type Range = Spec;
 
+    /// The file of the sculpt can have one.
+    const HAS_A_HASH: bool = true;
+
     fn parsed(text: &str) -> Option<Self> {
         let (sizes, sculpt) = match text.split_once(ON) {
             Some((sizes, sculpt)) => (sizes, Some(Path::new(sculpt))),
