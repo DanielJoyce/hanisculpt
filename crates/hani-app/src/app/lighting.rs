@@ -918,28 +918,33 @@ impl Hani {
         self.lighting.still.due()
     }
 
-    /// Keep the setting once it has been still (`app/still.rs`): what a
-    /// failure has to say.
-    pub(super) fn keep_lighting_when_still(&mut self, now: Instant) -> Option<Status> {
+    /// Keep the setting once it has been still (`app/still.rs`).
+    pub(super) fn keep_lighting_when_still(&mut self, now: Instant) {
         if !self.lighting.still.is_due(now) {
-            return None;
+            return;
         }
-        let untold = self.keep_lighting();
+        self.keep_lighting();
         // A film over bare surface is seen over the material.
         self.settle_the_bare_colour();
-        untold
     }
 
     /// Keep the setting now, if it has changed and not been kept: once it
-    /// is still, and at a close (`app/flush.rs`, issue 425). What a failure
-    /// has to say, once until one is kept; it is tried again.
-    pub(super) fn keep_lighting(&mut self) -> Option<Status> {
-        self.lighting.still.due()?;
+    /// is still, and at a close (`app/flush.rs`, issue 425). A failure is
+    /// said once until one is kept, beside the line, and tried again.
+    pub(super) fn keep_lighting(&mut self) {
+        if self.lighting.still.due().is_none() {
+            return;
+        }
         let said = self.lighting.still.is_said();
         let kept = self.lighting.setting.keep_in(self.places.config_file(FILE).as_deref());
         self.lighting.still.tried(Instant::now(), kept.is_ok());
-        let why = kept.err().filter(|_| !said)?;
-        Some(Status::refused(crate::files::not_kept("the lighting", why)))
+        match kept {
+            Ok(()) => self.unsay_unkept(FILE),
+            Err(why) if !said => {
+                self.say_beside(FILE, crate::files::not_kept("the lighting", why));
+            }
+            Err(_) => {}
+        }
     }
 
     /// LIGHTING, the dock's section.

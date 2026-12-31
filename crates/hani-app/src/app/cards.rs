@@ -80,12 +80,17 @@ impl Hani {
                 format!("Stop {doing}"),
             )
         });
+        // What has gone wrong that nobody asked for. See `app/said.rs`.
+        let beside = self.said_beside().map(|words| {
+            text(words).size(theme::CAPTION_SIZE).color(theme::ERROR).width(Length::Fill)
+        });
         container(
             row![
                 text(shown)
                     .size(theme::CAPTION_SIZE)
                     .color(if failed { theme::ERROR } else { theme::TEXT_DIM })
                     .width(Length::Fill),
+                beside,
                 stop,
                 reading(format!("voxel {:.2} mm", self.doc.voxel_size())),
                 reading(format!("{} triangles", self.shared.stats().triangles)),

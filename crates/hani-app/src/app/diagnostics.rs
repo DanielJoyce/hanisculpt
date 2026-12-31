@@ -155,6 +155,9 @@ impl Hani {
         if !self.status.is_none() {
             let _ = writeln!(out, "last message: {}", self.status);
         }
+        if let Some(beside) = self.said_beside() {
+            let _ = writeln!(out, "beside it: {beside}");
+        }
         let trail = self.breadcrumbs.all();
         if !trail.is_empty() {
             let _ = writeln!(out, "\ntrail:");

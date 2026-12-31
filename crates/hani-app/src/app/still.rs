@@ -21,15 +21,13 @@
 //! **A write that failed is tried again** after [`AGAIN_AFTER`], and with the
 //! next change. It is said once for each file, by the start where that found
 //! one no write goes over and else as it fails, and again only by what a
-//! person sets with a write of its own. The store's words go when its writes
-//! are kept.
+//! person sets with a write of its own. The words go when that file is kept.
 
 use std::time::Duration;
 
 use web_time::Instant;
 
 use super::Hani;
-use super::status::Status;
 
 /// How long a change is still before it is written.
 const STILL_FOR: Duration = Duration::from_millis(500);
@@ -101,10 +99,21 @@ impl Hani {
         }
     }
 
-    /// The store was asked to write.
-    pub(super) fn settings_tried(&mut self, kept: bool) {
+    /// Have the store write what it is owed, and take away what was said of
+    /// a file that is kept now; a file it set aside is said beside the line.
+    /// What of those that failed is the caller's to say.
+    pub(super) fn try_the_settings(&mut self) -> crate::settings::Tried {
+        let kept = self.settings.keep().is_ok();
         self.store_still.still.tried(Instant::now(), kept);
         self.store_still.seen = self.settings.times_set();
+        for aside in self.settings.take_said() {
+            self.say_beside(&aside.clone(), aside);
+        }
+        let tried = self.settings.take_tried();
+        for file in &tried.kept {
+            self.unsay_unkept(file);
+        }
+        tried
     }
 
     /// When the store is next to write, if it is owed anything.
@@ -113,25 +122,17 @@ impl Hani {
     }
 
     /// From the frame, or the timer when no frames come. Nobody asked for
-    /// these writes, so what they have to say goes after the line there is,
-    /// which may be the start's offer of recovered work.
+    /// these writes, so what they have to say goes beside the line there is
+    /// and not over it.
     pub(super) fn keep_what_is_still(&mut self, now: Instant) {
         if self.store_still.still.is_due(now) {
-            let kept = self.settings.keep().is_ok();
-            self.settings_tried(kept);
-            if kept {
-                self.unsay_unkept();
-            }
-            for aside in self.settings.take_said() {
-                self.say_after(Status::refused(aside), false);
-            }
-            for untold in self.settings.take_untold() {
-                self.say_after(Status::refused(untold), true);
+            for failed in self.try_the_settings().failed {
+                if !failed.told {
+                    self.say_beside(failed.file, failed.words);
+                }
             }
         }
-        if let Some(untold) = self.keep_lighting_when_still(now) {
-            self.say_after(untold, false);
-        }
+        self.keep_lighting_when_still(now);
     }
 }
 

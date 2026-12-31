@@ -143,6 +143,24 @@ pub enum Unkept {
     Unread(String),
 }
 
+/// What came of one try to write what is owed: the files, by name.
+#[derive(Debug, Clone, Default)]
+pub struct Tried {
+    pub kept: Vec<&'static str>,
+    pub failed: Vec<Failed>,
+}
+
+/// A file whose write failed.
+#[derive(Debug, Clone)]
+pub struct Failed {
+    pub file: &'static str,
+    /// Why, for a status line.
+    pub words: String,
+    /// Whether its trouble had been told of before, and no write of it kept
+    /// since.
+    pub told: bool,
+}
+
 impl std::fmt::Display for Unkept {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -181,8 +199,8 @@ pub struct Settings {
     /// The files whose trouble has been told, by the start or by a write
     /// that failed, and none of whose writes has been kept since.
     told: BTreeSet<&'static str>,
-    /// What the writes that failed say, for each file it was not told of.
-    untold: Vec<String>,
+    /// What came of the last [`Self::keep`], a file at a time.
+    tried: Tried,
 }
 
 impl Settings {
@@ -232,7 +250,7 @@ impl Settings {
             times_set: 0,
             said,
             told,
-            untold: Vec::new(),
+            tried: Tried::default(),
         }
     }
 
@@ -277,12 +295,9 @@ impl Settings {
         self.take_said()
     }
 
-    /// What the writes that failed have to say since this was last asked,
-    /// a line a file, each once until a write of that file is kept: for a
-    /// write nobody asked for ([`Self::keep`]'s own answer is for one that
-    /// somebody did).
-    pub fn take_untold(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.untold)
+    /// What came of the last [`Self::keep`], a file at a time.
+    pub fn take_tried(&mut self) -> Tried {
+        std::mem::take(&mut self.tried)
     }
 
     /// What there is to say of the files since this was last asked.
@@ -306,6 +321,7 @@ impl Settings {
     /// is said.
     #[contracts::debug_ensures(ret.is_ok() -> !self.owes())]
     pub fn keep(&mut self) -> Result<(), Unkept> {
+        self.tried = Tried::default();
         let mut failed = None;
         for file in registry::files() {
             if !self.owed.iter().any(|(name, _)| *name == file.name) {
@@ -314,11 +330,15 @@ impl Settings {
             match self.write(file) {
                 Ok(()) => {
                     self.told.remove(file.name);
+                    self.tried.kept.push(file.name);
                 }
                 Err(unkept) => {
-                    if self.told.insert(file.name) {
-                        self.untold.push(unkept.to_string());
-                    }
+                    let told = !self.told.insert(file.name);
+                    self.tried.failed.push(Failed {
+                        file: file.name,
+                        words: unkept.to_string(),
+                        told,
+                    });
                     failed.get_or_insert(unkept);
                 }
             }

@@ -81,7 +81,6 @@ use iced::Task;
 
 use super::dropped_drag::Ending;
 use super::lost_card::Lendable;
-use super::status::Status;
 use super::{Document, DragKind, Hani, PendingAction};
 use crate::message::Message;
 use crate::ui::{Field, Release};
@@ -152,9 +151,7 @@ impl Hani {
     /// Writes nothing when nothing is owed.
     pub(super) fn flush_settings(&mut self) -> Task<Message> {
         let paid = self.end_gestures();
-        if let Some(untold) = self.keep_lighting() {
-            self.status = untold;
-        }
+        self.keep_lighting();
         self.keep_held_dock_width();
         // Nothing owed is nothing written: the store's rule, not this one's.
         self.keep_settings();
@@ -175,32 +172,19 @@ impl Hani {
 
     /// Write what the settings store is owed (`settings.rs`), and say so on
     /// the status line if it could not be: the one wording, for every
-    /// setting on the store. Whether it was kept. A write that is kept
-    /// after one that was not takes those words off the status line, if
-    /// they are still what it says: they are no longer so.
+    /// setting on the store, of every file that was not kept. Whether all
+    /// was. A write that is kept after one that was not takes those words
+    /// away again (`Hani::unsay_unkept`).
     ///
-    /// Asked where a change is finished, once one has been still, and at a
-    /// close: `app/still.rs` has the rule.
+    /// Asked where a change is finished and at a close; one that has been
+    /// still is written by `app/still.rs`, which has the rule.
     pub(super) fn keep_settings(&mut self) -> bool {
-        let kept = self.settings.keep();
-        self.settings_tried(kept.is_ok());
-        // Told below, or told already.
-        let _ = self.settings.take_untold();
-        let aside = Status::refused(self.settings.take_said().join("; "));
-        match kept {
-            Ok(()) => {
-                self.unsay_unkept();
-                if !aside.is_none() {
-                    self.status = aside;
-                }
-                true
-            }
-            Err(unkept) => {
-                let refusal = Status::refused(unkept.to_string());
-                self.say_unkept(Status::joined([aside, refusal]));
-                false
-            }
+        let tried = self.try_the_settings();
+        let kept = tried.failed.is_empty();
+        if !kept {
+            self.say_unkept(tried.failed);
         }
+        kept
     }
 
     /// Pay what the numbers other than `message`'s own owe, when `message`
