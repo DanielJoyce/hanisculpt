@@ -283,7 +283,7 @@ fn lopsided(app: &mut Hani) {
     let mut volume = hani_core::Volume::new(app.doc.voxel_size());
     volume.seed_sphere(Vec3::new(0.0, 30.0, 0.0), 8.0);
     volume.mark_everything_dirty();
-    app.doc.replace_active_volume(volume);
+    crate::app::test_support::with_field(app, volume);
     app.remesh_dirty();
 }
 

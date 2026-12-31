@@ -149,13 +149,14 @@ impl Dab {
         amount * (1.0 - uv.distance(Vec2::splat(0.5)))
     }
 
-    /// Where on the picture a point of the world is, (u, v), or `None` off
-    /// it.
+    /// [`Self::uv_of`] for `picture`.
+    #[cfg(test)]
     fn uv(&self, picture: &Picture, offset: Vec3) -> Option<Vec2> {
         self.uv_of(picture.aspect(), offset)
     }
 
-    /// [`Self::uv`] for a picture `aspect` tall for each unit wide.
+    /// Where on a picture `aspect` tall for each unit wide a point `offset`
+    /// from the point aimed at is, (u, v), or `None` off it.
     fn uv_of(&self, aspect: f32, offset: Vec3) -> Option<Vec2> {
         let flat = Vec2::new(offset.dot(self.right), offset.dot(self.up));
         let (sin, cos) = (-self.turn).sin_cos();
@@ -246,14 +247,8 @@ impl Dab {
         (colour.map(|c| (c / sum).round().clamp(0.0, 255.0) as u8), sum * edge)
     }
 
-    /// Where on the picture a point `offset` from the point aimed at is,
-    /// or `None` off it: what a preview of the dab is laid out by.
-    pub fn picture_at(&self, picture: &Picture, offset: Vec3) -> Option<Vec2> {
-        self.uv(picture, offset)
-    }
-
     /// The point `uv` of the picture on the plane through the point aimed
-    /// at, square to the view: the inverse of [`Self::picture_at`] on it.
+    /// at, square to the view: the inverse of `uv_of` on it.
     pub fn on_plane(&self, picture: &Picture, uv: Vec2) -> Vec3 {
         let height = self.size * picture.aspect();
         let turned = Vec2::new((uv.x - 0.5) * self.size, (0.5 - uv.y) * height);
@@ -790,7 +785,7 @@ mod tests {
                 .zip(before)
                 .map(|(cell, before)| {
                     let offset = cell.as_vec3() * volume.voxel_size() - dab.at;
-                    let uv = dab.picture_at(&steps, offset).expect("on the picture");
+                    let uv = dab.uv(&steps, offset).expect("on the picture");
                     dab.shows_finish(&steps, uv, before, 1.0)
                 })
                 .collect();
@@ -896,7 +891,7 @@ mod tests {
             let picture = Picture::from_fn(8, 4, |_, _| [255, 0, 0, 255]);
             let dab = Dab { turn, size, ..front(4.0, None) };
             let point = dab.on_plane(&picture, Vec2::new(u, v));
-            let back = dab.picture_at(&picture, point - dab.at).expect("on the picture");
+            let back = dab.uv(&picture, point - dab.at).expect("on the picture");
             prop_assert!((back - Vec2::new(u, v)).length() < 1e-3, "{:?} came back {:?}", (u, v), back);
         }
 

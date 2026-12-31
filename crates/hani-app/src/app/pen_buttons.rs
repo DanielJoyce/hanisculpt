@@ -85,7 +85,7 @@ impl PenButtonsState {
 }
 
 impl Hani {
-    /// What the pen's steps make of its buttons, for [`crate::pen::layer`].
+    /// What the pen's steps make of its buttons, for [`crate::pen::layer()`].
     pub(super) fn pen_routing(&self) -> crate::pen::Routing {
         crate::pen::Routing { buttons: self.pen_buttons.bindings, does: self.device_buttons() }
     }
@@ -244,31 +244,16 @@ impl Hani {
         self.pen_button_rows()
             .into_iter()
             .fold(column![].spacing(theme::S2), |rows, button| {
-                let tip = match button {
-                    PenButton::Lower => {
-                        "What the lower button on the pen does; pressed here, it lights"
-                    }
-                    PenButton::Upper => {
-                        "What the upper button on the pen does; pressed here, it lights"
-                    }
-                    PenButton::Third => "What the pen's third button does; pressed here, it lights",
-                    PenButton::Pad(_) => {
-                        "What this button on the tablet does; pressed here, it lights"
-                    }
-                };
                 rows.push(
                     column![
                         super::panel::button_row_label(button.label(), self.pen_button_lit(button)),
-                        crate::ui::tip(
-                            pick_list(
-                                PenAction::ALL,
-                                Some(self.pen_buttons.bindings.get(button)),
-                                move |action| Message::PenButtonSet(button, action),
-                            )
-                            .text_size(theme::LABEL_SIZE)
-                            .width(Length::Fill),
-                            tip,
-                        ),
+                        pick_list(
+                            PenAction::ALL,
+                            Some(self.pen_buttons.bindings.get(button)),
+                            move |action| Message::PenButtonSet(button, action),
+                        )
+                        .text_size(theme::LABEL_SIZE)
+                        .width(Length::Fill),
                     ]
                     .spacing(theme::S1),
                 )

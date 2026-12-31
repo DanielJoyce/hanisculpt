@@ -248,22 +248,6 @@ impl Default for Sponge {
     }
 }
 
-/// What one stroke fixes from the press to the release: its seed, where it
-/// began, and how much is left on a dry brush.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Coat {
-    /// Fixed for a stroke, different between strokes. See the module
-    /// documentation for why it is not per stamp.
-    pub seed: u32,
-    /// Where the stroke began, in world space. The bristle lines are counted
-    /// from here, so that they turn about the stroke and not about the
-    /// origin of the world, which may be a long way off.
-    pub origin: Vec3,
-    /// How much paint is left on the brush, 1 down to 0. The caller runs it
-    /// down along the stroke. A sponge does not read it.
-    pub load: f32,
-}
-
 impl Drybrush {
     /// By how much a point is caught: what reaches it, less what the brush
     /// asks for before it leaves anything.
@@ -633,6 +617,7 @@ impl CatchScratch {
     }
 
     /// How many bricks something is kept of for the next place.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn held(&self) -> usize {
         self.twins.held()
     }
@@ -764,8 +749,8 @@ impl Volume {
         let twins: Vec<Twin> = symmetry
             .twins(centre)
             .stamps(&stamp)
-            .map(|(flip, twin)| {
-                let asks = Asks::of(&stamp, &twin, flip, voxel_size);
+            .map(|twin| {
+                let asks = Asks::of(&stamp, &twin, voxel_size);
                 let (lo, hi) = dab_box(self, &brush, &asks);
                 let pressed = Pressed::new(self, &brush, &twin, &asks, known);
                 let image = asks

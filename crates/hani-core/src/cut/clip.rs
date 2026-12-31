@@ -259,6 +259,7 @@ pub(crate) enum Cut {
 /// about which arm each brick took, which no count of what *changed* can
 /// settle: a plane and a loop that remove the same bricks can reach that
 /// result having promoted wildly different numbers of them to dense.
+/// `benches/budget.rs` prints them beside what a cut cost.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ClipCounts {
     /// Bricks whose contents changed.
@@ -440,8 +441,8 @@ fn classify_active(
             active.push(*plane);
         }
     }
-    // Every plane saturated positive across the brick, which is exactly the
-    // condition `classify` calls `Removes`.
+    // Every plane saturated positive across the brick, which is exactly
+    // `Cut::Removes`.
     if active.is_empty() { Cut::Removes } else { Cut::Crosses }
 }
 
@@ -933,7 +934,7 @@ impl Document {
     ///   away
     ///
     /// The single-plane gate binds `let (_, farthest)` and rejects a body lying
-    /// wholly BEHIND the plane. That is the same test as [`classify`]'s
+    /// wholly BEHIND the plane. That is the same test as [`classify_active`]'s
     /// `Cut::Keeps`, run over a body's bounds instead of a brick's, and it
     /// generalises the same way: `min_i d_i <= d_j` everywhere, so a body that
     /// any single plane puts wholly behind it cannot be reached by the

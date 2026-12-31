@@ -87,6 +87,12 @@ pub(super) fn answers_of(task: Task<Message>) -> Vec<iced_runtime::Action<Messag
     waited_for("a task's answers", move || pollster::block_on(answers.collect()))
 }
 
+/// The body in hand with `volume` for its field, as if it had always been.
+pub(super) fn with_field(app: &mut Hani, volume: hani_core::Volume) {
+    let body = app.doc.active();
+    app.doc.replace_volume(body, volume).expect("a body in hand");
+}
+
 /// The Detail control pressed for `voxel_size`, and its answer in place.
 pub(super) fn resampled_to(app: &mut Hani, voxel_size: f32) {
     update(app, Message::Resample(voxel_size));
@@ -206,9 +212,9 @@ pub(super) fn app() -> Hani {
 }
 
 /// An application whose files are kept in folders no other application of
-/// the run is given, and empty: for a test that writes a settings file, so
-/// that what it writes is not read by the next test to build an
-/// application on its thread, as [`app`]'s folders are
+/// the run is given, empty, and gone with it (`Places::of_its_own`): for a
+/// test that writes a settings file, so that what it writes is not read by the
+/// next test to build an application on its thread, as [`app`]'s folders are
 /// (`Places::of_this_test`).
 pub(super) fn app_of_its_own() -> Hani {
     app_of_its_own_over(MODEL_RADIUS_MM)
@@ -217,11 +223,7 @@ pub(super) fn app_of_its_own() -> Hani {
 /// [`app_of_its_own`], over a starting ball `radius_mm` from its middle to
 /// its surface ([`with_ball`]).
 pub(super) fn app_of_its_own_over(radius_mm: f32) -> Hani {
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let root = crate::paths::test_root().join(format!("own-{next}"));
-    let _ = std::fs::remove_dir_all(&root);
-    window(crate::paths::Places::under(&root), radius_mm)
+    window(crate::paths::Places::of_its_own("own"), radius_mm)
 }
 
 /// An application built over `places`, as the application started again

@@ -44,7 +44,7 @@ pub(crate) fn old_twins(symmetry: Symmetry, centre: Vec3) -> Vec<Flip> {
                 }
             }
             let local = spin * glam::Mat3::from_diagonal(sign);
-            let linear = turn * local * back;
+            let linear = exact(turn * local * back);
             out.push(Flip { linear, offset: origin - linear * origin });
         }
     }
@@ -53,11 +53,11 @@ pub(crate) fn old_twins(symmetry: Symmetry, centre: Vec3) -> Vec<Flip> {
 
 /// A twin of the old loop's carried to its place, as the old loop carried
 /// it: the stamp itself for the first.
-pub(crate) fn old_stamps(symmetry: Symmetry, centre: Vec3, stamp: &Stamp) -> Vec<(Flip, Stamp)> {
+pub(crate) fn old_stamps(symmetry: Symmetry, centre: Vec3, stamp: &Stamp) -> Vec<Stamp> {
     old_twins(symmetry, centre)
         .into_iter()
         .enumerate()
-        .map(|(index, flip)| (flip, if index == 0 { *stamp } else { flip.carry(stamp) }))
+        .map(|(index, flip)| if index == 0 { *stamp } else { flip.carry(stamp) })
         .collect()
 }
 
@@ -243,7 +243,7 @@ fn radial_copies_go_round_their_axis() {
     let four = Symmetry::OFF.with_radial(4, MirrorAxis::Y);
     assert!(!four.is_off());
     let places = four.twins(Vec3::ZERO);
-    let twins: Vec<Stamp> = places.stamps(&stamp).skip(1).map(|(_, twin)| twin).collect();
+    let twins: Vec<Stamp> = places.stamps(&stamp).skip(1).collect();
     assert_eq!(twins.len(), 3);
     for twin in &twins {
         // Round the Y axis: the same height and distance from it, and the
@@ -260,9 +260,71 @@ fn radial_copies_go_round_their_axis() {
     assert_eq!(with_x.twins(Vec3::ZERO).len(), 6, "3 turns of 2");
 }
 
+/// A quarter turn, a half turn and a mirror are exact, in no frame and in
+/// one that is itself quarter turns or lies along the axis (issue 605): every
+/// entry nought or one, and a point of the lattice taken to a point of it to
+/// the bit and back. The frames are turned as the gizmo turns them, a turn on
+/// a turn.
+#[test]
+fn a_turn_that_is_an_axis_but_for_rounding_is_exact() {
+    use std::f32::consts::FRAC_PI_2;
+    let quarter = |axis: MirrorAxis| match axis {
+        MirrorAxis::X => glam::Quat::from_rotation_x(FRAC_PI_2),
+        MirrorAxis::Y => glam::Quat::from_rotation_y(FRAC_PI_2),
+        MirrorAxis::Z => glam::Quat::from_rotation_z(FRAC_PI_2),
+    };
+    let mut frames = vec![glam::Quat::IDENTITY];
+    for step in 0..40 {
+        let last = frames[frames.len() - 1];
+        frames.push((quarter(MirrorAxis::ALL[step * step % 3]) * last).normalize());
+    }
+    let exactly = |entry: f32| entry == 0.0 || entry.abs() == 1.0;
+    let at = Vec3::new(37.0, -12.0, 5.0);
+    let mut rounded = 0;
+    for rotation in frames {
+        let frame = SymmetryFrame { origin: Vec3::new(2.0, -8.0, 16.0), rotation };
+        for symmetry in every_symmetry().filter(|one| [1, 2, 4].contains(&one.radial())) {
+            for flip in symmetry.in_frame(frame).twins(Vec3::ONE).iter() {
+                assert!(flip.linear.to_cols_array().into_iter().all(exactly), "{flip:?}");
+                let there = flip.point(at);
+                assert_eq!(there, there.round(), "{flip:?}");
+                assert_eq!(flip.inverse().point(there), at, "{flip:?}");
+            }
+        }
+        let turned = glam::Mat3::from_quat(rotation).to_cols_array();
+        rounded += turned.into_iter().filter(|entry| !exactly(*entry)).count();
+    }
+    // Control: the frames themselves are off by a rounding.
+    assert!(rounded > 20, "{rounded} entries rounded");
+    // About its own axis a frame may lie at any angle.
+    let leaned = SymmetryFrame { origin: Vec3::ZERO, rotation: glam::Quat::from_rotation_y(0.7) };
+    let four = Symmetry::OFF.with_radial(4, MirrorAxis::Y).in_frame(leaned);
+    for flip in four.twins(Vec3::ZERO).iter() {
+        assert!(flip.linear.to_cols_array().into_iter().all(exactly), "{flip:?}");
+    }
+}
+
+/// And a turn that is no axis is not taken for one: of seven and of eleven
+/// copies every entry off the axis is the turn's own to the bit.
+#[test]
+fn a_turn_of_seven_or_eleven_is_not_touched() {
+    for copies in [7, 11] {
+        let twins = Symmetry::OFF.with_radial(copies, MirrorAxis::Y).twins(Vec3::ZERO);
+        for (k, flip) in twins.iter().enumerate().skip(1) {
+            let turn = std::f32::consts::TAU * k as f32 / f32::from(copies);
+            let own = glam::Mat3::from_axis_angle(Vec3::Y, turn);
+            for (column, entry) in [(0, 0), (0, 2), (2, 0), (2, 2)] {
+                let (now, was) = (flip.linear.col(column)[entry], own.col(column)[entry]);
+                assert_eq!(now.to_bits(), was.to_bits(), "{copies} copies, {k}");
+            }
+            assert_eq!(flip.linear.y_axis, Vec3::Y, "its axis is the axis");
+        }
+    }
+}
+
 /// In a body's frame, the planes are the frame's: turned a quarter about
 /// Z and moved to x = 10, X mirroring reflects across the frame's own X
-/// plane there; and every copy undoes by `source_of`.
+/// plane there; and every copy is undone by its inverse.
 #[test]
 fn a_frame_carries_the_planes() {
     let frame = SymmetryFrame {
@@ -279,7 +341,7 @@ fn a_frame_carries_the_planes() {
     let twin = flips[0].point(at);
     assert!(twin.distance(Vec3::new(10.0, -3.0, 1.0)) < 1e-5, "{twin}");
     assert!(flips[0].direction(Vec3::Y).distance(-Vec3::Y) < 1e-5);
-    assert!(flips[0].source_of(twin).distance(at) < 1e-5);
+    assert!(flips[0].inverse().point(twin).distance(at) < 1e-5);
 
     // Radial copies in the frame turn about its own axis.
     let round = Symmetry::OFF.with_radial(2, MirrorAxis::X).in_frame(frame);
@@ -295,7 +357,7 @@ fn a_frame_carries_the_planes() {
 fn each_axis_mirrors_across_its_own_plane_and_combinations_reach_every_octant() {
     let stamp = Stamp::new(Vec3::new(3.0, 5.0, 7.0), Vec3::new(1.0, 0.0, 0.0), BrushDirection::Add);
     let copies = |symmetry: Symmetry| -> Vec<Stamp> {
-        symmetry.twins(Vec3::ZERO).stamps(&stamp).skip(1).map(|(_, twin)| twin).collect()
+        symmetry.twins(Vec3::ZERO).stamps(&stamp).skip(1).collect()
     };
 
     // One plane gives one twin, with exactly that component negated.
@@ -335,7 +397,7 @@ fn each_axis_mirrors_across_its_own_plane_and_combinations_reach_every_octant() 
 fn a_mirrored_normal_is_reflected_along_with_the_position() {
     let stamp = Stamp::new(Vec3::new(4.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), BrushDirection::Add);
     let twins = Symmetry::X.twins(Vec3::ZERO);
-    let (_, twin) = twins.stamps(&stamp).nth(1).expect("a twin across X");
+    let twin = twins.stamps(&stamp).nth(1).expect("a twin across X");
 
     // Still pointing out of the sphere, not back into it. Reflecting the
     // position without the normal would make the mirrored stamp carve.
@@ -358,7 +420,7 @@ fn a_mirror_about_an_offset_centre_moves_the_position_and_not_the_direction() {
     let centre = Vec3::new(10.0, 0.0, 0.0);
     let twins = Symmetry::X.twins(centre);
     assert_eq!(twins.copies().len(), 1);
-    let (_, twin) = twins.stamps(&stamp).nth(1).expect("a twin across X");
+    let twin = twins.stamps(&stamp).nth(1).expect("a twin across X");
     // Two millimetres past the plane at x = 10 goes to two before it, and
     // the axes the plane does not cross are untouched.
     assert_eq!(twin.centre, Vec3::new(8.0, 3.0, 0.0));
@@ -370,7 +432,7 @@ fn a_mirror_about_an_offset_centre_moves_the_position_and_not_the_direction() {
 
     // And a centre of zero is the behaviour every caller has today.
     let twins = Symmetry::X.twins(Vec3::ZERO);
-    let (_, twin) = twins.stamps(&stamp).nth(1).expect("a twin across X");
+    let twin = twins.stamps(&stamp).nth(1).expect("a twin across X");
     assert_eq!(twin.centre, Vec3::new(-12.0, 3.0, 0.0));
 }
 
@@ -382,8 +444,9 @@ fn symmetry_off_is_the_stamp_alone() {
     let twins = Symmetry::OFF.twins(Vec3::ZERO);
     assert_eq!(twins.len(), 1);
     assert!(twins.copies().is_empty());
-    let (flip, own) = twins.stamps(&stamp).next().expect("the stamp's own place");
-    assert_eq!(bits(flip), bits(Flip::IDENTITY));
+    let own = twins.stamps(&stamp).next().expect("the stamp's own place");
+    assert_eq!(bits(twins[0]), bits(Flip::IDENTITY));
+    assert_eq!(bits(own.twin), bits(Flip::IDENTITY));
     assert_eq!(own.centre.x.to_bits(), (-0.0f32).to_bits(), "the stamp went through a multiply");
     assert_eq!(Symmetry::default(), Symmetry::OFF);
 }

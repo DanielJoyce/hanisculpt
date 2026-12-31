@@ -20,17 +20,6 @@ use std::io::{self, Write};
 use super::ExportMesh;
 use crate::orientation::to_print_space;
 
-/// Bytes an STL takes, so a caller can size a buffer or check free space.
-pub fn size_of(mesh: &ExportMesh) -> usize {
-    size_of_all(&[("", mesh)])
-}
-
-/// The same, for the several bodies of a document.
-pub fn size_of_all(bodies: &[(&str, &ExportMesh)]) -> usize {
-    let triangles: usize = bodies.iter().map(|(_, mesh)| mesh.triangles.len()).sum();
-    80 + 4 + triangles * 50
-}
-
 /// Write `mesh` as binary STL.
 ///
 /// The 80 byte header deliberately does not begin with "solid": some readers
@@ -51,7 +40,7 @@ pub fn write(mesh: &ExportMesh, out: &mut impl Write) -> io::Result<()> {
 /// finding out that eleven bodies arrived as one after slicing is worse than
 /// being told here.
 ///
-/// A single body writes byte for byte what [`write`] has always written, which
+/// A single body writes byte for byte what [`write()`] has always written, which
 /// is what makes this refactor checkable: there is no per-body furniture to
 /// leak into the one-body case, because there is no per-body furniture at all.
 pub fn write_all(bodies: &[(&str, &ExportMesh)], out: &mut impl Write) -> io::Result<()> {
@@ -98,6 +87,12 @@ mod tests {
     use super::*;
     use crate::Volume;
     use glam::Vec3;
+
+    /// The bytes of an STL of `triangles`: the header, the count, and 50 a
+    /// triangle.
+    fn size_of(triangles: usize) -> usize {
+        80 + 4 + triangles * 50
+    }
 
     fn sphere() -> Volume {
         let mut volume = Volume::new(2.0);
@@ -153,7 +148,7 @@ mod tests {
 
         let mut bytes = Vec::new();
         write(&mesh, &mut bytes).expect("writing to a vector cannot fail");
-        assert_eq!(bytes.len(), size_of(&mesh), "size_of disagrees with what was written");
+        assert_eq!(bytes.len(), size_of(mesh.triangles.len()), "the STL is not the expected size");
 
         let triangles = parse(&bytes);
         assert_eq!(triangles.len(), mesh.triangles.len());
@@ -224,7 +219,11 @@ mod tests {
         let mut bytes = Vec::new();
         write(&mesh, &mut bytes).unwrap();
         crate::export::golden::assert_bytes("export-cube.stl", &bytes);
-        assert_eq!(bytes.len(), size_of(&mesh), "size_of disagrees with the golden's length");
+        assert_eq!(
+            bytes.len(),
+            size_of(mesh.triangles.len()),
+            "the golden is not the expected size"
+        );
     }
 
     /// **A single body writes byte for byte what the single-mesh writer always
@@ -240,7 +239,6 @@ mod tests {
         write(&mesh, &mut alone).unwrap();
         write_all(&[("Body 1", &mesh)], &mut through).unwrap();
         crate::testing::assert_same_bytes(&alone, &through, "one body by the N-body path");
-        assert_eq!(size_of(&mesh), size_of_all(&[("Body 1", &mesh)]));
     }
 
     /// Several bodies concatenate into one triangle soup, in list order, with
@@ -260,7 +258,7 @@ mod tests {
 
         let triangles = parse(&bytes);
         assert_eq!(triangles.len(), one.triangles.len() + other.triangles.len());
-        assert_eq!(bytes.len(), size_of_all(&[("Body 1", &one), ("Body 2", &other)]));
+        assert_eq!(bytes.len(), size_of(triangles.len()));
 
         // In order, and each corner is the body's own -- an offset applied here
         // would be meaningless, because STL repeats corners rather than

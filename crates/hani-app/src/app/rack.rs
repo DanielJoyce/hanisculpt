@@ -857,12 +857,12 @@ impl Hani {
         // Decal touch a paint is taken up to give a slot of the picture
         // (`app/decal_slots.rs`): the touch stays, and the layer, which the
         // dab chooses for itself.
-        let decal = self.touch.kind == PaintTouch::Decal;
+        let decal = self.catch.kind == PaintTouch::Decal;
         match paint.kind.touch() {
             _ if decal => {}
-            Some(touch) => self.touch.kind = touch,
-            None if self.touch.kind.gives_way_to_a_paint() => {
-                self.touch.kind = PaintTouch::Loaded;
+            Some(touch) => self.catch.kind = touch,
+            None if self.catch.kind.gives_way_to_a_paint() => {
+                self.catch.kind = PaintTouch::Loaded;
             }
             None => {}
         }
@@ -898,7 +898,7 @@ impl Hani {
     /// on a Normal layer. In the Decal touch a varnish gives a slot no
     /// colour, and is not taken up. Whether it was, as for a paint.
     fn take_up_varnish(&mut self, paint: &RackPaint) -> bool {
-        if self.touch.kind == PaintTouch::Decal {
+        if self.catch.kind == PaintTouch::Decal {
             self.status = format!("{} has no colour to give a decal", paint.name);
             return false;
         }
@@ -907,8 +907,8 @@ impl Hani {
         self.painting.coats.varnish = paint.varnish();
         self.painting.metal = super::layers::Metal::No;
         self.painting.varnish = true;
-        if self.touch.kind.gives_way_to_a_paint() {
-            self.touch.kind = PaintTouch::Loaded;
+        if self.catch.kind.gives_way_to_a_paint() {
+            self.catch.kind = PaintTouch::Loaded;
         }
         // Said first, so that what the layer did is said over it.
         self.status = format!("varnish: {}, {}", paint.name, paint.varnish().label());
@@ -1027,14 +1027,11 @@ impl Hani {
             && let Some(paint) = state.rack().paints.get(at)
         {
             let len = state.rack().paints.len();
-            let word = |label: &'static str, what: &'static str, message: Option<Message>| {
-                crate::ui::tip(
-                    button(text(label).size(theme::LABEL_SIZE))
-                        .padding(theme::PAD_CHOICE)
-                        .style(theme::tool_button)
-                        .on_press_maybe(message),
-                    what,
-                )
+            let word = |label: &'static str, message: Option<Message>| {
+                button(text(label).size(theme::LABEL_SIZE))
+                    .padding(theme::PAD_CHOICE)
+                    .style(theme::tool_button)
+                    .on_press_maybe(message)
             };
             block = block.push(
                 row![
@@ -1053,21 +1050,9 @@ impl Hani {
                         .size(theme::LABEL_SIZE)
                         .color(theme::TEXT_DIM)
                         .width(Length::Fill),
-                    word(
-                        "Up",
-                        "Move this paint earlier on the rack",
-                        (at > 0).then(|| Message::Rack(RackMessage::Raised(at)))
-                    ),
-                    word(
-                        "Down",
-                        "Move this paint later on the rack",
-                        (at + 1 < len).then(|| Message::Rack(RackMessage::Lowered(at)))
-                    ),
-                    word(
-                        "Edit",
-                        "Open this paint in the designer",
-                        Some(Message::Designer(DesignerMessage::Edit(at)))
-                    ),
+                    word("Up", (at > 0).then(|| Message::Rack(RackMessage::Raised(at)))),
+                    word("Down", (at + 1 < len).then(|| Message::Rack(RackMessage::Lowered(at)))),
+                    word("Edit", Some(Message::Designer(DesignerMessage::Edit(at)))),
                     icon_button(
                         icon::IconName::Trash,
                         "Take off the rack",
@@ -1081,21 +1066,15 @@ impl Hani {
 
         block = block.push(
             row![
-                crate::ui::tip(
-                    crate::ui::toggle(
-                        "Add paints",
-                        state.searching,
-                        Message::Rack(RackMessage::Searching),
-                    ),
-                    "Find paints by name, colour or brand to put on the rack",
+                crate::ui::toggle(
+                    "Add paints",
+                    state.searching,
+                    Message::Rack(RackMessage::Searching),
                 ),
-                crate::ui::tip(
-                    button(text("New paint").size(theme::LABEL_SIZE))
-                        .padding(theme::PAD_CHOICE)
-                        .style(theme::tool_button)
-                        .on_press(Message::Designer(DesignerMessage::New)),
-                    "Make a paint of your own in the designer",
-                ),
+                button(text("New paint").size(theme::LABEL_SIZE))
+                    .padding(theme::PAD_CHOICE)
+                    .style(theme::tool_button)
+                    .on_press(Message::Designer(DesignerMessage::New)),
             ]
             .spacing(theme::S2)
             .align_y(Alignment::Center),
@@ -1124,8 +1103,8 @@ impl Hani {
         };
         let by = crate::ui::segmented_tips(
             [
-                (SearchBy::Name, "By name", "Paints whose name or brand has the words typed"),
-                (SearchBy::Colour, "Nearest colour", "Paints nearest the colour in hand"),
+                (SearchBy::Name, "By name", "The words typed, in its name or its brand"),
+                (SearchBy::Colour, "Nearest colour", "To the colour in hand"),
             ],
             state.by,
             |by| Message::Rack(RackMessage::By(by)),
@@ -1166,14 +1145,11 @@ impl Hani {
                         .width(14)
                         .height(14)
                         .style(theme::swatch(swatch(paint.rgb))),
-                    crate::ui::tip(
-                        button(text(label).size(theme::LABEL_SIZE))
-                            .width(Length::Fill)
-                            .padding(theme::PAD_CHOICE)
-                            .style(theme::section_heading)
-                            .on_press(Message::Rack(RackMessage::Tried(at))),
-                        "Try this paint in the brush"
-                    ),
+                    button(text(label).size(theme::LABEL_SIZE))
+                        .width(Length::Fill)
+                        .padding(theme::PAD_CHOICE)
+                        .style(theme::section_heading)
+                        .on_press(Message::Rack(RackMessage::Tried(at))),
                     text(paint.kind.label()).size(theme::LABEL_SIZE).color(theme::TEXT_MUTE),
                     crate::ui::icon_button(icon::IconName::Plus, "Put on the rack")
                         .drawing(crate::ui::Drawing::Inline)
@@ -1358,19 +1334,19 @@ mod tests {
             layers.metas()[layers.active()].clone()
         };
         rack(&mut app, RackMessage::Picked(at(Kind::Contrast)));
-        assert_eq!(app.touch.kind, PaintTouch::Contrast);
+        assert_eq!(app.catch.kind, PaintTouch::Contrast);
         assert_eq!(active(&app).blend, Blend::Contrast);
         update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
-        assert_eq!(app.touch.kind, PaintTouch::Drybrush);
+        assert_eq!(app.catch.kind, PaintTouch::Drybrush);
         assert_eq!(active(&app).blend, Blend::Normal, "a drybrush stayed on the contrast's layer");
         rack(&mut app, RackMessage::Picked(at(Kind::Wash)));
-        assert_eq!(app.touch.kind, PaintTouch::Wash);
+        assert_eq!(app.catch.kind, PaintTouch::Wash);
         rack(&mut app, RackMessage::Picked(at(Kind::Paint)));
-        assert_eq!(app.touch.kind, PaintTouch::Loaded, "a plain paint kept the wash's touch");
+        assert_eq!(app.catch.kind, PaintTouch::Loaded, "a plain paint kept the wash's touch");
         // Smooth lays no paint, so a paint taken up is not left unlaid.
         update(&mut app, Message::PaintTouchChosen(PaintTouch::Smooth));
         rack(&mut app, RackMessage::Picked(at(Kind::Paint)));
-        assert_eq!(app.touch.kind, PaintTouch::Loaded, "a paint taken up kept Smooth");
+        assert_eq!(app.catch.kind, PaintTouch::Loaded, "a paint taken up kept Smooth");
         rack(&mut app, RackMessage::Picked(at(Kind::Metallic)));
         assert!(active(&app).metal, "a metallic is not on a metal layer");
         assert_eq!(active(&app).blend, Blend::Normal);

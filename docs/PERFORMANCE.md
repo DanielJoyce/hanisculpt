@@ -120,6 +120,19 @@ Since issue 679 the first stroke ends the work, so it says what beginning a
 stroke beside one costs, and no longer what a whole one does. How long a
 work goes on after it is told to stop is `what_a_stop_takes`, run as those are.
 
+### One stamp, by the size of the brush
+
+```bash
+cargo test --release -p hani-app -- --ignored --nocapture what_a_stamp_costs
+HANI_STAMPS=Smooth cargo test --release -p hani-app -- --ignored --nocapture what_a_stamp_costs
+```
+
+Each brush at 12, 48 and 100 voxels, the largest there is, in a stroke over a ball of 480
+voxels, as two tables: what a stamp counts, and what it takes by cause. The first stamp of
+a stroke, the middle one of the rest and the worst are told apart, since the first makes
+what the others reuse. `HANI_STAMPS` plays those with that in their name. In the same file,
+and over the same counters.
+
 ### A field made anew
 
 ```bash
@@ -160,6 +173,71 @@ before then after:
 
 The painted fixture held 325 dense colour bricks (10.2 MB) before; after,
 its coat dirties 1000 bricks of the body's paint.
+
+The core has two more benches, each a backstop and not a target, and each run
+with no HaniSculpt open: `benches/import.rs` (`cargo bench -p hani-core
+--bench import`) times reading a mesh and voxelising it, and fails for a cost
+an order of magnitude over; `benches/scale.rs` (`--bench scale`) times the
+sculpt loop at ten million triangles, takes most of a gigabyte and gates
+nothing. CI runs all three beside each other, for information.
+
+### Costs that a test prints
+
+Ignored tests, each of which prints what one operation costs. Those of the
+core are run with
+
+```bash
+HANI_CARGO_ALONE=1 scripts/cargo-serial.sh nextest run --release -p hani-core --run-ignored only --no-capture NAME
+```
+
+and those of the application with `-p hani-app`. `scripts/instruments_test.py`
+fails for an ignored test, or a bench, that no file under `docs/` names.
+
+| Test | What it is for |
+|---|---|
+| `what_a_bulk_costs` | FORM on a ball of 30 mm: the pyramid, the warp, the redistance and a gain, each by itself, and how far a ball shrinks with all its detail off |
+| `the_cost_of_a_pyramid_is_printed` | the form pyramid alone, which the FORM panel builds |
+| `the_cost_of_decimating_is_printed` | what decimating an export takes, and the triangles it saves |
+| `what_a_stamp_costs` | a stamp of a map, by its size, on a ball |
+| `what_a_map_over_the_end_costs` | a map stamped over the end of a model, and what of it is taking off what does not reach the body |
+| `what_a_wide_join_costs` | a soft join, by its width, of a knob and of a cable |
+| `what_a_stamp_of_smooth_costs` | the Smooth touch of paint beside a loaded brush over the same paint |
+| `what_a_paint_s_picture_costs` | the application's: the rack's picture of a paint, by its size and its kind |
+
+### Tests that print what something measures
+
+Not costs: each prints a number to be read when what it looks at is changed.
+Run as above, without `--release` where time does not matter.
+
+| Test | What it is for |
+|---|---|
+| `what_is_left_of_a_wall` | how a thin wall wears away under passes of Smooth |
+| `standing_table` | how tall each form stands after two passes of Smooth, by the gain, at radii of 6, 12, 20 and 30; `HANI_RADII=8,16` for others, and `HANI_FRAMES` set to anything to smooth by frames |
+| `what_the_faces_of_a_plate_measure` | how rough Extract's faces and side wall are, from a hard mask and from a feathered one |
+| `sweep_near_the_fit` | how far the rolling ball's reading is from the truth where a ball just fits a slot, for the allowances of the property beside it (issue 556) |
+| `how_many_orders_go_wrong` | of `HANI_ORDERS` random orders of paint and smoothing (1500), how many end with a film waiting for ever or in other paint; minutes long |
+| `measure_what_strength_does_to_a_pass` | the application's: how tall one, five and fifteen passes stand, by the strength |
+| `measure_a_pen_as_a_hand_holds_it` | the application's: the table at the head of `app/pen_strokes.rs`, a pen's pressure and lean on a shaking hand |
+
+### Ignored tests that are none of these
+
+- `every_crest_of_a_close_row_is_convex_and_no_gap` fails, and is kept for
+  that: a drybrush's ball over tubes finer than its lattice. Its head says what
+  was tried.
+- `the_four_parts_of_the_reference_model_are_found_where_a_brick_walk_finds_two`
+  reads a model that is not in the repository: `~/Models/basic150.stl`, or the
+  file `HANI_BASIC150` names.
+- `diagnose` (`tests/diagnose_import.rs`) says whether a fault in an import was
+  in the file or was made here: `HANI_DIAGNOSE=/path/to/model.obj`, and
+  `HANI_DIAGNOSE_VOXEL` for another voxel than 0.25 mm.
+- `the_real_channel_comes_through_curl_and_verifies` and
+  `a_github_release_asset_is_followed_through_its_redirect` ask GitHub, for a
+  change to the updates or to the network code.
+- `regenerate_the_committed_export_goldens` writes the export goldens, and
+  only with `HANI_REGENERATE_EXPORT_GOLDENS=1` besides. It is a decision that
+  the export is to change, not a check.
+- `built_by_a_test_in_a_process_of_its_own` is started by another test and does
+  nothing by hand.
 
 ### The brush matrix in full
 
@@ -8309,3 +8387,71 @@ does anything else asks in full. Smooth by itself is left as it was, at a brick:
 it was 129.9 to 134.7 ms at 100 and 0.8, and 105.0 to 105.5 as it is. It is out by up to
 0.96 of a voxel in those 400, by up to 2.17 in 16 of 40 strokes of twelve dabs whose size
 and pressure rise and fall together, and by 0.00001 where one dab is all there is.
+
+### The largest brush (2026-12-31, issues 589, 53, 52, 290 and 314)
+
+What a stamp of a brush of 100 voxels costs, and one of a row of stamps at 62, by
+`what_a_stamp_costs`. Milliseconds, the edit with its frame, old and new built first and run
+by turns, three of each, load 2 to 4, nothing else running:
+
+| Stamp | Before | After |
+|---|---:|---:|
+| Clay strips, a layer, first | 121, 112, 143 | 44, 42, 55 |
+| Clay strips, a layer, the rest | 130, 121, 144 | 52, 47, 57 |
+| Clay strips at 48, the rest | 17.6, 16.3, 22.7 | 9.4, 7.6, 10.0 |
+| A row of rivets, first | 90, 78, 81 | 50, 49, 45 |
+| A row of rivets, the rest | 46, 41, 41 | 44, 42, 38 |
+| Draw, first | 24.3, 25.9, 26.2 | 21.8, 22.4, 26.9 |
+| Draw, the rest | 22.2, 21.0, 20.5 | 18.9, 19.4, 22.7 |
+| Draw, painted and masked, first | 20.3, 22.8, 19.5 | 15.7, 15.2, 12.6 |
+
+The mask and Smooth were too close to tell from three runs, and were run eight times more,
+by turns. The middle of the eight, and the least:
+
+| Stamp | Before | After |
+|---|---:|---:|
+| Mask, first | 46.1, 37.0 | 37.3, 31.5 |
+| Mask, the rest | 38.0, 32.4 | 34.7, 29.7 |
+| Mask at 48, the rest | 7.5, 6.0 | 7.4, 5.8 |
+| Smooth, first | 44.8, 39.0 | 45.8, 39.1 |
+| Smooth, the rest | 38.0, 35.7 | 41.6, 35.4 |
+
+The others, Clay, Ridge, Move, Paint and Draw on a painted and masked body after its first
+stamp, are within what they differ by from run to run, and so is every brush at 12, but for
+the layer (2.2 to 2.9 before, 1.6 to 1.9 after).
+
+What was dear, by the counters, thousands of voxels visited and megabytes copied a stamp:
+
+| Stamp | Visited before | After | Copied before | After |
+|---|---:|---:|---:|---:|
+| Clay strips, first | 17466 | 12416 | 103.7 | 9.2 |
+| Clay strips, the rest | 23836 | 15742 | 107.5 | 0.9 |
+| A row of rivets, first | 2064 | 2064 | 170.1 | 53.1 |
+| A row of rivets, the rest | 1935 | 1935 | 147.9 | 47.4 |
+| Draw, first | 1627 | 1627 | 43.4 | 31.8 |
+| Draw, the rest | 1992 | 1992 | 36.0 | 29.0 |
+| Draw, painted and masked, first | 716 | 716 | 36.0 | 15.2 |
+| Mask, the rest | 6777 | 4474 | 0 | 0 |
+
+- **A copy is of what will be read.** A brush that reads its neighbours copied its whole box
+  before it asked which bricks it would visit. It asks first, and copies those and as far
+  round them as it reads (`plan_edit`, `snapshot_for`, `write_planned` in `volume.rs`).
+- **A layer copies nothing it need not.** What a voxel held before the stroke is in the
+  stroke's own record, and is read there. A copy is made for the actions that read from
+  somewhere else.
+- **A layer and the mask are asked about the ball they reach**, and not whole bricks, and
+  weigh a row of voxels at a time (`brush/footprint.rs`), in loops the compiler does several
+  at a time.
+- **A stamp set down once is not copied for a drag.** A press may grow, and copied its box
+  a quarter larger a side for that. A row's stamp and a swatch do not (`press_once`).
+- **A buffer that grows is made anew**, and not grown and filled with noughts on one core.
+
+What is left is each brush's own arithmetic. A layer's stamp at 100 is 47 to 57 ms and the
+mask's 31 to 35, on this machine, over the 15 to 20 the house allows; a profile of the layer
+(callgrind) has a quarter in the weights and the rest spread over the blend, no line of it
+above 7 in a hundred. What would take it further is doing that blend several voxels at a
+time by hand, which was not done. A Smooth was not worked on.
+
+The same field, mask and paint, to the bit, in 2,580 strokes with the old engine and the new:
+every brush and mix of actions at 12, 40, 62 and 100, with mirrors, a mask, a pattern, a tip,
+a pen, and an undo in the middle. A layer holds the same bricks between stamps as before.

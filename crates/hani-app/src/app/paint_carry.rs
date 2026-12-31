@@ -30,7 +30,7 @@ impl Hani {
         let twins = self.framed_symmetry().twins(MIRROR_CENTRE);
         for centre in &self.stamp_centres {
             let stamp = Stamp::new(*centre, Vec3::Z, hani_core::BrushDirection::Add);
-            for (index, (_, twin)) in twins.stamps(&stamp).enumerate() {
+            for (index, twin) in twins.stamps(&stamp).enumerate() {
                 let at = twin.centre;
                 let (low, high) = (at - Vec3::splat(reach), at + Vec3::splat(reach));
                 match boxes.get_mut(index) {

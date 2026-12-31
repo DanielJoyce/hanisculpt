@@ -221,7 +221,7 @@ fn settled(sampler: &mut Sampler<'_>, at: Vec3, way: Vec3) -> bool {
 /// spike twelve voxels long.
 ///
 /// So a walk that does not land is followed by the pick's own question
-/// ([`hani_core::raycast`], which steps by the stored distance and crosses
+/// ([`hani_core::raycast()`], which steps by the stored distance and crosses
 /// empty bricks whole, and stops only where the field is below nought):
 /// first in along the walk's gradient from outside the band's reach where
 /// the walk ended in the band, and then down the ring's axis from `reach`

@@ -21,7 +21,7 @@
 //!   1.5 times the voxel, on a ball (measured).
 //! - **A ray.** It steps as far as the value it reads, and near the surface
 //!   the new end claims more room than there is. A scale is put right by
-//!   [`Volume::redistance`] straight after; that moves the surface by a
+//!   [`crate::Volume::redistance`] straight after; that moves the surface by a
 //!   little, and a resample does not run it.
 
 use rayon::prelude::*;

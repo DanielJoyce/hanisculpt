@@ -1154,6 +1154,12 @@ To look at what the offscreen tests rendered:
 env HANI_DUMP_FRAMES=/tmp cargo nextest run -p hani-gpu --test offscreen
 ```
 
+To open what the export tests write in a slicer, name a folder to leave it in:
+
+```fish
+env HANI_EXPORT_TO=/tmp/exported cargo nextest run -p hani-core --test export_files --success-output immediate
+```
+
 [`docs/`](docs/) is the long version: a guide to each part of the code
 ([`docs/guidelines/`](docs/guidelines/README.md)), the state of each stage,
 the instruments and what each change for speed did (including optimisations

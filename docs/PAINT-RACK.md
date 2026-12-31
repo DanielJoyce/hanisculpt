@@ -1881,7 +1881,7 @@ should be in a designer card, as a brush has its block.
 a sphere with twenty-two shallow bumps of varied size joined over the
 face it shows, laid on a spiral so they are even. It is ray-marched once
 a size, and each pixel keeps the way it faces and how shut in it is (the
-same `crease_at` a Wash or Contrast layer pools by). Its undercoat is a
+same `crease_with` a Wash or Contrast layer pools by). Its undercoat is a
 slapchop of those: a dark grey coat, and near white where the surface
 faces up, faces the light and stands out of a recess. A paint's picture
 is each pixel's undercoat with the paint laid over it by its kind's

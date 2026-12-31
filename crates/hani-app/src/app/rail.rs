@@ -205,10 +205,10 @@ impl Hani {
 
     /// The Cut button's tip: Sculpt's cut carves, and that is all it does
     /// since issue 270, piece 3c: what it cuts off goes, and with Ctrl it
-    /// is masked instead (`Hani::finish_cut`). The ring and the line that
+    /// is masked instead (`Hani::apply_sketch`). The ring and the line that
     /// parts are Part's ([`Self::part_tip`]).
     pub(super) fn cut_tip(&self) -> &'static str {
-        "Cut: drag a line or draw a loop, and what it cuts off goes; with Ctrl it is masked  C"
+        "What a line or a loop cuts off goes; with Ctrl it is masked  C"
     }
 
     /// The Part button's tip, in Transform: what Part does in the way it is
@@ -222,10 +222,9 @@ impl Hani {
     ///   thin one is left to glue.
     pub(super) fn part_tip(&self) -> &'static str {
         if self.ring_cut.way == super::ring_cut::CutWay::Ring {
-            "Part: drag a ring round a part, then Split in two or Part with pegs  C"
+            "A ring round a part, then Split in two or Part with pegs  C"
         } else {
-            "Part: drag a straight line across the body to part it in two, with keys where \
-             the cut is wide enough  C"
+            "A line across the body parts it in two, with keys where the cut is wide enough  C"
         }
     }
 
@@ -237,60 +236,56 @@ impl Hani {
         let smoothing = self.smoothing();
         let button_of = |which: Rail| -> Element<'static, Message> {
             let on = lit == which;
-            let (name, word, tip): (IconName, &'static str, &'static str) = match which {
-                // While shift is held every stroke smooths, so the button
-                // says so, as the strip's Smooth lit up for it.
-                // The icon is the kind of the brush in hand, so the button
-                // says which brush the palette has lit.
-                Rail::Brush => (
-                    IconName::for_brush(match self.brush.kind {
-                        BrushKind::Move | BrushKind::Paint => BrushKind::Draw,
-                        kind => kind,
-                    }),
-                    if smoothing && on { "smooth" } else { "Brush" },
-                    "The palette's brush in hand",
-                ),
-                Rail::Place => (IconName::Plus, "Place", "A drag on the model sets the part down"),
-                Rail::Measure => (
-                    IconName::Ruler,
-                    if on { "on" } else { "Measure" },
-                    "Measure: click two points on the model",
-                ),
-                Rail::Move => (IconName::BrushMove, "Move", "Move: a drag carries the surface"),
-                Rail::Paint => (
-                    IconName::BrushPaint,
-                    if smoothing && on { "smooth" } else { "Paint" },
-                    "Paint",
-                ),
-                Rail::Mask => (
-                    IconName::Mask,
-                    match (on, smoothing) {
-                        (true, true) => "blur",
-                        (true, false) => "on",
-                        (false, _) => "Mask",
-                    },
-                    "Mask, to protect what you have  M",
-                ),
-                Rail::Transform => (
-                    IconName::Gizmo,
-                    match (on, smoothing) {
-                        (true, true) => "free",
-                        (true, false) => "snap",
-                        (false, _) => "Gizmo",
-                    },
-                    "Move, turn and scale the body  W",
-                ),
-                Rail::Cut => (IconName::CutPlane, if on { "armed" } else { "Cut" }, self.cut_tip()),
-                Rail::Part => (IconName::Split, if on { "armed" } else { "Part" }, self.part_tip()),
-                // On no rail, so never drawn.
-                Rail::Look => (IconName::Info, "", ""),
-            };
-            crate::ui::icon_button(name, tip)
+            let name = which.name();
+            // What it does where its word does not say it, and the word in
+            // place of its name while it is lit, or none.
+            let (icon, tip, lit_word): (IconName, Option<&'static str>, Option<&'static str>) =
+                match which {
+                    // While shift is held every stroke smooths, so the button
+                    // says so, as the strip's Smooth lit up for it.
+                    // The icon is the kind of the brush in hand, so the button
+                    // says which brush the palette has lit.
+                    Rail::Brush => (
+                        IconName::for_brush(match self.brush.kind {
+                            BrushKind::Move | BrushKind::Paint => BrushKind::Draw,
+                            kind => kind,
+                        }),
+                        None,
+                        smoothing.then_some("smooth"),
+                    ),
+                    Rail::Place => {
+                        (IconName::Plus, Some("A drag on the model sets the part down"), None)
+                    }
+                    Rail::Measure => (
+                        IconName::Ruler,
+                        Some("The distance between two points you click"),
+                        Some("on"),
+                    ),
+                    Rail::Move => (IconName::BrushMove, Some("A drag carries the surface"), None),
+                    Rail::Paint => (IconName::BrushPaint, None, smoothing.then_some("smooth")),
+                    Rail::Mask => (
+                        IconName::Mask,
+                        Some("Protects what it covers  M"),
+                        Some(if smoothing { "blur" } else { "on" }),
+                    ),
+                    Rail::Transform => (
+                        IconName::Gizmo,
+                        Some("Move, turn and scale the body  W"),
+                        Some(if smoothing { "free" } else { "snap" }),
+                    ),
+                    Rail::Cut => (IconName::CutPlane, Some(self.cut_tip()), Some("armed")),
+                    Rail::Part => (IconName::Split, Some(self.part_tip()), Some("armed")),
+                    // On no rail, so never drawn.
+                    Rail::Look => (IconName::Info, None, None),
+                };
+            let made = crate::ui::captioned_button(icon, lit_word.filter(|_| on).unwrap_or(name))
                 .drawing(crate::ui::Drawing::Tool)
-                .caption(word)
                 .lit(on)
-                .on_press(Message::RailChosen(which))
-                .into()
+                .on_press(Message::RailChosen(which));
+            match rail_tip(name, tip, on && lit_word.is_some()) {
+                Some(said) => made.tip(said).into(),
+                None => made.into(),
+            }
         };
         let buttons = self
             .desk
@@ -310,6 +305,19 @@ impl Hani {
     }
 }
 
+/// What a button of the rail says on hover: its tip, and first its name while
+/// another word stands in the name's place.
+fn rail_tip(name: &str, tip: Option<&str>, unnamed: bool) -> Option<String> {
+    match (unnamed, tip) {
+        (false, tip) => tip.map(str::to_string),
+        (true, None) => Some(name.to_string()),
+        (true, Some(tip)) => {
+            let (first, rest) = tip.split_at(1);
+            Some(format!("{name}: {}{rest}", first.to_lowercase()))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,6 +328,16 @@ mod tests {
 
     fn press(app: &mut Hani, which: Rail) {
         drop(app.update(Message::RailChosen(which)));
+    }
+
+    /// Lit, a button whose word is "armed" or "on" says on hover which it is.
+    #[test]
+    fn a_word_in_a_names_place_leaves_the_name_in_the_tip() {
+        assert_eq!(rail_tip("Brush", None, false), None);
+        assert_eq!(rail_tip("Brush", None, true).as_deref(), Some("Brush"));
+        assert_eq!(rail_tip("Mask", Some("Protects  M"), false).as_deref(), Some("Protects  M"));
+        let said = rail_tip("Mask", Some("Protects  M"), true);
+        assert_eq!(said.as_deref(), Some("Mask: protects  M"));
     }
 
     /// Every rail button lights itself when pressed, from any other one,
@@ -413,9 +431,6 @@ mod tests {
                     assert!(tip.contains(names), "{workspace:?}, {way:?}: {tip:?}");
                     if workspace == Workspace::Sculpt {
                         assert!(!tip.contains("ring"), "Sculpt's cut tip names a ring: {tip:?}");
-                        assert!(tip.starts_with("Cut"), "{tip:?}");
-                    } else {
-                        assert!(tip.starts_with("Part"), "{tip:?}");
                     }
                     assert!(!tip.contains("Alt"), "{workspace:?}, {way:?}: {tip:?}");
                     assert!(tip.ends_with("  C"), "{tip:?}");

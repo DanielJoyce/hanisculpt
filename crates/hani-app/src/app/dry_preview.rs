@@ -104,7 +104,7 @@ impl Hani {
             symmetry: self.framed_symmetry(),
             centre: super::MIRROR_CENTRE,
         };
-        let (kind, dry, sponge) = (self.touch.kind, self.touch.dry, self.touch.sponge);
+        let (kind, dry, sponge) = (self.catch.kind, self.catch.dry, self.catch.sponge);
         let Hani { doc, dry_preview, .. } = self;
         let volume = doc.active_volume();
         let scratch = &mut dry_preview.scratch;
@@ -180,7 +180,7 @@ mod tests {
             let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
             (distance / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
         });
-        app.doc.replace_active_volume(body);
+        crate::app::test_support::with_field(&mut app, body);
         app.hover = Some(Vec3::new(half, half, 0.0));
         let shown = |app: &mut Hani| {
             let mut batch = hani_gpu::OverlayBatch::default();
@@ -222,7 +222,7 @@ mod tests {
             let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
             (distance / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
         });
-        app.doc.replace_active_volume(body);
+        crate::app::test_support::with_field(&mut app, body);
         app.hover = Some(Vec3::new(half.x * 0.5, 0.0, half.z));
         let previewed = |app: &mut Hani| {
             app.add_catch_preview(&mut hani_gpu::OverlayBatch::default());
@@ -261,7 +261,7 @@ mod tests {
             let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
             (distance / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
         });
-        app.doc.replace_active_volume(body);
+        crate::app::test_support::with_field(&mut app, body);
         let shown = |app: &mut Hani| {
             let mut batch = hani_gpu::OverlayBatch::default();
             app.add_catch_preview(&mut batch);
@@ -269,7 +269,7 @@ mod tests {
         };
         // The light is overhead, up the Y axis, unless a zenithal says
         // otherwise: the top face is lit and the bottom is not.
-        let light = app.touch.sponge.light;
+        let light = app.catch.sponge.light;
         app.hover = Some(light * half);
         assert!(shown(&mut app) > 0, "the lit face showed nothing");
         update(&mut app, Message::PaintTouchChanged(TouchSetting::SpongeLight(1.0)));
@@ -290,7 +290,7 @@ mod tests {
         update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
         update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
         // No specks: what is shown is then what is laid, and not its mean.
-        app.touch.sponge = hani_core::paint::catch::Sponge {
+        app.catch.sponge = hani_core::paint::catch::Sponge {
             foam: hani_core::paint::catch::Foam::Smooth,
             density: 1.0,
             ..hani_core::paint::catch::Sponge::PLAIN
@@ -338,7 +338,7 @@ mod tests {
         let mut app = with_ball(10.0);
         update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
         update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
-        app.touch.sponge = hani_core::paint::catch::Sponge {
+        app.catch.sponge = hani_core::paint::catch::Sponge {
             foam: hani_core::paint::catch::Foam::Smooth,
             density: 1.0,
             ..hani_core::paint::catch::Sponge::PLAIN
@@ -475,7 +475,7 @@ mod tests {
             let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
             (distance / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
         });
-        app.doc.replace_active_volume(body);
+        crate::app::test_support::with_field(&mut app, body);
         app.hover = Some(Vec3::new(half, half, 0.0));
         let off = app.symmetry_settings().with_axis(hani_core::MirrorAxis::X, false);
         let x = off.with_axis(hani_core::MirrorAxis::X, true);

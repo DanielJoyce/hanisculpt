@@ -537,7 +537,7 @@ impl Compound {
         scratch: &mut BrushScratch,
         skipping: Skipping,
     ) {
-        for (_, twin) in symmetry.twins(centre).stamps(stamp) {
+        for twin in symmetry.twins(centre).stamps(stamp) {
             self.apply_where(volume, &twin, tip, scratch, skipping);
         }
     }

@@ -421,7 +421,8 @@ pub fn size_and_most(bytes: u64, most: u64) -> (String, String) {
 
 /// The dialog that asks for a file of `kind`, under `title`.
 fn asking(title: &str, kind: Readable) -> rfd::AsyncFileDialog {
-    rfd::AsyncFileDialog::new().set_title(title).add_filter(kind.filter, kind.extensions)
+    let dialog = crate::outside::file_dialog();
+    dialog.set_title(title).add_filter(kind.filter, kind.extensions)
 }
 
 /// Ask for a file of `kind`, under the dialog's `title`, and read it: its
@@ -528,7 +529,7 @@ pub async fn pick_save(
         Some(PathBuf::from(name))
     }
     #[cfg(not(target_arch = "wasm32"))]
-    rfd::AsyncFileDialog::new()
+    crate::outside::file_dialog()
         .set_title(title)
         .add_filter(filter, &[extension])
         .set_file_name(name)

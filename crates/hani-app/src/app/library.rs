@@ -13,7 +13,7 @@
 //! in twice was two files, and a name was a file.
 //!
 //! * **An item is its bytes.** Each is one file in `items`, called by the
-//!   SHA-256 of its bytes ([`hash`]). Bytes the library already has, taken
+//!   SHA-256 of its bytes ([`struct@Hash`]). Bytes the library already has, taken
 //!   in again under any name, are the item they were: nothing more is
 //!   kept but the name, and what was taken in says which item it is.
 //! * **The index** says what each is called, and what kind of thing it
@@ -420,28 +420,6 @@ impl Library {
         names.retain(|name| *name != to);
         names.insert(0, to);
         self.save()
-    }
-
-    /// Take the item `name` finds out of the library, every name of it and
-    /// its file.
-    #[debug_ensures(ret.is_err() || self.find(kind, name).is_none())]
-    // Not reached from the interface until the one picker (issue 215,
-    // stage 3) removes.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn remove(&mut self, kind: Kind, name: MapName) -> Result<(), String> {
-        if let Some(why) = refused(kind, name.as_str()) {
-            return Err(why);
-        }
-        self.reload();
-        self.writable()?;
-        let at = self
-            .index
-            .find(kind, name)
-            .ok_or_else(|| format!("there is no {} called {}", kind.label(), name.as_str()))?;
-        let gone = self.index.items.remove(at);
-        self.save()?;
-        self.forget_files(vec![gone]);
-        Ok(())
     }
 
     /// The item of `kind` that `name` finds, whichever of its names it is.

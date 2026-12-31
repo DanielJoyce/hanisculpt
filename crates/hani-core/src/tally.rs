@@ -13,8 +13,8 @@
 //! **Nothing of this is in a shipped build.** The hooks below are empty there
 //! and take what they would count as a closure that is never called. They count
 //! under `cfg(test)` and under the `test-support` feature, and only once a test
-//! asks: see [`counted`] and [`count_everywhere`], which
-//! [`crate::testing::tally`] hands to the application's tests.
+//! asks: see `counted` and `count_everywhere`, which
+//! `crate::testing::tally` hands to the application's tests.
 //!
 //! # What is counted, and what is not
 //!
@@ -174,7 +174,7 @@ mod on {
 
     thread_local! {
         /// The one this thread counts into, set on the threads of a pool made
-        /// by [`counted`]. Tests run beside one another, and a count they all
+        /// by `counted`. Tests run beside one another, and a count they all
         /// shared would be of all of them.
         static MINE: RefCell<Option<Arc<Counters>>> = const { RefCell::new(None) };
         static CLOCK: RefCell<Option<Clock>> = const { RefCell::new(None) };

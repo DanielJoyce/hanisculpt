@@ -88,8 +88,8 @@ pub(super) const DEFAULT_BLEND: f32 = 1.0;
 
 /// What the Soft join number says when it is hovered, in PLACE. It was on the
 /// context bar too until issue 270, piece 3b.
-pub(super) const SOFT_JOIN_TIP: &str = "How far the shape is rounded where it meets the body. \
-     Shapes nearer each other than this are drawn together, touching or not";
+pub(super) const SOFT_JOIN_TIP: &str = "How far it is rounded where it meets the body; \
+     shapes nearer than this are drawn together";
 
 /// What the status line says while a map or a picture stamp is dragged out
 /// past the largest it can be set down at, and is held there (issue 277).
@@ -314,11 +314,13 @@ pub(super) enum Piece {
     /// The body lent, set down here: its seat is a ball of the size and
     /// the frame it was set down with.
     Lent(Placed),
-    /// A map stamped here: its seat, the same way, at the size it was held
-    /// to (`adding/fit.rs`). Nothing reads the seat back but the tests, which
-    /// is how they know what size a drag came to: a map's own body is read
-    /// from the stroke and not built from where the map was.
-    Map(#[cfg_attr(not(test), expect(dead_code))] Placed),
+    /// A map stamped here. Its own body is read from the stroke and not built
+    /// from where the map was, so only a test keeps its seat, at the size it
+    /// was held to (`adding/fit.rs`): how it knows what size a drag came to.
+    Map {
+        #[cfg(test)]
+        seat: Placed,
+    },
 }
 
 /// What the application remembers for the brushes that add.
@@ -552,13 +554,13 @@ pub(super) fn with_solids<R>(
         match piece {
             Piece::Placed(placed) => solids.push(placed),
             Piece::Step(step) => solids.push(step),
-            Piece::Lent(_) | Piece::Map(_) => {}
+            Piece::Lent(_) | Piece::Map { .. } => {}
         }
     }
     solids.extend(lent.iter().map(|lent| lent as &dyn Solid));
     let twins: Vec<Mirrored<'_>> = solids
         .iter()
-        .flat_map(|solid| flips.iter().map(|flip| Mirrored { of: *solid, flip: *flip }))
+        .flat_map(|solid| flips.iter().map(|flip| Mirrored::new(*solid, *flip)))
         .collect();
     solids.extend(twins.iter().map(|twin| twin as &dyn Solid));
     then(&solids)
@@ -884,7 +886,7 @@ impl Hani {
         let mut join = |solid: &dyn Solid| {
             state.join.add(volume, solid, how);
             for flip in twins.copies() {
-                let twin = Mirrored { of: solid, flip: *flip };
+                let twin = Mirrored::new(solid, *flip);
                 state.join.add(volume, &twin, how);
             }
         };
@@ -892,7 +894,7 @@ impl Hani {
             Piece::Placed(placed) => join(&placed),
             Piece::Step(step) => join(&step),
             // Set down all at once, by `set_map`.
-            Piece::Map(_) => {}
+            Piece::Map { .. } => {}
             Piece::Lent(seat) => {
                 let Some(source) = &state.lent else {
                     return;
@@ -1096,7 +1098,10 @@ impl Hani {
             None => (None, Vec::new(), false),
         };
         self.inserts.held = held;
-        self.inserts.pieces.extend(seat.map(Piece::Map));
+        self.inserts.pieces.extend(seat.map(|_seat| Piece::Map {
+            #[cfg(test)]
+            seat: _seat,
+        }));
         let voxel_size = self.doc.voxel_size();
         let turned = self.inserts.cut;
         let join = &mut self.inserts.join;
@@ -1329,7 +1334,7 @@ impl Hani {
                     .padding(theme::PAD_CHOICE)
                     .style(if live { theme::tool_button_active } else { theme::tool_button })
                     .on_press(changed(AddMessage::Chosen((!live).then_some(what)))),
-                "Take it in hand and drag it out on the model; pressed again, put it away",
+                "Drag it out on the model; press again to put it away",
             )
         };
         let mut panels = Vec::new();
@@ -1702,7 +1707,7 @@ mod tests {
                     let search = {
                         let relief = maps::relief(MapOf::BuiltIn(kind)).expect("a shape");
                         let seat = match app.inserts.pieces.first() {
-                            Some(Piece::Map(seat)) => *seat,
+                            Some(Piece::Map { seat }) => *seat,
                             _ => panic!("a map is being dragged out"),
                         };
                         let asked = if far { app.largest_insert_mm() } else { seat.half };
@@ -1959,7 +1964,7 @@ mod tests {
     /// How far from its middle the map being dragged reaches, in voxels.
     fn map_half(app: &Hani) -> f32 {
         match app.inserts.pieces.first() {
-            Some(Piece::Map(seat)) => seat.half / app.doc.voxel_size(),
+            Some(Piece::Map { seat }) => seat.half / app.doc.voxel_size(),
             _ => panic!("a map is being dragged out"),
         }
     }
@@ -1967,7 +1972,7 @@ mod tests {
     /// The seat of the map being dragged out.
     fn map_seat(app: &Hani) -> Placed {
         match app.inserts.pieces.first() {
-            Some(Piece::Map(seat)) => *seat,
+            Some(Piece::Map { seat }) => *seat,
             _ => panic!("a map is being dragged out"),
         }
     }

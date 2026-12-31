@@ -138,22 +138,22 @@ fn the_bar_has_a_tip_for_every_control_and_apply_only_while_a_sketch_is_up() {
         assert!(tips.contains(&shape_tip(shape).to_string()), "no tip for {}", shape.name());
     }
     assert_eq!(tips.len(), Shape::ALL.len() + 3, "Edit, Flip and Through: {tips:?}");
-    assert!(!tips.iter().any(|tip| tip.contains("(Enter)")), "Apply with nothing up: {tips:?}");
+    assert!(!tips.iter().any(|tip| tip.starts_with("Enter")), "Apply with nothing up: {tips:?}");
 
     update(&mut app, Message::Sketch(SketchMessage::Edit(true)));
     drag(&mut app, at(0.1, 0.5), at(0.9, 0.5));
     assert!(app.sketch.sketcher.editing(), "the line did not stay up in Edit");
     let tips = tips_of(|| app.sketch_bar());
     assert_eq!(tips.len(), Shape::ALL.len() + 5, "Apply and Drop: {tips:?}");
-    assert!(tips.iter().any(|tip| tip.contains("(Enter)")), "{tips:?}");
-    assert!(tips.iter().any(|tip| tip.contains("(Escape)")), "{tips:?}");
+    assert!(tips.iter().any(|tip| tip.starts_with("Enter")), "{tips:?}");
+    assert!(tips.iter().any(|tip| tip == "Escape"), "{tips:?}");
 
     // The sculpt brush's bar is its Stroke strip alone, Drawn and the three
     // lines, and none of the cut's (issue 390, `app/sketch_stroke.rs`).
     update(&mut app, Message::ToolChanged(Tool::Sculpt));
     let tips = tips_of(|| app.sketch_bar());
     assert_eq!(tips.len(), 1 + sketch::STROKE.shapes.len(), "the brush's bar: {tips:?}");
-    assert!(!tips.iter().any(|tip| tip.contains("(Enter)")), "the cut's Apply: {tips:?}");
+    assert!(!tips.iter().any(|tip| tip.starts_with("Enter")), "the cut's Apply: {tips:?}");
 }
 
 #[test]

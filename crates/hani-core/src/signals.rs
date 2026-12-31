@@ -115,7 +115,7 @@ pub fn encode_cavity(cavity: f32) -> u8 {
 /// `sculpt.wgsl` carries the same arithmetic, and
 /// `the_shader_decodes_cavity_the_way_this_does` in `hani-gpu` reads it out
 /// of the shader source to hold the two together.
-#[inline]
+#[cfg(any(test, feature = "test-support"))]
 pub fn decode_cavity(byte: u8) -> f32 {
     if byte == CAVITY_ABSENT {
         return 0.0;

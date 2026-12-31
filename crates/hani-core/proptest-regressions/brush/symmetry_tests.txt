@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 7503e35e64ce4990d54446a524f96557a10bc71105c0daab8850784a0d6f0920 # shrinks to copies = 2, axis = 0, set = 6, turn = [0.0, 0.0, 0.0], origin = [0.0, 0.0, 0.0], centre = [0.0, 0.0, 0.0]
+cc 8d719d29c9964619fc98af8d6680effd12d2ab1487ce0db3b050ed353bba3e60 # shrinks to copies = 14, axis = 2, set = 1, turn = [-0.93068063, -1.8605099, 2.6661406], origin = [0.0, 0.0, 0.0], centre = [0.0, 0.0, 0.0]

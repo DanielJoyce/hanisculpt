@@ -181,8 +181,10 @@ not seen by either, nor a folder moved and then written in.
   need full builds on tests." `check` and `clippy` now take a second lock of
   their own, at 4 jobs, and from a worktree use a folder of their own
   (`target/check/`), because cargo locks a build folder for as long as it
-  compiles into it. So an agent finds out whether its change compiles with a
-  check, and waits for a place only to run tests. The check is beside the
+  compiles into it. `doc` takes that lock too since issue 545: it generates no
+  code either, and reads what clippy has checked. So an agent finds out whether
+  its change compiles with a check, and waits for a place only to run tests.
+  The check is beside the
   places and not among them, so with three places taken it is 16 threads on
   the laptop's 12 (3 x 4 + 4, arithmetic) while it lasts. If one of the three
   began with nothing beside it, it is about 23: the application's tests

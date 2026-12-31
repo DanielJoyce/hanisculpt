@@ -23,7 +23,7 @@
 # * A run whose result is a time has the machine to itself, every place of it:
 #   `bench`, and any with HANI_CARGO_ALONE=1. (But for a check, which has its
 #   own lane.)
-# * A lane for `check` and `clippy` alone, one at a time. They generate no
+# * A lane for `check`, `clippy` and `doc` alone, one at a time. They generate no
 #   code, link nothing and run nothing, and until 2026-12-15 one of them
 #   waited behind another worktree's whole test run. The maintainer, that day:
 #   "Now is that a full build lock or on checks too? Because they only need
@@ -39,7 +39,7 @@
 #   document were taken. It keeps them when others join it: a run's threads
 #   are fixed at its start. A gate asks anew at each of its steps.
 # * In a worktree, build folders of the worktree's own: `target/`, and
-#   `target/check/` for a check or clippy, which may run beside a build and
+#   `target/check/` for a check, clippy or doc, which may run beside a build and
 #   would wait in one folder for as long as the build compiles (cargo locks a
 #   folder while it writes there). The main checkout has `target/` for both.
 #   Nothing is shared, so nothing is built again because another worktree
@@ -141,6 +141,12 @@ run_folders_ended() {
 # collates, and takes accented letters too). Anything else is left, and said
 # on standard error.
 #
+# A folder in it that a killed test had shut is opened first. What cannot be
+# removed all the same is said and left, and the caller goes on. Its `owner`
+# goes, so no later call tries it again, unless the folder itself cannot be
+# written in: that one is said by every call. (`rm` used to end the call that
+# met one before it came to cargo, issue 599.)
+#
 #   run_folder_remove PREFIX FOLDER PARENT
 run_folder_remove() {
     local LC_ALL=C
@@ -149,7 +155,11 @@ run_folder_remove() {
     if [ "$folder" = "$parent/$name" ] &&
         [[ $name =~ ^"$prefix"\.[A-Za-z0-9]{6}$ ]] &&
         [ -d "$folder" ] && [ ! -L "$folder" ] && [ -O "$folder" ]; then
-        rm -rf -- "$folder"
+        find "$folder" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null || true
+        if ! rm -rf -- "$folder"; then
+            rm -f -- "$folder/owner" 2>/dev/null || true
+            printf 'cargo-serial: %q cannot be removed, and is left for you\n' "$folder" >&2
+        fi
     else
         printf 'cargo-serial: not removing %q: not a run folder of this code in %q\n' \
             "$folder" "$parent" >&2
@@ -209,7 +219,7 @@ wide_threads() {
 #   lane_for SUBCOMMAND
 lane_for() {
     case "$1" in
-        check | c | clippy) echo check ;;
+        check | c | clippy | doc | d) echo check ;;
         bench) echo alone ;;
         *) if [ -n "${HANI_CARGO_ALONE:-}" ]; then echo alone; else echo build; fi ;;
     esac
@@ -341,7 +351,7 @@ lane_take() {
     lane_place=""
     lane_wide=""
     if [ "$2" = check ]; then
-        lane_lock "$1/hani-cargo-check.lock" "another check or clippy is running here or in a worktree" || return
+        lane_lock "$1/hani-cargo-check.lock" "another check, clippy or doc is running here or in a worktree" || return
         lane_held+=("$lane_opened")
     else
         name=$(git -C "$3" rev-parse --absolute-git-dir) || return

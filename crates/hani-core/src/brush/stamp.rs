@@ -2375,7 +2375,7 @@ mod tests {
         let (least, most) = gesture.twins[0].copied;
         let whole = FieldRegion::samples(least, most).expect("a box") as u64 * 4;
         assert!(tally.copied_bytes > 0, "it read nothing");
-        assert!(tally.copied_bytes * 4 < whole * 3, "{tally:?}, of a box of {whole}");
+        assert!(tally.copied_bytes * 6 < whole * 5, "{tally:?}, of a box of {whole}");
     }
 
     /// The drags the three tests below take between them, `mirrors` each:

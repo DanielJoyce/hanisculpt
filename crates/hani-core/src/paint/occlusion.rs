@@ -160,13 +160,14 @@ impl Volume {
     /// How much of a crease the surface is at `voxel`, -1 for a full edge
     /// to 1 deep under the ball: what a glaze, a wash and a contrast pool
     /// by. See the module documentation.
-    pub fn crease_at(&self, voxel: IVec3) -> f32 {
+    #[cfg(test)]
+    pub(crate) fn crease_at(&self, voxel: IVec3) -> f32 {
         let relief = self.relief(self.pooling_reach());
         self.crease_with(&relief, voxel)
     }
 
-    /// [`Volume::crease_at`] with the relief in hand, as a brick of the
-    /// stack is put together.
+    /// How much of a crease the surface is at `voxel`, from the relief in hand,
+    /// as a brick of the stack is put together.
     pub(crate) fn crease_with(&self, relief: &Relief, voxel: IVec3) -> f32 {
         crease_of(self.rolled_at(relief, voxel, self.pooling_reach()), self.pooling())
     }

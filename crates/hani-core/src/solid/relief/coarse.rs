@@ -460,7 +460,7 @@ impl Reached {
     }
 
     /// Set a bit for each voxel of the brick the stamp leaves as it is, as
-    /// [`Volume::edit_voxels_leaving`] has them.
+    /// [`crate::Volume::edit_voxels_leaving`] has them.
     pub(super) fn leave(&self, coord: BrickCoord, lines: &mut [u32; BRICK_DIM * BRICK_DIM]) {
         let reached = &self.brick(coord).reached;
         for (z, layer) in lines.as_chunks_mut::<BRICK_DIM>().0.iter_mut().enumerate() {

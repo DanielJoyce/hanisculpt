@@ -153,6 +153,42 @@ impl Default for SymmetryFrame {
     }
 }
 
+/// How far from 0 or from 1 an entry of a copy's map may be and still be
+/// that, a rounding away: eight times what f32 rounds 1 by. A quarter turn's
+/// cosine is -4.4e-8 there, and a body's own frame, turned through and back,
+/// adds a few of those. The nearest any count of copies up to
+/// [`Symmetry::MAX_RADIAL`] comes to it is a sine of 0.1, so nothing that is a
+/// turn of its own is taken for an axis; and an axis as far off as this ends
+/// half a micron out at half a metre (arithmetic). A quarter made of many
+/// free turns can be further off, 1.9e-6 as found in review, and stays as it
+/// is: a pattern is right there all the same, being read voxel for voxel
+/// (`Back::point`, `brush/pattern.rs`), as long as the copy lands within a
+/// thousandth of a voxel of one.
+const OFF_AN_AXIS: f32 = 8.0 * f32::EPSILON;
+
+/// `linear` with what is an axis but for rounding made one, exactly: a
+/// quarter turn then takes voxels to voxels to the bit, and the edge of a
+/// pattern's cell that falls on a voxel falls on its image (issue 605). Any
+/// other entry is as it was, to the bit.
+fn exact(mut linear: glam::Mat3) -> glam::Mat3 {
+    for column in 0..3 {
+        let along = linear.col_mut(column);
+        for entry in 0..3 {
+            // A nought keeps the sign it has.
+            if along[entry] != 0.0 && along[entry].abs() < OFF_AN_AXIS {
+                along[entry] = 0.0;
+            }
+        }
+        for entry in 0..3 {
+            let others = along[(entry + 1) % 3] == 0.0 && along[(entry + 2) % 3] == 0.0;
+            if others && (along[entry].abs() - 1.0).abs() < OFF_AN_AXIS {
+                along[entry] = along[entry].signum();
+            }
+        }
+    }
+    linear
+}
+
 /// One copy of a stamp: an isometry, a reflection, a turn, or both, about the
 /// symmetry's frame.
 ///
@@ -197,16 +233,9 @@ impl Flip {
         self.linear * along
     }
 
-    /// The world position this copy takes to `at`: the inverse, which for an
-    /// orthonormal map is the transpose.
-    #[inline]
-    pub fn source_of(self, at: Vec3) -> Vec3 {
-        self.linear.transpose() * (at - self.offset)
-    }
-
     /// The copy that undoes this one: `self.inverse().point(self.point(p))`
-    /// is `p`, to within rounding. The transpose, as for
-    /// [`Flip::source_of`].
+    /// is `p`, to within rounding. An orthonormal map's inverse is its
+    /// transpose.
     pub fn inverse(self) -> Flip {
         let linear = self.linear.transpose();
         Flip { linear, offset: -(linear * self.offset) }
@@ -258,13 +287,11 @@ impl Twins {
         &self[1..]
     }
 
-    /// Each place with `stamp` carried to it. The first is `stamp` itself,
-    /// untouched, and not the identity applied to it, which could turn a
-    /// -0.0 to a 0.0.
-    pub fn stamps<'a>(&'a self, stamp: &'a Stamp) -> impl Iterator<Item = (Flip, Stamp)> + 'a {
-        self.iter()
-            .enumerate()
-            .map(move |(index, flip)| (*flip, if index == 0 { *stamp } else { flip.carry(stamp) }))
+    /// `stamp` carried to each place, each knowing the copy that carried it
+    /// ([`Stamp::twin`]). The first is `stamp` itself, untouched, and not the
+    /// identity applied to it, which could turn a -0.0 to a 0.0.
+    pub fn stamps<'a>(&'a self, stamp: &'a Stamp) -> impl Iterator<Item = Stamp> + 'a {
+        std::iter::once(*stamp).chain(self.copies().iter().map(|flip| flip.carry(stamp)))
     }
 }
 
@@ -292,11 +319,6 @@ impl Symmetry {
 
     pub fn is_off(self) -> bool {
         self.enabled.iter().all(|on| !on) && self.radial <= 1
-    }
-
-    /// Whether any plane is on, whatever the radial copies.
-    pub fn mirrors_any(self) -> bool {
-        self.enabled.iter().any(|on| *on)
     }
 
     pub fn axis(self, axis: MirrorAxis) -> bool {
@@ -347,7 +369,8 @@ impl Symmetry {
 
     /// Every place a stamp goes, each once: the stamp's own first, as
     /// [`Flip::IDENTITY`] to the bit, then each copy, in the frame, its
-    /// origin moved by `centre`: `frame * turn_k * mirror_c * frame^-1`, for
+    /// origin moved by `centre`: `frame * turn_k * mirror_c * frame^-1`, what
+    /// is an axis but for rounding made one ([`exact`]), for
     /// the turns k of the radial count n and each set c of the enabled
     /// planes, k outermost. Every loop over a symmetry's copies walks this,
     /// in the engine and in the application (issue 438).
@@ -420,7 +443,7 @@ impl Symmetry {
                     }
                 }
                 let local = spin * glam::Mat3::from_diagonal(sign);
-                let linear = turn * local * back;
+                let linear = exact(turn * local * back);
                 twins.flips[twins.len] = Flip { linear, offset: origin - linear * origin };
                 twins.len += 1;
             }
@@ -710,7 +733,7 @@ mod tests {
         assert!(read.frame().rotation.angle_between(turned().rotation) < 1.0e-5);
         let read = back.symmetry(ids[1]);
         assert_eq!((read.radial(), read.radial_axis()), (6, MirrorAxis::Z));
-        assert!(!read.mirrors_any());
+        assert!(MirrorAxis::ALL.iter().all(|axis| !read.axis(*axis)));
 
         let plain = Document::new(0.5);
         let mut bytes = Vec::new();

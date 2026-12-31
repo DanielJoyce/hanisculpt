@@ -1148,7 +1148,7 @@ mod tests {
             ms(costed.spent.visiting.iter().sum())
         }
         fn parts(costed: &Costed) -> f32 {
-            ms(costed.spent.all() - costed.spent.meshing)
+            ms(costed.spent.all().saturating_sub(costed.spent.meshing))
         }
         type Part = fn(&Costed) -> f32;
         let rows: [(&str, Part); 11] = [

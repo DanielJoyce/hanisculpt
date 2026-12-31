@@ -28,7 +28,7 @@ pub use settled::Settled;
 // Which bricks of a box an edit opens, for the field, the mask and the paint
 // alike. See `volume/plan.rs`.
 pub(crate) mod plan;
-pub use plan::{BrickPreview, BrickVerdict, PlanStats};
+pub use plan::{BrickPreview, BrickVerdict};
 use plan::{PARALLEL_VOXEL_THRESHOLD, Plan, Visit, visits_of};
 
 // What a write changed of a brick, which is what is marked for the remesh.
@@ -180,6 +180,7 @@ impl std::ops::AddAssign for VolumeStats {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// How many times [`Volume::duplicated`] has run on THIS thread.
     ///
@@ -194,9 +195,8 @@ thread_local! {
     /// passes either way. Nothing but a count of the copies distinguishes the
     /// two.
     ///
-    /// **Not `#[cfg(test)]`**, because the caller that has to be pinned lives
-    /// in another crate and links this one built without `cfg(test)`. The cost
-    /// is one non-atomic increment per duplicate, against a map copied.
+    /// Under `test-support` as well as `cfg(test)`, because the callers that
+    /// have to be pinned are the application's.
     ///
     /// **Thread-local rather than a global**, because the test harness runs
     /// tests in parallel threads: a shared counter would make the assertion
@@ -208,6 +208,7 @@ thread_local! {
 ///
 /// Take it before and after and compare the difference; the absolute value is
 /// whatever the rest of the thread has done.
+#[cfg(any(test, feature = "test-support"))]
 pub fn copies_made_on_this_thread() -> usize {
     COPIES_MADE.with(std::cell::Cell::get)
 }
@@ -1000,6 +1001,7 @@ impl Volume {
 
     /// The finish at a voxel, as the stack puts it together: none where no
     /// varnish or metal is shown over it. See [`crate::paint::finish`].
+    #[cfg(any(test, feature = "test-support"))]
     pub fn finish_at(&self, voxel: IVec3) -> crate::paint::finish::FinishAmounts {
         if !self.layers.has_varnish() {
             return crate::paint::finish::FinishAmounts::NONE;
@@ -1015,11 +1017,6 @@ impl Volume {
             return crate::paint::finish::FinishAmounts::NONE;
         }
         crate::paint::finish::finish_sampled(self.layers.finish(), at)
-    }
-
-    /// Whether any varnish is shown on this body.
-    pub fn has_varnish(&self) -> bool {
-        self.layers.has_varnish()
     }
 
     /// Put the composite together again wherever what it is made of changed
@@ -1579,6 +1576,7 @@ impl Volume {
     /// in the document, exports correctly, and is invisible on screen for the
     /// rest of the session. This project has shipped that twice.
     pub fn duplicated(&self, offset_bricks: IVec3) -> Volume {
+        #[cfg(any(test, feature = "test-support"))]
         COPIES_MADE.with(|made| made.set(made.get() + 1));
         let _copying = tally::during(Part::Copying);
         let mut copy = self.made_into(self.voxel_size);
@@ -1605,7 +1603,7 @@ impl Volume {
     }
 
     /// [`Volume::duplicated`] in the same place, with the layers put together
-    /// as they are here ([`Volume::display_paint`], [`Volume::finish_at`]). Any
+    /// as they are here ([`Volume::display_paint`], [`Volume::finish_sampled`]). Any
     /// other copy has them put together anew when it is meshed, and until then
     /// shows none.
     pub(crate) fn duplicated_as_seen(&self) -> Volume {
@@ -1626,6 +1624,7 @@ impl Volume {
     /// `duplicated` gives.
     #[contracts::debug_ensures(ret.brick_count() == self.brick_count())]
     pub fn shape_only(&self) -> Volume {
+        #[cfg(any(test, feature = "test-support"))]
         COPIES_MADE.with(|made| made.set(made.get() + 1));
         let _copying = tally::during(Part::Copying);
         let mut copy = self.made_into(self.voxel_size);
@@ -2065,7 +2064,7 @@ impl Volume {
 
     /// Mark for the remesh every brick whose drawn mesh a change to an
     /// inclusive world voxel range can change: the range grown by
-    /// [`crate::mesh::MESH_REACH`] on every side ([`bricks_reached`]),
+    /// [`crate::mesh::MESH_REACH`] on every side ([`crate::mesh::bricks_reached`]),
     /// because a brick's apron reads a voxel into each neighbour and its
     /// crease shading reads one more.
     pub fn mark_dirty_voxel_range(&mut self, min_voxel: IVec3, max_voxel: IVec3) {
@@ -2621,7 +2620,7 @@ impl Volume {
         let mask = std::mem::take(&mut self.mask);
         let masking = use_mask.then_some(&mask);
 
-        let voxels = scratch.plan.stats.voxels_visited;
+        let voxels = scratch.plan.voxels;
 
         // The voxels of the visited bricks that the edit has said it cannot
         // change, found before anything is written. See `volume/settled.rs`.
@@ -2689,7 +2688,15 @@ impl Volume {
         }
         let _planning = tally::during(Part::Planning);
         let EditScratch { plan, lines, line_store, lines_wanted, .. } = scratch;
-        let Plan { fills, grid_min, grid_size, visits, stats } = plan;
+        let Plan {
+            fills,
+            grid_min,
+            grid_size,
+            visits,
+            #[cfg(test)]
+            stats,
+            ..
+        } = plan;
         let (grid_min, grid_size) = (*grid_min, *grid_size);
         let at = |brick: IVec3| {
             let local = brick - grid_min;
@@ -2705,7 +2712,10 @@ impl Volume {
             if fills[at(visit.coord.0)].is_some() {
                 continue;
             }
-            stats.bricks_settled += 1;
+            #[cfg(test)]
+            {
+                stats.bricks_settled += 1;
+            }
             for index in 0..27 {
                 let offset = IVec3::new(index % 3, index / 3 % 3, index / 9) - IVec3::ONE;
                 let brick = visit.coord.0 + offset;
@@ -2842,15 +2852,16 @@ impl Volume {
     /// For tests that need to see the skipping actually happening rather than
     /// just agreeing with the unskipped path, which it would also do if it
     /// skipped nothing.
-    pub fn last_visited_bricks(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn last_visited_bricks(&self) -> usize {
         self.scratch.plan.visits.len()
     }
 
     /// What the last edit's planning phase decided.
     ///
-    /// The voxel counts are the honest measure of the skipping; see
-    /// [`PlanStats`] for why the brick counts alone mislead.
-    pub fn last_plan(&self) -> PlanStats {
+    /// See [`plan::PlanStats`] for why the brick counts alone mislead.
+    #[cfg(test)]
+    pub(crate) fn last_plan(&self) -> plan::PlanStats {
         self.scratch.plan.stats
     }
 
@@ -4139,14 +4150,14 @@ mod tests {
             "the three verdicts do not add up to the box: {plan:?}"
         );
         assert!(plan.bricks_narrowed > 0 && plan.bricks_skipped > 0, "nothing to count: {plan:?}");
-        assert!(plan.voxels_visited < plan.voxels_in_box, "nothing was left out: {plan:?}");
+        assert!(planned.voxels < plan.voxels_in_box, "nothing was left out: {plan:?}");
 
         let visited: i64 = planned
             .visits
             .iter()
             .map(|visit| (visit.hi - visit.lo + IVec3::ONE).as_i64vec3().element_product())
             .sum();
-        assert_eq!(visited, plan.voxels_visited, "the voxel count disagrees with the visits");
+        assert_eq!(visited, planned.voxels, "the voxel count disagrees with the visits");
     }
 
     #[test]

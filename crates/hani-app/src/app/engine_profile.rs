@@ -1068,10 +1068,13 @@ fn what_the_operations_take() {
     tally::clock(false);
 }
 
+/// What takes a brush in hand at a radius in millimetres.
+type TakenUp = fn(&mut Hani, f32);
+
 /// The strokes of [`what_a_stamp_costs`]: each brush at 12, 48 and 100 voxels,
 /// on the bare ball, and Draw on the ball painted and masked.
-fn stamped() -> Vec<(String, bool, fn(&mut Hani, f32), f32)> {
-    let kinds: [(&str, bool, fn(&mut Hani, f32)); 9] = [
+fn stamped() -> Vec<(String, bool, TakenUp, f32)> {
+    let kinds: [(&str, bool, TakenUp); 9] = [
         ("Draw", false, |app, mm| take_up(app, BrushKind::Draw, Some(mm))),
         ("Clay", false, |app, mm| take_up(app, BrushKind::Clay, Some(mm))),
         ("Ridge, a push and a gather", false, |app, mm| preset_taken_up(app, "Ridge", mm)),
@@ -1156,7 +1159,7 @@ fn what_a_stamp_costs() {
         "| Stamp | Which | Visited, K | Changed, K | Bricks changed | marked | drawn differently \
          | Copied, MB |\n|---|---|---:|---:|---:|---:|---:|---:|"
     );
-    for (name, strokes) in played(|app| Meter::counting(app), 1) {
+    for (name, strokes) in played(Meter::counting, 1) {
         let mut stamps = strokes.into_iter().next().expect("one stroke");
         let first = stamps.remove(0);
         stamps.sort_by_key(|stamp| stamp.visited);
@@ -1179,7 +1182,7 @@ fn what_a_stamp_costs() {
         "\n| Stamp | Which | Whole, ms | Planning | Copying | Visiting | Scanning | Marking \
          | Meshing | The rest | Stamps |\n|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
     );
-    for (name, strokes) in played(|app| Meter::timing(app), 5) {
+    for (name, strokes) in played(Meter::timing, 5) {
         let (mut first, mut later) = (Vec::new(), Vec::new());
         for stroke in strokes {
             for (at, stamp) in stroke.into_iter().enumerate() {

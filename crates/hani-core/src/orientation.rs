@@ -212,11 +212,6 @@ impl AxisRotation {
             + self.columns[2].as_vec3() * v.z
     }
 
-    /// Where `from` ends up.
-    pub fn applied_to(self, from: Facing) -> Option<Facing> {
-        Facing::nearest(self.apply_ivec(from.normal()).as_vec3())
-    }
-
     /// The determinant, which must be +1. A signed permutation with determinant
     /// -1 is a reflection: it would turn every triangle inside out.
     pub fn determinant(self) -> i32 {
@@ -448,7 +443,7 @@ mod tests {
             for to in Facing::ALL {
                 let rotation = AxisRotation::taking(from, to);
                 assert_eq!(
-                    rotation.applied_to(from),
+                    Facing::nearest(rotation.apply_ivec(from.normal()).as_vec3()),
                     Some(to),
                     "{from:?} -> {to:?} did not land on its target"
                 );
