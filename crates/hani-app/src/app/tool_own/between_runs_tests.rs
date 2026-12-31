@@ -722,8 +722,10 @@ fn only_what_is_set_is_written() {
         brush(&mut app, kind);
         update(&mut app, Message::BrushStrengthChanged(0.31));
     }
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));
     let text = written(&again(app));
-    let lines = "brush.draw.strength = 0.31\nbrush.clay.strength = 0.31\n";
+    let lines = "brush.draw.strength = 0.31\nbrush.clay.strength = 0.31\nmask.falloff = Sharp\n";
     assert_eq!(text, format!("{kept}{lines}"));
 }
 
