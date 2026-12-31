@@ -22,9 +22,9 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
-# The attribute at the start of its line, as rustfmt lays it, and the first
+# The attribute, with no comment or string before it on its line, and the first
 # `fn` after it.
-IGNORED = re.compile(r"^[ \t]*#\[(?:ignore\b|cfg_attr\([^\n]*\bignore\b)", re.M)
+IGNORED = re.compile(r"^(?:(?!//)[^\n\"])*?#\[\s*(?:ignore\b|cfg_attr\([^\]]*?\bignore\b)", re.M)
 A_FUNCTION = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)", re.M)
 
 
@@ -80,6 +80,8 @@ class Instruments(unittest.TestCase):
                 "crates/a/benches/speed.rs": "fn main() {}\n",
                 "crates/a/src/lib.rs": "#[test]\n#[ignore = \"by hand\"]\nfn what_it_costs() {}\n"
                 "    #[test]\n    #[ignore]\n    #[should_panic]\n    fn a_picture() {}\n"
+                "#[test] #[ignore]\nfn beside_it() {}\n"
+                "#[test]\n#[cfg_attr(\n    not(unix),\n    ignore = \"unix\"\n)]\nfn on_unix() {}\n"
                 "// #[ignore]\n#[test]\nfn a_check() {}\n",
             }.items():
                 os.makedirs(os.path.dirname(os.path.join(root, name)), exist_ok=True)
@@ -88,11 +90,14 @@ class Instruments(unittest.TestCase):
             return [line.rsplit(" ", 1)[1] for line in named_nowhere(root)]
 
     def test_one_that_is_named_nowhere_is_found(self):
-        self.assertEqual(self.planted("nothing\n"), ["benches/speed.rs", "what_it_costs", "a_picture"])
+        self.assertEqual(
+            self.planted("nothing\n"),
+            ["benches/speed.rs", "what_it_costs", "a_picture", "beside_it", "on_unix"],
+        )
 
     def test_a_longer_name_is_not_its_name(self):
         self.assertEqual(
-            self.planted("`benches/speed.rs`, `what_it_costs_now`, `a_picture`\n"), ["what_it_costs"]
+            self.planted("`benches/speed.rs`, `what_it_costs_now`, `a_picture`, beside_it, on_unix\n"), ["what_it_costs"]
         )
 
 

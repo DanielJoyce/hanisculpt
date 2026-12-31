@@ -227,11 +227,11 @@ adapter, for which Mesa's software one does. Run one with
 
 ```bash
 DIR=$(mktemp -d)
-HANI_DUMP_FRAMES=$DIR scripts/cargo-serial.sh nextest run -p hani-app --run-ignored only --no-capture NAME
+env VARIABLE=$DIR scripts/cargo-serial.sh nextest run -p hani-app --run-ignored only --no-capture NAME
 ```
 
-and the variable the table gives, which names the folder. With another crate's,
-that crate for `-p`.
+with the variable the table gives in place of `VARIABLE`: without it most of them
+pass and draw nothing. With another crate's test, that crate for `-p`.
 
 | Test | Crate | Variable | What it draws |
 |---|---|---|---|

@@ -16,9 +16,9 @@
 //!
 //! **The application never waits on one.** Whoever cannot take it goes
 //! another way at once ([`Lock::take`]). The tests' processes do wait
-//! (`Lock::wait` and `Lock::wait_shared`, built for the tests alone): what another is making for them
-//! is a few hundredths of a second off, and the other way is to make it
-//! again beside it.
+//! (`Lock::wait` and `Lock::wait_shared`, built for the tests alone): what
+//! another is making for them is a few hundredths of a second off, and the
+//! other way is to make it again beside it.
 //!
 //! **The file is made once and never deleted**, and is never the thing it is
 //! a lock over, which is renamed into place. Unlinking a file another process

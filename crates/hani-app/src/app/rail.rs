@@ -205,7 +205,7 @@ impl Hani {
 
     /// The Cut button's tip: Sculpt's cut carves, and that is all it does
     /// since issue 270, piece 3c: what it cuts off goes, and with Ctrl it
-    /// is masked instead (`Hani::finish_cut`). The ring and the line that
+    /// is masked instead (`Hani::apply_sketch`). The ring and the line that
     /// parts are Part's ([`Self::part_tip`]).
     pub(super) fn cut_tip(&self) -> &'static str {
         "What a line or a loop cuts off goes; with Ctrl it is masked  C"

@@ -211,7 +211,8 @@ impl Volume {
         self.union_telling(other, None).written
     }
 
-    /// The union of another volume into this one, told to `steps` in [`UNION_STEPS`], with the
+    /// The union of another volume into this one, told to `steps` in
+    /// [`UNION_STEPS`], with the
     /// layers it added. Stopped, it leaves a union half made, in a stroke
     /// still open.
     pub(crate) fn union_telling(&mut self, other: &Volume, steps: Option<&Steps<'_>>) -> Union {
@@ -773,8 +774,8 @@ mod tests {
 
     /// The same rule read the other way round, and this is the direction that
     /// depends on the call: the protection has to ARRIVE in a target that had
-    /// none, so deleting the `union_max_from` at the end of
-    /// `Volume::union_from` fails here.
+    /// none, so deleting the `union_mask_from` at the end of
+    /// [`Volume::union_telling`] fails here.
     ///
     /// The test above cannot see that deletion. It masks the TARGET and asserts
     /// the target is still masked, which is true of a merge that never touches

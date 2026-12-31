@@ -23,7 +23,7 @@
 # * A run whose result is a time has the machine to itself, every place of it:
 #   `bench`, and any with HANI_CARGO_ALONE=1. (But for a check, which has its
 #   own lane.)
-# * A lane for `check` and `clippy` alone, one at a time. They generate no
+# * A lane for `check`, `clippy` and `doc` alone, one at a time. They generate no
 #   code, link nothing and run nothing, and until 2026-12-15 one of them
 #   waited behind another worktree's whole test run. The maintainer, that day:
 #   "Now is that a full build lock or on checks too? Because they only need
@@ -219,7 +219,7 @@ wide_threads() {
 #   lane_for SUBCOMMAND
 lane_for() {
     case "$1" in
-        check | c | clippy) echo check ;;
+        check | c | clippy | doc | d) echo check ;;
         bench) echo alone ;;
         *) if [ -n "${HANI_CARGO_ALONE:-}" ]; then echo alone; else echo build; fi ;;
     esac

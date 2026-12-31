@@ -442,7 +442,7 @@ fn classify_active(
         }
     }
     // Every plane saturated positive across the brick, which is exactly the
-    // condition `classify` calls `Removes`.
+    // condition `classify_active` calls `Removes`.
     if active.is_empty() { Cut::Removes } else { Cut::Crosses }
 }
 

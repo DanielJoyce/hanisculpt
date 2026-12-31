@@ -242,7 +242,7 @@ fn a_left_to_right_drag_removes_a_consistent_side() {
     );
     // Record which one it actually is, so a change of sign fails here
     // rather than in someone's sculpt. If this assertion is what fails
-    // after a camera change, check the ray order in `finish_cut` before
+    // after a camera change, check the ray order in `line_plane` before
     // editing the expectation.
     assert!(
         below < 0.0 && above > 0.0,
@@ -1137,12 +1137,12 @@ fn escape_disarms_the_cut() {
 /// **The plane cut crosses every VISIBLE body.**
 ///
 /// A cut is a line the user draws across what they can see, so it acts on
-/// what is drawn. `finish_cut` was single-volume before there was a
+/// what is drawn. The cut was single-volume before there was a
 /// document, and the rename that gave it one made it silently mean "the
 /// active body" -- which is exactly the kind of change that ships with
 /// nothing failing. This was written as the executable statement of what it
 /// owed and left `#[ignore]`d, alongside a `debug_assert!` at the top of
-/// `finish_cut` saying the same thing from the other side. Both were
+/// the cut saying the same thing from the other side. Both were
 /// discharged by `Document::clip`, which brackets each visible body and
 /// records ONE `Entry` of N `Change::Bricks`.
 #[test]
