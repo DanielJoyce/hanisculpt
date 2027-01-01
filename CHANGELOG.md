@@ -438,7 +438,7 @@ sculpt it was set on: open that sculpt first after a start and the sizes are
 there, and any other starts them from the size in hand, as one recovered after a
 crash does. The sizes of one sculpt are kept, the last one you worked on. The
 falloff and the strength stay whichever sculpt you go on to. What you set with
-a brush in hand that has a name of its own, one you kept or *Simple shapes*, is
+a brush in hand that has a name of its own, such as *Crease* or one you kept, is
 for *Save* to keep with that brush: if it is still in hand when you quit, the
 next start has the tool of its kind as it was before.
 
