@@ -160,7 +160,7 @@ fn in_the_field(app: &Hani) -> Screen<'_> {
     let mut screen =
         Screen::of(app.radius_number(false, super::takes::State::Live).expect("a radius"));
     screen.press_at(iced::Point::new(super::pressing::WIDTH - 20.0, 12.0));
-    screen.type_keys(&[Key::Character("a".into())], Modifiers::CTRL);
+    screen.type_keys(&[Key::Character("a".into())], Modifiers::COMMAND);
     screen
 }
 
