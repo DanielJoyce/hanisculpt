@@ -16,10 +16,14 @@ use std::sync::Arc;
 
 mod actions;
 mod brushes;
+mod cutting;
+mod joining;
 mod paint;
+mod reading;
 pub mod samples;
 mod shape_steps;
 mod stack_steps;
+mod whole_body;
 
 #[cfg(test)]
 mod counts_tests;
@@ -65,8 +69,18 @@ impl Case {
 
 /// Every case, group by group.
 pub fn all() -> Vec<Case> {
-    [shape_steps::cases(), stack_steps::cases(), actions::cases(), paint::cases(), brushes::cases()]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        shape_steps::cases(),
+        stack_steps::cases(),
+        reading::cases(),
+        actions::cases(),
+        paint::cases(),
+        brushes::cases(),
+        joining::cases(),
+        cutting::cases(),
+        whole_body::cases(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
