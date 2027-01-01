@@ -165,10 +165,12 @@ out, so the pictures were read back from the canvas (`toDataURL` after each
 `GPUQueue.submit`).
 
 Seen the same way on 2027-01-01: a brush kept under YOURS, a brush put on the key
-1, a rack made and in hand, a fifth filament, and the lights set to *Overhead*
-with the page reloaded at once, each there after the reload; and with the storage
-blocked, a brush kept said "Mine not kept: mine.brush: the browser lets this page
-keep nothing".
+1, a rack made and in hand, a fifth filament, a slot of the star given the paint in
+hand, and the lights set to *Overhead* with the page reloaded at once, each there
+when the page was opened again; a brush kept in each of two tabs, both there; with
+the storage blocked, "Mine not kept: mine.brush: the browser lets this page keep
+nothing", and with it full, "the racks not kept: Rack.rack: the browser has no room
+for it".
 
 ## Seen running
 

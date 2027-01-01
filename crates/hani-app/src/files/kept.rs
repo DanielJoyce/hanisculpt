@@ -6,8 +6,8 @@
 //!
 //! On the desktop a path of [`crate::paths::Places`] is one on the disk, and
 //! these are the disk's own calls. In a browser there is no disk, and the
-//! paths of the places begin with [`PAGE`]: what is at one is a text in the
-//! page's storage ([`PageStorage`]), under the rest of the path, beside the
+//! paths of the places begin with `PAGE`: what is at one is a text in the
+//! page's storage (`PageStorage`), under the rest of the path, beside the
 //! settings store's files (`settings/backend.rs`). Who keeps such a text reads
 //! it, lists its folder and takes it away by these, and writes it by
 //! [`super::write_replacing`], and knows no platform.

@@ -22,7 +22,7 @@
 //! # The files
 //!
 //! A brush a user keeps is one file, `<name>.brush`, in the `brushes`
-//! directory of the DATA directory ([`crate::paths::data_file`]): a brush
+//! directory of the DATA directory ([`Places::data_file`]): a brush
 //! is something its user made and might hand to somebody else, which is
 //! what that directory is for, and one file a brush is what makes handing
 //! one over a matter of copying a file. A file somebody else made is
