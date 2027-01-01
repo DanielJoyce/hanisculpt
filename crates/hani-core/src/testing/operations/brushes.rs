@@ -9,6 +9,10 @@
 //! every brush, so a brush has both only where more than that differs, and
 //! Clay has both to show it. Nearly all at 48 voxels: the small stamp of one
 //! loop is in `action/`, and here where the loop is another.
+//!
+//! Draw, Smooth and Flatten have a first stamp, to be held against the same
+//! three in `action/`: the application lays those by the classic writer, and
+//! a mix of actions by the other, until issue 439 makes the two one.
 
 use glam::Vec3;
 
@@ -18,7 +22,8 @@ use super::{Case, RADII};
 use crate::brush::alpha::{Alpha, BuiltIn};
 use crate::brush::compound::{Actions, Compound, Layer};
 use crate::brush::stamp::{Placement, StampGesture};
-use crate::brush::{Brush, BrushKind, BrushScratch, MoveStroke, Symmetry};
+use crate::brush::{Brush, BrushKind, BrushScratch, MirrorAxis, MoveStroke, Symmetry};
+use crate::pattern::{Pattern, PatternKind};
 use crate::volume::Volume;
 
 /// How many stamps a later one comes after: as many as reach a place on the
@@ -37,6 +42,19 @@ enum Lays {
     /// A picture pressed in, half as wide as this in millimetres, and dragged
     /// out: a later stamp is the same one, larger.
     Picture(f32),
+    /// The same set down once and let go, as each of a row is.
+    PictureOnce(f32),
+}
+
+/// What a stroke is laid under.
+#[derive(Clone, Copy, PartialEq)]
+enum Under {
+    Nothing,
+    /// A mask that lets more through from one side of the stamp to the other,
+    /// so that no brick of it is all free or all protected.
+    Mask,
+    /// A mirror across the stroke, near enough that the two stamps overlap.
+    Mirror,
 }
 
 /// A brush of so many voxels in radius.
@@ -50,29 +68,46 @@ struct Stroke {
     picture: Alpha,
     lays: Lays,
     radius: f32,
+    symmetry: Symmetry,
 }
 
 impl Stroke {
-    fn begun(lays: Lays, coat: Coat, radius: f32) -> Self {
+    fn begun(lays: Lays, coat: Coat, under: Under, radius: f32) -> Self {
         let mut volume = sample(Shape::Bumpy, coat);
+        if under == Under::Mask {
+            let round = Shape::Bumpy.stamp(0.0).centre;
+            let (lo, hi) = volume.voxel_bounds(round - radius, round + radius);
+            volume.edit_mask(lo, hi, |_, at, _| (128.0 + at.x / radius * 120.0) as u8);
+            volume.take_dirty(&mut Vec::new());
+        }
         volume.begin_stroke();
         let (mut layer, mut gesture) = (Layer::new(), StampGesture::new());
         layer.begin(true);
         layer.up_to(radius);
-        gesture.begin();
+        if matches!(lays, Lays::Picture(_)) {
+            gesture.begin();
+        }
+        let symmetry = Symmetry::default().with_axis(MirrorAxis::X, under == Under::Mirror);
         let (scratch, picture) = (BrushScratch::new(), Alpha::built_in(BuiltIn::Rivet));
-        Self { volume, scratch, layer, gesture, picture, lays, radius }
+        Self { volume, scratch, layer, gesture, picture, lays, radius, symmetry }
     }
 
     /// The stamp of this place in the stroke, and the paint carried after it.
     fn stamp(&mut self, index: usize) {
-        let Self { volume, scratch, layer, gesture, picture, radius, .. } = self;
+        let Self { volume, scratch, layer, gesture, picture, radius, symmetry, .. } = self;
+        let (symmetry, middle) = (*symmetry, Vec3::ZERO);
         let stamp = Shape::Bumpy.stamp(index as f32 * *radius * 0.25);
         match self.lays {
-            Lays::Classic(brush) => brush.apply(volume, &stamp, scratch),
-            Lays::BuildsUp(brush) => brush.apply(volume, &stamp, None, scratch),
-            Lays::OneLayer(brush) => brush.lay(volume, &stamp, None, layer, scratch),
-            Lays::Picture(half) => {
+            Lays::Classic(brush) => {
+                brush.apply_symmetric(volume, &stamp, symmetry, middle, scratch)
+            }
+            Lays::BuildsUp(brush) => {
+                brush.apply_symmetric(volume, &stamp, None, symmetry, middle, scratch)
+            }
+            Lays::OneLayer(brush) => {
+                brush.lay_symmetric(volume, &stamp, None, symmetry, middle, layer, scratch)
+            }
+            Lays::Picture(half) | Lays::PictureOnce(half) => {
                 let at = Shape::Bumpy.stamp(0.0);
                 let placement = Placement {
                     centre: at.centre,
@@ -82,9 +117,12 @@ impl Stroke {
                     height: 0.35,
                 };
                 let field = scratch.settle(volume);
-                gesture
-                    .apply(field, picture, &placement, Symmetry::default(), Vec3::ZERO)
-                    .expect("a picture of a size that is pressed");
+                let pressed = if matches!(self.lays, Lays::PictureOnce(_)) {
+                    gesture.press_once(field, picture, &placement, symmetry, middle)
+                } else {
+                    gesture.apply(field, picture, &placement, symmetry, middle)
+                };
+                pressed.expect("a picture of a size that is pressed");
             }
         }
         scratch.settle(volume);
@@ -146,30 +184,43 @@ pub(super) fn cases() -> Vec<Case> {
     let strips =
         |voxels| Lays::OneLayer(Compound { strength: 0.3, ..brush(Actions::CLAY, voxels) });
     let picture = |voxels| Lays::Picture(voxels * VOXEL);
+    let once = |voxels| Lays::PictureOnce(voxels * VOXEL);
+    let patterned = |voxels: f32| {
+        let pattern = Pattern { kind: PatternKind::Noise, ..Pattern::default() };
+        let radius = voxels * VOXEL;
+        Lays::Classic(Brush { radius, strength: 0.5, pattern, ..Brush::default() })
+    };
 
-    let stamps: [(&str, OfSize, Coat, usize, f32); 13] = [
+    let stamps: [(&str, OfSize, Coat, usize, Under, f32); 20] = [
         // A first stamp of it, and of Ridge, is `action/pinch`: one loop.
-        ("crease", &builds_up(Actions::CREASE), Coat::Bare, BEFORE, large),
-        ("polish", &builds_up(polish), Coat::Bare, BEFORE, large),
-        ("clay", &classic(BrushKind::Clay), Coat::Bare, 0, large),
-        ("clay", &classic(BrushKind::Clay), Coat::Bare, BEFORE, large),
-        ("layer", &layer, Coat::Bare, BEFORE, small),
-        ("layer", &layer, Coat::Bare, 0, large),
-        ("layer", &layer, Coat::Bare, BEFORE, large),
-        ("strips", &strips, Coat::Layered, BEFORE, small),
-        ("strips", &strips, Coat::Layered, 0, large),
-        ("strips", &strips, Coat::Layered, BEFORE, large),
-        ("inflate", &classic(BrushKind::Inflate), Coat::Layered, BEFORE, large),
-        ("picture", &picture, Coat::Bare, 0, large),
-        ("picture", &picture, Coat::Bare, BEFORE, large),
+        ("crease", &builds_up(Actions::CREASE), Coat::Bare, BEFORE, Under::Nothing, large),
+        ("polish", &builds_up(polish), Coat::Bare, BEFORE, Under::Nothing, large),
+        ("clay", &classic(BrushKind::Clay), Coat::Bare, 0, Under::Nothing, large),
+        ("clay", &classic(BrushKind::Clay), Coat::Bare, BEFORE, Under::Nothing, large),
+        ("layer", &layer, Coat::Bare, BEFORE, Under::Nothing, small),
+        ("layer", &layer, Coat::Bare, 0, Under::Nothing, large),
+        ("layer", &layer, Coat::Bare, BEFORE, Under::Nothing, large),
+        ("strips", &strips, Coat::Layered, BEFORE, Under::Nothing, small),
+        ("strips", &strips, Coat::Layered, 0, Under::Nothing, large),
+        ("strips", &strips, Coat::Layered, BEFORE, Under::Nothing, large),
+        ("inflate", &classic(BrushKind::Inflate), Coat::Layered, BEFORE, Under::Nothing, large),
+        ("picture", &picture, Coat::Bare, 0, Under::Nothing, large),
+        ("picture", &picture, Coat::Bare, BEFORE, Under::Nothing, large),
+        ("draw", &classic(BrushKind::Draw), Coat::Bare, 0, Under::Nothing, large),
+        ("smooth", &classic(BrushKind::Smooth), Coat::Bare, 0, Under::Nothing, large),
+        ("flatten", &classic(BrushKind::Flatten), Coat::Bare, 0, Under::Nothing, large),
+        ("draw_pattern", &patterned, Coat::Bare, 0, Under::Nothing, large),
+        ("draw_masked", &classic(BrushKind::Draw), Coat::Bare, 0, Under::Mask, large),
+        ("draw_mirrored", &classic(BrushKind::Draw), Coat::Bare, BEFORE, Under::Mirror, large),
+        ("picture_once", &once, Coat::Bare, 0, Under::Nothing, large),
     ];
     let mut cases = Vec::new();
-    for (name, lays, coat, before, voxels) in stamps {
+    for (name, lays, coat, before, under, voxels) in stamps {
         let (lays, when) = (lays(voxels), if before == 0 { "first" } else { "later" });
         cases.push(Case::new(
             format!("brush/{name}/{when}/{}/{voxels}", coat.name()),
             move || {
-                let mut stroke = Stroke::begun(lays, coat, voxels * VOXEL);
+                let mut stroke = Stroke::begun(lays, coat, under, voxels * VOXEL);
                 (0..before).for_each(|index| stroke.stamp(index));
                 stroke
             },

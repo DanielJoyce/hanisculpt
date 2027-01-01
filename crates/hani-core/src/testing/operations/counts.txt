@@ -28,6 +28,9 @@ stack/together/layered/brick 0 0 11264 131072 9 0
 stack/after/layered/48 0 0 5398656 6695884 192 384
 stack/pooling/layered/whole 0 0 28311552 0 864 0
 stack/reach/layered/whole 0 0 28311552 0 864 864
+read/ray/bumpy/576 0 0 0 0 0 0
+read/value/bumpy/27648 0 0 0 0 0 0
+read/gradient/bumpy/27648 0 0 0 0 0 0
 action/push/bumpy/12 10981 0 0 621844 4 0
 action/push/bumpy/48 107479 0 0 5279864 16 0
 action/push/bumpy/100 575838 0 0 28790144 88 0
@@ -81,6 +84,13 @@ brush/strips/later/layered/48 1784637 0 963752 1835008 16 0
 brush/inflate/later/layered/48 296307 0 1594406 1835008 32 40
 brush/picture/first/bare/48 518336 0 0 14253948 16 0
 brush/picture/later/bare/48 614592 0 0 0 16 0
+brush/draw/first/bare/48 107479 0 0 5279864 16 0
+brush/smooth/first/bare/48 994860 0 0 18252844 16 0
+brush/flatten/first/bare/48 431990 0 0 2097152 16 0
+brush/draw_pattern/first/bare/48 107479 0 0 5279864 16 0
+brush/draw_masked/first/bare/48 107479 0 0 5279864 16 0
+brush/draw_mirrored/later/bare/48 264633 0 0 6889712 24 0
+brush/picture_once/first/bare/48 518336 0 0 6899712 16 0
 brush/move/press/layered/48 0 0 0 28608420 0 0
 brush/move/drag/layered/48 136224 0 1088887 0 16 0
 brush/move/release/layered/48 0 0 1455511 3145728 16 0
