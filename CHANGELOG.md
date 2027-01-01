@@ -26,6 +26,1208 @@ before it, see the
 
 An entry goes in a file of its own, `changelog.d/<ticket>.md`: a `### ` heading and its text.
 
+## 0.3.0 (2027-01-01)
+
+Work that used to stop the window goes on beside you, painted models are much quicker to sculpt, and HaniSculpt remembers how you left it. With it come more than a hundred fixes.
+
+**From 0.2.0:** your sculpts open as they were. One saved here should not be opened in 0.2.0 again. Brushes you kept and pen buttons you set in 0.2.0 are not read; the brushes' files are left where they are. Some settings start afresh, the SpaceMouse's among them, and the check for updates is on again if you had turned it off.
+
+**New**
+
+- Each tool's size, falloff and strength, the window's place and the last folder are there at the next start. The browser version keeps your settings, brushes and racks too.
+- In Transform, a cable can be laid along a line you draw, as a body of its own.
+- *Feather* sets how softly a mask drawn as a shape ends.
+
+**Better**
+
+- On a large painted model a frame of a *Draw* stroke takes about a quarter of the time it did, or less.
+- An export, a split, a ring cut, a long cable and a large insert no longer hold the window still on the desktop, and can be stopped.
+- The largest brushes are quicker, and *Move* goes the whole way however quick the drag.
+
+**Fixed**
+
+- Undo no longer gets stuck behind a hidden body, and puts the right body back in hand.
+- Cuts leave no crumbs, hard creases have no dark spikes, and merged bodies keep their metal and varnish.
+- Paint stays on its own side of thin walls and folds far better.
+- Two copies open at once leave each other's autosave alone.
+
+**Know before you start**
+
+- Linux is where it is made and used. Windows and macOS pass the same tests, and have hardly been used by hand; the mends for a pen and a SpaceMouse on Windows were not tried on a device. Neither Microsoft nor Apple has signed it: Windows warns you, and macOS says it is damaged, which it is not. [What to do about each](https://github.com/DanielJoyce/hanisculpt#what-works-on-which-platform).
+
+### Fixed: undo stuck behind a body that was hidden
+
+An undo that would change a hidden body was refused, and showing the body as it
+asked put a step on top whose own undo hid it again, so nothing before it could
+be undone. The undo now shows the body, and the folders it is in, and says so;
+the redo hides them again. A *Smooth*, a spongechop, a cut or a long cable that
+finishes on a body hidden meanwhile is put in place, and undone like any other.
+
+### Fixed: *Smooth* leaves nothing out inside its circle when a pen changes its size
+
+*Smooth* set to *One layer*, with a brush of more than about 45 voxels whose size the pen
+sets, could leave blocks of the model inside its circle less smoothed than what is round
+them. They are smoothed now as the rest is.
+
+### Fixed: a large, strong brush and a deep *Bulk* leave no square gaps
+
+A *One layer* brush of more than 80 voxels at full strength, and a *Bulk* of more
+than 32 voxels, could leave whole blocks of the model as they were where the change
+should have reached them, so that what was raised had flat, square gaps in it.
+
+### Changed: *Move* over a mask is quicker, most of all with copies
+
+Over a mask, and with several copies of the brush round an axis or in mirrors, a drag
+of *Move* does less work twice. On the machine it was timed on, with a wide flat brush
+over a mask, another tool chosen as the pen is lifted waits about 0.3 s in place of
+0.44 with *Radial* 8, and 0.4 s in place of 0.58 with three mirrors. With no mask it
+is copies that keep clear of each other that are quicker.
+
+### Fixed: copies of *Move* that nearly touch no longer spoil the surface between them
+
+With *Radial* copies, or in a mirror of a body that was turned, a drag of *Move* could
+leave small steps in the surface where the brushes come close without touching.
+
+### Changed: a wide brush of paint is quicker over deep ridges
+
+Over ridges and folds, the stamps of a wide brush of loaded paint, Smooth or the
+drybrush take between a half and two thirds as long, after the first of a stroke.
+What they lay is the same.
+
+### Fixed: a damaged autosave no longer reads as one too large
+
+An autosave damaged so that it claims to hold more than the file does was said to
+need more memory than the computer has, and stood in the way of the others. It is
+now said to be damaged and set aside. Where one really is too large, the next is
+offered in *File > Recover*, and the large one is kept.
+
+### Fixed: quitting while an update installs only quits
+
+A quit answered with *Save* or *Discard* while an update was being put in place
+closed the window and started the new build as well. Now it closes, and the new
+build is there at the next start. The window's own close button no longer ends an
+install half way.
+
+The question about unsaved work is no longer hidden under Help, the keys, About or
+Preferences. After a restart into an update, a large sculpt that finds no memory
+while the old window is still closing opens a moment later. *Go back to the
+previous build* is greyed while an update installs, and the build you went back
+from is no longer offered.
+
+### Fixed: Escape at a card leaves what is under it
+
+Escape pressed at the bug report, the brush designer or the question which way
+up an import goes put away Measure or the revolve's axis under the card. It is
+for the card now.
+
+### Changed: names for new brushes
+
+*Save as new…* on "Clay 2" suggests "Clay 3", and not "Clay 2 2". Two names that
+read the same in capitals, "Straße" and "STRASSE", count as one name.
+
+### Fixed: Save keeps a brush's size and strength
+
+*Save* was greyed when only the size or the strength of Clay, or of any brush
+that says none of its own, had been changed, and left them out when it saved
+something else. It now gives the brush the size or strength you set after
+taking it up, and *Revert* puts back the one you started from. *Restore the one
+that came with it* still brings the first back.
+
+### Fixed: A Move or a Paint brush kept at full strength comes back at it
+
+Both start at a strength of 1, and one kept so came back at 0.80 when the
+application was started again. Their slider stopped at 0.80 as well, and now
+goes to 1.
+
+### Fixed: importing brushes no longer writes over the ones you have
+
+A brush in an imported file took the place of a brush of the same name without
+a word. One that is the same in every setting is now passed over, and one that
+differs comes in under a name with a number, "Clay 2". The status line says how
+many were renamed.
+
+### Fixed: a wash follows the last stroke when you sculpt while it is being read
+
+If you sculpted while a wash, a glaze or a contrast layer was still taking on
+the depth of the folds, it could keep the shape from before the stroke in places
+until you sculpted there again.
+
+### Fixed: *Reading the shape* no longer stays up when there is nothing to read
+
+If you hid, merged, flattened or deleted a wash or a glaze while the shape under
+it was still being read, and then changed how far washes pool, the status line
+could go on saying that the shape was being read, and the window went on
+drawing. An export in the middle of the reading, another action while a
+stroke waited for it, or a stroke undone and another made at once, could do the
+same.
+It now ends when there is nothing left to read.
+
+### Fixed: an undo puts the body back in hand that was in hand before
+
+After an undo of a *Delete*, a *Merge down*, a folder's *Delete*, a *Bake*, a
+*Duplicate*, an *Extract*, a new body, or the eye of the body in hand, a
+different body could be in hand than before you did it, so that the next stroke
+went to the wrong one. The undo now puts the one in hand that was, and a redo
+the one the action left there, and the status line names it, and says so if solo
+hides it. An undo of what did not move it leaves the body in hand as it is.
+
+Where an undo, a redo or the eye of the body in hand puts another body in hand,
+a folder in hand is put down, so that Transform's gizmo is on the body in hand.
+
+### Fixed: washes follow the model when you change its working size
+
+A wash, a glaze or a contrast layer went on lying as deep in the folds as it did
+at the old size until you sculpted there or opened the project again. It now
+takes on the depth of the new size, on a large model over a few seconds, as when
+you open it.
+
+### Fixed: a question about a body does not outlive its project
+
+If you opened another project while *Delete* or *Merge down* was asking whether
+to go on, the question stayed up, and its button went for a body of the one just
+opened. It now goes with the project it was about.
+
+### Changed: the browser version reads the shape of a model in under half the time
+
+What a wash, a glaze, the Sponge and the Drybrush wait for in the browser comes
+in under half the time it took, and sculpting is a little quicker too. It needs
+a browser with WebGPU, as before, and nothing more.
+
+### Fixed: undoing a split puts the body that was split back in hand
+
+After *Split*, *Part* or a ring cut, an undo brought the body back but could
+leave the one below it selected, so that the next stroke went onto that. The
+body that was split is in hand again, and a redo takes up its first part.
+
+### Fixed: a painted model opens with its washes as they should be
+
+A wash, a glaze or a contrast layer was first drawn flat when you opened a
+project, and took on its depth over the next seconds. It is now right from the
+first picture, for which the model may take up to about a second longer to open.
+On a large, finely voxelled model with washes all over, what that second does not
+reach still follows after. The browser version still draws them flat first.
+
+### Fixed: a beta that is known to be broken says so
+
+A release that is taken back can name a build below which every copy is warned
+and offered the good one. A copy of the beta made after that release was not
+warned, though it was below that build too, and a copy of the good release was,
+though there was nothing wrong with it. No release has been taken back so far.
+
+### Fixed: Reference pictures keep to the model at a new size
+
+A new working size scaled the model and left the reference pictures the size
+they were. They are scaled with it.
+
+### Fixed: smoothing or drawing on a thin wall no longer brings paint through it
+
+Smoothing or drawing for a while on the bare side of a wall painted on the other
+side could leave specks of that paint where you worked. Now it does not. Move
+brings far less through than it did, though not always none, and can leave a little
+more of a thin wall bare where it was painted.
+
+### Changed: the Sponge and the Drybrush show sooner what they would catch
+
+The tint under the ring comes in about half the time or less when you move to a
+part of the model it has not read yet, and on a finely voxelled model the pointer
+no longer hitches there. The first stroke of a new brush size, and a wash after
+you sculpt under it, are ready sooner too.
+
+### Fixed: a file too large for the memory the computer has free is refused
+
+A file that comes to more than the computer can spare is refused, and the
+status line says how much is free. One that comes to 1 GB or less is opened
+as before. A sculpt saved aside that there is no memory to open keeps its name,
+and *File > Recover* goes on offering it: it was set aside as one that could
+not be read.
+
+### Fixed: the Thickness mask holds thin parts whole
+
+The thinnest parts were protected by about half, since the air beside them counted as
+free. Parts under the thickness asked for are now held whole.
+
+### Fixed: a disk that does not answer no longer holds everything after it
+
+When a save has kept *New*, *Open*, *Recover* or *Import* waiting for five
+seconds, a card names the file that is not written and offers *Go on without
+waiting*, as quitting did already. The save is left to itself: if the disk comes
+back it is written, unless something newer is there by then, and the status line
+says how it went. What you save next, or open from another disk, does not stand
+behind it: a file of the same name is a moment later, and any other is not.
+Opening the very file it has still to reach waits until it is written, so an
+older one is not opened in its place, and the status line names the file or the
+disk that is waited for. While a large sculpt is
+saved, your first change to it waits only until the sculpt has been read, and no
+longer for the disk, with a second save behind the first too, and with a disk
+that has not answered from the start, as long as what is to be written fits
+under the memory ceiling beside the sculpt.
+
+### Fixed: One press takes up a tool from Measure
+
+With a body too large or hidden for the move, turn and scale gizmo, Transform
+opens on Measure, and Part pressed once left Measure in hand: a line drawn to
+part the body measured it. One press takes a tool up from Measure now, by its
+button or its key, in every workspace, and so does a part chosen.
+
+### Fixed: no part of a displacement map hangs in the air past the end of a model
+
+A map of several separate parts, set down over the end of a model, left those
+that lie wholly past the end floating beside it. What is not joined to the
+model is no longer set down.
+
+### Fixed: paint covers the far side of a ridge, and less of it reaches the back of a fold
+
+A stroke along one side of a low ridge, a pleat or a rough patch left the other
+side bare, in plain sight, and on a cloak in folds some of the paint came out on
+the lining. Now the brush covers the far side too, unless the ridge is a steep one,
+and far less paint reaches the back. The mask's brush with *Through* off does the
+same.
+
+### Fixed: a mirrored stamp leaves the wall across from it alone
+
+With a mirror on, a stamp pressed on one side of a hollow could put a hole in
+the other side, where the two do not face each other squarely.
+
+### Fixed: a click could throw away a long work in the browser
+
+In the browser a finer working size, a merge or a cut holds the page until it is done.
+A click made meanwhile could reach the sculpt before the result did, and the result was
+dropped. It is put in place first.
+
+### Fixed: the view is told the size of a new sculpt
+
+After *New*, or a change of the model's size or detail, what is near and what
+is far could be cut off by the limits of the sculpt before, until the view was
+moved.
+
+### Fixed: a stroke still being laid is not lost with the browser's tab
+
+A long stroke that was still being laid when you went to another tab is finished
+there and then, and the browser asks before the page is left while one is being
+laid. *Undo* can be pressed during the first stroke of a new sculpt.
+
+### Changed: a split, a part and a ring cut no longer hold the window still
+
+On a large model each held the picture still for one to two and a half seconds:
+*Split* into loose parts, *Split off* along the mask, *Part* with a line, and the
+ring's *Split in two* and *Part with pegs*. They are worked out while you go on
+now, with how far they are and a *Stop* on the status line. *Split* looks for the
+parts first in the same way, and asks when it has found them. Change the model
+before one is done, or while *Split* asks, and it is given up, as the status line
+says. In the browser each still holds the page until it is done.
+
+### Fixed: a very large sculpt can be saved
+
+Save refused a sculpt of more than 65,536 blocks of its grid, though it took
+little memory: the solid middle of a large body is nearly all such blocks. A
+sculpt that fits under the memory ceiling is now saved, and opens again.
+
+### Fixed: the SpaceMouse's buttons do nothing behind a card
+
+A button of the SpaceMouse acted while a card such as the keyboard shortcuts
+was open, so that one set to Undo took back a stroke behind it. Now it does
+nothing there, as the pen's buttons and the keys do nothing. The count of undo
+steps in the frame stats was also one short after a change to the paint layers.
+
+### Fixed: a hollow of one voxel is not left out
+
+A hollow one voxel across inside a solid could be missing from the picture and
+from an export. It is now in both.
+
+### Changed: the shading of a cut or a mask you draw is quicker, and says more
+
+Moving a point of a closed shape on a 4K screen follows the pointer smoothly,
+and the shading comes back about a third sooner after the view rests. On a 4K
+screen with a finely detailed model, or in the browser, that can still be a few
+seconds.
+
+With a mirror on, what the mirror of a closed shape takes is shaded too. An open
+line no longer shades what the mask protects.
+
+### Fixed: a press at the rim of a body goes to the body and not to its copy
+
+Where a copy still lies on the body it was made from, a press on it is the first
+body's, at the very edge of it and from far off too.
+
+### Fixed: a long part seen end on is shaded and cut as deep as it is
+
+A closed cut drawn on the end of a very deep part, a rod pointing at you, left
+its middle unshaded, and with *Through* off went on through whatever was behind
+it. The pointer now also finds a surface at the end of a long wall it runs
+along.
+
+### Fixed: the memory ceiling is one measure everywhere
+
+A finer working size could take a painted sculpt past the memory ceiling, where
+it could not be saved, with undo already gone. What it comes to is now asked
+before the old sculpt is let go, and it is made at the finest size that fits. A
+copy of a body, *Extract*, *Revolve*, *Transform*, the largest shape, a mask's
+filter and an import are held to the same number as *Save*, so nothing they make
+is refused by it. A paint from the rack whose layer is refused is no longer left
+in hand, a large stroke is not dropped from undo by the small one after it, and
+the pictures of the model library are made again when the ceiling is changed.
+
+### Fixed: a pattern on a copy a quarter turn round is its exact image
+
+With 4 radial copies, or with a body turned a quarter, the cells of a surface
+pattern such as Weave could lie one voxel over on some of the copies, where a cell's
+edge falls on a voxel. They lie as they do under the pointer now, wherever the body has
+been moved and turned to. Under copies that are no quarter turn, such as 6 or 7, such
+an edge may lie a voxel otherwise than it did.
+
+### Changed: a line or a shape goes the way it was begun
+
+Ctrl or Alt pressed or let go half way through a line drawn on the Stroke strip, or
+through a shape drawn for the mask, turned it over as the button came up. It is now
+what it was when the button went down, as Shift already was. The ring keeps its colour
+through a stroke too.
+
+### Fixed: a tool first picked starts as the ring shows
+
+The paint brush picked for the first time in Sculpt with the mask up came out
+at the size and falloff of the brush under the mask, and not at the mask's,
+which the ring was showing.
+
+### Fixed: a brush with a picture or bristles under a mirror
+
+With X, Y or Z on, or radial copies, the picture and the bristles of a brush's
+tip lay the wrong way round on the other sides of the model, most plainly on the
+first stamp of a stroke. Each copy is now the true mirror image of the stamp
+under the pointer.
+
+### Changed: a cable keeps the ends of its line that are off the model
+
+A cable laid along a line that began or ended beside the model was cut short where
+the line met it. The ends are now carried on through the air.
+
+### Changed: a cable is drawn as it will be added
+
+While a cable is hung, or its line is up, what you see is now the surface of what will
+be added, with the *Soft join* where it meets the model. It no longer folds through
+itself at a sharp turn or where the line crosses itself. Copies of a long thin cable,
+by symmetry, are each drawn whole and without the join; where there are very many, not
+all of them are drawn, and *Apply* adds them all. And a preview with very many copies
+no longer brings the application down.
+
+### Added: a cable along a drawn line in Transform
+
+With a cable in hand on *Place*, Stroke is on the bar as it is in Sculpt: draw a
+line and the cable follows it, added as a body of its own. A part dragged out there
+with Ctrl or Alt held is no longer drawn in red, as nothing is taken away.
+
+### Fixed: the prompt of a cable along a line
+
+With a cable in hand and a shape chosen under Stroke, the status bar still said to
+drag along the model. It now says to draw the line for the cable to follow, and a
+row of stamps says the same of its row.
+
+### Changed: the largest brushes are quicker
+
+A stamp of Clay strips takes about a third of the time it did at the largest size, and under
+half at a middling one. Other brushes set to *One layer* gain less: a Draw takes about half,
+a gathering brush about two thirds, and one that smooths as well two thirds at the largest
+size and four fifths at a middling one. The first stamp of a row takes a little over half as
+long, and the mask's largest brush is up to a fifth quicker. What they leave on the model is
+the same.
+
+### Added: each tool is as you left it at the next start
+
+The size, falloff and strength of each brush, the mask and each paint tool you
+have used are kept between runs. A size is in millimetres, and goes with the
+sculpt it was set on: open that sculpt first after a start and the sizes are
+there, and any other starts them from the size in hand, as one recovered after a
+crash does. The sizes of one sculpt are kept, the last one you worked on. The
+falloff and the strength stay whichever sculpt you go on to. What you set with
+a brush in hand that has a name of its own, such as *Crease* or one you kept, is
+for *Save* to keep with that brush: if it is still in hand when you quit, the
+next start has the tool of its kind as it was before.
+
+### Changed: a long cable no longer stops the window
+
+*Apply* on a long thin cable took up to half a second, and up to twenty seconds
+with the softest join, with the window standing still. On the desktop it takes
+about a tenth of a second now, and what takes longer is worked out while you go
+on: the cable stays drawn, the status line says how far it is, and *Stop* gives
+it up. In a browser the page still waits. A cable drawn along a long line follows
+the pointer more closely too.
+
+### Fixed: undo of a drag that was given up leaves the placed shape waiting
+
+If you began to drag out a second shape and gave the drag up, Undo brought the
+first one back in its folder but no longer waiting: the next press did not join
+it, and *Bake* was gone. It waits again, as it did before the drag. So does a
+shape that was hidden when it should have been joined: take a shape up again in
+Sculpt once it is shown, and it is joined as any other. Transform leaves it as
+it is, and the workbench brings it back as it was.
+
+### Fixed: discarding an autosave writes over no file of yours
+
+*File > Discard autosave* keeps the last one as `autosave-discarded.hani`. A file at
+that name that HaniSculpt does not know for its own is left alone now, and the
+autosave is kept as `autosave-discarded-2.hani` beside it.
+
+### Fixed: tools keep the sizes of the last sculpt
+
+A sculpt opened, begun or imported after another left every tool but the one in
+hand at the size it was last used at on the old one, so on a small model a brush
+could come up far too large. Each now starts from the size in hand.
+
+A sculpt opened no longer changes the strength of the tool in hand. It set it to
+that of whichever tool was in hand when the sculpt was saved, so that one saved
+with the mask in hand gave the mask's strength to Draw.
+
+### Fixed: two HaniSculpts open at once leave each other's autosave alone
+
+A second HaniSculpt offered the autosave the first was still writing. Discarding
+it there, or recovering it and saving, took away the only copy the first one had
+if it then crashed. Now each keeps to an autosave of its own, and only what a
+HaniSculpt that is gone has left is offered.
+
+### Fixed: a restart into an update asks about what you did while it installed
+
+You can go on sculpting while an update is put in place. When it was, HaniSculpt
+restarted at once, and what you had done since you pressed *Install* was in no
+file and went unasked. Now it asks, as it does when you quit. *Cancel* stays where
+you are, with nothing lost: the next start uses the new build, and *Restart into*
+it, on the welcome screen and in the Help menu, asks again and does not install it
+twice.
+
+### Fixed: a closed shape that encloses nothing says so
+
+A shape closed on itself with nothing inside was refused with "draw a line across
+the model". The status line now says that the shape encloses nothing.
+
+### Fixed: a stroke that widens as it goes leaves no shell
+
+With *Build up* off and the brush's size set by pen pressure, a stroke pressed
+harder as it went could leave a thin shell standing over a gap where its later,
+wider stamps passed over its earlier ones. So could a stroke that gathers, drawn
+lightly with a large brush. Neither does now.
+
+### Fixed: the memory ceiling counts the reference pictures, and what a wash works out
+
+The pictures behind the model were left out of what the *Memory ceiling* is asked
+of, and so was what a wash keeps to know where the creases are. Both are counted
+now: a picture the sculpt has no room for is refused as you choose it, and the
+status line says so. A sculpt is never refused at Save for its pictures.
+
+### Fixed: a wash went flat after a Smooth all over or a cut
+
+What such a work put back had its wash laid evenly, and the creases filled again a
+little at a time. It comes back as it was. The work also no longer holds the window
+at its press to put the paint together again, nor the memory for it.
+
+### Fixed: flattening the layers could make a sculpt come to more
+
+Under metal that covers it whole, the flattened paint kept a coat that nobody could
+see. It is left out, so a flatten no longer takes a sculpt toward the *Memory
+ceiling*.
+
+### Fixed: an import could take more memory than the computer has
+
+A mesh was made into a body as fine as the *Memory ceiling* allows, however little
+was free. It is now held to what the computer can spare too, as a file you open is,
+and is made coarser where that is less.
+
+### Changed: opening a painted or masked sculpt takes less memory
+
+A file's paint was held twice while it was read, once as it stands in the file. It is
+now read a piece at a time, so opening a sculpt painted all over takes less than half
+the memory it did.
+
+### Fixed: a stroke after a drybrush or a sponge could stop the window for many seconds
+
+Pressed, undone or with another brush chosen while a drybrush's or a sponge's stroke
+still waited for the shape to be read, the application read the shape of the whole
+sculpt there and then: 15 to 19 seconds on a ball of 60 mm across at 0.1 mm with a
+wash over it. It reads what is under that stroke, and the rest goes on while you work.
+
+### Changed: a wash over a large, fine sculpt takes less than half the memory
+
+Working out where a wash gathers took 1.3 GB for a ball of 60 mm across at 0.1 mm
+with a pooling reach of 0.5 mm. It takes about 520 MB and keeps 157 MB where it
+kept 277. The look is the same. On a sculpt of that size the wash takes longer to
+gather after you enter Paint, about 14 seconds and not 9, while you go on working.
+
+### Fixed: S and U held through something else
+
+Dragging with **S** or **U** held, and taking up another brush part way, made
+the new brush's size or strength jump by the whole of the drag. It now goes on
+from the new brush's own number. A drag no longer carries over into a new
+sculpt, and with both keys held, letting go of one leaves the other working.
+
+### Fixed: the status line shows a refusal as one, however it is worded
+
+The line at the foot of the window turned red only where its words happened to
+have "could not" or "not exported" in them. Whatever was asked for and not done
+is red now: a limit reached, nothing there to undo, a cut that missed the model.
+What long work is at, and something you put away yourself, is not.
+
+### Fixed: the line where a mask is half can be seen, and a Fill says one thing
+
+The mask's tint steps where the mask is half, which is where a Fill stops and where
+Extract and Split off cut. A soft edge still fades on both sides of it. A drag of the
+Fill ends with one line on the status bar for all it did, and fills each place once: at
+part opacity every move of the pointer used to pour again. A brush on a masked part and
+a Fill on one now each say their own rule.
+
+### Fixed: recent files that will not open
+
+A recent file that is gone, or is a folder now, leaves the list when you press it.
+One that this build cannot read is greyed, with the reason in its tooltip.
+
+### Changed: An export goes on beside your work
+
+An export, the fit test's file and *Open in OrcaSlicer* are written while you
+go on sculpting, with how far it is on the status line and *Stop* beside it.
+The window froze until the file was there, for a minute on a large sculpt with
+*Standard* detail. The file is of the sculpt as it was when you asked for it.
+Nothing is put in place of an older file before every file of the export is
+written, so a stopped export or a full disk leaves what was there. Closing the
+window waits for it, or stops it if you say so.
+
+### Changed: what the tool in hand does not use, everywhere
+
+*Pick from model*, once pressed, greys the brush's controls, and not the touch's
+own, until the press that takes the colour: that press paints nothing.
+*Through*, greyed for a Line or with *Flip* on, says why when the pointer rests
+on it, and so does the *Field of view* of an orthographic view. A greyed number
+says why wherever the pointer rests on it, and not on its label alone, and a
+greyed tick's label is dimmed. Help says that the gizmo goes in steps, and that
+**Shift** lets it go freely.
+
+In a browser the Help menu no longer shows *Snip and report…*, which could not
+work there.
+
+### Fixed: An export that fails says which file it was
+
+Where one file of an *OBJ with a texture* cannot be written, the status line
+names that file and not the model. If a disk refuses one as the files are put in
+place, it says which of them are the new ones and which are not, the first three
+of each by name. A model that would go to the same file as its own materials is
+refused: one was written over the other.
+
+### Changed: a varnish builds up over another
+
+A light spray of gloss held over a matte coat left it matte for ever, and
+over a thin one made it more matte. It now gathers, and turns the surface
+gloss once enough is laid, after the same amount of paint at any frame rate.
+The first varnish on a bare surface builds up at any frame rate too.
+A varnish stamped with the Decal touch is previewed where it will show, and
+under a mask every decal's preview is as faint as what it will lay.
+
+A layer with paint on it can no longer be switched to the *Varnish* blend,
+which read its colour as a finish, nor a varnished one to another blend.
+
+Sculpts saved by 0.2.0 open as they were, but for a *Varnish* layer that a
+merge or a changed blend had put colours on, which may show other specks of
+varnish than it did. A sculpt saved by this version should not be opened in
+0.2.0: it calls one with a decal's layer damaged, and shows no varnish where
+another has begun to build up over it.
+
+### Fixed: a sync from the printer keeps what was typed for the slots it says nothing of
+
+*Sync filaments from printer* threw away what was typed in every FILAMENTS
+field. A slot the printer reports as empty now keeps it, and so does a name, a
+colour or a material it says nothing of: a slot it gave a colour alone was
+renamed "Slot 2". The count is of the slots it filled. A space before or after a
+colour no longer refuses it, and a name or a material may hold `#` and `=`.
+
+### Fixed: a file picked in the browser says when it cannot be read
+
+*Open* and *Import mesh* in a browser refuse a file that is too large before
+reading it, and say so when the browser cannot read one. That used to leave
+them waiting for ever.
+
+### Fixed: a link that nothing can open says so
+
+On a desktop with nothing to open links with, a link pressed did nothing, or the
+status line said it was open. The status line now says that nothing would open
+it, with the address.
+
+### Changed: recent files are shown by the end of their folder
+
+The welcome screen and the File menu shorten a long name in the middle, and a
+folder from its start.
+
+### Fixed: an update that lands damaged on Windows is taken back
+
+After an update is put in place on Windows, the file that landed is checked
+again against the signed update. One that is not it is taken away and the build
+you had is put back, and the status line says so.
+
+Which update was last installed is no longer forgotten when its record is damaged
+or when two copies of HaniSculpt write it at once. If the record is damaged,
+HaniSculpt says so and looks for no updates until you delete it; Help says where it
+is. With two copies open, one of them no longer puts an older update over a newer one
+that the other has installed.
+
+### Added: the licence can be read in the program
+
+**Help, About HaniSculpt** opens the licence (AGPL-3.0-only), and beside it
+**Third-party notices** opens the page of the repository that says which crates,
+typeface and paint index the program is made with, and their licences.
+
+### Fixed: *Open in slicer* on the workbench sends the finished model
+
+The model's films (primer, metal, varnish) were not finished before it was
+handed over from the workbench. And an update with nothing to install is refused
+before the workbench is left.
+
+### Fixed: a rack that could not be saved is saved with the next
+
+What a failed write left unsaved is now written with the next change to any
+rack, or when the application closes. A rack file that could not be read at the
+start is said even when there was also a crash or an unreadable autosave to
+report.
+
+### Fixed: two kinds of broken model file no longer stop the import with a crash
+
+A 3MF whose stated sizes add up past what a number can hold, and, in the browser, an
+STL with a false count of triangles, are refused with a reason as other broken files are.
+
+### Fixed: a long session with many brushes no longer fills the memory
+
+Each relief map you used was kept in memory, up to a few hundred megabytes for
+one, until the application closed; so was every brush picture. What is kept now
+has a limit, a lower one in a browser, and what you used longest ago is let go
+first. When a sculpt will not open for want of memory, what is kept is let go
+and it is tried again before you are told.
+
+A picture, map or model whose file in the library was changed by another program
+is no longer used as if it were the one you added: its brush is shown without it
+once its file has been checked, you are told when you choose it, and adding it
+again puts both right. A model you replaced while a brush held it is taken up in
+its place when the brushes are read again.
+
+### Changed: *Print size* shows the size, and takes one with mm after it
+
+*Print size* and the line under it follow the body in hand, after a stroke and
+when another is chosen, and the field takes "120 mm" as every other number does.
+
+### Fixed: what you type into a number stays where you type it
+
+A number half typed on the bar no longer shows in the same number's field in the
+dock or on the card at the pointer, and one typed for a light, a layer or a soft
+join no longer shows under another. It stays while you change something else:
+choosing the unpainted material used to wipe a number half typed in LIGHTING.
+*Escape* in the field drops it. And *Enter* pressed quickly after the digits sets
+the number typed: while the window was slow to draw, it was lost.
+
+### Fixed: a typed percentage, and a number typed with another unit
+
+"50%" typed into a field that shows a percentage set 100%, and a *Soft join* typed
+in mm was taken for voxels: each sets what it says. A number typed with a unit that
+is not the field's, "12 cm" in a field of mm, or with a decimal comma, is refused
+and leaves the value as it was; it was read as 12, and "80,5" as 80.
+
+### Fixed: Escape puts away what is on top
+
+With a menu open, Escape closed what was under it first: it gave up what the
+gizmo had moved, or left solo, and the menu stayed. It closes the menu now, and
+the next press what is under it. In the middle of a drag of the gizmo
+it drops the drag and leaves solo as it is. It also closes the row that puts a
+brush on a key.
+
+### Added: the window, the last folder and how the view turns are kept
+
+The window comes up where you left it and as large, and file dialogs start in
+the folder you last used. *scale with model* and whether LIGHTING is shown are
+kept as well. Preferences has the speed and the direction of orbit and of zoom,
+and how often your work is saved aside.
+
+### Added: the browser version remembers your settings
+
+The interface size, the dock's width, the lens, the navigation, each tool's
+numbers and the other settings are as you left them when you open the page
+again, and so are the brushes you kept, the racks, the filaments, the number
+keys, the lights and the slots of the decals that come with HaniSculpt.
+*Welcome screen on startup* and *Memory ceiling* are now in the browser's
+Preferences. Pictures, maps and models you take in still last until the page is
+closed.
+
+### Fixed: settings are kept half a second after you change them
+
+Numbers stepped by the arrow keys or by Ctrl and the wheel, such as the
+field of view, and where you put the window, were written only at the next thing
+you did or as you closed, so a crash could lose them. Now they are written as
+soon as you pause. A write that fails is tried again, and the foot of the window
+says so for as long as your settings are not kept.
+
+### Changed: the start says when your settings could not be read
+
+If the settings file is from a later version or is not text, the status line
+says so when HaniSculpt starts, and the file is left alone. A file with no
+`format` line is set aside under another name before a new one is begun. Where
+a package has turned the update check off, its own words stand in place of
+*Check for updates*. The printer, the slicer's folder, the cut's and the
+mask's shapes, pooling and sparkle, the rack in hand, the welcome screen and
+the update check now share `settings.conf`, where two copies running at once no
+longer undo each other's changes. These and the SpaceMouse's settings start
+again as they come.
+
+### Fixed: a spongechop keeps out of the folds a wash runs into
+
+The light colours of a *Spongechop* went into a narrow groove as if it were
+flat. They now keep out of the same folds that a wash or a contrast pools in,
+by the same *Pooling* and *Pooling reach*. On the desktop the view still
+turns while it is laid, and it can be stopped; in the browser the page waits
+for it.
+
+### Fixed: the airbrush is mirrored, and decals take the opacity
+
+With symmetry on, the airbrush sprays on every side. *Size from pressure*
+sizes its spot, its ring is as big as what it sprays at full pressure, and it
+stops spraying when the pointer leaves the model. A decal in its own colours
+goes on at the opacity set, and decals and stamps are drawn that way before you let go.
+
+### Fixed: a brush keeps its own pattern, and the pen its settings
+
+A brush you take up has its own pattern, or none, and not the last brush's;
+*Save* keeps the pattern with the brush. The pen's *Pressure*, *Curve* and
+*Tilt steers stroke* are there at the next start. A brush file that cannot be
+read is named on the status line and is never written over. Brushes and pen
+buttons saved by an earlier version are not read.
+
+### Changed: like numbers go by like steps
+
+Most sliders for a share of something now go by hundredths, a brush's lengths by
+twentieths of a millimetre, and angles by whole degrees. Before, the amounts of
+a brush, the pattern's depth, the mask's tint, twist, bend and others each had a
+step of their own. A few still have their own: a mask filter's Amount goes by twentieths,
+since each step works over the whole model, and a reference picture's width and
+place by half a millimetre. Lengths with a finer step show another decimal.
+
+### Fixed: a settings file is held to what the controls offer
+
+A SpaceMouse speed, deadzone or time read from its file, or a number of the
+lights from theirs, is brought within what its slider can be. A file edited by
+hand could take the SpaceMouse past what its sliders allow, and a light's number out
+of range was passed over.
+
+### Changed: Move and the mask use the whole falloff
+
+The Round shape and the flat middle in FALLOFF are now offered with Move and with
+the mask as well, and each keeps its own. The ring round the pointer draws the
+shape the stroke will have, where it drew the plain curve for every brush.
+
+Move now takes the surface as far however quick the drag was and however small
+the brush, where a quick one, a slow one with a small brush and any over a mask
+could stop short. With no flat middle too, most drags go further than they did:
+of 60 drags of 4 mm tried, with radii of 2 to 13 mm, 41 went further, by
+0.85 mm in the middle case and 2.3 mm at the most, and none less far. What a
+very quick drag still has to do is caught up with after it, a frame at a time,
+and the view can be turned and zoomed meanwhile. An undo pressed meanwhile drops
+what is left; another stroke or tool, a save or a new sculpt finishes it first,
+which with a large brush, many copies and a mask can take a second or more. A
+drag far ahead of what is laid goes straight to where it ends.
+
+### Fixed: Ctrl on a brush that has no opposite
+
+A brush whose amounts in EFFECT cannot be turned round, such as a pinch that also
+smooths, showed the ring for carving with Ctrl held and then did the same as
+without it. The ring now changes only where the stroke does.
+
+### Changed: the folders used before the library are not read
+
+HaniSculpt no longer looks in `brush-pictures` and `maps` of its data folder at
+each start. What earlier versions took from them is in the library and stays.
+The two folders are left as they are: a file in them that its picker does not
+list was not taken in, and is had by loading it from the picker.
+
+### Added: the key that switches perspective can be chosen
+
+*Perspective key*, in the View menu, is O or any letter no other shortcut has.
+
+### Changed: F fills an orthographic view as well at any field of view
+
+With Perspective off, framing left the body smaller the wider the field of view
+behind it: 80% of the view at 45 degrees and 61% at 90. It is 87% at every one.
+
+### Fixed: the gizmo stays when the perspective or the field of view changes
+
+Switching *Perspective* or changing the *Field of view* put the gizmo away, and
+ended a drag of it. It now stays, as it does when F frames the body.
+
+### Fixed: a file opens at the view it was saved with
+
+A view aimed at the edge of the model, or zoomed all the way out, was framed
+anew when its file was opened, with "The saved view could not see the model".
+
+### Fixed: a stroke along a line stays on the body in hand
+
+A line that began over another body took that body up and laid nothing. Now it is
+laid on the body in hand wherever it begins. A click on another body with Line
+chosen, or Freehand with a cable, takes that body up, as it does with Drawn.
+
+### Fixed: a small ball revolved a little off the axis is solid
+
+Drawn 5 to 8 pixels off the axis, a small ball's outline closed on itself and spun into
+a ring with a hole down its middle. The axis closes it now; a loop still
+makes a ring, a small one too.
+
+### Fixed: a thin line is revolved or refused wherever it is drawn
+
+Whether a thin closed line spun into a ring or was refused as too thin went by where it
+fell on the voxel grid. It now goes by the line's own thickness. An open line that would
+make no more than a sheet is refused too.
+
+### Added: Feather, for a mask drawn as a shape
+
+With a shape chosen for the mask, *Feather* on the bar sets how far the mask fades
+either side of the line, 1 to 20 voxels. It is kept, and starts at the 2 it always was.
+
+### Fixed: a line being drawn goes with its tool
+
+Another tool or another shape chosen in the middle of drawing a line, by its key,
+left the line to cut, mask or be laid when the button came up. Now the line is
+dropped there, and nothing is changed.
+
+### Changed: softening a mask inside a shape costs what the shape covers
+
+Shift with a shape drawn for the mask blurred the whole mask before it used the shape's
+part of it. It blurs only where the shape is now.
+
+### Fixed: the mirror's line of a cut shows the whole cut, and what is hidden of it
+
+With a mirror on, the faint line of the mirrored cut goes on past the ends of the line
+drawn, as the cut does; it is dotted where the model hides it, and it breaks where the
+surface jumps in depth.
+
+### Fixed: a cut leaves no crumbs
+
+A cut that ran almost along the surface could leave specks of a few voxels
+floating beside the model, and the status line counted each as a loose piece.
+A piece of up to 64 voxels that a cut leaves loose now goes with it, whether
+the cut is a line, a drawn shape, a part or a ring's. What the cut makes of a
+small part, a rivet or a bead of up to 512 voxels, all stays, and so do the
+largest piece, any piece with a masked voxel and any with a peg, a socket or
+another key in it. Splitting off the mask takes nothing away: there such a speck
+goes to the other body. *Bake* takes the crumbs that the cutting and keeping
+rows of a combining folder leave as well.
+
+### Fixed: a drag let go where the window could not hear it
+
+A button let go outside the window, where the system did not say so, left the brush
+sculpting with nothing held when the pointer came back. The drag has now ended where
+the pointer was last seen.
+
+### Fixed: a straight cut beside a mask takes everything it should
+
+Where a block of the sculpt lay wholly on the side being cut away and only part
+of it was masked, the part that was not masked was left standing. It is cut.
+
+### Fixed: dabs of a *One layer* brush laid in another order are the same layer
+
+With a brush that sets down separate dabs in one layer, where two dabs covered a
+spot alike the first to come had it, so the same dabs in another order could come
+out differently: by up to 2.4 voxels under a brush larger than the model. Whichever
+moves the surface further has it now. A brush that smooths, with its size set by the
+pen, still depends on the order.
+
+### Fixed: a body added is the one in hand
+
+A body added in Transform with a folder in hand left the gizmo on the folder. The
+gizmo now comes up on the new body. Picking, copying or adding a body, a shape
+dragged out in Transform too, puts the folder down in every workspace.
+
+### Fixed: Revolve and a part are no longer in hand together
+
+With a part in hand in Transform, *Draw a profile* left the part in hand and
+Place lit, though the next drag drew the revolve's line. The part is put down
+now, and Place takes it up again.
+
+### Fixed: nothing of one project is left in the next
+
+A shape placed and not yet joined, a folder in hand for the gizmo, points
+measured, bodies drawn apart and a body in hand to add stayed in hand over a new
+or opened project, and meant whatever had their place in it. They now go with
+the project they were of, and the brush under a body in hand comes back. A
+shape that waits is joined before the workbench is opened. One that Undo has
+taken away no longer asks to be joined, and one that Redo brings back does. A
+shape's folder that you have added a row to, or taken one out of, is left as
+you made it.
+
+### Fixed: small faults of Paint's Tool and Layers tabs
+
+- *Pick from model* is put down when the mask is taken up; it stayed lit and
+  the next brush stroke picked a colour instead of painting.
+- *Opacity* is shown with the mask in hand, as *Coat the body* uses it, and
+  is greyed on a Varnish layer, which does not.
+- Choosing the blend, opacity or name a layer already has no longer adds an
+  undo step or marks the model changed.
+- A decal finds the layers it made whatever they are called, so renaming one,
+  or changing its *Metal* or *Chrome*, no longer leaves a second layer of the
+  same name at the next dab.
+
+### Fixed: Undo and redo say what they did
+
+The status line says what was undone or redone, as in "undid: parted Body 1
+in two", where it went on showing what was said when it was done, and says so
+when nothing is left.
+
+### Fixed: Turn works again on another model
+
+After *Turn*, the button stayed greyed when you opened another project, or when
+you turned the model from the cube in the corner. It now waits only while the
+model stands as it left it. Turning the model also puts away the points
+measured on it and the cut a ring proposed, which stayed where the model had been.
+
+### Fixed: deleting a paint rack no longer opens RACK
+
+With RACK shut, deleting the rack in hand opened it if the next rack had more
+paints.
+
+### Fixed: a varnish in hand follows you to another body
+
+Going from a body whose layer is a varnish to one whose layer is paint left the
+varnish in hand, and *Paint* then added a Varnish layer nobody asked for. The
+varnish is now in hand on a Varnish layer and put down on any other, whichever
+way you change body.
+
+### Fixed: a drag that sets nothing down says why
+
+A shape, a map or a cable dragged from beside the model, or a cable let go of
+there, left nothing and said nothing. The status bar says that it was not on the
+model, and a cable not dragged along the model says to drag further. A map too
+slight to leave a body even at its largest says so, where it said to drag
+further. A part or the measure put away takes its instruction off the status bar,
+and a stamp made a row shows the row's.
+
+### Fixed: The workbench gives back the brush under a part
+
+With a part in hand over a brush such as Rivets, opening the workbench brought
+the brush back without its stamp. It comes back whole.
+
+### Fixed: the rail's Brush no longer gives Move back
+
+With a shape in hand taken up over Move, pressing Move and then Brush kept
+Move as the brush to come back to, and the brush you had before it was lost.
+Brush gives that one back, with the shape over it.
+
+### Fixed: Sculpt and Transform each keep how their part goes on
+
+The lift, blend, ends, sag and turn of a part set in Transform were Sculpt's
+too, and Sculpt's brush then read as changed. Each workspace has its own.
+
+### Fixed: the palette at the pointer stays inside the window
+
+Asked for near the foot of the window, the palette could run past its edge, and in
+Paint it was placed as if it were as tall as Sculpt's. It is placed by the size it
+is.
+
+### Fixed: Transform no longer keeps a brush it does not show
+
+With a sculpting brush in hand, *+ Add a brush* and *Keep* are greyed in
+Transform, which shows only brushes that add. *Forget this brush* is not offered
+there for a brush that is not on its palette.
+
+### Fixed: Revert says what it did in Transform
+
+Revert put the brush back and the status line showed the move tool's hint. It
+says which brush was put back, as in Sculpt.
+
+### Fixed: keeping a new brush no longer writes over one you have
+
+*Save as new…*, and *Keep* under *+ Add a brush*, wrote over the brush of the
+same name without a word, one that came with the application too. A name that is
+taken is now refused, in capitals or not, and stays in its field to be changed.
+The name *Save as new…* suggests is always a free one: for a brush whose name
+was 23 or 24 letters long it was the brush's own. *Save* changes a brush in
+place, as before.
+
+### Fixed: the heading names the brush Save goes over
+
+A changed brush could be headed with another's name: Draw with *Stamp* on read
+RIVETS. The heading now keeps the name of the brush you took up, with "changed"
+beside it, for as long as *Save* would write over that brush.
+
+### Fixed: a card at the pointer goes when you press anything else
+
+The tool's card, the palette at the pointer, the view cube's menu and the title
+bar's menus stayed up over the 3D view when you pressed a control in the dock, on
+the rail or on a bar. A press anywhere off them puts them away now, and the
+control pressed does what it does.
+
+### Fixed: *Open in OrcaSlicer* opens the newest AppImage
+
+With OrcaSlicer kept as several AppImages in `~/Applications`, the one with the
+lowest version was opened. It is the highest now, with 2.10 above 2.9 and a
+release above its betas and release candidates. `OrcaSlicer.AppImage` still
+comes before them, and any other name without a version, such as
+`OrcaSlicer_nightly.AppImage`, after.
+
+### Fixed: a low map on a shaped surface leaves a body or not by how high it is
+
+Over a groove, a pit or a surface already worked on, a displacement map a little
+under a voxel high could leave a thin body, and one a little over a voxel none.
+Whether it does goes by how far it rises.
+
+### Fixed: a flat colour of a decal is laid clean
+
+Where two flat colours of a picture are close enough to share a slot, the one
+that did not give the slot its colour could be laid with a little of a third
+colour mixed in. It is laid as its slot alone.
+
+### Fixed: A row of stamps across a sharp edge no longer presses in one place
+
+A row of stamps drawn over the edge of a model could press again and again in
+one place and raise a spire. Each place is pressed once, the row goes on past
+the edge, and a stamp on the edge faces the way the row was going. A row of
+stamps that are tall for their size and laid close together can still climb
+the side of one it has just laid.
+
+### Fixed: A second stamp in one frame on what the first one raised
+
+Where two presses came between two pictures of the screen and the first made
+the model larger, the second could miss what the first had raised and land on
+what is behind it, or nowhere. It lands on what is there.
+
+### Fixed: A picture stamp mirrored onto the opposite face
+
+A picture stamp pressed on a face that looks straight at the mirror's plane
+raised that face and left the other flat, and in a slot it moved the other
+side the wrong way. Both sides take the picture, on a thin wall too, which
+stays one solid wall.
+
+### Fixed: crumbs of up to three voxels round a map much wider than its model
+
+A displacement map released in Transform where it runs well off the model could
+bring a few loose specks with it. A piece of up to three voxels right beside a
+larger one is left out; by itself it is kept.
+
+### Fixed: a click on the side of a released displacement map can go through it
+
+A map released in Transform as a body of its own had sides that did not say how
+far off they were, and now and then a click at one went through it. Its sides
+say so now as its top does.
+
+### Fixed: the size a displacement map is held at no longer jumps
+
+Dragged past the largest it can be, over a narrow hole in the model, a map
+could jump in size as the drag went on, and *At its largest* came and went. It
+grows with the drag, stepping by a fiftieth at most, to just below the first
+size that is too large for the surface under it.
+
+### Changed: an insert that its copies would take past the memory ceiling is refused
+
+How far an insert can be dragged is held to the memory there is by one copy of it.
+What the mirrors and the copies round an axis come to together is now asked when it is
+set down, and refused with both numbers where it is too much.
+
+### Changed: what the interface says is what it does
+
+The **?** key, which did nothing, opens Help, as the **?** in the title bar does; *Help > Keyboard
+shortcuts* has the keys. Measure has a ruler for its icon. The brush sizes of
+the painting tools are not shown for the mask. Labels that explained
+themselves are short, with a tip. What could not be kept is said on the
+status line in the same words everywhere, the welcome screen's box and the
+updates' settings among it.
+
+### Added: a key, a recent file, a decal picture and a filament slot can be taken away
+
+- A brush's key row (right click it on the palette) has *Clear*, for its key,
+  and *Reset all*.
+- Each recent file in the File menu has a cross that takes it off the list.
+- A decal picture you took in can be renamed and removed. One you put in the
+  folder yourself is left alone, and so is one taken in before this version,
+  which cannot be told from it.
+- Filament slots are added and removed under FILAMENTS.
+
+### Changed: a glaze and an export take the colour of the unpainted material
+
+A glaze, a wash or a contrast over bare surface was seen over one brown and an
+exported model's bare surface was another, whatever *UNPAINTED MATERIAL* said.
+Both are the material's colour now, so a PLY, an OBJ or a GLB of a model in
+clay is a slightly lighter, greyer clay than it was.
+
+### Changed: the tint under a Drybrush or a Sponge shows what a press would do
+
+The tint is now what a press would change: nothing where that colour is already
+whole, blue for what *Erase* would take off, nothing on a layer that is locked or
+hidden or while the eyedropper is armed, and every side of a mirror or a radial
+symmetry. A Drybrush shows all that its bristles would catch, where it left out
+some of it.
+
+### Fixed: brush tiles, model pictures and the paint designer are sharp at any size
+
+With the interface at more than 100%, or on a screen of high density, the
+palette's pictures, the insert brushes' and the paint designer's were made small
+and stretched. Each is made at the pixels the screen has.
+
+### Fixed: hard creases have no dark spikes
+
+With *Creases* on, a hard crease, such as two bodies joined with no blend, was
+drawn with a fringe of dark spikes two or three voxels wide. The shading is now
+a line along the crease. No model changes, and an export is the same.
+
+### Fixed: merging bodies keeps their metal, chrome and varnish
+
+A body merged into another, or added to one by *Bake*, kept its colour and
+lost its metal, its chrome and its varnish. It now looks as it did: each goes
+on a layer of its kind in the body it joins, or on a new one. It no longer
+matters which layer is active there, or whether that one is hidden. A
+combining folder shows its rows' finishes before it is baked, too. A merge
+that would need more layers than a body holds is refused and says so.
+
+### Fixed: large sponges and drybrushes on round forms
+
+A sponge and a drybrush leave much less of a pattern of squares on a round
+form. A wash is a little lighter there, where a round form had been read as a
+hollow, and in shallow crevices when it reaches far.
+
+### Changed: sculpting on a painted model is quicker
+
+Every stamp of a brush on a model with washes, glazes or contrast paint had the
+paint of whole blocks of the model round it worked out again. Now only the paint
+under the stamp is. On a large painted model a frame of a Draw stroke takes about
+a quarter of the time it did, and painting over such layers gains too.
+
+While a sculpting stroke is down, a wash, a glaze or a contrast paint is worked
+out again only where it is seen, and in full once the stroke ends. On a large
+model under several of them a frame of Draw takes a little over half the time it
+did, and one of Smooth about four fifths. What you see is the same.
+
+### Fixed: a pen button pressed as a card closes
+
+A button of the pen or tablet pressed at the same moment as the Escape that
+closes Preferences, Help or another card could do what it is set to, such as
+undo a stroke. Under Preferences it only lights its row, and under any other
+card it does nothing.
+
+### Changed: A large model is made ready beside your work
+
+A model of an insert brush is read and made ready while you go on working, when
+you take it in hand and again as you set it down. A mesh of a few hundred
+thousand triangles held the window for half a second or more each time. The
+shape stays drawn where you let it go until it is in the sculpt, with *Stop*
+beside the status line, and it comes in as one step of undo. In a browser the page still waits.
+
+### Changed: tooltips that say something
+
+A tooltip that only said its button's label over again is gone, and the others
+are shorter: what is left is the shortcut key, what a number is measured from,
+and what is not plain from the name.
+
+### Fixed: on Windows, a SpaceMouse and a pen's lean were read wrongly one way along each axis
+
+A value below zero was taken for a large one above it. A gentle push one way
+could come out as a hard push the other, with every push after it next to
+nothing beside it, and a pen leaned one way was read as leaning all the way
+over to the other. Found by reading the code: nobody has tried it on a device.
+
+### Fixed: strokes are not hatched
+
+The side of a Clay strips stroke showed a faint hatch of triangles that was not
+in its shape. A stroke is now lit much more smoothly. No model changes, and an
+export is the same.
+
+### Fixed: a ring cut takes nothing from a loose part beside it
+
+A loose part that lay within 3 voxels of a ring cut, on the side of the piece
+cut off, lost the layers nearest the cut, and so did an arm that came back
+round the ring's rim. Each is whole now, in one of the two bodies.
+
 ## 0.2.0 (2026-12-26)
 
 Much smaller project files, decals that follow symmetry, and a quicker *Move*. It has everything that was mended in 0.1.1.
