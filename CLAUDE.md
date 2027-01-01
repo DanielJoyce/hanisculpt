@@ -202,8 +202,14 @@ README current in the same pull request as the code.
   `docs/guidelines/` still names files that exist)
 - `cargo fmt --all -- --check`
 - `RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets`
-- `RUSTFLAGS="-D warnings" cargo clippy --workspace --target wasm32-unknown-unknown`
+- `RUSTFLAGS="-D warnings $(scripts/web-flags.sh)" cargo clippy --workspace --target wasm32-unknown-unknown`
   (the browser build; `rustup target add wasm32-unknown-unknown` once)
+- the gate's `instruments` step: `scripts/instruments_test.py` (each ignored
+  test and each bench is named in a document)
+- its `platforms` step: `scripts/clippy-platforms.sh` (clippy for Windows and
+  for macOS, which links and runs nothing)
+- its `docs` step: `cargo doc` of every crate, private items and all, where a
+  warning fails, a broken link most of all
 - `cargo nextest run -p hani-core` (the dev profile, where contracts and
   debug assertions are live)
 - `cargo nextest run -p hani-gpu`, which fails if a render test finds no
@@ -274,11 +280,12 @@ Decided by the maintainer on 2026-11-23: **no mutation testing.**
 
 Then look at it on a screen. Several faults in the plan were found only
 that way. `docs/DRIVING-THE-APP.md` says how; in a container, Xvfb and
-`xdotool` move the pointer and the wheel but pass no keys.
+`xdotool` move the pointer and the wheel, and pass keys once the window has
+the focus.
 
 ## Performance work
 
-Tracked in issue 62 of this fork and written up in
+Tracked in issue 62 and written up in
 [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md): the instruments, the machine
 the numbers are from, and a before and an after for each change. A change
 made for speed quotes both, from `what_a_stroke_costs` or a bench, and says
