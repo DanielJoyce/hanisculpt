@@ -379,7 +379,7 @@ impl RackState {
     /// another window, or the user's own hand, has put there since this
     /// one read it is taken. In lower case because the file systems of
     /// macOS and Windows take `Inks.rack` and `inks.rack` for one file.
-    fn on_disk(&self) -> HashSet<String> {
+    fn in_folder(&self) -> HashSet<String> {
         let names = self.folder.as_deref().map(names_in).unwrap_or_default();
         names.iter().map(|name| name.to_lowercase()).collect()
     }
@@ -387,10 +387,10 @@ impl RackState {
     /// A name no rack has, and whose file is not in the folder, from
     /// `wanted`.
     fn free_name(&self, wanted: &str) -> String {
-        let disk = self.on_disk();
+        let there = self.in_folder();
         let taken = |name: &str| {
             self.racks.iter().any(|rack| rack.name == name)
-                || disk.contains(&format!("{}.rack", stem(name)).to_lowercase())
+                || there.contains(&format!("{}.rack", stem(name)).to_lowercase())
         };
         if !taken(wanted) {
             return wanted.to_string();
@@ -404,7 +404,7 @@ impl RackState {
     /// file name ("a/b" and "a_b") are two files. `own`, the file the rack
     /// has now, is its own to keep.
     fn free_file(&self, name: &str, own: Option<&str>) -> String {
-        let disk = self.on_disk();
+        let there = self.in_folder();
         let others: HashSet<String> = self
             .racks
             .iter()
@@ -419,7 +419,7 @@ impl RackState {
                 let lower = file.to_lowercase();
                 match own {
                     Some(own) if own.to_lowercase() == lower => Some(own.to_string()),
-                    _ if disk.contains(&lower) || others.contains(&lower) => None,
+                    _ if there.contains(&lower) || others.contains(&lower) => None,
                     _ => Some(file),
                 }
             })

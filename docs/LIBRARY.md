@@ -296,7 +296,7 @@ field, so it is not done twice.) Not measured: a disk that is not tmpfs, a
 3MF, and an idle machine.
 
 **In a browser** there is no directory: the models are held for the
-session with the library, as the brushes are.
+session with the library.
 
 ### Not done
 

@@ -127,11 +127,13 @@ pub fn is_file(path: &Path) -> bool {
     path.is_file()
 }
 
-/// Whether anything is at `path`.
+/// Whether anything is at `path`, if only a text the page will not give. Not
+/// so where the page answers nothing at all: who looks for a free name by this
+/// finds one, and is refused as it writes there.
 pub fn is_there(path: &Path) -> bool {
     #[cfg(any(test, target_arch = "wasm32"))]
     if let Some((page, name)) = in_page(path) {
-        return page.text(&name).is_ok_and(|text| text.is_some());
+        return page.names().is_ok_and(|names| names.contains(&name));
     }
     path.exists()
 }

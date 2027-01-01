@@ -160,10 +160,11 @@ pub async fn forget(name: String) -> Result<(), String> {
     }
 }
 
-/// The page's `localStorage`, which the settings and the small
-/// files beside them are kept in (`settings/backend.rs`, `files/kept.rs`): a few megabytes of text, read and written at
-/// once, where IndexedDB answers later and holds the sculpts. It is the
-/// site's, so the names there begin with the application's.
+/// The page's `localStorage`, which the settings and the small files beside
+/// them are kept in (`settings/backend.rs`, `files/kept.rs`): a few megabytes
+/// of text, read and written at once, where IndexedDB answers later and holds
+/// the sculpts. It is the site's, so the names there begin with the
+/// application's.
 #[cfg(target_arch = "wasm32")]
 pub struct LocalStorage;
 

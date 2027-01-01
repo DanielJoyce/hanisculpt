@@ -1376,8 +1376,8 @@ and the six that come with the application keep theirs in
 `decal-slots.conf` among the settings (`Star.2 = ...`). Only a slot that
 is not the file's own colour is written, so an old `decals/` folder with
 no slot files is every picture in its own colours, and *Reset* takes the
-file away. In a browser there is no directory, and they are kept for the
-session. The control for both files is the swatches and *Reset*.
+file away. In a browser the six's are kept in the page's storage, and a taken-in
+picture's for the session, as the picture is. The control for both files is the swatches and *Reset*.
 
 **Tested.** Properties: a picture of N flat colours, N from 1 to 8, in
 bands at any angle with soft edges up to 3 pixels and a soft rim or none,

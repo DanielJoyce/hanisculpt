@@ -61,9 +61,10 @@ give is in `docs/PERFORMANCE.md`.
   crate (`minisign-verify`) is a dependency only off `wasm32`, and
   each function that used them has a browser twin that refuses with a reason.
   The updater reads as inert, as it does on any build that is not a release.
-- **No folders.** `dir_spec` does not build for a browser; `paths.rs` answers
-  `None` for every folder there, as on a machine with no home directory. The
-  settings are kept without one ("What is kept between visits", below).
+- **No folders.** `dir_spec` does not build for a browser. There `paths.rs`
+  gives paths under `/page` for the settings and for what the user made, which
+  are names in the page's storage ("What is kept between visits", below), and
+  no folder for the crash net.
 - **No paths for picked files.** `rfd`'s dialogs work in a browser, but a file
   picked there has no path. Every dialog of the application is in
   `files.rs`, below. A sculpt to open or a mesh to import is held there
@@ -129,9 +130,12 @@ application.
   the `hanisculpt/`.
 - **When.** By the desktop's rule: as a change is finished, half a second after
   one that says no end, and when the page is hidden or left.
-- **Two tabs** are two copies of the application: each changes the lines of
-  what was set in it and no other, and shows what another set at its next
-  start.
+- **Two tabs** are two copies of the application, as two on the desktop are, and
+  each shows what the other kept at its next start. Of the settings a tab writes
+  the lines of what was set in it and no other. A brush and a rack have a file
+  each, so neither tab takes the other's away. The number keys, the filaments,
+  the lights and the decals' slots are each one file written whole, and the last
+  tab to change one has it.
 - **A sculpt kept in the browser** is known again by its name there, so a tool's
   sizes, which go with the sculpt they were set on, are back when it is the
   first thing opened, as with a file on the desktop.
@@ -145,7 +149,8 @@ application.
   as long as it is so: *the browser lets this page keep nothing* where storage
   is blocked, which the start says too, and *the browser has no room for it*
   where it is full. A private window keeps the settings until it is closed.
-- Clearing the site's data in the browser clears them, and the sculpts too.
+- Clearing the site's data in the browser clears all of this, and the sculpts
+  too.
 
 The settings' backend is `InPage` in `settings/backend.rs`; the other files go
 by `files/kept.rs`, where a path under `/page` is a name in the storage. Both

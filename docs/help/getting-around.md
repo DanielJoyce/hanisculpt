@@ -793,12 +793,16 @@ be read, the status line says so when HaniSculpt starts, and why, and the file
 is left as it is. A settings file with no `format` line is kept beside the new
 one under another name, which the status line gives.
 
-In a browser all of these are kept too, in the browser itself, for the next time
-you open the page in it. The pictures, maps and models you take in, for a brush
-or a decal, last until the page is closed: a brush kept with one says that it
+In a browser the settings, the brushes, the racks, the filaments, the number
+keys, the lights and the slots of the decals that come with HaniSculpt are kept
+too, in the browser itself, for the next time you open the page in it. With
+two tabs open, the filaments, the number keys, the lights and those slots are as
+the last tab to change them left them. The pictures, maps and models you take
+in, for a brush or a decal, last until the page is closed, and so do the slots
+of such a decal: a brush kept with one says that it
 is not there until you take it in again under the same name. A browser that
 lets the page keep nothing, or has no room, is told of at the foot of the window
-like a full disk. Clearing the site's data in the browser clears the settings,
+like a full disk. Clearing the site's data in the browser clears all of these,
 and the sculpts kept there.
 
 ## Interface size

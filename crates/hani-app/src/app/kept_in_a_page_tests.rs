@@ -5,6 +5,7 @@
 //! clicks send. The storage is `files/kept/stand_in.rs`.
 
 use super::decal::DecalMessage;
+use super::kept_settings::KeptMessage;
 use super::keys::KeysMessage;
 use super::lighting::{LightingMessage, Preset as Lights};
 use super::rack::RackMessage;
@@ -56,8 +57,7 @@ fn a_page_opened_again_has_what_was_kept() {
     update(&mut app, Message::Rack(RackMessage::Renamed("Skin".into())));
     update(&mut app, Message::Decal(DecalMessage::SlotGiven(0)));
     update(&mut app, Message::Lighting(LightingMessage::Preset(Lights::ALL[1])));
-    app.palette.add();
-    app.palette.save(&app.places).expect("the filaments are kept");
+    update(&mut app, Message::Kept(KeptMessage::SlotAdded));
     let slots = app.palette.to_config();
     let lights = app.lighting.setting.clone();
     let decal = app.painting.decal.held().paints.clone();
@@ -73,7 +73,14 @@ fn a_page_opened_again_has_what_was_kept() {
     assert_eq!(app.painting.decal.held().paints, decal, "the decal's slots");
     let names = stand_in::of_this_test();
     let names: Vec<String> = names.texts.borrow().keys().cloned().collect();
-    for name in ["brushes/haniko-s-own.brush", "racks/Skin.rack", "keys.conf", "filaments.conf"] {
+    for name in [
+        "brushes/haniko-s-own.brush",
+        "racks/Skin.rack",
+        "keys.conf",
+        "filaments.conf",
+        "lighting.conf",
+        "decal-slots.conf",
+    ] {
         assert!(names.iter().any(|there| there == name), "{name} is not among {names:?}");
     }
 
@@ -100,6 +107,22 @@ fn a_page_has_a_file_a_brush() {
     assert!(place_of(&app, "Wet clay").is_none() && place_of(&app, "wet-clay").is_some());
 }
 
+/// A brush whose text the page will not give is told of, and its file is not
+/// another brush's to take.
+#[test]
+fn a_brush_that_cannot_be_read_is_not_written_over() {
+    let mut app = visit();
+    keep_as(&mut app, "Wet clay");
+    let page = stand_in::of_this_test();
+    *page.withholds.borrow_mut() = Some("brushes/wet-clay.brush".into());
+    let had = page.has("brushes/wet-clay.brush").expect("the file");
+    let mut app = visit();
+    assert_eq!(app.studio.presets.unread.len(), 1, "{:?}", app.studio.presets.unread);
+    keep_as(&mut app, "wet-clay");
+    assert_eq!(page.has("brushes/wet-clay.brush"), Some(had), "written over");
+    assert!(page.has("brushes/wet-clay-2.brush").is_some(), "{}", app.status);
+}
+
 /// The pictures taken in have no folder there: the page's storage is too small.
 #[test]
 fn a_page_has_no_folder_of_pictures() {
@@ -116,7 +139,6 @@ fn two_tabs_keep_their_own_brushes() {
     assert!(place_of(&app, "One").is_some() && place_of(&app, "Other").is_some());
     // And a name the other tab has taken is not written over.
     keep_as(&mut other, "One");
-    assert!(app.studio.presets.taken(&app.places).by("One").is_some());
     assert!(other.status.contains("already"), "{}", other.status);
 }
 

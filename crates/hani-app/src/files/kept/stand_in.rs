@@ -15,6 +15,8 @@ pub(crate) struct Page {
     pub(crate) texts: RefCell<BTreeMap<String, String>>,
     /// What it answers whatever it is asked.
     pub(crate) says: RefCell<Option<NotInPage>>,
+    /// A name whose text it will not give.
+    pub(crate) withholds: RefCell<Option<String>>,
     /// How many bytes it takes, names and texts together, if it is not
     /// without end.
     pub(crate) holds: Cell<Option<usize>>,
@@ -39,6 +41,9 @@ impl Page {
 impl PageStorage for Rc<Page> {
     fn text(&self, name: &str) -> Result<Option<String>, NotInPage> {
         self.answers()?;
+        if self.withholds.borrow().as_deref() == Some(name) {
+            return Err(NotInPage::Other("no text".into()));
+        }
         Ok(self.has(name))
     }
 

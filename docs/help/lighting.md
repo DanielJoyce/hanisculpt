@@ -109,8 +109,8 @@ Each panel has a *Reset* of its own, and neither touches the other's.
 ## Where it is kept
 
 In `lighting.conf`, in the settings folder (on Linux `~/.config/hanisculpt`).
-A file that cannot be read is taken as the defaults. In a browser nothing is
-kept.
+A file that cannot be read is taken as the defaults. In a browser it is
+kept in the browser itself, and is there when you open the page again.
 
 The file keeps the lit preset by its name, and the lights of each preset
 you have changed. A preset you have not changed, or have reset, is kept by
