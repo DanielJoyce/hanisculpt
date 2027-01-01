@@ -33,6 +33,7 @@ mod changes;
 mod figure;
 mod kept_meshes;
 mod kept_regions;
+pub mod operations;
 mod readings;
 mod scratch;
 pub(crate) mod sections;

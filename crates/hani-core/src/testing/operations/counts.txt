@@ -1,0 +1,25 @@
+# case, field visited, mask visited, paint visited, bytes copied, bricks marked, relief chunks
+action/push/bumpy/12 10981 0 0 621844 4 0
+action/push/bumpy/48 107479 0 0 5279864 16 0
+action/push/bumpy/100 575838 0 0 28790144 88 0
+action/inflate/bumpy/12 10981 0 0 524288 4 0
+action/inflate/bumpy/48 295903 0 0 2097152 32 0
+action/inflate/bumpy/100 2555466 0 0 7864320 224 0
+action/pinch/bumpy/12 10981 0 0 621844 4 0
+action/pinch/bumpy/48 107479 0 0 5279864 16 0
+action/pinch/bumpy/100 575838 0 0 26692992 56 0
+action/gather/bumpy/12 10981 0 0 621844 4 0
+action/gather/bumpy/48 107479 0 0 5279864 16 0
+action/gather/bumpy/100 575838 0 0 26692992 56 0
+action/smooth/bumpy/12 84907 0 0 1073700 4 0
+action/smooth/bumpy/48 994860 0 0 18252844 16 0
+action/smooth/bumpy/100 3073237 0 0 84529200 92 0
+action/level/bumpy/12 10981 0 0 524288 4 0
+action/level/bumpy/48 431990 0 0 2097152 16 0
+action/level/bumpy/100 2975593 0 0 7864320 80 0
+action/fill/bumpy/12 10981 0 0 524288 4 0
+action/fill/bumpy/48 431990 0 0 1835008 16 0
+action/fill/bumpy/100 2975593 0 0 7864320 78 0
+action/cut/bumpy/12 10981 0 0 524288 4 0
+action/cut/bumpy/48 431990 0 0 1835008 16 0
+action/cut/bumpy/100 2975593 0 0 5767168 54 0
