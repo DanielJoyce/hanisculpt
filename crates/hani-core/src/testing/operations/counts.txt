@@ -1,4 +1,20 @@
 # case, field visited, mask visited, paint visited, bytes copied, bricks marked, relief chunks
+step/copy/bumpy/12 0 0 0 78732 0 0
+step/write/bumpy/12 10981 0 0 0 4 0
+step/copy/bumpy/48 0 0 0 2940300 0 0
+step/write/bumpy/48 77268 0 0 0 16 0
+step/copy/bumpy/100 0 0 0 19993136 0 0
+step/write/bumpy/100 417636 0 0 0 92 0
+step/choose/bumpy/12 0 0 0 0 0 0
+step/write_masked/bumpy/12 10981 0 0 0 4 0
+step/record/bumpy/12 10981 0 0 624516 4 0
+step/undo/bumpy/12 0 0 0 626229 4 0
+step/mesh/bumpy/12 0 0 0 0 0 0
+step/choose/bumpy/48 0 0 0 0 0 0
+step/write_masked/bumpy/48 77268 0 0 0 16 0
+step/record/bumpy/48 77356 0 0 2501580 16 0
+step/undo/bumpy/48 0 0 0 2530971 16 0
+step/mesh/bumpy/48 0 0 0 0 0 0
 action/push/bumpy/12 10981 0 0 621844 4 0
 action/push/bumpy/48 107479 0 0 5279864 16 0
 action/push/bumpy/100 575838 0 0 28790144 88 0
