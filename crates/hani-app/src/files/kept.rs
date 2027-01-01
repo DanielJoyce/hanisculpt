@@ -110,10 +110,9 @@ pub fn entries_in(folder: &Path) -> Result<Vec<PathBuf>> {
     #[cfg(any(test, target_arch = "wasm32"))]
     if let Some((page, within)) = in_page(folder) {
         let names = page.names()?;
-        let of_folder = names.iter().filter_map(|name| {
-            let rest = name.strip_prefix(&within)?.strip_prefix('/')?;
-            (!rest.is_empty() && !rest.contains('/')).then(|| folder.join(rest))
-        });
+        let of_folder = names
+            .iter()
+            .filter_map(|name| Some(folder.join(name.strip_prefix(&within)?.strip_prefix('/')?)));
         return Ok(of_folder.collect());
     }
     Ok(std::fs::read_dir(folder)?.filter_map(|entry| Some(entry.ok()?.path())).collect())

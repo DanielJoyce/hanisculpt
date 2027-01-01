@@ -82,6 +82,8 @@ fn a_page_opened_again_has_what_was_kept() {
     drop(app);
     let app = visit();
     assert_ne!(app.painting.rack.rack().name, "Skin");
+    let page = stand_in::of_this_test();
+    assert!(!page.texts.borrow().contains_key("racks/Skin.rack"), "its file is left");
 }
 
 /// Two names that come to one file name are two files, and a brush forgotten
