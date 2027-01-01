@@ -118,13 +118,10 @@ pub fn entries_in(folder: &Path) -> Result<Vec<PathBuf>> {
     Ok(std::fs::read_dir(folder)?.filter_map(|entry| Some(entry.ok()?.path())).collect())
 }
 
-/// Whether a file is at `path`.
-pub fn is_file(path: &Path) -> bool {
-    #[cfg(any(test, target_arch = "wasm32"))]
-    if in_page(path).is_some() {
-        return is_there(path);
-    }
-    path.is_file()
+/// Whether `listed`, one of what [`entries_in`] gave, is a file. A page lists
+/// nothing else, and is not asked again.
+pub fn is_file(listed: &Path) -> bool {
+    is_in_page(listed) || listed.is_file()
 }
 
 /// Whether anything is at `path`, if only a text the page will not give. Not

@@ -132,10 +132,11 @@ application.
   one that says no end, and when the page is hidden or left.
 - **Two tabs** are two copies of the application, as two on the desktop are, and
   each shows what the other kept at its next start. Of the settings a tab writes
-  the lines of what was set in it and no other. A brush and a rack have a file
-  each, so neither tab takes the other's away. The number keys, the filaments,
-  the lights and the decals' slots are each one file written whole, and the last
-  tab to change one has it.
+  the lines of what was set in it and no other. Every other file is
+  written whole, and the last tab to change one has it: a brush, a rack, the
+  number keys, the filaments, the lights, the decals' slots. A brush and a rack
+  have a file each, so what one tab keeps leaves the other's brushes and racks
+  alone, unless both change the same one.
 - **A sculpt kept in the browser** is known again by its name there, so a tool's
   sizes, which go with the sculpt they were set on, are back when it is the
   first thing opened, as with a file on the desktop.

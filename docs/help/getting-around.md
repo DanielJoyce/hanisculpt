@@ -796,8 +796,8 @@ one under another name, which the status line gives.
 In a browser the settings, the brushes, the racks, the filaments, the number
 keys, the lights and the slots of the decals that come with HaniSculpt are kept
 too, in the browser itself, for the next time you open the page in it. With
-two tabs open, the filaments, the number keys, the lights and those slots are as
-the last tab to change them left them. The pictures, maps and models you take
+two tabs open, a rack, the filaments, the number keys, the lights and those
+slots are as the last tab to change them left them. The pictures, maps and models you take
 in, for a brush or a decal, last until the page is closed, and so do the slots
 of such a decal: a brush kept with one says that it
 is not there until you take it in again under the same name. A browser that

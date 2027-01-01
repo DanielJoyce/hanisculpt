@@ -33,7 +33,7 @@ fn a_page_does_with_a_text_what_the_disk_does() {
         assert_eq!(names(&folder), Vec::<String>::new());
         assert_eq!(read(&file).expect_err("nothing").kind(), ErrorKind::NotFound);
         assert_eq!(remove(&file).expect_err("nothing").kind(), ErrorKind::NotFound);
-        assert!(!is_file(&file) && !is_there(&file));
+        assert!(!is_there(&file));
 
         write_replacing(&file, b"one").expect("written");
         write_replacing(&file, b"two").expect("written over");
@@ -41,7 +41,9 @@ fn a_page_does_with_a_text_what_the_disk_does() {
         write_replacing(&root.join("keys.conf"), b"").expect("written");
         assert_eq!(read(&file).expect("read"), "two");
         assert_eq!(names(&folder), ["caf\u{e9}.brush"]);
-        assert!(is_file(&file) && is_there(&file));
+        assert!(
+            is_there(&file) && entries_in(&folder).expect("listed").iter().all(|it| is_file(it))
+        );
 
         remove(&file).expect("taken away");
         assert_eq!(names(&folder), Vec::<String>::new());
