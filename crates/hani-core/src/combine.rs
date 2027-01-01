@@ -767,19 +767,21 @@ impl Document {
 
         let mut removed = Vec::new();
         let mut added = None;
-        // The rows that cut, by each run of them with none added between: what
-        // there was before it, and what it left.
-        let (mut cutting, mut cuts) = (None, Vec::new());
+        // What there was before each run of rows that cut, with none added
+        // between, and how many of `since` had been added: the rows added after
+        // the first.
+        let (mut was, mut since, mut cutting) = (Vec::new(), Vec::new(), false);
         self.volume_mut(base)?.begin_stroke();
         for (operand, op, soft) in ops {
             let at = self.index_of(operand)?;
             let node = self.remove(at);
             if let (Some(from), Some(into)) = (node.volume(), self.volume_mut(base)) {
-                if op == BoolOp::Add {
-                    cuts.extend(cutting.take().map(|was| (was, into.shape_only())));
-                } else {
-                    cutting.get_or_insert_with(|| into.shape_only());
+                if op != BoolOp::Add && !cutting {
+                    was.push((into.shape_only(), since.len()));
+                } else if op == BoolOp::Add && !was.is_empty() {
+                    since.push(from.shape_only());
                 }
+                cutting = op != BoolOp::Add;
                 let more = match op {
                     BoolOp::Add if soft <= 0.0 => into.union_telling(from, None).added,
                     BoolOp::Add => {
@@ -797,9 +799,8 @@ impl Document {
         }
         // Within the stroke, so that they are of the bake's own undo entry.
         let whole = self.volume_mut(base)?;
-        cuts.extend(cutting.map(|was| (was, whole.shape_only())));
-        for (was, left) in &cuts {
-            drop_crumbs(whole, Before::Rows { was, left }, None);
+        for (was, before) in &was {
+            drop_crumbs(whole, Before::Rows { was, added: &since[*before..] }, None);
         }
         // Before the stroke's, as a merge has it (`Document::take_merged`).
         changes.extend(added.map(|added: Added| added.change(base)));

@@ -3,14 +3,15 @@
 //! The crumbs that the rows of a combining folder leave, and its bake takes off
 //! (issue 400): which are taken, by the pieces counted a voxel at a time.
 
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 use proptest::prelude::*;
+use rustc_hash::FxHashSet;
 
 use super::fold_tests::{Rows, folder_of};
 use super::*;
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::project::{self, ProjectState};
-use crate::testing::{Block, assert_same_bytes, body_of, mask_where, pieces_of};
+use crate::testing::{Block, assert_same_bytes, body_of, in_pieces, mask_where, pieces_of};
 use crate::undo::{Entry, History};
 
 /// A block with an arm of 3 by 3 out of its side.
@@ -132,6 +133,37 @@ fn what_is_added_after_a_cut_is_no_crumb_of_it() {
     assert_eq!(shown_and_baked(base(), rows).1[1..], [27], "with a cut after");
 }
 
+/// **A bead added in the hollow of a later cut stays**, though an earlier run of
+/// cuts left the large piece it lies in the place of; and so does a row added
+/// within a crumb, which is a part of it then.
+#[test]
+fn a_row_added_within_what_a_cut_left_stays() {
+    let rows = vec![
+        row(BoolOp::Cut, &[([0, 0, 0], [3, 3, 3])]),
+        row(BoolOp::Add, &[([30, 10, 10], [33, 15, 15])]),
+        row(BoolOp::Cut, &[([8, 8, 8], [24, 24, 24])]),
+        row(BoolOp::Add, &[([14, 14, 14], [18, 18, 18])]),
+    ];
+    let (shown, baked) = shown_and_baked(body_of(&[([0, 0, 0], [30, 30, 30])]), rows);
+    assert_eq!((&shown[1..], &baked), (&[64][..], &shown), "in a hollow");
+    for again in [([25, 4, 4], [28, 7, 7]), ([26, 5, 5], [27, 6, 6])] {
+        let rows = vec![row(BoolOp::Cut, &[GAP]), row(BoolOp::Add, &[again])];
+        assert_eq!(shown_and_baked(body_of(&[BLOCK, ARM]), rows).1, [WHOLE, 27], "{again:?}");
+    }
+}
+
+/// **What a second run of cuts is the first to leave goes too.**
+#[test]
+fn a_crumb_of_a_later_run_goes() {
+    let rows = vec![
+        row(BoolOp::Cut, &[([0, 0, 0], [3, 3, 3])]),
+        row(BoolOp::Add, &[ARM]),
+        row(BoolOp::Cut, &[GAP]),
+    ];
+    let (shown, baked) = shown_and_baked(body_of(&[BLOCK]), rows);
+    assert_eq!((&shown[1..], &baked[..]), (&[27][..], &shown[..1]));
+}
+
 /// **What one row left and a later one cut again is a crumb of the first**,
 /// bricks away from what the first cut, though a row was added between them.
 #[test]
@@ -165,32 +197,73 @@ fn a_nested_folder_leaves_no_crumbs() {
     assert_eq!(sizes_of(doc.volume(ids[0]).expect("the body")), [WHOLE, 2430]);
 }
 
-/// A box somewhere across the bricks round the origin.
+/// The voxels of every piece of a body.
+fn solid_of(volume: &Volume) -> FxHashSet<IVec3> {
+    pieces_of(volume).into_iter().flatten().collect()
+}
+
+/// The pieces that the rows of a folder leave, and no crumb among them: worked
+/// out from the voxels of each row, by nothing the bake has.
+fn expected(base: &Volume, rows: &Rows) -> Vec<FxHashSet<IVec3>> {
+    let mut now = solid_of(base);
+    // The large pieces before each run of cuts, and the voxels added since.
+    let mut runs: Vec<(Vec<FxHashSet<IVec3>>, FxHashSet<IVec3>)> = Vec::new();
+    let mut cutting = false;
+    for (row, op, _) in rows {
+        let row = solid_of(row);
+        if *op == BoolOp::Add {
+            runs.iter_mut().for_each(|(_, added)| added.extend(&row));
+            now.extend(&row);
+            cutting = false;
+            continue;
+        }
+        if !cutting {
+            let large = in_pieces(now.clone()).into_iter().filter(|piece| piece.len() > 512);
+            runs.push((large.collect(), FxHashSet::default()));
+            cutting = true;
+        }
+        now.retain(|voxel| row.contains(voxel) == (*op == BoolOp::Keep));
+    }
+    let mut pieces = in_pieces(now);
+    let largest = pieces.first().cloned();
+    pieces.retain(|piece| {
+        let is_crumb = runs.iter().any(|(large, added)| {
+            piece.is_disjoint(added) && large.iter().any(|large| piece.is_subset(large))
+        });
+        piece.len() > 64 || !is_crumb || Some(piece) == largest.as_ref()
+    });
+    pieces
+}
+
+/// A box somewhere across the bricks round the origin, large or a bead.
 fn a_block() -> impl Strategy<Value = Block> {
-    let first = prop::array::uniform3(-14_i32..14);
-    (first, prop::array::uniform3(1_i32..16))
+    let size = prop_oneof![1_i32..5, 8_i32..24];
+    (prop::array::uniform3(-14_i32..14), prop::array::uniform3(size))
         .prop_map(|(first, size)| (first, std::array::from_fn(|at| first[at] + size[at])))
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
-    /// Whatever the rows: every piece that is larger than a crumb is baked as it
-    /// is shown, what goes goes whole, and nothing goes where no row cuts.
+    #![proptest_config(ProptestConfig::with_cases(96))]
+    /// **Whatever the rows, in whatever order**: the crumbs of the cuts go whole,
+    /// and every other piece is baked as it is shown.
     #[test]
-    fn a_bake_is_what_is_shown_but_for_whole_small_pieces(
+    fn a_bake_is_what_is_shown_but_for_the_crumbs_of_its_cuts(
         base in prop::collection::vec(a_block(), 1..4),
-        rows in prop::collection::vec((0_usize..3, prop::collection::vec(a_block(), 1..3)), 1..5),
+        rows in prop::collection::vec((0_usize..3, prop::collection::vec(a_block(), 1..4)), 1..7),
     ) {
-        let rows: Vec<_> = rows.iter().map(|(op, blocks)| row(BoolOp::ALL[*op], blocks)).collect();
-        let cuts = rows.iter().any(|(_, op, _)| *op != BoolOp::Add);
-        let (mut doc, folder, ids) = folder_of(body_of(&base), rows);
-        let shown = pieces_of(doc.boolean_result(folder).expect("a result"));
+        let base = body_of(&base);
+        let rows: Rows = rows.iter().map(|(op, blocks)| row(BoolOp::ALL[*op], blocks)).collect();
+        let expected = expected(&base, &rows);
+        let (mut doc, folder, ids) = folder_of(base, rows);
         doc.bake_boolean(folder).expect("baked");
         let baked = pieces_of(doc.volume(ids[0]).expect("the body"));
-        prop_assert!(baked.iter().all(|piece| shown.contains(piece)), "a piece not shown");
-        for piece in shown {
-            let stays = baked.contains(&piece);
-            prop_assert!(stays || (cuts && piece.len() <= 64), "{} voxels went", piece.len());
+        if expected.first().is_some_and(|piece| piece.len() <= 64) {
+            // Which of two as large stays is not said.
+            prop_assert!(!baked.is_empty());
+        } else {
+            let sizes = |pieces: &[FxHashSet<IVec3>]| pieces.iter().map(|p| p.len()).collect::<Vec<_>>();
+            prop_assert_eq!(sizes(&baked), sizes(&expected));
+            prop_assert!(baked.iter().all(|piece| expected.contains(piece)), "another piece");
         }
     }
 }

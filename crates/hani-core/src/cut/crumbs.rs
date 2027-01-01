@@ -49,9 +49,10 @@
 //!
 //! Its *Cut* and *Keep* rows are cuts, and an *Add* is none
 //! (`Document::bake_boolean`). What they leave is looked for when every row is in,
-//! as an *Add* after a cut may join what the cut left small; and a piece with
-//! anything in it that was added after the cut is not what the cut left, though
-//! it lie where the cut took a large piece away ([`Before::Rows`]).
+//! as an *Add* after a cut may join what the cut left small; and a piece with a
+//! voxel of a row added after the cut is not what the cut left, though it lie in
+//! what the cut left, or where that or a later cut took it away
+//! ([`Before::Rows`]).
 
 use glam::IVec3;
 use rayon::prelude::*;
@@ -90,10 +91,9 @@ pub(crate) enum Before<'a> {
     Body(&'a Volume, &'a [Key]),
     /// What this body holds, which it is one half of, split along the mask.
     Masked(&'a Volume),
-    /// What the rows of a combining folder came to before some of them cut or
-    /// kept, and after, in the open stroke of its bake. Others may have been
-    /// added since.
-    Rows { was: &'a Volume, left: &'a Volume },
+    /// What the rows of a combining folder came to before a run of them cut or
+    /// kept, in the open stroke of its bake, and the rows added since.
+    Rows { was: &'a Volume, added: &'a [Volume] },
 }
 
 impl Before<'_> {
@@ -294,11 +294,12 @@ fn crumbs_of(volume: &Volume, before: Before<'_>, told: Told<'_>) -> Option<Voxe
             }
         }
     }
-    if let Before::Rows { left, .. } = before {
+    if let Before::Rows { added, .. } = before {
         for Found { coord, voxels } in &found {
-            let left = solid(left.brick(*coord));
+            let added: Vec<Lines> = added.iter().map(|row| solid(row.brick(*coord))).collect();
             for (piece, index) in voxels {
-                if left[index / BRICK_DIM] >> (index % BRICK_DIM) & 1 == 0 {
+                let (line, x) = (index / BRICK_DIM, index % BRICK_DIM);
+                if added.iter().any(|lines| lines[line] >> x & 1 == 1) {
                     crumbs.remove(piece);
                 }
             }

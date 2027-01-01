@@ -533,15 +533,24 @@ pub(crate) fn body_of(blocks: &[Block]) -> Volume {
 /// nothing that the walks under test have.
 #[cfg(test)]
 pub(crate) fn pieces_of(volume: &Volume) -> Vec<rustc_hash::FxHashSet<IVec3>> {
-    let mut left: rustc_hash::FxHashSet<IVec3> = (volume.brick_coords())
-        .flat_map(|coord| {
-            (0..crate::brick::BRICK_DIM.pow(3) as i32).map(move |index| {
-                let dim = crate::brick::BRICK_DIM as i32;
-                coord.origin() + IVec3::new(index % dim, index / dim % dim, index / dim / dim)
+    in_pieces(
+        (volume.brick_coords())
+            .flat_map(|coord| {
+                (0..crate::brick::BRICK_DIM.pow(3) as i32).map(move |index| {
+                    let dim = crate::brick::BRICK_DIM as i32;
+                    coord.origin() + IVec3::new(index % dim, index / dim % dim, index / dim / dim)
+                })
             })
-        })
-        .filter(|voxel| volume.sample_voxel(*voxel) < 0.0)
-        .collect();
+            .filter(|voxel| volume.sample_voxel(*voxel) < 0.0)
+            .collect(),
+    )
+}
+
+/// The pieces that voxels lie in, joined through faces, largest first.
+#[cfg(test)]
+pub(crate) fn in_pieces(
+    mut left: rustc_hash::FxHashSet<IVec3>,
+) -> Vec<rustc_hash::FxHashSet<IVec3>> {
     let mut pieces = Vec::new();
     while let Some(voxel) = left.iter().next().copied() {
         left.remove(&voxel);
