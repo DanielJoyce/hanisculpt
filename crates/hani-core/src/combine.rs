@@ -30,6 +30,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 
 use crate::body::{Document, Node, NodeId};
 use crate::brick::{Brick, BrickCoord, INSIDE, OUTSIDE};
+use crate::cut::crumbs::{Before, drop_crumbs};
 use crate::paint::flatten::TooManyLayers;
 use crate::paint::joined::{Added, Brings};
 use crate::paint::layers::{LayerId, LayerMeta};
@@ -37,6 +38,8 @@ use crate::tally::{self, Grid, Part};
 use crate::undo::Change;
 use crate::volume::Volume;
 
+#[cfg(test)]
+mod crumb_tests;
 #[cfg(test)]
 mod fold_tests;
 
@@ -684,7 +687,9 @@ impl Document {
     ///
     /// Nested folders are collapsed first, a plain one as the union of what
     /// it holds. The base keeps its paint and its mask; what an added row
-    /// brings is carried as a merge carries it; a cut face is bare.
+    /// brings is carried as a merge carries it; a cut face is bare. The crumbs
+    /// that its cuts and keeps leave go with them, as with any cut
+    /// (`cut/crumbs.rs`); the result shown has them still.
     pub fn bake_boolean(&mut self, folder: NodeId) -> Result<Vec<Change>, BakeRefusal> {
         if !self.combines(folder) {
             return Err(BakeRefusal::NotBoolean);
@@ -762,11 +767,19 @@ impl Document {
 
         let mut removed = Vec::new();
         let mut added = None;
+        // The rows that cut, by each run of them with none added between: what
+        // there was before it, and what it left.
+        let (mut cutting, mut cuts) = (None, Vec::new());
         self.volume_mut(base)?.begin_stroke();
         for (operand, op, soft) in ops {
             let at = self.index_of(operand)?;
             let node = self.remove(at);
             if let (Some(from), Some(into)) = (node.volume(), self.volume_mut(base)) {
+                if op == BoolOp::Add {
+                    cuts.extend(cutting.take().map(|was| (was, into.shape_only())));
+                } else {
+                    cutting.get_or_insert_with(|| into.shape_only());
+                }
                 let more = match op {
                     BoolOp::Add if soft <= 0.0 => into.union_telling(from, None).added,
                     BoolOp::Add => {
@@ -781,6 +794,12 @@ impl Document {
                 added = Added::and(added, more);
             }
             removed.push(Change::NodeRemoved { at, node: Box::new(node) });
+        }
+        // Within the stroke, so that they are of the bake's own undo entry.
+        let whole = self.volume_mut(base)?;
+        cuts.extend(cutting.map(|was| (was, whole.shape_only())));
+        for (was, left) in &cuts {
+            drop_crumbs(whole, Before::Rows { was, left }, None);
         }
         // Before the stroke's, as a merge has it (`Document::take_merged`).
         changes.extend(added.map(|added: Added| added.change(base)));
@@ -818,7 +837,8 @@ impl Volume {
     /// they are: a cut face is bare.
     ///
     /// **A soft join is baked as the folder showed it**, to the bit: the
-    /// same [`BoolOp::apply_soft`] at each voxel, and nothing after it. Its
+    /// same [`BoolOp::apply_soft`] at each voxel, and nothing after it but the
+    /// crumbs taken off ([`Document::bake_boolean`]). Its
     /// values are the smooth minimum's, not distances, beside the crease.
     /// Making them distances again was built and taken out (pull request
     /// 246, and `docs/BOOLEANS.md`): it either turned the mesher's normals

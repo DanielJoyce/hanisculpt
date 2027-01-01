@@ -26,9 +26,9 @@ fn refresh(doc: &mut Document) {
 
 /// A folder's rows under its base: each a shape, how it joins, and how
 /// softly, in half voxels.
-type Rows = Vec<(Volume, BoolOp, u8)>;
+pub(super) type Rows = Vec<(Volume, BoolOp, u8)>;
 
-fn folder_of(base: Volume, rows: Rows) -> (Document, NodeId, Vec<NodeId>) {
+pub(super) fn folder_of(base: Volume, rows: Rows) -> (Document, NodeId, Vec<NodeId>) {
     let mut doc = Document::from_volume(base);
     let first = doc.active();
     let mut ids = vec![first];
@@ -300,7 +300,8 @@ fn a_bake_does_not_depend_on_where_the_bricks_fall() {
 /// leaving a wall a third of a voxel to two voxels thick, a soft keep
 /// leaving a sliver, a soft add across a thin wall, a soft add and then a
 /// HARD cut through where it softened, and a nested soft folder added hard
-/// under a body's surface. Each is baked as it is shown, to the bit.
+/// under a body's surface. Each is baked as it is shown, to the bit: the base
+/// is masked, so that the crumbs of the thin walls stay (`crumb_tests.rs`).
 #[test]
 fn the_reviews_shapes_are_baked_as_shown() {
     let voxel = 0.5;
@@ -337,7 +338,9 @@ fn the_reviews_shapes_are_baked_as_shown() {
         ),
     ];
     for (name, rows) in cases {
-        let (mut doc, folder, ids) = folder_of(ball_on(voxel, Vec3::ZERO, 4.0), rows);
+        let mut base = ball_on(voxel, Vec3::ZERO, 4.0);
+        crate::testing::mask_where(&mut base, |_| true);
+        let (mut doc, folder, ids) = folder_of(base, rows);
         assert_eq!(shown_against_baked(&mut doc, folder, ids[0]), 0, "{name}");
     }
     // A nested soft folder added hard under a body that covers its crease.

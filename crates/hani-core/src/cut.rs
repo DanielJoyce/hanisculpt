@@ -13,7 +13,7 @@
 
 pub mod apart;
 pub mod clip;
-mod crumbs;
+pub(crate) mod crumbs;
 pub mod part;
 pub mod sever;
 pub mod split;

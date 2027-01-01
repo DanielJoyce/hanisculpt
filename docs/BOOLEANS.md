@@ -116,9 +116,13 @@ after it applied in turn, and nested folders collapsed first (a plain one
 as the union of what it holds). The base keeps its paint and its mask; what
 an added row brings is carried as a merge carries it, its metal, chrome and
 varnish on layers of their own (`paint/joined.rs`), and a cut face is
-bare. One undo puts the folder, its rows and the base's field back. A
-folder with a hidden row is not baked: the row would be lost or left out,
-and the status line says to show it or delete it. Nor is one whose body
+bare. The crumbs that its cuts and keeps leave go with them, as with any
+cut (`cut/crumbs.rs`, issue 400): a piece of 64 voxels or fewer, cut from
+one of more than 512, that is not masked and that no row added after the
+cut is a part of. The folder shows them until then, and an export of it
+unbaked has them. One undo puts the folder, its rows and the base's field
+back. A folder with a hidden row is not baked: the row would be lost or left
+out, and the status line says to show it or delete it. Nor is one whose body
 would come to more layers of paint than a body holds.
 
 ## Saved
@@ -168,9 +172,9 @@ three apart bulge toward each other (arithmetic). The tooltip on each
   its neighbours together.
 - **Past the band.** Where either field is at the end of its band (it says
   "at least this far", not how far) the join is hard.
-- **A soft join is baked as it is shown**, to the bit, at every width: the
-  bake works out the same smooth minimum at each voxel and nothing after
-  it (`fold_tests.rs`). So its values beside the crease are the smooth
+- **A soft join is baked as it is shown**, to the bit but for the crumbs
+  that go (Baking, above), at every width: the bake works out the same
+  smooth minimum at each voxel (`fold_tests.rs`). So its values beside the crease are the smooth
   minimum's, lowered where no surface is, and not distances. Counted on
   two balls from two voxels deep to two apart, added, cut and kept: 30
   values within half a voxel of nought with no surface beside them for

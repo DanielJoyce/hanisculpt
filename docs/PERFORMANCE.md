@@ -7524,6 +7524,26 @@ three runs each, against the commit before: Part 72 to 80 ms where it was 62 to
 65, and a split along the mask 127 to 166 where it was 102 to 187. The ring cut
 was not timed.
 
+### The crumbs the bake of a combining folder leaves (issue 400, 2027-01-01)
+
+Not a change made for speed: the bake takes off what its *Cut* and *Keep* rows
+leave, by the same walk. A ball of 15 mm radius at a voxel of 0.1 mm, 696
+bricks, and one row; `Document::bake_boolean` alone, release, one build with the
+step taken out and one with it, run by turns, three runs of each, each the
+median of nine bakes; a cloud container of four processors, load 2.6 to 3.4. By
+a probe not kept:
+
+| The row | Without, ms | With, ms |
+|---|---:|---:|
+| A cut by a ball of 4 mm | 5.6, 5.5, 6.0 | 6.9, 7.1, 7.5 |
+| A cut by a ball of 10 mm | 25.9, 26.3, 27.4 | 33.1, 32.5, 39.0 |
+| A keep by a ball of 14.9 mm | 70.3, 69.6, 75.7 | 80.1, 81.0, 87.7 |
+| A cut by a ball of 30 mm that grazes it | 168, 170, 171 | 188, 193, 195 |
+| An add of a ball of 10 mm | 7.3, 7.2, 7.4 | 7.1, 6.3, 7.5 |
+
+An *Add* walks nothing. Every run of cuts with an *Add* between it and the next
+is a walk of its own, of all the bricks the bake changed.
+
 ### A sketched cut's release, measured as the window sends it (issue 397, 2026-12-31)
 
 Not a change made for speed: the section above took the cut and the count of
