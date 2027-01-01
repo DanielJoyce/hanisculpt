@@ -9,7 +9,8 @@
 //! application's places and through the one writer
 //! (`files::write_replacing`: a part beside the file, synced, renamed into
 //! place). In a browser it is the page's own storage (`InPage`, issue 453),
-//! a text under each file's name, behind a seam of its own (`PageStorage`),
+//! a text under each file's name, behind a seam of its own
+//! (`files::kept::PageStorage`),
 //! so that what it does when that is shut off or full is tested on the
 //! desktop. A test of the store has memory (`Memory`). [`of`] is the one
 //! place here that knows a platform.
@@ -17,6 +18,8 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+#[cfg(any(test, target_arch = "wasm32"))]
+use crate::files::kept::{NotInPage, PageStorage};
 use crate::paths::Places;
 
 /// A file the store keeps: which of the places it is in, by the door of
@@ -63,6 +66,10 @@ pub trait Backend {
 
 /// The backend this build keeps its settings with, for these places.
 pub fn of(places: &Places) -> Rc<dyn Backend> {
+    #[cfg(test)]
+    if places.on_disk().is_none() {
+        return Rc::new(InPage(crate::files::kept::stand_in::of_this_test()));
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
         Rc::new(Disk { places: places.clone() })
@@ -118,48 +125,12 @@ impl Backend for Disk {
     }
 }
 
-/// What a page keeps between visits: a text under a name. The browser's is
-/// `web::LocalStorage`.
+/// `why` in words for a status line, of `file`.
 #[cfg(any(test, target_arch = "wasm32"))]
-pub trait PageStorage {
-    fn text(&self, name: &str) -> Result<Option<String>, NotInPage>;
-    /// All of `text` or, refused, what was there before.
-    fn put(&self, name: &str, text: &str) -> Result<(), NotInPage>;
-    fn remove(&self, name: &str) -> Result<(), NotInPage>;
-}
-
-/// Why a page's storage did not do as asked.
-#[cfg(any(test, target_arch = "wasm32"))]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NotInPage {
-    /// The browser lets the page keep nothing: its storage is turned off, for
-    /// this site or for all of them.
-    ShutOff,
-    /// It is full, or a private window that takes nothing.
-    NoRoom,
-    /// Anything else, in the browser's own words.
-    Other(String),
-}
-
-#[cfg(any(test, target_arch = "wasm32"))]
-impl NotInPage {
-    /// In words for a status line, of `file`.
-    fn of(&self, file: &File) -> String {
-        match self {
-            NotInPage::ShutOff => self.to_string(),
-            NotInPage::NoRoom | NotInPage::Other(_) => format!("{}: {self}", file.name),
-        }
-    }
-}
-
-#[cfg(any(test, target_arch = "wasm32"))]
-impl std::fmt::Display for NotInPage {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            NotInPage::ShutOff => "the browser lets this page keep nothing",
-            NotInPage::NoRoom => "the browser has no room for it",
-            NotInPage::Other(why) => why,
-        })
+fn said_of(file: &File, why: &NotInPage) -> String {
+    match why {
+        NotInPage::ShutOff => why.to_string(),
+        NotInPage::NoRoom | NotInPage::Other(_) => format!("{}: {why}", file.name),
     }
 }
 
@@ -174,12 +145,12 @@ impl<S: PageStorage> Backend for InPage<S> {
     fn read(&self, file: &File) -> Found {
         match self.0.text(file.name) {
             Ok(text) => text.map_or(Found::Nothing, Found::Text),
-            Err(why) => Found::Unread(why.of(file)),
+            Err(why) => Found::Unread(said_of(file, &why)),
         }
     }
 
     fn write(&self, file: &File, text: &str) -> Result<(), String> {
-        self.0.put(file.name, text).map_err(|why| why.of(file))
+        self.0.put(file.name, text).map_err(|why| said_of(file, &why))
     }
 
     /// Under the names the disk gives, and the new before the old goes. One

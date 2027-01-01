@@ -691,8 +691,8 @@ working meanwhile: the shape stays drawn where you let it go until it is
 there, and *Stop* beside the status line gives it up. The next one can be
 dragged out once it is there. In a browser the page waits instead. Your insert brushes are
 brush files like the others, and their models are in the library beside
-your pictures, so a brush works in every sculpt. In a browser they last
-until the page is closed.
+your pictures, so a brush works in every sculpt. In a browser the models
+last until the page is closed, and the brushes are kept.
 
 ## Inserts: which way up, and how deep
 
@@ -793,9 +793,10 @@ be read, the status line says so when HaniSculpt starts, and why, and the file
 is left as it is. A settings file with no `format` line is kept beside the new
 one under another name, which the status line gives.
 
-In a browser the settings are kept too, in the browser itself, for the next time
-you open the page in it; the brushes, the racks, the filaments, the number
-keys, the lights and the decals' slots last until the page is closed. A browser that
+In a browser all of these are kept too, in the browser itself, for the next time
+you open the page in it. The pictures, maps and models you take in, for a brush
+or a decal, last until the page is closed: a brush kept with one says that it
+is not there until you take it in again under the same name. A browser that
 lets the page keep nothing, or has no room, is told of at the foot of the window
 like a full disk. Clearing the site's data in the browser clears the settings,
 and the sculpts kept there.

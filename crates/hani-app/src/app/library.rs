@@ -610,7 +610,8 @@ pub(super) fn library() -> MutexGuard<'static, Library> {
 /// user's own files. With no data directory, as in a browser, the library
 /// stays held for the session.
 pub(super) fn open_at_start() {
-    let Some(root) = crate::paths::data_file(DIRECTORY) else {
+    let places = crate::paths::Places::of_user();
+    let Some(root) = places.on_disk().and_then(|places| places.data_file(DIRECTORY)) else {
         return;
     };
     let started = web_time::Instant::now();

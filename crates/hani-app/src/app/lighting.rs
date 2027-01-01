@@ -72,8 +72,8 @@
 //! the numbers shown are rounded (a light's angles to the degree, a colour
 //! to a level of 255), so a preset set back by hand is in general not
 //! what it shipped with, and keeps its own block. Lights not under a
-//! preset's name are not read. In a browser there is no file, and nothing
-//! is kept (`docs/WEB.md`).
+//! preset's name are not read. In a browser the file is a text in the
+//! page's storage (`files/kept.rs`).
 
 use crate::ui::Spec;
 
@@ -675,12 +675,12 @@ impl Setting {
 
     /// The file at `path`, or the defaults.
     pub fn read_from(path: Option<&std::path::Path>) -> Self {
-        path.and_then(|path| std::fs::read_to_string(path).ok())
+        path.and_then(|path| crate::files::kept::read(path).ok())
             .map_or_else(Self::default, |text| Self::from_text(&text))
     }
 
     /// Write the file at `path`. Nothing, and no fault, where there is no
-    /// settings directory, as in a browser.
+    /// settings directory.
     pub fn keep_in(&self, path: Option<&std::path::Path>) -> Result<(), String> {
         if path.is_none() {
             return Ok(());

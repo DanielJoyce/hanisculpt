@@ -229,7 +229,7 @@ impl Palette {
 
     /// Split out so the tests can point it at a temp file.
     pub fn load_from(path: Option<&std::path::Path>) -> Self {
-        let Some(text) = path.and_then(|path| std::fs::read_to_string(path).ok()) else {
+        let Some(text) = path.and_then(|path| crate::files::kept::read(path).ok()) else {
             return Self::default();
         };
         Self::parse(&text)

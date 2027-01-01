@@ -53,7 +53,8 @@
 //! leaves the old file as it was. In a browser there are no files: a
 //! replacement collects its bytes and hands them to the browser as a
 //! download of the file's name when it is finished, and
-//! [`write_replacing`], the front for a kept file, refuses.
+//! [`write_replacing`], the front for a kept file, puts it in the page's
+//! storage (`files/kept.rs`).
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::cmp::Reverse;
@@ -473,11 +474,16 @@ pub fn replace(
 /// Write `bytes` to `path`, making the folder it goes in: the front of the
 /// one writer for a file the application keeps, made whole in memory, a
 /// rack, a brush, the library's index. What it says of a failure names the
-/// file, not its folder, for a status line. A browser keeps no file, and
-/// this refuses there: a kept file is never handed to a person as a
-/// download, which is for what they asked to save ([`replace`]).
+/// file, not its folder, for a status line. In a browser it is a text in the
+/// page's storage (`files/kept.rs`), and a path that is not there is refused:
+/// a kept file is never handed to a person as a download, which is for what
+/// they asked to save ([`replace`]).
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    #[cfg(any(test, target_arch = "wasm32"))]
+    if let Some(written) = super::kept::written_in_page(path, bytes) {
+        return written.map_err(|why| format!("{name}: {why}"));
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
         if let Some(folder) = path.parent() {

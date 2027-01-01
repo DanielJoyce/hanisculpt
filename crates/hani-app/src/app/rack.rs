@@ -246,8 +246,8 @@ pub(crate) struct RackState {
     pub by: SearchBy,
     pub kind: Option<Kind>,
     pub brand: Option<&'static str>,
-    /// The folder the rack files are in. `None` where there is none, as in
-    /// a browser: nothing is kept.
+    /// The folder the rack files are in. `None` where there is none:
+    /// nothing is kept.
     folder: Option<PathBuf>,
     /// The files of racks no longer there, that are to be taken away.
     to_go: Vec<String>,
@@ -380,15 +380,8 @@ impl RackState {
     /// one read it is taken. In lower case because the file systems of
     /// macOS and Windows take `Inks.rack` and `inks.rack` for one file.
     fn on_disk(&self) -> HashSet<String> {
-        let Some(entries) = self.folder.as_ref().and_then(|folder| std::fs::read_dir(folder).ok())
-        else {
-            return HashSet::new();
-        };
-        entries
-            .filter_map(Result::ok)
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .map(|name| name.to_lowercase())
-            .collect()
+        let names = self.folder.as_deref().map(names_in).unwrap_or_default();
+        names.iter().map(|name| name.to_lowercase()).collect()
     }
 
     /// A name no rack has, and whose file is not in the folder, from
@@ -541,22 +534,22 @@ fn is_rack_file(name: &str) -> bool {
     name.ends_with(".rack") && !name.starts_with('.')
 }
 
+/// The names of what is in `directory`; none where it is not there.
+fn names_in(directory: &Path) -> Vec<String> {
+    let entries = crate::files::kept::entries_in(directory).unwrap_or_default();
+    entries.iter().filter_map(|path| Some(path.file_name()?.to_str()?.to_string())).collect()
+}
+
 /// Every rack in `directory`, sorted by name, each with its file; and the
 /// rack files that are not a rack. A name two files give is the second's
 /// under a free name, as it is shown, with its own file still.
 fn read_folder(directory: &Path) -> Read {
     let mut read = Read::default();
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return read;
-    };
-    let mut files: Vec<String> = entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| is_rack_file(name))
-        .collect();
+    let mut files = names_in(directory);
+    files.retain(|name| is_rack_file(name));
     files.sort();
     for file in files {
-        let text = std::fs::read_to_string(directory.join(&file)).ok();
+        let text = crate::files::kept::read(&directory.join(&file)).ok();
         match text.as_deref().and_then(Rack::from_text) {
             Some(rack) => read.racks.push(Rack { file: Some(file), ..rack }),
             None => read.unread.push(file),
@@ -582,7 +575,7 @@ fn read_folder(directory: &Path) -> Read {
 
 /// Take a file of the racks' folder away. One gone already is gone.
 fn take_away(folder: &Path, file: &str) -> Result<(), String> {
-    match std::fs::remove_file(folder.join(file)) {
+    match crate::files::kept::remove(&folder.join(file)) {
         Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(format!("{file}: {why}")),
         _ => Ok(()),
     }

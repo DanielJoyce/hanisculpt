@@ -112,7 +112,7 @@ impl Control {
 ///   slicer and reach no printer (`printer.rs`'s `query` refuses there).
 /// - **FilamentSlots**: yes. What the slots hold is written into a 3MF
 ///   (`Palette::as_filaments`, `app/document_io.rs`), which the browser
-///   exports as a download; Enter cannot keep them there.
+///   exports as a download.
 pub(super) fn drawn(control: Control, browser: bool) -> bool {
     match control {
         Control::InterfaceSize

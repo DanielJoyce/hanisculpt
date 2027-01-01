@@ -1171,7 +1171,7 @@ impl Presets {
     /// the brushes of its files, and none when there is no directory.
     pub fn load_from(directory: Option<&Path>) -> Self {
         let mut presets = Self::default();
-        let Some(directory) = directory.filter(|directory| directory.is_dir()) else {
+        let Some(directory) = directory else {
             return presets;
         };
         for file in files_in(directory) {
@@ -1267,7 +1267,7 @@ pub(super) fn brushes_of(text: &str) -> Result<Vec<Preset>, Unread> {
 
 /// The brushes of the file at `path`, as [`brushes_of`] has them.
 fn read(path: &Path) -> Result<Vec<Preset>, Unread> {
-    let text = std::fs::read_to_string(path).map_err(|why| Unread::Failed(why.to_string()))?;
+    let text = crate::files::kept::read(path).map_err(|why| Unread::Failed(why.to_string()))?;
     brushes_of(&text)
 }
 
@@ -1291,13 +1291,13 @@ fn before(one: &str, other: &str) -> bool {
 
 /// The brush files in a directory, in the order of their names.
 fn files_in(directory: &Path) -> Vec<PathBuf> {
-    let Ok(read) = std::fs::read_dir(directory) else {
+    let Ok(entries) = crate::files::kept::entries_in(directory) else {
         return Vec::new();
     };
-    let mut files: Vec<PathBuf> = read
-        .filter_map(|entry| Some(entry.ok()?.path()))
+    let mut files: Vec<PathBuf> = entries
+        .into_iter()
         .filter(|path| {
-            path.is_file()
+            crate::files::kept::is_file(path)
                 && path
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case(EXTENSION))
@@ -1349,7 +1349,7 @@ fn strike_but(directory: &Path, name: &str, kept: Option<&Path>) -> Result<(), S
             continue;
         }
         if held.is_empty() {
-            std::fs::remove_file(&file).map_err(|why| {
+            crate::files::kept::remove(&file).map_err(|why| {
                 let called = file.file_name().unwrap_or_default().to_string_lossy();
                 format!("could not take away {called}: {why}")
             })?;
@@ -1382,7 +1382,7 @@ fn write_in(directory: &Path, preset: &Preset) -> Result<(), String> {
                 let stem = if count == 1 { stem.clone() } else { format!("{stem}-{count}") };
                 directory.join(format!("{stem}.{EXTENSION}"))
             })
-            .find(|file| !file.exists())
+            .find(|file| !crate::files::kept::is_there(file))
             .expect("a count that has no end")
     });
     let text = Presets { list: vec![preset.clone()], unread: Vec::new() }.to_config();

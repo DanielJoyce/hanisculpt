@@ -46,6 +46,8 @@ pub(crate) use context::FALLOFF_WIDTH;
 mod group_gizmo;
 #[cfg(test)]
 mod kept_controls_tests;
+#[cfg(test)]
+mod kept_in_a_page_tests;
 mod kept_settings;
 mod keys;
 pub(crate) use kept_settings::KeptMessage;
@@ -2346,7 +2348,8 @@ impl Hani {
         // What a write cut short left in the three folders, on a thread:
         // `files/replacing.rs`. Not in `with_devices`, so that no test's
         // folders are swept by another's.
-        crate::files::sweep_at_start(app.places.folders().map(Into::into).collect());
+        let folders = app.places.on_disk().into_iter().flat_map(crate::paths::Places::folders);
+        crate::files::sweep_at_start(folders.map(Into::into).collect());
         // The maps that have been taken in: `app/maps.rs`.
         app.inserts.maps = maps::kept();
         // And the brush pictures: `app/brush_pictures.rs`.

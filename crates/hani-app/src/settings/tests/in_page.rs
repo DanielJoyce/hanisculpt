@@ -4,63 +4,10 @@
 //! browser's: one that several tabs have, and that can be shut off or full.
 //! `web.js`'s side of it is tested in a browser (`scripts/web_store_test.js`).
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-
-use super::super::backend::{InPage, NotInPage, PageStorage};
+use super::super::backend::InPage;
 use super::*;
-
-/// What the tabs of one page share.
-#[derive(Default)]
-pub(crate) struct Page {
-    texts: RefCell<BTreeMap<String, String>>,
-    /// What it answers whatever it is asked.
-    pub(crate) says: RefCell<Option<NotInPage>>,
-    /// How many bytes it takes, names and texts together, if it is not
-    /// without end.
-    holds: Cell<Option<usize>>,
-}
-
-impl Page {
-    fn answers(&self) -> Result<(), NotInPage> {
-        self.says.borrow().clone().map_or(Ok(()), Err)
-    }
-
-    fn has(&self, name: &str) -> Option<String> {
-        self.texts.borrow().get(name).cloned()
-    }
-
-    fn holding(name: &str, text: &str) -> Rc<Self> {
-        let page = Self::default();
-        page.texts.borrow_mut().insert(name.into(), text.into());
-        Rc::new(page)
-    }
-}
-
-impl PageStorage for Rc<Page> {
-    fn text(&self, name: &str) -> Result<Option<String>, NotInPage> {
-        self.answers()?;
-        Ok(self.has(name))
-    }
-
-    fn put(&self, name: &str, text: &str) -> Result<(), NotInPage> {
-        self.answers()?;
-        let mut texts = self.texts.borrow().clone();
-        texts.insert(name.into(), text.into());
-        let bytes = texts.iter().map(|(name, text)| name.len() + text.len()).sum::<usize>();
-        if self.holds.get().is_some_and(|holds| bytes > holds) {
-            return Err(NotInPage::NoRoom);
-        }
-        *self.texts.borrow_mut() = texts;
-        Ok(())
-    }
-
-    fn remove(&self, name: &str) -> Result<(), NotInPage> {
-        self.answers()?;
-        self.texts.borrow_mut().remove(name);
-        Ok(())
-    }
-}
+use crate::files::kept::NotInPage;
+use crate::files::kept::stand_in::Page;
 
 /// A tab opened on `page`: what it reads as it starts.
 pub(crate) fn tab(page: &Rc<Page>) -> Settings {

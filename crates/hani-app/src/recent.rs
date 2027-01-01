@@ -32,9 +32,10 @@ pub struct Recent {
 }
 
 impl Recent {
-    /// Where the list lives in `places`, beside the puck's settings.
+    /// Where the list lives in `places`, beside the puck's settings: in a
+    /// browser nowhere, where a path names nothing that can be opened.
     pub fn path(places: &crate::paths::Places) -> Option<PathBuf> {
-        places.config_file("recent")
+        places.on_disk()?.config_file("recent")
     }
 
     /// Read the list from where it lives in `places`. A missing or

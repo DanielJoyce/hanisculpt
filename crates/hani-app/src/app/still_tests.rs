@@ -368,8 +368,9 @@ fn the_window_s_place_is_written_once_still() {
 /// kept.
 #[test]
 fn a_hidden_page_writes_what_was_set_and_a_refusal_is_at_the_foot() {
-    use crate::settings::backend::NotInPage;
-    use crate::settings::tests::in_page::{Page, tab};
+    use crate::files::kept::NotInPage;
+    use crate::files::kept::stand_in::Page;
+    use crate::settings::tests::in_page::tab;
 
     let page = std::rc::Rc::new(Page::default());
     let mut app = app_of_its_own();
