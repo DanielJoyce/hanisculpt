@@ -70,7 +70,7 @@ mask/blur/bumpy/12 0 10981 0 340876 8 0
 mask/blur/bumpy/48 0 521837 0 5060844 64 0
 mask/raise/plate/48 0 288160 0 0 48 0
 paint/preview/bumpy/48 0 0 0 0 0 0
-paint/flatten/bumpy/all 0 0 0 0 864 0
+paint/flatten/plate/all 0 0 0 0 576 0
 paint/growth/bumpy/all 0 0 0 0 0 0
 mask/outline/bumpy/48 0 1572864 0 0 0 0
 mask/region/bumpy/48 0 1572864 0 0 96 0

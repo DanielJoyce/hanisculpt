@@ -5,9 +5,9 @@
 //! what is asked or done of paint and mask beside a stroke.
 //!
 //! Erase and Lower walk as Lay and Raise do and end in other arithmetic, so
-//! they are here at one size. What only reads, the preview, the growth and the
-//! outline, is counted by nothing in `tally.rs` yet: it is timed, and says that
-//! it found something.
+//! they are here at one size. What only reads, the preview and the growth, is
+//! counted by nothing in `tally.rs` yet: it is timed, and says that it found
+//! something.
 
 use glam::{IVec3, Vec2, Vec3};
 
@@ -193,11 +193,12 @@ fn preview(voxels: f32) -> Case {
     )
 }
 
-/// A stack made one layer.
+/// A stack made one layer, on the body with the least of it: all of it is put
+/// together, whatever its shape.
 fn flatten() -> Case {
     Case::new(
-        "paint/flatten/bumpy/all",
-        || sample(Shape::Bumpy, Coat::Layered),
+        "paint/flatten/plate/all",
+        || sample(Shape::Plate, Coat::Layered),
         |volume| {
             volume.flatten_layers().expect("room for what is kept over it");
             volume.take_dirty(&mut Vec::new());
