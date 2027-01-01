@@ -413,7 +413,9 @@ mod tests {
         }
     }
 
+    /// Two, in the units this system lays them out in.
     fn two_screens(scale: f32) -> [Rect; 2] {
+        let scale = if crate::screens::IN_POINTS { 1.0 } else { scale };
         [(0.0, 1920.0), (-1280.0, 1280.0)].map(|(x, width)| Rect {
             x: x * scale,
             y: 0.0,
@@ -562,12 +564,11 @@ mod tests {
     fn the_next_run_starts_its_dialogs_in_the_last_folder() {
         let mut app = app_of_its_own();
         let mut last = None;
-        for (name, kept) in [
-            ("models", true),
-            ("a = b # c", true),
-            ("\"q\" d\u{e9}j\u{e0}", true),
-            ("ends ", false),
-        ] {
+        // Windows has no folder with a double quote in its name.
+        let quoted = if cfg!(windows) { "'q' d\u{e9}j\u{e0}" } else { "\"q\" d\u{e9}j\u{e0}" };
+        for (name, kept) in
+            [("models", true), ("a = b # c", true), (quoted, true), ("ends ", false)]
+        {
             let folder = app.places.data_file(name).expect("a data folder");
             std::fs::create_dir_all(&folder).expect("a folder");
             app.last_folder.used(&folder.join("a.hani"));

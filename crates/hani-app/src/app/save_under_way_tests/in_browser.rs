@@ -482,7 +482,8 @@ fn a_name_with_a_slash_comes_back_as_it_was() {
 
     browser.tell(arrives("c/d", KEPT, 0));
     assert_eq!(browser.name(), Some("c/d"), "{}", browser.status());
-    assert_eq!(browser.status(), "opened c/d.hani");
+    let shown = crate::files::shown_path(std::path::Path::new("c/d.hani"));
+    assert_eq!(browser.status(), format!("opened {shown}"));
     // What takes its place is kept as nothing yet.
     assert!(!browser.new_asks());
     assert_eq!(browser.name(), None);

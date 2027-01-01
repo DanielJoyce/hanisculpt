@@ -73,15 +73,16 @@ impl From<NotInPage> for std::io::Error {
     }
 }
 
-/// The storage of this page, and the name `path` has there, if it is there.
+/// The storage of this page, and the name `path` has there, if it is there:
+/// its parts with a slash between them, whatever this system has there.
 #[cfg(any(test, target_arch = "wasm32"))]
 fn in_page(path: &Path) -> Option<(impl PageStorage, String)> {
     #[cfg(target_arch = "wasm32")]
     let storage = crate::web::LocalStorage;
     #[cfg(all(test, not(target_arch = "wasm32")))]
     let storage = stand_in::of_this_test();
-    let name = path.strip_prefix(PAGE).ok()?.to_str()?;
-    Some((storage, name.to_string()))
+    let parts = path.strip_prefix(PAGE).ok()?.iter().map(|part| part.to_str());
+    Some((storage, parts.collect::<Option<Vec<_>>>()?.join("/")))
 }
 
 /// Whether `path` is in a page's storage and not on a disk.
