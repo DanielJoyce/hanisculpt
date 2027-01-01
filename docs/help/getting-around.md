@@ -403,7 +403,7 @@ as it was. A number typed and not entered is not in use yet.
   the ones in hand. Change either after taking such a brush up and it is a
   change like any other: *Save* gives the brush that size or strength as its
   own, and *Revert* puts back the one it was taken up at. The application
-  starts with Draw as it was last saved. A new brush needs a
+  starts with Draw as you left it. A new brush needs a
   name no brush has, in capitals or not: with one that is taken nothing
   is kept, and the name stays to be changed. *Save* never turns a
   brush into another kind (one that shapes the surface, sets down a part,

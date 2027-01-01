@@ -30,7 +30,7 @@ An entry goes in a file of its own, `changelog.d/<ticket>.md`: a `### ` heading 
 
 Work that used to stop the window goes on beside you, painted models are much quicker to sculpt, and HaniSculpt remembers how you left it. With it come more than a hundred fixes.
 
-**From 0.2.0:** your sculpts open as they were. One saved here should not be opened in 0.2.0 again. Brushes you kept and pen buttons you set in 0.2.0 are not read and have to be made again. Some settings start afresh, the SpaceMouse's among them, and the check for updates is on again if you had turned it off.
+**From 0.2.0:** your sculpts open as they were. One saved here should not be opened in 0.2.0 again. Brushes you kept and pen buttons you set in 0.2.0 are not read; the brushes' files are left where they are. Some settings start afresh, the SpaceMouse's among them, and the check for updates is on again if you had turned it off.
 
 **New**
 
@@ -131,14 +131,13 @@ read the same in capitals, "Straße" and "STRASSE", count as one name.
 that says none of its own, had been changed, and left them out when it saved
 something else. It now gives the brush the size or strength you set after
 taking it up, and *Revert* puts back the one you started from. *Restore the one
-that came with it* still brings the first back. The application starts with
-Draw as you last saved it.
+that came with it* still brings the first back.
 
 ### Fixed: A Move or a Paint brush kept at full strength comes back at it
 
 Both start at a strength of 1, and one kept so came back at 0.80 when the
 application was started again. Their slider stopped at 0.80 as well, and now
-goes to 1. A sculpt saved with Move or the mask in hand at 1 opens at it too.
+goes to 1.
 
 ### Fixed: importing brushes no longer writes over the ones you have
 
@@ -438,10 +437,10 @@ have used are kept between runs. A size is in millimetres, and goes with the
 sculpt it was set on: open that sculpt first after a start and the sizes are
 there, and any other starts them from the size in hand, as one recovered after a
 crash does. The sizes of one sculpt are kept, the last one you worked on. The
-falloff and the strength stay whichever sculpt you go on to. What you set with a
-brush of the palette in hand is for *Save* to keep with that brush: if it is
-still in hand when you quit, the next start has the tool of its kind as it was
-before.
+falloff and the strength stay whichever sculpt you go on to. What you set with
+a brush in hand that has a name of its own, one you kept or *Simple shapes*, is
+for *Save* to keep with that brush: if it is still in hand when you quit, the
+next start has the tool of its kind as it was before.
 
 ### Changed: a long cable no longer stops the window
 
