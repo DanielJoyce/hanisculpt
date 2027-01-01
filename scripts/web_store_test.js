@@ -260,6 +260,19 @@ const CASES = {
     same(localStorage.getItem("hanisculpt/settings.conf"), "ours", "ours");
   },
 
+  async "the names of what is kept are the application's own alone"() {
+    same(store.hani_kept_names(), [], "before anything is kept");
+    localStorage.setItem("another page's", "");
+    store.hani_kept_put("keys.conf", "");
+    store.hani_kept_put("brushes/caf\u00e9.brush", "");
+    same(store.hani_kept_names().sort(), ["brushes/caf\u00e9.brush", "keys.conf"], "the names");
+    const own = Object.getOwnPropertyDescriptor(window, "localStorage");
+    Object.defineProperty(window, "localStorage", { ...own, get: () => null });
+    try {
+      same(refusal(() => store.hani_kept_names()), "SecurityError", "shut off");
+    } finally { Object.defineProperty(window, "localStorage", own); }
+  },
+
   async "another tab has the settings as they are"() {
     const tab = await another_tab();
     try {

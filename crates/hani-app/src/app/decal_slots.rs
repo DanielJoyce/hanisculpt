@@ -28,8 +28,8 @@
 //!   in, and in `decal-slots.conf` among the settings for the six that come
 //!   with the application. Only a slot that is not the file's own colour
 //!   is written, so a folder with no slot files is every picture in its
-//!   own colours. In a browser there is no directory, and they are kept
-//!   for the session.
+//!   own colours. In a browser the six pictures' are kept so too, and those
+//!   of a picture taken in for the session, as the picture is.
 //!
 //! A picture that eight flat colours cannot stand for (a photograph) has
 //! no slots, shows no swatches, and is dabbed in its own colours.
@@ -182,7 +182,7 @@ fn written(held: &Held) -> String {
 
 /// The built-in pictures' file, as it is, by each picture's label.
 pub(super) fn built_in_kept(file: Option<&std::path::Path>) -> Vec<(String, String)> {
-    file.and_then(|path| std::fs::read_to_string(path).ok())
+    file.and_then(|path| crate::files::kept::read(path).ok())
         .map(|text| by_picture(&text))
         .unwrap_or_default()
 }
@@ -209,7 +209,7 @@ pub(super) fn own_file(directory: &std::path::Path, name: &str) -> PathBuf {
 
 /// Keep what `held`'s slots are set to, in `directory` for a picture taken
 /// in and in `file` for the built-in ones; nowhere where there is none, as
-/// in a browser.
+/// for a picture taken in in a browser.
 fn keep(
     held: &Held,
     built_ins: &[Held],

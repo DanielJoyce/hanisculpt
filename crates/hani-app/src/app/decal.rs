@@ -153,7 +153,7 @@ impl DecalState {
     /// The user's own pictures, from their folder in `places`, and the
     /// built-in ones with their slots as its settings have them.
     pub(super) fn kept(places: &crate::paths::Places) -> Self {
-        let directory = places.data_file(DIRECTORY);
+        let directory = places.on_disk().and_then(|places| places.data_file(DIRECTORY));
         let own = directory.clone().map(load_all).unwrap_or_default();
         let built_in_file = places.config_file(super::decal_slots::BUILT_IN_FILE);
         let built_in_kept = super::decal_slots::built_in_kept(built_in_file.as_deref());

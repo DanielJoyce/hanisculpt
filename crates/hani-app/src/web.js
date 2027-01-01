@@ -84,6 +84,9 @@ export function hani_kept_get(name) {
 }
 export function hani_kept_put(name, text) { kept().setItem(KEPT + name, text); }
 export function hani_kept_remove(name) { kept().removeItem(KEPT + name); }
+export function hani_kept_names() {
+  return Object.keys(kept()).filter((name) => name.startsWith(KEPT)).map((name) => name.slice(KEPT.length));
+}
 export function hani_download(name, bytes) {
   const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
   const link = document.createElement("a");

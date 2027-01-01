@@ -30,44 +30,31 @@
 //! state and data each go in a directory of their own inside it there, and
 //! anywhere else an environment makes two of them the same.
 
-// In a browser there are no folders: every directory is `None`, so a file is
-// neither looked for nor written, the same as on a machine with no home
-// directory. The settings store keeps without one (`settings/backend.rs`).
-// Shadows the crate, which is native only. See
-// `docs/WEB.md`.
-#[cfg(target_arch = "wasm32")]
-mod dir_spec {
-    use std::path::PathBuf;
-    pub fn config_home() -> Option<PathBuf> {
-        None
-    }
-    pub fn state_home() -> Option<PathBuf> {
-        None
-    }
-    pub fn data_home() -> Option<PathBuf> {
-        None
-    }
-}
-
 use std::path::PathBuf;
 
 /// Everything the application writes lives under a directory of this name.
+#[cfg(not(target_arch = "wasm32"))]
 const APPLICATION: &str = "hanisculpt";
 
 /// Where settings live. See the table at the top of this module.
+#[cfg(not(target_arch = "wasm32"))]
 fn config_directory() -> Option<PathBuf> {
     Some(dir_spec::config_home()?.join(APPLICATION))
 }
 
 /// The user's data directory itself (`$XDG_DATA_HOME`, `~/.local/share`),
 /// not the application's folder in it: where desktop entries and icons go.
-/// See `desktop_entry.rs`.
+/// See `desktop_entry.rs`. None in a browser.
 pub fn xdg_data_home() -> Option<PathBuf> {
+    #[cfg(target_arch = "wasm32")]
+    return None;
+    #[cfg(not(target_arch = "wasm32"))]
     dir_spec::data_home()
 }
 
 /// `base`, in the application's directory, and in `apart` inside that when
 /// it would otherwise be the settings' own directory.
+#[cfg(not(target_arch = "wasm32"))]
 fn apart_from_config(base: Option<PathBuf>, apart: &str) -> Option<PathBuf> {
     let directory = base?.join(APPLICATION);
     if Some(&directory) == config_directory().as_ref() {
@@ -80,22 +67,15 @@ fn apart_from_config(base: Option<PathBuf>, apart: &str) -> Option<PathBuf> {
 ///
 /// **Never the same directory as [`config_directory`].** That invariant is
 /// what `the_three_kinds_are_three_places` pins.
+#[cfg(not(target_arch = "wasm32"))]
 fn state_directory() -> Option<PathBuf> {
     apart_from_config(dir_spec::state_home(), "State")
 }
 
 /// Where what the user made lives: brushes, today.
+#[cfg(not(target_arch = "wasm32"))]
 fn data_directory() -> Option<PathBuf> {
     apart_from_config(dir_spec::data_home(), "Data")
-}
-
-/// A file or a directory of the user's own making under
-/// [`data_directory`].
-///
-/// For things worth copying to another machine or handing to someone else:
-/// a brush is the first of them.
-pub fn data_file(name: &str) -> Option<PathBuf> {
-    Places::of_user().data_file(name)
 }
 
 /// A state file under [`state_directory`].
@@ -152,6 +132,7 @@ impl Places {
 
     /// The user's own, worked out from the environment as the table at the
     /// top of this module says.
+    #[cfg(not(target_arch = "wasm32"))]
     fn resolved() -> Self {
         Self {
             config: config_directory(),
@@ -161,6 +142,28 @@ impl Places {
             #[cfg(test)]
             own: None,
         }
+    }
+
+    /// The user's own in a browser, which has no folders.
+    #[cfg(target_arch = "wasm32")]
+    fn resolved() -> Self {
+        Self { slicer: crate::slicer::Roots::of_user(), ..Self::of_a_page() }
+    }
+
+    /// The page's storage, for the settings and what the user made
+    /// (`files/kept.rs`). No state: a crash net is no small text, and there is
+    /// none there.
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(crate) fn of_a_page() -> Self {
+        let page = PathBuf::from(crate::files::kept::PAGE);
+        Self { config: Some(page.clone()), data: Some(page), ..Self::default() }
+    }
+
+    /// These, where they are folders on a disk: for what a page's storage
+    /// cannot have, which is small and holds texts alone.
+    pub fn on_disk(&self) -> Option<&Self> {
+        let in_page = self.folders().any(crate::files::kept::is_in_page);
+        (!in_page).then_some(self)
     }
 
     /// Three folders inside `root`, for a test, and a machine beside them
@@ -221,7 +224,8 @@ impl Places {
         Some(self.config.as_ref()?.join(name))
     }
 
-    /// A file of the user's own making. See [`data_file`].
+    /// A file or a directory of the user's own making: what is worth copying to
+    /// another machine or handing to someone else, as a brush is.
     pub fn data_file(&self, name: &str) -> Option<PathBuf> {
         Some(self.data.as_ref()?.join(name))
     }

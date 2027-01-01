@@ -11,7 +11,7 @@
 //! browser. See `docs/WEB.md`.
 
 #[cfg(target_arch = "wasm32")]
-use crate::settings::backend::NotInPage;
+use crate::files::kept::NotInPage;
 
 /// Send a panic's message to the browser's console. Natively nothing: the
 /// default hook already prints it.
@@ -160,15 +160,16 @@ pub async fn forget(name: String) -> Result<(), String> {
     }
 }
 
-/// The page's `localStorage`, which the settings are kept in
-/// (`settings/backend.rs`): a few megabytes of text, read and written at
-/// once, where IndexedDB answers later and holds the sculpts. It is the
-/// site's, so the names there begin with the application's.
+/// The page's `localStorage`, which the settings and the small files beside
+/// them are kept in (`settings/backend.rs`, `files/kept.rs`): a few megabytes
+/// of text, read and written at once, where IndexedDB answers later and holds
+/// the sculpts. It is the site's, so the names there begin with the
+/// application's.
 #[cfg(target_arch = "wasm32")]
 pub struct LocalStorage;
 
 #[cfg(target_arch = "wasm32")]
-impl crate::settings::backend::PageStorage for LocalStorage {
+impl crate::files::kept::PageStorage for LocalStorage {
     fn text(&self, name: &str) -> Result<Option<String>, NotInPage> {
         glue::hani_kept_get(name).map_err(not_in_page)
     }
@@ -179,6 +180,10 @@ impl crate::settings::backend::PageStorage for LocalStorage {
 
     fn remove(&self, name: &str) -> Result<(), NotInPage> {
         glue::hani_kept_remove(name).map_err(not_in_page)
+    }
+
+    fn names(&self) -> Result<Vec<String>, NotInPage> {
+        glue::hani_kept_names().map_err(not_in_page)
     }
 }
 
@@ -360,6 +365,8 @@ mod glue {
         pub fn hani_kept_put(name: &str, text: &str) -> Result<(), JsValue>;
         #[wasm_bindgen(catch)]
         pub fn hani_kept_remove(name: &str) -> Result<(), JsValue>;
+        #[wasm_bindgen(catch)]
+        pub fn hani_kept_names() -> Result<Vec<String>, JsValue>;
         pub fn hani_download(name: &str, bytes: &[u8]);
         pub fn hani_warn_on_leaving(warn: bool);
         pub fn hani_open_tab(link: &str);

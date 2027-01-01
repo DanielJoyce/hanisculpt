@@ -174,7 +174,7 @@ impl Keys {
     pub(crate) fn load(places: &crate::paths::Places) -> Self {
         places
             .config_file(FILE)
-            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|path| crate::files::kept::read(&path).ok())
             .map(|text| Self::from_text(&text))
             .unwrap_or_default()
     }

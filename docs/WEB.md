@@ -61,9 +61,10 @@ give is in `docs/PERFORMANCE.md`.
   crate (`minisign-verify`) is a dependency only off `wasm32`, and
   each function that used them has a browser twin that refuses with a reason.
   The updater reads as inert, as it does on any build that is not a release.
-- **No folders.** `dir_spec` does not build for a browser; `paths.rs` answers
-  `None` for every folder there, as on a machine with no home directory. The
-  settings are kept without one ("What is kept between visits", below).
+- **No folders.** `dir_spec` does not build for a browser. There `paths.rs`
+  gives paths under `/page` for the settings and for what the user made, which
+  are names in the page's storage ("What is kept between visits", below), and
+  no folder for the crash net.
 - **No paths for picked files.** `rfd`'s dialogs work in a browser, but a file
   picked there has no path. Every dialog of the application is in
   `files.rs`, below. A sculpt to open or a mesh to import is held there
@@ -114,31 +115,48 @@ What you set is (issue 453): everything on the settings store
 (`crates/hani-app/src/settings.rs`), which is the interface's size, the dock's
 width, the lens, the navigation, the welcome tick, the memory ceiling, the
 sketch's and the film's numbers, the numbers each tool was left at and the rest
-of the registry's rows that a browser has a control for.
+of the registry's rows that a browser has a control for. So is what has a file
+of its own on the desktop: the brushes, the racks, the filaments, the number
+keys, the lights and the slots of the six decals that come with the
+application.
 
 - **Where.** In the page's `localStorage`, a text for each of the desktop's
   files, with the lines that file has, under `hanisculpt/` and its name:
-  `hanisculpt/settings.conf`, `hanisculpt/tools.conf`. `localStorage` and not
+  `hanisculpt/settings.conf`, `hanisculpt/keys.conf`,
+  `hanisculpt/brushes/crease.brush`, `hanisculpt/racks/Inks.rack`. `localStorage` and not
   the IndexedDB the sculpts are in: it is a few kilobytes of text, and it is
   read before the first picture and written before the page goes, both without
   waiting. The storage is the site's, and other pages on it have it too, hence
   the `hanisculpt/`.
 - **When.** By the desktop's rule: as a change is finished, half a second after
   one that says no end, and when the page is hidden or left.
-- **Two tabs** are two copies of the application: each changes the lines of
-  what was set in it and no other, and shows what another set at its next
-  start.
+- **Two tabs** are two copies of the application, as two on the desktop are, and
+  each shows what the other kept at its next start. Of the settings a tab writes
+  the lines of what was set in it and no other. Every other file is
+  written whole, and the last tab to change one has it: a brush, a rack, the
+  number keys, the filaments, the lights, the decals' slots. A brush and a rack
+  have a file each, so what one tab keeps leaves the other's brushes and racks
+  alone, unless both change the same one.
 - **A sculpt kept in the browser** is known again by its name there, so a tool's
   sizes, which go with the sculpt they were set on, are back when it is the
   first thing opened, as with a file on the desktop.
+- **Not the pictures, maps and models taken in,** nor the slots of a decal of
+  one's own. They last until the page is closed. The storage is small, for the
+  whole site: Chromium 159 took 5,242,879 characters, measured with one text. A
+  few pictures in it would leave no room for a setting. A brush kept with such a
+  picture is kept, and says when it is taken up that there is no picture of the
+  name.
 - **Refused**, the foot of the window says so and why, as for a full disk, for
   as long as it is so: *the browser lets this page keep nothing* where storage
   is blocked, which the start says too, and *the browser has no room for it*
   where it is full. A private window keeps the settings until it is closed.
-- Clearing the site's data in the browser clears them, and the sculpts too.
+- Clearing the site's data in the browser clears all of this, and the sculpts
+  too.
 
-The backend is `InPage` in `settings/backend.rs`, over a seam
-(`PageStorage`) whose browser side is `web.rs` and `web.js`. What it does is
+The settings' backend is `InPage` in `settings/backend.rs`; the other files go
+by `files/kept.rs`, where a path under `/page` is a name in the storage. Both
+are over one seam (`PageStorage`) whose browser side is `web.rs` and `web.js`.
+What they do is
 tested on the desktop over a stand-in that can refuse and be full, and `web.js`
 in a browser by `scripts/web_store_test.py`.
 
@@ -151,6 +169,14 @@ both kept; and the two refusals at the foot of the window, with the storage made
 to throw what Chrome throws. That Chromium's screenshots leave a WebGPU canvas
 out, so the pictures were read back from the canvas (`toDataURL` after each
 `GPUQueue.submit`).
+
+Seen the same way on 2027-01-01: a brush kept under YOURS, a brush put on the key
+1, a rack made and in hand, a fifth filament, a slot of the star given the paint in
+hand, and the lights set to *Overhead* with the page reloaded at once, each there
+when the page was opened again; a brush kept in each of two tabs, both there; with
+the storage blocked, "Mine not kept: mine.brush: the browser lets this page keep
+nothing", and with it full, "the racks not kept: Rack.rack: the browser has no room
+for it".
 
 ## Seen running
 
@@ -337,11 +363,9 @@ code on that target only; natively every item in them is used.
 
 ## Not done
 
-- **What has a file of its own off the settings store is not kept** in a
-  browser: the brushes, the racks, the filaments, the number keys, the lights
-  and the decals' slots. Brush files are read there, and the brushes in them
-  are in hand until the page is closed, but writing them out fails for want of
-  a data directory.
+- **The pictures, maps and models taken in are not kept** in a browser, nor the
+  slots of a decal of one's own ("What is kept between visits", above). They
+  want IndexedDB, which answers later than the start asks.
 - **A sculpt opened or a mesh imported** is held twice for a moment in a
   browser: the bytes picked, and what is read from them.
 - **No autosave** in a browser. The warning on leaving is what there is.

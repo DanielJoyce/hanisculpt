@@ -1465,7 +1465,7 @@ fn a_tool_has_a_row_for_what_its_controls_set() {
 }
 
 /// A visit to the page: the application over the page's settings.
-fn visit(page: &Rc<crate::settings::tests::in_page::Page>) -> Hani {
+fn visit(page: &Rc<crate::files::kept::stand_in::Page>) -> Hani {
     let mut app = app_of_its_own();
     app.settings = crate::settings::tests::in_page::tab(page);
     app.page = None;
