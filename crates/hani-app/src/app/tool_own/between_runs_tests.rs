@@ -1519,16 +1519,24 @@ fn a_sculpt_of_the_browsers_shelf_has_its_sizes_at_the_next_visit() {
     assert!(is_afresh(Comes::Opened(Path::new("A on b"))), "a file of the name");
 }
 
-/// A sculpt first stored after its sizes were set has them under its name.
+/// A sculpt first stored after its sizes were set has them under its name, and
+/// no longer under that of the file it was picked from.
 #[test]
 fn a_sculpt_stored_in_the_browser_takes_its_sizes_there() {
+    use crate::app::ShelfMessage;
     let page = Rc::default();
     let mut app = visit(&page);
     update(&mut app, Message::Brush(BrushMessage::Radius(1.5)));
-    app.shelf.stored_as("Mine".into(), crate::web::Stamp(1));
+    app.project_path = Some(PathBuf::from("mine.hani"));
+    // Under the name the file has.
+    drop(app.shelf_save());
+    let result = Ok(crate::web::Stamp(1));
+    update(&mut app, Message::Shelf(ShelfMessage::Saved { name: "mine".into(), result }));
+    assert!(app.shelf.is_kept_as("mine"));
     update(&mut app, Message::PageHidden);
     let app = visit(&page);
-    assert!(matches!(app.sizes_for(Comes::Fetched("Mine")), SizesFor::AsLeft(_)));
+    assert!(matches!(app.sizes_for(Comes::Opened(Path::new("mine.hani"))), SizesFor::Afresh));
+    assert!(matches!(app.sizes_for(Comes::Fetched("mine")), SizesFor::AsLeft(_)));
 }
 
 /// The sizes read back with the sculpt they are of, though its path or its name
@@ -1544,5 +1552,10 @@ fn a_sculpt_reads_back_whatever_it_is_called() {
     ] {
         let sizes = Sizes::on(Some(home), [("mask".to_string(), 4.0)].into());
         assert_eq!(Sizes::parsed(&sizes.written()), Some(sizes));
+    }
+    // One that would not is no home.
+    for name in ["", " a", "a\tb", "a\nformat = 2"] {
+        let of = [("mask".to_string(), 4.0)];
+        assert_eq!(Sizes::on(Some(Home::Shelf(name.into())), of.into()).sculpt(), None, "{name:?}");
     }
 }

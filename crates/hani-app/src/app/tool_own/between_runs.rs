@@ -213,8 +213,8 @@ impl Hani {
     }
 
     /// The home of the document the sizes are of, where the workbench has set
-    /// it aside too: its name in the browser before that of the file it came
-    /// from, which a page cannot open again.
+    /// it aside too. It has one at most: a save in the browser lets go of the
+    /// file it was picked from (`a_save_is_down`).
     fn sizes_are_of(&self) -> Option<Home> {
         let shelved = self.shelf.kept.as_ref().map(|kept| Home::Shelf(kept.name.clone()));
         shelved.or_else(|| self.document_path().map(|path| Home::File(whole(path))))
