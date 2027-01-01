@@ -30,9 +30,10 @@
 //! state and data each go in a directory of their own inside it there, and
 //! anywhere else an environment makes two of them the same.
 
-// In a browser there are no folders: every directory is `None`, so a
-// setting is not kept and a file is not looked for, the same as a machine
-// with no home directory. Shadows the crate, which is native only. See
+// In a browser there are no folders: every directory is `None`, so a file is
+// neither looked for nor written, the same as on a machine with no home
+// directory. The settings store keeps without one (`settings/backend.rs`).
+// Shadows the crate, which is native only. See
 // `docs/WEB.md`.
 #[cfg(target_arch = "wasm32")]
 mod dir_spec {

@@ -39,6 +39,11 @@ function asked_of(which, mode, ask) {
   });
 }
 
+/// The name of what `work` throws, or null.
+function refusal(work) {
+  try { work(); return null; } catch (error) { return error.name; }
+}
+
 /// `work` with a method of one of the browser's own classes as `made` makes it.
 async function with_its(which, method, made, work) {
   const real = which.prototype[method];
@@ -236,10 +241,64 @@ const CASES = {
     await saving;
     same((await kept("sculpt")).bytes, [1, 2], "kept");
   },
+
+  async "a settings text is kept, replaced whole and taken away"() {
+    same(store.hani_kept_get("settings.conf"), undefined, "before anything is kept");
+    store.hani_kept_put("settings.conf", "a = 1\n");
+    store.hani_kept_put("settings.conf", "caf\u00e9 \u{1f3fa}\n");
+    same(store.hani_kept_get("settings.conf"), "caf\u00e9 \u{1f3fa}\n", "kept");
+    store.hani_kept_remove("settings.conf");
+    same(localStorage.length, 0, "what is left");
+  },
+
+  async "a settings text is under a name of the application's own"() {
+    // Every page of the site has the one storage.
+    localStorage.setItem("settings.conf", "another page's");
+    same(store.hani_kept_get("settings.conf"), undefined, "read");
+    store.hani_kept_put("settings.conf", "ours");
+    same(localStorage.getItem("settings.conf"), "another page's", "the other's");
+    same(localStorage.getItem("hanisculpt/settings.conf"), "ours", "ours");
+  },
+
+  async "another tab has the settings as they are"() {
+    const tab = await another_tab();
+    try {
+      store.hani_kept_put("settings.conf", "one");
+      same(tab.store.hani_kept_get("settings.conf"), "one", "there");
+      tab.store.hani_kept_put("settings.conf", "two");
+      same(store.hani_kept_get("settings.conf"), "two", "here");
+    } finally { tab.close(); }
+  },
+
+  async "storage that is full says so by name, and what was there stays"() {
+    store.hani_kept_put("settings.conf", "a = 1\n");
+    const refused = refusal(() => store.hani_kept_put("settings.conf", "a".repeat(20 << 20)));
+    same(refused, "QuotaExceededError", "the refusal");
+    same(store.hani_kept_get("settings.conf"), "a = 1\n", "kept");
+  },
+
+  async "storage that is shut off says so by name, thrown or not there"() {
+    // As Chrome does with a site's data blocked, and as some webviews do.
+    const blocked = () => { throw new DOMException("Access is denied", "SecurityError"); };
+    const own = Object.getOwnPropertyDescriptor(window, "localStorage");
+    for (const get of [blocked, () => null]) {
+      Object.defineProperty(window, "localStorage", { ...own, get });
+      try {
+        same(refusal(() => store.hani_kept_get("a")), "SecurityError", "a read");
+        same(refusal(() => store.hani_kept_put("a", "")), "SecurityError", "a write");
+      } finally { Object.defineProperty(window, "localStorage", own); }
+    }
+  },
+
+  async "a settings text with half a character in it is not read"() {
+    localStorage.setItem("hanisculpt/settings.conf", "a = \ud83c\n");
+    same(refusal(() => store.hani_kept_get("settings.conf")), "Error", "the refusal");
+  },
 };
 
 /// Each case has a browser that keeps nothing.
 function emptied() {
+  localStorage.clear();
   return new Promise((done, failed) => {
     const asked = indexedDB.deleteDatabase("hanisculpt");
     asked.onsuccess = done;

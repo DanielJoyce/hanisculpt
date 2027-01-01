@@ -217,17 +217,17 @@ as it was. A number typed and not entered is not in use yet.
   tool it becomes, and no other's. Amounts in EFFECT that make the brush
   another family's (Clay's turned to Draw's) bring out that family's
   size, falloff and strength, and change no tool's.
-- **The next start brings each tool back as you left it**, on the desktop:
-  its size, falloff and strength, though you only picked it and worked with
-  what it had. The falloff and the strength stay whichever sculpt you go on
-  to. A size is in millimetres and goes with the sculpt it was set on: open
-  that sculpt first after a start, and the sizes are there. The sizes of one
-  sculpt are kept, the last one you worked on: once you open another, or set
-  a size on the ball a start begins with, the first one's are gone. Opening
-  another, beginning one, importing a mesh or recovering one after a crash
-  starts the size of every tool afresh, as one not used yet: at the size in
-  hand, which for a sculpt opened or recovered is the one it was saved with.
-  Opening again the sculpt that is open leaves every size as it is.
+- **The next start brings each tool back as you left it**: its size, falloff
+  and strength, though you only picked it and worked with what it had. The
+  falloff and the strength stay whichever sculpt you go on to. A size is in
+  millimetres and goes with the sculpt it was set on: open that sculpt first
+  after a start, and the sizes are there. The sizes of one sculpt are kept, the
+  last one you worked on: once you open another, or set a size on the ball a
+  start begins with, the first one's are gone. Opening another, beginning one,
+  importing a mesh or recovering one after a crash starts the size of every
+  tool afresh, as one not used yet: at the size in hand, which for a sculpt
+  opened or recovered is the one it was saved with. Opening again the sculpt
+  that is open leaves every size as it is.
 - **What you set with a brush of the palette in hand is for *Save* to keep**
   with that brush. A start begins with Draw, not with the brush you had in
   hand. If the brush is still in hand when you quit, the tool of its kind is
@@ -765,7 +765,8 @@ APPLICATION (*Check for updates*, *Welcome screen on startup*,
 *Worker threads*, with *Measure* to find the fastest count, *Memory
 ceiling*, below, and when your work is saved aside). Which are
 open is remembered until the application closes. In a browser only
-NAVIGATION and INTERFACE SIZE are there: the rest would do nothing in a page.
+NAVIGATION, INTERFACE SIZE, *Welcome screen on startup* and *Memory ceiling*
+are there: the rest would do nothing in a page.
 
 **NAVIGATION** is how fast a drag turns the view and the wheel zooms it,
 from a quarter to four times the speed they come at, and *Reverse orbit* and
@@ -791,6 +792,13 @@ one that cannot be kept is said on the status line. If the settings could not
 be read, the status line says so when HaniSculpt starts, and why, and the file
 is left as it is. A settings file with no `format` line is kept beside the new
 one under another name, which the status line gives.
+
+In a browser the settings are kept too, in the browser itself, for the next time
+you open the page in it; the brushes, the racks, the filaments, the number
+keys, the lights and the decals' slots last until the page is closed. A browser that
+lets the page keep nothing, or has no room, is told of at the foot of the window
+like a full disk. Clearing the site's data in the browser clears the settings,
+and the sculpts kept there.
 
 ## Interface size
 
@@ -956,7 +964,7 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
 - Setting the ceiling under the sculpt you have loses nothing: the status
   line says so, and the sculpt stays as it is, with what adds to it, a
   stroke and Save refused until it is smaller or the ceiling higher. In a
-  browser the ceiling is 4 GB and cannot be set.
+  browser the ceiling starts at 4 GB, the most a page can hold.
 - In a browser, **Save** keeps the sculpt in the browser, and *Save to
   computer* downloads it. The browser asks before you leave with work not
   saved. **Save** asks before it replaces another sculpt of the same name.

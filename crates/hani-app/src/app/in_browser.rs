@@ -92,43 +92,40 @@ impl Control {
 /// - **SpaceMouse**: no. `spacemouse.rs` has a reader for Linux, Windows
 ///   and macOS, and the browser build gets the one that spawns nothing.
 /// - **InterfaceSize**: yes. The factor is iced's `scale_factor`, which the
-///   browser build draws at as the desktop does; it is not kept there
-///   (`paths.rs` gives no folders), so it lasts the session.
+///   browser build draws at as the desktop does.
 /// - **CheckForUpdates**: no. `update::check` is inert in a browser (the
 ///   page is the build, `docs/WEB.md`), so no build is offered and none is
-///   skipped, and the switch is not kept.
+///   skipped.
 /// - **Snip**: no. The picture is a screenshot, which iced reads back by
 ///   waiting on a mapped buffer, and WebGPU refuses that (`app/snip.rs`).
-/// - **WelcomeOnStartup**: no. It is read once, as the application starts,
-///   from the settings, which are not kept there: every start there
-///   shows the welcome screen, whatever the switch said.
+/// - **WelcomeOnStartup**: yes. It is read as the page starts, from the
+///   settings, which the page's storage keeps (`settings/backend.rs`).
 /// - **WorkerThreads**: no. The browser build has one core and no pool
-///   (`docs/WEB.md`), and the count is read only at the next start, from
-///   the settings, which are not kept there.
-/// - **MemoryCeiling**: no. Nothing is kept there, so the number would be
-///   lost at the next start, and the ceiling is the browser's fixed top,
-///   four gibibytes (`app/ceiling.rs`).
+///   (`docs/WEB.md`).
+/// - **MemoryCeiling**: yes. It comes as high as it goes there, the four
+///   gibibytes a page can hold, and is set lower as on the desktop
+///   (`app/ceiling.rs`).
 /// - **Autosave**: no. There is no crash net there (`paths.rs` gives no
 ///   folders).
-/// - **Navigation**: yes. The view is turned and zoomed there as here; as
-///   the interface's size, it lasts the session.
+/// - **Navigation**: yes. The view is turned and zoomed there as here.
 /// - **SlicerAndPrinter** and **SyncFilaments**: no. A browser can start no
-///   slicer and reach no printer (`printer.rs`'s `query` refuses there), and
-///   where they are is not kept.
+///   slicer and reach no printer (`printer.rs`'s `query` refuses there).
 /// - **FilamentSlots**: yes. What the slots hold is written into a 3MF
 ///   (`Palette::as_filaments`, `app/document_io.rs`), which the browser
 ///   exports as a download; Enter cannot keep them there.
 pub(super) fn drawn(control: Control, browser: bool) -> bool {
     match control {
-        Control::InterfaceSize | Control::Navigation | Control::FilamentSlots => true,
+        Control::InterfaceSize
+        | Control::WelcomeOnStartup
+        | Control::MemoryCeiling
+        | Control::Navigation
+        | Control::FilamentSlots => true,
         Control::Pen
         | Control::TabletButtons
         | Control::SpaceMouse
         | Control::CheckForUpdates
         | Control::Snip
-        | Control::WelcomeOnStartup
         | Control::WorkerThreads
-        | Control::MemoryCeiling
         | Control::Autosave
         | Control::SlicerAndPrinter
         | Control::SyncFilaments => !browser,
@@ -140,7 +137,8 @@ mod tests {
     use super::*;
 
     /// The desktop draws every control; the browser only the interface's
-    /// size, how the view is turned and zoomed, and the filament slots.
+    /// size, the welcome tick, the memory ceiling, how the view is turned and
+    /// zoomed, and the filament slots.
     #[test]
     fn the_browser_draws_only_what_does_something_there() {
         for control in Control::ALL {
@@ -149,7 +147,11 @@ mod tests {
                 drawn(control, true),
                 matches!(
                     control,
-                    Control::InterfaceSize | Control::Navigation | Control::FilamentSlots
+                    Control::InterfaceSize
+                        | Control::WelcomeOnStartup
+                        | Control::MemoryCeiling
+                        | Control::Navigation
+                        | Control::FilamentSlots
                 ),
                 "{control:?} in the browser"
             );

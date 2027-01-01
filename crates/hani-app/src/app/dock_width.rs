@@ -45,8 +45,7 @@
 //! A setting, written when the handle is let go at a width it was not
 //! taken up at, when it is put back, and when the window is closed with it
 //! held at a width it was not taken up at (`app/flush.rs`). The handle is
-//! the setting's control. A browser keeps no settings file: there the width
-//! is as dragged until the page is left, and nothing is said of it.
+//! the setting's control.
 
 use iced::widget::{container, mouse_area, space};
 use iced::{Element, Length};

@@ -24,8 +24,8 @@
 //!   setting asked for; [`Settings::keep`] writes what is owed.
 //! - Where the files are is behind one seam ([`Backend`],
 //!   `settings/backend.rs`): the disk, through `files::write_replacing`,
-//!   and memory, for a test and, until issue 453 gives it a backend of its
-//!   own, for the browser. The store knows no platform:
+//!   the storage of the page in a browser, and memory for a test. The
+//!   store knows no platform:
 //!   [`backend::of`] is the one place that does.
 //!
 //! **The one rule for a write: it changes the lines of the keys this run
@@ -105,7 +105,7 @@ mod registry;
 mod value;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -253,7 +253,11 @@ impl Settings {
                     said.push(format!("settings not read: {}", unplaced(file.name)));
                 }
                 Found::Unread(why) => {
-                    said.push(format!("settings not read: {why}"));
+                    let why = format!("settings not read: {why}");
+                    // Once, where it is so of every file.
+                    if !said.contains(&why) {
+                        said.push(why);
+                    }
                 }
                 Found::Text(_) | Found::Nothing => {}
             }
@@ -327,9 +331,10 @@ impl Settings {
     }
 
     /// What is so of each file that could not be kept, in words for the
-    /// status bar: from a write of it that fails to one that is kept.
+    /// status bar: from a write of it that fails to one that is kept. What
+    /// is so of several at once is said once.
     pub fn unkept(&self) -> impl Iterator<Item = &str> {
-        self.unkept.values().map(String::as_str)
+        self.unkept.values().map(String::as_str).collect::<BTreeSet<_>>().into_iter()
     }
 
     /// What there is to say of the files since this was last asked.

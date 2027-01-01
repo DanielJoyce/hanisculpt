@@ -8,7 +8,7 @@
 //! ceiling at the shipped one. A refusal says both numbers, writes nothing
 //! and makes no undo entry.
 
-use super::ceiling::{FLOOR, SHIPPED, bytes, machine};
+use super::ceiling::{FLOOR, SHIPPED, bytes, machine, most, or_raised};
 use super::*;
 use crate::app::test_support::*;
 use crate::message::{PointerButton, PointerEvent};
@@ -69,6 +69,14 @@ fn kept(app: &Hani) -> Kept {
         revision: app.history.revision(),
         charged: charged(app),
     }
+}
+
+/// A person is sent to Preferences only where the ceiling can go higher: not
+/// where it stands at the most, as a browser's does until it is set lower.
+#[test]
+fn raising_the_ceiling_is_offered_only_below_the_most_it_can_be() {
+    assert_eq!(or_raised(most() - 1), " or the ceiling raised in Preferences");
+    assert_eq!(or_raised(most()), "");
 }
 
 /// Send `messages` to `app` held to a ceiling of what it is charged, and

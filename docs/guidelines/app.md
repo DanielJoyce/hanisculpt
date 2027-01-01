@@ -21,7 +21,7 @@ paths:
 - **Long work goes beside the window by one door,** `begin_long_work` (`app/long_work.rs`): one at a time, on its own pool, meshed there; its loops ask `Progress` whether to end; a browser's at the next message; landed with no body in hand, card or bench up; an export always. No feature has its own thread; a model made ready has `beside_the_window`.
 - **What is made once and kept is a `Cache`** (`app/cache.rs`), bounded: on `Hani`, or a static without one.
 - **`outside.rs` starts programs and makes dialogs,** `links.rs` opens links; no test may.
-- **The browser is the same code.** Differences have a seam (`web.rs`, `files.rs`, `paths.rs`, `app/clock.rs`, `app/in_browser.rs`), no new `cfg` in a feature. There `paths.rs` gives `None` and only saved sculpts are kept (`docs/WEB.md`).
+- **The browser is the same code.** Differences have a seam (`web.rs`, `files.rs`, `paths.rs`, `app/clock.rs`, `app/in_browser.rs`), no new `cfg` in a feature. There `paths.rs` gives `None`; sculpts and settings are kept (`docs/WEB.md`).
 - **The document is lent between updates** to the panic hook, for a lost card (`app/lost_card.rs`). Sharing its `Arc` panics.
 - **One SHA-256,** `sha256.rs`.
 - **One writer replaces a file:** `files::Replacement`, fronts `replace`, `write_replacing`. Links followed, not by the updater or the crash net; mode kept; read-only refused; old parts swept.

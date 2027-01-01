@@ -67,10 +67,9 @@
 //! becomes an undo entry of the next document. A close pays the same way,
 //! before it asks.
 //!
-//! **In the browser** nothing is kept but saved sculpts: every directory is
-//! `None` (`paths.rs`), so the flush pays the releases and writes no file;
-//! the settings store there is over memory, and a write of it is kept for
-//! as long as the page is.
+//! **In the browser** the settings store is over the page's storage
+//! (`settings/backend.rs`), and what has a file of its own is not kept: every
+//! directory is `None` (`paths.rs`).
 //! **A page that is hidden** may never be shown again, and is given no frames
 //! while it is not: what a stroke still owes would be laid in none, and the
 //! document marked unsaved only at the stroke's end. So it pays what a close

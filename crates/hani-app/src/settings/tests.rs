@@ -21,6 +21,8 @@ use super::backend::Memory;
 use super::registry::{SETTINGS, every};
 use super::*;
 
+pub(crate) mod in_page;
+
 /// A backend that counts its writes, and can be told to refuse them or to
 /// find its files unreadable.
 #[derive(Default)]

@@ -23,7 +23,7 @@
 //!
 //! A falloff and a strength are shares and stay whatever comes. A size is in
 //! millimetres and right for the sculpt it was set on, so the sizes are kept
-//! with that sculpt's file, and what is put in place of the document
+//! with that sculpt's file, or its name in the browser, and what is put in place of the document
 //! ([`Comes`]) decides ([`Hani::sizes_for`]):
 //!
 //! - **the sculpt that is open**, opened again: they stay as they are;
@@ -31,9 +31,8 @@
 //!   start: they are as they were left. What was set meanwhile was set on the
 //!   ball the application starts with. A sculpt opened again after an update
 //!   is one of these;
-//! - **anything else** (another file, a new sculpt, a mesh, a sculpt of the
-//!   browser's shelf, which is in no file, and a crash net, which does not say
-//!   what it is a net of): they start afresh, as they have since issue 579.
+//! - **anything else** (another sculpt, a new one, a mesh, and a crash net,
+//!   which does not say what it is a net of): they start afresh, as they have since issue 579.
 //!
 //! Where the tool in hand has a size of its own by that, it is the one in
 //! hand; and where not, the one the file keeps with its view is
@@ -68,6 +67,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::plain::Plain;
+use super::written::Home;
 use super::{Hani, Own, Owner, Sizes};
 use crate::app::BrushMessage;
 use crate::message::Message;
@@ -97,8 +97,9 @@ pub(super) enum BetweenRuns {
 pub(in crate::app) enum Comes<'a> {
     /// The sculpt in this file.
     Opened(&'a Path),
-    /// A sculpt in no file: a new one, a mesh, one the browser keeps, a crash
-    /// net.
+    /// The sculpt the browser keeps under this name.
+    Fetched(&'a str),
+    /// A sculpt kept nowhere: a new one, a mesh, a crash net.
     Another,
 }
 
@@ -211,26 +212,29 @@ impl Hani {
         self.owned.between = BetweenRuns::AsLeft(sizes);
     }
 
-    /// The file of the document the sizes are of, where the workbench has set
-    /// it aside too.
-    fn sizes_are_of(&self) -> Option<PathBuf> {
-        self.document_path().map(whole)
+    /// The home of the document the sizes are of, where the workbench has set
+    /// it aside too. It has one at most: a save in the browser lets go of the
+    /// file it was picked from (`a_save_is_down`).
+    fn sizes_are_of(&self) -> Option<Home> {
+        let shelved = self.shelf.kept.as_ref().map(|kept| Home::Shelf(kept.name.clone()));
+        shelved.or_else(|| self.document_path().map(|path| Home::File(whole(path))))
     }
 
     /// What the sizes will be over what `comes`: asked before the document in
     /// place is let go.
     pub(in crate::app) fn sizes_for(&self, comes: Comes<'_>) -> SizesFor {
-        let opened = match comes {
-            Comes::Opened(path) => path,
-            Comes::Another => return SizesFor::Afresh,
+        let is_it = |sculpt: &Home| match (sculpt, comes) {
+            (Home::File(path), Comes::Opened(opened)) => one_file(path, opened),
+            (Home::Shelf(name), Comes::Fetched(fetched)) => name == fetched,
+            (_, Comes::Another)
+            | (Home::File(_), Comes::Fetched(_))
+            | (Home::Shelf(_), Comes::Opened(_)) => false,
         };
-        if self.sizes_are_of().is_some_and(|open| one_file(&open, opened)) {
+        if self.sizes_are_of().is_some_and(|open| is_it(&open)) {
             return SizesFor::Same;
         }
         match &self.owned.between {
-            BetweenRuns::AsLeft(left)
-                if left.sculpt().is_some_and(|sculpt| one_file(sculpt, opened)) =>
-            {
+            BetweenRuns::AsLeft(left) if left.sculpt().is_some_and(is_it) => {
                 SizesFor::AsLeft(left.clone())
             }
             _ => SizesFor::Afresh,
@@ -337,7 +341,7 @@ impl Hani {
 
     /// The same of the one row of the sizes: set where a tool's is other than
     /// it was, where the document has just been put in place, and where it is
-    /// in another file than the row says, saved there since. Else a tool that
+    /// kept elsewhere than the row says, saved there since. Else a tool that
     /// has no place in it is offered one, if the row is of this document.
     fn set_the_sizes(&mut self) -> bool {
         let here = self.sizes_are_of();
@@ -349,8 +353,7 @@ impl Hani {
             BetweenRuns::AsLeft(left) => (left.strangers(), false),
             BetweenRuns::Here { strangers, to_write } => (strangers.clone(), *to_write),
         };
-        let elsewhere =
-            here.is_some() && here.as_deref() != self.settings.get(&TOOL_SIZES).sculpt();
+        let elsewhere = here.is_some() && here.as_ref() != self.settings.get(&TOOL_SIZES).sculpt();
         let set = to_write
             || elsewhere
             || self.settings.is_owed(&TOOL_SIZES)
@@ -366,7 +369,7 @@ impl Hani {
             of.insert(plain.owner.name().to_string(), plain.given.radius);
             plain.placed = true;
         }
-        let of = Sizes::on(here.as_deref(), of);
+        let of = Sizes::on(here, of);
         if !set {
             let now = |lines: &Lines<'_>| lines.get(&TOOL_SIZES);
             self.settings.offer(&TOOL_SIZES, move |lines| now(lines).and_the_places_of(&of));
