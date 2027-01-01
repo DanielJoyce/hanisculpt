@@ -113,11 +113,13 @@ pub fn open(path: &Path) -> std::io::Result<(Box<dyn Read>, Option<u64>)> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let file = std::fs::File::open(path)?;
-        let data = file.metadata()?;
-        if data.is_dir() {
+        // Asked first: Windows will not open a folder, and says only that it
+        // is not allowed.
+        if path.is_dir() {
             return Err(std::io::ErrorKind::IsADirectory.into());
         }
+        let file = std::fs::File::open(path)?;
+        let data = file.metadata()?;
         let length = data.is_file().then_some(data.len());
         Ok((Box::new(std::io::BufReader::new(file)), length))
     }
@@ -859,12 +861,17 @@ pub(crate) mod tests {
         }
     }
 
+    /// As it is shown where a path's separator is a slash.
+    fn with_slashes(shown: &str) -> String {
+        shown.replace(std::path::MAIN_SEPARATOR, "/")
+    }
+
     /// A path too long for a status line keeps its file's name whole and
     /// lets the start of its folders go; a name too long by itself is
     /// shortened as a name is, with no folder.
     #[test]
     fn a_path_shown_keeps_its_name_whole() {
-        let path = |text: &str| shown_path(std::path::Path::new(text));
+        let path = |text: &str| with_slashes(&shown_path(Path::new(text)));
         let folders = "/home/someone/Documents/projects/2026/clients/sculpts/winter";
         assert_eq!(path("/home/u/moon.png"), "/home/u/moon.png");
         assert_eq!(
@@ -1046,10 +1053,10 @@ pub(crate) mod tests {
     #[test]
     fn a_folder_is_shown_by_its_end() {
         let folder = format!("/home/someone/{}/models", "deep/".repeat(20));
-        let shown = shown_path(Path::new(&folder));
+        let shown = with_slashes(&shown_path(Path::new(&folder)));
         assert!(shown.starts_with('…') && shown.ends_with("/deep/models"), "{shown}");
-        assert_eq!(shown_path(Path::new(&format!("{folder}/"))), shown);
-        let narrow = shown_path_within(Path::new(&folder), 20);
+        assert_eq!(with_slashes(&shown_path(Path::new(&format!("{folder}/")))), shown);
+        let narrow = with_slashes(&shown_path_within(Path::new(&folder), 20));
         assert_eq!((narrow.chars().count(), narrow.ends_with("/deep/models")), (20, true));
         assert_eq!(shown_within("a-long-name-of-a-model.hani", 11), "a-lon….hani");
     }
