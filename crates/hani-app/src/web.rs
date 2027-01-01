@@ -10,6 +10,9 @@
 //! a reader that asked a picked file for its path would not build for the
 //! browser. See `docs/WEB.md`.
 
+#[cfg(target_arch = "wasm32")]
+use crate::settings::backend::NotInPage;
+
 /// Send a panic's message to the browser's console. Natively nothing: the
 /// default hook already prints it.
 pub fn console_panics() {
@@ -157,6 +160,40 @@ pub async fn forget(name: String) -> Result<(), String> {
     }
 }
 
+/// The page's `localStorage`, which the settings are kept in
+/// (`settings/backend.rs`): a few megabytes of text, read and written at
+/// once, where IndexedDB answers later and holds the sculpts. It is the
+/// site's, so the names there begin with the application's.
+#[cfg(target_arch = "wasm32")]
+pub struct LocalStorage;
+
+#[cfg(target_arch = "wasm32")]
+impl crate::settings::backend::PageStorage for LocalStorage {
+    fn text(&self, name: &str) -> Result<Option<String>, NotInPage> {
+        glue::hani_kept_get(name).map_err(not_in_page)
+    }
+
+    fn put(&self, name: &str, text: &str) -> Result<(), NotInPage> {
+        glue::hani_kept_put(name, text).map_err(not_in_page)
+    }
+
+    fn remove(&self, name: &str) -> Result<(), NotInPage> {
+        glue::hani_kept_remove(name).map_err(not_in_page)
+    }
+}
+
+/// Which refusal `error` is, by the name the standard gives it. Under any
+/// other it is said in the browser's words.
+#[cfg(target_arch = "wasm32")]
+fn not_in_page(error: wasm_bindgen::JsValue) -> NotInPage {
+    let name = js_sys::Reflect::get(&error, &wasm_bindgen::JsValue::from_str("name"));
+    match name.ok().and_then(|name| name.as_string()).as_deref() {
+        Some("SecurityError") => NotInPage::ShutOff,
+        Some("QuotaExceededError") => NotInPage::NoRoom,
+        _ => NotInPage::Other(said(error)),
+    }
+}
+
 /// Ask the browser to warn before the page is left, or stop asking. On
 /// while there is work not saved. Natively nothing: the application asks
 /// itself.
@@ -297,8 +334,8 @@ pub(crate) fn said(error: wasm_bindgen::JsValue) -> String {
         .unwrap_or_else(|| "the browser refused".to_string())
 }
 
-/// The browser's side, `web.js`: a download, and IndexedDB, which keeps bytes of any
-/// size where `localStorage` keeps a few megabytes of text. Two object
+/// The browser's side, `web.js`: a download, the settings' texts, and
+/// IndexedDB, which keeps bytes of any size. Two object
 /// stores, so that listing the sculpts reads their names and not their
 /// bytes. Compiled into the module, so the page needs nothing of its own.
 #[cfg(target_arch = "wasm32")]
@@ -317,6 +354,12 @@ mod glue {
         pub fn hani_store_get(name: &str) -> js_sys::Promise;
         pub fn hani_store_delete(name: &str) -> js_sys::Promise;
         pub fn hani_store_list() -> js_sys::Promise;
+        #[wasm_bindgen(catch)]
+        pub fn hani_kept_get(name: &str) -> Result<Option<String>, JsValue>;
+        #[wasm_bindgen(catch)]
+        pub fn hani_kept_put(name: &str, text: &str) -> Result<(), JsValue>;
+        #[wasm_bindgen(catch)]
+        pub fn hani_kept_remove(name: &str) -> Result<(), JsValue>;
         pub fn hani_download(name: &str, bytes: &[u8]);
         pub fn hani_warn_on_leaving(warn: bool);
         pub fn hani_open_tab(link: &str);

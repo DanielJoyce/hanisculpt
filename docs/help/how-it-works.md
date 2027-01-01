@@ -210,7 +210,7 @@ pictures. It does not hold the undo history, which ends with the session.
 ## In a browser
 
 The same program also builds for the web and runs on WebGPU, on one core.
-There a browser has no folders to write in, so **Save** keeps the sculpt inside
-the browser, *Sculpts in this browser* lists what it keeps, and *Save to
-computer* and every export download a file. **Open** and **Import** take a file
-from the computer as on the desktop.
+There a browser has no folders to write in, so the settings are kept inside the
+browser, and so is a sculpt you **Save**: *Sculpts in this browser* lists those,
+and *Save to computer* and every export download a file. **Open** and **Import**
+take a file from the computer as on the desktop.

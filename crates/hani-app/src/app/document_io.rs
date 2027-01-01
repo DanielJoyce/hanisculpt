@@ -812,7 +812,7 @@ impl Hani {
                 crate::files::shown_path(&imported.source),
                 Gigabytes::rounded_up(bytes as f64),
                 Gigabytes(self.ceiling as f64),
-                super::ceiling::OR_RAISED,
+                super::ceiling::or_raised(self.ceiling),
             )
         })
     }

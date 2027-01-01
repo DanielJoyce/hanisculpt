@@ -59,6 +59,8 @@ pub use lock::{Lock, NotLocked};
 pub use place::Place;
 #[cfg(test)]
 pub use place::silent::Silent;
+#[cfg(any(test, target_arch = "wasm32"))]
+pub use replacing::aside_names;
 pub use replacing::{
     ASIDE_NAMES, Became, Finished, Links, PutDown, Ready, Replacement, STALE, SetAside, Turn, keep,
     moved, not_kept, put_over_own, replace, same_file, set_aside, set_aside_numbered, sweep,

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 name: Store in a browser
 
-# What keeps sculpts in the browser, in a browser (issue 732): the script the
-# application is built with, against Chrome's own IndexedDB. Only where it, what
-# calls it or the test changed. The runner's image has Chrome, so nothing is
+# What keeps sculpts and settings in the browser, in a browser (issue 732): the
+# script the application is built with, against Chrome's own storage. Only where
+# it, what calls it or the test changed. The runner's image has Chrome, so nothing is
 # installed or built, and the test fails if it is ever gone.
 on:
   push:

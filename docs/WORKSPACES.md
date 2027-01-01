@@ -142,11 +142,11 @@ runs, and not in a file.
 | PEN | what the pen reads, *Pressure*, *Curve*, *Tilt steers stroke*, and *reset* for the hardest press | not in the browser |
 | TABLET BUTTONS | what each of the pen's buttons and the tablet's does; a button pressed lights its row | not in the browser |
 | SPACEMOUSE | the device, each axis's speed and direction, *Invert all*, *Reset*, *Mode*, *Deadzone*, *Still after*, the buttons | not in the browser |
+| NAVIGATION | how fast a drag turns the view and the wheel zooms it, and which way | always |
 | INTERFACE SIZE | *Size*, *Apply*, *Reset to auto*, and a preview | always |
-| THIS APPLICATION | *Check for updates*, with *Offer it again* while a build is skipped; *Welcome screen on startup*; *Worker threads* and *Measure* | not in the browser |
+| THIS APPLICATION | *Check for updates*, with *Offer it again* while a build is skipped; *Welcome screen on startup*; *Worker threads* and *Measure*; *Memory ceiling*; the autosave's two times | in the browser *Welcome screen on startup* and *Memory ceiling* alone |
 
-So in the browser Preferences is INTERFACE SIZE alone. Why each is left
-out there is in `app/in_browser.rs`, one function, and in
+Why each is left out of the browser is in `app/in_browser.rs`, one function, and in
 [`WEB.md`](WEB.md).
 
 ### Settings kept in a file, and their controls

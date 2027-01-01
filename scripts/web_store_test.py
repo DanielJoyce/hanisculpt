@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The browser's store of sculpts, tested in a browser (issue 732).
+"""The browser's stores of sculpts and of settings, tested in a browser (issue 732).
 
     scripts/web_store_test.py [web.js]
 
 Runs `crates/hani-app/src/web.js`, the very file the application is built
-with, against a real IndexedDB: the cases are in `scripts/web_store_test.js`.
+with, against a real IndexedDB and `localStorage`: the cases are in `scripts/web_store_test.js`.
 Another file given is tested in its place, which is how a case is seen to
 fail.
 
