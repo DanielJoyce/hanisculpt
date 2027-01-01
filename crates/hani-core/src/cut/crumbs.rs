@@ -44,6 +44,15 @@
 //! split along the mask takes nothing away, and there a crumb is a speck of
 //! mask, so it goes to the body round it ([`give`]), whatever it was cut from
 //! and whatever protects it: the mask is what divides them.
+//!
+//! # In the bake of a combining folder
+//!
+//! Its *Cut* and *Keep* rows are cuts, and an *Add* is none
+//! (`Document::bake_boolean`). What they leave is looked for when every row is in,
+//! as an *Add* after a cut may join what the cut left small; and a piece with a
+//! voxel of a row added after the cut is not what the cut left, though it lie in
+//! what the cut left, or where that or a later cut took it away
+//! ([`Before::Rows`]).
 
 use glam::IVec3;
 use rayon::prelude::*;
@@ -74,7 +83,7 @@ const SMALL_VOXELS: u64 = 8 * CRUMB_VOXELS;
 
 /// What a body held before the cut.
 #[derive(Clone, Copy)]
-pub(super) enum Before<'a> {
+pub(crate) enum Before<'a> {
     /// What the open stroke found.
     Stroke,
     /// What this body holds, which it was cut from, and the keys put in it and
@@ -82,13 +91,16 @@ pub(super) enum Before<'a> {
     Body(&'a Volume, &'a [Key]),
     /// What this body holds, which it is one half of, split along the mask.
     Masked(&'a Volume),
+    /// What the rows of a combining folder came to before a run of them cut or
+    /// kept, in the open stroke of its bake, and the rows added since.
+    Rows { was: &'a Volume, added: &'a [Volume] },
 }
 
 impl Before<'_> {
     /// The mask that keeps a crumb where it is.
     fn mask<'b>(&'b self, volume: &'b Volume) -> Option<&'b MaskField> {
         let mask = match self {
-            Before::Stroke => volume.mask(),
+            Before::Stroke | Before::Rows { .. } => volume.mask(),
             Before::Body(body, _) => body.mask(),
             Before::Masked(_) => return None,
         };
@@ -99,7 +111,7 @@ impl Before<'_> {
     fn keys(&self) -> &[Key] {
         match self {
             Before::Body(_, keys) => keys,
-            Before::Stroke | Before::Masked(_) => &[],
+            Before::Stroke | Before::Masked(_) | Before::Rows { .. } => &[],
         }
     }
 
@@ -107,7 +119,7 @@ impl Before<'_> {
     /// no crumb of.
     fn too_small(&self, now: u64) -> u64 {
         match self {
-            Before::Stroke | Before::Body(..) => SMALL_VOXELS,
+            Before::Stroke | Before::Body(..) | Before::Rows { .. } => SMALL_VOXELS,
             // Nothing is lost. All of a piece that was loose before is no
             // speck of the mask, and what is less than all of one is.
             Before::Masked(_) => now,
@@ -118,13 +130,15 @@ impl Before<'_> {
         match self {
             Before::Stroke => volume.brick_before_stroke(coord),
             Before::Body(body, _) | Before::Masked(body) => body.brick(coord),
+            Before::Rows { was, .. } => was.brick(coord),
         }
     }
 
     /// The bricks the cut changed, those it emptied with them.
     fn changed(&self, volume: &Volume) -> Vec<BrickCoord> {
         match self {
-            Before::Stroke => volume.stroke_bricks(),
+            // All of the bake's: what one row left, another may have cut again.
+            Before::Stroke | Before::Rows { .. } => volume.stroke_bricks(),
             Before::Body(body, _) | Before::Masked(body) => (body.brick_coords())
                 .chain(volume.brick_coords().filter(|coord| body.brick(*coord).is_none()))
                 .filter(|coord| !Brick::is_the_very(body.brick(*coord), volume.brick(*coord)))
@@ -134,7 +148,7 @@ impl Before<'_> {
 }
 
 /// Some of the voxels of a body, by brick.
-pub(super) type Voxels = FxHashMap<BrickCoord, Lines>;
+pub(crate) type Voxels = FxHashMap<BrickCoord, Lines>;
 
 /// Take the crumbs a cut left off `volume`, which held `before` until then,
 /// each with the band round it that no solid that stays is in reach of. What
@@ -146,7 +160,7 @@ pub(super) type Voxels = FxHashMap<BrickCoord, Lines>;
 ///
 /// `told` is the cut's. Its steps are all the cut's own and none is told here,
 /// but a stop is heard, and nothing is taken then.
-pub(super) fn drop_crumbs(volume: &mut Volume, before: Before<'_>, told: Told<'_>) -> Voxels {
+pub(crate) fn drop_crumbs(volume: &mut Volume, before: Before<'_>, told: Told<'_>) -> Voxels {
     let told = told.map(|(steps, _)| (steps, 0));
     let Some(crumbs) = crumbs_of(volume, before, told).filter(|crumbs| !crumbs.is_empty()) else {
         return Voxels::default();
@@ -275,6 +289,17 @@ fn crumbs_of(volume: &Volume, before: Before<'_>, told: Told<'_>) -> Option<Voxe
             let slab = mask.slab(*coord);
             for (piece, index) in voxels {
                 if masked(mask.resolve(slab.byte_at(*index))) {
+                    crumbs.remove(piece);
+                }
+            }
+        }
+    }
+    if let Before::Rows { added, .. } = before {
+        for Found { coord, voxels } in &found {
+            let added: Vec<Lines> = added.iter().map(|row| solid(row.brick(*coord))).collect();
+            for (piece, index) in voxels {
+                let (line, x) = (index / BRICK_DIM, index % BRICK_DIM);
+                if added.iter().any(|lines| lines[line] >> x & 1 == 1) {
                     crumbs.remove(piece);
                 }
             }
@@ -459,7 +484,7 @@ mod tests {
     use crate::progress::{Progress, Steps};
     use crate::sever::Disc;
     use crate::sweep::{Cutter, Frame, Projection, Side, Sweep};
-    use crate::testing::{Block, assert_same_bits, body_of, solid_voxels};
+    use crate::testing::{Block, assert_same_bits, body_of, pieces_of, solid_voxels};
 
     /// The planes that take a box, and it alone.
     fn taking((first, past): Block) -> [ClipPlane; 6] {
@@ -473,34 +498,6 @@ mod tests {
             plane(past, Vec3::NEG_Y),
             plane(past, Vec3::NEG_Z),
         ]
-    }
-
-    /// The pieces of a body, largest first: found a voxel at a time, by
-    /// nothing the walk under test has.
-    fn pieces_of(volume: &Volume) -> Vec<FxHashSet<IVec3>> {
-        let mut left: FxHashSet<IVec3> = (volume.brick_coords())
-            .flat_map(|coord| {
-                (0..BRICK_DIM.pow(3) as i32).map(move |index| {
-                    let dim = BRICK_DIM as i32;
-                    coord.origin() + IVec3::new(index % dim, index / dim % dim, index / dim / dim)
-                })
-            })
-            .filter(|voxel| volume.sample_voxel(*voxel) < 0.0)
-            .collect();
-        let mut pieces = Vec::new();
-        while let Some(voxel) = left.iter().next().copied() {
-            left.remove(&voxel);
-            let (mut piece, mut waiting) = (FxHashSet::default(), vec![voxel]);
-            while let Some(voxel) = waiting.pop() {
-                piece.insert(voxel);
-                waiting.extend(
-                    DIRECTIONS.map(|step| voxel + step).iter().filter(|at| left.remove(*at)),
-                );
-            }
-            pieces.push(piece);
-        }
-        pieces.sort_by_key(|piece| std::cmp::Reverse(piece.len()));
-        pieces
     }
 
     fn sizes_of(volume: &Volume) -> Vec<usize> {

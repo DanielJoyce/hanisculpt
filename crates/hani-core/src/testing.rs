@@ -529,6 +529,47 @@ pub(crate) fn body_of(blocks: &[Block]) -> Volume {
     volume
 }
 
+/// The pieces of a body, largest first: found a voxel at a time, by
+/// nothing that the walks under test have.
+#[cfg(test)]
+pub(crate) fn pieces_of(volume: &Volume) -> Vec<rustc_hash::FxHashSet<IVec3>> {
+    in_pieces(
+        (volume.brick_coords())
+            .flat_map(|coord| {
+                (0..crate::brick::BRICK_DIM.pow(3) as i32).map(move |index| {
+                    let dim = crate::brick::BRICK_DIM as i32;
+                    coord.origin() + IVec3::new(index % dim, index / dim % dim, index / dim / dim)
+                })
+            })
+            .filter(|voxel| volume.sample_voxel(*voxel) < 0.0)
+            .collect(),
+    )
+}
+
+/// The pieces that voxels lie in, joined through faces, largest first.
+#[cfg(test)]
+pub(crate) fn in_pieces(
+    mut left: rustc_hash::FxHashSet<IVec3>,
+) -> Vec<rustc_hash::FxHashSet<IVec3>> {
+    let mut pieces = Vec::new();
+    while let Some(voxel) = left.iter().next().copied() {
+        left.remove(&voxel);
+        let (mut piece, mut waiting) = (rustc_hash::FxHashSet::default(), vec![voxel]);
+        while let Some(voxel) = waiting.pop() {
+            piece.insert(voxel);
+            waiting.extend(
+                crate::cavity::DIRECTIONS
+                    .map(|step| voxel + step)
+                    .iter()
+                    .filter(|at| left.remove(*at)),
+            );
+        }
+        pieces.push(piece);
+    }
+    pieces.sort_by_key(|piece| std::cmp::Reverse(piece.len()));
+    pieces
+}
+
 /// Mask every voxel of `volume` whose world position `keep` accepts.
 pub fn mask_where(volume: &mut Volume, keep: impl Fn(Vec3) -> bool + Sync) {
     let coords: Vec<BrickCoord> = volume.brick_coords().collect();
