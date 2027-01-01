@@ -28,4 +28,4 @@ paths:
 - **An action warps where it reads or blends toward a legal distance;** nothing amplifies a difference from a local average. A weight stays in 0..=1, a stamp moves at most `MAX_STAMP_VOXELS`, and a read past the radius is declared in `read_reach`, since a read outside the snapshot clamps silently.
 - **`BrushKind::ALL` is appended to and never reordered:** the digit keys index it.
 - **What holds the paths equal is tests to the bit:** `one_action_is_the_classic_brush_of_that_name` (`brush/compound.rs`) and the runs of `brush/runs.rs` held to the closure. A bit's change says why.
-- **Cost:** `benches/operations.rs` (a new action is a case there) or `what_a_stroke_costs`.
+- **Cost:** `benches/operations.rs` (a new action: a case) or `what_a_stroke_costs`.
