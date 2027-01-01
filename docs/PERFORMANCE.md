@@ -96,6 +96,59 @@ A ring drawn on the ball the application opens with, and on the same ball at a
 quarter of the voxel size (4610 dense bricks), through the application's own
 pointer path. No renderer is involved, so the upload and draw rows are empty.
 
+### What a brush is made of
+
+```bash
+cargo bench -p hani-core --features test-support --bench operations
+cargo bench -p hani-core --features test-support --bench operations -- action/smooth
+cargo nextest run -p hani-core every_operation_counts
+```
+
+`benches/operations.rs`, asked for on 2027-01-01 (issue 934): each of the
+simple operations by itself, on a small sample, in the library. **Begin here**
+when something is slow, and run it after a change to a door that operations
+share. A name is `group/what/sample/size`, and a part of one picks the cases:
+
+| Group | What is in it |
+|---|---|
+| `step/` | what every stamp goes through: choosing bricks, the copy it reads from, the write, the record for undo, that put back, the meshes |
+| `action/` | each action a brush is mixed from, alone in the one kernel: push, inflate, pinch, gather, smooth, level, fill, cut |
+| `stack/` | paint carried after the shape, the shape read for the films, the layers put together |
+| `paint/`, `mask/` | each way paint and mask are laid |
+| `brush/` | the brushes that are more than one action, or that lay another way |
+| `read/` | a ray to the surface, a value and a gradient between voxels |
+| `join/`, `cut/` | shapes, cables and maps joined on; planes and outlines cut |
+| `body/` | what is done to a whole body, and to a copy of one |
+
+The samples are a ball, a bumpy block and a thin plate, bare, painted or with
+six layers of paint (`testing/operations/samples.rs`). Sizes are a brush's
+radius in voxels: 12, 48 and 100, which are 3, 12 and 25 mm at a quarter of a
+millimetre.
+
+To compare two states of the code, keep the first under a name:
+
+```bash
+cargo bench -p hani-core --features test-support --bench operations -- --save-baseline before
+cargo bench -p hani-core --features test-support --bench operations -- --baseline before
+```
+
+A case takes about a quarter of a second (measured on three of them), ten runs
+of it. So it finds what has doubled and not what has moved by a few percent.
+
+**What does not hang on the machine is a test.** The same cases are run once
+each by `every_operation_counts_what_is_written_down`: voxels visited, bytes
+copied, bricks marked and relief read are held to
+`testing/operations/counts.txt`, to one percent, up and down. A change that
+means to alter them writes the file anew, and its review reads the difference:
+
+```bash
+HANI_WRITE_COUNTS=1 cargo nextest run -p hani-core every_operation_counts
+```
+
+A new operation is a `Case::new` in the file of its group, and a line in that
+file. A whole stroke, with the frame around it, is still
+`what_a_stroke_costs`.
+
 ### The operations, side by side
 
 ```bash
