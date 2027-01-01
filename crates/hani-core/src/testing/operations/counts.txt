@@ -84,3 +84,17 @@ brush/picture/later/bare/48 614592 0 0 0 16 0
 brush/move/press/layered/48 0 0 0 28608420 0 0
 brush/move/drag/layered/48 136224 0 1088887 0 16 0
 brush/move/release/layered/48 0 0 1455511 3145728 16 0
+body/finer/ball/bare 1835008 0 0 5303052 0 0
+body/coarser/ball/bare 262144 0 0 8788000 0 0
+body/turn/ball/bare 190784 0 0 7976672 0 0
+body/turn/ball/painted 190784 0 127168 7976672 0 0
+body/deform/ball/bare 312832 0 0 0 0 0
+body/redistance/ball/bare 266348 0 0 4194304 0 0
+body/form/ball/bare 2441800 0 0 60892224 0 0
+body/bulk/ball/bare 2221568 0 0 4194304 0 0
+body/smooth/ball/bare 6019904 0 0 356069075 64 0
+body/shell/ball/bare 1048576 0 0 0 0 0
+body/revolve/vase 1835008 0 0 0 0 0
+body/coat/bumpy/painted 0 0 13107200 35651584 328 0
+body/copy/bumpy/layered 0 0 0 0 0 0
+body/first_write/bumpy/bare 13107200 0 0 35651584 328 0
