@@ -635,6 +635,13 @@ mod tests {
         );
     }
 
+    /// The number before a half is what adding a half itself would round up.
+    #[test]
+    fn the_number_before_a_half_is_rounded_to_nought() {
+        let almost = 0.5_f32.next_down();
+        assert_eq!(nearest(Vec3::new(almost, -almost, 0.5)), IVec3::new(0, 0, 1));
+    }
+
     proptest::proptest! {
         /// The quick rounding is the one it stands for.
         #[test]

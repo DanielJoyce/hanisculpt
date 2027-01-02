@@ -8740,9 +8740,23 @@ of the other two, which ran twice:
 | Inflate, 12 mm | 12416, 13865 | 11032, 11042 | 4245, 4255 |
 | its films hidden | 6090, 5985 | 10057, 9641 | 2798, 2921 |
 
-The longest search of a Clay strips stroke went from 315 to 366 ms to 43 to 45, and with its films hidden from 345 to 348 to 19 to 44. A
-small brush with its films hidden is still a little over `f49bbfca`: 115 to 124 ms
-a stroke and not 90 to 102.
+The longest search of a Clay strips stroke went from 315 to 366 ms to 43 to 45,
+and with its films hidden from 345 to 348 to 19 to 44. A small brush with its films
+hidden is still a little over `f49bbfca`: 115 to 124 ms a stroke and not 90 to 102.
+
+Smooth and Draw came out of those runs with longer whole frames than before, so the
+review of pull request 939 took the two searches by turns from one binary, the
+machine held, load 3.7 to 11.5. Medians, ms a stroke, the films showing:
+
+| | Pairs | Search before | After | Whole before | After | Whole shorter after |
+|---|---:|---:|---:|---:|---:|---:|
+| Smooth, 8.7 mm | 6 | 486 | 168 | 5860 | 5402 | 6 of 6 |
+| Draw, 3 mm | 6 | 365 | 259 | 1286 | 1340 | 2 of 6 |
+| again | 4 | 347 | 216 | 1256 | 1150 | 3 of 4 |
+| again | 14 | 371 | 246 | 1293 | 1276 | 8 of 14 |
+
+So Smooth is quicker, and Draw at 3 mm is the same as far as that can show: what its
+search saves goes again outside it, and why is not known.
 
 **Tried on the way:** leaving out what is out of reach in every brick, however few
 voxels ask, took Draw at 3 mm from about 235 to between 550 and 743 ms, as it reads up to 6,348 rows
