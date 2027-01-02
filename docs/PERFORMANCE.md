@@ -8694,6 +8694,81 @@ stamps of Draw and one search, medians of 40 by turns, load 1.5 to 2.7:
 So it is shared out from 27 bricks. Stopping at a surface turned away costs
 the search nothing that shows up to a radius of 12 voxels, and 1.1 to 1.3 ms, 1.2
 to 1.5 and 2.7 to 3.2 at 18, 24 and 48.
+That was one layer on a ball. On a painted model it doubled the search, which
+issue 935 mended:
+
+**The search for paint to carry asks less (issue 935).** Said by the maintainer:
+*"Larger brush sizes seemed to have gotten slower especially for large brushes."*
+Stopping at a surface turned away (`cb8dcb0b`) took the slope of the field, six
+reads, at each of the 14 steps of every search, in every layer again. Counted over
+one stroke on a painted model of 335 dense bricks, as it is:
+
+| | Inflate, 12 mm | Clay strips, 12 mm |
+|---|---:|---:|
+| Voxels new to the band | 30,501,894 | 1,498,502 |
+| Searches, one a layer | 66,822,474 | 7,792,517 |
+| That found paint | 17,672,257 | 509,572 |
+| Slopes read | 802,690,549 | 104,860,442 |
+| That stopped a search | 91,891 | 125,547 |
+
+So 74 and 93 searches in 100 found nothing and walked all 14 steps to say so, and
+one slope in about 8,700 and one in about 840 stopped a search. Now the paint is looked at
+first, and the slopes are read only as far as paint was found and once for all
+layers; the steps are worked out once a voxel; and where 1,024 voxels or more of a
+brick ask a layer, those with no paint within reach are left out, a row at a time.
+The paint is the same to the bit, by the tests that carry it a voxel at a time.
+
+`what_a_stroke_on_paint_costs`, ms over the whole stroke, 8 cores, the machine held
+for it, load 4.4 to 6.3. `f49bbfca` is from before the stop; it ran once with each
+of the other two, which ran twice:
+
+| Search for paint | `f49bbfca` | Before | After |
+|---|---:|---:|---:|
+| Clay strips, 12 mm | 544, 551 | 1072, 1007 | 107, 124 |
+| its films hidden | 470, 510 | 1086, 1104 | 69, 93 |
+| Inflate, 12 mm | 3893, 4260 | 7789, 7712 | 1304, 1310 |
+| its films hidden | 4057, 4016 | 7919, 7454 | 1190, 1350 |
+| Smooth, 8.7 mm | 239, 259 | 363, 361 | 146, 155 |
+| its films hidden | 202, 224 | 363, 363 | 137, 140 |
+| Draw, 3 mm | 145, 186 | 239, 235 | 162, 195 |
+| its films hidden | 102, 90 | 236, 224 | 115, 124 |
+
+| Whole frames | `f49bbfca` | Before | After |
+|---|---:|---:|---:|
+| Clay strips, 12 mm | 2900, 3460 | 2132, 2027 | 1253, 1319 |
+| its films hidden | 2525, 2805 | 1943, 2005 | 1001, 1058 |
+| Inflate, 12 mm | 12416, 13865 | 11032, 11042 | 4245, 4255 |
+| its films hidden | 6090, 5985 | 10057, 9641 | 2798, 2921 |
+
+The longest search of a Clay strips stroke went from 315 to 366 ms to 43 to 45,
+and with its films hidden from 345 to 348 to 19 to 44. A small brush with its films
+hidden is still a little over `f49bbfca`: 115 to 124 ms a stroke and not 90 to 102.
+
+Smooth and Draw came out of those runs with longer whole frames than before, so the
+review of pull request 939 took the two searches by turns from one binary, the
+machine held, load 3.7 to 11.5. Medians, ms a stroke, the films showing:
+
+| | Pairs | Search before | After | Whole before | After | Whole shorter after |
+|---|---:|---:|---:|---:|---:|---:|
+| Smooth, 8.7 mm | 6 | 486 | 168 | 5860 | 5402 | 6 of 6 |
+| Draw, 3 mm | 6 | 365 | 259 | 1286 | 1340 | 2 of 6 |
+| again | 4 | 347 | 216 | 1256 | 1150 | 3 of 4 |
+| again | 14 | 371 | 246 | 1293 | 1276 | 8 of 14 |
+
+So Smooth is quicker, and Draw at 3 mm is the same as far as that can show: what its
+search saves goes again outside it, and why is not known.
+
+**Tried on the way:** leaving out what is out of reach in every brick, however few
+voxels ask, took Draw at 3 mm from about 235 to between 550 and 743 ms, as it reads up to 6,348 rows
+of a layer. Never leaving it out took Inflate 2,006 to 2,065 ms. From 256, 1,024 and
+4,096 voxels the large brushes did not differ by more than they do from run to run,
+and Smooth was quickest from 1,024. Packing a row's bits eight voxels at a time
+gained nothing. Rounding a step to its voxel without a call is worth about a quarter
+of the search: Inflate took 1,589 to 1,740 ms with `round`, and 1,214 to 1,313
+without.
+
+`HANI_COST_BRUSHES="Clay strips:12,Inflate:12"` gives that measurement its brushes
+and their sizes in mm; left out, they are Draw and Smooth at 3.
 
 **A mirror's twin, and what it asks (issue 730).** Each read of the field under a
 twin went through a matrix, six a voxel for its slope, and before that a copy of
