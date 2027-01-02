@@ -19,7 +19,7 @@ stack/carry/painted/12 0 0 5291 524288 0 0
 stack/carry/painted/48 0 0 58842 2097152 0 0
 stack/carry/layered/12 0 0 31746 3145728 0 0
 stack/carry/layered/48 0 0 353052 12582912 0 0
-stack/carry/layered/100 0 0 1570020 47185920 0 0
+stack/carry/layered/100 0 0 1119732 34603008 0 0
 stack/shape/bare/12 0 0 0 0 0 12
 stack/together/layered/12 0 0 11250 524288 4 0
 stack/shape/bare/48 0 0 0 0 0 343
@@ -27,8 +27,8 @@ stack/together/layered/48 0 0 797149 2097152 32 0
 stack/together/layered/brick 0 0 11264 131072 9 0
 stack/together/finished/whole 0 0 28311552 0 864 0
 stack/after/layered/48 0 0 5398656 6695884 192 384
-stack/pooling/layered/whole 0 0 28311552 0 864 0
-stack/reach/layered/whole 0 0 28311552 0 864 864
+stack/pooling/layered/whole 0 0 17694720 0 540 0
+stack/reach/layered/whole 0 0 17694720 0 540 540
 read/ray/bumpy/576 0 0 0 0 0 0
 read/value/bumpy/27648 0 0 0 0 0 0
 read/gradient/bumpy/27648 0 0 0 0 0 0
@@ -74,7 +74,7 @@ mask/blur/bumpy/12 0 10981 0 340876 8 0
 mask/blur/bumpy/48 0 521837 0 5060844 64 0
 mask/raise/plate/48 0 288160 0 0 48 0
 paint/preview/bumpy/48 0 0 0 0 0 0
-paint/flatten/plate/all 0 0 0 0 576 0
+paint/flatten/bumpy/all 0 0 0 0 540 0
 paint/growth/bumpy/all 0 0 0 0 0 0
 mask/outline/bumpy/48 0 1572864 0 0 0 0
 mask/region/bumpy/48 0 1572864 0 0 96 0

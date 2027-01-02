@@ -193,12 +193,11 @@ fn preview(voxels: f32) -> Case {
     )
 }
 
-/// A stack made one layer, on the body with the least of it: all of it is put
-/// together, whatever its shape.
+/// A stack made one layer: all of it is put together.
 fn flatten() -> Case {
     Case::new(
-        "paint/flatten/plate/all",
-        || sample(Shape::Plate, Coat::Layered),
+        "paint/flatten/bumpy/all",
+        || sample(Shape::Bumpy, Coat::Layered),
         |volume| {
             volume.flatten_layers().expect("room for what is kept over it");
             volume.take_dirty(&mut Vec::new());

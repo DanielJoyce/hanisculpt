@@ -132,14 +132,20 @@ cargo bench -p hani-core --features test-support --bench operations -- --save-ba
 cargo bench -p hani-core --features test-support --bench operations -- --baseline before
 ```
 
-A case takes about a quarter of a second (measured on three of them), ten runs
-of it. So it finds what has doubled and not what has moved by a few percent.
+All of them took 92 s on GitHub's machine, ten runs of each and more of the
+short ones. So it finds what has doubled and not what has moved by a few percent,
+and on a machine with other work it can be a third out: two runs of `action/smooth`
+on the same code read 5.5, 14.4 and 37.6 ms and then 7.7, 9.7 and 24.3. Take a
+before and an after by turns, with nothing else running.
 
 **What does not hang on the machine is a test.** The same cases are run once
 each by `every_operation_counts_what_is_written_down`: voxels visited, bytes
 copied, bricks marked and relief read are held to
 `testing/operations/counts.txt`, to one percent, up and down. A change that
-means to alter them writes the file anew, and its review reads the difference:
+means to alter them writes the file anew, and its review reads the difference.
+What is worked out between the copy and the write is not counted (the search for
+paint to carry, a blur, the side of a model a mask is on, a mesh), and shows in the
+times alone:
 
 ```bash
 HANI_WRITE_COUNTS=1 cargo nextest run -p hani-core every_operation_counts
@@ -393,7 +399,7 @@ in parts of a hundred: the `fast-surface-nets` crate 22, the trilinear sample
 21, a software `floor` called from it 7, the brush's own arithmetic 28. After,
 the stroke is 7.9 thousand million instructions where it was 14.4.
 
-`stroke_profile`, milliseconds a stamp, before and after, radius in voxels.
+`stroke_profile` (removed, issue 934), milliseconds a stamp, before and after, radius in voxels.
 Runs of the same code differ by a tenth or more here; where two runs were
 made both are given.
 
@@ -480,7 +486,7 @@ Tried and dropped:
 - **The newer instruction set** (issue 51). The ticket measured a tenth off
   every stamp and a sixth off the brushes that resample from building for
   x86-64-v3. Most of that was `floor` becoming an instruction. With the
-  software `floor` gone, the same comparison on `stroke_profile` is 12.7
+  software `floor` gone, the same comparison on `stroke_profile` (removed, issue 934) is 12.7
   against 13.1 ms for Draw on one core and 5.8 against 6.2 for Smooth, single
   runs, inside the noise on four cores. Two downloads or a dispatch at run time
   are not worth that, and neither was built.
@@ -632,7 +638,7 @@ their eight inputs one number at a time through a function that returns an
 array cost as much as it saved. Reading each pair of neighbours as one and
 dealing the four voxels' pairs out is what made it pay.
 
-Milliseconds a stamp, `stroke_profile`, runs of the same session, since the
+Milliseconds a stamp, `stroke_profile` (removed, issue 934), runs of the same session, since the
 machine was a tenth slower that day than when the table above was made: Draw
 at 48 voxels on one core, edit about 12.5 to 8.0 and 8.5. On four cores Draw
 at 48 is 2.8 where it has been 4.1 to 4.8, and Draw at 128 is 23.6 where it
@@ -864,7 +870,7 @@ What was done, in the order the profile asked for it:
   brush it came to a hundredth of a stroke's instructions or less (Inflate
   4.213 thousand million to 4.188, Gather 5.557 to 5.491, Polish no change).
 
-Milliseconds a move, `insert_profile <form> <voxels> <soft> 1`, the join
+Milliseconds a move, `insert_profile <form> <voxels> <soft> 1` (removed, issue 934), the join
 alone, on every core, single runs of one session:
 
 | | Before | After |
@@ -909,7 +915,7 @@ the bit, held by tests: `widen` against itself as it was, kept in the tests,
 on 96 random fields in boxes of every shape, twice in the same working
 space; the join with its shortcuts and with every voxel asked, 160 random
 joins of every form, a cable's run and a lent body, added and taken out,
-with the same undo; and eleven drags of `insert_profile`, whose sum of the
+with the same undo; and eleven drags of `insert_profile` (removed, issue 934), whose sum of the
 field is the same number before and after for every form but the ball. The
 one is the ball's box. The body's distance is worked out in a box of its
 own, in coordinates that begin where the box does, and a box that begins
@@ -1857,7 +1863,7 @@ ms a frame, edit:
 | 0.0625 mm, 3 mm, 8 events a frame | 11.48 | 76.34 | 75.88 | 137.13 | 20.10 | 32.60 |
 | 0.0625 mm, 8 mm | 0.009 | 0.008 | 70.56 | 82.73 | 0.009 | 0.007 |
 
-Tried in round three, measured with `stroke_work`, and not kept: a
+Tried in round three, measured with `stroke_work` (removed, issue 934), and not kept: a
 stamp's travel added round every copy, for a stroke that bends (whole
 copies made at a stamp fell from four or five a stroke to two, but every
 copy was bigger: the 8 mm 95th percentile 181 ms of a core against 140
@@ -1865,7 +1871,7 @@ to 151); a copy serving three stamps with the new spreading (95th
 percentile 179 to 189).
 
 A click of Smooth all over after round three, one run each at load 35 to
-38 (`smooth_reach all_over`), ms a click on 4 and 12 threads: 0.25 mm at
+38 (`smooth_reach all_over` (removed, issue 934)), ms a click on 4 and 12 threads: 0.25 mm at
 0.5, 1334 and 2391; at 1, 630 and 479; 0.1 mm at 0.5, 3248 and 4857; at
 1, 1305 and 1903. Its reach at full strength is 9.6 voxels now, 8 before.
 
@@ -1900,7 +1906,7 @@ main's. And four ways in, each to be measured.
   bend 0.043 after six passes where it is 0.004 without it, and by frames
   of 8 the 40-voxel brush at 0.8 left the knob 3.46 voxels high after a
   pass where it is 0.79 without it (`smooth_reach profile`). It had taken
-  the 8 mm stamp's mean from 125 to 93 ms of a core (`stroke_work`, one
+  the 8 mm stamp's mean from 125 to 93 ms of a core (`stroke_work` (removed, issue 934), one
   run each) and left its 95th percentile where it was.
 - **Three: the copy across the cores for a small brush, and coarser cells
   where the reach is short.** Not tried: the time went to one and two, and
@@ -1914,7 +1920,7 @@ Tried on the way and dropped, each measured:
 
 - **The weights added up voxel by voxel as the stamps went**, in a pool of
   a brick's worth of atomics a brick, in place of records: the fine stamp
-  cost 1.4 to 1.5 times main's on one core (`stroke_work`, frames of 8, the
+  cost 1.4 to 1.5 times main's on one core (`stroke_work` (removed, issue 934), frames of 8, the
   frame's end left out), a second stream of memory as large as the field's.
 - **The copy made at the frame's end**, of the field the frame's blends had
   left: the offscreen picture showed a crease across the big knob after two
@@ -1952,7 +1958,7 @@ pressure changes along the frame 0.30 voxels of the 4.01 the stroke moved.
 The offscreen pictures after 1, 2, 3 and 6 passes at 0.4 and 0.8 are not
 told from round three's by eye.
 
-**What it costs.** On one core (`stroke_work`, `HANI_FRAME`, main and this
+**What it costs.** On one core (`stroke_work` (removed, issue 934), `HANI_FRAME`, main and this
 tree in turn, two rounds, load 9), ms of a core a frame:
 
 | Stroke | Frames of 2: main | this tree | Frames of 8: main | this tree |
@@ -3947,7 +3953,7 @@ level (Draw, Smooth, and the two that smooth), the two sides are within
 each other's runs. For issue 62: a layer that levels could have its
 skip back by a plane rule that knows what `most` holds.
 
-The per-brush rows of `benches/budget.rs`, retaken in the second round:
+The per-brush rows of `benches/budget.rs` (removed, issue 934), retaken in the second round:
 ba33034 (before) against this branch before its last merge of `main`
 (after), six runs a side, interleaved, load 4.8 to 12.5. Each run's
 median, in milliseconds a stamp, the runs in the order they were taken.
@@ -4840,7 +4846,7 @@ The figures of 983a8cbe are its review's, on the same machine:
 | 80 | 697 ms | 470 ms | 694 ms | 474 ms | 687 ms | 1903 ms | 463 ms |
 | 120 | 620 ms | 464 ms | 615 ms | 463 ms | 627 ms | 2778 ms | 459 ms |
 
-`what_a_sketched_cut_costs` has a row of it, a slanting hatch of 80 strokes:
+`what_a_sketched_cut_costs` (removed, issue 934) has a row of it, a slanting hatch of 80 strokes:
 669 ms on `main` and 471 now.
 
 Whole cuts of a ball of 20 mm in the engine alone, `main`'s code and this one's
@@ -6117,7 +6123,7 @@ look for it. (4) A turn and a scale ask again of halves of the brick, by the
 walk the field has. (5) A quarter turn's mask and paint run across the cores.
 A deform has (1) and no more.
 
-**Every row of `rebuild_costs`** on that body and on one of 3 mm: release, 12
+**Every row of `rebuild_costs` (removed, issue 934)** on that body and on one of 3 mm: release, 12
 threads of an i7-10850H and then one, the machine to itself, medians in ms of the
 engine's whole operation, the field with it. For the turns, the scale and the
 twist that is `Volume`'s part alone: letting go of the gizmo also puts the
@@ -8967,7 +8973,7 @@ does anything else asks in full.
 **Smooth by itself does too, since issue 887.** It was left at a brick for its cost, and was
 out by up to 0.96 of a voxel in those 400 strokes, by up to 2.17 in 16 of 40 of twelve dabs
 whose size and pressure rise and fall together, and by 0.00001 where one dab is all there
-is. `what_a_layer_costs`, milliseconds a stamp, best of five, three runs of each by turns,
+is. `what_a_layer_costs` (removed, issue 934), milliseconds a stamp, best of five, three runs of each by turns,
 four cores at a load of 1.5 to 3.7, nothing else running:
 
 | Smooth, as a layer | A brick away (wrong) | In full |

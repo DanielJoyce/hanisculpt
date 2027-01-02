@@ -3143,7 +3143,8 @@ impl Volume {
     /// limit invented without a measurement is how a legitimate cut on a large
     /// body starts being refused; anything that does eventually refuse should
     /// quote this rather than a ratio.
-    pub fn recorder_bytes(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn recorder_bytes(&self) -> usize {
         let Some(recorder) = self.recorder.as_ref() else {
             return 0;
         };
@@ -3260,8 +3261,7 @@ impl Volume {
     /// box as it was before the stroke, and then every voxel of the box
     /// compared with it. A profile of a shape being dragged out had that at a
     /// third of everything the gesture did
-    /// (`what_setting_a_shape_down_costs` under callgrind,
-    /// `docs/PERFORMANCE.md`). The stroke's record already holds each brick
+    /// (measured under callgrind, `docs/PERFORMANCE.md`). The stroke's record already holds each brick
     /// it has changed as it was, and only those: putting them back is a copy
     /// of each, and a brick the stroke has not changed is not looked at.
     ///

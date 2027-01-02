@@ -162,7 +162,9 @@ pub(super) fn cases() -> Vec<Case> {
         format!("join/ground/bumpy/{}", RADII[1]),
         || (sample(Shape::Bumpy, Coat::Bare), None),
         move |(volume, heights)| {
-            *heights = Some(Heights::under(volume, &horn, top(), lying(), RADII[1] * VOXEL));
+            let found = Heights::under(volume, &horn, top(), lying(), RADII[1] * VOXEL);
+            assert!(found != Heights::flat(), "the bumps are not seen");
+            *heights = Some(found);
         },
     ));
     cases.push(map("map", built(&BuiltInMap::Horn.map()), top(), RADII[1]));

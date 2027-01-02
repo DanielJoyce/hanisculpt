@@ -187,7 +187,7 @@ impl Volume {
         // reads the field, which the edit below holds. A brick that is
         // empty space, or solid or empty throughout, holds no paint and is
         // passed over whole; the first version asked every voxel of the box,
-        // 35 ms a frame for a 10 mm spot, measured by `what_painting_costs`.
+        // 35 ms a frame for a 10 mm spot (measured).
         let mut visits: Vec<Visit<(Vec<f32>, usize)>> = near
             .into_par_iter()
             .filter_map(|(coord, near)| {

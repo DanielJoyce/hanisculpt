@@ -7,7 +7,12 @@
 //! Criterion, which keeps what it measured and says what got slower. The test
 //! below holds what each **counts** (`tally.rs`): voxels visited, bytes copied
 //! and bricks marked come out the same on any machine, so an operation that
-//! begins to do more work fails on a pull request, where a time could not.
+//! begins to touch more of a body fails on a pull request, where a time could
+//! not.
+//!
+//! What is **worked out** between the copy and the write is not counted: the
+//! search for paint to carry, a blur, which side of a model a mask is on, a
+//! mesh. Done twice, each shows in the times alone.
 //!
 //! A case is small, and makes its own sample ([`samples`]): a new one is a
 //! [`Case::new`] in the file of its group, and a line in `counts.txt`.

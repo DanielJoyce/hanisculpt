@@ -41,8 +41,10 @@ pub enum Coat {
     Bare,
     /// One layer, all over.
     Painted,
-    /// Six layers all over, three of them films: what is put together and what
-    /// has to be carried are at their most.
+    /// Six layers over the upper half, which is the one a brush goes over,
+    /// three of them films: what is put together and what has to be carried are
+    /// at their most. The lower half is bare, for a film over it costs as much
+    /// again to make ready and is looked at by nothing.
     Layered,
 }
 
@@ -121,8 +123,8 @@ impl Coat {
 
     fn laid(self, mut volume: Volume) -> Volume {
         let side = IVec3::splat(HALF as i32 + 8);
-        let over =
-            |volume: &mut Volume, colour| volume.edit_paint(-side, side, |_, _, _, _| colour);
+        let low = if self == Coat::Layered { side.with_y(0) } else { side };
+        let over = |volume: &mut Volume, colour| volume.edit_paint(-low, side, |_, _, _, _| colour);
         if self != Coat::Bare {
             over(&mut volume, [200, 190, 170, 255]);
         }
