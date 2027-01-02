@@ -355,10 +355,7 @@ fn a_pleat_is_masked_on_the_side_the_brush_is_on() {
 /// stamp of Draw and of Smooth and a drag of Move: every voxel of the far side
 /// holds what it holds with no mask, every one of the near side what it held,
 /// and the near face is drawn where it was however many stamps there are.
-/// Masked through, the far side does not move at all. Smooth's far side is so
-/// to a tenth of a voxel: since issue 274 its wider move reads the slope of
-/// the field its own blend left, and beside the masked side that has stayed
-/// (0.026 off at the most, in the wall of 6, 2026-12-25).
+/// Masked through, the far side does not move at all.
 #[test]
 fn a_masked_side_stays_while_the_other_is_sculpted() {
     for thick in [2.0_f32, 3.0, 6.0, 12.0] {
@@ -397,9 +394,7 @@ fn a_masked_side_stays_while_the_other_is_sculpted() {
                 match masked.mask().at(voxel) {
                     PROTECTED => assert_eq!(held, was, "{what}: the near side at {voxel}"),
                     UNMASKED => {
-                        let most = if kind == BrushKind::Smooth { 0.1 } else { 0.0 };
-                        let off = (held - free).abs();
-                        assert!(off <= most, "{what}: the far side at {voxel} is {off} off");
+                        assert_eq!(held, free, "{what}: the far side at {voxel}");
                         went += usize::from(held != was);
                     }
                     // The rim of the mask, out in the air, short of all.
@@ -569,63 +564,6 @@ fn the_shares_round_a_voxel_are_those_beside_it() {
             shares.get(&there).map_or(0, |share| share.at(brick_index(x, y, z)))
         });
         assert_eq!(around.beside(index), Some(want), "{voxel}");
-    }
-}
-
-/// What a stamp of the mask on one side costs beside one through: the middle
-/// one of 13 of each, by turns, on a ball and on a wall of 12 voxels, at 20
-/// voxels of radius and at 100. Not a claim: run by hand, `cargo test
-/// --release -p hani-core --lib -- --ignored what_one_side_costs --nocapture`.
-#[test]
-#[ignore = "a measurement, run by hand"]
-fn what_one_side_costs() {
-    let mut ball = Volume::new(VOXEL);
-    ball.seed_sphere(Vec3::ZERO, 240.0 * VOXEL);
-    let mut wall = Volume::new(VOXEL);
-    let reach = Vec3::new(160.0, 160.0, 12.0) * VOXEL;
-    wall.edit_box(-reach, reach, |at, _| slab(at / VOXEL, Vec3::new(152.0, 152.0, 6.0)));
-    for (name, bare, top) in [("ball", ball, 240.0), ("wall", wall, 6.0)] {
-        for radius in [20.0_f32, 100.0] {
-            for op in [MaskOp::Raise, MaskOp::Lower, MaskOp::Blur] {
-                let mut scratch = BrushScratch::new();
-                let mut bodies = [MaskReach::Through, MaskReach::OneSide].map(|reach| {
-                    let mut body = bare.duplicated(IVec3::ZERO);
-                    if op != MaskOp::Raise {
-                        let under = on(Vec3::Z * top, Vec3::Z);
-                        stroke(
-                            &mut body,
-                            MaskOp::Raise,
-                            MaskReach::Through,
-                            radius * 0.7,
-                            &[under],
-                        );
-                    }
-                    body.begin_stroke();
-                    (reach, body, Vec::new())
-                });
-                for step in 0..13 {
-                    let x = step as f32 * radius * 0.02;
-                    let round = Vec3::new(x, 0.0, (top * top - x * x).max(0.0).sqrt());
-                    let stamp = if name == "ball" {
-                        on(round, round.normalize())
-                    } else {
-                        on(Vec3::new(x, 0.0, top), Vec3::Z)
-                    };
-                    for (reach, body, took) in &mut bodies {
-                        let mut stroke = MaskStroke::new(op).reaching(*reach);
-                        let from = std::time::Instant::now();
-                        let brush = brush(radius);
-                        stroke.stamp(&brush, body, &stamp, Symmetry::OFF, Vec3::ZERO, &mut scratch);
-                        took.push(from.elapsed().as_secs_f64() * 1000.0);
-                    }
-                }
-                let [through, one_side] = bodies.map(|(_, _, mut took)| {
-                    took.sort_by(f64::total_cmp);
-                    took[6]
-                });
-                println!("{name}, {radius} voxels, {op:?}: {through:.1} ms, {one_side:.1} ms");
-            }
-        }
     }
 }
 

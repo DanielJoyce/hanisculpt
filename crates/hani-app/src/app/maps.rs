@@ -19,7 +19,8 @@
 //!   wanted ([`relief`]), its finer sizes built when it is taken up
 //!   ([`take_up`]). The shapes last asked for are kept, up to a bound
 //!   (`app/cache/bounds.rs`), and one in hand is held by what has it in hand
-//!   (`AddState::shape`). What each takes: `what_a_stamp_costs` in the core.
+//!   (`AddState::shape`). What each takes: `join/map` and
+//!   `join/map-shape` of the core's `benches/operations.rs`.
 //!
 //! In a browser there is no directory: a map taken in is held for the
 //! session.
@@ -214,7 +215,7 @@ fn relief_for(map: MapOf, wanted: Wanted) -> Result<Arc<Relief>, String> {
 /// A map taken up: made a shape if it was not, and the finer sizes of it,
 /// which only a large stamp reads, built beside the window. So a drag that
 /// comes to one finds it, or waits for what is left of it; found by the drag
-/// alone it was a quarter of a second of it (`what_a_stamp_costs`). In a
+/// alone it was a quarter of a second of it (`docs/PERFORMANCE.md`). In a
 /// browser, which has no thread for it, they are built here.
 pub(super) fn take_up(map: MapOf) -> Result<Arc<Relief>, String> {
     let relief = relief_for(map, Wanted::InHand)?;

@@ -13,8 +13,8 @@
 //! is worked out four at a time, with the operations every x86-64 has. So
 //! is everything an action does with it: where a push, a pinch and a gather
 //! read from, the trilinear read's own arithmetic and the seven blends of
-//! its eight values, the six neighbours a smooth takes the mean of, the
-//! blend toward a plane. Only fetching the eight values of a read is done a
+//! its eight values, the blend toward a plane and toward the blur a smooth
+//! goes to. Only fetching the eight values of a read is done a
 //! voxel at a time: they are wherever each voxel's own weight sends it.
 //!
 //! One kernel, [`Kernel`], for every brush on the field: upstream's six are
@@ -50,7 +50,7 @@ use super::compound::{Actions, Slope};
 #[cfg(target_arch = "x86_64")]
 use super::compound::{Shape, Side};
 #[cfg(target_arch = "x86_64")]
-use crate::brick::{INSIDE, OUTSIDE};
+use crate::brick::{BRICK_DIM, INSIDE, OUTSIDE};
 use crate::region::FieldRegion;
 use crate::volume::VoxelEdit;
 
@@ -102,9 +102,8 @@ pub(super) struct Kernel<'a> {
     pub along: Option<Vec3>,
     pub plane_point: Vec3,
     pub region: &'a FieldRegion,
-    /// A smooth that reaches further than its six neighbours: its write in
-    /// place of the blend toward them. See `brush/reach.rs`.
-    pub further: Option<&'a super::reach::Further<'a>>,
+    /// What a smooth goes toward. See `brush/blur.rs`.
+    pub blur: Option<&'a super::blur::Blur<'a>>,
 }
 
 #[cfg(test)]
@@ -143,8 +142,7 @@ impl Kernel<'_> {
         let actions = self.actions;
         let (pushes, pinches, gathers) =
             (actions.push != 0.0, actions.pinch != 0.0, actions.gather != 0.0);
-        let (inflates, smooths, levels) =
-            (actions.inflate != 0.0, actions.smooth != 0.0, actions.level != 0.0);
+        let (inflates, levels) = (actions.inflate != 0.0, actions.level != 0.0);
         let adds = matches!(self.direction, BrushDirection::Add);
         let outward = self.direction.outward_sign();
         let field_sign = self.direction.field_sign();
@@ -159,6 +157,13 @@ impl Kernel<'_> {
         let (squared_y, squared_z) = (offset_y * offset_y, offset_z * offset_z);
         let copy = Source::of(self.region);
         let mut changed = false;
+        // `blur.at(voxel)`, of the whole run at once.
+        let mut blurred = [0.0_f32; BRICK_DIM];
+        let blurred = self.blur.map(|blur| {
+            blur.run(first, &mut blurred[..count]);
+            &blurred[..count]
+        });
+        let only_smooths = actions.only_smooths();
 
         // SAFETY: every intrinsic here is SSE2, which is part of x86-64.
         // What is loaded and stored through a pointer is four floats of a
@@ -199,6 +204,20 @@ impl Kernel<'_> {
             };
 
             for (four, values) in fours.iter_mut().enumerate() {
+                // A voxel past the band whose blur is past it on the same side
+                // keeps what it holds: most of what a large brush is over.
+                if let Some(blurred) = blurred
+                    && only_smooths
+                {
+                    let held = _mm_loadu_ps(values.as_ptr());
+                    let to = _mm_loadu_ps(blurred[four * 4..four * 4 + 4].as_ptr());
+                    let (low, high) = (_mm_set1_ps(INSIDE), _mm_set1_ps(OUTSIDE));
+                    let in_it = _mm_and_ps(_mm_cmple_ps(held, low), _mm_cmple_ps(to, low));
+                    let out_of_it = _mm_and_ps(_mm_cmpge_ps(held, high), _mm_cmpge_ps(to, high));
+                    if _mm_movemask_ps(_mm_or_ps(in_it, out_of_it)) == 0b1111 {
+                        continue;
+                    }
+                }
                 let x = first.x + (four * 4) as i32;
                 let position = [
                     _mm_mul_ps(_mm_cvtepi32_ps(_mm_setr_epi32(x, x + 1, x + 2, x + 3)), size),
@@ -460,52 +479,12 @@ impl Kernel<'_> {
                 }
 
                 // The smoothing, last, as the closure has it.
-                // A smooth that reaches further: `held =
-                // further.write(region, voxel, value, held, patterned *
-                // actions.smooth, free)`, a voxel at a time, for the voxels
-                // that move. Its reads are wherever each voxel's surface is.
-                if smooths && let Some(further) = self.further {
-                    let share = _mm_mul_ps(patterned, _mm_set1_ps(actions.smooth));
-                    let here = IVec3::new(x, first.y, first.z);
-                    held = match copy.six(here) {
-                        // `held = further.write(region, voxel, value, held,
-                        // patterned * actions.smooth, free)`, four at a time.
-                        Some(six) => further.write_four(six, here, old, held, share, free, moved),
-                        // At the rim of the copy, a voxel at a time.
-                        None => {
-                            let (mut olds, mut helds, mut shares) =
-                                ([0.0_f32; 4], [0.0_f32; 4], [0.0_f32; 4]);
-                            _mm_storeu_ps(olds.as_mut_ptr(), old);
-                            _mm_storeu_ps(helds.as_mut_ptr(), held);
-                            _mm_storeu_ps(shares.as_mut_ptr(), share);
-                            for lane in 0..4 {
-                                if moved & (1 << lane) != 0 {
-                                    helds[lane] = further.write(
-                                        self.region,
-                                        IVec3::new(x + lane as i32, first.y, first.z),
-                                        olds[lane],
-                                        helds[lane],
-                                        shares[lane],
-                                        free,
-                                    );
-                                }
-                            }
-                            _mm_loadu_ps(helds.as_ptr())
-                        }
-                    };
-                }
-                // `average = region.neighbour_average(voxel)`, and
-                // `held += (average - held) * (weight * actions.smooth)`.
-                else if smooths {
-                    let average =
-                        copy.neighbours(self.region, IVec3::new(x, first.y, first.z), moved);
-                    held = _mm_add_ps(
-                        held,
-                        _mm_mul_ps(
-                            _mm_sub_ps(average, held),
-                            _mm_mul_ps(weight, _mm_set1_ps(actions.smooth)),
-                        ),
-                    );
+                // `held = toward(held, blur.at(voxel), weight *
+                // actions.smooth)`.
+                if let Some(blurred) = blurred {
+                    let blurred = _mm_loadu_ps(blurred[four * 4..four * 4 + 4].as_ptr());
+                    let share = _mm_mul_ps(weight, _mm_set1_ps(actions.smooth));
+                    held = _mm_add_ps(held, _mm_mul_ps(_mm_sub_ps(blurred, held), share));
                 }
 
                 // The clamp and the comparison the loop makes of whatever
@@ -653,91 +632,6 @@ impl<'a> Source<'a> {
                     }
                 }
                 _mm_loadu_ps(new.as_ptr())
-            }
-        }
-    }
-
-    /// The six neighbours of four voxels along X from `first`, in
-    /// `neighbour_average`'s order, where all four are clear of the rim of
-    /// the copy; nothing where they are not.
-    ///
-    /// Safe: SSE2 is part of x86-64, and every load is of a slice that was
-    /// bounds checked, so the `unsafe` is inside and asks nothing of the
-    /// caller.
-    #[inline(always)]
-    fn six(&self, first: IVec3) -> Option<[std::arch::x86_64::__m128; 6]> {
-        use std::arch::x86_64::*;
-        let local = [first.x - self.low[0], first.y - self.low[1], first.z - self.low[2]];
-        let clear = local[0] > 0
-            && local[0] + 4 < self.size[0]
-            && local[1] > 0
-            && local[1] + 1 < self.size[1]
-            && local[2] > 0
-            && local[2] + 1 < self.size[2];
-        if !clear {
-            return None;
-        }
-        let (row, plane) = (self.row, self.plane);
-        let index = local[0] as usize + local[1] as usize * row + local[2] as usize * plane;
-        // SAFETY: SSE2 is part of x86-64, and the slice was bounds checked.
-        let four = |from: usize| unsafe { _mm_loadu_ps(self.field[from..from + 4].as_ptr()) };
-        Some([
-            four(index + 1),
-            four(index - 1),
-            four(index + row),
-            four(index - row),
-            four(index + plane),
-            four(index - plane),
-        ])
-    }
-
-    /// `region.neighbour_average(voxel)` for four voxels along X from
-    /// `first`, those whose bit is set in `lanes`. What comes back for the
-    /// others is not to be used.
-    ///
-    /// # Safety
-    ///
-    /// None of its own: SSE2 is part of x86-64, and every load is of a slice
-    /// that was bounds checked.
-    #[inline(always)]
-    unsafe fn neighbours(
-        &self,
-        region: &FieldRegion,
-        first: IVec3,
-        lanes: i32,
-    ) -> std::arch::x86_64::__m128 {
-        use std::arch::x86_64::*;
-        let local = [first.x - self.low[0], first.y - self.low[1], first.z - self.low[2]];
-        // Away from the rim, for all four: `neighbour_average`'s own
-        // question, asked of the first of them and the last.
-        let clear = local[0] > 0
-            && local[0] + 4 < self.size[0]
-            && local[1] > 0
-            && local[1] + 1 < self.size[1]
-            && local[2] > 0
-            && local[2] + 1 < self.size[2];
-        // SAFETY: as the function's own note says.
-        unsafe {
-            if clear {
-                let (row, plane) = (self.row, self.plane);
-                let index = local[0] as usize + local[1] as usize * row + local[2] as usize * plane;
-                let four = |from: usize| _mm_loadu_ps(self.field[from..from + 4].as_ptr());
-                // In its order: the two along x, the two along y, the two
-                // along z, each added to what came before.
-                let sum = _mm_add_ps(four(index + 1), four(index - 1));
-                let sum = _mm_add_ps(sum, four(index + row));
-                let sum = _mm_add_ps(sum, four(index - row));
-                let sum = _mm_add_ps(sum, four(index + plane));
-                let sum = _mm_add_ps(sum, four(index - plane));
-                _mm_div_ps(sum, _mm_set1_ps(6.0))
-            } else {
-                let mut average = [0.0f32; 4];
-                for (lane, average) in average.iter_mut().enumerate() {
-                    if lanes >> lane & 1 != 0 {
-                        *average = region.neighbour_average(first + IVec3::X * lane as i32);
-                    }
-                }
-                _mm_loadu_ps(average.as_ptr())
             }
         }
     }

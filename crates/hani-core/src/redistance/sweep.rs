@@ -263,7 +263,7 @@ fn sweep_once(
 /// the arithmetic. Solve with one neighbour, then two, then three, taking the
 /// first that stays consistent -- a candidate is only valid while it is at
 /// least as large as every neighbour it was built from.
-pub(crate) fn godunov(a: f32, b: f32, c: f32) -> f32 {
+pub(super) fn godunov(a: f32, b: f32, c: f32) -> f32 {
     let (low, high) = (a.min(b), a.max(b));
     let (first, second, third) = (low.min(c), low.max(high.min(c)), high.max(c));
 

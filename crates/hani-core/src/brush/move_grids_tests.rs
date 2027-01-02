@@ -88,9 +88,8 @@ pub(super) fn body(masking: Masking, inverted: bool) -> Volume {
 pub(super) fn drifted(mut volume: Volume, (brush, at): (&Brush, Vec3), drag: Vec3) -> Volume {
     volume.begin_stroke();
     let mut stroke = MoveStroke::new();
-    let mut scratch = BrushScratch::new();
-    stroke.begin(scratch.settle(&mut volume), brush, at, Symmetry::OFF, Vec3::ZERO);
-    stroke.drag_to(scratch.settle(&mut volume), at + drag, 1.0);
+    stroke.begin(&mut volume, brush, at, Symmetry::OFF, Vec3::ZERO);
+    stroke.drag_to(&mut volume, at + drag, 1.0);
     stroke.end(&mut volume);
     volume.end_stroke();
     volume.take_dirty(&mut Vec::new());
@@ -109,10 +108,10 @@ fn moved(
     let (edit, tally) = counted(|| {
         volume.begin_stroke();
         let mut stroke = MoveStroke::new();
-        stroke.begin(BrushScratch::new().settle(&mut volume), brush, at, symmetry, centre);
+        stroke.begin(&mut volume, brush, at, symmetry, centre);
         for drag in drags {
             let to = at + *drag;
-            stroke.drag_to_where(BrushScratch::new().settle(&mut volume), to, 1.0, skipping);
+            stroke.drag_to_where(&mut volume, to, 1.0, skipping);
         }
         stroke.end(&mut volume);
         volume.end_stroke()
@@ -224,10 +223,9 @@ proptest! {
         let mut marks = Marks::of(&mut volume);
         volume.begin_stroke();
         let mut stroke = MoveStroke::new();
-        let mut scratch = BrushScratch::new();
-        stroke.begin(scratch.settle(&mut volume), &brush, at, symmetry.0, symmetry.1);
+        stroke.begin(&mut volume, &brush, at, symmetry.0, symmetry.1);
         for drag in [out, out * back] {
-            stroke.drag_to(scratch.settle(&mut volume), at + drag, 1.0);
+            stroke.drag_to(&mut volume, at + drag, 1.0);
             marks.hold_step(&mut volume, "a drag of a Move");
         }
     }
@@ -358,22 +356,4 @@ fn a_block_filled_from_past_the_masks_edge_is_written() {
         assert_eq!((block(64), block(67)), (PROTECTED, PROTECTED), "the edge did not move");
         both_ways(&start, (&brush, at), off, &[Vec3::X * 20.0]).expect("the same");
     }
-}
-
-/// Of the bricks the surface passes through, a Move works out the voxels by
-/// the surface and not the rest: most of a brick is one end of the band, comes
-/// from the same, and stays it.
-#[test]
-fn a_move_passes_over_the_blocks_it_cannot_change() {
-    let mut start = Volume::new(1.0);
-    start.seed_sphere(IVec3::splat(96).as_vec3(), 60.0);
-    let brush = Brush { kind: BrushKind::Move, radius: 30.0, strength: 1.0, ..Brush::default() };
-    let at = Vec3::new(96.0, 156.0, 96.0);
-    let off = (Symmetry::OFF, Vec3::ZERO);
-    let [some, all] =
-        both_ways(&start, (&brush, at), off, &[Vec3::Y * 4.0, Vec3::Y * 7.0]).expect("the same");
-    let (some, all) = (some.visited_in(Grid::Field), all.visited_in(Grid::Field));
-    // The band is six voxels thick, and the blocks and the drag widen it.
-    let by_the_surface = 2 * 61 * 61 * 24;
-    assert!(some > 0 && some < by_the_surface, "{some} voxels of {all}");
 }

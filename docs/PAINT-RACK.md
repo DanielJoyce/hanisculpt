@@ -855,9 +855,9 @@ normal by six lookups, as the airbrush does.
 | 21 mm | 57.6 ms | 10.8 ms | 12.9 ms |
 | 41 mm | 261 ms | 15.5 ms | 27.4 ms |
 
-Measured by `what_a_decal_costs` (application, release build, ignored),
-on the build machine, which has no graphics card: what one adds to draw
-the preview was not measured.
+Measured by `what_a_decal_costs` (removed 2027-01-01, issue 934, release
+build), on the build machine, which has no graphics card: what one adds to
+draw the preview was not measured.
 
 Tests: the dab and its layer are still one undo, and a dab dragged three
 times as far is larger; a point of the picture put on the plane comes
@@ -886,9 +886,10 @@ more it would take the stronger, asked as a stroke asks it with a full
 load and no direction of travel (`Volume::drybrush_would_catch`,
 `app/dry_preview.rs`). Moving *Catch* moves what is tinted.
 
-It is not too dear for a pointer move: `what_the_catch_costs` (release,
-ignored) on the edge of a box, 0.13 ms at a 2 mm brush, 1.1 ms at 5 mm,
-5.7 ms at 10 mm, on the build machine, which has no graphics card.
+It is not too dear for a pointer move: `what_the_catch_costs` (removed
+2027-01-01, issue 934, release) on the edge of a box, 0.13 ms at a 2 mm brush,
+1.1 ms at 5 mm, 5.7 ms at 10 mm, on the build machine, which has no graphics
+card.
 
 Tests: on a cube the edge shows and the middle of a face does not, and
 more catch never shows less; in the application, over a box's edge
@@ -1231,12 +1232,12 @@ Readers, asked whether a ghost could mislead them:
 * the spray, the decal and the removing of a paint: they lay or renumber
   through the band by position and read no surface point of their own.
 
-What it costs, on the build machine with other agents building on it (load
-36 to 38 on 12 threads), release builds, on the edge of a box, the least of
-fifteen (`what_the_surface_test_costs_the_preview`). Main's walk and the
-preview now timed in turn in one process; the squares of the second round
-timed against main's walk the same way in their own build, run in turn with
-this one; three rounds each, milliseconds:
+What it costs, on the build machine with other agents building on it (load 36
+to 38 on 12 threads), release builds, on the edge of a box, the least of
+fifteen (`what_the_surface_test_costs_the_preview`, removed 2027-01-01, issue
+934). Main's walk and the preview now timed in turn in one process; the
+squares of the second round timed against main's walk the same way in their
+own build, run in turn with this one; three rounds each, milliseconds:
 
 | Voxel, brush | Main's walk | The squares (round two) | The mesh (now) |
 |---|---|---|---|
@@ -1268,8 +1269,8 @@ walk, round two's squares and the mesh: 0.25 mm and 2 mm, 0.14 to 0.20,
 34.78. Still over the squares at 0.25 mm and 2 mm; at 0.25 mm and 10 mm
 over main's walk in one round of three (6.26 against 5.36).
 
-The ring, before and after timed in turn in one process, both rings, the
-least of ten (`what_the_ring_costs`):
+The ring, before and after timed in turn in one process, both rings, the least
+of ten (`what_the_ring_costs`, removed 2027-01-01, issue 934):
 
 | Ball, brush | Before | After |
 |---|---|---|
@@ -1408,13 +1409,13 @@ ring and a metallic middle; a picture whose red runs into white over a
 quarter of it, close in, before and after the red is given a blue, the
 ramp the same.
 
-**What it costs.** `what_a_decal_costs` (application, release, ignored)
-on the build machine, with the star in its slots as filed and with its
-white given a metallic. Other sessions' builds and tests held the load
-average near 40 on its twelve cores the whole time, so the old build and
-the new were run in turn three times, and the middle of the three is
-given; before the change, on the same machine nearly idle that morning,
-a move was 2.3 to 5.1 ms and a release 4.1 to 33 ms.
+**What it costs.** `what_a_decal_costs` (removed 2027-01-01, issue 934,
+release) on the build machine, with the star in its slots as filed and with
+its white given a metallic. Other sessions' builds and tests held the load
+average near 40 on its twelve cores the whole time, so the old build and the
+new were run in turn three times, and the middle of the three is given; before
+the change, on the same machine nearly idle that morning, a move was 2.3 to
+5.1 ms and a release 4.1 to 33 ms.
 
 | A decal across | A move, before | After | Release, before | After | After, a metallic slot |
 |---|---|---|---|---|---|
@@ -1911,8 +1912,9 @@ A dome, close tubes and fine lines, before above and after below;
   was measured, and a version that did not. And the balls' centres moved onto
   the curve, which changed nothing.
 
-On `shape_costs`' figure, 30 mm tall at 0.1 mm, painted all over (105,005
-voxels at the surface, by how much of 255 each moved, measured):
+On the figure of `shape_costs` (removed 2027-01-01, issue 934), 30 mm tall at 0.1
+mm, painted all over (105,005 voxels at the surface, by how much of 255 each
+moved, measured):
 
 | Laid | By more than 4 | By more than 32 |
 |---|---:|---:|
@@ -2420,19 +2422,19 @@ found these, each put right on the same branch:
 - *Hidden varnishes past the layer limit were dropped* by a flatten. It is
   refused instead, the stack left as it was, and the status line says how
   many layers it would need.
-- *The cost.* Measured in release with `what_a_flatten_costs`, on the
-  application's default body (a ball of 30 mm radius at 0.25 mm, 320
-  bricks of paint) and on a stand-in for a 30 mm figure at 0.1 mm (a ball
-  30 mm across, 440 bricks), each with a red coat, a gold metal, half a
-  glaze and a gloss over all; the median of five, the machine shared with
-  other builds (load average 20 to 24 on 12 threads). The first round:
-  default body 1,690 ms against main's 850, the figure 2,250 against
+- *The cost.* Measured in release with `what_a_flatten_costs` (removed
+  2027-01-01, issue 934), on the application's default body (a ball of 30 mm
+  radius at 0.25 mm, 320 bricks of paint) and on a stand-in for a 30 mm figure
+  at 0.1 mm (a ball 30 mm across, 440 bricks), each with a red coat, a gold
+  metal, half a glaze and a gloss over all; the median of five, the machine
+  shared with other builds (load average 20 to 24 on 12 threads). The first
+  round: default body 1,690 ms against main's 850, the figure 2,250 against
   1,548. Each brick is now worked out on its own across every core, and a
-  voxel no shown layer has paint at (most of each brick) is left bare
-  without working it out: default body 299 ms against main's 670, the
-  figure 471 against main's 994, in one run. Still over a quarter of a
-  second on the figure on this loaded machine: what is left is the
-  colour and the finish put together for every voxel of the band, once.
+  voxel no shown layer has paint at (most of each brick) is left bare without
+  working it out: default body 299 ms against main's 670, the figure 471
+  against main's 994, in one run. Still over a quarter of a second on the
+  figure on this loaded machine: what is left is the colour and the finish put
+  together for every voxel of the band, once.
 
 **After the second review (2026-11-29).** Five more, put right:
 

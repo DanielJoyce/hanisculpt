@@ -203,7 +203,7 @@ pub(super) fn light(byte: u8) -> f32 {
 /// A stamp asks this of three channels of every voxel it lays paint on.
 /// What the three savings of this file are worth together (this table,
 /// the one for [`light`], and making the pigment [`Ready`] once a stamp),
-/// measured with `what_a_stamp_of_paint_costs` in release on one core of
+/// measured in release on one core of
 /// the build container, for a loaded stamp that lays paint on every voxel
 /// under it: 3.8 ms before them and about 3.0 after at 40 voxels of
 /// radius, 9.8 and about 5.0 at 50. Runs of the measurement differ from
@@ -2246,104 +2246,6 @@ mod tests {
                     proptest::prop_assert_eq!(sweep.within(there, times), all, "{}", there);
                 }
             }
-        }
-    }
-}
-
-#[cfg(test)]
-mod timing {
-    use super::*;
-    use crate::brush::{BrushDirection, BrushKind};
-
-    #[test]
-    #[ignore = "a measurement, not a claim: run by hand, in release"]
-    fn what_a_stamp_of_paint_costs() {
-        for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 12.0), (0.1, 10.0)] {
-            let mut volume = Volume::new(voxel);
-            volume.seed_sphere(Vec3::ZERO, 30.0);
-            let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
-            let stamp = Stamp::new(Vec3::new(0.0, 0.0, 30.0), Vec3::Z, BrushDirection::Add)
-                .with_tangent(Vec3::X);
-            let pigment = Pigment {
-                colour: [200, 30, 20],
-                opacity: 0.8,
-                mode: Mode::Paint,
-                ..Pigment::PLAIN
-            };
-            // As a stroke lays them: twenty stamps a quarter of a radius
-            // apart, where most of what a stamp covers the one before it has
-            // covered already.
-            let along = {
-                let mut stroke = PaintStroke::new();
-                let lay = Lay::loaded(pigment);
-                volume.begin_stroke();
-                let started = web_time::Instant::now();
-                for step in 0..20 {
-                    let centre = Vec3::new(step as f32 * radius * 0.25, 0.0, 30.0);
-                    let stamp = Stamp::new(centre, Vec3::Z, BrushDirection::Add);
-                    stroke.stamp(&mut volume, &brush, &stamp, &lay);
-                }
-                let each = started.elapsed().as_secs_f64() * 1000.0 / 20.0;
-                let _ = volume.end_stroke();
-                each
-            };
-            // One undo stroke for all that follows, so that every round
-            // lays its paint over the same thing: what was there before.
-            volume.begin_stroke();
-            let time_of = |volume: &mut Volume, pigment: Pigment, catch: Catch| {
-                let rounds = 20;
-                let mut stroke = PaintStroke::new();
-                let lay = Lay { catch, seed: 1, ..Lay::loaded(pigment) };
-                let started = web_time::Instant::now();
-                for _ in 0..rounds {
-                    // A new stroke each time, so that every stamp lays its
-                    // paint: a second stamp in the same place in the same
-                    // stroke lays none, and costs less.
-                    stroke.begin();
-                    stroke.stamp(volume, &brush, &stamp, &lay);
-                }
-                started.elapsed().as_secs_f64() * 1000.0 / f64::from(rounds)
-            };
-            let loaded = time_of(&mut volume, pigment, Catch::All);
-            let dry = time_of(&mut volume, pigment, Catch::Raised(Drybrush::default()));
-            let sponge = time_of(&mut volume, pigment, Catch::Specks(Sponge::default()));
-            // A varnish's finish, on a layer of its own over the colour.
-            let varnish = Pigment {
-                finish: Finish::Gloss,
-                opacity: 1.0,
-                mode: Mode::Paint,
-                ..Pigment::PLAIN
-            };
-            let _ = volume.end_stroke();
-            volume.add_layer("Varnish", crate::paint::layers::Blend::Varnish).expect("room");
-            volume.begin_stroke();
-            let varnish = time_of(&mut volume, varnish, Catch::All);
-            let _ = volume.end_stroke();
-            volume.set_active_layer(0);
-            volume.begin_stroke();
-            // And loaded again over a mask that is partial everywhere and
-            // changes smoothly, so that no brick of it is uniform and a stamp
-            // reads a byte a voxel.
-            let reach = (radius / voxel).ceil() as i32 + 2;
-            let middle = (Vec3::new(0.0, 0.0, 30.0) / voxel).round().as_ivec3();
-            for z in -reach..=reach {
-                for y in -reach..=reach {
-                    for x in -reach..=reach {
-                        let cell = middle + IVec3::new(x, y, z);
-                        let across = (cell.as_vec3() * voxel).dot(Vec3::ONE) * 0.02;
-                        volume
-                            .mask_mut_unrecorded()
-                            .write(cell, ((0.5 + 0.45 * across.sin()) * 255.0) as u8);
-                    }
-                }
-            }
-            let masked = time_of(&mut volume, pigment, Catch::All);
-            eprintln!(
-                "{:.0} voxels of radius at {voxel} mm: loaded {loaded:.2} ms, along a stroke \
-                 {along:.2}, drybrush {dry:.2}, sponge {sponge:.2}, \
-                 varnish {varnish:.2}, loaded over a partial mask {masked:.2}",
-                radius / voxel
-            );
         }
     }
 }

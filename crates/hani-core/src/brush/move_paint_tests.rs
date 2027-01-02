@@ -44,11 +44,11 @@ fn move_by(volume: &mut Volume, from: Vec3, steps: impl IntoIterator<Item = Vec3
     for step in steps {
         volume.begin_stroke();
         let mut stroke = MoveStroke::new();
-        stroke.begin(BrushScratch::new().settle(volume), &brush(), at, Symmetry::OFF, Vec3::ZERO);
-        stroke.drag_to(BrushScratch::new().settle(volume), at + step, 1.0);
+        stroke.begin(volume, &brush(), at, Symmetry::OFF, Vec3::ZERO);
+        stroke.drag_to(volume, at + step, 1.0);
         done.push((at, stroke.applied()));
         at += stroke.applied();
-        stroke.carry_paint(BrushScratch::new().settle(volume));
+        stroke.carry_paint(volume);
         stroke.end(volume);
         volume.end_stroke();
     }
@@ -131,14 +131,8 @@ fn what_is_left_over_goes_with_the_body_and_its_undo() {
     let before = volume.duplicated(IVec3::ZERO);
     volume.begin_stroke();
     let mut stroke = MoveStroke::new();
-    stroke.begin(
-        BrushScratch::new().settle(&mut volume),
-        &brush(),
-        from,
-        Symmetry::OFF,
-        Vec3::ZERO,
-    );
-    stroke.drag_to(BrushScratch::new().settle(&mut volume), from + step * 9.0, 1.0);
+    stroke.begin(&mut volume, &brush(), from, Symmetry::OFF, Vec3::ZERO);
+    stroke.drag_to(&mut volume, from + step * 9.0, 1.0);
     stroke.end(&mut volume);
     let edit = volume.end_stroke().expect("it moved");
     let after = volume.duplicated(IVec3::ZERO);
@@ -296,11 +290,10 @@ fn a_move_leaves_no_clay_at_the_edge_of_the_band() {
         let before = volume.duplicated(IVec3::ZERO);
         volume.begin_stroke();
         let mut stroke = MoveStroke::new();
-        let mut scratch = BrushScratch::new();
         let centre = MIDDLE + Vec3::X * 8.0;
-        stroke.begin(scratch.settle(&mut volume), &brush(), MIDDLE, symmetry, centre);
-        stroke.drag_to(scratch.settle(&mut volume), MIDDLE + step, 1.0);
-        let carried = stroke.carry_paint(scratch.settle(&mut volume));
+        stroke.begin(&mut volume, &brush(), MIDDLE, symmetry, centre);
+        stroke.drag_to(&mut volume, MIDDLE + step, 1.0);
+        let carried = stroke.carry_paint(&mut volume);
         stroke.end(&mut volume);
         let edit = volume.end_stroke().expect("it moved");
         assert!(carried > 500, "{what}: {carried}");
@@ -360,12 +353,12 @@ fn what_is_left_over_is_written_once_a_lock() {
     let gesture = |at_every_event: bool| {
         let mut volume = plain();
         volume.begin_stroke();
-        let (mut stroke, mut scratch) = (MoveStroke::new(), BrushScratch::new());
+        let mut stroke = MoveStroke::new();
         let second = at + Vec3::new(4.3, 1.6, 0.0);
         for (from, by) in [(at, Vec3::new(4.3, 1.6, 0.0)), (second, Vec3::new(-1.2, 0.7, 2.4))] {
-            stroke.begin(scratch.settle(&mut volume), &brush(), from, Symmetry::OFF, Vec3::ZERO);
+            stroke.begin(&mut volume, &brush(), from, Symmetry::OFF, Vec3::ZERO);
             for share in [0.4, 1.3, 1.0] {
-                stroke.drag_to(scratch.settle(&mut volume), from + by * share, 1.0);
+                stroke.drag_to(&mut volume, from + by * share, 1.0);
                 if at_every_event {
                     stroke.leave_the_drift(&mut volume);
                 }

@@ -345,7 +345,7 @@ mask brush has no Stroke strip: its shapes are these.
 
 Where each stage stands, and what is still open, is in
 [docs/STUDIO-PLAN.md](docs/STUDIO-PLAN.md). The tests pass, clippy is at zero
-warnings, and the performance budgets are benched on every pull request, for
+warnings, and each operation is timed on every pull request, for
 information ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
 
 **Not there yet:** signed installers. On the list rather than ruled out.
@@ -501,9 +501,10 @@ true of it too, and what it adds is this.
   in hand once a click at its *Strength*, less what the mask protects, the
   paint kept on; click again for more, and each click is one undo. A click
   at a strength does to the whole body about what a pass of the 3 mm Smooth
-  brush at that strength does under its middle, the brush's own smoothing
-  laid everywhere at once, worked out off the window's thread
-  (`app/smooth_body.rs`, `brush/reach/press.rs`).
+  brush at that strength does under its middle, and less than a pass from
+  about half strength up: the brush's own smoothing laid everywhere at once,
+  worked out off the window's thread (`app/smooth_body.rs`,
+  `brush/press.rs`).
 - **Reference pictures and a floor.** REFERENCES, on the Scene tab of
   every workspace, puts a PNG or JPEG on the front, side or top plane, sized to the model
   and standing behind it; opacity, width, position and a mirror flip are
@@ -864,10 +865,11 @@ trilinear interpolation, which is honest work rather than waste.
 | render, all 5435 bricks drawn | 1.13 ms | 16 ms |
 | volume plus mesh | 1027 MB | well under 3 GB |
 
-`cargo bench -p hani-core` is a **gate, not a report**, when it is run
-here: it exits non-zero when a budget is blown. CI runs it for information, its
-machines being shared. Measure on an idle machine: the
-fast-drag row sits close enough to its budget that a busy desktop decides it.
+These tables are from benches since removed (2027-01-01, issue 934). What is measured now
+is each simple operation by itself, on a small sample:
+`cargo bench -p hani-core --features test-support --bench operations`. CI runs it for
+information, its machines being shared. What each operation visits, copies and marks
+does not hang on the machine, and is held by a test.
 
 There is more to measure with, and a record of what was
 measured: phase timings behind the Info toggle, a stroke that can be recorded
@@ -886,7 +888,7 @@ does the same from a terminal.
 | --- | --- |
 | Draw | translates the patch along the stroke normal |
 | Clay | blends toward a plane held just outside the surface, adding only; building up, the plane is as far out as the strength and the pen's pressure say, and never more than a voxel, so the strength sets how fast clay builds |
-| Smooth | blends toward the average of the neighbouring values and, for a brush of about eight voxels' radius or more, toward a copy of the surface blurred over a quarter of the brush's radius, so a pass or two at full strength takes away a form a third of the brush's width; the size sets how far it looks and the strength how much it lays; a lump joined to the ground under the brush comes down to it whole, up to half a radius past the brush's edge, and what only hangs over that ground or stands beside it does not, unless a thin post right under the stroke holds it up; Shift smooths at the Smooth brush's strength whatever brush is in hand; the wider move of a frame's stamps is made once, at the frame's end (`brush/reach.rs`, `brush/reach/frame.rs`) |
+| Smooth | moves each voxel part of the way to a blur of the field, a quarter of the brush's radius wide (`brush/blur.rs`); the size sets how far it looks, the strength and the pen's pressure how much of the way a stamp goes; Shift smooths at the Smooth brush's strength whatever brush is in hand |
 | Inflate | offsets the level set, moving every point along its own normal |
 | Pinch | squeezes the surface toward the stroke's line by a share of its distance from it: a ridge comes out narrower and as tall |
 | Flatten | blends toward the tangent plane under the cursor |
@@ -1096,7 +1098,7 @@ canvas paths costs 6.
 
 ```fish
 cargo nextest run --workspace # each test a process of its own
-cargo bench -p hani-core # budget gate; exits non-zero when one is blown
+cargo bench -p hani-core --features test-support --bench operations # what each operation takes
 ```
 
 The tests run under [cargo-nextest](https://nexte.st)
@@ -1178,7 +1180,8 @@ I build this with AI assistance. Code, tests, docs.
 
 I direct it and review what comes out. Every change passes the same gates
 whatever wrote it: `cargo fmt`, `cargo clippy` with `-D warnings`, the full
-test suite. No exceptions. A performance benchmark says when a budget is blown.
+test suite. No exceptions. A test holds what each operation visits, copies and
+marks.
 
 The reasoning lives in the repo rather than in my head. Commit messages record
 what was tried and rejected, and [`docs/`](docs/) carries the design documents.

@@ -441,8 +441,8 @@ const MIRROR_CENTRE: Vec3 = Vec3::ZERO;
 /// The same range the slider offers, so the two cannot disagree.
 ///
 /// It was 12 mm, which was too small to grab a form with Move. The new ceiling
-/// is measured rather than chosen, and `cargo bench -p hani-core` is what
-/// measured it: a brush covers a fixed world radius, so its cost grows with the
+/// is measured rather than chosen, by a bench of whole drags since removed
+/// (2027-01-01, issue 934): a brush covers a fixed world radius, so its cost grows with the
 /// cube of it, and what a drag has to fit inside is the 16 ms frame -- edit plus
 /// remesh, per pointer event.
 ///
@@ -453,9 +453,8 @@ const MIRROR_CENTRE: Vec3 = Vec3::ZERO;
 /// with a 17.8 ms worst against the 16 ms frame. A brush that is fluid until
 /// you hurry is not fluid.
 ///
-/// So 20 mm, where all of it passes, and the bench's own sweep tops out at the
-/// same place. **Move the two together or neither** -- a slider that goes past
-/// what the gate covers is a promise nothing checks.
+/// So 20 mm, where all of it passed. Before it is raised, a drag at the new
+/// size is measured (`what_a_stroke_costs`, `app/replay.rs`).
 ///
 /// The cap is the same for every brush, deliberately. Move is among the
 /// cheapest and could afford more, but a per-brush ceiling means the radius
@@ -481,9 +480,7 @@ pub(crate) const MAX_RADIUS_MM: f32 = 20.0;
 /// voxels, which is roughly a quarter of a second per stamp and not a usable
 /// tool.
 ///
-/// The budget bench sweeps radius in millimetres at one voxel size, so it has
-/// never covered this. Sweeping voxel radius instead is the honest fix and is
-/// not done.
+/// `benches/operations.rs` in the core times each action at this radius.
 pub(crate) const MAX_RADIUS_VOXELS: f32 = 100.0;
 
 /// Range the brush strength may take, matching the slider.
@@ -2543,12 +2540,7 @@ impl Hani {
             history: History::default(),
             shared,
             mesh_buffers: Vec::new(),
-            // Smooth's wider move made once a frame: see `app/strokes.rs`.
-            brush_scratch: {
-                let mut scratch = BrushScratch::new();
-                scratch.smooth_by_frames(true);
-                scratch
-            },
+            brush_scratch: BrushScratch::new(),
             mask_stroke: None,
             owned: tool_own::Owned::new(tool_own::Owners::all(tool_own::Owner::Brush(
                 Brush::default().kind,

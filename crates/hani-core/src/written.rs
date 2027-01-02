@@ -232,8 +232,8 @@ mod tests {
 
     /// A copy is put together as far as its body was, and goes on as the body
     /// would have: with nothing left to do, with paint not put together yet, with
-    /// a wash that waits for its relief from the background, and with one that a
-    /// stroke left where no mesh reads it.
+    /// a wash that waits for its relief from the background, with one that a
+    /// stroke left where no mesh reads it, and with one drawn by the reach before.
     #[test]
     fn a_copy_written_is_seen_as_the_body_would_have_been() {
         let done = |body: &mut Volume| body.drain_dirty(|_| {});
@@ -260,12 +260,21 @@ mod tests {
             set_relief_in_background(false);
             assert!(body.films_wait_for_relief());
         };
+        // Another reach set, and the films drawn by the one before still.
+        let on_its_way = |body: &mut Volume| {
+            body.drain_dirty(|_| {});
+            set_relief_in_background(true);
+            body.set_pooling_reach(body.pooling_reach() * 0.5);
+            set_relief_in_background(false);
+            assert!(body.films_wait_for_relief());
+        };
         type Lay<'a> = &'a dyn Fn(&mut Volume);
-        let states: [(&str, Lay<'_>); 4] = [
+        let states: [(&str, Lay<'_>); 5] = [
             ("all of it done", &done),
             ("painted since", &painted),
             ("a film waits", &waiting),
             ("a stroke left some", &sculpted),
+            ("a reach on its way", &on_its_way),
         ];
         for (what, begin) in states {
             let mut body = a_washed_crease();

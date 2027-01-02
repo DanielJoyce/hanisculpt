@@ -121,14 +121,12 @@
 //!
 //! # What a layer's smoothing is
 //!
-//! `brush/reach/laid.rs`. Smoothing is the one action that is its own
-//! repetition: a stamp of Smooth moves the surface a voxel at most, and a
-//! stroke of it smooths because its stamps follow one another. A layer's
-//! stamps do not, and for as long as a layer's smoothing was a stamp's, one
-//! blend toward the mean of the six neighbours made before the blend toward
-//! the plane, it did next to nothing: a knob two voxels tall under a layer
-//! of Smooth was left 1.78 of them, and a strip of clay was the same strip
-//! whatever its smoothing was set to, the plane having had the last word.
+//! Smoothing is the one action that is its own repetition: a stroke of it
+//! smooths because its stamps follow one another. A layer's stamps do not,
+//! and for as long as a layer's smoothing was a stamp's, made before the
+//! blend toward the plane, it did next to nothing: a strip of clay was the
+//! same strip whatever its smoothing was set to, the plane having had the
+//! last word.
 //! The maintainer, 2026-12-13: "When using layer instead of build up for
 //! sculpt brushes, the smooth slider appears to have no effect", "Clay
 //! strips is where smoothing seems to work very poorly", and then the rule:
@@ -155,10 +153,10 @@
 //! stamp found, which is the last stamp's smoothing. The blur reads what
 //! was laid where anything was and the field only where nothing was, and a
 //! voxel is written from what was laid on it. So a stamp that gives
-//! nothing more changes nothing, to the bit, and takes neither step two nor
-//! a copy; and dabs of one size set down in any order smooth the same,
-//! wherever what they lay and how far each voxel's smoothing goes are the
-//! same. Those are the plain layer's to keep, and it keeps them (above).
+//! nothing more changes nothing, to the bit, and makes no blur; and dabs of
+//! one size set down in any order smooth the same, wherever what they lay
+//! and how far each voxel's smoothing goes are the same. Those are the plain
+//! layer's to keep, and it keeps them (above).
 //!
 //! Built first: what was laid written back into the field, over the box
 //! the smoothing is made in, for the blur to read. A review found what
@@ -185,7 +183,7 @@ use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 
 use super::super::alpha::Alpha;
-use super::super::reach::{LaidScratch, UNLAID, laid_margin};
+use super::super::blur::{self, Of, UNLAID};
 use super::super::skip::{Skipping, Stamped};
 use super::super::{BrushDirection, BrushScratch, PINCH_PULL_VOXELS, Stamp, Symmetry, admit};
 use super::{Compound, Frame, Side};
@@ -266,9 +264,6 @@ pub struct Layer {
     /// goes. Kept only by a brush that smooths: its smoothing is made from
     /// this and from nothing else, and the field holds the result.
     plain: FxHashMap<BrickCoord, Box<[AtomicU32]>>,
-    /// The working memory of the blurred copies a brush that smooths reads.
-    /// See `brush/reach/laid.rs`.
-    smoothing: LaidScratch,
 }
 
 impl Default for Layer {
@@ -279,7 +274,6 @@ impl Default for Layer {
             last: [None; Symmetry::MAX_TWINS],
             widest: 0.0,
             plain: FxHashMap::default(),
-            smoothing: LaidScratch::default(),
         }
     }
 }
@@ -320,14 +314,6 @@ impl Layer {
     /// How many bricks the stroke has covered any of.
     pub fn bricks(&self) -> usize {
         self.coverage.len()
-    }
-
-    /// How many blurred copies of a layer a brush that smooths has had
-    /// made, over every stroke: one for each stamp that changed what was
-    /// laid. What a test counts.
-    #[cfg(test)]
-    fn copies_made(&self) -> usize {
-        self.smoothing.made()
     }
 }
 
@@ -660,8 +646,8 @@ impl Compound {
     ///
     /// Not one loop for each set of actions, as [`Compound::apply`] is: a
     /// layer's stamp also reads the field before the stroke and keeps what
-    /// each voxel has been given, and what asking about each action at
-    /// each voxel costs beside those is in `what_a_layer_costs`.
+    /// each voxel has been given, beside which asking about each action at
+    /// each voxel is little. `brush/layer` of `benches/operations.rs` times it.
     #[debug_requires(self.actions.is_legal(), "a brush's amounts are within what a brush can be")]
     #[debug_requires(
         volume.is_recording(),
@@ -687,10 +673,6 @@ impl Compound {
         {
             return;
         }
-
-        // A frame's kept stamps of Smooth have their wider move made first.
-        // See `brush/door.rs`.
-        scratch.finish_frame(volume);
 
         let voxel_size = volume.voxel_size();
         let radius = self.radius;
@@ -753,7 +735,7 @@ impl Compound {
         // laid, last: see the module documentation. `margin` is how far a
         // change to what was laid shows through the blur, in voxels.
         let smooths = actions.smooth != 0.0;
-        let margin = if smooths { laid_margin(radius / voxel_size) } else { 0 };
+        let margin = if smooths { blur::shows(radius / voxel_size) } else { 0 };
 
         let pattern = self.pattern.prepare(voxel_size, stamp);
         let slope = self.profile.slope();
@@ -783,6 +765,7 @@ impl Compound {
             reach: within + stepped * 0.5,
             alone: actions.alone(direction),
             plane: None,
+            blur: None,
             layer: true,
         };
         let decide = |preview: &BrickPreview| verdict.of(preview);
@@ -810,7 +793,7 @@ impl Compound {
         let widest = radius.max(layer.widest);
         let read_voxels = reads_to(widest).ceil() as i32 + 1;
         let near = if smooths {
-            read_voxels + laid_margin(widest / voxel_size) + OUTSIDE as i32
+            read_voxels + blur::shows(widest / voxel_size) + OUTSIDE as i32
         } else {
             read_voxels
         };
@@ -967,59 +950,63 @@ impl Compound {
         // nothing that the smoothing is made from.
         if let Some((changed_lo, changed_hi)) = covering.changed(lo, hi).filter(|_| smooths) {
             let (lo, hi) = (changed_lo - around, changed_hi + around);
-            let mut copies = std::mem::take(&mut layer.smoothing);
-            {
-                // The blur is of what was laid, and of the field where
-                // nothing has been: never of the field where something
-                // has, which holds the smoothing the stamps before this
-                // one left. It reads further than the bricks this stamp
-                // took, into what the stroke laid before.
-                let rest = &layer.plain;
-                let laid = |coord: BrickCoord| match covering.plain_of(coord) {
-                    Some(here) => here,
-                    None => rest.get(&coord).map(|held| &held[..BRICK_VOXELS]),
-                };
-                let blurred = copies.ready(volume, Some(&laid), radius / voxel_size, (lo, hi));
-                let blurred = &blurred;
-                volume.edit_voxels_where(
-                    lo,
-                    hi,
-                    0,
-                    false,
-                    crate::Settled::NONE,
-                    |preview: &BrickPreview| match preview.uniform {
-                        _ if !covering.is_laid(preview.coord) => BrickVerdict::Skip,
-                        // Deep inside or far outside, and the blurred
-                        // surface nowhere near: it stays as it is. (A
-                        // voxel of it that was laid on either holds the
-                        // same end of the band or goes all of the way to
-                        // it: nothing between two values no greater than
-                        // the end is the end.)
-                        Some(value)
-                            if (value == INSIDE || value == OUTSIDE)
-                                && blurred.holds(preview.lo, preview.hi, value) =>
-                        {
-                            BrickVerdict::Skip
-                        }
-                        _ => BrickVerdict::Whole,
-                    },
-                    move |voxel, _, value, _| {
-                        // Made from what was laid, and not from what the
-                        // voxel holds, which is the last smoothing.
-                        let Some((laid, share)) = covering.laid(voxel) else {
-                            return value;
-                        };
-                        if share <= 0.0 {
-                            laid
-                        } else if share >= 1.0 {
-                            blurred.distance(voxel.as_vec3())
-                        } else {
-                            laid + (blurred.distance(voxel.as_vec3()) - laid) * share
-                        }
-                    },
-                );
-            }
-            layer.smoothing = copies;
+            // The blur is of what was laid, and of the field where
+            // nothing has been: never of the field where something
+            // has, which holds the smoothing the stamps before this
+            // one left. It reads further than the bricks this stamp
+            // took, into what the stroke laid before.
+            let rest = &layer.plain;
+            let laid = |coord: BrickCoord| match covering.plain_of(coord) {
+                Some(here) => here,
+                None => rest.get(&coord).map(|held| &held[..BRICK_VOXELS]),
+            };
+            // On the lattice's cells, so that every stamp's blur of one
+            // spot is one blur.
+            let blurred = &blur::blurred(
+                volume,
+                Of::Under(&laid),
+                IVec3::ZERO,
+                (lo, hi),
+                radius / voxel_size,
+                &mut scratch.blur,
+            );
+            volume.edit_voxels_where(
+                lo,
+                hi,
+                0,
+                false,
+                crate::Settled::NONE,
+                |preview: &BrickPreview| match preview.uniform {
+                    _ if !covering.is_laid(preview.coord) => BrickVerdict::Skip,
+                    // Deep inside or far outside, and the blurred
+                    // surface nowhere near: it stays as it is. (A
+                    // voxel of it that was laid on either holds the
+                    // same end of the band or goes all of the way to
+                    // it: nothing between two values no greater than
+                    // the end is the end.)
+                    Some(value)
+                        if (value == INSIDE || value == OUTSIDE)
+                            && blurred.past(value, preview.lo, preview.hi) =>
+                    {
+                        BrickVerdict::Skip
+                    }
+                    _ => BrickVerdict::Whole,
+                },
+                move |voxel, _, value, _| {
+                    // Made from what was laid, and not from what the
+                    // voxel holds, which is the last smoothing.
+                    let Some((laid, share)) = covering.laid(voxel) else {
+                        return value;
+                    };
+                    if share <= 0.0 {
+                        return laid;
+                    }
+                    // Held to the band: a brick is passed over by what
+                    // the blur is there, above.
+                    let to = blurred.at(voxel).clamp(INSIDE, OUTSIDE);
+                    if share >= 1.0 { to } else { blur::toward(laid, to, share) }
+                },
+            );
         }
         taken.give_back(layer);
     }
@@ -1389,14 +1376,8 @@ mod tests {
     }
 
     /// One stroke of `passes` passes of a line of one layer over `stamps`,
-    /// on `volume`: the field it leaves and how many blurred copies it
-    /// made.
-    fn laid_on(
-        mut volume: Volume,
-        compound: &Compound,
-        stamps: &[Stamp],
-        passes: usize,
-    ) -> (Volume, usize) {
+    /// on `volume`: the field it leaves.
+    fn laid_on(mut volume: Volume, compound: &Compound, stamps: &[Stamp], passes: usize) -> Volume {
         let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
         volume.begin_stroke();
         layer.begin(true);
@@ -1410,7 +1391,7 @@ mod tests {
             }
         }
         volume.end_stroke();
-        (volume, layer.copies_made())
+        volume
     }
 
     /// How many voxels near the surface under the top of the ball hold a
@@ -1437,8 +1418,7 @@ mod tests {
         (off, band)
     }
 
-    /// A layer of a brush that smooths takes a knob under it down, where it
-    /// was one blend toward the six neighbours and took a ninth of it: more
+    /// A layer of a brush that smooths takes a knob under it down: more
     /// of it for more strength, no more of it for being scrubbed, nothing
     /// of it under a mask, and what it leaves is a distance field.
     #[test]
@@ -1450,10 +1430,9 @@ mod tests {
         assert!((knob - 2.0).abs() < 0.1, "the fixture's knob is {knob} voxels tall");
 
         let smooth = brush(Actions::SMOOTH, radius, 0.33);
-        let (once, copies) = laid_on(knobbed(), &smooth, &stamps, 1);
+        let once = laid_on(knobbed(), &smooth, &stamps, 1);
         let left = rise(&once, top);
-        // Measured: 0.08 voxels, where the six neighbours' blend left 1.78
-        // and a pass with build-up on leaves 0.56.
+        // Measured: 0.10 voxels, where a pass with build-up on leaves 0.32.
         assert!(left.abs() < 0.3, "a layer of Smooth left {left} voxels of a knob of {knob}");
         let built = built_on(knobbed(), &smooth, &stamps);
         assert!(
@@ -1467,11 +1446,9 @@ mod tests {
         let aside = Vec3::new(0.2, 0.98, 0.0).normalize();
         let came_in = rise(&once, aside);
         assert!((-0.45..0.0).contains(&came_in), "the ball beside the knob moved {came_in}");
-        // A copy for each stamp that laid something, and no more.
-        assert!((1..=stamps.len()).contains(&copies), "nine stamps made {copies} copies");
 
         // Scrubbed there and back and there again it is the same layer.
-        let (scrubbed, _) = laid_on(knobbed(), &smooth, &stamps, 3);
+        let scrubbed = laid_on(knobbed(), &smooth, &stamps, 3);
         let apart = most_apart(&once, &scrubbed);
         assert!(apart < 0.1, "scrubbing a layer of Smooth moved the field {apart} voxels");
         // Control: with build-up on, a second pass takes more.
@@ -1480,31 +1457,31 @@ mod tests {
         assert!(rise(&twice, top) < rise(&built, top) - 0.1, "build-up did not build up");
 
         // Set down as dabs, a second go over the same ground gives no voxel
-        // more, changes nothing to the bit, and has no copy made.
+        // more and changes nothing, to the bit, and makes no blur.
         let dabbed = |passes: usize| {
             let mut volume = knobbed();
-            let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
+            let mut layer = Layer::new();
             volume.begin_stroke();
             layer.begin(false);
-            for _ in 0..passes {
+            for pass in 0..passes {
+                let mut scratch = BrushScratch::new();
                 for stamp in &stamps {
                     smooth.lay(&mut volume, stamp, None, &mut layer, &mut scratch);
                 }
+                assert_eq!(scratch.blur.blurred.is_empty(), pass > 0, "a blur in pass {pass}");
             }
             volume.end_stroke();
-            (volume, layer.copies_made())
+            volume
         };
-        let ((one, made), (two, made_twice)) = (dabbed(1), dabbed(2));
-        assert_same_field(&one, &two, "dabs of Smooth set down twice and once");
-        assert_eq!(made, made_twice, "a stamp that laid nothing had a copy made");
+        assert_same_field(&dabbed(1), &dabbed(2), "dabs of Smooth set down twice and once");
 
         // Less strength, less of it; and the amount of smoothing is a
         // share of the strength. Measured: 1.2 voxels left at a tenth.
-        let (gentle, _) = laid_on(knobbed(), &brush(Actions::SMOOTH, radius, 0.1), &stamps, 1);
+        let gentle = laid_on(knobbed(), &brush(Actions::SMOOTH, radius, 0.1), &stamps, 1);
         let some = rise(&gentle, top);
         assert!(some > left + 0.4 && some < knob - 0.3, "at a strength of 0.1, {some} voxels");
         let third = Actions { smooth: 0.3, ..Actions::NOTHING };
-        let (shared, _) = laid_on(knobbed(), &brush(third, radius, 0.33), &stamps, 1);
+        let shared = laid_on(knobbed(), &brush(third, radius, 0.33), &stamps, 1);
         assert!((rise(&shared, top) - some).abs() < 0.1, "0.3 of 0.33 is not 0.1 of all");
 
         // It is still a field of distances: measured, none of 13,824
@@ -1560,7 +1537,7 @@ mod tests {
         let radius = 12.0;
         let stamps: Vec<Stamp> = path(radius, 9).into_iter().map(stamp).collect();
         let lay = |actions: Actions, strength: f32, on: Volume| {
-            laid_on(on, &brush(actions, radius, strength), &stamps, 1).0
+            laid_on(on, &brush(actions, radius, strength), &stamps, 1)
         };
 
         // Clay strips, as it comes: a strength of 0.3. Each stamp's plane
@@ -1584,8 +1561,7 @@ mod tests {
             &brush(Actions { smooth: 1.0, ..Actions::CLAY }, radius, 0.3),
             &stamps,
             3,
-        )
-        .0;
+        );
         // Measured: 0.40 of a voxel at most, at the flanks, where a line
         // walked back takes a few voxels from the other stamp's plane.
         let apart = most_apart(&all, &scrubbed);
@@ -1624,7 +1600,7 @@ mod tests {
         assert!(soft > puffed * 0.6 && soft <= puffed + 0.05, "an inflation of {puffed} is {soft}");
 
         // And nothing of the smoothing is done by a brush with none of it:
-        // no copy is made, and nothing is kept of what was laid.
+        // nothing is kept of what was laid.
         let (mut volume, mut layer, mut scratch) = (knobbed(), Layer::new(), BrushScratch::new());
         volume.begin_stroke();
         layer.begin(true);
@@ -1637,7 +1613,6 @@ mod tests {
                 &mut scratch,
             );
         }
-        assert_eq!(layer.copies_made(), 0, "a brush that does not smooth had a blurred copy made");
         assert!(layer.plain.is_empty(), "a brush that does not smooth kept what it laid");
     }
 
@@ -1727,7 +1702,7 @@ mod tests {
         let knob_left = |mask: u8| {
             let mut volume = knobbed();
             volume.edit_mask(IVec3::splat(0), IVec3::splat(100), |_, _, _| mask);
-            rise(&laid_on(volume, &brush(Actions::SMOOTH, radius, 0.33), &stamps, 1).0, Vec3::Y)
+            rise(&laid_on(volume, &brush(Actions::SMOOTH, radius, 0.33), &stamps, 1), Vec3::Y)
         };
         let (free, half) = (knob_left(0), knob_left(128));
         let through = (2.0 - half) / (2.0 - free);
@@ -2033,85 +2008,6 @@ mod tests {
                 }
             });
             assert_same_bits(&now, &old, &format!("a layer, {name}"));
-        }
-    }
-}
-
-#[cfg(test)]
-mod timing {
-    use super::super::{Actions, Profile};
-    use super::*;
-    use crate::pattern::Pattern;
-    use web_time::Instant;
-
-    /// What a stamp of a layer costs beside the same brush with build-up
-    /// on. Run by hand, in release:
-    /// `cargo test --release -p hani-core --lib what_a_layer_costs -- --ignored --nocapture`
-    #[test]
-    #[ignore = "a measurement, not a claim: run by hand, in release"]
-    fn what_a_layer_costs() {
-        // Each size with its strength, the ball it is laid on and how many of
-        // it: the last is the largest and strongest the application has.
-        const SIZES: [(f32, f32, f32, i32); 5] = [
-            (8.0, 0.3, 60.0, 40),
-            (12.0, 0.3, 60.0, 40),
-            (24.0, 0.3, 60.0, 40),
-            (48.0, 0.3, 60.0, 40),
-            (100.0, 0.8, 150.0, 12),
-        ];
-        let brushes = [
-            ("Draw", Actions::DRAW),
-            ("Clay", Actions::CLAY),
-            ("Flatten", Actions::FLATTEN),
-            ("Smooth", Actions::SMOOTH),
-            ("Draw that smooths", Actions { smooth: 0.5, ..Actions::DRAW }),
-            ("Clay that smooths", Actions { smooth: 0.5, ..Actions::CLAY }),
-        ];
-        for (name, actions) in brushes {
-            for (radius, strength, ball, count) in SIZES {
-                let centre = Vec3::splat(ball * 1.6);
-                let compound = Compound {
-                    actions,
-                    radius,
-                    strength,
-                    profile: Profile::default(),
-                    pattern: Pattern::default(),
-                };
-                let stamps: Vec<Stamp> = (0..count)
-                    .map(|index| {
-                        let angle = (index - count / 2) as f32 * radius * 0.25 / ball;
-                        let towards = Vec3::new(angle.sin(), angle.cos(), 0.0);
-                        Stamp::new(centre + towards * ball, towards, BrushDirection::Add)
-                    })
-                    .collect();
-                let timed = |layered: bool| {
-                    let mut best = f64::MAX;
-                    for _ in 0..5 {
-                        let mut volume = Volume::new(1.0);
-                        volume.seed_sphere(centre, ball);
-                        let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
-                        volume.begin_stroke();
-                        let started = Instant::now();
-                        for stamp in &stamps {
-                            if layered {
-                                compound.lay(&mut volume, stamp, None, &mut layer, &mut scratch);
-                            } else {
-                                compound.apply(&mut volume, stamp, None, &mut scratch);
-                            }
-                        }
-                        best =
-                            best.min(started.elapsed().as_secs_f64() * 1000.0 / f64::from(count));
-                        volume.end_stroke();
-                    }
-                    best
-                };
-                let (on, off) = (timed(false), timed(true));
-                println!(
-                    "{name} at {radius} voxels: build-up on {on:.3} ms a stamp, off {off:.3} ms, \
-                     {:+.0}%",
-                    (off / on - 1.0) * 100.0
-                );
-            }
         }
     }
 }

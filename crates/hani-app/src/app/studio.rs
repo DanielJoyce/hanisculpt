@@ -44,12 +44,10 @@
 //! The generic brush does what a classic brush does to the bit
 //! (`one_action_is_the_classic_brush_of_that_name`), and costs up to a
 //! fifth more doing it: from 16% less to 19% more a stamp, by brush and
-//! size, measured with `hani_core`'s
-//! `what_a_generic_stamp_costs_beside_a_classic_one` (`docs/PERFORMANCE.md`,
-//! "The generic brush beside the classic one"). So a brush in hand that IS
-//! a classic brush, with
-//! one of the four falloff curves and no plateau, is stamped by the classic
-//! kernel, called and not copied, as it was before there was a palette.
+//! size (measured: `docs/PERFORMANCE.md`, "The generic brush beside the
+//! classic one"). So a brush in hand that IS a classic brush, with one of
+//! the four falloff curves and no plateau, is stamped by the classic kernel,
+//! called and not copied, as it was before there was a palette.
 //! Anything else is the generic brush.
 
 use crate::ui::Spec;
@@ -1008,7 +1006,7 @@ impl Hani {
         let symmetry = self.framed_symmetry();
         let studio = &mut self.studio;
         let pressed = studio.gesture.apply(
-            self.brush_scratch.settle(self.doc.active_volume_mut()),
+            self.doc.active_volume_mut(),
             &studio.alpha,
             &placement,
             symmetry,
@@ -3771,9 +3769,7 @@ mod tests {
         let smooth = Actions { smooth: 1.0, ..nothing };
         let (once, thrice) = (over(knobbed(), smooth, 0.33, 1), over(knobbed(), smooth, 0.33, 3));
         let (left, again) = (height_under_the_press(&once), height_under_the_press(&thrice));
-        // Measured here: 0.08 mm of 0.48, scrubbed or not. One blend toward
-        // the six neighbours, which this was, left most of it: 1.78 voxels
-        // of 2 on the core's fixture.
+        // Measured here: 0.14 mm of 0.48, scrubbed or not.
         assert!(left < knob * 0.4, "a layer of smoothing left {left} mm of a knob of {knob}");
         assert!(
             (again - left).abs() <= 0.03,
@@ -3781,7 +3777,6 @@ mod tests {
         );
         // Less of it at less strength.
         let gentle = height_under_the_press(&over(knobbed(), smooth, 0.08, 1));
-        // Measured: 0.36 mm.
         assert!(gentle > left + 0.1 && gentle < knob - 0.05, "at 0.08 it left {gentle} mm");
 
         // Clay strips, as it comes, with the slider at nothing, at half and

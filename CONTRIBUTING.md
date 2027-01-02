@@ -64,10 +64,10 @@ clippy included. Its parts, and what it does not run:
   pen or the puck. No test makes a device unless asked: the three that make
   a virtual pen or puck on your desktop through `/dev/uinput` skip without
   `HANI_TEST_UINPUT=1`, and say so, and still count as passed.
-- `cargo bench -p hani-core` if you touched the sculpt loop. It is a **gate,
-  not a report**: it exits non-zero when a frame-time budget is blown. Close
-  HaniSculpt and any other GPU or CPU hog first: the fast-drag case sits at
-  roughly 7.7 ms of its 8 ms budget and a busy desktop alone can fail it.
+- `cargo bench -p hani-core --features test-support --bench operations` if you
+  touched the sculpt loop, before and after: how is in
+  [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md). Close HaniSculpt and any other
+  GPU or CPU hog first.
 
 **If you changed anything you can see or click, drive it.** The tests
 send the application its messages and pointer events, and none of them goes

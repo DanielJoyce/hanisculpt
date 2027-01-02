@@ -78,7 +78,7 @@ fn settle(volume: &mut Volume) {
     let mut dirty = Vec::new();
     let patience = Patience::with("the relief");
     loop {
-        let news = volume.pump_relief();
+        let news = volume.pump_relief(1);
         volume.take_dirty(&mut dirty);
         if !news.waiting {
             return;
@@ -103,7 +103,7 @@ fn stroke(volume: &mut Volume, catch: Catch) {
         let patience = Patience::with("the relief under a stamp");
         let next = WaitingStamp { brush, stamp, lay, symmetry: Symmetry::OFF, centre: Vec3::ZERO };
         while !stroke.ready_to_lay(volume, &next) {
-            volume.pump_relief();
+            volume.pump_relief(1);
             patience.wait();
         }
         stroke.lay(volume, &next);
@@ -133,7 +133,7 @@ fn a_mirrored_stroke_waits_for_no_relief_between_its_sides() {
         };
         let patience = Patience::with("the relief under a stamp and its mirror");
         while !(ready_at(&volume, 15.0) & ready_at(&volume, -15.0)) {
-            volume.pump_relief();
+            volume.pump_relief(1);
             patience.wait();
         }
         let stroke = PaintStroke::new();
@@ -286,7 +286,6 @@ fn a_film_under_a_stroke_is_drawn_as_the_whole_of_it_is_and_ends_so() {
                     let way =
                         if step % 3 == 2 { BrushDirection::Subtract } else { BrushDirection::Add };
                     brush(kind).apply(&mut volume, &Stamp::new(at, Vec3::Y, way), &mut scratch);
-                    scratch.finish_frame(&mut volume);
                     if whole {
                         volume.restack();
                     }
@@ -363,18 +362,18 @@ fn a_film_carried_out_of_a_brick_is_gone_from_it() {
     volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
     let brush = Brush { kind: BrushKind::Move, radius: 2.0, strength: 1.0, ..Brush::default() };
     let from = Vec3::new(3.4, 0.0, 0.0);
-    let (mut scratch, mut stroke) = (BrushScratch::new(), MoveStroke::new());
+    let mut stroke = MoveStroke::new();
     in_background(|| {
         volume.take_dirty(&mut Vec::new());
         settle(&mut volume);
         volume.begin_stroke();
-        stroke.begin(scratch.settle(&mut volume), &brush, from, Symmetry::OFF, Vec3::ZERO);
+        stroke.begin(&mut volume, &brush, from, Symmetry::OFF, Vec3::ZERO);
         for step in 1..=6 {
             let to = from - Vec3::X * 0.1 * step as f32;
-            stroke.drag_to(scratch.settle(&mut volume), to, 1.0);
+            stroke.drag_to(&mut volume, to, 1.0);
             volume.take_dirty(&mut Vec::new());
         }
-        stroke.carry_paint(scratch.settle(&mut volume));
+        stroke.carry_paint(&mut volume);
         stroke.end(&mut volume);
         drop(volume.end_stroke());
         volume.take_dirty(&mut Vec::new());
@@ -400,7 +399,7 @@ const MIDDLE: (Vec3, Vec3) = (Vec3::splat(-0.2), Vec3::splat(0.2));
 fn wait_for(volume: &mut Volume, radius: f32) {
     let patience = Patience::with("the relief of one ball");
     while !volume.relief_ready(radius, MIDDLE.0, MIDDLE.1) {
-        volume.pump_relief();
+        volume.pump_relief(1);
         patience.wait();
     }
 }

@@ -961,11 +961,9 @@ impl Hani {
         let how = self.inserts.how();
         let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
         let join = &mut self.inserts.join;
-        // Through the door: a Smooth held over the field is finished first.
-        // See `hani_core::brush::door`.
-        let mut field = self.brush_scratch.settle(self.doc.active_volume_mut());
+        let field = self.doc.active_volume_mut();
         with_solids(pieces, None, twins.copies(), Mirrors::WithEach, |solids| {
-            join.add_all(&mut field, solids, how)
+            join.add_all(field, solids, how)
         });
     }
 
@@ -1197,9 +1195,7 @@ impl Hani {
         let voxel_size = self.doc.voxel_size();
         let turned = self.inserts.cut;
         let join = &mut self.inserts.join;
-        // Through the door, as `add_pieces` is.
-        let mut field = self.brush_scratch.settle(self.doc.active_volume_mut());
-        let volume: &mut Volume = &mut field;
+        let volume = self.doc.active_volume_mut();
         join.clear(volume);
         let stamps: Vec<Draped<'_>> = (drapes.iter())
             .filter_map(|Drape { centre, frame, half, heights }| {
@@ -1248,8 +1244,7 @@ impl Hani {
         self.inserts.last = None;
         self.inserts.pieces.clear();
         self.inserts.preview.clear();
-        // Through the door, as every write of the field here is.
-        self.inserts.join.clear(&mut self.brush_scratch.settle(self.doc.active_volume_mut()));
+        self.inserts.join.clear(self.doc.active_volume_mut());
         drop(self.doc.active_volume_mut().end_stroke());
         self.remesh_dirty();
         self.refresh_overlay();
@@ -1345,7 +1340,7 @@ impl Hani {
             _ => false,
         };
         // A body of its own: nothing of it stays in the body in hand.
-        self.inserts.join.clear(&mut self.brush_scratch.settle(self.doc.active_volume_mut()));
+        self.inserts.join.clear(self.doc.active_volume_mut());
         drop(self.doc.active_volume_mut().end_stroke());
         self.remesh_dirty();
         let pieces = std::mem::take(&mut self.inserts.pieces);
@@ -1577,8 +1572,6 @@ mod tests {
     use crate::app::test_support::{same_field, solid_voxels};
     use crate::app::{BrushMessage, StudioMessage, TurnMessage, Workspace, WorkspaceMessage};
     use crate::message::{PointerButton, PointerEvent};
-    use hani_core::testing::tally;
-    use hani_core::{BrushKind, BrushScratch};
 
     const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
 
@@ -1731,119 +1724,6 @@ mod tests {
         assert!(!solid_at(&app, point + out * (top * 1.1)), "what was set down is too big");
         update(&mut app, Message::Undo);
         assert!(!solid_at(&app, point + out * (top * 0.5)), "the shape is still there");
-    }
-
-    /// What one move of a drag costs, by the shape's size. A measurement,
-    /// run by hand in release: `cargo test --release -p hani-app --
-    /// --ignored what_a_move_of_an_insert_costs --nocapture`.
-    #[test]
-    #[ignore = "a measurement, not a claim: run by hand, in release"]
-    fn what_a_move_of_an_insert_costs() {
-        for form in [Form::Ball, Form::Box] {
-            for pixels in [40.0, 120.0, 240.0] {
-                let mut app = app();
-                choose(&mut app, Insert::Shape(form));
-                press(&mut app, MIDDLE);
-                move_to(&mut app, MIDDLE + Vec2::new(pixels * 0.5, 0.0));
-                let started = web_time::Instant::now();
-                let moves = 6;
-                for step in 0..moves {
-                    move_to(&mut app, MIDDLE + Vec2::new(pixels + step as f32, 0.0));
-                }
-                let each = started.elapsed().as_secs_f64() * 1000.0 / moves as f64;
-                let half = match app.inserts.pieces.first() {
-                    Some(Piece::Placed(seat)) => seat.half / app.doc.voxel_size(),
-                    _ => 0.0,
-                };
-                eprintln!("{form:?} {half:.0} voxels: {each:.1} ms a move");
-                release(&mut app);
-            }
-        }
-    }
-
-    /// The engine's account of `moves` moves, a move's worth, for the
-    /// measurements below ([`tally::clock`]).
-    fn parts_of_a_move(moves: i32) -> String {
-        let spent = tally::spent();
-        let each = |time: std::time::Duration| time.as_secs_f64() * 1000.0 / f64::from(moves);
-        format!(
-            "planning {:.1}, copying {:.1}, visiting {:.1}, scanning {:.1}, marking {:.1}",
-            each(spent.planning),
-            each(spent.copying),
-            each(spent.visiting.iter().sum()),
-            each(spent.scanning),
-            each(spent.marking),
-        )
-    }
-
-    /// What one move of a drag of a map costs, at 64 voxels across and
-    /// dragged far off the model, where it is held at its largest, and what
-    /// the release then costs, in Sculpt and in Transform. A measurement,
-    /// run by hand in release: `cargo test --release -p hani-app --
-    /// --ignored what_a_move_of_a_map_costs --nocapture`.
-    #[test]
-    #[ignore = "a measurement, not a claim: run by hand, in release"]
-    fn what_a_move_of_a_map_costs() {
-        for kind in BuiltInMap::ALL {
-            for workspace in [Workspace::Sculpt, Workspace::Transform] {
-                for far in [false, true] {
-                    let mut app = app();
-                    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
-                    choose(&mut app, Insert::Map(MapOf::BuiltIn(kind)));
-                    press(&mut app, MIDDLE);
-                    // Far off the model, or as many pixels as come to 32
-                    // voxels from the middle to the edge.
-                    let mut pixels = if far { 3400.0 } else { 60.0 };
-                    for _ in 0..4 {
-                        move_to(&mut app, MIDDLE - Vec2::new(pixels, 0.0));
-                        if !far {
-                            pixels *= 32.0 / map_half(&app);
-                        }
-                    }
-                    tally::clock(true);
-                    let started = web_time::Instant::now();
-                    let moves = 6;
-                    let mut remesh = 0.0;
-                    for step in 0..moves {
-                        let nudge = if far { step as f32 } else { 0.01 * (step % 2) as f32 };
-                        move_to(&mut app, MIDDLE - Vec2::new(pixels + nudge, 0.0));
-                        remesh += f64::from(app.perf.remesh_ms) / f64::from(moves);
-                    }
-                    let each = started.elapsed().as_secs_f64() * 1000.0 / f64::from(moves);
-                    let parts = parts_of_a_move(moves);
-                    let half = map_half(&app);
-                    let held = app.insert_prompt() == Some(AT_ITS_LARGEST);
-                    // How much of a move is finding the largest that fits:
-                    // the same search again, for the size the drag asks for.
-                    let search = {
-                        let relief = maps::relief(MapOf::BuiltIn(kind)).expect("a shape");
-                        let seat = match app.inserts.pieces.first() {
-                            Some(Piece::Map { seat }) => *seat,
-                            _ => panic!("a map is being dragged out"),
-                        };
-                        let asked = if far { app.largest_insert_mm() } else { seat.half };
-                        let started = web_time::Instant::now();
-                        std::hint::black_box(
-                            app.fit(&relief, Placed { half: asked, ..seat }).held(),
-                        );
-                        started.elapsed().as_secs_f64() * 1000.0
-                    };
-                    let started = web_time::Instant::now();
-                    update(
-                        &mut app,
-                        Message::Pointer(PointerEvent::Released { button: PointerButton::Left }),
-                    );
-                    let released = started.elapsed().as_secs_f64() * 1000.0;
-                    eprintln!(
-                        "{kind:?} in {workspace:?}, {:.0} voxels across{}: {each:.1} ms a move, \
-                         {search:.1} ms of it the surface under it and whether it fits, \
-                         {parts}, the remesh {remesh:.1}; {released:.1} ms the release",
-                        half * 2.0,
-                        if held { ", held at its largest" } else { "" },
-                    );
-                }
-            }
-        }
     }
 
     /// A shape being dragged is previewed and the body in hand is not
@@ -2510,77 +2390,6 @@ mod tests {
         }
     }
 
-    /// What a move of a map held at its largest costs with symmetry on,
-    /// and how much of it is finding the size. A measurement, run by hand
-    /// in release: `cargo test --release -p hani-app -- --ignored
-    /// what_a_held_map_costs_with_symmetry --nocapture --test-threads=1`.
-    #[test]
-    #[ignore = "a measurement, not a claim: run by hand, in release"]
-    fn what_a_held_map_costs_with_symmetry() {
-        use crate::app::RadialMessage;
-        use hani_core::MirrorAxis;
-        let setups: [(&str, &[MirrorAxis], f32); 6] = [
-            ("no mirror", &[], 1.0),
-            ("mirror X", &[MirrorAxis::X], 1.0),
-            ("mirrors X Y Z", &[MirrorAxis::X, MirrorAxis::Y, MirrorAxis::Z], 1.0),
-            ("radial 8", &[], 8.0),
-            ("radial 16", &[], 16.0),
-            ("radial 16 and mirrors X Y Z", &[MirrorAxis::X, MirrorAxis::Y, MirrorAxis::Z], 16.0),
-        ];
-        for kind in BuiltInMap::ALL {
-            for (name, axes, copies) in setups {
-                let mut app = app();
-                for axis in axes {
-                    update(&mut app, Message::SymmetryAxisToggled(*axis));
-                }
-                if copies > 1.0 {
-                    update(&mut app, Message::Radial(RadialMessage::Copies(copies)));
-                    update(&mut app, Message::Radial(RadialMessage::CopiesDone));
-                }
-                choose(&mut app, Insert::Map(MapOf::BuiltIn(kind)));
-                press(&mut app, Vec2::new(550.0, 330.0));
-                let started = web_time::Instant::now();
-                move_to(&mut app, Vec2::new(-3000.0, 330.0));
-                let first = started.elapsed().as_secs_f64() * 1000.0;
-                tally::clock(true);
-                let started = web_time::Instant::now();
-                let moves = 3;
-                let mut remesh = 0.0;
-                for step in 0..moves {
-                    move_to(&mut app, Vec2::new(-3000.0 - step as f32, 330.0));
-                    remesh += f64::from(app.perf.remesh_ms) / f64::from(moves);
-                }
-                let each = started.elapsed().as_secs_f64() * 1000.0 / f64::from(moves);
-                let parts = parts_of_a_move(moves);
-                let half = map_half(&app);
-                let held = app.insert_prompt() == Some(AT_ITS_LARGEST);
-                let stamps = stamps_at(&app, kind, 1.0).expect("what was set down fits");
-                let search = {
-                    let relief = maps::relief(MapOf::BuiltIn(kind)).expect("a shape");
-                    let asked = Placed { half: app.largest_insert_mm(), ..map_seat(&app) };
-                    let started = web_time::Instant::now();
-                    std::hint::black_box(app.fit(&relief, asked).held());
-                    started.elapsed().as_secs_f64() * 1000.0
-                };
-                let started = web_time::Instant::now();
-                update(
-                    &mut app,
-                    Message::Pointer(PointerEvent::Released { button: PointerButton::Left }),
-                );
-                let released = started.elapsed().as_secs_f64() * 1000.0;
-                eprintln!(
-                    "{kind:?}, {name} ({} stamps, {} samples together): held {held} at {:.0} \
-                     voxels across: the first move {first:.0} ms, then {each:.0} ms a move, \
-                     {search:.0} ms of it finding the size, {parts}, the remesh {remesh:.0}; \
-                     {released:.0} ms the release",
-                    stamps.len(),
-                    stamps.iter().sum::<i64>(),
-                    half * 2.0
-                );
-            }
-        }
-    }
-
     /// What a map set down as a body of its own is held to, counted in
     /// voxels over a box of `reach` voxels about `about` and over the whole
     /// of `made`: `before` is the body it was draped on and `shown` that
@@ -3048,100 +2857,6 @@ mod tests {
         // A body that is gone cannot be lent.
         choose(&mut app, Insert::Body(NodeId(987_654)));
         assert_eq!(app.status, "that body is not in the document any more");
-    }
-
-    /// Stamps of Smooth kept back, in a stroke left open, on the far side
-    /// of the ball from the pointer: as a frame of Smooth leaves them before
-    /// its end. Bumps are drawn there first, so that the smoothing has
-    /// something to move. Then `after`, with the frame still open.
-    fn smooth_kept_behind(app: &mut Hani, after: fn(&mut Hani)) {
-        let (front, _) = on_the_ball(MIDDLE);
-        let back = -front;
-        let across = back.normalize().any_orthogonal_vector();
-        let brush =
-            |kind, radius| hani_core::Brush { kind, radius, strength: 0.8, ..Default::default() };
-        let volume = app.doc.active_volume_mut();
-        volume.begin_stroke();
-        for (brush, steps) in
-            [(brush(BrushKind::Draw, 4.0), -2..=2), (brush(BrushKind::Smooth, 8.0), -3..=3)]
-        {
-            for step in steps {
-                let point = (back + across * (step as f32 * 2.0)).normalize() * back.length();
-                let normal = volume.gradient_world(point);
-                let stamp = hani_core::Stamp::new(point, normal, BrushDirection::Add);
-                brush.apply(volume, &stamp, &mut app.brush_scratch);
-            }
-        }
-        assert!(app.brush_scratch.frame_open(), "the fixture keeps no stamp of Smooth back");
-        after(app);
-    }
-
-    /// An insert set down while a frame of Smooth holds stamps back
-    /// finishes the frame before it writes, through the door
-    /// (`hani_core::brush::door`, issue 430): the same field as with the
-    /// frame ended by hand first. A laid cable writes by `add_pieces`, dragged
-    /// or along a sketch at Apply (`lay_cable`), and a map by `set_map`.
-    /// Before, the first write went over the field the kept stamps were made
-    /// against, and the frame's end stopped a debug build; a release build
-    /// dropped the stamps.
-    #[test]
-    fn an_insert_finishes_a_held_smooth_before_it_writes() {
-        // Its state is reached by hand: Smooth stamped straight onto
-        // `app.brush_scratch`. No road a person can take leads there today,
-        // since every event handled ends the frame and a change of the
-        // modifiers handles the moves waiting (the review of pull request
-        // 587). The settle guards a later change to how moves are batched.
-        let (from, to) = (Vec2::new(340.0, 300.0), Vec2::new(460.0, 300.0));
-        // The press, then the moves of the drag in one frame: a frame
-        // handled with nothing set down in it ends Smooth's frame at its
-        // end (`Hani::handle_moves`), and the first write would come after
-        // that.
-        let dragged = |app: &mut Hani| {
-            press(app, from);
-            for step in 1..=12 {
-                let at = from.lerp(to, step as f32 / 12.0);
-                let position = iced::Vector::new(at.x, at.y);
-                drop(app.update(Message::Pointer(PointerEvent::Moved { position, size: SIZE })));
-            }
-            app.handle_moves();
-            release(app);
-        };
-        // The cable at a sketch's Apply, along the same line on the model.
-        let line: Vec<Vec3> =
-            (0..=6).map(|step| on_the_ball(from.lerp(to, step as f32 / 6.0)).0).collect();
-        let applied = |app: &mut Hani| {
-            app.lay_cable(&line, false, BrushDirection::Add);
-        };
-        type Lay<'a> = &'a dyn Fn(&mut Hani);
-        let cases: [(&str, Insert, Lay); 3] = [
-            ("a laid cable dragged", Insert::Laid, &dragged),
-            ("a map dragged", Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud)), &dragged),
-            ("a laid cable at Apply", Insert::Laid, &applied),
-        ];
-        for (case, what, lay) in cases {
-            let set_down = |after: fn(&mut Hani)| {
-                let mut app = app();
-                choose(&mut app, what);
-                update(&mut app, Message::Brush(BrushMessage::Radius(2.0)));
-                smooth_kept_behind(&mut app, after);
-                lay(&mut app);
-                app
-            };
-            let by_hand =
-                set_down(|app| app.brush_scratch.finish_frame(app.doc.active_volume_mut()));
-            // The kept stamps forgotten, as a release build forgot them: the
-            // fixture's smoothing is something to lose.
-            let forgotten = set_down(|app| {
-                app.brush_scratch = BrushScratch::new();
-                app.brush_scratch.smooth_by_frames(true);
-            });
-            assert!(!same_field(&by_hand, &forgotten), "{case}: the kept stamps move nothing");
-            let through_the_door = set_down(|_| {});
-            assert!(
-                same_field(&by_hand, &through_the_door),
-                "{case} did not finish the held Smooth before it wrote"
-            );
-        }
     }
 
     /// A cable laid by a drag follows the model: it is on it from end to

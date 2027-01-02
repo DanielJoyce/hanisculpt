@@ -85,7 +85,7 @@
 //!
 //! # What it costs, measured
 //!
-//! `the_cost_of_a_pyramid_is_printed`, release build, a shared four core
+//! In a release build, on a shared four core
 //! container, six levels over a ball at a voxel of one:
 //!
 //! | ball radius | field | pyramid | of the field | built in |
@@ -769,43 +769,5 @@ mod tests {
             "a four voxel ball still has surface at level {}",
             pyramid.level_count()
         );
-    }
-
-    /// Not a gate. Prints what a pyramid costs so the number in the plan can
-    /// be a measured one.
-    ///
-    /// ```text
-    /// cargo test -p hani-core --release --lib the_cost_of_a_pyramid -- --ignored --nocapture
-    /// ```
-    #[test]
-    #[ignore = "a measurement, not a check"]
-    fn the_cost_of_a_pyramid_is_printed() {
-        for radius in [60.0, 120.0, 240.0] {
-            let mut volume = Volume::new(1.0);
-            volume.seed_sphere(Vec3::splat(radius + 16.0), radius);
-            let fine = volume.stats();
-            let started = web_time::Instant::now();
-            let pyramid = FormPyramid::build(&volume, MAX_LEVELS);
-            let took = started.elapsed();
-            println!(
-                "ball r={radius}: field {} dense bricks, {:.1} MB; pyramid {} levels, {:.1} MB \
-                 ({:.1}% of the field), built in {:.0} ms",
-                fine.dense_bricks,
-                fine.resident_bytes as f64 / 1048576.0,
-                pyramid.level_count(),
-                pyramid.resident_bytes() as f64 / 1048576.0,
-                100.0 * pyramid.resident_bytes() as f64 / fine.resident_bytes as f64,
-                took.as_secs_f64() * 1000.0
-            );
-            for level in 0..pyramid.level_count() {
-                let stats = pyramid.level(level).stats();
-                println!(
-                    "    level {level}: voxel {}, {} dense, {} tiles",
-                    pyramid.voxel_size(level),
-                    stats.dense_bricks,
-                    stats.uniform_bricks
-                );
-            }
-        }
     }
 }

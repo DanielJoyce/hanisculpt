@@ -66,13 +66,47 @@ impl<T: Copy> Near<T> {
     /// the middle.
     #[inline]
     pub(crate) fn of(&self, voxel: IVec3) -> (T, usize) {
+        self.at(self.place(voxel))
+    }
+
+    /// Where such a voxel is, for one that is asked of several things found
+    /// round the same brick.
+    #[inline]
+    pub(crate) fn place(&self, voxel: IVec3) -> Place {
         let at = voxel - self.low;
         debug_assert!(at.cmpge(IVec3::ZERO).all() && at.cmplt(IVec3::splat(3 * DIM as i32)).all());
         let (x, y, z) = (at.x as usize, at.y as usize, at.z as usize);
-        (
-            self.around[x / DIM + y / DIM * 3 + z / DIM * 9],
-            x % DIM + (y % DIM) * DIM + (z % DIM) * DIM * DIM,
-        )
+        Place {
+            brick: x / DIM + y / DIM * 3 + z / DIM * 9,
+            index: x % DIM + (y % DIM) * DIM + (z % DIM) * DIM * DIM,
+        }
+    }
+
+    /// [`Near::of`] the voxel at a place.
+    #[inline]
+    pub(crate) fn at(&self, place: Place) -> (T, usize) {
+        (self.around[place.brick], place.index)
+    }
+}
+
+/// Where a voxel is in the bricks a [`Near`] is of.
+#[derive(Clone, Copy)]
+pub(crate) struct Place {
+    brick: usize,
+    index: usize,
+}
+
+/// Which of the twenty-seven is the brick in the middle.
+pub(crate) const MIDDLE: usize = 13;
+
+impl<T: Copy> Near<Held<'_, T>> {
+    /// What the voxel at a place holds.
+    #[inline]
+    pub(crate) fn held(&self, place: Place) -> T {
+        match self.at(place) {
+            (Held::Uniform(value), _) => value,
+            (Held::Dense(values), index) => values[index],
+        }
     }
 }
 
@@ -80,10 +114,7 @@ impl Near<Held<'_>> {
     /// The field at a voxel.
     #[inline]
     pub(crate) fn distance(&self, voxel: IVec3) -> f32 {
-        match self.of(voxel) {
-            (Held::Uniform(value), _) => value,
-            (Held::Dense(values), index) => values[index],
-        }
+        self.held(self.place(voxel))
     }
 
     /// The field at four voxels in a row along X, the first at `voxel`.
@@ -128,7 +159,12 @@ pub(crate) fn voxels(bits: &Bits) -> impl Iterator<Item = usize> {
 /// A row of a brick as bits: `row` of its values, or the same bit throughout
 /// for a brick of one value, which `one` says of that value.
 #[inline]
-fn row_of(held: Held<'_>, line: usize, row: impl Fn(&[f32; DIM]) -> u32, one: bool) -> u32 {
+pub(crate) fn row_of<T>(
+    held: Held<'_, T>,
+    line: usize,
+    row: impl Fn(&[T; DIM]) -> u32,
+    one: bool,
+) -> u32 {
     match held {
         Held::Uniform(_) => {
             if one {

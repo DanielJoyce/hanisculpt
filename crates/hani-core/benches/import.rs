@@ -2,10 +2,10 @@
 
 //! Import cost harness, and a gate on it.
 //!
-//! `budget.rs` gates the per-frame budgets, which is what protects the feel of
-//! sculpting. Nothing gated import until this existed: reading a mesh and
-//! voxelising it is seconds of work off the update loop, so it cannot stutter a
-//! stroke, but it can still take a minute or exhaust memory, and both of those
+//! `operations.rs` has what a stamp and a frame do, which is what protects the
+//! feel of sculpting. This has import: reading a mesh and voxelising it is
+//! seconds of work off the update loop, so it cannot stutter a stroke, but it
+//! can still take a minute or exhaust memory, and both of those
 //! read to a user as the application having hung.
 //!
 //! The ceilings here are deliberately generous. This is a backstop against an
@@ -15,8 +15,8 @@
 //! a human reading these numbers; a change that makes it twenty times slower
 //! should fail the build.
 //!
-//! Run it with `cargo bench -p hani-core --bench import`. As with the other
-//! two, **kill any running instance of the application first**: a live
+//! Run it with `cargo bench -p hani-core --bench import`. As with the
+//! other, **kill any running instance of the application first**: a live
 //! HaniSculpt at 60 fps has polluted a measurement on this machine badly
 //! enough to look like a 10x regression.
 

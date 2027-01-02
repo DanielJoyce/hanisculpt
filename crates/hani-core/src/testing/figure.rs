@@ -18,8 +18,7 @@ fn capsule(p: Vec3, a: Vec3, b: Vec3, r: f32) -> f32 {
     (p - (a + ab * t)).length() - r
 }
 
-/// A figure `height` mm tall at `voxel` mm, as `sample_costs` and
-/// `shape_costs` build it 30 mm tall: legs, a body ringed with folds, arms,
+/// A figure `height` mm tall at `voxel` mm: legs, a body ringed with folds, arms,
 /// and a head with fine grooves.
 pub fn figure(height: f32, voxel: f32) -> Volume {
     let (tall, mut volume) = (height / HEIGHT, Volume::new(voxel));
