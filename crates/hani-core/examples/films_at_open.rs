@@ -166,7 +166,6 @@ fn stroke(doc: &mut Document) {
         if let Some(hit) = raycast(volume, from, -out, 400.0 * voxel) {
             let stamp = Stamp::new(hit.position, hit.normal, BrushDirection::Add);
             brush.apply(volume, &stamp, &mut scratch);
-            scratch.finish_frame(volume);
         }
         picture(doc);
         longest = longest.max(ms(frame));
