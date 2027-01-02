@@ -83,6 +83,13 @@ the section by hand, below the summary, and remove the file, in a commit of its
 own, and take that commit to `main` by pull request (`git cherry-pick -x`), so
 that the next release does not list it as new.
 
+**Later work for a version that is not out yet,** when the maintainer asks for it,
+as for 0.3.0 on 2027-01-02: a pull request into `main` moves its entries into the
+version's section by hand, as above, and brings the summary and the date up to
+date. Then that merge is merged into the release branch, which keeps its own
+version: `git merge --no-ff <the merge commit>`, and one push. Step 4 replaces the
+draft that was there.
+
 ### 4. The draft
 
 When CI is green on the branch's last commit:
