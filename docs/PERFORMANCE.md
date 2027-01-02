@@ -1478,7 +1478,7 @@ drybrush's first stamp took up to 6.65 ms; with one, up to 3.25.
 **Not met, and by how much:**
 
 - **A frame that puts a waiting wash together again takes 17.5 to 20.6 ms
-  at worst.** It is one brick a frame, the least there is. A dense brick
+  at worst.** It is one brick a frame, the least there is (until issue 936). A dense brick
   of the wash on this figure (7,000 to 13,600 voxels that pool) took a
   median 7 ms and 15 to 17 ms at the slowest of some three hundred,
   measured, with its creases read across every core first (25 ms read in
@@ -7148,11 +7148,11 @@ of 0.2 s (323 to 328 ms there, but the folds up to 2680), and growth by 3, 4 and
 Not timed in the application's window. In a browser, which has one thread, the
 films are still put right as the shape is read: only the settings come first.
 
-**Tried and dropped:** more bricks a frame, for the times films still wait (a
-change of *Pooling reach*, the end of a stroke). One takes a median 7 ms to put
+**Left as it was here:** one brick a frame, for the times films still wait (a
+change of *Pooling reach*, the end of a stroke). One took a median 7 ms to put
 together across every core and 2.5 to mesh, two 19 to 21 and 3 to 4, twelve 31
-to 50 and 5 to 7, on a busy machine. One is all a frame has. What a brick costs
-is issue 238.
+to 50 and 5 to 7, on a busy machine. A brick costs less since issue 238, and a
+frame takes what it has room for since issue 936: the last section.
 
 ### What a Move costs, with a mask and without (2026-12-25, issue 503)
 
@@ -8059,6 +8059,71 @@ mirrored in X, by three runs of each:
 The figures are ms. One remesh alone, tried first, was next to nothing: of a move at
 10 mm about 11 to 18 ms went on working out what each voxel takes, 7 to 8 on laying it
 and 4 to 8 on the remesh, by a clock put round each in one run.
+
+### Films put right at the pace of the frame (2027-01-01, issue 936)
+
+Films that wait for their relief were put right one brick a frame, and a step of
+*Pooling* put every one together in the slider's own message. The maintainer:
+"Glaze loading speed/display just seems really janky now", and "Once I messed
+with the pooling sliders for an existing layer, it began to show, but
+calculations are really slow."
+
+The same example, `films_at_open`, which now also takes a stroke of Clay over a
+film (twelve stamps), a step of each slider, and a second of each dragged. The
+body of 840 bricks at 0.25 mm of issue 800, two washes and a glaze over 287 of
+them, reach 2.9 mm, pooling 1.0, 12 threads, release, three runs each. Other
+builds stood still meanwhile, yet the load average was 5.6 to 8.9 before and 6.9
+to 8.6 after:
+
+| | Before | After |
+|---|---:|---:|
+| Opened, the relief not read in time: every film right | 5202 to 5497 ms | 2112 to 2853 ms |
+| The longest frame of those | 22 to 30 ms | 26 to 33 ms |
+| Frames over 16.7 ms of those | not counted | 13 to 29 of 124 to 163 |
+| After the stroke: every film right | 567 to 592 ms | 320 to 358 ms |
+| The longest frame of those | not kept | 23 to 24 ms |
+| A step of *Pooling*: its message | 490 to 546 ms | 0 ms |
+| The same: every film right | with the message | 2330 to 2506 ms |
+| A step of *Pooling reach*: its message | 314 to 381 ms, drawn flat | 0 ms, drawn as it was |
+| The same: every film right | 5158 to 5436 ms | 2544 to 2717 ms |
+| A second's drag of *Pooling*: every film right, from its start | not taken | 3398 to 3573 ms |
+| The same of *Pooling reach* | not taken | 3736 to 3926 ms |
+| The longest frame of a step, of either | | 26 to 33 ms |
+| The longest frame of a drag: *Pooling*, *Pooling reach* | | 29 to 35 ms, 30 to 49 ms |
+
+Where the relief is read before the first picture, in the second an open gives
+it, nothing waits after: two runs of the three (973 and 976 ms). The third ran
+out of time, and its last films were right 211 ms after the first picture.
+
+- **The application has the clock and the engine the queue.** `films_next`
+  (`paint/ball.rs`) goes by what the last frame's films took, put together and
+  meshed: one more where that was under its room, and by the pace where it was
+  over. The room is 12 ms, and 3 while a stroke is down (`app/shape_reading.rs`).
+  A frame put 2 or 3 right at the median, in 7 ms and 4 to 5 of meshing.
+- **A stroke's go ahead.** They show the shape as it was, where someone is
+  looking. Behind what a step of *Pooling* had left, a stroke of twelve stamps was
+  right after 782 to 1880 ms at the median, by where on the body it was, and ahead
+  of it after 158 to 374, about what it takes with nothing else waiting (200 to
+  324; the review's measurement, one run each at three places, load average 3 to
+  7.5). After each eight of a stroke's one of the others has its turn, so that
+  strokes without a stop starve none.
+- **Of the others the oldest go first, and neighbours together.** A brick marked
+  anew keeps its turn, so that a slider in motion starves none; of one turn, the
+  bricks of a block of 4 x 4 x 4 follow one another, as two side by side share 18
+  of the 27 that are meshed for each (arithmetic).
+- **A reach is read to its end before the next.** The films go on by the ball they
+  are drawn by until the new one is read under all of them. Begun afresh at each
+  step, a drag would show nothing until it stopped.
+
+**Tried and dropped:** twice as many as the last frame where those were cheap, as
+the relief's own batches go. What a brick costs goes by how much film is in it, 1
+to 14 ms for one in the same run, and ten after eight cheap ones took 63 ms.
+
+**Not done:** what one brick costs, which is the reading of the crease at every
+voxel of film and the stack over it. It is why a frame can still be long: a
+dense brick alone is most of one. A step of *Pooling* changes none of what was
+read by the ball, and reads it again. Not timed in the application's window nor
+in a browser, and the 3 ms under a stroke is a choice and not a measurement.
 
 ### Smooth is a blur (2027-01-01, issue 938)
 
