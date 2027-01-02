@@ -453,8 +453,7 @@ impl Volume {
     /// is empty space, or solid or empty throughout, holds no paint and is
     /// passed over whole. The first version asked every voxel of the box
     /// round the picture, solid and empty alike, with the trilinear
-    /// gradient: 50 ms for one move of a decal 21 mm across, measured by
-    /// `what_a_decal_costs` in the application.
+    /// gradient: 50 ms for one move of a decal 21 mm across (measured).
     fn dab_takes<T: Copy + Send + Sync>(
         &self,
         dabs: &[Dab],

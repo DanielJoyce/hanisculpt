@@ -11,7 +11,7 @@ use proptest::test_runner::TestCaseResult;
 use rustc_hash::FxHashMap;
 
 use super::voxels;
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE};
 use crate::brush::facing::Side;
 use crate::paint::field::{BARE, PaintBrick, PaintField, Rgba, local_of, stored};
 use crate::paint::layers::{Blend, LayerMeta, merge_fields};
@@ -309,7 +309,20 @@ fn check_carry(
     lo: IVec3,
     hi: IVec3,
 ) -> Result<usize, TestCaseError> {
-    let (mut ours, mut slow) = (body(made), body(made));
+    let strays = |volume: &mut Volume| {
+        stray(volume, &mut Noise::seeded(made.seed ^ 5), made.strays);
+    };
+    check_carry_on([body(made), body(made)], strays, pushes, lo, hi)
+}
+
+/// [`check_carry`] on two bodies that are the same.
+fn check_carry_on(
+    [mut ours, mut slow]: [Volume; 2],
+    strays: impl Fn(&mut Volume),
+    pushes: [(Vec3, f32); 2],
+    lo: IVec3,
+    hi: IVec3,
+) -> Result<usize, TestCaseError> {
     ours.begin_stroke();
     slow.begin_stroke();
     let mut carried = 0;
@@ -318,7 +331,7 @@ fn check_carry(
             volume.edit_voxels(LOW, STROKE_HIGH, |_, position, held| {
                 held.min(position.distance(at) - radius)
             });
-            stray(volume, &mut Noise::seeded(made.seed ^ 5), made.strays);
+            strays(volume);
         }
         let by_bits = ours.carry_paint_onto_new_surface(lo, hi);
         prop_assert_eq!(by_bits, carry_a_voxel_at_a_time(&mut slow, lo, hi));
@@ -326,6 +339,35 @@ fn check_carry(
         carried += by_bits;
     }
     Ok(carried)
+}
+
+/// A wall of five voxels where eight bricks meet. Each face is painted in a
+/// layer of its own, the far one's hidden and locked, and a third layer has
+/// paint at one end of the wall only, where no stroke of these tests is.
+fn wall() -> Volume {
+    let mut volume = Volume::new(1.0);
+    volume.edit_voxels(LOW, HIGH, |_, at, _| (at.z.abs() - 2.5).clamp(INSIDE, OUTSIDE));
+    let layers: [fn(IVec3) -> bool; 3] = [|at| at.z < 0, |at| at.z > 0, |at| at.x < -20];
+    for (layer, painted) in layers.into_iter().enumerate() {
+        if layer > 0 {
+            volume.add_layer("another", Blend::Normal).expect("room for a layer");
+        }
+        let paint = stored([90 * layer as u8, 40, 200, 255]);
+        volume.edit_paint(LOW, HIGH, |at, _, _, _| if painted(at) { paint } else { BARE });
+    }
+    let far = volume.layers().metas()[0].clone();
+    volume.set_layer_meta(0, LayerMeta { visible: false, locked: true, ..far });
+    volume
+}
+
+/// A wall raised on both its faces has the paint of each in that face's own
+/// layer, and the far face's in neither: the walk of one layer stops where
+/// that of another does not.
+#[test]
+fn each_face_of_a_wall_is_given_its_own_layers_paint() {
+    let pushes = [(Vec3::new(1.0, -2.0, 1.0), 6.0), (Vec3::new(-3.0, 2.0, -1.0), 6.0)];
+    let carried = check_carry_on([wall(), wall()], |_| {}, pushes, LOW, HIGH);
+    assert!(carried.expect("the same") > 300);
 }
 
 fn plain(seed: u64) -> Made {

@@ -205,7 +205,10 @@ pub(super) fn cases() -> Vec<Case> {
                 doc.mesh_dirty(&marked, &mut meshes);
                 (doc, marked, meshes)
             },
-            |(doc, marked, meshes)| doc.mesh_dirty(marked, meshes),
+            |(doc, marked, meshes)| {
+                doc.mesh_dirty(marked, meshes);
+                assert!(meshes.iter().any(|mesh| !mesh.indices.is_empty()), "no surface is meshed");
+            },
         ));
     }
     cases
