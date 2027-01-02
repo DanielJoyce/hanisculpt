@@ -10,9 +10,9 @@
 //! hand are.
 //!
 //! The smoothing is the Smooth brush's own, `Volume::smooth_all_over` in
-//! `hani_core::brush::reach`: one stamp of it laid over the whole body at
-//! once at the strength, with no falloff, so that the brush and the button
-//! cannot come apart. Less what the mask protects, and the paint carried
+//! `hani_core::brush::press`: one blur of the whole body, as wide as the
+//! brush makes it as it opens, and as much of the way to it as a pass of the
+//! brush goes at the strength. Less what the mask protects, and the paint carried
 //! onto the surface as a sculpting stroke carries it. One click is one undo
 //! entry, of the bricks it changed, as a stroke's is.
 //!
@@ -40,7 +40,7 @@
 
 use crate::ui::Spec;
 use hani_core::NodeId;
-use hani_core::brush::reach::SmoothedAllOver;
+use hani_core::brush::press::SmoothedAllOver;
 use hani_core::written::Written;
 use iced::Element;
 
@@ -235,9 +235,7 @@ mod tests {
     }
 
     /// `app` with a bump on the top of its ball: a small ball let into it.
-    /// Its middle on the ball's surface: a knob on a neck, with its middle
-    /// above it, keeps its top the first click while its neck fills (see
-    /// `hani_core::brush::reach`, `a_knob_on_a_neck_comes_down_and_never_up`).
+    /// Its middle is on the ball's surface.
     fn with_a_bump(mut app: Hani) -> (Hani, Vec3, f32) {
         let (low, high) = app.doc.active_volume().surface_bounds().expect("the ball");
         let centre = (low + high) * 0.5;

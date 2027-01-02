@@ -32,28 +32,15 @@ changes the numbers in the voxels under it:
   value from a little further in.
 - **Inflate** and **Deflate** shift every value up or down, so the surface
   swells or shrinks along its own normals.
-- **Smooth** blends each value toward its neighbours, and, for a brush of
-  about eight voxels' radius or more (2 mm on a voxel of 0.25 mm), toward a
-  blurred copy of the surface that reaches a quarter of the brush's radius.
-  Sharp edges and fine details under it go, the smallest first: at full
-  strength a pass or two takes away a form about a third of the brush's
-  width. The brush's size says how far the smoothing looks. The strength,
-  and how hard the pen is pressed, say how much of it each stamp lays, and
-  never how far. A lump that stands on ground under the brush comes down to
-  that ground whole, its top with its sides, and a tall one faster than a low
-  one. For that the brush moves what stands up to half its radius past its
-  edge, when it is joined to the ground inside it. A shelf over that ground,
-  an arm beside it and the gap under a plate are left alone, unless the gap
-  is only a few voxels wide. A shelf held up by a thin post right under the
-  stroke can be worn away with the post, unless it is masked. A loose piece in
-  the air no wider than the brush's radius goes with the ground. It is a blur,
-  and it rounds
-  whatever is under it: a ball comes in a little with every pass, and so does
-  a wall thinner than the brush's radius. One under about half the radius
-  wears through in a pass or a few, as a ridge goes. One two thirds of the
-  radius thick loses a little each pass, and goes on losing it. One as thick
-  as the radius keeps its thickness. Thin things want a small brush. A brush
-  under about eight voxels only blends.
+- **Smooth** is a blur, as in a painting program. Each stamp blurs the surface
+  under the brush, over a quarter of the brush's radius, and moves it part of
+  the way there. Sharp edges and fine details go, the smallest first. The
+  brush's size says how far it looks, so a large brush takes away larger forms
+  than a small one. The strength, and how hard the pen is pressed, say how
+  much of the way each stamp goes, and never how far it looks. It rounds
+  whatever is under it: a ball comes in a little with every pass, and a wall
+  or a horn that is thin beside the brush wears away in a pass or a few. Thin
+  things want a small brush.
   Shift, and a pen's button set to *Smooth while held*, smooth just as the
   brush does, at the Smooth brush's strength and falloff and the radius of
   the brush in hand (Smooth's own under a tool that has no size). In Paint
@@ -66,7 +53,8 @@ changes the numbers in the voxels under it:
   hand once a click, at its *Strength*, less what the mask protects; click
   again for more. A click does to the whole body about what one pass of the
   Smooth brush as it opens (3 mm) does under its middle at the same
-  strength: a thin horn or rod goes in a click or two at half strength.
+  strength, and less than a pass from about half strength up: a thin horn or
+  rod goes in a few clicks.
   Each click is one undo. A large body takes a moment, which does not hold
   the window: see *finer* and *coarser*, next.
 - **finer** and **coarser** in RESOLUTION, on the Model tab, make every body

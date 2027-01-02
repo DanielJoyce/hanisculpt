@@ -10,7 +10,7 @@ use rustc_hash::FxHashSet;
 
 use super::compound::{Profile, Slope};
 use super::locked_fills::LockedFills;
-use super::{Brush, Skipping, Symmetry, Writable};
+use super::{Brush, Skipping, Symmetry};
 use crate::brick::BrickCoord;
 use crate::mask::{PROTECTED, UNMASKED, resolved};
 use crate::paint::drift::{DriftRegion, STRAY};
@@ -329,14 +329,9 @@ impl MoveStroke {
     /// Reuses whatever storage the last gesture left behind. The snapshots are
     /// the whole cost of a Move gesture that is not a pointer event, and they
     /// are taken exactly once.
-    ///
-    /// The field comes through the door ([`BrushScratch::settle`]), so what
-    /// is locked is not a field a frame of Smooth has yet to finish.
-    ///
-    /// [`BrushScratch::settle`]: super::BrushScratch::settle
     pub fn begin(
         &mut self,
-        volume: Writable<'_>,
+        volume: &mut Volume,
         brush: &Brush,
         at: Vec3,
         symmetry: Symmetry,
@@ -350,7 +345,7 @@ impl MoveStroke {
     /// whole.
     pub fn begin_shaped(
         &mut self,
-        volume: Writable<'_>,
+        volume: &mut Volume,
         brush: &Brush,
         profile: Profile,
         at: Vec3,
@@ -370,7 +365,7 @@ impl MoveStroke {
     /// that is further ahead than there is time to lay.
     pub fn lock_again(
         &mut self,
-        volume: Writable<'_>,
+        volume: &mut Volume,
         brush: &Brush,
         profile: Profile,
         reach: f32,
@@ -384,7 +379,7 @@ impl MoveStroke {
     /// [`MoveStroke::lock_again`].
     fn lock(
         &mut self,
-        mut volume: Writable<'_>,
+        volume: &mut Volume,
         brush: &Brush,
         profile: Profile,
         at: Vec3,
@@ -393,8 +388,8 @@ impl MoveStroke {
     ) {
         // A lock used up is let go before the next is taken, which reads what
         // it leaves.
-        self.end(&mut volume);
-        let volume: &Volume = &volume;
+        self.end(volume);
+        let volume: &Volume = volume;
         self.brush = *brush;
         self.slope = profile.slope();
         self.max_drag = 0.0;
@@ -513,7 +508,7 @@ impl MoveStroke {
     /// and however many events it has taken to get there. Nothing accumulates:
     /// this writes the same answer whether it is the first event of the gesture
     /// or the thousandth.
-    pub fn drag_to(&mut self, volume: Writable<'_>, to: Vec3, pressure: f32) {
+    pub fn drag_to(&mut self, volume: &mut Volume, to: Vec3, pressure: f32) {
         self.drag_to_where(volume, to, pressure, Skipping::On);
     }
 
@@ -527,12 +522,11 @@ impl MoveStroke {
     /// [`Skipping::Off`].
     pub(super) fn drag_to_where(
         &mut self,
-        mut volume: Writable<'_>,
+        volume: &mut Volume,
         to: Vec3,
         pressure: f32,
         skipping: Skipping,
     ) {
-        let volume: &mut Volume = &mut volume;
         let voxel_size = volume.voxel_size();
         if !self.takes_up(to, pressure, voxel_size) {
             return;
@@ -577,8 +571,7 @@ impl MoveStroke {
     /// Called once a lock, when it is done with and before [`Self::end`] or
     /// the next [`Self::begin`]: a drag that goes on would write over it. The
     /// number of voxels given paint, over every layer.
-    pub fn carry_paint(&self, mut volume: Writable<'_>) -> usize {
-        let volume: &mut Volume = &mut volume;
+    pub fn carry_paint(&self, volume: &mut Volume) -> usize {
         if self.applied == Vec3::ZERO {
             return 0;
         }
@@ -1045,8 +1038,7 @@ mod tests {
             let brush = Brush { kind: crate::brush::BrushKind::Move, radius, strength: 1.0, ..Brush::default() };
             let mut stroke = MoveStroke::new();
             let at = Vec3::from_array(at);
-            let mut scratch = crate::brush::BrushScratch::new();
-            stroke.begin(scratch.settle(&mut volume), &brush, at, symmetry, Vec3::splat(32.0));
+            stroke.begin(&mut volume, &brush, at, symmetry, Vec3::splat(32.0));
             stroke.applied = stroke.drag_of(at + Vec3::from_array(drag), 1.0).expect("a drag");
             let whole = stroke.warp(1.0);
             let blocks = (0..16).flat_map(|z| (0..16).flat_map(move |y| (0..16).map(move |x| (x, y, z))));

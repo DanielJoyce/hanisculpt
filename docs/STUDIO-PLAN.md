@@ -86,7 +86,7 @@ open names its ticket, here and under "What the open stages still need".
 | The rolling ball: pooling, drybrush and sponge | **Done**, 2026-11-28 | a frame that puts waiting washes together again takes some 12 ms, and up to 33 where a brick is dense (issue 936), against 5; in a browser the relief is worked out on the window's thread; what a large drybrush misses: the tops of close forms and the lips of fine lines (issue 239), the middle of a flat top (issue 256), and a few spots on a dome |
 | The library, stage one | **Done**, 2026-11-28, stage one of issue 215: [`LIBRARY.md`](LIBRARY.md) | Stages 2, 3, 4 and 6 of `LIBRARY.md`; removing is not reached from the interface, nor renaming but for a model |
 | Insert brushes hold several models | **Done**, 2026-11-28, issue 218, with stage five of the library ([`LIBRARY.md`](LIBRARY.md)) | a model is made ready on the thread that draws; a group handed to somebody does not take its models; nothing removes a model from the library; stepping through models from the keyboard |
-| Smooth that reaches, and Smooth all over | **Done**, 2026-11-29, in seven rounds (issue 271, closed not planned 2026-12-06) | a ball comes in by a blur's worth a pass and a wall under about half the brush's radius wears through, both by design now; since issue 274 (2026-12-24) a lump comes down whole instead of being cut to a needle; what only stands near the ground under the brush, a shelf or an arm, is left to the stamps' own blends, but not where the gap between is about as thin as a cell of the brush's copy, nor where a thin post right under the stroke holds the shelf up; the two sides of a mirrored stroke come out 0.049 voxels apart by frames where they are far from each other, and up to 0.01 where their balls meet (90 strokes); how much a stroke takes varies with the events to a frame, by up to a fifth, and what a first pass leaves standing of a steep lump by twice (2.15 to 4.37 voxels of one 12 high, and 1.29 to 1.70 before that change); the press's residue; the strength of the button is not kept; not seen on a screen since round six |
+| Smooth, a blur, and Smooth all over | **Done**, 2027-01-01, issue 938: one blur and one write a stamp, in place of the smooth that reached and was held for a frame's end (issues 271 and 274) | a wall thinner than the brush's radius wears away fast under a large brush and can leave a crumb at its rim, a slab as thin as the blur is dished, a faint ring at the foot of a bump under a large brush: the maintainer, of the pictures, *"Excellent, looks very good. No notes"*; a press past about half strength does less than a pass; the strength of the button is not kept |
 | The tool menu is Space's, at the pointer | **Done**, 2026-11-30, issue 240, the menu's part | Space is a fixed key, in no file (there are no bound keys to add it to); the pen's lower button, which was a right click, no longer opens the menu: under Wayland it can be set to *The tool's menu*, and under X11, Windows and macOS (issue 236: the system makes the pen a mouse before the application sees it) a pen user must press Space; the audit of every icon button (the second pull request) |
 | One component for an icon in a button | **Done**, 2026-11-30, issue 240 | the palette's tiles, the insert brushes' models and the designer's picture are tiles and not icon buttons, and their textures are still made at a fixed pixel count (soft, not small, above a factor of 1); the scan cannot see a picture handed to `button` from a variable |
 | The insert brush joins by one voxel unless asked | **Done**, 2026-11-29, issue 240 | a soft join wider than a voxel that rounds its crease and leaves a neighbour alone, and a field that is a distance again after one without the shading changing (a ticket); brushes and groups kept with `join:3` are not changed and still draw their neighbours together, since nothing tells a chosen 3 from the old default, and are the user's to set by hand; not seen on a screen |
@@ -224,15 +224,14 @@ HaniSculpt is its own repository, and work goes into `main`.
 strength, Stamp, the picture and tip, whatever had been changed on it"*
 (issues 296, 298, 266), and, of Transform and Print, *"Share Sculpt's"*.
 
-**The default Smooth is the smooth that reaches** (2026-11-29), and its
-reach is a quarter of the brush's radius (`REACH`) whatever the strength;
-the strength says only how much a stamp lays. The maintainer, 2026-12-01:
-*"Smooth is smooth. Sharp edges and fine details go away. Strength should
-not affect area."* Since 2026-12-24 a lump comes down to the ground under it
-whole, top and sides together (issue 274): the maintainer, of the second
-attempt, *"The new smooth sounds great, yes try and make it faster before
-merge."* Shift smooths at the Smooth brush's strength whatever
-brush is in hand (`brush/reach.rs`), an insert, a cable and the stamp in
+**Smooth is one blur a stamp** (2027-01-01, issue 938, `brush/blur.rs`), a
+quarter of the brush's radius wide (`WIDTH`) whatever the strength; the
+strength says only how much of the way a stamp goes. The maintainer: *"Smooth
+just needs to smooth. Adapt ideas from how it works in 2D painting tools (more
+like a blur?). Lets just do that. Give me the simplest fastest smooth kernel.
+If it looks bad then we can tweak, but lets make it FAST first"*, and of the
+pictures of it, *"Excellent, looks very good. No notes"*. Shift smooths at the
+Smooth brush's strength whatever brush is in hand, an insert, a cable and the stamp in
 Sculpt too (issue 570, `app/shift_smooths.rs`). Whether a stroke smooths
 is taken at its press and held to its release, for every tool, and a
 line of the Stroke strip or the mask's strip used at its release is laid

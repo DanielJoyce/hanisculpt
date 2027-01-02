@@ -153,8 +153,7 @@ impl Hani {
         let body = self.doc.active();
         let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
         let how = self.inserts.how();
-        // Through the door: a Smooth held over the field is finished first.
-        let mut copy = self.brush_scratch.settle(self.doc.active_volume_mut()).to_write_aside();
+        let mut copy = self.doc.active_volume_mut().to_write_aside();
         let ahead = self.meshing_ahead();
         let words = Words {
             doing: "laying the cable".to_string(),

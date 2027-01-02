@@ -6,10 +6,9 @@
 //! its own image under every copy of the symmetry. Mirrors, turns, and both
 //! together, and from the stroke's first stamp, which has no tangent.
 //!
-//! The writers: the classic brushes (with a held Smooth's frame), a brush
-//! of actions (with a held Smooth's frame), a layer, the mask's Raise and
-//! Blur, and paint. Move and a picture pressed in take no pattern, and only
-//! a brush of actions has a tip.
+//! The writers: the classic brushes, a brush of actions (Draw's, and Smooth's),
+//! a layer, the mask's Raise and Blur, and paint. Move and a picture pressed
+//! in take no pattern, and only a brush of actions has a tip.
 
 use glam::{IVec3, Vec3};
 
@@ -42,27 +41,24 @@ fn ball() -> Volume {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Writer {
     Classic(BrushKind),
-    /// A Smooth whose frame is ended by the caller, as the studio's are.
-    HeldSmooth,
     Actions,
-    /// A brush of the one action Smooth, its frame ended by the caller: its
-    /// stamps are kept, tip and all, and laid when the frame ends.
-    HeldActions,
+    /// A brush of the one action Smooth.
+    Smooths,
     Layer,
     Mask(MaskOp),
     Paint,
 }
 
 /// The writers that a tip's picture is laid by.
-const TIPPED: [Writer; 3] = [Writer::Actions, Writer::HeldActions, Writer::Layer];
+const TIPPED: [Writer; 3] = [Writer::Actions, Writer::Smooths, Writer::Layer];
 
 const WRITERS: [Writer; 10] = [
     Writer::Classic(BrushKind::Draw),
     Writer::Classic(BrushKind::Inflate),
     Writer::Classic(BrushKind::Clay),
-    Writer::HeldSmooth,
+    Writer::Classic(BrushKind::Smooth),
     Writer::Actions,
-    Writer::HeldActions,
+    Writer::Smooths,
     Writer::Layer,
     Writer::Mask(MaskOp::Raise),
     Writer::Mask(MaskOp::Blur),
@@ -131,7 +127,7 @@ fn laid_with(
     volume.begin_stroke();
     let mut scratch = BrushScratch::new();
     let classic = |kind| Brush { kind, radius: RADIUS, strength: 0.6, pattern, ..Brush::default() };
-    let made_of = if writer == Writer::HeldActions { BrushKind::Smooth } else { BrushKind::Draw };
+    let made_of = if writer == Writer::Smooths { BrushKind::Smooth } else { BrushKind::Draw };
     let compound = Compound {
         actions: Actions::of(made_of).expect("a mix of actions"),
         radius: RADIUS,
@@ -148,22 +144,12 @@ fn laid_with(
     let mut paint = PaintStroke::new();
     paint.begin();
     let red = Pigment { colour: [200, 30, 20], opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
-    if matches!(writer, Writer::HeldSmooth | Writer::HeldActions) {
-        scratch.smooth_by_frames(true);
-    }
     for stamp in stamps {
         match writer {
             Writer::Classic(kind) => {
                 classic(kind).apply_symmetric(&mut volume, stamp, symmetry, CENTRE, &mut scratch)
             }
-            Writer::HeldSmooth => classic(BrushKind::Smooth).apply_symmetric(
-                &mut volume,
-                stamp,
-                symmetry,
-                CENTRE,
-                &mut scratch,
-            ),
-            Writer::Actions | Writer::HeldActions => {
+            Writer::Actions | Writer::Smooths => {
                 compound.apply_symmetric(&mut volume, stamp, tip, symmetry, CENTRE, &mut scratch)
             }
             Writer::Layer => compound.lay_symmetric(
@@ -193,7 +179,6 @@ fn laid_with(
             ),
         }
     }
-    scratch.finish_frame(&mut volume);
     let _ = volume.end_stroke();
     volume
 }

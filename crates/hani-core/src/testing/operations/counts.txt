@@ -44,9 +44,9 @@ action/pinch/bumpy/100 575838 0 0 26692992 56 0
 action/gather/bumpy/12 10981 0 0 621844 4 0
 action/gather/bumpy/48 107479 0 0 5279864 16 0
 action/gather/bumpy/100 575838 0 0 26692992 56 0
-action/smooth/bumpy/12 84907 0 0 1073700 4 0
-action/smooth/bumpy/48 994860 0 0 18252844 16 0
-action/smooth/bumpy/100 3073237 0 0 84529200 92 0
+action/smooth/bumpy/12 10981 0 0 524288 4 0
+action/smooth/bumpy/48 438065 0 0 2097152 16 0
+action/smooth/bumpy/100 3006560 0 0 7864320 80 0
 action/level/bumpy/12 10981 0 0 524288 4 0
 action/level/bumpy/48 431990 0 0 2097152 16 0
 action/level/bumpy/100 2975593 0 0 7864320 80 0
@@ -79,7 +79,7 @@ paint/growth/bumpy/all 0 0 0 0 0 0
 mask/outline/bumpy/48 0 1572864 0 0 0 0
 mask/region/bumpy/48 0 1572864 0 0 96 0
 brush/crease/later/bare/48 127081 0 0 3444856 32 0
-brush/polish/later/bare/48 525806 0 0 4143340 16 0
+brush/polish/later/bare/48 525806 0 0 262144 16 0
 brush/clay/first/bare/48 431990 0 0 1966080 16 0
 brush/clay/later/bare/48 434712 0 0 262144 16 0
 brush/layer/later/bare/12 33778 0 0 340216 2 0
@@ -92,7 +92,7 @@ brush/inflate/later/layered/48 296307 0 1594406 1835008 32 40
 brush/picture/first/bare/48 518336 0 0 14253948 16 0
 brush/picture/later/bare/48 614592 0 0 0 16 0
 brush/draw/first/bare/48 107479 0 0 5279864 16 0
-brush/smooth/first/bare/48 994860 0 0 18252844 16 0
+brush/smooth/first/bare/48 438065 0 0 2097152 16 0
 brush/flatten/first/bare/48 431990 0 0 2097152 16 0
 brush/draw_pattern/first/bare/48 107479 0 0 5279864 16 0
 brush/draw_masked/first/bare/48 107479 0 0 5279864 16 0
@@ -130,7 +130,7 @@ body/redistance/ball/bare 266348 0 0 4194304 0 0
 body/form/ball/bare 2441800 0 0 60892224 0 0
 body/bulk/ball/bare 2221568 0 0 4194304 0 0
 body/gain/ball/bare 2378224 0 0 25582880 0 0
-body/smooth/ball/bare 6019904 0 0 356069075 64 0
+body/smooth/ball/bare 1048576 0 0 4549075 64 0
 body/shell/ball/bare 1048576 0 0 0 0 0
 body/revolve/vase 1835008 0 0 0 0 0
 body/coat/bumpy/painted 0 0 13107200 35651584 328 0

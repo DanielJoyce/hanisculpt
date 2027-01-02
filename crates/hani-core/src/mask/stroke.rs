@@ -170,10 +170,6 @@ impl MaskStroke {
     ) {
         let widest = (1.0 - volume.voxel_size() / brush.radius).max(0.0);
         let slope = Profile { plateau: profile.plateau.min(widest), ..profile }.slope();
-        // A frame's kept stamps of Smooth are let through by the mask they
-        // were laid under: their wider move is made before the mask changes.
-        // See `brush/door.rs`.
-        scratch.finish_frame(volume);
         let stamp = &match self.reach {
             MaskReach::Through => *stamp,
             MaskReach::OneSide => OneSide::found(volume, stamp, brush.radius),

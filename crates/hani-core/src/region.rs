@@ -137,11 +137,6 @@ impl FieldRegion {
         (self.lo, self.size, &self.values)
     }
 
-    /// [`FieldRegion::layout`], to be written.
-    pub(crate) fn layout_mut(&mut self) -> (IVec3, IVec3, &mut [f32]) {
-        (self.lo, self.size, &mut self.values)
-    }
-
     /// Inclusive voxel box the copy actually stores, padding included.
     ///
     /// A read outside it is answered by [`FieldRegion::get`]'s clamp rather
@@ -163,7 +158,7 @@ impl FieldRegion {
         self.values[index as usize]
     }
 
-    /// Mean of the six axis neighbours, which is the smoothing kernel.
+    /// Mean of the six axis neighbours: what the mask's Smooth goes toward.
     #[inline]
     pub fn neighbour_average(&self, voxel: IVec3) -> f32 {
         let local = voxel - self.lo;
@@ -191,35 +186,6 @@ impl FieldRegion {
             + self.get(voxel + IVec3::Z)
             + self.get(voxel - IVec3::Z);
         sum / 6.0
-    }
-
-    /// The six axis neighbours of a voxel: along X up and down, then Y, then
-    /// Z. The same fast path as [`FieldRegion::neighbour_average`].
-    #[inline]
-    pub(crate) fn neighbours(&self, voxel: IVec3) -> [f32; 6] {
-        let local = voxel - self.lo;
-        if local.cmpgt(IVec3::ZERO).all() && (local + IVec3::ONE).cmplt(self.size).all() {
-            let row = self.size.x as usize;
-            let plane = (self.size.x * self.size.y) as usize;
-            let index = local.x as usize + local.y as usize * row + local.z as usize * plane;
-            let values = &self.values;
-            return [
-                values[index + 1],
-                values[index - 1],
-                values[index + row],
-                values[index - row],
-                values[index + plane],
-                values[index - plane],
-            ];
-        }
-        [
-            self.get(voxel + IVec3::X),
-            self.get(voxel - IVec3::X),
-            self.get(voxel + IVec3::Y),
-            self.get(voxel - IVec3::Y),
-            self.get(voxel + IVec3::Z),
-            self.get(voxel - IVec3::Z),
-        ]
     }
 
     /// The eight values of the cell whose minimum corner is `b`, ordered by

@@ -16,7 +16,7 @@
 //! * **pinch**: read the field from further from the brush's axis, so the
 //!   surface is drawn toward it, or with the sign turned, spread from it
 //!   (Pinch);
-//! * **smooth**: blend toward the mean of the neighbours (Smooth);
+//! * **smooth**: blend toward the blur of the field (Smooth);
 //! * **level**: blend toward a plane, the one under the brush or one held
 //!   off it, filling up to it, cutting down to it, or both (Flatten, Clay).
 //!
@@ -49,8 +49,6 @@
 //! leaves the pinch of a crease a pinch, which is what Crease has always
 //! done.
 
-use std::sync::Arc;
-
 use contracts::{debug_ensures, debug_requires};
 use glam::Vec3;
 
@@ -59,7 +57,7 @@ mod layer;
 pub use layer::{LAYER_DEPTH, LAYER_STAMPS, Layer, MOST_OFFSET_VOXELS};
 
 use super::alpha::Alpha;
-use super::reach::{Further, Touch};
+use super::blur::{Of, blurred};
 use super::skip::{Alone, Plane, Skipping, Stamped};
 use super::{
     BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, FalloffCurve, Flip, MAX_STAMP_VOXELS,
@@ -156,7 +154,7 @@ pub struct Actions {
     /// the brush is narrower and as tall. Negative spreads it from the
     /// line: wider, and as tall. See [`GATHER`].
     pub gather: f32,
-    /// Blend toward the mean of the neighbours, 0..=1.
+    /// Blend toward the blur under the stamp (`brush/blur.rs`), 0..=1.
     pub smooth: f32,
     /// Blend toward the plane, 0..=1.
     pub level: f32,
@@ -228,8 +226,8 @@ impl Actions {
     /// in `direction` (`brush/skip.rs`). A blend toward a plane varies
     /// across a brick, so nothing is said of one. An offset lands back on
     /// the clamp it started at only in the direction the clamp already
-    /// holds. A read of a constant from anywhere, and the mean of six equal
-    /// values, are that constant.
+    /// holds. A read of a constant from anywhere is that
+    /// constant, and of its blur the verdict asks for itself.
     pub(super) fn alone(self, direction: BrushDirection) -> Alone {
         // Which way the offset goes, with the amount's own sign.
         let inflating = match direction {
@@ -241,7 +239,8 @@ impl Actions {
     }
 
     /// Whether these amounts do nothing but smooth, if that: what lets a
-    /// stamp's copy of the field serve the next (`brush/reach.rs`).
+    /// run of voxels be passed over where the blur changes nothing (`brush/runs.rs`).
+    #[cfg(target_arch = "x86_64")]
     pub(super) fn only_smooths(self) -> bool {
         // Every field named, so that a new action is asked here.
         let Actions { push, inflate, pinch, gather, smooth: _, level, plane: _, side: _ } = self;
@@ -635,11 +634,6 @@ impl Compound {
         {
             return;
         }
-        // A brush that does nothing but smooth is Smooth, and its stamps are
-        // kept as Smooth's are. Any other has a frame's kept stamps' wider
-        // move made first. See `brush/reach/frame.rs`.
-        let only_smooths = SMOOTHS && actions.only_smooths();
-        scratch.begin_stamp(volume, stamp, only_smooths);
 
         let voxel_size = volume.voxel_size();
         let radius = self.radius;
@@ -650,10 +644,10 @@ impl Compound {
         let normal = stamp.normal;
         let centre = stamp.centre;
 
-        // What each action needs of the stamp. The two that read the field
-        // from somewhere else, and the one that reads its neighbours, need a
-        // copy of it; the other two write from the voxel's own value.
-        let reads = WARPS || SMOOTHS;
+        // What each action needs of the stamp. Those that read the field from
+        // somewhere else need a copy of it; the others write from the voxel's
+        // own value, and smoothing from its blur as well.
+        let reads = WARPS;
         // Which way the stroke is going, laid into the surface: what a
         // gather draws toward the line of. Nothing for a stamp that has
         // not travelled.
@@ -697,32 +691,13 @@ impl Compound {
         let slope = self.profile.slope();
         let frame = Frame::of(stamp);
 
-        // A brush that smooths reaches further than its six neighbours, as
-        // far as its size says, and lays its amount of smoothing of it: kept
-        // for its frame's end where that is all it does, and in the stamp
-        // where it does more. See `brush/reach.rs`.
-        let copies = &mut scratch.reach;
-        let (further, kept) = if only_smooths {
-            copies.defer(
-                volume,
-                Touch {
-                    centre,
-                    radius,
-                    gain: gain * actions.smooth,
-                    most: displacement,
-                    slope,
-                    pattern,
-                    tip: tip.map(|image| Tip { frame, image: Arc::new(image.clone()) }),
-                },
-            );
-            (None, Some(copies))
-        } else if SMOOTHS {
-            let amount = gain * actions.smooth;
-            (Further::of(volume, centre, radius, amount, displacement, copies), None)
-        } else {
-            (None, None)
-        };
-        let further = further.as_ref();
+        // What a brush that smooths goes toward. See `brush/blur.rs`.
+        let blur = SMOOTHS.then(|| {
+            let anchor = (centre / voxel_size).floor().as_ivec3();
+            let radius = radius / voxel_size;
+            blurred(volume, Of::Now, anchor, (lo, hi), radius, &mut scratch.blur)
+        });
+        let blur = blur.as_ref();
         let read_voxels = (reach / voxel_size).ceil() as i32 + 1;
 
         // Which bricks of the box can change at all. Each action's own
@@ -737,6 +712,7 @@ impl Compound {
             reach: radius,
             alone: actions.alone(direction),
             plane: actions.only_levels().then_some(Plane { point: plane_point, normal }),
+            blur,
             layer: false,
         };
         let decide = |preview: &BrickPreview| verdict.of(preview);
@@ -772,7 +748,7 @@ impl Compound {
                 along,
                 plane_point,
                 region,
-                further,
+                blur,
             },
         );
 
@@ -891,63 +867,20 @@ impl Compound {
                     held = admit(held, kept.clamp(INSIDE, OUTSIDE), free);
                 }
 
-                // Toward the mean of the neighbours, last: of whatever
+                // Toward the blur under the stamp, last: of whatever
                 // the brush's other actions have made of the voxel. Every
                 // brush in this order, at the maintainer's word on
                 // 2026-12-13: "Smooth for every brush should be the last
                 // step. So each brush should follow the same order of
                 // operations." It came before the blend toward the plane
                 // until then.
-                if SMOOTHS {
-                    match &further {
-                        // Reaching further, the mask let in after the
-                        // band's clamp. See `brush/reach.rs`.
-                        Some(further) => {
-                            held = further.write(
-                                region,
-                                voxel,
-                                value,
-                                held,
-                                patterned * actions.smooth,
-                                free,
-                            );
-                        }
-                        None => {
-                            let average = region.neighbour_average(voxel);
-                            held += (average - held) * (weight * actions.smooth);
-                        }
-                    }
+                if SMOOTHS && let Some(blur) = blur {
+                    held = super::blur::toward(held, blur.at(voxel), weight * actions.smooth);
                 }
                 held
             },
         };
-        match kept {
-            Some(copies) => copies.beside_the_ways(|| volume.write_planned(planned, settled, edit)),
-            None => volume.write_planned(planned, settled, edit),
-        }
-        // The kept copy may serve the next stamp, if the stamp did nothing
-        // but smooth toward it. See `brush/reach.rs`. A stamp that also
-        // moved the field another way left it behind the field: a brush that
-        // smoothed and inflated, served its copy, smoothed toward the form
-        // before the inflate, by up to 0.66 voxels against a fresh scratch's
-        // (issue 272, `reach/door_tests.rs`).
-        scratch.end_stamp(volume, only_smooths);
-    }
-}
-
-/// The image across a stamp's tip, for a stamp kept past its own writing
-/// (`brush/reach/frame.rs`). The image is the stamp's own copy: a megabyte
-/// at most ([`super::alpha::MAX_ALPHA_SIZE`]).
-#[derive(Debug, Clone)]
-pub(super) struct Tip {
-    frame: Frame,
-    image: Arc<Alpha>,
-}
-
-impl Tip {
-    /// The image's height over a point `offset` from the stamp's centre.
-    pub(super) fn height(&self, offset: Vec3, inverse_radius: f32) -> f32 {
-        self.frame.height(&self.image, offset, inverse_radius)
+        volume.write_planned(planned, settled, edit);
     }
 }
 
@@ -1021,7 +954,7 @@ mod tests {
     /// A ball big enough to have solid interior under the brush and far
     /// enough from the origin to straddle brick boundaries on every axis.
     ///
-    /// A ball and not a slab: a slab's field is linear, so smooth's average
+    /// A ball and not a slab: a slab's field is linear, so smooth's blur
     /// and flatten's plane hand every voxel its own value back, and two
     /// wrong implementations of either would agree with each other.
     fn ball() -> Volume {
@@ -1435,9 +1368,6 @@ mod tests {
                         });
                     assert_same_field(&old, &new, &what);
                     assert_eq!(old_undo, new_undo, "{what}: the undo entry differs");
-                    // Smooth's six-neighbour blend is kept under its wider
-                    // move (round three of pull request 250), so it too
-                    // changes something, however far it reaches.
                     assert!(old_undo.is_some(), "{what}: the stroke changed nothing");
                 }
             }
@@ -1996,15 +1926,14 @@ mod tests {
 
     /// The smoothing is the last thing a stamp does: a voxel a brush levels
     /// and smooths goes toward its plane first, and what that leaves goes
-    /// toward the mean of its neighbours. It was the other way about until
+    /// toward the blur. It was the other way about until
     /// 2026-12-13, and the plane had the last word.
     #[test]
     fn a_stamp_smooths_last() {
         use glam::IVec3;
 
-        // A bump on the ball, so that the mean of a voxel's neighbours is
-        // somewhere other than the voxel, and a brush small enough that its
-        // smoothing is that mean and nothing wider.
+        // A bump on the ball, so that the blur is somewhere other than the
+        // voxel.
         let towards = stroke()[0];
         let at = Stamp::new(CENTRE + towards * RADIUS, towards, BrushDirection::Add);
         let brush = |actions: Actions, radius: f32| Compound {
@@ -2035,30 +1964,24 @@ mod tests {
                 for x in -7..=7 {
                     let voxel = middle + IVec3::new(x, y, z);
                     let was = bumped.sample_voxel(voxel);
-                    let mean = IVec3::AXES
-                        .iter()
-                        .map(|axis| {
-                            bumped.sample_voxel(voxel + *axis) + bumped.sample_voxel(voxel - *axis)
-                        })
-                        .sum::<f32>()
-                        / 6.0;
                     let (level, smooth) =
                         (levelled.sample_voxel(voxel), smoothed.sample_voxel(voxel));
                     // Where both actions moved the voxel, and nothing is at
                     // an end of the band.
                     let inside = |value: f32| value.abs() < OUTSIDE - 0.05;
-                    if (mean - was).abs() < 0.05
+                    if (smooth - was).abs() < 0.05
                         || (level - was).abs() < 0.05
                         || ![was, level, smooth].into_iter().all(inside)
                     {
                         continue;
                     }
-                    // The stamp's weight there, from what the smooth alone
-                    // did, and the plane, from what the level alone did.
-                    let weight = (smooth - was) / (mean - was);
-                    let plane = was + (level - was) / weight;
-                    let last = level + (mean - level) * weight;
-                    let first = (was + (mean - was) * weight) * (1.0 - weight) + plane * weight;
+                    // Each action alone went this share of its way, so what
+                    // the first did is left short by it when the second is
+                    // done.
+                    let out = voxel.as_vec3().distance(at.centre) / 6.0;
+                    let share = 0.8 * FalloffCurve::Smooth.weight(out);
+                    let last = smooth + (level - was) * (1.0 - share);
+                    let first = level + (smooth - was) * (1.0 - share);
                     let now = both.sample_voxel(voxel);
                     assert!(
                         (now - last).abs() < 1e-3,
@@ -2069,7 +1992,6 @@ mod tests {
                 }
             }
         }
-        // Counted: 85.
         assert!(held > 50, "the fixture has {held} voxels both actions move");
         assert!(other > 20, "smoothed first it is the same at all but {other} voxels");
     }

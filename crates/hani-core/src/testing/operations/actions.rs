@@ -47,8 +47,6 @@ pub(super) fn cases() -> Vec<Case> {
                 },
                 move |(volume, scratch)| {
                     brush.apply(volume, &Shape::Bumpy.stamp(0.0), None, scratch);
-                    // A stamp of Smooth may be kept back for the next.
-                    scratch.settle(volume);
                     volume.take_dirty(&mut Vec::new());
                 },
             ));

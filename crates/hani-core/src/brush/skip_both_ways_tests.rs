@@ -171,10 +171,7 @@ fn stroke(
         if noise.below(2) == 0 { BrushDirection::Add } else { BrushDirection::Subtract };
     let radius = 3.0 + noise.below(12) as f32;
     let stamps = path(&mut noise, direction, stamps);
-    // As the application has it, Smooth's wider move made for many stamps
-    // together: made for each it was most of this test's time (issue 274).
     let mut scratch = BrushScratch::new();
-    scratch.smooth_by_frames(true);
     let mut skipped = 0;
     volume.begin_stroke();
     match road {
@@ -237,7 +234,6 @@ fn stroke(
             }
         }
     }
-    scratch.finish_frame(&mut volume);
     volume.end_stroke();
     (volume, skipped)
 }
@@ -357,7 +353,6 @@ fn the_verdict_leaves_the_field_its_oracle_leaves_by_a_flat_surface() {
             }
             skipped += volume.last_plan().bricks_skipped;
         }
-        scratch.finish_frame(&mut volume);
         volume.end_stroke();
         (volume, skipped)
     };
@@ -419,7 +414,6 @@ fn dabbed(
             compound.apply_symmetric_where(volume, &stamp, None, off, middle, scratch, skipping);
         }
     }
-    scratch.finish_frame(&mut volume);
     volume.end_stroke();
     volume
 }

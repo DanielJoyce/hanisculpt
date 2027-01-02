@@ -189,7 +189,7 @@ impl Hani {
     fn lock_at(&mut self, brush: &Brush, profile: Profile, at: Vec3) {
         let symmetry = self.framed_symmetry();
         self.move_stroke.begin_shaped(
-            self.brush_scratch.settle(self.doc.active_volume_mut()),
+            self.doc.active_volume_mut(),
             brush,
             profile,
             at,
@@ -225,11 +225,11 @@ impl Hani {
             // Further than that when the hand is further ahead than there is
             // time to lay. See `app/rows.rs`.
             let reach = self.reach_of_a_lock(drag);
-            let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
+            let volume = self.doc.active_volume_mut();
             let from = self.move_stroke.lock_again(volume, &drag.brush, drag.profile, reach);
             self.move_grab = from.or(Some(grab));
         }
-        let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
+        let volume = self.doc.active_volume_mut();
         self.move_stroke.drag_to(volume, drag.target, drag.pressure);
 
         self.perf.stamps = 1;
@@ -586,10 +586,10 @@ impl Hani {
         let Some(point) = self.surface_under(pixel) else {
             // The cursor ran off the model. The stroke stays live so coming
             // back onto it continues rather than restarting, but nothing is
-            // stamped in mid air. The frame ends here all the same, if this
-            // was its last move: see `end_the_frame`.
+            // stamped in mid air. A drag of Move left to a later move of
+            // the frame is laid here all the same, if this was the last.
             if !self.batching {
-                self.end_the_frame();
+                self.lay_the_frames_drag();
             }
             return;
         };
@@ -650,11 +650,6 @@ impl Hani {
                 // `app/studio.rs`.
                 self.stamp_field(brush, &stamp);
             }
-            // Smooth's wider move, once for all the stamps of the frame's
-            // moves, at the last of them. See `end_the_frame`.
-            if !self.batching {
-                self.end_the_frame();
-            }
             self.perf.stamps = self.stamp_centres.len();
             self.count_stamps();
         }
@@ -681,7 +676,7 @@ impl Hani {
     /// **Shift smooths at the Smooth brush's own strength**, whatever brush
     /// is in hand, at the radius of the brush in hand. It took the strength
     /// of the brush in hand at first, and over Draw's 0.15 a Shift stroke was
-    /// a smooth too gentle to reach past the six neighbours; the maintainer
+    /// a smooth too gentle to see; the maintainer
     /// said of it "smooth doesn't seem strong enough", and Shift is how
     /// Smooth is mostly used. The strength is set by choosing Smooth and
     /// setting it there; Draw's own is left alone.
@@ -782,25 +777,6 @@ impl Hani {
         self.phases.leave(timed);
     }
 
-    /// The end of a frame of a stroke: the wider move of Smooth's stamps
-    /// laid since the last, made once (`hani_core::brush::reach`'s
-    /// `frame.rs`). Called at the last move of a frame, whether it stamped or
-    /// ran off the model; after the moves of a frame are handled, whatever
-    /// the last of them did (`Hani::handle_moves`); and at a stroke's end.
-    /// Every other way out of a stroke (Escape, the focus lost, the pen
-    /// leaving, a tool or a body chosen) comes as a message, and the moves
-    /// are handled before any message is (`update`), so a frame open is
-    /// ended before it. And a stamp of any other brush ends the frame before
-    /// it writes (`Brush::stamp`).
-    pub(super) fn end_the_frame(&mut self) {
-        // The frame's last move may have been refused, with a drag of Move
-        // left to it.
-        self.lay_the_frames_drag();
-        if self.brush_scratch.frame_open() {
-            self.brush_scratch.finish_frame(self.doc.active_volume_mut());
-        }
-    }
-
     /// What undo calls the stroke just closed: by what it changed, and not
     /// by the tool in hand, which a key may have changed under it.
     fn stroke_name(&self, edit: Option<&hani_core::StrokeEdit>) -> &'static str {
@@ -832,9 +808,9 @@ impl Hani {
         // A decal dragged out is laid as the button comes up, and its new
         // layer goes in the same entry as its dab. See `app/decal.rs`.
         self.set_the_decal_down();
-        // What of Smooth's wider move waits, made before the stroke's
-        // entry is closed.
-        self.end_the_frame();
+        // A drag of Move left to a later move of the frame, before the
+        // stroke's entry is closed.
+        self.lay_the_frames_drag();
         let edit = self.doc.active_volume_mut().end_stroke();
         let name = self.stroke_name(edit.as_ref());
         if let Some(entry) = self.stroke_entry(body, edit) {

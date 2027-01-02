@@ -10,7 +10,7 @@ use proptest::prelude::*;
 
 use super::super::compound::{Profile, Shape};
 use super::super::symmetry_frames::SymmetryFrame;
-use super::super::{Brush, BrushKind, BrushScratch, MirrorAxis, Symmetry};
+use super::super::{Brush, BrushKind, MirrorAxis, Symmetry};
 use super::MoveStroke;
 use crate::region::FieldRegion;
 use crate::{NARROW_BAND, Volume};
@@ -37,10 +37,9 @@ fn off(plateau: f32, symmetry: Symmetry, at: Vec3, way: Vec3) -> (usize, f32) {
     let brush = Brush { kind: BrushKind::Move, radius: RADIUS, strength: 1.0, ..Brush::default() };
     let profile = Profile { shape: Shape::Smooth, plateau };
     let mut stroke = MoveStroke::new();
-    let mut scratch = BrushScratch::new();
-    let body = scratch.settle(&mut volume);
+    let body = &mut volume;
     stroke.begin_shaped(body, &brush, profile, at, symmetry, MIDDLE);
-    stroke.drag_to(scratch.settle(&mut volume), at + way, 1.0);
+    stroke.drag_to(&mut volume, at + way, 1.0);
 
     let (mut many, mut most) = (0, 0.0_f32);
     for anchor in &stroke.anchors {

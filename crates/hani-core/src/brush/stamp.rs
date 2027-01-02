@@ -142,7 +142,7 @@ use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
 
 use super::alpha::Alpha;
-use super::{Flip, Skipping, Symmetry, Writable};
+use super::{Flip, Skipping, Symmetry};
 use crate::brick::{BRICK_DIM, BrickCoord, NARROW_BAND};
 use crate::paint::field::bricks_between;
 use crate::region::FieldRegion;
@@ -612,7 +612,7 @@ impl StampGesture {
     /// does, in the same box, and it copies no more of the field than it reads.
     pub fn press_once(
         &mut self,
-        volume: Writable<'_>,
+        volume: &mut Volume,
         alpha: &Alpha,
         placement: &Placement,
         symmetry: Symmetry,
@@ -628,8 +628,8 @@ impl StampGesture {
 
     /// Give the gesture up: the field is put back as it was, and the
     /// gesture is over.
-    pub fn cancel(&mut self, mut volume: Writable<'_>) {
-        self.put_back(&mut volume, Skipping::On);
+    pub fn cancel(&mut self, volume: &mut Volume) {
+        self.put_back(volume, Skipping::On);
         self.end();
     }
 
@@ -680,14 +680,9 @@ impl StampGesture {
     ///
     /// On an error the field is as it was before the gesture began, and the
     /// gesture is still active: a drag that has gone too far can come back.
-    ///
-    /// The field comes through the door ([`BrushScratch::settle`]), so no
-    /// frame of Smooth is left to finish over what this presses.
-    ///
-    /// [`BrushScratch::settle`]: super::BrushScratch::settle
     pub fn apply(
         &mut self,
-        volume: Writable<'_>,
+        volume: &mut Volume,
         alpha: &Alpha,
         placement: &Placement,
         symmetry: Symmetry,
@@ -703,14 +698,13 @@ impl StampGesture {
     /// them to it. Nothing outside the tests asks for [`Skipping::Off`].
     fn apply_where(
         &mut self,
-        mut volume: Writable<'_>,
+        volume: &mut Volume,
         alpha: &Alpha,
         placement: &Placement,
         symmetry: Symmetry,
         mirror_centre: Vec3,
         skipping: Skipping,
     ) -> Result<(), StampError> {
-        let volume: &mut Volume = &mut volume;
         debug_assert!(self.active, "a stamp applied outside a gesture");
         debug_assert!(!self.once || self.count == 0, "a second press of a gesture of one");
         let voxel_size = volume.voxel_size();
@@ -1167,7 +1161,6 @@ impl Frame {
 mod tests {
     use super::*;
     use crate::brick::{Brick, INSIDE, OUTSIDE};
-    use crate::brush::BrushScratch;
     use crate::brush::MirrorAxis;
     use crate::brush::alpha::BuiltIn;
     use crate::mask::PROTECTED;
@@ -1205,9 +1198,7 @@ mod tests {
         let mut volume = block();
         let mut gesture = StampGesture::new();
         gesture.begin();
-        gesture
-            .apply(BrushScratch::new().settle(&mut volume), alpha, &placement, symmetry, Vec3::ZERO)
-            .expect("a stamp");
+        gesture.apply(&mut volume, alpha, &placement, symmetry, Vec3::ZERO).expect("a stamp");
         gesture.end();
         volume
     }
@@ -1311,7 +1302,7 @@ mod tests {
             for (radius, height) in sizes {
                 gesture
                     .apply(
-                        BrushScratch::new().settle(&mut volume),
+                        &mut volume,
                         &bolt,
                         &on_top(0.5, 0.5, *radius, *height),
                         Symmetry::OFF,
@@ -1351,55 +1342,31 @@ mod tests {
         let mut gesture = StampGesture::new();
         gesture.begin();
         gesture
-            .apply(
-                BrushScratch::new().settle(&mut volume),
-                &dome,
-                &on_top(0.0, 0.0, 3.0, 2.0),
-                Symmetry::OFF,
-                Vec3::ZERO,
-            )
+            .apply(&mut volume, &dome, &on_top(0.0, 0.0, 3.0, 2.0), Symmetry::OFF, Vec3::ZERO)
             .unwrap();
         assert!(rise(&volume, 0.0, 0.0) > 1.5, "the stamp was not pressed in the first place");
-        gesture.cancel(BrushScratch::new().settle(&mut volume));
+        gesture.cancel(&mut volume);
         assert!(!gesture.is_active());
         assert_same_field(&volume, &untouched, "a cancelled stamp left a mark");
 
         // Refused part way through a drag: the stamp already there goes.
         gesture.begin();
         gesture
-            .apply(
-                BrushScratch::new().settle(&mut volume),
-                &dome,
-                &on_top(0.0, 0.0, 3.0, 2.0),
-                Symmetry::OFF,
-                Vec3::ZERO,
-            )
+            .apply(&mut volume, &dome, &on_top(0.0, 0.0, 3.0, 2.0), Symmetry::OFF, Vec3::ZERO)
             .unwrap();
         let huge = on_top(0.0, 0.0, MAX_STAMP_SIDE as f32 * VOXEL, 1.0);
         assert_eq!(
-            gesture.apply(
-                BrushScratch::new().settle(&mut volume),
-                &dome,
-                &huge,
-                Symmetry::OFF,
-                Vec3::ZERO
-            ),
+            gesture.apply(&mut volume, &dome, &huge, Symmetry::OFF, Vec3::ZERO),
             Err(StampError::TooBig)
         );
         assert_same_field(&volume, &untouched, "a stamp too big to lock left the last one behind");
         assert!(gesture.is_active(), "a refusal ended the gesture, so the drag cannot come back");
         // And it can come back.
         gesture
-            .apply(
-                BrushScratch::new().settle(&mut volume),
-                &dome,
-                &on_top(0.0, 0.0, 3.0, 2.0),
-                Symmetry::OFF,
-                Vec3::ZERO,
-            )
+            .apply(&mut volume, &dome, &on_top(0.0, 0.0, 3.0, 2.0), Symmetry::OFF, Vec3::ZERO)
             .unwrap();
         assert!(rise(&volume, 0.0, 0.0) > 1.5, "the drag came back and nothing was pressed");
-        gesture.cancel(BrushScratch::new().settle(&mut volume));
+        gesture.cancel(&mut volume);
 
         for broken in [
             Placement { radius: 0.0, ..on_top(0.0, 0.0, 3.0, 2.0) },
@@ -1411,13 +1378,7 @@ mod tests {
         ] {
             gesture.begin();
             assert_eq!(
-                gesture.apply(
-                    BrushScratch::new().settle(&mut volume),
-                    &dome,
-                    &broken,
-                    Symmetry::OFF,
-                    Vec3::ZERO
-                ),
+                gesture.apply(&mut volume, &dome, &broken, Symmetry::OFF, Vec3::ZERO),
                 Err(StampError::Degenerate),
                 "{broken:?}"
             );
@@ -1552,13 +1513,7 @@ mod tests {
                 let mut gesture = StampGesture::new();
                 gesture.begin();
                 gesture
-                    .apply(
-                        BrushScratch::new().settle(&mut volume),
-                        &alpha,
-                        &placement,
-                        Symmetry::X,
-                        Vec3::ZERO,
-                    )
+                    .apply(&mut volume, &alpha, &placement, Symmetry::X, Vec3::ZERO)
                     .expect("a stamp");
                 gesture.end();
                 // From the air toward each face, at the middle of the rivet.
@@ -1611,9 +1566,7 @@ mod tests {
             let mut gesture = StampGesture::new();
             gesture.begin();
             let placement = Placement { centre, normal, up, radius: 4.0, height };
-            let mut scratch = BrushScratch::new();
-            let settled = scratch.settle(&mut volume);
-            gesture.apply(settled, &alpha, &placement, symmetry, Vec3::ZERO).expect("a stamp");
+            gesture.apply(&mut volume, &alpha, &placement, symmetry, Vec3::ZERO).expect("a stamp");
             gesture.end();
             for (centre, normal) in faces {
                 // Outward from the face to the first of the air.
@@ -1713,13 +1666,7 @@ mod tests {
             let mut gesture = StampGesture::new();
             gesture.begin();
             gesture
-                .apply(
-                    BrushScratch::new().settle(&mut volume),
-                    &rivet,
-                    &on_the_plate(4.0, height),
-                    Symmetry::OFF,
-                    Vec3::ZERO,
-                )
+                .apply(&mut volume, &rivet, &on_the_plate(4.0, height), Symmetry::OFF, Vec3::ZERO)
                 .unwrap();
             gesture.end();
             // The top moved by the whole height, in the middle of the rivet.
@@ -1788,13 +1735,7 @@ mod tests {
             gesture.begin();
             for (radius, height) in stamps {
                 gesture
-                    .apply(
-                        BrushScratch::new().settle(&mut volume),
-                        &dome,
-                        &on_the_plate(*radius, *height),
-                        symmetry,
-                        Vec3::X,
-                    )
+                    .apply(&mut volume, &dome, &on_the_plate(*radius, *height), symmetry, Vec3::X)
                     .unwrap();
             }
             gesture.end();
@@ -1845,13 +1786,7 @@ mod tests {
             gesture.begin();
             for (radius, height) in stamps {
                 gesture
-                    .apply(
-                        BrushScratch::new().settle(&mut volume),
-                        &dome,
-                        &on_the_plate(*radius, *height),
-                        symmetry,
-                        Vec3::X,
-                    )
+                    .apply(&mut volume, &dome, &on_the_plate(*radius, *height), symmetry, Vec3::X)
                     .unwrap();
             }
             gesture.end();
@@ -1885,13 +1820,7 @@ mod tests {
         let mut gesture = StampGesture::new();
         gesture.begin();
         gesture
-            .apply(
-                BrushScratch::new().settle(&mut volume),
-                &dome,
-                &on_top(0.0, 0.0, 4.0, 2.0),
-                Symmetry::OFF,
-                Vec3::ZERO,
-            )
+            .apply(&mut volume, &dome, &on_top(0.0, 0.0, 4.0, 2.0), Symmetry::OFF, Vec3::ZERO)
             .unwrap();
         gesture.end();
         assert!(rise(&volume, 1.0, 0.0) > 1.2, "the free half was not stamped");
@@ -1924,7 +1853,7 @@ mod tests {
         let mut gesture = StampGesture::new();
         gesture.begin();
         let pressed = gesture.apply(
-            BrushScratch::new().settle(&mut volume),
+            &mut volume,
             &dome,
             &on_top(0.0, 0.0, radius, radius),
             Symmetry::OFF,
@@ -1950,19 +1879,13 @@ mod tests {
             gesture.begin();
             let at = |radius: f32| on_top(0.3, -0.2, radius, radius * share);
             assert_eq!(
-                gesture.apply(
-                    BrushScratch::new().settle(&mut volume),
-                    &dome,
-                    &at(largest),
-                    Symmetry::OFF,
-                    Vec3::ZERO
-                ),
+                gesture.apply(&mut volume, &dome, &at(largest), Symmetry::OFF, Vec3::ZERO),
                 Ok(()),
                 "a share of {share}: the largest, {largest} mm, was refused"
             );
             assert_eq!(
                 gesture.apply(
-                    BrushScratch::new().settle(&mut volume),
+                    &mut volume,
                     &dome,
                     &at(largest * 1.05 + 2.0 * VOXEL),
                     Symmetry::OFF,
@@ -2066,15 +1989,7 @@ mod tests {
         let mut volume = make();
         let mut gesture = StampGesture::new();
         gesture.begin();
-        gesture
-            .apply(
-                BrushScratch::new().settle(&mut volume),
-                alpha,
-                &placement,
-                Symmetry::OFF,
-                Vec3::ZERO,
-            )
-            .expect("a stamp");
+        gesture.apply(&mut volume, alpha, &placement, Symmetry::OFF, Vec3::ZERO).expect("a stamp");
         gesture.end();
         volume
     }
@@ -2133,8 +2048,7 @@ mod tests {
                 Do::Press(placement) => {
                     let centre = Vec3::ZERO;
                     let press = |gesture: &mut StampGesture, volume: &mut Volume, skipping| {
-                        let mut scratch = BrushScratch::new();
-                        let settled = scratch.settle(volume);
+                        let settled = volume;
                         gesture.apply_where(settled, alpha, placement, symmetry, centre, skipping)
                     };
                     let (came, passed) = counted(|| press(&mut one, &mut passing, Skipping::On));
@@ -2341,18 +2255,16 @@ mod tests {
                 let placement = on_a_ball(DRAGGED, out, Vec3::X, 3.0, 3.0 * share);
                 let (mut once, mut dragged, mut visiting) =
                     (ball(0.25, DRAGGED), ball(0.25, DRAGGED), ball(0.25, DRAGGED));
-                let mut scratch = BrushScratch::new();
                 let (pressed, copied) = counted(|| {
-                    let field = scratch.settle(&mut once);
+                    let field = &mut once;
                     StampGesture::new().press_once(field, &blob, &placement, symmetry, Vec3::ZERO)
                 });
                 assert_eq!(pressed, Ok(()));
-                let mut press = |volume: &mut Volume, skipping| {
+                let press = |volume: &mut Volume, skipping| {
                     let mut gesture = StampGesture::new();
                     gesture.begin();
-                    let field = scratch.settle(volume);
                     gesture
-                        .apply_where(field, &blob, &placement, symmetry, Vec3::ZERO, skipping)
+                        .apply_where(volume, &blob, &placement, symmetry, Vec3::ZERO, skipping)
                         .expect("a press that fits");
                 };
                 let ((), all) = counted(|| press(&mut dragged, Skipping::On));
@@ -2394,8 +2306,8 @@ mod tests {
                     radius: 4.0,
                     height,
                 };
-                let (mut once, mut scratch) = (slot(), BrushScratch::new());
-                let field = scratch.settle(&mut once);
+                let mut once = slot();
+                let field = &mut once;
                 StampGesture::new()
                     .press_once(field, &rivet, &placement, Symmetry::OFF, Vec3::ZERO)
                     .expect("a stamp");
@@ -2416,9 +2328,9 @@ mod tests {
     fn a_stamp_set_down_once_copies_what_it_visits() {
         let placement = on_a_ball(DRAGGED, Vec3::ONE, Vec3::Y, 9.0, 1.0);
         let mut volume = ball(0.25, DRAGGED);
-        let (mut gesture, mut scratch) = (StampGesture::new(), BrushScratch::new());
+        let mut gesture = StampGesture::new();
         let (pressed, tally) = counted(|| {
-            let field = scratch.settle(&mut volume);
+            let field = &mut volume;
             gesture.press_once(field, &off_centre(), &placement, Symmetry::OFF, Vec3::ZERO)
         });
         assert_eq!(pressed, Ok(()));
@@ -2642,9 +2554,7 @@ mod tests {
         let mut volume = far_walls();
         let mut gesture = StampGesture::new();
         gesture.begin();
-        let mut scratch = BrushScratch::new();
-        let settled = scratch.settle(&mut volume);
-        gesture.apply(settled, &rivet, &press(4.0), Symmetry::X, Vec3::ZERO).expect("a press");
+        gesture.apply(&mut volume, &rivet, &press(4.0), Symmetry::X, Vec3::ZERO).expect("a press");
         for (twin, other) in [(0, 1), (1, 0)] {
             let (twin, other) = (&gesture.twins[twin], &gesture.twins[other]);
             let mirrored = IVec3::new(within.x * twin.centre.x.signum() as i32, within.y, within.z);
@@ -2731,15 +2641,7 @@ mod tests {
         let mut gesture = StampGesture::new();
         gesture.begin();
         let placement = on_a_ball(30.0, Vec3::new(0.2, 0.3, 1.0), Vec3::Y, radius, radius * 0.35);
-        gesture
-            .apply(
-                BrushScratch::new().settle(&mut volume),
-                &rivet,
-                &placement,
-                Symmetry::OFF,
-                Vec3::ZERO,
-            )
-            .expect("a stamp");
+        gesture.apply(&mut volume, &rivet, &placement, Symmetry::OFF, Vec3::ZERO).expect("a stamp");
         gesture.end();
         // One stamp with no mirror is one edit.
         let (covered, visited) = (volume.last_plan().bricks_in_box, volume.last_visited_bricks());
@@ -3198,15 +3100,7 @@ mod tests {
             let mut volume = block();
             let mut gesture = StampGesture::new();
             gesture.begin();
-            gesture
-                .apply(
-                    BrushScratch::new().settle(&mut volume),
-                    &rivet,
-                    &placement,
-                    symmetry,
-                    Vec3::ZERO,
-                )
-                .expect("a stamp");
+            gesture.apply(&mut volume, &rivet, &placement, symmetry, Vec3::ZERO).expect("a stamp");
             assert_eq!(gesture.count, symmetry.twins(Vec3::ZERO).len(), "{name}");
             let old = old_twins(symmetry, Vec3::ZERO);
             for (index, twin) in gesture.twins[..gesture.count].iter().enumerate() {

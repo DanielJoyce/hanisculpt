@@ -1227,7 +1227,6 @@ fn a_film_is_kept_by_how_far_it_rises_on_a_shaped_body() {
                 brush.apply(&mut volume, &stamp, &mut scratch);
             }
         }
-        scratch.settle(&mut volume);
         volume
     };
     let bodies = [

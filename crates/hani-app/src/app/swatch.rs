@@ -404,11 +404,8 @@ fn stroked(preset: &Preset, asking: &Asking, without: &mut Option<Without>) -> V
                 radius,
                 height: radius * height.max(0.3),
             };
-            // A stamp that will not press is a stamp not in the picture. The
-            // swatch's body is its own, with no stroke of Smooth over it.
-            let mut unheld = BrushScratch::new();
-            let field = unheld.settle(&mut volume);
-            let _ = gesture.press_once(field, &alpha, &placement, Symmetry::OFF, Vec3::ZERO);
+            // A stamp that will not press is a stamp not in the picture.
+            let _ = gesture.press_once(&mut volume, &alpha, &placement, Symmetry::OFF, Vec3::ZERO);
         }
         return volume;
     }

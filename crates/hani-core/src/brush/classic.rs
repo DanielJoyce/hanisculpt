@@ -8,7 +8,7 @@ use glam::{IVec3, Vec3};
 
 #[cfg(test)]
 use super::MoveStroke;
-use super::reach::Touch;
+use super::blur::{self, Of};
 use super::skip::{Alone, Plane, Stamped};
 use super::{
     Brush, BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, MAX_STAMP_VOXELS,
@@ -58,8 +58,8 @@ impl Brush {
     /// Whether this brush reads the field anywhere other than the voxel it is
     /// writing, and therefore needs a snapshot taken before the edit.
     ///
-    /// Three of the seven do: draw and pinch resample through
-    /// [`FieldRegion::sample`], and smooth averages its neighbours. The rest
+    /// Two of the seven do: draw and pinch resample through
+    /// [`FieldRegion::sample`]. Smooth reads its blur, and the rest
     /// compute a new value from the old one and a plane, and never look at the
     /// copy at all.
     ///
@@ -77,10 +77,11 @@ impl Brush {
     /// [`FieldRegion::sample`]: crate::region::FieldRegion::sample
     fn reads_the_field(&self) -> bool {
         match self.kind {
-            BrushKind::Draw | BrushKind::Pinch | BrushKind::Smooth => true,
+            BrushKind::Draw | BrushKind::Pinch => true,
             // Move and Paint never reach this path: Move is a gesture of its
             // own (`MoveStroke`), and Paint has no field work.
             BrushKind::Clay
+            | BrushKind::Smooth
             | BrushKind::Flatten
             | BrushKind::Inflate
             | BrushKind::Move
@@ -108,8 +109,8 @@ impl Brush {
     /// out its own boxes, and the cap on its drag is what lets the box it reads
     /// and the box it writes be the same one.
     ///
-    /// The value brushes read only the voxel they write, or its immediate
-    /// neighbours, which the snapshot's padding already covers.
+    /// The value brushes read only the voxel they write, and Smooth its blur
+    /// (`brush/blur.rs`), which reads the field before the edit begins.
     ///
     /// [`MoveStroke`]: super::MoveStroke
     fn read_reach(&self, voxel_size: f32, gain: f32, displacement: f32) -> f32 {
@@ -158,8 +159,7 @@ impl Brush {
             // weight and wherever it reads from, provided everything it can
             // read is covered by the halo -- which is what `apply` declares.
             BrushKind::Draw | BrushKind::Pinch | BrushKind::Move => true,
-            // The mean of six equal values is that value, so the blend has
-            // nothing to blend toward.
+            // Where the blur is past that end too, which `Stamped` asks of it.
             BrushKind::Smooth => true,
             // Writes nothing to the field anywhere, so it leaves every constant
             // alone. Never asked: `stamp` returns before the planner runs.
@@ -216,7 +216,6 @@ impl Brush {
             return;
         }
         let smooths = self.kind == BrushKind::Smooth;
-        scratch.begin_stamp(volume, stamp, smooths);
 
         let voxel_size = volume.voxel_size();
         let inverse_radius = 1.0 / self.radius;
@@ -238,25 +237,13 @@ impl Brush {
         let (read_lo, read_hi) =
             volume.voxel_bounds(stamp.centre - read_extent, stamp.centre + read_extent);
 
-        // Smooth reaches further than its six neighbours, the further the
-        // bigger the brush, whatever its strength: the stamp is kept, with a
-        // copy of the field before it, as the snapshot is, and its wider
-        // move is made when the frame ends. See `brush/reach/frame.rs`.
-        if smooths {
-            let pattern = self.pattern.prepare(voxel_size, stamp);
-            scratch.reach.defer(
-                volume,
-                Touch {
-                    centre: stamp.centre,
-                    radius: self.radius,
-                    gain,
-                    most: displacement,
-                    slope: compound::Profile::of(self.falloff).slope(),
-                    pattern,
-                    tip: None,
-                },
-            );
-        }
+        // What Smooth goes toward. See `brush/blur.rs`.
+        let blur = smooths.then(|| {
+            let anchor = (stamp.centre / voxel_size).floor().as_ivec3();
+            let radius = self.radius / voxel_size;
+            blur::blurred(volume, Of::Now, anchor, (lo, hi), radius, &mut scratch.blur)
+        });
+        let blur = blur.as_ref();
 
         // Reference plane for clay and flatten, in world space. Clay holds it
         // just outside the surface so material builds up to it, as far as
@@ -292,9 +279,7 @@ impl Brush {
         // resampling from further away widens both together.
         let read_voxels = (self.read_reach(voxel_size, gain, displacement) / voxel_size).ceil()
             as i32
-            // The trilinear tap lands one voxel past wherever the warp reads,
-            // and the value brushes that warp nothing still read their six
-            // axis neighbours.
+            // The trilinear tap lands one voxel past wherever the warp reads.
             + 1;
         // Which bricks of the box can change at all. See `brush/skip.rs`.
         let verdict = Stamped {
@@ -309,6 +294,7 @@ impl Brush {
             // The two that do nothing but blend toward a plane.
             plane: matches!(kind, BrushKind::Clay | BrushKind::Flatten)
                 .then_some(Plane { point: plane_point, normal: stroke_normal }),
+            blur,
             layer: false,
         };
         let decide = |preview: &BrickPreview| verdict.of(preview);
@@ -334,7 +320,7 @@ impl Brush {
         if self.reads_the_field() {
             volume.snapshot_for(&planned, read_lo, read_hi, read_voxels, &mut scratch.region);
         }
-        let (region, reach) = (&scratch.region, &mut scratch.reach);
+        let region = &scratch.region;
 
         // Every brush here is offered runs of voxels, where it can take
         // them: with no pattern, and with the shortcuts on, so that with
@@ -360,7 +346,7 @@ impl Brush {
                 along: None,
                 plane_point,
                 region,
-                further: None,
+                blur,
             });
 
         let edit = runs::Edit {
@@ -415,8 +401,7 @@ impl Brush {
                     }
 
                     BrushKind::Smooth => {
-                        let average = region.neighbour_average(voxel);
-                        value + (average - value) * weight
+                        blur.map_or(value, |blur| blur::toward(value, blur.at(voxel), weight))
                     }
 
                     BrushKind::Pinch => {
@@ -509,12 +494,7 @@ impl Brush {
                 }
             },
         };
-        if smooths {
-            reach.beside_the_ways(|| volume.write_planned(planned, settled, edit));
-        } else {
-            volume.write_planned(planned, settled, edit);
-        }
-        scratch.end_stamp(volume, smooths);
+        volume.write_planned(planned, settled, edit);
     }
 }
 
@@ -549,9 +529,9 @@ impl Brush {
             return;
         }
         let mut gesture = MoveStroke::new();
-        gesture.begin(scratch.settle(volume), self, stamp.centre, Symmetry::OFF, Vec3::ZERO);
+        gesture.begin(volume, self, stamp.centre, Symmetry::OFF, Vec3::ZERO);
         let to = stamp.centre + stamp.tangent;
-        gesture.drag_to_where(scratch.settle(volume), to, stamp.pressure, skipping);
+        gesture.drag_to_where(volume, to, stamp.pressure, skipping);
         gesture.end(volume);
     }
 }
