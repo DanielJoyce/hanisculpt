@@ -203,6 +203,7 @@ pub(super) fn cases() -> Vec<Case> {
                 meshes.resize_with(marked.len(), BrickMesh::default);
                 // Once, for the room in them: the application keeps its own.
                 doc.mesh_dirty(&marked, &mut meshes);
+                meshes.iter_mut().for_each(BrickMesh::clear);
                 (doc, marked, meshes)
             },
             |(doc, marked, meshes)| {

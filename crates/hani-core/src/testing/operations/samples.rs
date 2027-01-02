@@ -44,7 +44,7 @@ pub enum Coat {
     /// Six layers over the upper half, which is the one a brush goes over,
     /// three of them films: what is put together and what has to be carried are
     /// at their most. The lower half is bare, for a film over it costs as much
-    /// again to make ready and is looked at by nothing.
+    /// again to make ready and no brush of 48 voxels or less comes to it.
     Layered,
 }
 
