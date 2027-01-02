@@ -16,6 +16,7 @@ use super::Case;
 use super::samples::{Coat, Shape, VOXEL, sample};
 use crate::deform::{Axis, DeformKind, Deformation};
 use crate::form::level_for;
+use crate::paint::coats::Spongechop;
 use crate::paint::stroke::Pigment;
 use crate::pyramid::FormPyramid;
 use crate::revolve::{Revolve, revolve};
@@ -84,6 +85,23 @@ fn bulk() -> Case {
     )
 }
 
+/// Half the detail taken off, which smooths the form again to see how far that
+/// moves it (`form.rs`).
+fn gain() -> Case {
+    Case::new(
+        "body/gain/ball/bare",
+        || {
+            let body = small(Coat::Bare);
+            let form = form(&body);
+            (body, form, None)
+        },
+        |(body, form, flatter)| {
+            let level = form.level_count() - 1;
+            *flatter = Some(body.with_detail_gain(form, level, 0.5).expect("a form to go by"));
+        },
+    )
+}
+
 /// The distances put right after a turn, which leaves them wrong at the edge
 /// of the band.
 fn redistance() -> Case {
@@ -148,6 +166,19 @@ fn coat() -> Case {
     )
 }
 
+/// A coat laid by the shape: the whole of it read, and a layer each for the
+/// dark, the middle and the light.
+fn spongechop() -> Case {
+    Case::new(
+        "body/spongechop/ball/bare",
+        || small(Coat::Bare),
+        |body| {
+            assert!(body.spongechop(&Spongechop::default()), "no room for its layers");
+            body.take_dirty(&mut Vec::new());
+        },
+    )
+}
+
 /// A copy to be written beside the body: no voxel of it is copied.
 fn copy() -> Case {
     Case::new(
@@ -183,10 +214,12 @@ pub(super) fn cases() -> Vec<Case> {
         redistance(),
         made("form", bare, form),
         bulk(),
+        gain(),
         smooth(),
         made("shell", bare, |body| body.shelled(6.0 * COARSE).expect("a shell")),
         vase(),
         coat(),
+        spongechop(),
         copy(),
         first_write(),
     ]

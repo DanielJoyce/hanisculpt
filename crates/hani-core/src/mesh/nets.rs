@@ -7,7 +7,7 @@
 //! it cannot know is what this field looks like: a brick's apron is 35,937
 //! cells, and the surface passes through a sheet of them, a thousand or two.
 //! The crate reads the eight corners of every cell to find that out, and for
-//! a remesh that is most of the work: `stroke_profile` had it at 105
+//! a remesh that is most of the work: it was measured at 105
 //! microseconds a brick on one core, bricks with no surface included.
 //!
 //! This finds the cells first. One pass over the samples makes a row of sign

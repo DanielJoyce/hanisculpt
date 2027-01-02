@@ -36,8 +36,8 @@
 //! written, as the frame's end of `brush/reach/frame.rs` is, was tried: it
 //! read every voxel of the bricks the writes reach, where a write through
 //! the volume's settled lines reads only the band, and a press cost 5.9 to
-//! 8.5 seconds of processor against about 2 (`examples/smooth_reach.rs
-//! press_cost`, load 15 to 22).
+//! 8.5 seconds of processor against about 2 (measured,
+//! load 15 to 22). `body/smooth` of `benches/operations.rs` times a press.
 //!
 //! It opens a stroke on the body, carries paint onto whatever came into the
 //! band (`paint/carry.rs`, as a sculpting stroke does), and closes it,

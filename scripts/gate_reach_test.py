@@ -71,7 +71,7 @@ CASES = [
     (["crates/hani-gpu/src/lib.rs", "docs/WEB.md"], APP_AND_GPU),
     (["crates/hani-core/src/lib.rs"], WHOLE),
     (["crates/hani-core/tests/fixtures/README.md"], WHOLE),
-    (["crates/hani-core/benches/budget.rs", "crates/hani-app/src/main.rs"], WHOLE),
+    (["crates/hani-core/benches/import.rs", "crates/hani-app/src/main.rs"], WHOLE),
     # What every crate is built by, and the gate.
     (["Cargo.toml"], WHOLE),
     (["Cargo.lock"], WHOLE),
@@ -105,6 +105,11 @@ BY_HAND = {
         "crates/hani-app/src/app/source_tests.rs",
         'Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates folder")',
     ): ["crates/"],
+    # The counts written down beside the test that holds the operations to them.
+    (
+        "crates/hani-core/src/testing/operations/counts_tests.rs",
+        'let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/testing/operations/counts.txt");',
+    ): ["crates/hani-core/src/testing/operations/counts.txt"],
     # An ignored test that writes the icons and their sheet, and reads nothing.
     (
         "crates/hani-app/src/icon.rs",

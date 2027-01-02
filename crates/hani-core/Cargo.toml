@@ -51,19 +51,11 @@ proptest.workspace = true
 [features]
 test-support = ["dep:proptest"]
 
-[[bench]]
-name = "budget"
-harness = false
-
 # With `test-support`, where its cases are.
 [[bench]]
 name = "operations"
 harness = false
 required-features = ["test-support"]
-
-[[bench]]
-name = "scale"
-harness = false
 
 [[bench]]
 name = "import"

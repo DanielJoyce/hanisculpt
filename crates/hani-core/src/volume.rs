@@ -900,12 +900,8 @@ impl Volume {
 
     /// This body's mask.
     ///
-    /// **`pub` rather than `pub(crate)`, as it was first written.** A masked row
-    /// in `benches/budget.rs` is needed, or the budget gate only ever measures unmasked
-    /// strokes and stays green through a regression to a map lookup per voxel;
-    /// a bench links this crate as an ordinary dependency, so it cannot reach a
-    /// `pub(crate)` item and there is no other route to a mask on a `Volume`.
-    /// `hani-app` needs one for the same reason.
+    /// **`pub` rather than `pub(crate)`, as it was first written**: `hani-app`
+    /// reads it, and there is no other route to a mask on a `Volume`.
     ///
     /// The half of the original claim that was load-bearing survives: a mask is
     /// only reachable THROUGH the volume that owns it, so no expression can
@@ -2036,7 +2032,7 @@ impl Volume {
     /// decided without gathering its apron.
     ///
     /// **This is the cut's single biggest saving, and it is a saving on the
-    /// remesh rather than on the cut.** Measured on the budget harness: a plane
+    /// remesh rather than on the cut.** Measured on a ball with spurs: a plane
     /// through the middle of the fixture dirties 669 bricks and **540 of them
     /// mesh to nothing** -- 81%. A shaped cut is much the same, 63% to 68%.
     /// Every one of those still paid a 34-cubed apron gather (39,304 samples
@@ -2794,7 +2790,7 @@ impl Volume {
     /// Not for a small edit. The lines are a pass over every brick with
     /// detail in it that the edit's bricks touch, and below about a brick's
     /// worth of voxels to visit that pass costs more than the voxels it
-    /// spares. The line is drawn from `stroke_profile` (`docs/PERFORMANCE.md`).
+    /// spares. The line was drawn by measurement (`docs/PERFORMANCE.md`).
     fn make_lines(
         &self,
         scratch: &mut EditScratch,
@@ -3664,8 +3660,8 @@ impl Volume {
     /// being dropped rather than rewritten, the original IS the prior, and it
     /// can be moved into the recorder instead.
     ///
-    /// A cut is where this pays: it drops whole bricks by the hundred. On the
-    /// budget harness a plane through the middle of the fixture removes 151
+    /// A cut is where this pays: it drops whole bricks by the hundred. On a
+    /// ball with spurs a plane through the middle removes 151
     /// bricks outright, and every dense one of those was a 128 KB memcpy that
     /// bought nothing.
     ///

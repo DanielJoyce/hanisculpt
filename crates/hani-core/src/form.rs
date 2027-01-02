@@ -226,7 +226,7 @@ impl Volume {
     /// of the pyramid sits a little inside every bulge and a little outside
     /// every hollow. Scaling the detail about THAT would also change the
     /// model's size by `1 - gain` times the difference, and the difference
-    /// is not small: see `what_a_bulk_costs` for the measurements.
+    /// is not small: see the table below.
     ///
     /// So the form is corrected by measuring what the smoothing does to this
     /// very shape. The form is brought back to a finer voxel and smoothed
@@ -235,7 +235,7 @@ impl Volume {
     /// back.
     ///
     /// Measured on a ball 30 mm in radius at a quarter millimetre, taking
-    /// ALL the detail off, over 300 directions (`what_a_bulk_costs`). The
+    /// ALL the detail off, over 300 directions. The
     /// surface moves, in millimetres, on average and at worst:
     ///
     /// | Detail size | Form as it stands | Corrected |
@@ -920,74 +920,5 @@ mod tests {
             }
         }
         assert!(compared > 2000, "only {compared} voxels were compared");
-    }
-}
-
-#[cfg(test)]
-mod timing {
-    use super::*;
-
-    #[test]
-    #[ignore = "a measurement, not a claim: run by hand, in release"]
-    fn what_a_bulk_costs() {
-        let mut volume = Volume::new(0.25);
-        volume.seed_sphere(Vec3::ZERO, 30.0);
-        let level = level_for(0.25, 2.0);
-        let started = web_time::Instant::now();
-        let pyramid = FormPyramid::build(&volume, level + 2);
-        let built = started.elapsed();
-        let started = web_time::Instant::now();
-        let mut bulked = volume.bulked(&pyramid, level, 1.0).expect("a bulk");
-        let warped = started.elapsed();
-        let started = web_time::Instant::now();
-        bulked.redistance();
-        let redistanced = started.elapsed();
-        let started = web_time::Instant::now();
-        let gained = volume.with_detail_gain(&pyramid, level, 1.5).expect("a gain");
-        let gain = started.elapsed();
-        // What taking all the detail off does to the size of a ball with
-        // no detail on it: how far the form sits inside it, over a spread
-        // of directions and not along one axis, where the lattice flatters
-        // it.
-        let directions: Vec<Vec3> = (0..300)
-            .map(|index| {
-                // A spiral over the sphere.
-                let z = 1.0 - 2.0 * (index as f32 + 0.5) / 300.0;
-                let turn = index as f32 * 2.399_963;
-                let ring = (1.0 - z * z).sqrt();
-                Vec3::new(ring * turn.cos(), ring * turn.sin(), z)
-            })
-            .collect();
-        let radius = |volume: &Volume, direction: Vec3| {
-            let mut at = 25.0;
-            while at < 35.0 && volume.sample_world(direction * at) < 0.0 {
-                at += 0.002;
-            }
-            at
-        };
-        for detail in [0.5_f32, 1.0, 2.0, 4.0, 8.0] {
-            let level = level_for(0.25, detail);
-            let pyramid = FormPyramid::build(&volume, level + 1);
-            let mut form = volume.with_detail_gain(&pyramid, level, 0.0).expect("a gain");
-            form.redistance();
-            let moved: Vec<f32> = directions
-                .iter()
-                .map(|direction| radius(&form, *direction) - radius(&volume, *direction))
-                .collect();
-            let mean = moved.iter().sum::<f32>() / moved.len() as f32;
-            let worst = moved
-                .iter()
-                .fold(0.0_f32, |worst, m| if m.abs() > worst.abs() { *m } else { worst });
-            eprintln!(
-                "detail {detail} mm (level {level}): the ball's surface moves {mean:+.3} mm on \
-                 average and {worst:+.3} at worst"
-            );
-        }
-        eprintln!(
-            "{} bricks at level {level}: pyramid {built:?}, bulk of 1 mm {warped:?}, \
-             redistance {redistanced:?}, detail gain {gain:?} ({} bricks after)",
-            volume.stats().dense_bricks,
-            gained.stats().dense_bricks
-        );
     }
 }

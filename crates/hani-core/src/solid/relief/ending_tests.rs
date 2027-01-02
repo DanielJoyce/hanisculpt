@@ -289,39 +289,3 @@ fn the_foot_of_a_wall_is_no_end() {
     assert!(heights.values.contains(&1.0), "the square is not under the wall");
     assert!(heights.bare.is_empty(), "the wall is taken for an end of the model");
 }
-
-/// What a stamp over the end of a model costs, and what of it is the taking
-/// off of what does not reach the body. Run by hand, in a release build.
-#[test]
-#[ignore = "a measurement, run by hand"]
-fn what_a_map_over_the_end_costs() {
-    let grain = VectorMap::from_fn(129, |u, v| {
-        let cell = |at: f32| (at * 4.0 + 0.5).rem_euclid(1.0) - 0.5;
-        Vec3::Z * 0.3 * (1.0 - Vec2::new(cell(u), cell(v)).length() / 0.35).max(0.0)
-    });
-    for (way, map) in [("the stud", BuiltInMap::Stud.map()), ("grains", grain)] {
-        let relief = Relief::of(&map).expect("a shape");
-        for half in [32.0_f32, 64.0, 128.0] {
-            let mut volume = Volume::new(1.0);
-            let across = (half * 1.5) as i32;
-            let (lo, hi) = (IVec3::new(-across, -across, -30), IVec3::new(5, across, 0));
-            volume.edit_voxels(lo, hi, |_, position, _| position.z.clamp(INSIDE, OUTSIDE));
-            volume.begin_stroke();
-            let heights = Heights::under(&volume, &relief, Vec3::ZERO, Mat3::IDENTITY, half);
-            let stamp = Draped::on(&relief, &heights, Vec3::ZERO, Mat3::IDENTITY, half, 1.0, false)
-                .expect("a stamp");
-            let mut least = [f64::INFINITY; 2];
-            let mut join = Join::new();
-            for _ in 0..7 {
-                join.clear(&mut volume);
-                let began = std::time::Instant::now();
-                join.displace(&mut volume, &stamp).expect("it fits");
-                let set_down = began.elapsed().as_secs_f64() * 1.0e3;
-                super::super::loose::take_off(&mut volume);
-                let both = began.elapsed().as_secs_f64() * 1.0e3;
-                least = [least[0].min(set_down), least[1].min(both - set_down)];
-            }
-            println!("{way}, half {half}: {:.2} ms and {:.2} to take off", least[0], least[1]);
-        }
-    }
-}

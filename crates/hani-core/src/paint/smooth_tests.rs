@@ -370,56 +370,6 @@ proptest! {
     }
 }
 
-/// What a stamp costs, beside a stamp of the loaded brush over the same
-/// paint: `what_a_stamp_of_paint_costs` is the instrument for the rest.
-#[test]
-#[ignore = "a measurement, not a claim: run by hand, in release"]
-fn what_a_stamp_of_smooth_costs() {
-    use crate::paint::stroke::{Lay, Mode, PaintStroke, Pigment};
-    for (voxel, radius) in [(0.25_f32, 3.0_f32), (0.25, 12.0), (0.1, 10.0)] {
-        let mut volume = Volume::new(voxel);
-        volume.seed_sphere(Vec3::ZERO, 30.0);
-        volume.begin_stroke();
-        let reach = (radius * 1.5 / voxel) as i32;
-        let middle = (Vec3::new(0.0, 0.0, 30.0) / voxel).as_ivec3();
-        let stripes = |voxel: IVec3| if voxel.x.rem_euclid(9) < 4 { RED } else { BLUE };
-        volume.edit_paint(middle - reach, middle + reach, |voxel, _, _, _| stripes(voxel));
-        let brush = brush(radius, 0.1);
-        let stamp = at(Vec3::new(0.0, 0.0, 30.0));
-        let time_of = |volume: &mut Volume, stamp_it: &mut dyn FnMut(&mut Volume)| {
-            let mut times: Vec<f64> = (0..21)
-                .map(|_| {
-                    let started = web_time::Instant::now();
-                    stamp_it(volume);
-                    started.elapsed().as_secs_f64() * 1000.0
-                })
-                .collect();
-            times.sort_by(f64::total_cmp);
-            times[10]
-        };
-        let one = time_of(&mut volume, &mut |volume| {
-            PaintStroke::new().smooth_symmetric(volume, &brush, &stamp, Symmetry::OFF, Vec3::ZERO);
-        });
-        let mirrored = time_of(&mut volume, &mut |volume| {
-            PaintStroke::new().smooth_symmetric(volume, &brush, &stamp, Symmetry::X, Vec3::ZERO);
-        });
-        let loaded = time_of(&mut volume, &mut |volume| {
-            let lay = Lay::loaded(Pigment {
-                colour: [200, 30, 20],
-                opacity: 0.8,
-                mode: Mode::Paint,
-                ..Pigment::PLAIN
-            });
-            PaintStroke::new().stamp(volume, &brush, &stamp, &lay);
-        });
-        eprintln!(
-            "{:.0} voxels of radius at {voxel} mm, the middle of 21: smooth {one:.2} ms, with a \
-             twin on top of it {mirrored:.2}, a loaded stamp {loaded:.2}",
-            radius / voxel
-        );
-    }
-}
-
 /// The mean under a twin is the mean under the stamp, to the bit, where the
 /// two sides are the same: on a lattice whose places are rounded, a twin
 /// that weighed each voxel from its own place would be off.

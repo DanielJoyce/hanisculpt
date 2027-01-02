@@ -931,7 +931,8 @@ impl Volume {
         // What a stroke lays at each voxel asked: the most of the cost, on
         // every core, 256 at least to a core. Asked on this thread alone
         // below 512, 5 mm at 0.25 mm a voxel took 2.12 to 3.51 ms against
-        // 1.93 (measured, `what_the_surface_test_costs_the_preview`), and
+        // 1.93 (measured; `paint/preview` of
+        // `benches/operations.rs` times it), and
         // 2 mm was no cheaper.
         feet.par_iter()
             .with_min_len(256)
@@ -1703,212 +1704,118 @@ mod tests {
     }
 }
 
+/// The reworked sponge, stage 4 of `docs/PAINT-RACK.md`.
 #[cfg(test)]
-mod timing {
+mod reworked {
     use super::*;
-    use crate::brick::NARROW_BAND;
+    use crate::testing::relief_round;
+    use proptest::prelude::*;
 
-    /// The catch preview's walk as it was before issue 240 (every voxel of
-    /// the half layer, a step of its value down the unit gradient), for
-    /// [`what_the_surface_test_costs_the_preview`] to time beside it.
-    fn half_layer_walk(
-        volume: &Volume,
-        centre: Vec3,
-        radius: f32,
-        dry: Drybrush,
-        region: &mut crate::region::FieldRegion,
-    ) -> usize {
-        let voxel_size = volume.voxel_size();
-        let (lo, hi) =
-            volume.voxel_bounds(centre - Vec3::splat(radius), centre + Vec3::splat(radius));
-        let ball = ball_for(voxel_size, radius);
-        // As the walk asked, then and now.
-        assert!(volume.relief_ready(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size));
-        let reach = IVec3::splat(NARROW_BAND.ceil() as i32 + 3);
-        volume.snapshot(lo - reach, hi + reach, region);
-        let region = &*region;
-        let relief = volume.relief_near(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size);
-        let sample = |voxel: IVec3| region.get(voxel);
-        let mut caught = 0;
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    let voxel = IVec3::new(x, y, z);
-                    let distance = sample(voxel);
-                    if !(-0.5..0.5).contains(&distance) {
-                        continue;
-                    }
-                    let normal = surface::gradient(sample, voxel).normalize_or_zero();
-                    if normal == Vec3::ZERO {
-                        continue;
-                    }
-                    let at = (voxel.as_vec3() - normal * distance) * voxel_size;
-                    if at.distance_squared(centre) > radius * radius {
-                        continue;
-                    }
-                    let rolled = relief.rolled(at, ball);
-                    caught += usize::from(dry.amount(raised(rolled), 0.5, 0.5, 1.0) > 0.0);
-                }
-            }
-        }
-        caught
+    fn foam() -> impl Strategy<Value = Foam> {
+        prop_oneof![Just(Foam::Fine), Just(Foam::Coarse), Just(Foam::Torn), Just(Foam::Smooth)]
     }
 
-    /// Issue 240: what drawing the mesher's own quads costs the catch
-    /// preview, the walk before it and the quads now timed in turn in one
-    /// process, so that both see the same load on a shared machine. On the
-    /// edge of a box at the application's voxel, as `what_the_catch_costs`
-    /// measures.
-    #[test]
-    #[ignore = "a measurement, not a claim: run by hand, in release"]
-    fn what_the_surface_test_costs_the_preview() {
-        for voxel in [0.25_f32, 0.1] {
-            let half = 12.0;
-            let mut volume = Volume::new(voxel);
-            let reach = Vec3::splat(half + 3.0);
-            volume.edit_box(-reach, reach, move |position, _| {
-                let outside = position.abs() - Vec3::splat(half);
-                let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
-                (distance / voxel).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
-            });
-            let centre = Vec3::new(half, half, 0.0);
-            let dry = Drybrush::default();
-            let mut scratch = CatchScratch::new();
-            let mut old = crate::region::FieldRegion::new();
-            for radius in [2.0_f32, 5.0, 10.0] {
-                let (mut before, mut now) = (f64::MAX, f64::MAX);
-                for _ in 0..15 {
-                    let started = web_time::Instant::now();
-                    std::hint::black_box(half_layer_walk(&volume, centre, radius, dry, &mut old));
-                    before = before.min(started.elapsed().as_secs_f64() * 1000.0);
-                    let started = web_time::Instant::now();
-                    std::hint::black_box(volume.drybrush_would_catch(
-                        &Dab::plain(&volume, centre, radius),
-                        dry,
-                        &mut scratch,
-                    ));
-                    now = now.min(started.elapsed().as_secs_f64() * 1000.0);
-                }
-                eprintln!(
-                    "voxel {voxel} mm, radius {radius} mm: before {before:.2} ms, now {now:.2} ms \
-                 (least of 15)"
-                );
-            }
+    /// A slab with a groove `width` mm wide and 1.5 deep along z, at a
+    /// quarter of a millimetre.
+    fn grooved(width: f32) -> Volume {
+        let voxel = 0.25;
+        let mut volume = Volume::new(voxel);
+        let reach = Vec3::new(10.0, 6.0, 5.0);
+        volume.edit_box(-reach, reach, move |position, _| {
+            let cut = (position.x.abs() - width * 0.5).max(-1.5 - position.y);
+            (position.y.max(-cut) / voxel).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
+        });
+        volume
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+
+        /// Standing up more, or facing the light more, never takes a
+        /// sponge less, nor does lying less far out of its reach; at a
+        /// foam that gives wholly and no light a recess takes what a
+        /// flat does, and at a rigid one what the ball cannot reach at
+        /// all takes nothing.
+        #[test]
+        fn more_raised_or_more_lit_is_never_less(
+            density in 0.0f32..1.0,
+            edges in 0.0f32..1.0,
+            reach in 0.0f32..1.0,
+            toward_light in 0.0f32..1.0,
+            a in 0.0f32..1.0,
+            b in 0.0f32..1.0,
+            under in 0.0f32..1.0,
+            facing in -1.0f32..1.0,
+            lit in -1.0f32..1.0,
+        ) {
+            let sponge = Sponge { density, edges, reach, toward_light, ..Sponge::default() };
+            let (low, high) = (a.min(b), a.max(b));
+            prop_assert!(sponge.share(high, under, facing) >= sponge.share(low, under, facing) - 1e-6);
+            prop_assert!(sponge.share(a, low, facing) >= sponge.share(a, high, facing) - 1e-6);
+            let (away, toward) = (facing.min(lit), facing.max(lit));
+            prop_assert!(sponge.share(a, under, toward) >= sponge.share(a, under, away) - 1e-6);
+            let open = Sponge { reach: 1.0, toward_light: 0.0, ..sponge };
+            prop_assert!((open.share(0.0, under, facing) - open.share(0.0, 0.0, facing)).abs() < 1e-6);
+            let rigid = Sponge { reach: 0.0, toward_light: 0.0, ..sponge };
+            prop_assert!(rigid.share(a, 1.0, facing) < 1e-6, "out of reach took paint at no give");
         }
     }
 
-    /// The reworked sponge, stage 4 of `docs/PAINT-RACK.md`.
-    mod reworked {
-        use super::*;
-        use crate::testing::relief_round;
-        use proptest::prelude::*;
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 12, ..ProptestConfig::default() })]
 
-        fn foam() -> impl Strategy<Value = Foam> {
-            prop_oneof![Just(Foam::Fine), Just(Foam::Coarse), Just(Foam::Torn), Just(Foam::Smooth)]
+        /// The maintainer's rule, on the sponge's own amount: the larger
+        /// the sponge, the less it gets into a crevice. At the floor of
+        /// a groove, a larger brush never lays more than a smaller one.
+        #[test]
+        fn a_larger_sponge_never_reaches_further_into_a_groove(
+            width in 0.75f32..3.0,
+            small in 0.5f32..3.0,
+            larger in 1.05f32..2.0,
+            reach in 0.0f32..0.6,
+        ) {
+            let volume = grooved(width);
+            let voxel = volume.voxel_size();
+            // The reach alone: no edges, which read the convexity and
+            // not how far the ball gets in. (With them, a groove's floor
+            // a ball's radius from its fillets read up to a third convex
+            // at a quarter of a millimetre a voxel; round two, not done.)
+            let sponge = Sponge { reach, edges: 0.0, foam: Foam::Smooth, ..Sponge::PLAIN };
+            let floor = IVec3::new(0, (-1.5 / voxel) as i32, 0);
+            let amount = |radius: f32| {
+                let ball = ball_for(voxel, radius);
+                // As far round the voxel as it steps onto the surface.
+                let step = (crate::brick::NARROW_BAND + 1.0) * voxel;
+                let relief = relief_round(&volume, ball, &[floor.as_vec3() * voxel], step);
+                let rolled = volume.rolled_at(&relief, floor, ball);
+                sponge.amount(raised(rolled), shut(rolled), 1.0, 0.0)
+            };
+            let (one, other) = (amount(small), amount(small * larger));
+            prop_assert!(other <= one + 0.02, "{} mm laid {one}, {} mm laid {other}", small, small * larger);
         }
+    }
 
-        /// A slab with a groove `width` mm wide and 1.5 deep along z, at a
-        /// quarter of a millimetre.
-        fn grooved(width: f32) -> Volume {
-            let voxel = 0.25;
-            let mut volume = Volume::new(voxel);
-            let reach = Vec3::new(10.0, 6.0, 5.0);
-            volume.edit_box(-reach, reach, move |position, _| {
-                let cut = (position.x.abs() - width * 0.5).max(-1.5 - position.y);
-                (position.y.max(-cut) / voxel).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
-            });
-            volume
-        }
-
-        proptest! {
-            #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
-
-            /// Standing up more, or facing the light more, never takes a
-            /// sponge less, nor does lying less far out of its reach; at a
-            /// foam that gives wholly and no light a recess takes what a
-            /// flat does, and at a rigid one what the ball cannot reach at
-            /// all takes nothing.
-            #[test]
-            fn more_raised_or_more_lit_is_never_less(
-                density in 0.0f32..1.0,
-                edges in 0.0f32..1.0,
-                reach in 0.0f32..1.0,
-                toward_light in 0.0f32..1.0,
-                a in 0.0f32..1.0,
-                b in 0.0f32..1.0,
-                under in 0.0f32..1.0,
-                facing in -1.0f32..1.0,
-                lit in -1.0f32..1.0,
-            ) {
-                let sponge = Sponge { density, edges, reach, toward_light, ..Sponge::default() };
-                let (low, high) = (a.min(b), a.max(b));
-                prop_assert!(sponge.share(high, under, facing) >= sponge.share(low, under, facing) - 1e-6);
-                prop_assert!(sponge.share(a, low, facing) >= sponge.share(a, high, facing) - 1e-6);
-                let (away, toward) = (facing.min(lit), facing.max(lit));
-                prop_assert!(sponge.share(a, under, toward) >= sponge.share(a, under, away) - 1e-6);
-                let open = Sponge { reach: 1.0, toward_light: 0.0, ..sponge };
-                prop_assert!((open.share(0.0, under, facing) - open.share(0.0, 0.0, facing)).abs() < 1e-6);
-                let rigid = Sponge { reach: 0.0, toward_light: 0.0, ..sponge };
-                prop_assert!(rigid.share(a, 1.0, facing) < 1e-6, "out of reach took paint at no give");
-            }
-        }
-
-        proptest! {
-            #![proptest_config(ProptestConfig { cases: 12, ..ProptestConfig::default() })]
-
-            /// The maintainer's rule, on the sponge's own amount: the larger
-            /// the sponge, the less it gets into a crevice. At the floor of
-            /// a groove, a larger brush never lays more than a smaller one.
-            #[test]
-            fn a_larger_sponge_never_reaches_further_into_a_groove(
-                width in 0.75f32..3.0,
-                small in 0.5f32..3.0,
-                larger in 1.05f32..2.0,
-                reach in 0.0f32..0.6,
-            ) {
-                let volume = grooved(width);
-                let voxel = volume.voxel_size();
-                // The reach alone: no edges, which read the convexity and
-                // not how far the ball gets in. (With them, a groove's floor
-                // a ball's radius from its fillets read up to a third convex
-                // at a quarter of a millimetre a voxel; round two, not done.)
-                let sponge = Sponge { reach, edges: 0.0, foam: Foam::Smooth, ..Sponge::PLAIN };
-                let floor = IVec3::new(0, (-1.5 / voxel) as i32, 0);
-                let amount = |radius: f32| {
-                    let ball = ball_for(voxel, radius);
-                    // As far round the voxel as it steps onto the surface.
-                    let step = (crate::brick::NARROW_BAND + 1.0) * voxel;
-                    let relief = relief_round(&volume, ball, &[floor.as_vec3() * voxel], step);
-                    let rolled = volume.rolled_at(&relief, floor, ball);
-                    sponge.amount(raised(rolled), shut(rolled), 1.0, 0.0)
+    proptest! {
+        /// Whatever the foam, the share of a flat a sponge catches is
+        /// its density, near enough; with no specks, the paint it lays.
+        #[test]
+        fn every_foam_covers_its_density(density in crate::testing::float_in(0.1..0.9), foam in foam(), seed in 0u32..1000) {
+            let sponge = Sponge { density, grain_mm: 1.0, foam, ..Sponge::PLAIN };
+            let mut caught = 0.0;
+            let samples = 4000;
+            for at in 0..samples {
+                let world = Vec3::new((at % 80) as f32 * 0.9, 0.0, (at / 80) as f32 * 0.9);
+                let speck = Frame::speck(world, sponge.grain_mm, sponge.foam, seed);
+                caught += if foam == Foam::Smooth {
+                    // No specks: every point takes the share as a thinner
+                    // coat, so the paint laid is what is counted.
+                    sponge.amount(0.0, 0.0, 1.0, speck)
+                } else {
+                    f32::from(u8::from(speck < sponge.share(0.0, 0.0, 1.0)))
                 };
-                let (one, other) = (amount(small), amount(small * larger));
-                prop_assert!(other <= one + 0.02, "{} mm laid {one}, {} mm laid {other}", small, small * larger);
             }
-        }
-
-        proptest! {
-            /// Whatever the foam, the share of a flat a sponge catches is
-            /// its density, near enough; with no specks, the paint it lays.
-            #[test]
-            fn every_foam_covers_its_density(density in crate::testing::float_in(0.1..0.9), foam in foam(), seed in 0u32..1000) {
-                let sponge = Sponge { density, grain_mm: 1.0, foam, ..Sponge::PLAIN };
-                let mut caught = 0.0;
-                let samples = 4000;
-                for at in 0..samples {
-                    let world = Vec3::new((at % 80) as f32 * 0.9, 0.0, (at / 80) as f32 * 0.9);
-                    let speck = Frame::speck(world, sponge.grain_mm, sponge.foam, seed);
-                    caught += if foam == Foam::Smooth {
-                        // No specks: every point takes the share as a thinner
-                        // coat, so the paint laid is what is counted.
-                        sponge.amount(0.0, 0.0, 1.0, speck)
-                    } else {
-                        f32::from(u8::from(speck < sponge.share(0.0, 0.0, 1.0)))
-                    };
-                }
-                let share = caught / samples as f32;
-                prop_assert!((share - density).abs() < 0.12, "{:?} at {} caught {}", foam, density, share);
-            }
+            let share = caught / samples as f32;
+            prop_assert!((share - density).abs() < 0.12, "{:?} at {} caught {}", foam, density, share);
         }
     }
 }

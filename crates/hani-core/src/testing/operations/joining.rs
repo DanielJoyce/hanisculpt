@@ -60,9 +60,14 @@ fn bumps() -> VectorMap {
     })
 }
 
+/// A map's square on a surface that faces up.
+fn lying() -> Mat3 {
+    Mat3::from_cols(Vec3::X, Vec3::NEG_Z, Vec3::Y)
+}
+
 /// A map set down with its middle at `at`, over the ground measured there.
 fn map(name: &str, relief: Arc<Relief>, at: Vec3, voxels: f32) -> Case {
-    let (frame, half) = (Mat3::from_cols(Vec3::X, Vec3::NEG_Z, Vec3::Y), voxels * VOXEL);
+    let (frame, half) = (lying(), voxels * VOXEL);
     let ready = Arc::clone(&relief);
     Case::new(
         format!("join/{name}/bumpy/{voxels}"),
@@ -122,21 +127,42 @@ pub(super) fn cases() -> Vec<Case> {
             },
         ));
     }
+    // Softest, each run has a working space of its own (`solid/pass.rs`).
+    for (name, blend) in [("cable", SOFT), ("cable-softest", SOFTEST)] {
+        cases.push(Case::new(
+            format!("join/{name}/bumpy/{}", RADII[0]),
+            || {
+                let (volume, join) = pressed();
+                let end = Vec3::X * 2.0 * RADII[1] * VOXEL;
+                let points = solid::hang(top() - end, top() + end, 0.15, Vec3::NEG_Y, RUNS);
+                let radius = RADII[0] * VOXEL;
+                let runs: Arc<[Step]> = points
+                    .windows(2)
+                    .map(|run| Step { from: run[0], to: run[1], radius })
+                    .collect();
+                (volume, join, runs)
+            },
+            move |(volume, join, runs)| {
+                let solids: Vec<&dyn Solid> = runs.iter().map(|run| run as &dyn Solid).collect();
+                join.add_all(volume, &solids, How { cut: false, blend });
+                volume.take_dirty(&mut Vec::new());
+            },
+        ));
+    }
+    // A map made a shape when it is first wanted, at the coarsest size: the
+    // finer are the same work, and more of it.
     cases.push(Case::new(
-        format!("join/cable/bumpy/{}", RADII[0]),
-        || {
-            let (volume, join) = pressed();
-            let end = Vec3::X * 2.0 * RADII[1] * VOXEL;
-            let points = solid::hang(top() - end, top() + end, 0.15, Vec3::NEG_Y, RUNS);
-            let radius = RADII[0] * VOXEL;
-            let runs: Arc<[Step]> =
-                points.windows(2).map(|run| Step { from: run[0], to: run[1], radius }).collect();
-            (volume, join, runs)
-        },
-        |(volume, join, runs)| {
-            let solids: Vec<&dyn Solid> = runs.iter().map(|run| run as &dyn Solid).collect();
-            join.add_all(volume, &solids, How { cut: false, blend: SOFT });
-            volume.take_dirty(&mut Vec::new());
+        "join/map-shape",
+        || (BuiltInMap::Horn.map(), None),
+        |(map, shape)| *shape = Some(Relief::of(map).expect("a shape")),
+    ));
+    // The ground under a map, looked for on each move of its drag.
+    let horn = built(&BuiltInMap::Horn.map());
+    cases.push(Case::new(
+        format!("join/ground/bumpy/{}", RADII[1]),
+        || (sample(Shape::Bumpy, Coat::Bare), None),
+        move |(volume, heights)| {
+            *heights = Some(Heights::under(volume, &horn, top(), lying(), RADII[1] * VOXEL));
         },
     ));
     cases.push(map("map", built(&BuiltInMap::Horn.map()), top(), RADII[1]));

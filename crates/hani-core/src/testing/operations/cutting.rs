@@ -31,17 +31,21 @@ fn slant() -> ClipPlane {
     ClipPlane::new(Vec3::ZERO, Vec3::new(1.0, 0.4, 0.2)).expect("a plane")
 }
 
-/// A wavy line drawn round the middle of the block by an eye over it.
-fn outline(voxels: f32) -> Cutter {
-    let eye = Shape::Bumpy.stamp(0.0).centre + Vec3::Y * 60.0;
+/// A wavy line drawn round the middle of the block by an eye over it, or swept
+/// straight down through it, whose distances are another loop.
+fn outline(voxels: f32, projection: Projection) -> Cutter {
+    let far = 60.0;
+    let eye = Shape::Bumpy.stamp(0.0).centre + Vec3::Y * far;
+    // What the eye sees is by the millimetre of depth.
+    let depth = if projection == Projection::FromEye { far } else { 1.0 };
     let points: Vec<Vec2> = (0..64)
         .map(|at| {
             let turn = at as f32 / 64.0 * TAU;
-            Vec2::from_angle(turn) * (voxels * VOXEL / 60.0) * (1.0 + 0.15 * (5.0 * turn).sin())
+            Vec2::from_angle(turn) * (voxels * VOXEL / depth) * (1.0 + 0.15 * (5.0 * turn).sin())
         })
         .collect();
     let frame = Frame::new(eye, [Vec3::X, Vec3::Z, Vec3::NEG_Y]).expect("a frame");
-    let sweep = Sweep::new(&points, frame, Projection::FromEye, Side::Inside, None);
+    let sweep = Sweep::new(&points, frame, projection, Side::Inside, None);
     Cutter::Sweep(sweep.expect("an outline with an inside"))
 }
 
@@ -98,7 +102,8 @@ pub(super) fn cases() -> Vec<Case> {
     let size = RADII[1];
     vec![
         cut(whole("plane"), Cutter::Planes(vec![slant()])),
-        cut(format!("cut/outline/bumpy/{size}"), outline(size)),
+        cut(format!("cut/outline/bumpy/{size}"), outline(size, Projection::FromEye)),
+        cut(format!("cut/outline-swept/bumpy/{size}"), outline(size, Projection::Swept)),
         Case::new(whole("find-pieces"), in_two, |doc| drop(pieces(doc))),
         Case::new(
             whole("split-pieces"),

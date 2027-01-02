@@ -38,7 +38,7 @@ const AZIMUTH_SPEC: Spec = Spec::degrees(-180.0..=180.0);
 const HEIGHT_SPEC: Spec = Spec::degrees(-90.0..=90.0);
 
 /// How much of a coat laid beside the window, in thousandths, is the laying:
-/// the rest is the meshes. By `coat_costs` and `what_a_stop_takes`.
+/// the rest is the meshes. Measured.
 const LAYING: u32 = 900;
 
 /// The coats' settings.

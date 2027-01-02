@@ -13,6 +13,8 @@ use super::{Case, RADII};
 use crate::brick::BrickCoord;
 use crate::brush::BrushScratch;
 use crate::brush::compound::Actions;
+use crate::paint::Finish;
+use crate::paint::layers::LayerMeta;
 use crate::paint::occlusion::{POOLING, POOLING_REACH};
 use crate::surface::FOOT_REACH;
 use crate::volume::Volume;
@@ -96,6 +98,22 @@ pub(super) fn cases() -> Vec<Case> {
             let inset = IVec3::splat(FOOT_REACH);
             let (lo, hi) = (brick.origin() + inset, brick.max_voxel() - inset);
             volume.edit_paint(lo, hi, |_, _, _, _| [90, 30, 40, 200]);
+            volume
+        },
+        put_together,
+    ));
+    // A metal and a varnish over it: the finish is put together beside the
+    // colour, which no other stack here has.
+    cases.push(Case::new(
+        "stack/together/finished/whole",
+        || {
+            let mut volume = sample(Shape::Bumpy, Coat::Painted);
+            let painted = volume.layers().active();
+            let meta = volume.layers().metas()[painted].clone();
+            volume.set_layer_meta(painted, LayerMeta { metal: true, ..meta });
+            assert!(volume.varnish_coat(Finish::Gloss), "no room for a varnish");
+            put_together(&mut volume);
+            volume.restack();
             volume
         },
         put_together,

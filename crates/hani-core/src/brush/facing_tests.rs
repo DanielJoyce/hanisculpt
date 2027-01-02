@@ -60,18 +60,6 @@ impl Touch {
         symmetry: Symmetry,
         middle: Vec3,
     ) {
-        self.stroke_timed(volume, radius, stamps, symmetry, middle);
-    }
-
-    /// The same, and how long each stamp took, in ms.
-    pub(in crate::brush) fn stroke_timed(
-        self,
-        volume: &mut Volume,
-        radius: f32,
-        stamps: &[Stamp],
-        symmetry: Symmetry,
-        middle: Vec3,
-    ) -> Vec<f64> {
         let brush = Brush { kind: BrushKind::Paint, radius, strength: 1.0, ..Brush::default() };
         let mode = if self == Touch::Erase { Mode::Erase } else { Mode::Paint };
         let catch = match self {
@@ -91,16 +79,13 @@ impl Touch {
         };
         let mut stroke = PaintStroke::new();
         volume.begin_stroke();
-        let lay = |stamp| {
-            let started = web_time::Instant::now();
+        for stamp in stamps {
             if self == Touch::Smooth {
                 stroke.smooth_symmetric(volume, &brush, stamp, symmetry, middle);
             } else {
                 stroke.stamp_symmetric(volume, &brush, stamp, &lay, symmetry, middle);
             }
-            started.elapsed().as_secs_f64() * 1e3
-        };
-        stamps.iter().map(lay).collect()
+        }
     }
 
     /// What a voxel holds before the stroke, of the two paints given: on a

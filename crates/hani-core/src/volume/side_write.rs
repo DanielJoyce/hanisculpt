@@ -49,10 +49,9 @@ pub(crate) trait GridBrick: Block + Clone + Send + Sync {
     /// Voxels to visit from which an edit goes across the cores.
     ///
     /// Each grid has its own, measured with its own brushes
-    /// (`what_a_stamp_across_the_cores_costs`; `docs/PERFORMANCE.md`, under
-    /// issue 667). The mask's and the paint's are far below the field's
-    /// ([`super::plan::PARALLEL_VOXEL_THRESHOLD`]): a voxel of these costs a
-    /// lookup of the field or a pigment's blend, where the field's edits
+    /// (`docs/PERFORMANCE.md`, under issue 667). The mask's and the paint's
+    /// are far below the field's ([`super::plan::PARALLEL_VOXEL_THRESHOLD`]):
+    /// a voxel of these costs a lookup of the field or a pigment's blend, where the field's edits
     /// take a run of voxels at a time.
     const ACROSS_FROM: i64;
 

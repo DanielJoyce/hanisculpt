@@ -18,8 +18,6 @@
 //! how many voxels of the band have a gradient more than a tenth off one,
 //! before and after.
 
-use std::time::Instant;
-
 use glam::{IVec3, Vec3};
 use hani_core::{Brush, BrushDirection, BrushKind, BrushScratch, NARROW_BAND, Stamp, Volume};
 
@@ -158,62 +156,6 @@ fn off_one(volume: &Volume, centre: Vec3, ball: f32, reach: f32) -> (usize, usiz
         }
     }
     (band, off)
-}
-
-/// The least time a stamp took, over many at one place on a ball: the
-/// least, because the machine is shared and a stamp can only be slowed.
-/// Processor time this process has had, in milliseconds, from
-/// `/proc/self/stat`: what a stamp costs whatever else the machine is doing,
-/// to a hundredth of a second over the whole run of stamps.
-fn processor_ms() -> f64 {
-    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
-    // The fields after the command's name, which is in brackets.
-    let after = stat.rsplit(')').next().unwrap_or("");
-    let fields: Vec<&str> = after.split_whitespace().collect();
-    let ticks = |index: usize| fields.get(index).and_then(|field| field.parse::<f64>().ok());
-    // utime and stime are the 14th and 15th fields, the 12th and 13th here.
-    (ticks(11).unwrap_or(0.0) + ticks(12).unwrap_or(0.0)) * 10.0
-}
-
-fn cost() {
-    println!(
-        "| brush radius voxels | strength | least ms a stamp | median | processor ms a stamp |"
-    );
-    println!("|---|---|---|---|---|");
-    for radius_voxels in [12.0_f32, 30.0, 48.0] {
-        let ball = 4.0 * radius_voxels;
-        for strength in [0.4_f32, 0.8] {
-            let brush = Brush {
-                kind: BrushKind::Smooth,
-                radius: radius_voxels,
-                strength,
-                ..Brush::default()
-            };
-            let (mut volume, centre) = fixture(1.0, ball, Some(radius_voxels / 1.5));
-            let mut scratch = scratch();
-            let mut times = Vec::new();
-            let mut processor = 0.0;
-            for round in 0..60 {
-                let angle = 0.02 * (round % 5) as f32;
-                let towards = Vec3::new(angle.sin(), angle.cos(), 0.0);
-                let out = reach_along(&volume, centre, towards, 1.0, ball - 4.0);
-                let point = centre + towards * out;
-                let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add);
-                let started = Instant::now();
-                let held = processor_ms();
-                brush.apply(&mut volume, &stamp, &mut scratch);
-                processor += processor_ms() - held;
-                times.push(started.elapsed().as_secs_f64() * 1000.0);
-            }
-            times.sort_by(f64::total_cmp);
-            println!(
-                "| {radius_voxels} | {strength} | {:.3} | {:.3} | {:.2} |",
-                times[0],
-                times[times.len() / 2],
-                processor / times.len() as f64
-            );
-        }
-    }
 }
 
 /// A tilted plane stamped over and over at one place: how far the plane
@@ -359,71 +301,6 @@ fn capsule(p: Vec3, a: Vec3, b: Vec3, r: f32) -> f32 {
     let ab = b - a;
     let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
     (p - (a + ab * t)).length() - r
-}
-
-/// `examples/shape_costs.rs`'s figure, 30 mm tall, which the performance
-/// document times paint on: legs, a body, arms and a head, the body ringed
-/// with folds and the head grooved. Copied and not shared: that example is
-/// paint's, and this one's figure must not change under it.
-fn figure(voxel: f32) -> Volume {
-    let mut volume = Volume::new(voxel);
-    let lo = Vec3::new(-11.0, -1.5, -6.5);
-    let hi = Vec3::new(11.0, 31.0, 6.5);
-    volume.edit_box(lo, hi, move |p, _| {
-        let legs = capsule(p, Vec3::new(-2.5, 1.5, 0.0), Vec3::new(-2.0, 11.0, 0.0), 2.0)
-            .min(capsule(p, Vec3::new(2.5, 1.5, 0.0), Vec3::new(2.0, 11.0, 0.0), 2.0));
-        let body = capsule(p, Vec3::new(0.0, 11.0, 0.0), Vec3::new(0.0, 19.0, 0.0), 4.5);
-        let arms = capsule(p, Vec3::new(-4.0, 19.0, 0.0), Vec3::new(-9.0, 12.0, 1.5), 1.4)
-            .min(capsule(p, Vec3::new(4.0, 19.0, 0.0), Vec3::new(9.0, 12.0, 1.5), 1.4));
-        let head = (p - Vec3::new(0.0, 25.0, 0.0)).length() - 4.0;
-        let mut d = legs.min(body).min(arms).min(head);
-        for ring in 0..5 {
-            let y = 12.0 + ring as f32 * 1.6;
-            let q = Vec3::new(p.x, p.y - y, p.z);
-            let torus = (Vec3::new(q.x, 0.0, q.z).length() - 4.6).hypot(q.y) - 0.45;
-            d = d.max(-torus);
-        }
-        for groove in 0..4 {
-            let turn = groove as f32 * 0.8;
-            let n = Vec3::new(turn.cos(), 0.3, turn.sin()).normalize();
-            let q = p - Vec3::new(0.0, 25.0, 0.0);
-            let ring = (q - n * q.dot(n)).length() - 4.0;
-            let cut = ring.hypot(q.dot(n)) - 0.15;
-            d = d.max(-cut);
-        }
-        (d / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
-    });
-    volume.take_dirty(&mut Vec::new());
-    volume
-}
-
-/// What one click of the whole-body Smooth costs on the figure, on 4 and on
-/// all the threads: the best of three.
-fn all_over() {
-    println!("| voxel mm | dense bricks | strength | threads | ms a click |");
-    println!("|---|---|---|---|---|");
-    let most = std::thread::available_parallelism().map_or(1, |n| n.get());
-    for voxel in [0.25_f32, 0.1] {
-        let body = figure(voxel);
-        let dense = body.stats().dense_bricks;
-        for strength in [0.5_f32, 1.0] {
-            for threads in [4, most] {
-                let pool =
-                    rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("a pool");
-                let best = pool.install(|| {
-                    (0..3)
-                        .map(|_| {
-                            let mut copy = body.duplicated(glam::IVec3::ZERO);
-                            let began = Instant::now();
-                            drop(copy.smooth_all_over(strength));
-                            began.elapsed().as_secs_f64() * 1000.0
-                        })
-                        .fold(f64::INFINITY, f64::min)
-                });
-                println!("| {voxel} | {dense} | {strength} | {threads} | {best:.0} |");
-            }
-        }
-    }
 }
 
 /// Passes of [`pass`] to halve a bump `across` voxels wide on a ball, with
@@ -619,30 +496,6 @@ fn opening_ball() -> Volume {
     volume
 }
 
-/// What a press of the whole-body Smooth costs on the opening ball, at 0.5
-/// and 1.0, the best of three, with the copy the application makes first.
-fn press_cost() {
-    let body = opening_ball();
-    println!("dense bricks {}", body.stats().dense_bricks);
-    println!("| strength | copy ms | press ms, least | processor ms a press | pieces |");
-    println!("|---|---|---|---|---|");
-    for strength in [0.5_f32, 1.0] {
-        let (mut copy_ms, mut press_ms, mut pieces) = (f64::INFINITY, f64::INFINITY, 0);
-        let mut processor = 0.0;
-        for _ in 0..3 {
-            let began = Instant::now();
-            let mut copy = body.duplicated(glam::IVec3::ZERO);
-            copy_ms = copy_ms.min(began.elapsed().as_secs_f64() * 1000.0);
-            let (began, was) = (Instant::now(), processor_ms());
-            let done = copy.smooth_all_over(strength);
-            press_ms = press_ms.min(began.elapsed().as_secs_f64() * 1000.0);
-            processor += (processor_ms() - was) / 3.0;
-            pieces = done.pieces;
-        }
-        println!("| {strength} | {copy_ms:.0} | {press_ms:.0} | {processor:.0} | {pieces} |");
-    }
-}
-
 /// What presses at 0.5 do to the opening ball's horns: how far the top
 /// horn stands out of the ball, in millimetres, after each of four.
 fn horns() {
@@ -699,24 +552,12 @@ fn main() {
         profile();
         return;
     }
-    if std::env::args().nth(1).as_deref() == Some("all_over") {
-        all_over();
-        return;
-    }
     if std::env::args().nth(1).as_deref() == Some("presses") {
         presses();
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("horns") {
         horns();
-        return;
-    }
-    if std::env::args().nth(1).as_deref() == Some("press_cost") {
-        press_cost();
-        return;
-    }
-    if std::env::args().nth(1).as_deref() == Some("cost") {
-        cost();
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("terrace") {
@@ -729,9 +570,9 @@ fn main() {
     }
     println!(
         "| voxel mm | bump voxels | brush radius voxels | strength | passes to half | \
-         ball shrink voxels | band off one, before | after | ms a stamp |"
+         ball shrink voxels | band off one, before | after |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|");
     for voxel in [0.25_f32, 0.1] {
         for across in [2.0_f32, 5.0, 10.0, 20.0] {
             // `smooth_reach 20` measures the one bump size only.
@@ -761,18 +602,11 @@ fn main() {
                 let first = height(&volume, &plain);
                 let before = off_one(&volume, centre, ball, 2.0 * radius_voxels);
                 let mut passes = 0;
-                let mut spent = 0.0;
-                let mut stamps = 0usize;
                 while height(&volume, &plain) > 0.5 * first && passes < MOST_PASSES {
-                    let started = Instant::now();
                     pass(&mut volume, centre, ball, &brush, &mut scratch);
-                    spent += started.elapsed().as_secs_f64();
                     pass(&mut plain, centre, ball, &brush, &mut scratch);
                     passes += 1;
-                    stamps +=
-                        (4.0 * radius_voxels / (brush.spacing(voxel) / voxel)).round() as usize + 1;
                 }
-                let per_stamp = spent * 1000.0 / stamps.max(1) as f64;
                 let after = off_one(&volume, centre, ball, 2.0 * radius_voxels);
                 let shrink = was - top(&plain);
 
@@ -783,7 +617,7 @@ fn main() {
                 };
                 println!(
                     "| {voxel} | {across} | {radius_voxels} | {strength} | {passes} | \
-                     {shrink:.2} | {} of {} | {} of {} | {per_stamp:.2} |",
+                     {shrink:.2} | {} of {} | {} of {} |",
                     before.1, before.0, after.1, after.0
                 );
             }
