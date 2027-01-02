@@ -55,8 +55,10 @@ core-foundation = "0.10"
 contracts = "0.6"
 # The benchmark harness of `cargo bench`: asked for by the maintainer on
 # 2027-01-01. A dev-dependency of hani-core and never part of the application.
-# Without its defaults, which draw plots and bring a thread pool.
-criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+# Without its defaults, which draw plots and bring a thread pool. 0.7 and not
+# 0.8, which compiles a file of C that clippy for macOS cannot on Linux
+# (`scripts/clippy-platforms.sh`).
+criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
 # Where a user's settings, data and state belong on each platform, by the
 # XDG base directory specification where it is set and each platform's own
 # convention where it is not. `paths.rs` did this by hand, correctly, and
