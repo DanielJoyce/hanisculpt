@@ -26,7 +26,7 @@ before it, see the
 
 An entry goes in a file of its own, `changelog.d/<ticket>.md`: a `### ` heading and its text.
 
-## 0.3.0 (2027-01-01)
+## 0.3.0 (2027-01-02)
 
 Work that used to stop the window goes on beside you, painted models are much quicker to sculpt, and HaniSculpt remembers how you left it. With it come more than a hundred fixes.
 
@@ -40,6 +40,8 @@ Work that used to stop the window goes on beside you, painted models are much qu
 
 **Better**
 
+- *Smooth* is a plain blur now: much faster, with no stall at the first touch, and stronger at every setting. Use a small brush on a thin wall or horn, which a large one wears away quickly.
+- Washes, glazes and contrasts come right sooner after a model is opened and after a stroke, and their sliders no longer hold the window.
 - On a large painted model a frame of a *Draw* stroke takes about a quarter of the time it did, or less.
 - An export, a split, a ring cut, a long cable and a large insert no longer hold the window still on the desktop, and can be stopped.
 - The largest brushes are quicker, and *Move* goes the whole way however quick the drag.
@@ -54,6 +56,31 @@ Work that used to stop the window goes on beside you, painted models are much qu
 **Know before you start**
 
 - Linux is where it is made and used. Windows and macOS pass the same tests, and have hardly been used by hand; the mends for a pen and a SpaceMouse on Windows were not tried on a device. Neither Microsoft nor Apple has signed it: Windows warns you, and macOS says it is damaged, which it is not. [What to do about each](https://github.com/DanielJoyce/hanisculpt#what-works-on-which-platform).
+
+### Changed: Smooth is a plain blur, and much faster
+
+The Smooth brush works as a blur does in a painting program: the brush's size
+says how far it looks, the strength how much each stamp does. The first touch
+no longer stalls, and a pass takes away more at every strength. Shift, *Smooth*
+at the foot of RESHAPE, and a brush with some *Smooth* in it all do the same. A
+thin wall or horn under a large brush wears away quickly: use a small one there.
+
+### Fixed: washes, glazes and contrasts come right sooner, and their sliders do not hold the window
+
+After a model is opened, and after a stroke over a wash, a glaze or a contrast,
+the film was put right one small block a frame, which took seconds on a large
+model. As many go now as a frame has time for, side by side, and fewer while a
+stroke is down.
+
+*Pooling* and *Pooling reach* no longer hold the window at each step. What is
+drawn stays as it is until the new is ready, and a slider dragged without a stop
+still gets to every part of the model.
+
+### Fixed: sculpting was slow on a painted model
+
+Carrying the paint onto the surface a brush makes had come to take about twice as long
+as it did. It is quicker now than it was before that, and with a large brush by far:
+Clay strips and Inflate keep up better with the pen. The paint comes out the same.
 
 ### Fixed: undo stuck behind a body that was hidden
 
