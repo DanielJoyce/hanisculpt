@@ -15,7 +15,7 @@
 //! voxels from the surface. So in the bricks a stamp does visit, most of the
 //! voxels it worked out were ones it could not change. A profile of the Draw
 //! brush had the working out at seven parts in ten of a stroke
-//! (`examples/stroke_profile.rs` under callgrind, `docs/PERFORMANCE.md`).
+//! (under callgrind, `docs/PERFORMANCE.md`).
 //!
 //! This carries the claim down to the voxel. A voxel is **settled** for an
 //! edit when it and every voxel within the edit's reach of it hold the same

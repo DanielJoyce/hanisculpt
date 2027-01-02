@@ -29,7 +29,7 @@
 //! Kept and not added up voxel by voxel as the stamps went: the stamp's own
 //! write is then what it always was, and a sum kept beside each voxel of the
 //! band was a second stream of memory as large as the field's, half as dear
-//! again a stamp (`examples/stroke_work.rs`, round four). A stamp's weight at
+//! again a stamp, measured. A stamp's weight at
 //! a voxel is a falloff of its distance from the middle, which is as cheap to
 //! work out again at the end.
 //!

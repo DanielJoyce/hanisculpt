@@ -896,12 +896,7 @@ pub(crate) fn cut_reach(voxel_size: f32) -> f32 {
 
 impl Volume {
     /// Cut away what one cutter takes: [`Volume::clip_convex`] for planes,
-    /// [`Volume::clip_sweep`] for a sweep.
-    pub fn clip_cutter(&mut self, cutter: &Cutter) -> ClipCounts {
-        self.clip_cutter_telling(cutter, None)
-    }
-
-    /// [`Volume::clip_cutter`], left where it is when it is stopped.
+    /// [`Volume::clip_sweep`] for a sweep. Left where it is when it is stopped.
     pub(crate) fn clip_cutter_telling(&mut self, cutter: &Cutter, told: Told<'_>) -> ClipCounts {
         match cutter {
             Cutter::Planes(planes) => self.clip_convex_telling(planes, told),

@@ -44,12 +44,10 @@
 //! The generic brush does what a classic brush does to the bit
 //! (`one_action_is_the_classic_brush_of_that_name`), and costs up to a
 //! fifth more doing it: from 16% less to 19% more a stamp, by brush and
-//! size, measured with `hani_core`'s
-//! `what_a_generic_stamp_costs_beside_a_classic_one` (`docs/PERFORMANCE.md`,
-//! "The generic brush beside the classic one"). So a brush in hand that IS
-//! a classic brush, with
-//! one of the four falloff curves and no plateau, is stamped by the classic
-//! kernel, called and not copied, as it was before there was a palette.
+//! size (measured: `docs/PERFORMANCE.md`, "The generic brush beside the
+//! classic one"). So a brush in hand that IS a classic brush, with one of
+//! the four falloff curves and no plateau, is stamped by the classic kernel,
+//! called and not copied, as it was before there was a palette.
 //! Anything else is the generic brush.
 
 use crate::ui::Spec;

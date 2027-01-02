@@ -268,7 +268,7 @@ const DEEP_MM: f32 = 0.65;
 /// How far from a change to the field a film is put together again, over a
 /// field of `voxel` mm and with a pooling that reaches `radius_mm`,
 /// millimetres. Short of [`field_read_within`], on purpose: reaching as far
-/// as every node of a chunk reads the field took the wash of `shape_costs`
+/// as every node of a chunk reads the field took a wash over a figure
 /// 1.7 s to follow a stroke in place of 0.7 s, measured. It is rounded up to whole bricks
 /// ([`Volume::films_near_touched`]).
 fn restack_reach(voxel: f32, radius_mm: f32) -> f32 {
@@ -915,7 +915,7 @@ pub fn films_next(done: usize, took: Duration, room: Duration) -> usize {
 
 /// How long a frame may spend copying the field for work sent off: at 2
 /// ms, the frame that asked for a drybrush's first stamp took up to 6.7 ms
-/// on the relief, measured (`shape_costs`), and at 1 ms up to 3.3, with
+/// on the relief, measured, and at 1 ms up to 3.3, with
 /// the whole body ready as soon.
 #[cfg(not(target_arch = "wasm32"))]
 const COPY_A_FRAME: std::time::Duration = std::time::Duration::from_millis(1);
@@ -1634,12 +1634,13 @@ impl Volume {
         };
         let others = waiting.partition_point(|(turn, _)| matches!(turn, Turn::Stroke(_)));
         let others = waiting.split_off(others);
-        let others_wait = !others.is_empty();
         let mut others = others.into_iter().filter(covered);
         let mut strokes = waiting.into_iter().filter(covered);
         let mut ready: Vec<BrickCoord> = Vec::new();
         {
             let mut work = self.relief_cache().work();
+            let others_wait =
+                work.waiting_bricks.values().any(|turn| matches!(turn, Turn::Film(_)));
             while ready.len() < most {
                 let next = if work.strokes_ahead < STROKES_AHEAD {
                     strokes.next().or_else(|| others.next())

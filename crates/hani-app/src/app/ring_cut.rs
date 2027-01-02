@@ -1496,9 +1496,6 @@ pub(super) mod tests {
         assert!(app.status.contains("not round a part"), "{}", app.status);
     }
 
-    /// Keys are planned on a cut that fits; one dragged through the
-    /// pointer moves across the cut face and stays on it; Part with pegs
-    /// parts the arm off with a peg standing in its socket, one undo.
     /// What each step of fitting the ring costs, on the ball a session
     /// opens with. A measurement, not a claim: run by hand with
     /// `cargo test --release -p hani-app -- --ignored what_fitting_the_ring_costs --nocapture`.
@@ -1606,6 +1603,9 @@ pub(super) mod tests {
         assert!(!keys.is_empty() && keys.iter().all(|key| key.shape == KeyShape::Square));
     }
 
+    /// Keys are planned on a cut that fits; one dragged through the
+    /// pointer moves across the cut face and stays on it; Part with pegs
+    /// parts the arm off with a peg standing in its socket, one undo.
     #[test]
     fn part_with_pegs_keys_the_arm_to_the_body() {
         let mut app = armed_with_a_cut();
@@ -1666,38 +1666,6 @@ pub(super) mod tests {
         assert_eq!(solid_in(&app), 1, "the peg's tip is in neither body, or in both");
         update(&mut app, Message::Undo);
         assert_eq!(app.doc.bodies().count(), 1);
-    }
-
-    /// What a split at a ring costs, and what a parting along a line
-    /// costs, on the ball the application opens with and on the same ball
-    /// at a quarter of the voxel, timed through the application. A
-    /// measurement, run by hand:
-    /// `cargo test --release -p hani-app -- --ignored what_a_split_costs --nocapture`.
-    #[test]
-    #[ignore = "a measurement, run by hand"]
-    fn what_a_split_costs() {
-        for voxel in [super::super::VOXEL_SIZE_MM, super::super::VOXEL_SIZE_MM / 4.0] {
-            let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-            if voxel != super::super::VOXEL_SIZE_MM {
-                crate::app::test_support::resampled_to(&mut app, voxel);
-            }
-            update(&mut app, Message::Frame);
-            let body = app.doc.active();
-            let disc = Disc::round(Vec3::new(0.1, 0.2, 0.3), Vec3::X, 40.0);
-            set_proposal(&mut app, body, &disc);
-            let started = web_time::Instant::now();
-            update(&mut app, Message::Ring(RingMessage::Split));
-            land_what_was_begun(&mut app);
-            let split = started.elapsed().as_secs_f32() * 1000.0;
-            assert_eq!(app.doc.bodies().count(), 2, "{}", app.status);
-            let started = web_time::Instant::now();
-            update(&mut app, Message::Frame);
-            let frame = started.elapsed().as_secs_f32() * 1000.0;
-            eprintln!(
-                "voxel {voxel} mm, {} bricks: the split {split:.0} ms, the frame after it {frame:.0} ms",
-                app.doc.bodies().map(|(_, volume)| volume.brick_count()).sum::<usize>()
-            );
-        }
     }
 
     /// The Cut button's tip in Sculpt and the Part button's in Transform,

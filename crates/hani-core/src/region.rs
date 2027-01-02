@@ -306,7 +306,7 @@ pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
 /// not an instruction: it is a call into the compiler's own arithmetic
 /// library, a loop of shifts and masks. A stroke of the Draw brush made three
 /// of those calls for every voxel it wrote, and a profile of one
-/// (`examples/stroke_profile.rs` under callgrind) had them at eleven parts in
+/// (under callgrind) had them at eleven parts in
 /// a hundred of everything the stroke did.
 ///
 /// A cast to an integer is an instruction everywhere. It rounds toward nought

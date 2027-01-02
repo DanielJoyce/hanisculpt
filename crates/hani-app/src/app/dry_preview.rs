@@ -471,48 +471,4 @@ mod tests {
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
-
-    /// What showing the catch costs a pointer move, on the edge of a box,
-    /// at brush sizes from small to large. A measurement, run by hand:
-    /// `cargo test --release -p hani-app -- --ignored what_the_catch_costs --nocapture`.
-    #[test]
-    #[ignore = "a measurement, run by hand"]
-    fn what_the_catch_costs() {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::Brush(BrushMessage::Kind(hani_core::BrushKind::Paint)));
-        update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Drybrush)));
-        let voxel = app.doc.voxel_size();
-        let half = 12.0;
-        let mut body = hani_core::Volume::new(voxel);
-        let reach = Vec3::splat(half + 3.0);
-        body.edit_box(-reach, reach, move |position, _| {
-            let outside = position.abs() - Vec3::splat(half);
-            let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
-            (distance / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
-        });
-        crate::app::test_support::with_field(&mut app, body);
-        app.hover = Some(Vec3::new(half, half, 0.0));
-        let off = app.symmetry_settings().with_axis(hani_core::MirrorAxis::X, false);
-        let x = off.with_axis(hani_core::MirrorAxis::X, true);
-        let three =
-            x.with_axis(hani_core::MirrorAxis::Y, true).with_axis(hani_core::MirrorAxis::Z, true);
-        let cases = [("no mirror", off), ("one plane", x), ("three planes", three)];
-        for (radius, (name, symmetry)) in
-            [2.0, 5.0, 10.0].into_iter().flat_map(|radius| cases.map(|case| (radius, case)))
-        {
-            app.set_symmetry(symmetry);
-            app.brush.radius = radius;
-            let mut batch = hani_gpu::OverlayBatch::default();
-            app.add_catch_preview(&mut batch);
-            let runs = 10;
-            let started = web_time::Instant::now();
-            for _ in 0..runs {
-                batch.on_surface.clear();
-                app.add_catch_preview(&mut batch);
-            }
-            let each = started.elapsed().as_secs_f32() * 1000.0 / runs as f32;
-            let triangles = batch.on_surface.len() / 3;
-            eprintln!("{name}, radius {radius} mm: {each:.2} ms, {triangles} triangles");
-        }
-    }
 }

@@ -35,6 +35,9 @@ web-time.workspace = true
 proptest = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Times `benches/operations.rs`, and keeps what it measured to hold the next
+# run to.
+criterion.workspace = true
 # The mesher this crate's own is held to, bit for bit. It was the mesher, and
 # is no longer in a build: see `src/mesh/nets.rs`.
 fast-surface-nets.workspace = true
@@ -48,13 +51,11 @@ proptest.workspace = true
 [features]
 test-support = ["dep:proptest"]
 
+# With `test-support`, where its cases are.
 [[bench]]
-name = "budget"
+name = "operations"
 harness = false
-
-[[bench]]
-name = "scale"
-harness = false
+required-features = ["test-support"]
 
 [[bench]]
 name = "import"

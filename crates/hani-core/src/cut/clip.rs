@@ -55,9 +55,9 @@
 //!
 //! # What a cut actually costs
 //!
-//! Measured by `benches/budget.rs`'s `measure_the_cut`, on a 256³ effective
-//! volume: a ball of 423 bricks with thirty spurs unioned onto its equator,
-//! 41.9 MB resident. **The machine was not idle**, so the timings are upper
+//! Measured on a 256³ effective volume (`cut/plane` of `benches/operations.rs`
+//! times a cut of a smaller one): a ball of 423 bricks with thirty spurs
+//! unioned onto its equator, 41.9 MB resident. **The machine was not idle**, so the timings are upper
 //! bounds -- each row is the fastest of five runs, since contention only ever
 //! adds time -- and the counts are exact.
 //!
@@ -260,7 +260,6 @@ pub(crate) enum Cut {
 /// about which arm each brick took, which no count of what *changed* can
 /// settle: a plane and a loop that remove the same bricks can reach that
 /// result having promoted wildly different numbers of them to dense.
-/// `benches/budget.rs` prints them beside what a cut cost.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ClipCounts {
     /// Bricks whose contents changed.

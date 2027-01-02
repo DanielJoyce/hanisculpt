@@ -572,63 +572,6 @@ fn the_shares_round_a_voxel_are_those_beside_it() {
     }
 }
 
-/// What a stamp of the mask on one side costs beside one through: the middle
-/// one of 13 of each, by turns, on a ball and on a wall of 12 voxels, at 20
-/// voxels of radius and at 100. Not a claim: run by hand, `cargo test
-/// --release -p hani-core --lib -- --ignored what_one_side_costs --nocapture`.
-#[test]
-#[ignore = "a measurement, run by hand"]
-fn what_one_side_costs() {
-    let mut ball = Volume::new(VOXEL);
-    ball.seed_sphere(Vec3::ZERO, 240.0 * VOXEL);
-    let mut wall = Volume::new(VOXEL);
-    let reach = Vec3::new(160.0, 160.0, 12.0) * VOXEL;
-    wall.edit_box(-reach, reach, |at, _| slab(at / VOXEL, Vec3::new(152.0, 152.0, 6.0)));
-    for (name, bare, top) in [("ball", ball, 240.0), ("wall", wall, 6.0)] {
-        for radius in [20.0_f32, 100.0] {
-            for op in [MaskOp::Raise, MaskOp::Lower, MaskOp::Blur] {
-                let mut scratch = BrushScratch::new();
-                let mut bodies = [MaskReach::Through, MaskReach::OneSide].map(|reach| {
-                    let mut body = bare.duplicated(IVec3::ZERO);
-                    if op != MaskOp::Raise {
-                        let under = on(Vec3::Z * top, Vec3::Z);
-                        stroke(
-                            &mut body,
-                            MaskOp::Raise,
-                            MaskReach::Through,
-                            radius * 0.7,
-                            &[under],
-                        );
-                    }
-                    body.begin_stroke();
-                    (reach, body, Vec::new())
-                });
-                for step in 0..13 {
-                    let x = step as f32 * radius * 0.02;
-                    let round = Vec3::new(x, 0.0, (top * top - x * x).max(0.0).sqrt());
-                    let stamp = if name == "ball" {
-                        on(round, round.normalize())
-                    } else {
-                        on(Vec3::new(x, 0.0, top), Vec3::Z)
-                    };
-                    for (reach, body, took) in &mut bodies {
-                        let mut stroke = MaskStroke::new(op).reaching(*reach);
-                        let from = std::time::Instant::now();
-                        let brush = brush(radius);
-                        stroke.stamp(&brush, body, &stamp, Symmetry::OFF, Vec3::ZERO, &mut scratch);
-                        took.push(from.elapsed().as_secs_f64() * 1000.0);
-                    }
-                }
-                let [through, one_side] = bodies.map(|(_, _, mut took)| {
-                    took.sort_by(f64::total_cmp);
-                    took[6]
-                });
-                println!("{name}, {radius} voxels, {op:?}: {through:.1} ms, {one_side:.1} ms");
-            }
-        }
-    }
-}
-
 /// A twin is asked for of the stroke's own stamp, never of another twin.
 #[test]
 #[cfg(debug_assertions)]

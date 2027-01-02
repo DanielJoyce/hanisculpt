@@ -660,8 +660,8 @@ impl Compound {
     ///
     /// Not one loop for each set of actions, as [`Compound::apply`] is: a
     /// layer's stamp also reads the field before the stroke and keeps what
-    /// each voxel has been given, and what asking about each action at
-    /// each voxel costs beside those is in `what_a_layer_costs`.
+    /// each voxel has been given, beside which asking about each action at
+    /// each voxel is little. `brush/layer` of `benches/operations.rs` times it.
     #[debug_requires(self.actions.is_legal(), "a brush's amounts are within what a brush can be")]
     #[debug_requires(
         volume.is_recording(),
@@ -2033,85 +2033,6 @@ mod tests {
                 }
             });
             assert_same_bits(&now, &old, &format!("a layer, {name}"));
-        }
-    }
-}
-
-#[cfg(test)]
-mod timing {
-    use super::super::{Actions, Profile};
-    use super::*;
-    use crate::pattern::Pattern;
-    use web_time::Instant;
-
-    /// What a stamp of a layer costs beside the same brush with build-up
-    /// on. Run by hand, in release:
-    /// `cargo test --release -p hani-core --lib what_a_layer_costs -- --ignored --nocapture`
-    #[test]
-    #[ignore = "a measurement, not a claim: run by hand, in release"]
-    fn what_a_layer_costs() {
-        // Each size with its strength, the ball it is laid on and how many of
-        // it: the last is the largest and strongest the application has.
-        const SIZES: [(f32, f32, f32, i32); 5] = [
-            (8.0, 0.3, 60.0, 40),
-            (12.0, 0.3, 60.0, 40),
-            (24.0, 0.3, 60.0, 40),
-            (48.0, 0.3, 60.0, 40),
-            (100.0, 0.8, 150.0, 12),
-        ];
-        let brushes = [
-            ("Draw", Actions::DRAW),
-            ("Clay", Actions::CLAY),
-            ("Flatten", Actions::FLATTEN),
-            ("Smooth", Actions::SMOOTH),
-            ("Draw that smooths", Actions { smooth: 0.5, ..Actions::DRAW }),
-            ("Clay that smooths", Actions { smooth: 0.5, ..Actions::CLAY }),
-        ];
-        for (name, actions) in brushes {
-            for (radius, strength, ball, count) in SIZES {
-                let centre = Vec3::splat(ball * 1.6);
-                let compound = Compound {
-                    actions,
-                    radius,
-                    strength,
-                    profile: Profile::default(),
-                    pattern: Pattern::default(),
-                };
-                let stamps: Vec<Stamp> = (0..count)
-                    .map(|index| {
-                        let angle = (index - count / 2) as f32 * radius * 0.25 / ball;
-                        let towards = Vec3::new(angle.sin(), angle.cos(), 0.0);
-                        Stamp::new(centre + towards * ball, towards, BrushDirection::Add)
-                    })
-                    .collect();
-                let timed = |layered: bool| {
-                    let mut best = f64::MAX;
-                    for _ in 0..5 {
-                        let mut volume = Volume::new(1.0);
-                        volume.seed_sphere(centre, ball);
-                        let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
-                        volume.begin_stroke();
-                        let started = Instant::now();
-                        for stamp in &stamps {
-                            if layered {
-                                compound.lay(&mut volume, stamp, None, &mut layer, &mut scratch);
-                            } else {
-                                compound.apply(&mut volume, stamp, None, &mut scratch);
-                            }
-                        }
-                        best =
-                            best.min(started.elapsed().as_secs_f64() * 1000.0 / f64::from(count));
-                        volume.end_stroke();
-                    }
-                    best
-                };
-                let (on, off) = (timed(false), timed(true));
-                println!(
-                    "{name} at {radius} voxels: build-up on {on:.3} ms a stamp, off {off:.3} ms, \
-                     {:+.0}%",
-                    (off / on - 1.0) * 100.0
-                );
-            }
         }
     }
 }

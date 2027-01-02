@@ -156,8 +156,7 @@ fn mix(one: [u8; 3], other: [u8; 3], t: f32) -> [u8; 3] {
 /// whether it is to go on.
 const BRICKS_AT_ONCE: usize = 64;
 
-/// How much of a spongechop, in thousandths, is reading the shape. By
-/// `examples/coat_costs.rs`.
+/// How much of a spongechop, in thousandths, is reading the shape. Measured.
 const READING: u32 = 700;
 
 impl Volume {

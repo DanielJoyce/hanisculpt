@@ -217,8 +217,8 @@ const PARALLEL_READS: usize = 1 << 20;
 /// toward a smoothing of the field up to nine stamps old: a stroke's stamps
 /// overlap by three quarters, and the knob profiles and the pictures were
 /// looked at with it so. Three, as it was in round two, finished a copy on
-/// every third stamp, and that stamp was the slow one (`examples/
-/// stroke_work.rs`: the 8 mm brush's 95th percentile 154 to 169 ms of a
+/// every third stamp, and that stamp was the slow one
+/// (measured: the 8 mm brush's 95th percentile 154 to 169 ms of a
 /// core against 140 to 151 at five).
 const KEPT_FOR: u32 = 5;
 
@@ -1215,7 +1215,7 @@ fn copy_for(
 /// added all round, a stroke over a ball four radii across made a copy
 /// whole at a stamp only at its start, where it had made one every few
 /// stamps; but every copy was bigger, and the stamps that finished one
-/// cost more than that saved (`examples/stroke_work.rs`, 95th percentile of
+/// cost more than that saved (measured, 95th percentile of
 /// the 8 mm brush 181 ms of a core against 151 to 158).
 fn ahead_of(need_lo: IVec3, need_hi: IVec3, travel: Vec3, extent: f32) -> (IVec3, IVec3) {
     let ahead = (travel * AHEAD).clamp(Vec3::splat(-extent), Vec3::splat(extent));
@@ -1234,7 +1234,7 @@ fn ahead_of(need_lo: IVec3, need_hi: IVec3, travel: Vec3, extent: f32) -> (IVec3
 /// goes on in a line, but the first two of a stroke and one where it has
 /// bent out of the box the copy was made for: over a ball four radii
 /// across, four or five whole copies to a stroke of twelve stamps
-/// (`examples/stroke_work.rs`, counted while it was being made).
+/// (counted while it was being made).
 ///
 /// Made from the field as these stamps leave it, a part a stamp, so a
 /// next copy is of a field one to five stamps old when it is taken.
@@ -1328,7 +1328,7 @@ impl Plan {
         // The cell, and the Gaussian's width in cells. Never a cell of one
         // voxel: a grid as fine as the field, round a brush of a dozen
         // voxels, was 140,000 cells, forty times the stamp it served
-        // (measured, `examples/smooth_reach.rs cost`), for a reach so short
+        // (measured), for a reach so short
         // that it is only coming in.
         let step = ((sigma / CELLS_ACROSS).round() as i32).max(2);
         // Every row of a cell's voxels is read for a small cell, and for a

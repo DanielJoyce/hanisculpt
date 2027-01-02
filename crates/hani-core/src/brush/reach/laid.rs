@@ -192,8 +192,8 @@ impl LaidScratch {
 /// the grid's rim is never one, and no read is made nearest it.
 ///
 /// Most of what a brush covers is not near the surface, and a read there
-/// is 27 cells and a table for an answer that is known. Measured in
-/// `what_a_layer_costs`: see `docs/PERFORMANCE.md`.
+/// is 27 cells and a table for an answer that is known. Timed by
+/// `brush/layer` of `benches/operations.rs`.
 fn ends_of(smoothed: &Smoothed<'_>, least: f32, ends: &mut Vec<u8>, working: &mut Vec<u8>) {
     let Smoothed { dims, cells, .. } = *smoothed;
     let (across, up, deep) = (dims.x as usize, dims.y as usize, dims.z as usize);
