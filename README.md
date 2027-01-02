@@ -501,9 +501,10 @@ true of it too, and what it adds is this.
   in hand once a click at its *Strength*, less what the mask protects, the
   paint kept on; click again for more, and each click is one undo. A click
   at a strength does to the whole body about what a pass of the 3 mm Smooth
-  brush at that strength does under its middle, the brush's own smoothing
-  laid everywhere at once, worked out off the window's thread
-  (`app/smooth_body.rs`, `brush/press.rs`).
+  brush at that strength does under its middle, and less than a pass from
+  about half strength up: the brush's own smoothing laid everywhere at once,
+  worked out off the window's thread (`app/smooth_body.rs`,
+  `brush/press.rs`).
 - **Reference pictures and a floor.** REFERENCES, on the Scene tab of
   every workspace, puts a PNG or JPEG on the front, side or top plane, sized to the model
   and standing behind it; opacity, width, position and a mirror flip are

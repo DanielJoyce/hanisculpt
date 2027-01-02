@@ -153,9 +153,10 @@
 //! stamp found, which is the last stamp's smoothing. The blur reads what
 //! was laid where anything was and the field only where nothing was, and a
 //! voxel is written from what was laid on it. So a stamp that gives
-//! nothing more changes nothing, to the bit, and makes no blur; and dabs of one size set down in any order smooth the same,
-//! wherever what they lay and how far each voxel's smoothing goes are the
-//! same. Those are the plain layer's to keep, and it keeps them (above).
+//! nothing more changes nothing, to the bit, and makes no blur; and dabs of
+//! one size set down in any order smooth the same, wherever what they lay
+//! and how far each voxel's smoothing goes are the same. Those are the plain
+//! layer's to keep, and it keeps them (above).
 //!
 //! Built first: what was laid written back into the field, over the box
 //! the smoothing is made in, for the blur to read. A review found what
@@ -1456,16 +1457,18 @@ mod tests {
         assert!(rise(&twice, top) < rise(&built, top) - 0.1, "build-up did not build up");
 
         // Set down as dabs, a second go over the same ground gives no voxel
-        // more and changes nothing, to the bit.
+        // more and changes nothing, to the bit, and makes no blur.
         let dabbed = |passes: usize| {
             let mut volume = knobbed();
-            let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
+            let mut layer = Layer::new();
             volume.begin_stroke();
             layer.begin(false);
-            for _ in 0..passes {
+            for pass in 0..passes {
+                let mut scratch = BrushScratch::new();
                 for stamp in &stamps {
                     smooth.lay(&mut volume, stamp, None, &mut layer, &mut scratch);
                 }
+                assert_eq!(scratch.blur.blurred.is_empty(), pass > 0, "a blur in pass {pass}");
             }
             volume.end_stroke();
             volume

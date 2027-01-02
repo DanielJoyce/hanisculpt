@@ -644,9 +644,9 @@ impl Compound {
         let normal = stamp.normal;
         let centre = stamp.centre;
 
-        // What each action needs of the stamp. The two that read the field
-        // from somewhere else, and the one that reads its neighbours, need a
-        // copy of it; the other two write from the voxel's own value.
+        // What each action needs of the stamp. Those that read the field from
+        // somewhere else need a copy of it; the others write from the voxel's
+        // own value, and smoothing from its blur as well.
         let reads = WARPS;
         // Which way the stroke is going, laid into the surface: what a
         // gather draws toward the line of. Nothing for a stamp that has

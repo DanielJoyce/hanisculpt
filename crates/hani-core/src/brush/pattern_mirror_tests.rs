@@ -7,8 +7,8 @@
 //! together, and from the stroke's first stamp, which has no tangent.
 //!
 //! The writers: the classic brushes, a brush of actions (Draw's, and Smooth's),
-//! a layer, the mask's Raise and Blur, and paint. Move and a picture pressed in take no pattern, and only
-//! a brush of actions has a tip.
+//! a layer, the mask's Raise and Blur, and paint. Move and a picture pressed
+//! in take no pattern, and only a brush of actions has a tip.
 
 use glam::{IVec3, Vec3};
 

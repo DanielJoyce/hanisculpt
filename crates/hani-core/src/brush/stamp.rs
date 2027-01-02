@@ -1566,8 +1566,7 @@ mod tests {
             let mut gesture = StampGesture::new();
             gesture.begin();
             let placement = Placement { centre, normal, up, radius: 4.0, height };
-            let settled = &mut volume;
-            gesture.apply(settled, &alpha, &placement, symmetry, Vec3::ZERO).expect("a stamp");
+            gesture.apply(&mut volume, &alpha, &placement, symmetry, Vec3::ZERO).expect("a stamp");
             gesture.end();
             for (centre, normal) in faces {
                 // Outward from the face to the first of the air.
@@ -2555,8 +2554,7 @@ mod tests {
         let mut volume = far_walls();
         let mut gesture = StampGesture::new();
         gesture.begin();
-        let settled = &mut volume;
-        gesture.apply(settled, &rivet, &press(4.0), Symmetry::X, Vec3::ZERO).expect("a press");
+        gesture.apply(&mut volume, &rivet, &press(4.0), Symmetry::X, Vec3::ZERO).expect("a press");
         for (twin, other) in [(0, 1), (1, 0)] {
             let (twin, other) = (&gesture.twins[twin], &gesture.twins[other]);
             let mirrored = IVec3::new(within.x * twin.centre.x.signum() as i32, within.y, within.z);

@@ -47,7 +47,7 @@ pub(crate) struct BlurScratch {
     /// The mean of the field over each cell.
     means: Vec<f32>,
     /// Their blur.
-    pub(super) blurred: Vec<f32>,
+    pub(in crate::brush) blurred: Vec<f32>,
     /// What a pass along one axis is made in.
     spare: Vec<f32>,
 }

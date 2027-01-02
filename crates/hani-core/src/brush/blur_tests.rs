@@ -57,13 +57,22 @@ fn top(volume: &Volume, x: f32, z: f32) -> f32 {
 }
 
 /// A hundred stamps in one place, on a face along the lattice and on one
-/// askew to it, by a small brush and by one large enough that its blur reads
-/// one row of voxels in three.
+/// askew to it, by a small brush and by two large enough that their blurs
+/// read one row of voxels in three. Measured: the face moves 0.011 of a voxel
+/// at most under the small one, 0.088 under 44 and 0.138 under 60. The body
+/// is deep enough that its floor is out of the blur's reach.
 #[test]
 fn a_flat_face_stays_and_stays_a_distance_under_a_hundred_stamps() {
-    for (slope, radius) in [(0.0, 6.0), (0.0, 44.0), (0.3, 6.0), (0.3, 44.0)] {
+    for (slope, radius, most) in [
+        (0.0, 6.0, 0.1),
+        (0.0, 44.0, 0.1),
+        (0.0, 60.0, 0.15),
+        (0.3, 6.0, 0.1),
+        (0.3, 44.0, 0.1),
+        (0.3, 60.0, 0.15),
+    ] {
         let steep = (1.0_f32 + slope * slope).sqrt();
-        let mut volume = ground(radius as i32 + 20, |x, _| 0.4 + slope * x);
+        let mut volume = ground(radius as i32 + 50, |x, _| 0.4 + slope * x);
         let was = volume.duplicated(IVec3::ZERO);
         let at = Vec3::new(0.0, 0.4, 0.0);
         touch(&mut volume, &smooth(radius, 1.0), at, 100);
@@ -80,7 +89,7 @@ fn a_flat_face_stays_and_stays_a_distance_under_a_hundred_stamps() {
             }
         }
         let what = format!("a slope of {slope} under a brush of {radius}");
-        assert!(moved < 0.1, "{what} moved {moved} voxels");
+        assert!(moved < most, "{what} moved {moved} voxels");
         assert!(slopes[0] > 0.85 && slopes[1] < 1.15, "{what}: a voxel out is {slopes:?}");
         let (lo, hi) = volume.voxel_bounds(at - radius - 8.0, at + radius + 8.0);
         for z in lo.z..=hi.z {
