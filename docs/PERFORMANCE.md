@@ -9150,10 +9150,17 @@ out of time, and its last films were right 211 ms after the first picture.
   meshed: one more where that was under its room, and by the pace where it was
   over. The room is 12 ms, and 3 while a stroke is down (`app/shape_reading.rs`).
   A frame put 2 or 3 right at the median, in 7 ms and 4 to 5 of meshing.
-- **The oldest go first, and neighbours together.** A brick marked anew keeps its
-  turn, so that a slider in motion starves none; of one turn, the bricks of a
-  block of 4 x 4 x 4 follow one another, as two side by side share 18 of the 27
-  that are meshed for each (arithmetic).
+- **A stroke's go ahead.** They show the shape as it was, where someone is
+  looking. Behind what a step of *Pooling* had left, a stroke of twelve stamps was
+  right after 782 to 1880 ms at the median, by where on the body it was, and ahead
+  of it after 189 to 288 (the review's measurement, one run each at three places,
+  load average 6 to 7.5, before the rule that follows). After each eight of a
+  stroke's one of the others has its turn, so that strokes without a stop starve
+  none.
+- **Of the others the oldest go first, and neighbours together.** A brick marked
+  anew keeps its turn, so that a slider in motion starves none; of one turn, the
+  bricks of a block of 4 x 4 x 4 follow one another, as two side by side share 18
+  of the 27 that are meshed for each (arithmetic).
 - **A reach is read to its end before the next.** The films go on by the ball they
   are drawn by until the new one is read under all of them. Begun afresh at each
   step, a drag would show nothing until it stopped.

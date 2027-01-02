@@ -10,6 +10,7 @@ use proptest::prelude::*;
 
 use super::background_tests::{HIGH, LOW, VOXEL, in_background, rods, shown};
 use crate::brick::BrickCoord;
+use crate::paint::ball::STROKES_AHEAD;
 use crate::paint::far_field::Region;
 use crate::paint::field::PaintBrick;
 use crate::paint::layers::Blend;
@@ -290,8 +291,9 @@ fn a_slider_dragged_without_a_stop_starves_no_film() {
     drag(&mut volume, 0.0);
     volume.take_dirty(&mut Vec::new());
     in_background(|| {
-        let patience = Patience::with("every film of a drag");
-        for step in 0.. {
+        drag(&mut volume, 15.0);
+        // One a frame, so that each has had its turn in as many frames as wait.
+        for step in 0..volume.films_waiting() {
             drag(&mut volume, 15.0 + (step % 16) as f32);
             frame(&mut volume);
             let now = bricks_shown(&volume);
@@ -300,11 +302,76 @@ fn a_slider_dragged_without_a_stop_starves_no_film() {
                 now[at] == first[at]
             };
             left.retain(same);
-            if left.is_empty() {
-                break;
-            }
-            patience.wait();
         }
+    });
+    assert!(left.is_empty(), "never put right: {left:?}");
+}
+
+/// A body whose films all wait after a step of *Pooling*, its relief read, with
+/// a stroke at its end just done and that read too; and the stroke's bricks.
+fn a_stroke_among_waiting_films() -> (Volume, Vec<BrickCoord>) {
+    let bricks_of_a_stroke = |pooling: Option<f32>| {
+        let mut volume = washed();
+        assert!(settles(&mut volume));
+        if let Some(pooling) = pooling {
+            volume.set_pooling(pooling);
+        }
+        stroke_at_the_end(&mut volume, true);
+        let waiting = volume.films_to_put_right();
+        (volume, waiting)
+    };
+    let (_, of_the_stroke) = bricks_of_a_stroke(None);
+    let (volume, all) = bricks_of_a_stroke(Some(0.5));
+    let (some, all) = (of_the_stroke.len(), all.len());
+    assert!(some > 1 && some <= STROKES_AHEAD && some < all, "{some} of {all}: the fixture");
+    (volume, of_the_stroke)
+}
+
+/// A stroke at one end of the fixture, and the shape read after it, with no
+/// film put right meanwhile.
+fn stroke_at_the_end(volume: &mut Volume, adds: bool) {
+    sculpt(volume, Vec3::new(4.6, 0.1, 0.0), 0.5, adds);
+    let patience = Patience::with("the shape after a stroke");
+    while volume.pump_relief(0).arrived || volume.relief_busy() {
+        patience.wait();
+    }
+}
+
+/// What a stroke has just touched is put right before what a slider left
+/// waiting: it shows the shape as it was, where someone is looking.
+#[test]
+fn a_strokes_films_go_ahead_of_a_sliders() {
+    in_background(|| {
+        let (mut volume, of_the_stroke) = a_stroke_among_waiting_films();
+        for _ in 0..of_the_stroke.len() {
+            frame(&mut volume);
+        }
+        let mut late = volume.films_to_put_right();
+        late.retain(|coord| of_the_stroke.contains(coord));
+        assert!(late.is_empty(), "behind the slider's: {late:?}");
+    });
+}
+
+/// And strokes that go on and on, each bringing its bricks back before they are
+/// all put right, hold up no other for ever.
+#[test]
+fn strokes_that_never_stop_starve_no_film() {
+    in_background(|| {
+        let (mut volume, of_the_stroke) = a_stroke_among_waiting_films();
+        let others = |volume: &Volume| {
+            let waiting = volume.films_to_put_right();
+            waiting.iter().filter(|coord| !of_the_stroke.contains(coord)).count()
+        };
+        let before = others(&volume);
+        for step in 0..=STROKES_AHEAD {
+            frame(&mut volume);
+            // Clay off and on by turns: the same again would change nothing.
+            stroke_at_the_end(&mut volume, step % 2 == 1);
+            let waiting = volume.films_to_put_right();
+            let back = of_the_stroke.iter().all(|coord| waiting.contains(coord));
+            assert!(back, "stroke {step} brought its bricks back");
+        }
+        assert_eq!(others(&volume), before - 1);
     });
 }
 

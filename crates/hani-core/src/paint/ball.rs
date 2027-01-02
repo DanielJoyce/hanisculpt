@@ -582,6 +582,23 @@ struct Moving {
     to: f32,
 }
 
+/// When a brick that waits to be put together again has its turn: in this
+/// order, and the lowest number of each first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Turn {
+    /// A stroke has changed the shape under it: it shows the shape as it was,
+    /// where someone is looking.
+    Stroke(u64),
+    /// An open, a slider or a relief not worked out yet left it.
+    Film(u64),
+}
+
+/// How many of a stroke's bricks go ahead of the others before one of those
+/// has its turn: more than a stroke brings as a rule (2 to 7 on a painted
+/// figure, measured), and still strokes that never stop hold up no other brick
+/// for ever.
+pub(super) const STROKES_AHEAD: usize = 8;
+
 /// Chunks of one ball asked for and not yet sent off.
 struct Asked {
     radius: f32,
@@ -653,7 +670,10 @@ struct Work {
     /// together again once its relief is there. Each with the turn it was
     /// first marked in, and the oldest turn goes first, so that none waits for
     /// ever however often the others are marked anew.
-    waiting_bricks: FxHashMap<BrickCoord, u64>,
+    waiting_bricks: FxHashMap<BrickCoord, Turn>,
+    /// How many of a stroke's bricks were put right while others waited, since
+    /// one of those was.
+    strokes_ahead: usize,
     /// How many times bricks were marked as waiting.
     turns: u64,
     /// Set while the films are drawn by another ball than the setting's.
@@ -666,7 +686,17 @@ impl Work {
     fn wait(&mut self, bricks: impl IntoIterator<Item = BrickCoord>) {
         self.turns += 1;
         for coord in bricks {
-            self.waiting_bricks.entry(coord).or_insert(self.turns);
+            self.waiting_bricks.entry(coord).or_insert(Turn::Film(self.turns));
+        }
+    }
+
+    /// The same of `bricks` a stroke has changed the shape under, ahead of all
+    /// that wait for another reason.
+    fn wait_for_a_stroke(&mut self, bricks: impl IntoIterator<Item = BrickCoord>) {
+        self.turns += 1;
+        for coord in bricks {
+            let turn = self.waiting_bricks.entry(coord).or_insert(Turn::Stroke(self.turns));
+            *turn = (*turn).min(Turn::Stroke(self.turns));
         }
     }
 
@@ -1558,7 +1588,7 @@ impl Volume {
         };
         self.relief_cache().keep(Some(Arc::new(freshened)));
         let near = self.films_near_touched(restack_reach(self.voxel_size(), balls[0]));
-        self.relief_cache().work().wait(near);
+        self.relief_cache().work().wait_for_a_stroke(near);
     }
 
     /// Let every waiting brick go that no film lies in any more, hidden,
@@ -1577,13 +1607,14 @@ impl Volume {
     /// `wanted` and have their relief worked out under them, `most` of them at
     /// a time: how many it was.
     ///
-    /// The oldest turn first, and of one turn the bricks of one block of 4 x 4
-    /// x 4 together: a brick put together has the 26 round it meshed for its
-    /// colours at their shared faces, and two side by side share 18 of their
-    /// 27, so that neighbours cost a frame least.
+    /// A stroke's before the others, but for one of those after each
+    /// [`STROKES_AHEAD`]. Of each the oldest turn first, and of one turn the
+    /// bricks of one block of 4 x 4 x 4 together: a brick put together has the
+    /// 26 round it meshed for its colours at their shared faces, and two side
+    /// by side share 18 of their 27, so that neighbours cost a frame least.
     #[debug_ensures(ret <= most)]
     fn restack_ready(&mut self, most: usize, wanted: impl Fn(BrickCoord) -> bool) -> usize {
-        let mut waiting: Vec<(u64, BrickCoord)> = {
+        let mut waiting: Vec<(Turn, BrickCoord)> = {
             let work = self.relief_cache().work();
             let all = work.waiting_bricks.iter().map(|(coord, turn)| (*turn, *coord));
             all.filter(|(_, coord)| wanted(*coord)).collect()
@@ -1597,19 +1628,33 @@ impl Volume {
         });
         let relief = self.relief_as_kept();
         let radius = self.film_ball();
-        let ready: Vec<BrickCoord> = waiting
-            .into_iter()
-            .map(|(_, coord)| coord)
-            .filter(|coord| {
-                let (lo, hi) = brick_region(*coord, self.voxel_size());
-                relief.covers(radius, lo, hi)
-            })
-            .take(most)
-            .collect();
+        let covered = |(_, coord): &(Turn, BrickCoord)| {
+            let (lo, hi) = brick_region(*coord, self.voxel_size());
+            relief.covers(radius, lo, hi)
+        };
+        let others = waiting.partition_point(|(turn, _)| matches!(turn, Turn::Stroke(_)));
+        let others = waiting.split_off(others);
+        let others_wait = !others.is_empty();
+        let mut others = others.into_iter().filter(covered);
+        let mut strokes = waiting.into_iter().filter(covered);
+        let mut ready: Vec<BrickCoord> = Vec::new();
         {
             let mut work = self.relief_cache().work();
-            for coord in &ready {
-                work.waiting_bricks.remove(coord);
+            while ready.len() < most {
+                let next = if work.strokes_ahead < STROKES_AHEAD {
+                    strokes.next().or_else(|| others.next())
+                } else {
+                    others.next().or_else(|| strokes.next())
+                };
+                let Some((turn, coord)) = next else {
+                    break;
+                };
+                work.strokes_ahead = match turn {
+                    Turn::Stroke(_) if others_wait => work.strokes_ahead + 1,
+                    _ => 0,
+                };
+                work.waiting_bricks.remove(&coord);
+                ready.push(coord);
             }
         }
         for coord in &ready {
