@@ -10,7 +10,7 @@ use proptest::prelude::*;
 
 use super::super::compound::{Profile, Shape};
 use super::super::move_grids_tests::{Masking, body, drifted, grip, masking};
-use super::super::{Brush, BrushKind, BrushScratch, MirrorAxis, Symmetry};
+use super::super::{Brush, BrushKind, MirrorAxis, Symmetry};
 use super::MoveStroke;
 use crate::Volume;
 use crate::brick::BrickCoord;
@@ -149,7 +149,7 @@ impl Ways {
         };
         let before = one.duplicated(IVec3::ZERO);
         let (field, mask, layers): (_, _, Vec<_>) = revisions(one);
-        self.strokes[0].drag_to(BrushScratch::new().settle(one), to, 1.0);
+        self.strokes[0].drag_to(one, to, 1.0);
         self.strokes[1].drag_by_passes(other, to);
         let (new_field, new_mask, new_layers) = revisions(one);
         prop_assert!(
@@ -179,8 +179,7 @@ impl Ways {
         let at = gesture.at;
         for (volume, stroke) in self.volumes.iter_mut().zip(&mut self.strokes) {
             volume.begin_stroke();
-            let mut scratch = BrushScratch::new();
-            let volume = scratch.settle(volume);
+            let volume = volume;
             stroke.begin_shaped(volume, brush, profile, at, symmetry, centre);
         }
         for drag in gesture.first {
@@ -189,9 +188,8 @@ impl Ways {
         }
         let mut from = at;
         for (volume, stroke) in self.volumes.iter_mut().zip(&mut self.strokes) {
-            let mut scratch = BrushScratch::new();
-            stroke.carry_paint(scratch.settle(volume));
-            let again = stroke.lock_again(scratch.settle(volume), brush, profile, brush.radius);
+            stroke.carry_paint(volume);
+            let again = stroke.lock_again(volume, brush, profile, brush.radius);
             from = again.expect("a lock to go on from");
         }
         self.agree("the next lock")?;
@@ -199,7 +197,7 @@ impl Ways {
         self.agree("a drag of the next lock")?;
         let mut edits = Vec::new();
         for (volume, stroke) in self.volumes.iter_mut().zip(&mut self.strokes) {
-            stroke.carry_paint(BrushScratch::new().settle(volume));
+            stroke.carry_paint(volume);
             stroke.end(volume);
             edits.push(volume.end_stroke());
         }
@@ -264,8 +262,7 @@ proptest! {
         let mut volume = Volume::new(0.5);
         let brush = Brush { kind: BrushKind::Move, radius, strength: 1.0, ..Brush::default() };
         let mut stroke = MoveStroke::new();
-        let mut scratch = BrushScratch::new();
-        stroke.begin(scratch.settle(&mut volume), &brush, at, symmetry.0, symmetry.1);
+        stroke.begin(&mut volume, &brush, at, symmetry.0, symmetry.1);
         stroke.applied = stroke.drag_of(at + Vec3::from_array(drag), 1.0).expect("a drag");
         let whole = stroke.warp(0.5);
         for anchor in &stroke.anchors {
@@ -304,9 +301,8 @@ fn copies_that_keep_apart_are_asked_about_one_at_a_time() {
     let brush = Brush { kind: BrushKind::Move, radius: 8.0, strength: 1.0, ..Brush::default() };
     let (symmetry, centre) = (Symmetry::OFF.with_radial(8, MirrorAxis::Y), Vec3::splat(48.0));
     let mut stroke = MoveStroke::new();
-    let mut scratch = BrushScratch::new();
     let at = centre + Vec3::X * 40.0;
-    stroke.begin(scratch.settle(&mut volume), &brush, at, symmetry, centre);
+    stroke.begin(&mut volume, &brush, at, symmetry, centre);
     assert_eq!(stroke.anchors.len(), 8);
     let whole = stroke.warp(1.0);
     for anchor in &stroke.anchors {

@@ -88,9 +88,8 @@ pub(super) fn body(masking: Masking, inverted: bool) -> Volume {
 pub(super) fn drifted(mut volume: Volume, (brush, at): (&Brush, Vec3), drag: Vec3) -> Volume {
     volume.begin_stroke();
     let mut stroke = MoveStroke::new();
-    let mut scratch = BrushScratch::new();
-    stroke.begin(scratch.settle(&mut volume), brush, at, Symmetry::OFF, Vec3::ZERO);
-    stroke.drag_to(scratch.settle(&mut volume), at + drag, 1.0);
+    stroke.begin(&mut volume, brush, at, Symmetry::OFF, Vec3::ZERO);
+    stroke.drag_to(&mut volume, at + drag, 1.0);
     stroke.end(&mut volume);
     volume.end_stroke();
     volume.take_dirty(&mut Vec::new());
@@ -109,10 +108,10 @@ fn moved(
     let (edit, tally) = counted(|| {
         volume.begin_stroke();
         let mut stroke = MoveStroke::new();
-        stroke.begin(BrushScratch::new().settle(&mut volume), brush, at, symmetry, centre);
+        stroke.begin(&mut volume, brush, at, symmetry, centre);
         for drag in drags {
             let to = at + *drag;
-            stroke.drag_to_where(BrushScratch::new().settle(&mut volume), to, 1.0, skipping);
+            stroke.drag_to_where(&mut volume, to, 1.0, skipping);
         }
         stroke.end(&mut volume);
         volume.end_stroke()
@@ -224,10 +223,9 @@ proptest! {
         let mut marks = Marks::of(&mut volume);
         volume.begin_stroke();
         let mut stroke = MoveStroke::new();
-        let mut scratch = BrushScratch::new();
-        stroke.begin(scratch.settle(&mut volume), &brush, at, symmetry.0, symmetry.1);
+        stroke.begin(&mut volume, &brush, at, symmetry.0, symmetry.1);
         for drag in [out, out * back] {
-            stroke.drag_to(scratch.settle(&mut volume), at + drag, 1.0);
+            stroke.drag_to(&mut volume, at + drag, 1.0);
             marks.hold_step(&mut volume, "a drag of a Move");
         }
     }

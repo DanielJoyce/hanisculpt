@@ -13,8 +13,8 @@
 //!
 //! **The blur is of cells, not of voxels**, so that what it costs does not
 //! grow with how wide it is: the field's mean over cells half the blur's
-//! width across ([`gather`]), a Gaussian over those along each axis in turn
-//! ([`blur`]), and a quadratic B-spline read between them, whose slope has
+//! width across, a Gaussian over those along each axis in turn
+//! (`brush/blur/cells.rs`), and a quadratic B-spline read between them, whose slope has
 //! no steps in it for the light to find.
 //!
 //! **The blur is scaled back to a distance.** The field holds a distance
@@ -23,12 +23,19 @@
 //! stretch of surface that is flat at the blur's width, so two numbers a
 //! brush size put it right ([`flat`]): what the blur makes of a flat face is
 //! that face again, which is why a flat face stays where it is.
+//!
+//! A brush of several actions that smooths goes by it in its stamp
+//! (`brush/compound.rs`), a layer after it is laid (`brush/compound/layer.rs`),
+//! and Smooth all over a piece of the body at a time (`brush/press.rs`).
+
+mod cells;
 
 use glam::IVec3;
 
-use super::reach::{Plan, ReachScratch, blur, gather};
 use crate::brick::{INSIDE, NARROW_BAND, OUTSIDE};
 use crate::volume::Volume;
+use cells::Plan;
+pub(crate) use cells::{BlurScratch, Over, UNLAID};
 
 /// How wide the blur is: its Gaussian's width over the brush's radius.
 pub(crate) const WIDTH: f32 = 0.25;
@@ -44,30 +51,49 @@ pub(crate) struct Blur<'a> {
     shares: [Vec<f32>; 3],
 }
 
+/// What a blur is of.
+#[derive(Clone, Copy)]
+pub(crate) enum Of<'a> {
+    /// The field as it is.
+    Now,
+    /// The field as it was before the open stroke.
+    Before,
+    /// The field with this laid over it.
+    Under(Over<'a>),
+}
+
 /// Blur the field of `volume` for the voxels from `lo` to `hi`, for a brush
-/// `radius` voxels in radius, on cells laid from `anchor`. `before` blurs the
-/// field as it was before the open stroke.
+/// `radius` voxels in radius, on cells laid from `anchor`: from the stamp, so
+/// that nothing of the grid is left in the surface by a stroke, or from the
+/// lattice, for blurs that are to agree where they meet.
 pub(crate) fn blurred<'s>(
     volume: &Volume,
+    of: Of<'_>,
     anchor: IVec3,
     (lo, hi): (IVec3, IVec3),
     radius: f32,
-    before: bool,
-    scratch: &'s mut ReachScratch,
+    scratch: &'s mut BlurScratch,
 ) -> Blur<'s> {
-    let plan = Plan::new(anchor, lo, hi, radius * WIDTH, 1);
-    let ReachScratch { means, blurred, spare, .. } = scratch;
-    means.clear();
-    means.resize(plan.count, 0.0);
-    gather(volume, &plan, before, None, means, 0..plan.dims.z as usize);
-    let parallel = plan.count >= super::reach::PARALLEL_CELLS;
-    blur(means, blurred, plan.dims, &plan.kernel, spare, plan.reach, parallel);
+    let plan = Plan::new(anchor, lo, hi, radius * WIDTH);
+    let (before, over) = match of {
+        Of::Now => (false, None),
+        Of::Before => (true, None),
+        Of::Under(over) => (false, Some(over)),
+    };
+    plan.blur(volume, before, over, scratch);
     let shares = shares(plan.step);
     let [slope, bend] = flat(&plan, &shares);
-    for cell in blurred.iter_mut() {
+    for cell in &mut scratch.blurred {
         *cell *= slope + bend * (*cell * *cell);
     }
-    Blur { cells: blurred, dims: plan.dims, base: plan.base, step: plan.step, shares }
+    Blur { cells: &scratch.blurred, dims: plan.dims, base: plan.base, step: plan.step, shares }
+}
+
+/// How far from a voxel a change to it shows in the blur of a brush `radius`
+/// voxels in radius, in voxels.
+pub(super) fn shows(radius: f32) -> i32 {
+    let plan = Plan::new(IVec3::ZERO, IVec3::ZERO, IVec3::ZERO, radius * WIDTH);
+    (plan.reach + 2) * plan.step - 1
 }
 
 /// The quadratic B-spline's three weights, for each place in a cell.

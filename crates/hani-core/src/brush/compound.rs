@@ -49,8 +49,6 @@
 //! leaves the pinch of a crease a pinch, which is what Crease has always
 //! done.
 
-use std::sync::Arc;
-
 use contracts::{debug_ensures, debug_requires};
 use glam::Vec3;
 
@@ -59,6 +57,7 @@ mod layer;
 pub use layer::{LAYER_DEPTH, LAYER_STAMPS, Layer, MOST_OFFSET_VOXELS};
 
 use super::alpha::Alpha;
+use super::blur::{Of, blurred};
 use super::skip::{Alone, Plane, Skipping, Stamped};
 use super::{
     BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, FalloffCurve, Flip, MAX_STAMP_VOXELS,
@@ -240,7 +239,7 @@ impl Actions {
     }
 
     /// Whether these amounts do nothing but smooth, if that: what lets a
-    /// stamp's copy of the field serve the next (`brush/reach.rs`).
+    /// run of voxels be passed over where the blur changes nothing (`brush/runs.rs`).
     pub(super) fn only_smooths(self) -> bool {
         // Every field named, so that a new action is asked here.
         let Actions { push, inflate, pinch, gather, smooth: _, level, plane: _, side: _ } = self;
@@ -634,10 +633,6 @@ impl Compound {
         {
             return;
         }
-        // A brush that does nothing but smooth is Smooth, and its stamps are
-        // kept as Smooth's are. Any other has a frame's kept stamps' wider
-        // move made first. See `brush/reach/frame.rs`.
-        scratch.begin_stamp(volume, stamp, false);
 
         let voxel_size = volume.voxel_size();
         let radius = self.radius;
@@ -695,14 +690,11 @@ impl Compound {
         let slope = self.profile.slope();
         let frame = Frame::of(stamp);
 
-        // A brush that smooths reaches further than its six neighbours, as
-        // far as its size says, and lays its amount of smoothing of it: kept
-        // for its frame's end where that is all it does, and in the stamp
-        // where it does more. See `brush/reach.rs`.
+        // What a brush that smooths goes toward. See `brush/blur.rs`.
         let blur = SMOOTHS.then(|| {
             let anchor = (centre / voxel_size).floor().as_ivec3();
             let radius = radius / voxel_size;
-            super::blur::blurred(volume, anchor, (lo, hi), radius, false, &mut scratch.reach)
+            blurred(volume, Of::Now, anchor, (lo, hi), radius, &mut scratch.blur)
         });
         let blur = blur.as_ref();
         let read_voxels = (reach / voxel_size).ceil() as i32 + 1;
@@ -890,22 +882,6 @@ impl Compound {
             },
         };
         volume.write_planned(planned, settled, edit);
-    }
-}
-
-/// The image across a stamp's tip, for a stamp kept past its own writing
-/// (`brush/reach/frame.rs`). The image is the stamp's own copy: a megabyte
-/// at most ([`super::alpha::MAX_ALPHA_SIZE`]).
-#[derive(Debug, Clone)]
-pub(super) struct Tip {
-    frame: Frame,
-    image: Arc<Alpha>,
-}
-
-impl Tip {
-    /// The image's height over a point `offset` from the stamp's centre.
-    pub(super) fn height(&self, offset: Vec3, inverse_radius: f32) -> f32 {
-        self.frame.height(&self.image, offset, inverse_radius)
     }
 }
 

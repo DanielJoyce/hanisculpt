@@ -963,9 +963,9 @@ impl Hani {
         let join = &mut self.inserts.join;
         // Through the door: a Smooth held over the field is finished first.
         // See `hani_core::brush::door`.
-        let mut field = self.brush_scratch.settle(self.doc.active_volume_mut());
+        let field = self.doc.active_volume_mut();
         with_solids(pieces, None, twins.copies(), Mirrors::WithEach, |solids| {
-            join.add_all(&mut field, solids, how)
+            join.add_all(field, solids, how)
         });
     }
 
@@ -1198,7 +1198,7 @@ impl Hani {
         let turned = self.inserts.cut;
         let join = &mut self.inserts.join;
         // Through the door, as `add_pieces` is.
-        let mut field = self.brush_scratch.settle(self.doc.active_volume_mut());
+        let field = self.doc.active_volume_mut();
         let volume: &mut Volume = &mut field;
         join.clear(volume);
         let stamps: Vec<Draped<'_>> = (drapes.iter())
@@ -1249,7 +1249,7 @@ impl Hani {
         self.inserts.pieces.clear();
         self.inserts.preview.clear();
         // Through the door, as every write of the field here is.
-        self.inserts.join.clear(&mut self.brush_scratch.settle(self.doc.active_volume_mut()));
+        self.inserts.join.clear(self.doc.active_volume_mut());
         drop(self.doc.active_volume_mut().end_stroke());
         self.remesh_dirty();
         self.refresh_overlay();
@@ -1345,7 +1345,7 @@ impl Hani {
             _ => false,
         };
         // A body of its own: nothing of it stays in the body in hand.
-        self.inserts.join.clear(&mut self.brush_scratch.settle(self.doc.active_volume_mut()));
+        self.inserts.join.clear(self.doc.active_volume_mut());
         drop(self.doc.active_volume_mut().end_stroke());
         self.remesh_dirty();
         let pieces = std::mem::take(&mut self.inserts.pieces);
@@ -2946,10 +2946,7 @@ mod tests {
                 set_down(|app| app.brush_scratch.finish_frame(app.doc.active_volume_mut()));
             // The kept stamps forgotten, as a release build forgot them: the
             // fixture's smoothing is something to lose.
-            let forgotten = set_down(|app| {
-                app.brush_scratch = BrushScratch::new();
-                app.brush_scratch.smooth_by_frames(true);
-            });
+            let forgotten = set_down(|app| app.brush_scratch = BrushScratch::new());
             assert!(!same_field(&by_hand, &forgotten), "{case}: the kept stamps move nothing");
             let through_the_door = set_down(|_| {});
             assert!(

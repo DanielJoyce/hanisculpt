@@ -8,7 +8,7 @@ use glam::{IVec3, Vec3};
 
 #[cfg(test)]
 use super::MoveStroke;
-use super::blur;
+use super::blur::{self, Of};
 use super::skip::{Alone, Plane, Stamped};
 use super::{
     Brush, BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, MAX_STAMP_VOXELS,
@@ -216,7 +216,6 @@ impl Brush {
             return;
         }
         let smooths = self.kind == BrushKind::Smooth;
-        scratch.begin_stamp(volume, stamp, false);
 
         let voxel_size = volume.voxel_size();
         let inverse_radius = 1.0 / self.radius;
@@ -238,14 +237,11 @@ impl Brush {
         let (read_lo, read_hi) =
             volume.voxel_bounds(stamp.centre - read_extent, stamp.centre + read_extent);
 
-        // Smooth reaches further than its six neighbours, the further the
-        // bigger the brush, whatever its strength: the stamp is kept, with a
-        // copy of the field before it, as the snapshot is, and its wider
-        // move is made when the frame ends. See `brush/reach/frame.rs`.
+        // What Smooth goes toward. See `brush/blur.rs`.
         let blur = smooths.then(|| {
             let anchor = (stamp.centre / voxel_size).floor().as_ivec3();
             let radius = self.radius / voxel_size;
-            blur::blurred(volume, anchor, (lo, hi), radius, false, &mut scratch.reach)
+            blur::blurred(volume, Of::Now, anchor, (lo, hi), radius, &mut scratch.blur)
         });
         let blur = blur.as_ref();
 
@@ -535,9 +531,9 @@ impl Brush {
             return;
         }
         let mut gesture = MoveStroke::new();
-        gesture.begin(scratch.settle(volume), self, stamp.centre, Symmetry::OFF, Vec3::ZERO);
+        gesture.begin(volume, self, stamp.centre, Symmetry::OFF, Vec3::ZERO);
         let to = stamp.centre + stamp.tangent;
-        gesture.drag_to_where(scratch.settle(volume), to, stamp.pressure, skipping);
+        gesture.drag_to_where(volume, to, stamp.pressure, skipping);
         gesture.end(volume);
     }
 }

@@ -2541,11 +2541,7 @@ impl Hani {
             shared,
             mesh_buffers: Vec::new(),
             // Smooth's wider move made once a frame: see `app/strokes.rs`.
-            brush_scratch: {
-                let mut scratch = BrushScratch::new();
-                scratch.smooth_by_frames(true);
-                scratch
-            },
+            brush_scratch: BrushScratch::new(),
             mask_stroke: None,
             owned: tool_own::Owned::new(tool_own::Owners::all(tool_own::Owner::Brush(
                 Brush::default().kind,

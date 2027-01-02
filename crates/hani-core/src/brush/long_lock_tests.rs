@@ -70,18 +70,17 @@ fn dragged_at(
 ) -> (usize, Vec3) {
     let brush = Brush { kind: BrushKind::Move, radius: RADIUS, strength, ..Brush::default() };
     let profile = Profile { shape: Shape::Smooth, plateau };
-    let mut scratch = BrushScratch::new();
     let mut stroke = MoveStroke::new();
     let mut held = HELD;
     let mut locks = 1;
-    stroke.begin_shaped(scratch.settle(volume), &brush, profile, held, Symmetry::OFF, Vec3::ZERO);
+    stroke.begin_shaped(volume, &brush, profile, held, Symmetry::OFF, Vec3::ZERO);
     loop {
-        stroke.drag_to(scratch.settle(volume), HELD + way, 1.0);
+        stroke.drag_to(volume, HELD + way, 1.0);
         if !stroke.is_at_the_limit() {
             break;
         }
         held = stroke
-            .lock_again(scratch.settle(volume), &brush, profile, reach)
+            .lock_again(volume, &brush, profile, reach)
             .expect("there is a lock to go on from");
         locks += 1;
         assert!(locks < 400, "the drag gets nowhere");
@@ -209,17 +208,10 @@ fn a_long_lock_reads_as_far_out_as_it_goes() {
     let mut after = before.duplicated(IVec3::ZERO);
     let brush = Brush { kind: BrushKind::Move, radius: RADIUS, strength: 1.0, ..Brush::default() };
     let profile = Profile { shape: Shape::Smooth, plateau: 0.95 };
-    let (mut scratch, mut stroke) = (BrushScratch::new(), MoveStroke::new());
-    stroke.begin_shaped(
-        scratch.settle(&mut after),
-        &brush,
-        profile,
-        HELD,
-        Symmetry::OFF,
-        Vec3::ZERO,
-    );
-    stroke.lock_again(scratch.settle(&mut after), &brush, profile, f32::MAX);
-    stroke.drag_to(scratch.settle(&mut after), HELD + Vec3::X * FAR, 1.0);
+    let mut stroke = MoveStroke::new();
+    stroke.begin_shaped(&mut after, &brush, profile, HELD, Symmetry::OFF, Vec3::ZERO);
+    stroke.lock_again(&mut after, &brush, profile, f32::MAX);
+    stroke.drag_to(&mut after, HELD + Vec3::X * FAR, 1.0);
     let far = stroke.applied();
     assert_eq!(far, Vec3::X * RADIUS / 2.0, "how far the longest lock goes");
     stroke.end(&mut after);

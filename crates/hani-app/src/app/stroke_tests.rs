@@ -1917,9 +1917,7 @@ fn smooth_after_draw_strokes_is_what_a_fresh_scratch_makes() {
                 }
             }
             if fresh {
-                let mut scratch = hani_core::BrushScratch::new();
-                scratch.smooth_by_frames(true);
-                app.brush_scratch = scratch;
+                app.brush_scratch = hani_core::BrushScratch::new();
             }
             a_stroke_of(&mut app, BrushKind::Smooth, 12.0, -4.0);
             app

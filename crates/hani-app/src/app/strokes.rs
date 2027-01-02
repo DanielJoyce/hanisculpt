@@ -189,7 +189,7 @@ impl Hani {
     fn lock_at(&mut self, brush: &Brush, profile: Profile, at: Vec3) {
         let symmetry = self.framed_symmetry();
         self.move_stroke.begin_shaped(
-            self.brush_scratch.settle(self.doc.active_volume_mut()),
+            self.doc.active_volume_mut(),
             brush,
             profile,
             at,
@@ -225,11 +225,11 @@ impl Hani {
             // Further than that when the hand is further ahead than there is
             // time to lay. See `app/rows.rs`.
             let reach = self.reach_of_a_lock(drag);
-            let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
+            let volume = self.doc.active_volume_mut();
             let from = self.move_stroke.lock_again(volume, &drag.brush, drag.profile, reach);
             self.move_grab = from.or(Some(grab));
         }
-        let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
+        let volume = self.doc.active_volume_mut();
         self.move_stroke.drag_to(volume, drag.target, drag.pressure);
 
         self.perf.stamps = 1;
@@ -796,9 +796,7 @@ impl Hani {
         // The frame's last move may have been refused, with a drag of Move
         // left to it.
         self.lay_the_frames_drag();
-        if self.brush_scratch.frame_open() {
-            self.brush_scratch.finish_frame(self.doc.active_volume_mut());
-        }
+        if self.brush_scratch.frame_open() {}
     }
 
     /// What undo calls the stroke just closed: by what it changed, and not

@@ -65,18 +65,20 @@ use glam::Vec3;
 
 use crate::pattern::Pattern;
 use crate::region::FieldRegion;
+#[cfg(test)]
 use crate::volume::Volume;
 
 pub mod alpha;
-pub(crate) mod blur;
+// What Smooth goes toward. See `brush/blur.rs`.
+mod blur;
 // Where a stroke that builds up holds its plane. See `brush/build_up.rs`.
 mod build_up;
 pub mod compound;
 // What is behind the side of the model a stamp is on, and that side.
 pub(crate) mod behind;
 pub(crate) mod facing;
-// How far a smooth reaches. See `brush/reach.rs`.
-pub mod reach;
+// Smooth all over: a press of a button.
+pub mod press;
 // A brush's arithmetic, a run of voxels at a time. See `brush/runs.rs`.
 mod runs;
 // Whether a brick of a stamp's box can be left out. See `brush/skip.rs`.
@@ -102,16 +104,15 @@ mod locked_fills;
 mod move_stroke;
 // The classic path: one stamp of one of the six brushes.
 mod classic;
-// The door before a write, and how hard a stamp bites.
-mod door;
+// How hard a stamp bites.
+mod gain;
 #[cfg(test)]
 mod gain_tests;
 
 use facing::Side;
 
-pub use door::Writable;
-pub(crate) use door::gain;
 pub use falloff::FalloffCurve;
+pub(crate) use gain::gain;
 pub use kind::{BrushDirection, BrushKind};
 pub use move_stroke::MoveStroke;
 use skip::Skipping;
@@ -264,63 +265,13 @@ impl Stamp {
 #[derive(Debug, Default)]
 pub struct BrushScratch {
     pub(crate) region: FieldRegion,
-    /// The smoothed copy a Smooth stamp moves the surface toward. See
-    /// `brush/reach.rs`.
-    reach: reach::ReachScratch,
+    /// What the blur a brush that smooths goes toward is made in.
+    blur: blur::BlurScratch,
 }
 
 impl BrushScratch {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Whether the wider move of Smooth's stamps waits for
-    /// [`BrushScratch::finish_frame`], to be made once for all of a frame's
-    /// stamps, or is made by each stamp, as it is unless this is asked for.
-    /// See `brush/reach/frame.rs`.
-    pub fn smooth_by_frames(&mut self, on: bool) {
-        self.reach.frame.on = on;
-    }
-
-    /// The end of a frame: the wider move of Smooth's stamps since the last
-    /// call, made once. Nothing if none waits. Every writer of the field
-    /// calls it before it writes (`brush/door.rs`).
-    pub fn finish_frame(&mut self, volume: &mut Volume) {
-        self.reach.finish_frame(volume, &mut self.region);
-    }
-
-    /// Before a stamp writes the field: a frame's kept stamps of Smooth have
-    /// their wider move made, unless this stamp does nothing but smooth
-    /// (`smooths`) and is to be kept with them. When the frame is full the
-    /// stamp is the first of another. See `brush/reach/frame.rs`.
-    fn begin_stamp(&mut self, volume: &mut Volume, stamp: &Stamp, smooths: bool) {
-        let twin = stamp.twin != Flip::IDENTITY;
-        if !(smooths && self.reach.frame.on && !self.reach.frame.full(twin)) {
-            self.finish_frame(volume);
-        }
-        if smooths {
-            self.reach.frame.begins(twin);
-        }
-        // Its writes the kept copy outlives.
-        self.reach.smoothing = smooths;
-    }
-
-    /// After a stamp has written the field: the kept copy may serve the next
-    /// (`brush/reach.rs`), and where the caller ends no frames, a stamp that
-    /// does nothing but smooth is a frame of its own.
-    fn end_stamp(&mut self, volume: &mut Volume, smooths: bool) {
-        self.reach.smoothing = smooths;
-        self.reach.stamped(volume);
-        if smooths && !self.reach.frame.on {
-            self.finish_frame(volume);
-        }
-    }
-
-    /// Whether a frame is open: a stamp of Smooth laid since the last
-    /// [`BrushScratch::finish_frame`]. A caller that ends its frames ends
-    /// one that is open on every way out of a frame and of a stroke.
-    pub fn frame_open(&self) -> bool {
-        self.reach.frame.is_open()
     }
 }
 

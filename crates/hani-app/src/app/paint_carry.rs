@@ -49,7 +49,7 @@ impl Hani {
     /// The Move under way, if one is, is done with what it has locked: carry
     /// paint onto what that brought into the band. Whether it did.
     pub(super) fn carry_paint_after_a_lock(&mut self) -> bool {
-        let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
+        let volume = self.doc.active_volume_mut();
         self.move_stroke.carry_paint(volume) > 0
     }
 }

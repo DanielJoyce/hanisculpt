@@ -116,16 +116,14 @@ impl Stroke {
                     radius: half * (0.9 + 0.03 * index as f32),
                     height: 0.35,
                 };
-                let field = scratch.settle(volume);
                 let pressed = if matches!(self.lays, Lays::PictureOnce(_)) {
-                    gesture.press_once(field, picture, &placement, symmetry, middle)
+                    gesture.press_once(volume, picture, &placement, symmetry, middle)
                 } else {
-                    gesture.apply(field, picture, &placement, symmetry, middle)
+                    gesture.apply(volume, picture, &placement, symmetry, middle)
                 };
                 pressed.expect("a picture of a size that is pressed");
             }
         }
-        scratch.settle(volume);
         // As `app/paint_carry.rs` does after an event's stamps.
         let reach = Vec3::splat(*radius);
         let (lo, hi) = volume.voxel_bounds(stamp.centre - reach, stamp.centre + reach);
@@ -137,7 +135,6 @@ impl Stroke {
 /// A Move on the layered body, every layer of which it takes along.
 struct Moving {
     volume: Volume,
-    scratch: BrushScratch,
     gesture: MoveStroke,
     brush: Brush,
 }
@@ -147,24 +144,24 @@ impl Moving {
         let mut volume = sample(Shape::Bumpy, Coat::Layered);
         volume.begin_stroke();
         let brush = Brush { kind: BrushKind::Move, radius, strength: 1.0, ..Brush::default() };
-        Self { volume, scratch: BrushScratch::new(), gesture: MoveStroke::new(), brush }
+        Self { volume, gesture: MoveStroke::new(), brush }
     }
 
     fn press(&mut self) {
-        let (field, at) = (self.scratch.settle(&mut self.volume), Shape::Bumpy.stamp(0.0).centre);
-        self.gesture.begin(field, &self.brush, at, Symmetry::default(), Vec3::ZERO);
+        let at = Shape::Bumpy.stamp(0.0).centre;
+        self.gesture.begin(&mut self.volume, &self.brush, at, Symmetry::default(), Vec3::ZERO);
     }
 
     /// Out of the surface and along it, to this share of what a lock carries.
     fn drag(&mut self, share: f32) {
         let way = Vec3::new(1.0, 1.0, 0.0).normalize() * self.brush.max_drag(VOXEL);
         let to = Shape::Bumpy.stamp(0.0).centre + way * share;
-        self.gesture.drag_to(self.scratch.settle(&mut self.volume), to, 1.0);
+        self.gesture.drag_to(&mut self.volume, to, 1.0);
         self.volume.take_dirty(&mut Vec::new());
     }
 
     fn release(&mut self) {
-        self.gesture.carry_paint(self.scratch.settle(&mut self.volume));
+        self.gesture.carry_paint(&mut self.volume);
         self.gesture.end(&mut self.volume);
         self.volume.take_dirty(&mut Vec::new());
     }

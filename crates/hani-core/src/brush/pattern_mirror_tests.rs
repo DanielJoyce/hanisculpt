@@ -148,9 +148,7 @@ fn laid_with(
     let mut paint = PaintStroke::new();
     paint.begin();
     let red = Pigment { colour: [200, 30, 20], opacity: 1.0, mode: Mode::Paint, ..Pigment::PLAIN };
-    if matches!(writer, Writer::HeldSmooth | Writer::HeldActions) {
-        scratch.smooth_by_frames(true);
-    }
+    if matches!(writer, Writer::HeldSmooth | Writer::HeldActions) {}
     for stamp in stamps {
         match writer {
             Writer::Classic(kind) => {
@@ -193,7 +191,6 @@ fn laid_with(
             ),
         }
     }
-    scratch.finish_frame(&mut volume);
     let _ = volume.end_stroke();
     volume
 }

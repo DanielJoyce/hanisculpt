@@ -37,7 +37,6 @@ fn inflated(coat: Coat, voxels: f32) -> Volume {
         None,
         &mut scratch,
     );
-    scratch.settle(&mut volume);
     volume
 }
 

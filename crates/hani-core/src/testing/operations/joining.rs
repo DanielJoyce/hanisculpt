@@ -180,7 +180,6 @@ pub(super) fn cases() -> Vec<Case> {
             volume.begin_stroke();
             let stamp = Shape::Bumpy.stamp(-RADII[1] * VOXEL);
             brush(Actions::INFLATE, RADII[1]).apply(volume, &stamp, None, &mut scratch);
-            scratch.settle(volume);
             doc
         },
         fold,

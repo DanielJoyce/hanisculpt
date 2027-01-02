@@ -10,7 +10,7 @@ use proptest::prelude::*;
 
 use super::super::*;
 use super::Sides;
-use crate::brush::{Brush, BrushKind, BrushScratch, MoveStroke, Symmetry};
+use crate::brush::{Brush, BrushKind, MoveStroke, Symmetry};
 use crate::testing::same_grids;
 
 /// On the surface of the ball, where there is paint to change.
@@ -51,11 +51,10 @@ fn write(body: &mut Volume, part: Part, at: IVec3, reach: i32, value: u8) {
             let to = from + Vec3::new(0.3, 0.2, f32::from(value) / 300.0) * voxel;
             let radius = reach as f32 * voxel;
             let brush = Brush { kind: BrushKind::Move, radius, strength: 1.0, ..Brush::default() };
-            let mut scratch = BrushScratch::new();
             let mut stroke = MoveStroke::new();
-            stroke.begin(scratch.settle(body), &brush, from, Symmetry::OFF, Vec3::ZERO);
-            stroke.drag_to(scratch.settle(body), to, 1.0);
-            stroke.carry_paint(scratch.settle(body));
+            stroke.begin(body, &brush, from, Symmetry::OFF, Vec3::ZERO);
+            stroke.drag_to(body, to, 1.0);
+            stroke.carry_paint(body);
             stroke.end(body);
         }
     }

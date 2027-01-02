@@ -197,7 +197,6 @@ fn skipping_leaves_the_same_field_and_the_same_undo_entry() {
             // So that the bricks counted are each stamp's own: Smooth's
             // wider move plans its bricks from the field alone, whatever
             // `skipping` is, and is written at the frame's end.
-            scratch.smooth_by_frames(true);
             let mut visited = 0;
             for at in stamps {
                 brush.stamp_or_drag_where(
@@ -208,7 +207,6 @@ fn skipping_leaves_the_same_field_and_the_same_undo_entry() {
                 );
                 visited += volume.last_visited_bricks();
             }
-            scratch.finish_frame(&mut volume);
             (volume, visited)
         };
 
@@ -652,10 +650,8 @@ fn skipping_through_a_mask_leaves_the_same_field_and_visits_fewer_bricks() {
             // By a frame, so that the bricks counted are the stamp's own and
             // not those of Smooth's wider move.
             let mut scratch = BrushScratch::new();
-            scratch.smooth_by_frames(true);
             brush.stamp_or_drag_where(&mut volume, &stamp, &mut scratch, skipping);
             let visited = volume.last_visited_bricks();
-            scratch.finish_frame(&mut volume);
             (volume, visited)
         };
 

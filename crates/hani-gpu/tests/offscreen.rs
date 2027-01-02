@@ -757,16 +757,10 @@ fn every_brush_leaves_a_visible_mark() {
                 // Move has no stamp either: it is a gesture of its own, as
                 // the application drags it, pressed here and pulled 4 mm.
                 let mut drag = MoveStroke::new();
-                drag.begin(
-                    brush_scratch.settle(&mut volume),
-                    &brush,
-                    at,
-                    Symmetry::OFF,
-                    Vec3::ZERO,
-                );
+                drag.begin(&mut volume, &brush, at, Symmetry::OFF, Vec3::ZERO);
                 for pulled in 1..=4 {
                     let to = at + Vec3::Y * pulled as f32;
-                    drag.drag_to(brush_scratch.settle(&mut volume), to, 1.0);
+                    drag.drag_to(&mut volume, to, 1.0);
                 }
                 drag.end(&mut volume);
                 continue;
@@ -5641,7 +5635,6 @@ fn a_long_smooth_stroke_to_look_at() {
         // By frames of two stamps, as the application lays a stroke of two
         // pointer events a frame.
         let mut scratch = BrushScratch::new();
-        scratch.smooth_by_frames(true);
         let spacing = brush.spacing(VOXEL_SIZE);
         let half_length = 2.0 * brush.radius;
         let steps = (2.0 * half_length / spacing).round() as i32;
@@ -5659,9 +5652,7 @@ fn a_long_smooth_stroke_to_look_at() {
                 let point = towards * out;
                 let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add);
                 brush.apply(&mut volume, &stamp, &mut scratch);
-                if step % 2 == 1 || step == steps {
-                    scratch.finish_frame(&mut volume);
-                }
+                if step % 2 == 1 || step == steps {}
             }
             if [1, 2, 3, 6].contains(&pass) {
                 draw(&format!("{strength}-pass-{pass}"), volume.shape_only());
