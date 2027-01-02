@@ -31,12 +31,12 @@ use crate::volume::{BrickPreview, BrickVerdict, Settled, Volume};
 
 /// The brush a press of the whole-body Smooth is a pass of, in world units:
 /// the Smooth brush as it opens, 3 mm.
-pub const PRESS_BRUSH: f32 = 3.0;
+pub(super) const PRESS_BRUSH: f32 = 3.0;
 
 /// How much of the way a press at `strength` goes: what of it a pass's seven
 /// stamps, a quarter of the radius apart, leave under its middle,
 /// `Π (1 - s fᵢ)`, taken from all of it.
-fn share(strength: f32) -> f32 {
+pub(super) fn share(strength: f32) -> f32 {
     let falloff = FalloffCurve::Smooth;
     let left: f32 =
         (-3_i32..=3).map(|k| 1.0 - strength * falloff.weight(k.abs() as f32 / 4.0)).product();

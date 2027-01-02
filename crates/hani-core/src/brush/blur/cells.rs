@@ -310,8 +310,7 @@ fn gather(volume: &Volume, plan: &Plan, before: bool, over: Option<Over<'_>>, su
 /// planes kept. That is about half the work of blurring the whole grid
 /// three times over. A row along X that holds one value, as most do away
 /// from the surface, is the same sum for every cell of it, and is worked
-/// out once. Each cell is the same sum, in the same order, as the plain
-/// blur makes of it (`the_blur_is_the_plain_blur`).
+/// out once.
 fn passes(
     input: &[f32],
     output: &mut Vec<f32>,

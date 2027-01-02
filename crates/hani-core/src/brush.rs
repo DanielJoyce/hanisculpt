@@ -71,6 +71,8 @@ use crate::volume::Volume;
 pub mod alpha;
 // What Smooth goes toward. See `brush/blur.rs`.
 mod blur;
+#[cfg(test)]
+mod blur_tests;
 // Where a stroke that builds up holds its plane. See `brush/build_up.rs`.
 mod build_up;
 pub mod compound;
