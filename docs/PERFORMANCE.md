@@ -9133,10 +9133,10 @@ out of time, and its last films were right 211 ms after the first picture.
 - **A stroke's go ahead.** They show the shape as it was, where someone is
   looking. Behind what a step of *Pooling* had left, a stroke of twelve stamps was
   right after 782 to 1880 ms at the median, by where on the body it was, and ahead
-  of it after 189 to 288 (the review's measurement, one run each at three places,
-  load average 6 to 7.5, before the rule that follows). After each eight of a
-  stroke's one of the others has its turn, so that strokes without a stop starve
-  none.
+  of it after 158 to 374, about what it takes with nothing else waiting (200 to
+  324; the review's measurement, one run each at three places, load average 3 to
+  7.5). After each eight of a stroke's one of the others has its turn, so that
+  strokes without a stop starve none.
 - **Of the others the oldest go first, and neighbours together.** A brick marked
   anew keeps its turn, so that a slider in motion starves none; of one turn, the
   bricks of a block of 4 x 4 x 4 follow one another, as two side by side share 18

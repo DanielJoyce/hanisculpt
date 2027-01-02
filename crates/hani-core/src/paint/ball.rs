@@ -1634,12 +1634,13 @@ impl Volume {
         };
         let others = waiting.partition_point(|(turn, _)| matches!(turn, Turn::Stroke(_)));
         let others = waiting.split_off(others);
-        let others_wait = !others.is_empty();
         let mut others = others.into_iter().filter(covered);
         let mut strokes = waiting.into_iter().filter(covered);
         let mut ready: Vec<BrickCoord> = Vec::new();
         {
             let mut work = self.relief_cache().work();
+            let others_wait =
+                work.waiting_bricks.values().any(|turn| matches!(turn, Turn::Film(_)));
             while ready.len() < most {
                 let next = if work.strokes_ahead < STROKES_AHEAD {
                     strokes.next().or_else(|| others.next())

@@ -353,25 +353,32 @@ fn a_strokes_films_go_ahead_of_a_sliders() {
 }
 
 /// And strokes that go on and on, each bringing its bricks back before they are
-/// all put right, hold up no other for ever.
+/// all put right, hold up no other for ever: nor do they with a press of paint
+/// between them, which puts all the films under it right at once.
 #[test]
 fn strokes_that_never_stop_starve_no_film() {
     in_background(|| {
-        let (mut volume, of_the_stroke) = a_stroke_among_waiting_films();
-        let others = |volume: &Volume| {
-            let waiting = volume.films_to_put_right();
-            waiting.iter().filter(|coord| !of_the_stroke.contains(coord)).count()
-        };
-        let before = others(&volume);
-        for step in 0..=STROKES_AHEAD {
-            frame(&mut volume);
-            // Clay off and on by turns: the same again would change nothing.
-            stroke_at_the_end(&mut volume, step % 2 == 1);
-            let waiting = volume.films_to_put_right();
-            let back = of_the_stroke.iter().all(|coord| waiting.contains(coord));
-            assert!(back, "stroke {step} brought its bricks back");
+        for presses in [false, true] {
+            let (mut volume, of_the_stroke) = a_stroke_among_waiting_films();
+            let others = |volume: &Volume| {
+                let waiting = volume.films_to_put_right();
+                waiting.iter().filter(|coord| !of_the_stroke.contains(coord)).count()
+            };
+            let before = others(&volume);
+            for step in 0..=STROKES_AHEAD {
+                frame(&mut volume);
+                if presses {
+                    let at = Vec3::new(4.6, 0.1, 0.0);
+                    volume.finish_films_over(&[Region { lo: at - 0.05, hi: at + 0.05 }]);
+                }
+                // Clay off and on by turns: the same again would change nothing.
+                stroke_at_the_end(&mut volume, step % 2 == 1);
+                let waiting = volume.films_to_put_right();
+                let back = of_the_stroke.iter().all(|coord| waiting.contains(coord));
+                assert!(back, "stroke {step} brought its bricks back");
+            }
+            assert!(others(&volume) < before, "with presses {presses}: none had its turn");
         }
-        assert_eq!(others(&volume), before - 1);
     });
 }
 
