@@ -129,7 +129,8 @@ The ball is worked out where it is first read and kept, and worked out
 again near a stroke that changed the shape when it ends. It is worked out
 beside the window: on entering Paint for the whole body, and as it is
 asked. Until it is, a film lies flat and fills its folds as the ball
-arrives, and a drybrush or a sponge stroke is laid a moment late, as it
+arrives (one drawn already stays as it is when *Pooling* or *Pooling reach*
+is moved, until its turn comes), and a drybrush or a sponge stroke is laid a moment late, as it
 would have been at once; the status line says *reading the shape*
 meanwhile. An undo, a save or anything else done while a stroke waits lays
 it first. A model opened, or turned by a quarter, waits for the ball under
