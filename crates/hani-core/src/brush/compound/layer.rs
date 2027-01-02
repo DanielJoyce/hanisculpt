@@ -1417,8 +1417,7 @@ mod tests {
         (off, band)
     }
 
-    /// A layer of a brush that smooths takes a knob under it down, where it
-    /// was one blend toward the six neighbours and took a ninth of it: more
+    /// A layer of a brush that smooths takes a knob under it down: more
     /// of it for more strength, no more of it for being scrubbed, nothing
     /// of it under a mask, and what it leaves is a distance field.
     #[test]
@@ -1432,8 +1431,7 @@ mod tests {
         let smooth = brush(Actions::SMOOTH, radius, 0.33);
         let once = laid_on(knobbed(), &smooth, &stamps, 1);
         let left = rise(&once, top);
-        // Measured: 0.08 voxels, where the six neighbours' blend left 1.78
-        // and a pass with build-up on leaves 0.56.
+        // Measured: 0.10 voxels, where a pass with build-up on leaves 0.32.
         assert!(left.abs() < 0.3, "a layer of Smooth left {left} voxels of a knob of {knob}");
         let built = built_on(knobbed(), &smooth, &stamps);
         assert!(

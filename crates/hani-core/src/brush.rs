@@ -16,7 +16,7 @@
 //! Three of them blend the value toward a target, which is inherently stable
 //! because the target is itself a legal distance:
 //!
-//! - Smooth blends toward the average of the neighbouring values.
+//! - Smooth blends toward a blur of the field (`brush/blur.rs`).
 //! - Flatten blends toward the tangent plane under the cursor.
 //! - Clay blends toward a plane held slightly outside the surface, kept to the
 //!   direction that adds material, which is how clay is actually built up.

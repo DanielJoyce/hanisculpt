@@ -58,8 +58,8 @@ impl Brush {
     /// Whether this brush reads the field anywhere other than the voxel it is
     /// writing, and therefore needs a snapshot taken before the edit.
     ///
-    /// Three of the seven do: draw and pinch resample through
-    /// [`FieldRegion::sample`], and smooth averages its neighbours. The rest
+    /// Two of the seven do: draw and pinch resample through
+    /// [`FieldRegion::sample`]. Smooth reads its blur, and the rest
     /// compute a new value from the old one and a plane, and never look at the
     /// copy at all.
     ///
@@ -77,10 +77,11 @@ impl Brush {
     /// [`FieldRegion::sample`]: crate::region::FieldRegion::sample
     fn reads_the_field(&self) -> bool {
         match self.kind {
-            BrushKind::Draw | BrushKind::Pinch | BrushKind::Smooth => true,
+            BrushKind::Draw | BrushKind::Pinch => true,
             // Move and Paint never reach this path: Move is a gesture of its
             // own (`MoveStroke`), and Paint has no field work.
             BrushKind::Clay
+            | BrushKind::Smooth
             | BrushKind::Flatten
             | BrushKind::Inflate
             | BrushKind::Move
@@ -108,8 +109,8 @@ impl Brush {
     /// out its own boxes, and the cap on its drag is what lets the box it reads
     /// and the box it writes be the same one.
     ///
-    /// The value brushes read only the voxel they write, or its immediate
-    /// neighbours, which the snapshot's padding already covers.
+    /// The value brushes read only the voxel they write, and Smooth its blur
+    /// (`brush/blur.rs`), which reads the field before the edit begins.
     ///
     /// [`MoveStroke`]: super::MoveStroke
     fn read_reach(&self, voxel_size: f32, gain: f32, displacement: f32) -> f32 {
@@ -158,8 +159,7 @@ impl Brush {
             // weight and wherever it reads from, provided everything it can
             // read is covered by the halo -- which is what `apply` declares.
             BrushKind::Draw | BrushKind::Pinch | BrushKind::Move => true,
-            // The mean of six equal values is that value, so the blend has
-            // nothing to blend toward.
+            // Where the blur is past that end too, which `Stamped` asks of it.
             BrushKind::Smooth => true,
             // Writes nothing to the field anywhere, so it leaves every constant
             // alone. Never asked: `stamp` returns before the planner runs.
@@ -279,9 +279,7 @@ impl Brush {
         // resampling from further away widens both together.
         let read_voxels = (self.read_reach(voxel_size, gain, displacement) / voxel_size).ceil()
             as i32
-            // The trilinear tap lands one voxel past wherever the warp reads,
-            // and the value brushes that warp nothing still read their six
-            // axis neighbours.
+            // The trilinear tap lands one voxel past wherever the warp reads.
             + 1;
         // Which bricks of the box can change at all. See `brush/skip.rs`.
         let verdict = Stamped {

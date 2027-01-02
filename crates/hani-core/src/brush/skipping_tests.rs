@@ -867,7 +867,9 @@ fn full_freedom_admits_the_target_to_the_bit() {
 /// untouched fixture and the unmasked stamp -- which is true of a result
 /// that is 99% of the way to the unmasked one. This asserts the fraction.
 ///
-/// Smooth has a bump on the ball to take away.
+/// Smooth has a bump on the ball to take away. It goes toward a blur that may
+/// be past the end of the band, where the unmasked stamp stops, so a voxel the
+/// unmasked stamp leaves at an end does not say where half of it is.
 #[test]
 fn a_half_masked_stroke_moves_a_voxel_half_way() {
     // A byte of 127 out of 255 leaves `1.0 - 127/255` of the stroke.
@@ -918,7 +920,8 @@ fn a_half_masked_stroke_moves_a_voxel_half_way() {
                         let full = unmasked.sample_voxel(cell);
                         // Only voxels the stroke actually moved can say
                         // anything about what a fraction of it does.
-                        if (full - was).abs() < 0.05 {
+                        let past = kind == BrushKind::Smooth && full.abs() > OUTSIDE - 1.0e-3;
+                        if (full - was).abs() < 0.05 || past {
                             continue;
                         }
                         moved += 1;
@@ -935,7 +938,7 @@ fn a_half_masked_stroke_moves_a_voxel_half_way() {
 
             assert!(moved > 100, "{kind} {direction:?} moved only {moved} voxels unmasked");
             assert!(
-                worst < if kind == BrushKind::Smooth { 0.2 } else { 1.0e-3 },
+                worst < 1.0e-3,
                 "{kind} {direction:?}: a half protected voxel is {worst} away from what \
                  half the stroke may leave, worst at {worst_at:?}"
             );

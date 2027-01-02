@@ -676,7 +676,7 @@ impl Hani {
     /// **Shift smooths at the Smooth brush's own strength**, whatever brush
     /// is in hand, at the radius of the brush in hand. It took the strength
     /// of the brush in hand at first, and over Draw's 0.15 a Shift stroke was
-    /// a smooth too gentle to reach past the six neighbours; the maintainer
+    /// a smooth too gentle to see; the maintainer
     /// said of it "smooth doesn't seem strong enough", and Shift is how
     /// Smooth is mostly used. The strength is set by choosing Smooth and
     /// setting it there; Draw's own is left alone.

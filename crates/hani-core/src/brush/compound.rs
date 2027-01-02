@@ -955,7 +955,7 @@ mod tests {
     /// A ball big enough to have solid interior under the brush and far
     /// enough from the origin to straddle brick boundaries on every axis.
     ///
-    /// A ball and not a slab: a slab's field is linear, so smooth's average
+    /// A ball and not a slab: a slab's field is linear, so smooth's blur
     /// and flatten's plane hand every voxel its own value back, and two
     /// wrong implementations of either would agree with each other.
     fn ball() -> Volume {

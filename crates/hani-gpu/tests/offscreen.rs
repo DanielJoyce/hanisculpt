@@ -5608,8 +5608,8 @@ fn a_hani_file_to_look_at() {
 /// and so on. An instrument, not a claim: a smooth takes the sharpest
 /// edges first, and what to look for is any edge the knobs did not have, a
 /// ring where a knob met the ball, a dimple on a knob's top, or ridges a
-/// cell apart across the stroke. A bare ball is no use for this: the wider
-/// smoothing leaves a ball much rounder than its reach as it is.
+/// cell apart across the stroke. A bare ball is no use for this: a blur
+/// leaves a ball much rounder than it is wide as it is.
 #[test]
 #[ignore = "a picture to look at, run by hand with HANI_DUMP_FRAMES set"]
 fn a_long_smooth_stroke_to_look_at() {
