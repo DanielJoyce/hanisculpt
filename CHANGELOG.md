@@ -40,7 +40,7 @@ Work that used to stop the window goes on beside you, painted models are much qu
 
 **Better**
 
-- *Smooth* is a plain blur now: much faster, with no stall at the first touch, and stronger at every setting. Use a small brush on a thin wall or horn, which a large one wears away quickly.
+- *Smooth* is a plain blur now: much faster, with no stall at the first touch, and the brush does more at every strength. Use a small brush on a thin wall or horn, which a large one wears away quickly.
 - Washes, glazes and contrasts come right sooner after a model is opened and after a stroke, and their sliders no longer hold the window.
 - On a large painted model a frame of a *Draw* stroke takes about a quarter of the time it did, or less.
 - An export, a split, a ring cut, a long cable and a large insert no longer hold the window still on the desktop, and can be stopped.
@@ -62,7 +62,7 @@ Work that used to stop the window goes on beside you, painted models are much qu
 The Smooth brush works as a blur does in a painting program: the brush's size
 says how far it looks, the strength how much each stamp does. The first touch
 no longer stalls, and a pass takes away more at every strength. Shift, *Smooth*
-at the foot of RESHAPE, and a brush with some *Smooth* in it all do the same. A
+at the foot of RESHAPE, and a brush with some *Smooth* in it use the same blur. A
 thin wall or horn under a large brush wears away quickly: use a small one there.
 
 ### Fixed: washes, glazes and contrasts come right sooner, and their sliders do not hold the window
@@ -455,7 +455,7 @@ half at a middling one. Other brushes set to *One layer* gain less: a Draw takes
 a gathering brush about two thirds, and one that smooths as well two thirds at the largest
 size and four fifths at a middling one. The first stamp of a row takes a little over half as
 long, and the mask's largest brush is up to a fifth quicker. What they leave on the model is
-the same.
+the same, but for the change to *Smooth* above.
 
 ### Added: each tool is as you left it at the next start
 
