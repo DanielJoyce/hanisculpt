@@ -46,6 +46,7 @@
 use contracts::debug_requires;
 use glam::Vec3;
 
+use super::blur::Blur;
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::mask::PROTECTED;
 use crate::volume::{BrickPreview, BrickVerdict, Settled};
@@ -90,7 +91,7 @@ pub(super) struct Plane {
 
 /// What one stamp's verdict on a brick is made from.
 #[derive(Clone, Copy)]
-pub(super) struct Stamped {
+pub(super) struct Stamped<'a> {
     /// [`Skipping::Off`] takes every brick whole: what the skipping is held
     /// to by its tests.
     pub skipping: Skipping,
@@ -103,11 +104,14 @@ pub(super) struct Stamped {
     pub alone: Alone,
     /// See [`Plane`].
     pub plane: Option<Plane>,
+    /// What a brush that smooths goes toward: it leaves an end of the band
+    /// alone only where the blur is past that end too.
+    pub blur: Option<&'a Blur<'a>>,
     /// Whether it is a stamp of a layer.
     pub layer: bool,
 }
 
-impl Stamped {
+impl Stamped<'_> {
     /// The verdict on one brick: see the module documentation.
     #[debug_requires(self.voxel_size > 0.0, "a voxel has a size")]
     pub fn of(&self, preview: &BrickPreview) -> BrickVerdict {
@@ -128,6 +132,11 @@ impl Stamped {
         let [one, other] = self.ends;
         if off(one).min(off(other)) >= self.reach {
             return BrickVerdict::Skip;
+        }
+        if let (Some(value), Some(blur)) = (preview.uniform, self.blur)
+            && !blur.past(value, preview.lo, preview.hi)
+        {
+            return BrickVerdict::Whole;
         }
         match preview.uniform {
             Some(value) if self.alone.leaves(value) => BrickVerdict::OnlyNearDifferentNeighbours,
@@ -170,7 +179,11 @@ impl Stamped {
             let [one, other] = self.ends;
             return Settled::NONE.inside_ball((one + other) * 0.5, self.reach);
         }
-        Settled::ends(self.alone.inside, self.alone.outside).inside_ball(self.ends[0], self.reach)
+        // Of a brush that smooths the blur says it, a run of voxels at a time
+        // (`runs.rs`).
+        let of = |end: bool| end && self.blur.is_none();
+        Settled::ends(of(self.alone.inside), of(self.alone.outside))
+            .inside_ball(self.ends[0], self.reach)
     }
 }
 
@@ -244,7 +257,7 @@ mod tests {
 
     /// A stamp in the middle of [`brick`], reaching past every side of it,
     /// that leaves the inside alone.
-    fn stamp() -> Stamped {
+    fn stamp() -> Stamped<'static> {
         let middle = Vec3::splat(15.5);
         Stamped {
             skipping: Skipping::On,
@@ -253,6 +266,7 @@ mod tests {
             reach: 40.0,
             alone: Alone { inside: true, outside: false },
             plane: None,
+            blur: None,
             layer: false,
         }
     }

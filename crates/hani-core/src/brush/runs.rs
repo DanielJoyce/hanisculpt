@@ -50,7 +50,7 @@ use super::compound::{Actions, Slope};
 #[cfg(target_arch = "x86_64")]
 use super::compound::{Shape, Side};
 #[cfg(target_arch = "x86_64")]
-use crate::brick::{INSIDE, OUTSIDE};
+use crate::brick::{BRICK_DIM, INSIDE, OUTSIDE};
 use crate::region::FieldRegion;
 use crate::volume::VoxelEdit;
 
@@ -102,9 +102,8 @@ pub(super) struct Kernel<'a> {
     pub along: Option<Vec3>,
     pub plane_point: Vec3,
     pub region: &'a FieldRegion,
-    /// A smooth that reaches further than its six neighbours: its write in
-    /// place of the blend toward them. See `brush/reach.rs`.
-    pub further: Option<&'a super::reach::Further<'a>>,
+    /// What a smooth goes toward. See `brush/blur.rs`.
+    pub blur: Option<&'a super::blur::Blur<'a>>,
 }
 
 #[cfg(test)]
@@ -143,8 +142,7 @@ impl Kernel<'_> {
         let actions = self.actions;
         let (pushes, pinches, gathers) =
             (actions.push != 0.0, actions.pinch != 0.0, actions.gather != 0.0);
-        let (inflates, smooths, levels) =
-            (actions.inflate != 0.0, actions.smooth != 0.0, actions.level != 0.0);
+        let (inflates, levels) = (actions.inflate != 0.0, actions.level != 0.0);
         let adds = matches!(self.direction, BrushDirection::Add);
         let outward = self.direction.outward_sign();
         let field_sign = self.direction.field_sign();
@@ -159,6 +157,13 @@ impl Kernel<'_> {
         let (squared_y, squared_z) = (offset_y * offset_y, offset_z * offset_z);
         let copy = Source::of(self.region);
         let mut changed = false;
+        // `blur.at(voxel)`, of the whole run at once.
+        let mut blurred = [0.0_f32; BRICK_DIM];
+        let blurred = self.blur.map(|blur| {
+            blur.run(first, &mut blurred[..count]);
+            &blurred[..count]
+        });
+        let only_smooths = actions.only_smooths();
 
         // SAFETY: every intrinsic here is SSE2, which is part of x86-64.
         // What is loaded and stored through a pointer is four floats of a
@@ -199,6 +204,20 @@ impl Kernel<'_> {
             };
 
             for (four, values) in fours.iter_mut().enumerate() {
+                // A voxel past the band whose blur is past it on the same side
+                // keeps what it holds: most of what a large brush is over.
+                if let Some(blurred) = blurred
+                    && only_smooths
+                {
+                    let held = _mm_loadu_ps(values.as_ptr());
+                    let to = _mm_loadu_ps(blurred[four * 4..four * 4 + 4].as_ptr());
+                    let (low, high) = (_mm_set1_ps(INSIDE), _mm_set1_ps(OUTSIDE));
+                    let in_it = _mm_and_ps(_mm_cmple_ps(held, low), _mm_cmple_ps(to, low));
+                    let out_of_it = _mm_and_ps(_mm_cmpge_ps(held, high), _mm_cmpge_ps(to, high));
+                    if _mm_movemask_ps(_mm_or_ps(in_it, out_of_it)) == 0b1111 {
+                        continue;
+                    }
+                }
                 let x = first.x + (four * 4) as i32;
                 let position = [
                     _mm_mul_ps(_mm_cvtepi32_ps(_mm_setr_epi32(x, x + 1, x + 2, x + 3)), size),
@@ -460,52 +479,12 @@ impl Kernel<'_> {
                 }
 
                 // The smoothing, last, as the closure has it.
-                // A smooth that reaches further: `held =
-                // further.write(region, voxel, value, held, patterned *
-                // actions.smooth, free)`, a voxel at a time, for the voxels
-                // that move. Its reads are wherever each voxel's surface is.
-                if smooths && let Some(further) = self.further {
-                    let share = _mm_mul_ps(patterned, _mm_set1_ps(actions.smooth));
-                    let here = IVec3::new(x, first.y, first.z);
-                    held = match copy.six(here) {
-                        // `held = further.write(region, voxel, value, held,
-                        // patterned * actions.smooth, free)`, four at a time.
-                        Some(six) => further.write_four(six, here, old, held, share, free, moved),
-                        // At the rim of the copy, a voxel at a time.
-                        None => {
-                            let (mut olds, mut helds, mut shares) =
-                                ([0.0_f32; 4], [0.0_f32; 4], [0.0_f32; 4]);
-                            _mm_storeu_ps(olds.as_mut_ptr(), old);
-                            _mm_storeu_ps(helds.as_mut_ptr(), held);
-                            _mm_storeu_ps(shares.as_mut_ptr(), share);
-                            for lane in 0..4 {
-                                if moved & (1 << lane) != 0 {
-                                    helds[lane] = further.write(
-                                        self.region,
-                                        IVec3::new(x + lane as i32, first.y, first.z),
-                                        olds[lane],
-                                        helds[lane],
-                                        shares[lane],
-                                        free,
-                                    );
-                                }
-                            }
-                            _mm_loadu_ps(helds.as_ptr())
-                        }
-                    };
-                }
-                // `average = region.neighbour_average(voxel)`, and
-                // `held += (average - held) * (weight * actions.smooth)`.
-                else if smooths {
-                    let average =
-                        copy.neighbours(self.region, IVec3::new(x, first.y, first.z), moved);
-                    held = _mm_add_ps(
-                        held,
-                        _mm_mul_ps(
-                            _mm_sub_ps(average, held),
-                            _mm_mul_ps(weight, _mm_set1_ps(actions.smooth)),
-                        ),
-                    );
+                // `held = toward(held, blur.at(voxel), weight *
+                // actions.smooth)`.
+                if let Some(blurred) = blurred {
+                    let blurred = _mm_loadu_ps(blurred[four * 4..four * 4 + 4].as_ptr());
+                    let share = _mm_mul_ps(weight, _mm_set1_ps(actions.smooth));
+                    held = _mm_add_ps(held, _mm_mul_ps(_mm_sub_ps(blurred, held), share));
                 }
 
                 // The clamp and the comparison the loop makes of whatever

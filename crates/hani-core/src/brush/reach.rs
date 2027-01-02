@@ -203,7 +203,7 @@ const FLAT: f32 = 1.0e-3;
 /// slowest core, and on a loaded machine one of them is late. A stamp's
 /// grid, a few tens of thousands of cells, stays on one core; a piece of a
 /// body smoothed all over is larger and goes across them.
-const PARALLEL_CELLS: usize = 1 << 17;
+pub(super) const PARALLEL_CELLS: usize = 1 << 17;
 
 /// Voxels a copy reads from the field for its cells' means, past which the
 /// reading is shared out across the cores, in one pass: a brush of 128
@@ -232,14 +232,14 @@ const AHEAD: f32 = 4.0;
 #[derive(Debug, Default)]
 pub(crate) struct ReachScratch {
     /// The mean of the field over each cell.
-    means: Vec<f32>,
+    pub(super) means: Vec<f32>,
     /// The blur of the copy last made. The kept copy's ways are worked out
     /// from it after the copy is made ([`ReachScratch::find_ways`]), and
     /// always before the next is blurred.
-    blurred: Vec<f32>,
+    pub(super) blurred: Vec<f32>,
     /// What a pass along one axis of the blur is made in; after the blur,
     /// how far each cell is from the blurred surface ([`way::distances`]).
-    spare: Vec<f32>,
+    pub(super) spare: Vec<f32>,
     /// The blur and its gradient, per cell, over the cells read.
     packed: Vec<Cell>,
     /// Which way the blurred surface lies from each of those cells, where
@@ -1192,7 +1192,7 @@ fn copy_for(
         scratch.next = None;
         let serves = ahead_of(need_lo, need_hi, travel, extent);
         let anchor = here.round().as_ivec3();
-        let plan = Plan::new(anchor, serves.0, serves.1, sigma);
+        let plan = Plan::new(anchor, serves.0, serves.1, sigma, 3);
         let shape = made(volume, &plan, false, None, ways, scratch);
         scratch.kept = Some(Kept {
             body,
@@ -1259,7 +1259,7 @@ fn make_next(
         let shift = (travel * stamps).round().as_ivec3();
         let serves = ahead_of(need_lo + shift, need_hi + shift, travel, extent);
         let anchor = (here + travel * stamps).round().as_ivec3();
-        let plan = Plan::new(anchor, serves.0, serves.1, sigma);
+        let plan = Plan::new(anchor, serves.0, serves.1, sigma, 3);
         scratch.means.clear();
         scratch.means.resize(plan.count, 0.0);
         scratch.next = Some(Next {
@@ -1311,20 +1311,26 @@ fn make_next(
 
 /// The grid and the kernel of a copy, worked out before any of it is read.
 #[derive(Debug)]
-struct Plan {
-    step: i32,
+pub(super) struct Plan {
+    pub step: i32,
     every: i32,
-    kernel: Vec<f32>,
-    reach: i32,
-    dims: IVec3,
-    base: IVec3,
-    count: usize,
+    pub kernel: Vec<f32>,
+    pub reach: i32,
+    pub dims: IVec3,
+    pub base: IVec3,
+    pub count: usize,
 }
 
 impl Plan {
     /// The copy round the voxel box `need_lo` to `need_hi`, reaching `sigma`
     /// voxels, on a grid anchored at `anchor`: see [`smoothed`].
-    fn new(anchor: IVec3, need_lo: IVec3, need_hi: IVec3, sigma: f32) -> Plan {
+    pub fn new(
+        anchor: IVec3,
+        need_lo: IVec3,
+        need_hi: IVec3,
+        sigma: f32,
+        round: i32,
+    ) -> Plan {
         // The cell, and the Gaussian's width in cells. Never a cell of one
         // voxel: a grid as fine as the field, round a brush of a dozen
         // voxels, was 140,000 cells, forty times the stamp it served
@@ -1332,13 +1338,10 @@ impl Plan {
         // that it is only coming in.
         let step = ((sigma / CELLS_ACROSS).round() as i32).max(2);
         // Every row of a cell's voxels is read for a small cell, and for a
-        // large one every second or fourth along Y and Z: see `gather`.
-        let every = match step {
-            0..=3 => 1,
-            4..=7 => 2,
-            _ => 4,
-        };
-        let step = (step / every) * every;
+        // large one the middle one of every three along Y and Z: see
+        // `gather`.
+        let (step, every) =
+            if step < 5 { (step.min(3), 1) } else { ((step + 1) / 3 * 3, 3) };
         let kernel = gaussian(sigma / step as f32);
         let reach = (kernel.len() / 2) as i32;
         // The cells read: the box's, with one more each side for the reads
@@ -1351,7 +1354,7 @@ impl Plan {
                 (voxel.z - anchor.z).div_euclid(step),
             )
         };
-        let margin = 1 + 2 + reach;
+        let margin = round + reach;
         let low = cell_of(need_lo) - IVec3::splat(margin);
         let high = cell_of(need_hi) + IVec3::splat(margin);
         let dims = high - low + IVec3::ONE;
@@ -1406,7 +1409,7 @@ pub(crate) fn smoothed_over<'s>(
     over: Option<Over<'_>>,
     scratch: &'s mut ReachScratch,
 ) -> Smoothed<'s> {
-    let plan = Plan::new(anchor, need_lo, need_hi, sigma);
+    let plan = Plan::new(anchor, need_lo, need_hi, sigma, 3);
     let shape = made(volume, &plan, before, over, false, scratch);
     shape.over(&scratch.packed, &[])
 }
@@ -1446,7 +1449,7 @@ fn finish(
     packed: &mut Vec<Cell>,
     solid: Option<&mut Vec<bool>>,
 ) -> Shape {
-    let Plan { step, every, ref kernel, reach, dims, base, count } = *plan;
+    let Plan { step, ref kernel, reach, dims, base, count, .. } = *plan;
     let parallel = count >= PARALLEL_CELLS;
     blur(&means[..count], blurred, dims, kernel, spare, reach, parallel);
 
@@ -1499,13 +1502,13 @@ fn finish(
         }
         None => Ways::NotAsked,
     };
-    let (step_f, every_f) = (step as f32, every as f32);
+    let step_f = step as f32;
     let inner_base = base + IVec3::splat(skip as i32 * step);
     Shape {
         // The middle of the voxels read of a cell: of all of them along X,
         // and of the rows read along Y and Z.
         origin: inner_base.as_vec3()
-            + Vec3::new((step_f - 1.0) * 0.5, (step_f - every_f) * 0.5, (step_f - every_f) * 0.5),
+            + Vec3::splat((step_f - 1.0) * 0.5),
         inverse_step: 1.0 / step_f,
         dims: inner,
         ways,
@@ -1600,8 +1603,8 @@ fn rows_into(span: &Span, slab: &mut [f32], add: impl Fn(usize, &mut [f32; BRICK
         let y0 = (base.y + cy * step).max(from.y);
         let y1 = (base.y + cy * step + step - 1).min(to.y);
         let mut rows = [0.0_f32; BRICK_DIM];
-        let z_first = from.z + (base.z - from.z).rem_euclid(every);
-        let y_first = y0 + (base.y - y0).rem_euclid(every);
+        let z_first = from.z + (base.z + every / 2 - from.z).rem_euclid(every);
+        let y_first = y0 + (base.y + every / 2 - y0).rem_euclid(every);
         for z in (z_first..=to.z).step_by(every as usize) {
             for y in (y_first..=y1).step_by(every as usize) {
                 let start = brick_index(0, (y - origin.y) as usize, (z - origin.z) as usize);
@@ -1634,7 +1637,7 @@ fn rows_into(span: &Span, slab: &mut [f32], add: impl Fn(usize, &mut [f32; BRICK
 /// once a voxel, and a brick that holds one value is not read at all. A
 /// slab of cells at a time, across the cores when there are enough: the
 /// slabs hold disjoint voxels.
-fn gather(
+pub(super) fn gather(
     volume: &Volume,
     plan: &Plan,
     before: bool,
@@ -1658,7 +1661,7 @@ fn gather(
         if hi < lo {
             return 0;
         }
-        let first = lo + (from - lo).rem_euclid(every);
+        let first = lo + (from + every / 2 - lo).rem_euclid(every);
         if first > hi { 0 } else { (hi - first) / every + 1 }
     };
     let box_lo = base;
@@ -1776,7 +1779,7 @@ fn gather(
 /// from the surface, is the same sum for every cell of it, and is worked
 /// out once. Each cell is the same sum, in the same order, as the plain
 /// blur makes of it (`the_blur_is_the_plain_blur`).
-fn blur(
+pub(super) fn blur(
     input: &[f32],
     output: &mut Vec<f32>,
     dims: IVec3,

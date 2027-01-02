@@ -59,7 +59,6 @@ mod layer;
 pub use layer::{LAYER_DEPTH, LAYER_STAMPS, Layer, MOST_OFFSET_VOXELS};
 
 use super::alpha::Alpha;
-use super::reach::{Further, Touch};
 use super::skip::{Alone, Plane, Skipping, Stamped};
 use super::{
     BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, FalloffCurve, Flip, MAX_STAMP_VOXELS,
@@ -638,8 +637,7 @@ impl Compound {
         // A brush that does nothing but smooth is Smooth, and its stamps are
         // kept as Smooth's are. Any other has a frame's kept stamps' wider
         // move made first. See `brush/reach/frame.rs`.
-        let only_smooths = SMOOTHS && actions.only_smooths();
-        scratch.begin_stamp(volume, stamp, only_smooths);
+        scratch.begin_stamp(volume, stamp, false);
 
         let voxel_size = volume.voxel_size();
         let radius = self.radius;
@@ -653,7 +651,7 @@ impl Compound {
         // What each action needs of the stamp. The two that read the field
         // from somewhere else, and the one that reads its neighbours, need a
         // copy of it; the other two write from the voxel's own value.
-        let reads = WARPS || SMOOTHS;
+        let reads = WARPS;
         // Which way the stroke is going, laid into the surface: what a
         // gather draws toward the line of. Nothing for a stamp that has
         // not travelled.
@@ -701,28 +699,12 @@ impl Compound {
         // far as its size says, and lays its amount of smoothing of it: kept
         // for its frame's end where that is all it does, and in the stamp
         // where it does more. See `brush/reach.rs`.
-        let copies = &mut scratch.reach;
-        let (further, kept) = if only_smooths {
-            copies.defer(
-                volume,
-                Touch {
-                    centre,
-                    radius,
-                    gain: gain * actions.smooth,
-                    most: displacement,
-                    slope,
-                    pattern,
-                    tip: tip.map(|image| Tip { frame, image: Arc::new(image.clone()) }),
-                },
-            );
-            (None, Some(copies))
-        } else if SMOOTHS {
-            let amount = gain * actions.smooth;
-            (Further::of(volume, centre, radius, amount, displacement, copies), None)
-        } else {
-            (None, None)
-        };
-        let further = further.as_ref();
+        let blur = SMOOTHS.then(|| {
+            let anchor = (centre / voxel_size).floor().as_ivec3();
+            let radius = radius / voxel_size;
+            super::blur::blurred(volume, anchor, (lo, hi), radius, false, &mut scratch.reach)
+        });
+        let blur = blur.as_ref();
         let read_voxels = (reach / voxel_size).ceil() as i32 + 1;
 
         // Which bricks of the box can change at all. Each action's own
@@ -737,6 +719,7 @@ impl Compound {
             reach: radius,
             alone: actions.alone(direction),
             plane: actions.only_levels().then_some(Plane { point: plane_point, normal }),
+            blur,
             layer: false,
         };
         let decide = |preview: &BrickPreview| verdict.of(preview);
@@ -772,7 +755,7 @@ impl Compound {
                 along,
                 plane_point,
                 region,
-                further,
+                blur,
             },
         );
 
@@ -899,39 +882,14 @@ impl Compound {
                 // operations." It came before the blend toward the plane
                 // until then.
                 if SMOOTHS {
-                    match &further {
-                        // Reaching further, the mask let in after the
-                        // band's clamp. See `brush/reach.rs`.
-                        Some(further) => {
-                            held = further.write(
-                                region,
-                                voxel,
-                                value,
-                                held,
-                                patterned * actions.smooth,
-                                free,
-                            );
-                        }
-                        None => {
-                            let average = region.neighbour_average(voxel);
-                            held += (average - held) * (weight * actions.smooth);
-                        }
+                    if let Some(blur) = blur {
+                        held = super::blur::toward(held, blur.at(voxel), weight * actions.smooth);
                     }
                 }
                 held
             },
         };
-        match kept {
-            Some(copies) => copies.beside_the_ways(|| volume.write_planned(planned, settled, edit)),
-            None => volume.write_planned(planned, settled, edit),
-        }
-        // The kept copy may serve the next stamp, if the stamp did nothing
-        // but smooth toward it. See `brush/reach.rs`. A stamp that also
-        // moved the field another way left it behind the field: a brush that
-        // smoothed and inflated, served its copy, smoothed toward the form
-        // before the inflate, by up to 0.66 voxels against a fresh scratch's
-        // (issue 272, `reach/door_tests.rs`).
-        scratch.end_stamp(volume, only_smooths);
+        volume.write_planned(planned, settled, edit);
     }
 }
 

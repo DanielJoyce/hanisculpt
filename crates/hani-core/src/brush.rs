@@ -68,6 +68,7 @@ use crate::region::FieldRegion;
 use crate::volume::Volume;
 
 pub mod alpha;
+pub(crate) mod blur;
 // Where a stroke that builds up holds its plane. See `brush/build_up.rs`.
 mod build_up;
 pub mod compound;

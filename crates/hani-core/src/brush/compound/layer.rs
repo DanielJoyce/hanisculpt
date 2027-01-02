@@ -783,6 +783,7 @@ impl Compound {
             reach: within + stepped * 0.5,
             alone: actions.alone(direction),
             plane: None,
+            blur: None,
             layer: true,
         };
         let decide = |preview: &BrickPreview| verdict.of(preview);

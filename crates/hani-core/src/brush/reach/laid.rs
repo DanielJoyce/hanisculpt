@@ -110,7 +110,7 @@ pub fn laid_reach(radius_voxels: f32) -> f32 {
 /// of cells either way; and one cell more for where a cell's middle is
 /// taken to be when not all of its rows are read.
 pub(crate) fn laid_margin(radius_voxels: f32) -> i32 {
-    let plan = Plan::new(IVec3::ZERO, IVec3::ZERO, IVec3::ZERO, laid_reach(radius_voxels));
+    let plan = Plan::new(IVec3::ZERO, IVec3::ZERO, IVec3::ZERO, laid_reach(radius_voxels), 3);
     (plan.reach + 3) * plan.step
 }
 
@@ -158,7 +158,7 @@ impl LaidScratch {
         need: (IVec3, IVec3),
     ) -> Laid<'_> {
         let sigma = laid_reach(radius);
-        let plan = Plan::new(IVec3::ZERO, need.0, need.1, sigma);
+        let plan = Plan::new(IVec3::ZERO, need.0, need.1, sigma, 3);
         if self.back_for != Some(sigma.to_bits()) {
             self.back = Back::of(&plan);
             self.back_for = Some(sigma.to_bits());
