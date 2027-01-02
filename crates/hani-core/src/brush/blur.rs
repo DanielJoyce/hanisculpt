@@ -181,6 +181,7 @@ impl Blur<'_> {
     }
 
     /// The blur at every voxel along X from `first`, into `out`.
+    #[cfg(target_arch = "x86_64")]
     #[inline]
     pub(super) fn run(&self, first: IVec3, out: &mut [f32]) {
         const MOST: usize = crate::brick::BRICK_DIM / 2 + 3;

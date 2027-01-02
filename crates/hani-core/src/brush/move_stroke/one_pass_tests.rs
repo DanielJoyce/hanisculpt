@@ -179,7 +179,6 @@ impl Ways {
         let at = gesture.at;
         for (volume, stroke) in self.volumes.iter_mut().zip(&mut self.strokes) {
             volume.begin_stroke();
-            let volume = volume;
             stroke.begin_shaped(volume, brush, profile, at, symmetry, centre);
         }
         for drag in gesture.first {

@@ -422,7 +422,6 @@ proptest::proptest! {
             let mut volume = ramp_along_x(0.05);
             let mut stroke = MoveStroke::new();
             let lock = |stroke: &mut MoveStroke, volume: &mut Volume, at| {
-                let volume = volume;
                 stroke.begin_shaped(volume, &brush, profile, at, Symmetry::OFF, Vec3::ZERO);
             };
             let mut grab = Vec3::ZERO;

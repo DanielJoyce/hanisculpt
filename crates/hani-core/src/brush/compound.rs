@@ -154,7 +154,7 @@ pub struct Actions {
     /// the brush is narrower and as tall. Negative spreads it from the
     /// line: wider, and as tall. See [`GATHER`].
     pub gather: f32,
-    /// Blend toward the mean of the neighbours, 0..=1.
+    /// Blend toward the blur under the stamp (`brush/blur.rs`), 0..=1.
     pub smooth: f32,
     /// Blend toward the plane, 0..=1.
     pub level: f32,
@@ -226,8 +226,8 @@ impl Actions {
     /// in `direction` (`brush/skip.rs`). A blend toward a plane varies
     /// across a brick, so nothing is said of one. An offset lands back on
     /// the clamp it started at only in the direction the clamp already
-    /// holds. A read of a constant from anywhere, and the mean of six equal
-    /// values, are that constant.
+    /// holds. A read of a constant from anywhere is that
+    /// constant, and of its blur the verdict asks for itself.
     pub(super) fn alone(self, direction: BrushDirection) -> Alone {
         // Which way the offset goes, with the amount's own sign.
         let inflating = match direction {
@@ -240,6 +240,7 @@ impl Actions {
 
     /// Whether these amounts do nothing but smooth, if that: what lets a
     /// run of voxels be passed over where the blur changes nothing (`brush/runs.rs`).
+    #[cfg(target_arch = "x86_64")]
     pub(super) fn only_smooths(self) -> bool {
         // Every field named, so that a new action is asked here.
         let Actions { push, inflate, pinch, gather, smooth: _, level, plane: _, side: _ } = self;
@@ -866,17 +867,15 @@ impl Compound {
                     held = admit(held, kept.clamp(INSIDE, OUTSIDE), free);
                 }
 
-                // Toward the mean of the neighbours, last: of whatever
+                // Toward the blur under the stamp, last: of whatever
                 // the brush's other actions have made of the voxel. Every
                 // brush in this order, at the maintainer's word on
                 // 2026-12-13: "Smooth for every brush should be the last
                 // step. So each brush should follow the same order of
                 // operations." It came before the blend toward the plane
                 // until then.
-                if SMOOTHS {
-                    if let Some(blur) = blur {
-                        held = super::blur::toward(held, blur.at(voxel), weight * actions.smooth);
-                    }
+                if SMOOTHS && let Some(blur) = blur {
+                    held = super::blur::toward(held, blur.at(voxel), weight * actions.smooth);
                 }
                 held
             },
