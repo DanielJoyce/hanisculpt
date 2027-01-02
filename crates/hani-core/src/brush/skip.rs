@@ -31,12 +31,7 @@
 //! since the voxels left out were left out before the brick was covered (issue
 //! 565). Without it a layer that smooths may differ from the oracle by the last
 //! bits of a float: 62 to 306 voxels of one stroke in a hundred, by 4.8e-7 of a
-//! voxel at the most, measured in the review of pull request 863. Smooth by itself
-//! may by more where the size of its dabs changes, by up to 0.12 of a voxel in one
-//! stroke in ten of twelve dabs and two in a thousand of one or two (issue 887):
-//! the blur is made again round the bricks a dab wrote, which are fewer with bricks
-//! left out, and a voxel further off keeps the width of the dab before. Each is
-//! smoothed either way.
+//! voxel at the most, measured in the review of pull request 863.
 //!
 //! Each rule holds for any weight in `0..=1`, so a mask that scales the
 //! weight leaves every one of them true. What a brush leaves alone is asked

@@ -13,8 +13,8 @@
 //! is worked out four at a time, with the operations every x86-64 has. So
 //! is everything an action does with it: where a push, a pinch and a gather
 //! read from, the trilinear read's own arithmetic and the seven blends of
-//! its eight values, the six neighbours a smooth takes the mean of, the
-//! blend toward a plane. Only fetching the eight values of a read is done a
+//! its eight values, the blend toward a plane and toward the blur a smooth
+//! goes to. Only fetching the eight values of a read is done a
 //! voxel at a time: they are wherever each voxel's own weight sends it.
 //!
 //! One kernel, [`Kernel`], for every brush on the field: upstream's six are
@@ -632,91 +632,6 @@ impl<'a> Source<'a> {
                     }
                 }
                 _mm_loadu_ps(new.as_ptr())
-            }
-        }
-    }
-
-    /// The six neighbours of four voxels along X from `first`, in
-    /// `neighbour_average`'s order, where all four are clear of the rim of
-    /// the copy; nothing where they are not.
-    ///
-    /// Safe: SSE2 is part of x86-64, and every load is of a slice that was
-    /// bounds checked, so the `unsafe` is inside and asks nothing of the
-    /// caller.
-    #[inline(always)]
-    fn six(&self, first: IVec3) -> Option<[std::arch::x86_64::__m128; 6]> {
-        use std::arch::x86_64::*;
-        let local = [first.x - self.low[0], first.y - self.low[1], first.z - self.low[2]];
-        let clear = local[0] > 0
-            && local[0] + 4 < self.size[0]
-            && local[1] > 0
-            && local[1] + 1 < self.size[1]
-            && local[2] > 0
-            && local[2] + 1 < self.size[2];
-        if !clear {
-            return None;
-        }
-        let (row, plane) = (self.row, self.plane);
-        let index = local[0] as usize + local[1] as usize * row + local[2] as usize * plane;
-        // SAFETY: SSE2 is part of x86-64, and the slice was bounds checked.
-        let four = |from: usize| unsafe { _mm_loadu_ps(self.field[from..from + 4].as_ptr()) };
-        Some([
-            four(index + 1),
-            four(index - 1),
-            four(index + row),
-            four(index - row),
-            four(index + plane),
-            four(index - plane),
-        ])
-    }
-
-    /// `region.neighbour_average(voxel)` for four voxels along X from
-    /// `first`, those whose bit is set in `lanes`. What comes back for the
-    /// others is not to be used.
-    ///
-    /// # Safety
-    ///
-    /// None of its own: SSE2 is part of x86-64, and every load is of a slice
-    /// that was bounds checked.
-    #[inline(always)]
-    unsafe fn neighbours(
-        &self,
-        region: &FieldRegion,
-        first: IVec3,
-        lanes: i32,
-    ) -> std::arch::x86_64::__m128 {
-        use std::arch::x86_64::*;
-        let local = [first.x - self.low[0], first.y - self.low[1], first.z - self.low[2]];
-        // Away from the rim, for all four: `neighbour_average`'s own
-        // question, asked of the first of them and the last.
-        let clear = local[0] > 0
-            && local[0] + 4 < self.size[0]
-            && local[1] > 0
-            && local[1] + 1 < self.size[1]
-            && local[2] > 0
-            && local[2] + 1 < self.size[2];
-        // SAFETY: as the function's own note says.
-        unsafe {
-            if clear {
-                let (row, plane) = (self.row, self.plane);
-                let index = local[0] as usize + local[1] as usize * row + local[2] as usize * plane;
-                let four = |from: usize| _mm_loadu_ps(self.field[from..from + 4].as_ptr());
-                // In its order: the two along x, the two along y, the two
-                // along z, each added to what came before.
-                let sum = _mm_add_ps(four(index + 1), four(index - 1));
-                let sum = _mm_add_ps(sum, four(index + row));
-                let sum = _mm_add_ps(sum, four(index - row));
-                let sum = _mm_add_ps(sum, four(index + plane));
-                let sum = _mm_add_ps(sum, four(index - plane));
-                _mm_div_ps(sum, _mm_set1_ps(6.0))
-            } else {
-                let mut average = [0.0f32; 4];
-                for (lane, average) in average.iter_mut().enumerate() {
-                    if lanes >> lane & 1 != 0 {
-                        *average = region.neighbour_average(first + IVec3::X * lane as i32);
-                    }
-                }
-                _mm_loadu_ps(average.as_ptr())
             }
         }
     }

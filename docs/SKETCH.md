@@ -743,12 +743,6 @@ As built (`app/sketch_stroke.rs`):
   sculpt brush, the brush turned over with Ctrl, the paint brush, a
   mirror, a masked patch and a row of a picture stamped, at whatever rate
   the drawn stroke's frames come; and it is one undo entry.
-- Smooth is the exception, Shift's and the Smooth brush alike. It makes
-  its wider move once a frame, so it follows how many moves a frame
-  brings. A sketched Smooth makes it once for each group of four moves,
-  however many groups a frame of the screen lays, so it is to the byte a
-  drawn one of four moves a frame, on every machine (issue 414; until
-  then it was made once for 64).
 - While it is laid the status line says *laying the stroke*. What reads
   or changes the body, the brush or the view, a turn of the wheel too,
   lays the rest first: undo then takes the whole stroke back, and a save, a

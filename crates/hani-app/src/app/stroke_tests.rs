@@ -341,15 +341,10 @@ fn holding_shift_sculpts_with_smooth_without_changing_the_selection() {
 
 /// Shift held, a pen's button set to Smooth held, and the Smooth brush in
 /// hand are one smoothing: the same strokes leave the same field to the bit.
-/// At a strength and a size where the Smooth stamp reaches further than its
-/// six neighbours (`hani_core::brush::reach`), so that the wider smoothing
-/// is what is compared and not only the blend it always had.
 #[test]
 fn shift_a_pen_button_and_the_smooth_brush_are_the_same_smoothing() {
     use crate::pen::{PenAction, PenButton};
     let strength = 0.8;
-    // Sixteen voxels across the radius: at 0.8 a reach of 6.4, past where
-    // the wider smoothing is whole.
     let radius = 16.0 * app().doc.voxel_size();
     let strokes = |app: &mut Hani| {
         app.on_pointer(PointerEvent::Moved { position: centre_of_viewport(), size: SIZE });
@@ -366,11 +361,6 @@ fn shift_a_pen_button_and_the_smooth_brush_are_the_same_smoothing() {
     update(&mut brush, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
     update(&mut brush, Message::Brush(BrushMessage::Strength(strength)));
     update(&mut brush, Message::Brush(BrushMessage::Radius(radius)));
-    let reach = hani_core::brush::reach::reach_voxels(brush.brush.radius / brush.doc.voxel_size());
-    assert!(
-        hani_core::brush::reach::coming_in(reach) >= 1.0,
-        "a reach of {reach} voxels does not test the wider smoothing"
-    );
     strokes(&mut brush);
 
     // Shift and the pen's button smooth at the Smooth brush's strength, set
@@ -1891,13 +1881,10 @@ fn a_stroke_of(app: &mut Hani, kind: BrushKind, aside: f32, up: f32) {
 
 /// A Smooth stroke, three Draw strokes beside its end, and a Smooth stroke
 /// starting where the first ended: the last with the application's own
-/// scratch is what a fresh scratch makes, to the bit. Every brush once
-/// told Smooth's copy it was current, and the last stroke moved toward a
-/// copy of the field before the Draw: 1,907 voxels came out up to 1.586
-/// voxels from a fresh scratch's (the review of pull request 250). With no
-/// Draw between, the second stroke may use the first's copy, a stamp or a
-/// few old, as a stroke's own stamps do: within 0.05 of a voxel (0.014
-/// when the review measured it).
+/// scratch is what a fresh scratch makes, to the bit. Smooth once kept a
+/// copy of the field from stamp to stamp, and the last stroke moved toward
+/// one from before the Draw (the review of pull request 250). It keeps
+/// nothing now, and this holds it to that.
 #[test]
 fn smooth_after_draw_strokes_is_what_a_fresh_scratch_makes() {
     for (draw, aside) in [(false, 0.0), (true, 0.0), (true, 14.0), (true, -14.0), (true, 30.0)] {
@@ -1927,39 +1914,9 @@ fn smooth_after_draw_strokes_is_what_a_fresh_scratch_makes() {
             shared.doc.active_volume(),
             fresh.doc.active_volume(),
         );
-        if draw {
-            assert_eq!(differ, 0, "Draw {aside} px aside: {differ} voxels differ, by up to {most}");
-        } else {
-            assert!(most < 0.05, "with no Draw between: {differ} voxels differ, by up to {most}");
-        }
+        assert_eq!(
+            differ, 0,
+            "Draw {draw}, {aside} px aside: {differ} voxels differ, by up to {most}"
+        );
     }
-}
-
-/// A frame whose last move runs off the model is ended all the same: the
-/// moves before it stamped, and their wider move is made with the frame,
-/// as it is when the frame's last move is on the model. Before, the frame
-/// stayed open, and a stroke along a silhouette piled its stamps into one
-/// group that grew with every frame (the review of pull request 250).
-#[test]
-fn a_frame_whose_last_move_runs_off_the_model_is_ended() {
-    let run = |off: bool| {
-        let mut app = app();
-        update(&mut app, Message::Brush(BrushMessage::Kind(BrushKind::Smooth)));
-        update(&mut app, Message::Brush(BrushMessage::Strength(0.8)));
-        let from = centre_of_viewport();
-        app.on_pointer(PointerEvent::Moved { position: from, size: SIZE });
-        press(&mut app, from);
-        for step in 1..=3 {
-            let to = Vector::new(from.x + 6.0 * step as f32, from.y);
-            app.pointer_in(PointerEvent::Moved { position: to, size: SIZE });
-        }
-        if off {
-            app.pointer_in(PointerEvent::Moved { position: Vector::new(4.0, 4.0), size: SIZE });
-        }
-        app.handle_moves();
-        assert!(!app.brush_scratch.frame_open(), "the frame was left open (off the model: {off})");
-        release(&mut app);
-        digest(&app)
-    };
-    assert!(run(true) == run(false), "the frame ended off the model is not the frame ended on it");
 }

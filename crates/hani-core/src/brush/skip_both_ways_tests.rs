@@ -171,8 +171,6 @@ fn stroke(
         if noise.below(2) == 0 { BrushDirection::Add } else { BrushDirection::Subtract };
     let radius = 3.0 + noise.below(12) as f32;
     let stamps = path(&mut noise, direction, stamps);
-    // As the application has it, Smooth's wider move made for many stamps
-    // together: made for each it was most of this test's time (issue 274).
     let mut scratch = BrushScratch::new();
     let mut skipped = 0;
     volume.begin_stroke();

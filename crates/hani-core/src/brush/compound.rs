@@ -16,7 +16,7 @@
 //! * **pinch**: read the field from further from the brush's axis, so the
 //!   surface is drawn toward it, or with the sign turned, spread from it
 //!   (Pinch);
-//! * **smooth**: blend toward the mean of the neighbours (Smooth);
+//! * **smooth**: blend toward the blur of the field (Smooth);
 //! * **level**: blend toward a plane, the one under the brush or one held
 //!   off it, filling up to it, cutting down to it, or both (Flatten, Clay).
 //!
@@ -1369,9 +1369,6 @@ mod tests {
                         });
                     assert_same_field(&old, &new, &what);
                     assert_eq!(old_undo, new_undo, "{what}: the undo entry differs");
-                    // Smooth's six-neighbour blend is kept under its wider
-                    // move (round three of pull request 250), so it too
-                    // changes something, however far it reaches.
                     assert!(old_undo.is_some(), "{what}: the stroke changed nothing");
                 }
             }
@@ -1930,15 +1927,14 @@ mod tests {
 
     /// The smoothing is the last thing a stamp does: a voxel a brush levels
     /// and smooths goes toward its plane first, and what that leaves goes
-    /// toward the mean of its neighbours. It was the other way about until
+    /// toward the blur. It was the other way about until
     /// 2026-12-13, and the plane had the last word.
     #[test]
     fn a_stamp_smooths_last() {
         use glam::IVec3;
 
-        // A bump on the ball, so that the mean of a voxel's neighbours is
-        // somewhere other than the voxel, and a brush small enough that its
-        // smoothing is that mean and nothing wider.
+        // A bump on the ball, so that the blur is somewhere other than the
+        // voxel.
         let towards = stroke()[0];
         let at = Stamp::new(CENTRE + towards * RADIUS, towards, BrushDirection::Add);
         let brush = |actions: Actions, radius: f32| Compound {
@@ -1969,30 +1965,24 @@ mod tests {
                 for x in -7..=7 {
                     let voxel = middle + IVec3::new(x, y, z);
                     let was = bumped.sample_voxel(voxel);
-                    let mean = IVec3::AXES
-                        .iter()
-                        .map(|axis| {
-                            bumped.sample_voxel(voxel + *axis) + bumped.sample_voxel(voxel - *axis)
-                        })
-                        .sum::<f32>()
-                        / 6.0;
                     let (level, smooth) =
                         (levelled.sample_voxel(voxel), smoothed.sample_voxel(voxel));
                     // Where both actions moved the voxel, and nothing is at
                     // an end of the band.
                     let inside = |value: f32| value.abs() < OUTSIDE - 0.05;
-                    if (mean - was).abs() < 0.05
+                    if (smooth - was).abs() < 0.05
                         || (level - was).abs() < 0.05
                         || ![was, level, smooth].into_iter().all(inside)
                     {
                         continue;
                     }
-                    // The stamp's weight there, from what the smooth alone
-                    // did, and the plane, from what the level alone did.
-                    let weight = (smooth - was) / (mean - was);
-                    let plane = was + (level - was) / weight;
-                    let last = level + (mean - level) * weight;
-                    let first = (was + (mean - was) * weight) * (1.0 - weight) + plane * weight;
+                    // Each action alone went this share of its way, so what
+                    // the first did is left short by it when the second is
+                    // done.
+                    let out = voxel.as_vec3().distance(at.centre) / 6.0;
+                    let share = 0.8 * FalloffCurve::Smooth.weight(out);
+                    let last = smooth + (level - was) * (1.0 - share);
+                    let first = level + (smooth - was) * (1.0 - share);
                     let now = both.sample_voxel(voxel);
                     assert!(
                         (now - last).abs() < 1e-3,
@@ -2003,7 +1993,6 @@ mod tests {
                 }
             }
         }
-        // Counted: 85.
         assert!(held > 50, "the fixture has {held} voxels both actions move");
         assert!(other > 20, "smoothed first it is the same at all but {other} voxels");
     }

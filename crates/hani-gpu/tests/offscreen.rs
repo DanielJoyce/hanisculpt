@@ -5632,8 +5632,6 @@ fn a_long_smooth_stroke_to_look_at() {
     for strength in [0.4_f32, 0.8] {
         let mut volume = start.shape_only();
         let brush = Brush { kind: BrushKind::Smooth, radius: 20.0, strength, ..Brush::default() };
-        // By frames of two stamps, as the application lays a stroke of two
-        // pointer events a frame.
         let mut scratch = BrushScratch::new();
         let spacing = brush.spacing(VOXEL_SIZE);
         let half_length = 2.0 * brush.radius;
@@ -5652,7 +5650,6 @@ fn a_long_smooth_stroke_to_look_at() {
                 let point = towards * out;
                 let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add);
                 brush.apply(&mut volume, &stamp, &mut scratch);
-                if step % 2 == 1 || step == steps {}
             }
             if [1, 2, 3, 6].contains(&pass) {
                 draw(&format!("{strength}-pass-{pass}"), volume.shape_only());

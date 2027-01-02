@@ -2261,7 +2261,7 @@ mod tests {
                     StampGesture::new().press_once(field, &blob, &placement, symmetry, Vec3::ZERO)
                 });
                 assert_eq!(pressed, Ok(()));
-                let mut press = |volume: &mut Volume, skipping| {
+                let press = |volume: &mut Volume, skipping| {
                     let mut gesture = StampGesture::new();
                     gesture.begin();
                     gesture

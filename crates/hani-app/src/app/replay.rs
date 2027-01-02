@@ -1023,7 +1023,7 @@ mod tests {
         assert!(fields_differ(&laid, &app()).0 > 100, "the drag moved nothing");
         let mut left = moved(true);
         assert!(fields_differ(&left, &laid).0 > 100, "the fixture: it was laid at once");
-        left.end_the_frame();
+        left.lay_the_frames_drag();
         assert_eq!(fields_differ(&left, &laid).0, 0, "the frame's end lost a drag");
         let mut left = moved(true);
         left.on_pointer(PointerEvent::Released { button });
@@ -1108,8 +1108,7 @@ mod tests {
             ),
             ("four times the voxels across, 8 mm brush", super::super::VOXEL_SIZE_MM / 4.0, 8.0, 2),
         ] {
-            // Draw, which this has always measured, and Smooth, which reaches
-            // further than its neighbours (`hani_core::brush::reach`), each
+            // Draw, which this has always measured, and Smooth, each
             // with Creases off and on, whose shading is meshed with the rest
             // and reaches a voxel further (`hani_core::mesh::MESH_REACH`); and
             // Draw over a partial mask, which reads a mask byte a voxel, with

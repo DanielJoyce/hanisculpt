@@ -71,8 +71,9 @@ impl Hani {
         }
         self.pen_after_moves();
         self.batching = false;
-        // The frame's end, whatever its last move did. See `end_the_frame`.
-        self.end_the_frame();
+        // The frame's last move may have been refused, with a drag of Move
+        // left to it.
+        self.lay_the_frames_drag();
         self.note_a_stroke();
         // The allocation goes back for the next frame's moves.
         self.moves = moves;

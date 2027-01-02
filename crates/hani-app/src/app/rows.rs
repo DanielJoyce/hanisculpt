@@ -79,12 +79,9 @@
 //! at once, and laid in one message they held the window for up to 724 ms.
 //! They are kept here, in the one queue, and laid by the same frames. A row
 //! of stamps along the line is the moves of any row. Any other brush's are
-//! kept a hand's frame at a time ([`Owed::Line`], [`A_HANDS_MOVES`]),
-//! because Smooth's wider move is made once a frame of the pointer's
-//! moves (`Hani::end_the_frame`), so that how many moves a frame has is
-//! part of what Smooth lays. Here that number is fixed: a frame of the
-//! window lays as many of those groups as it has time for, and at least
-//! one, and the stroke is the same whatever it had time for.
+//! kept a hand's frame at a time ([`Owed::Line`], [`A_HANDS_MOVES`]): a
+//! frame of the window lays as many of those groups as it has time for, and
+//! at least one, and the stroke is the same whatever it had time for.
 //!
 //! # So does a drag of the Move brush
 //!
@@ -214,7 +211,7 @@ const MOST_LOCKS: usize = 100;
 
 /// How many moves of a sketched line are laid as one frame of a hand's: a
 /// mouse that reports 240 times a second, over a window drawn 60 times. A
-/// hand has two to eight. Only Smooth asks (the module's heading).
+/// hand has two to eight.
 pub(super) const A_HANDS_MOVES: usize = 4;
 
 /// What the status line says while a sketched line's stroke is laid.
