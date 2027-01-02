@@ -646,12 +646,15 @@ impl Hani {
                 self.camera.roll = roll;
                 self.publish_camera();
             }
-            Step::Brush { radius, strength, name } => self.take_up_by_name(&name, radius, strength),
+            Step::Brush { radius, strength, name } => {
+                self.take_up_by_name(&name, radius, strength);
+            }
         }
     }
 
-    /// Take a brush up by the name the panel's heading gave it.
-    fn take_up_by_name(&mut self, name: &str, radius: f32, strength: f32) {
+    /// Take a brush up by the name the panel's heading gave it, and whether
+    /// there is one of that name.
+    fn take_up_by_name(&mut self, name: &str, radius: f32, strength: f32) -> bool {
         let on_palette = self
             .studio
             .presets
@@ -668,12 +671,14 @@ impl Hani {
                 None
             }
         };
+        let known = chosen.is_some();
         for message in chosen.into_iter().chain([
             Message::Brush(BrushMessage::Radius(radius)),
             Message::Brush(BrushMessage::Strength(strength)),
         ]) {
             drop(self.update(message));
         }
+        known
     }
 
     /// Play a recording to its end with no window, a frame tick at each of
@@ -1327,6 +1332,16 @@ mod tests {
         text
     }
 
+    /// The brushes of a list such as "Clay strips:12,Inflate:8.5", each a name
+    /// that `take_up_by_name` knows and a radius in millimetres.
+    fn sized_brushes(list: &str) -> Vec<(&str, f32)> {
+        let brushes = list.split(',').map(|brush| {
+            let (name, radius) = brush.rsplit_once(':').expect("a name, a colon and a radius");
+            (name.trim(), radius.trim().parse().expect("a radius in millimetres"))
+        });
+        brushes.collect()
+    }
+
     /// What sculpting on a painted model costs, beside the same model with
     /// less of its paint, and beside a plain ball of its voxel size: a frame
     /// of the stroke by its parts, and the frames after it until every film
@@ -1339,6 +1354,10 @@ mod tests {
     ///
     /// The project is read and never written. With none named it is a figure
     /// of 75 mm at 0.25 mm a voxel under a coat, two washes and a glaze.
+    /// `HANI_COST_BRUSHES="Clay strips:12,Inflate:12"` has it done with those
+    /// brushes of the palette or the panel, each at its radius in millimetres,
+    /// in place of Draw and Smooth at 3: what a large brush costs is another
+    /// thing (issue 935).
     #[test]
     #[ignore = "a measurement, not a test"]
     fn what_a_stroke_on_paint_costs() {
@@ -1376,7 +1395,8 @@ mod tests {
             }
         };
         set_relief_in_background(true);
-        for kind in [hani_core::BrushKind::Draw, hani_core::BrushKind::Smooth] {
+        let brushes = std::env::var("HANI_COST_BRUSHES");
+        for (name, radius) in sized_brushes(brushes.as_deref().unwrap_or("Draw:3,Smooth:3")) {
             for what in ["as it is", "its films hidden", "its paint gone", "a plain ball"] {
                 let mut app = opened();
                 match what {
@@ -1401,9 +1421,7 @@ mod tests {
                 let sculpt = crate::app::Workspace::Sculpt;
                 drop(app.update(Message::Workspace(WorkspaceMessage::Chosen(sculpt))));
                 drop(app.update(Message::View(ViewMessage::FramedOnActive)));
-                drop(app.update(Message::Brush(BrushMessage::Kind(kind))));
-                drop(app.update(Message::Brush(BrushMessage::Radius(3.0))));
-                drop(app.update(Message::Brush(BrushMessage::Strength(0.5))));
+                assert!(app.take_up_by_name(name, radius, 0.5), "no brush is called {name}");
                 let settle = |app: &mut Hani| {
                     let mut frames = Vec::new();
                     loop {
@@ -1425,7 +1443,7 @@ mod tests {
                 assert!(meshed > 0, "the stroke missed the model");
                 let mut after = settle(&mut app);
                 println!(
-                    "\n== {kind}, 3 mm, {what}: {} dense bricks, {meshed} meshed ==\n{}",
+                    "\n== {name}, {radius} mm, {what}: {} dense bricks, {meshed} meshed ==\n{}",
                     stats.dense_bricks,
                     costed_table(&frames)
                 );

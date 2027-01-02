@@ -29,13 +29,13 @@
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
-use super::field::{BARE, PaintBrick, PaintField, Rgba, bricks_between, local_of};
-use crate::brick::{BrickCoord, NARROW_BAND};
+use super::field::{PaintField, Rgba, bricks_between, local_of};
+use crate::brick::{BRICK_DIM, BrickCoord, NARROW_BAND};
 use crate::brush::facing::Side;
 use crate::surface::gradient;
 use crate::tally::{self, Part};
 use crate::volume::plan::Visit;
-use crate::volume::{Bits, Held, Near, Volume, voxels};
+use crate::volume::{Bits, Held, MIDDLE, NO_BITS, Near, Place, Volume, row_of, voxels, worn};
 
 /// How far along the normal a new voxel looks for paint, in voxels: the
 /// band's depth either way and one over, so a voxel at the band's far side
@@ -52,6 +52,16 @@ const REACH: i32 = NARROW_BAND as i32 * 2 + 1;
 /// and 0.33, 18 bricks 0.78 and 0.63, 27 bricks 1.29 and 1.39 for a brush of
 /// 18 voxels and 1.54 and 2.23 for one of 24, and 125 bricks 3.5 and 7.1.
 const ACROSS_FROM: usize = 27;
+
+/// How many voxels of a brick look for paint in a layer at the least before
+/// it is worked out which have any in reach: that reads up to 6,348 rows of
+/// the layer however few they are, and a few find out sooner for themselves.
+///
+/// Measured over strokes on a painted model (issue 935), ms in the search:
+/// Draw at 3 mm took 650 to 743 with it always worked out, 99 to 271 from 256,
+/// 1,024 or 4,096 voxels and 146 to 166 with it never. Inflate at 12 mm took
+/// 1,409 to 1,582, 1,230 to 1,467 and 2,006 to 2,065.
+const REACH_FROM: u32 = 1024;
 
 /// The paint found for the new voxels of one brick in one layer.
 struct Carried {
@@ -139,9 +149,17 @@ impl Volume {
             let mut visits: Vec<_> =
                 found.iter().filter(|found| found.layer == layer).map(Carried::visit).collect();
             volume.edit_paint_bricks(&mut visits, |paint, _, index, _, held, _, _| {
-                paint
-                    .binary_search_by_key(&index, |(index, _)| *index)
-                    .map_or(held, |at| paint[at].1)
+                // The voxels come in the order of their indices, as the paint
+                // is. One that can hold no paint is not among them.
+                while let Some(((next, rgba), rest)) = paint.split_first()
+                    && *next <= index
+                {
+                    *paint = rest;
+                    if *next == index {
+                        return *rgba;
+                    }
+                }
+                held
             });
         });
         found.iter().map(|found| found.paint.len()).sum()
@@ -153,7 +171,8 @@ impl Volume {
     /// What costs least is asked first. A brick the stroke has not changed
     /// has nothing new. One with no paint in it or beside it in any layer has
     /// none to be given: on a body painted in one place, a stroke elsewhere
-    /// costs a look at each brick's neighbours and nothing more.
+    /// costs a look at each brick's neighbours and nothing more. Of the rest
+    /// only the voxels that [`asking`] gives for some layer are walked.
     fn carried_into(
         &self,
         coord: BrickCoord,
@@ -164,14 +183,11 @@ impl Volume {
         if !self.changed_by_stroke(coord) {
             return Vec::new();
         }
-        let mut layers: Vec<(Near<Option<&PaintBrick>>, Carried)> = fields
+        let layers: Vec<_> = fields
             .iter()
+            .map(|field| Near::round(coord, |coord| field.held(coord)))
             .enumerate()
-            .map(|(layer, field)| {
-                let near = Near::round(coord, |coord| field.brick(coord));
-                (near, Carried { layer, coord, paint: Vec::new() })
-            })
-            .filter(|(near, _)| near.any(|brick| brick.is_some()))
+            .filter(|(_, near)| near.any(|held| !is_bare(held)))
             .collect();
         if layers.is_empty() {
             return Vec::new();
@@ -179,31 +195,79 @@ impl Volume {
         let Some(new) = of(self, coord) else {
             return Vec::new();
         };
+        let mut any = NO_BITS;
+        let mut layers: Vec<_> = layers
+            .into_iter()
+            .filter_map(|(layer, near)| {
+                let asking = asking(&near, &new)?;
+                any.iter_mut().zip(&asking).for_each(|(any, asking)| *any |= asking);
+                Some((near, asking, Carried { layer, coord, paint: Vec::new() }))
+            })
+            .collect();
         let field = self.field_near(coord);
-        for index in voxels(&new) {
+        for index in voxels(&any) {
             let voxel = coord.origin() + local_of(index);
+            let out = if wanted(voxel) { way_out(&field, voxel) } else { Vec3::ZERO };
+            if out == Vec3::ZERO {
+                continue;
+            }
             // Once for every layer: the field is the same under all of them.
-            let mut out = None;
-            for (near, carried) in &mut layers {
-                if paint_at(near, voxel)[3] != 0 {
-                    continue;
+            let mut ways = Ways::from(&field, voxel, out);
+            for (near, asking, carried) in &mut layers {
+                if asking[index / BRICK_DIM] >> (index % BRICK_DIM) & 1 != 0 {
+                    carried.paint.extend(ways.paint(near, &field).map(|rgba| (index, rgba)));
                 }
-                let out = *out.get_or_insert_with(|| {
-                    if wanted(voxel) { way_out(&field, voxel) } else { Vec3::ZERO }
-                });
-                if out == Vec3::ZERO {
-                    break;
-                }
-                let found = paint_along(near, &field, voxel, out);
-                carried.paint.extend(found.map(|rgba| (index, rgba)));
             }
         }
         layers
             .into_iter()
-            .map(|(_, carried)| carried)
+            .map(|(_, _, carried)| carried)
             .filter(|carried| !carried.paint.is_empty())
             .collect()
     }
+}
+
+/// Whether a brick is bare throughout, as one that is not there is.
+fn is_bare(held: Held<'_, Rgba>) -> bool {
+    matches!(held, Held::Uniform(rgba) if rgba[3] == 0)
+}
+
+/// Which of the voxels `new` in the middle brick are to look for paint in a
+/// layer: those that hold none there and, if they are [`REACH_FROM`] or more,
+/// have some within [`REACH`] of them on every axis, past which none of them
+/// looks. `None` where no voxel is.
+///
+/// A row of voxels at a time. On a model painted in many layers most new
+/// voxels are near no paint of most of them, and each would read
+/// 2 * [`REACH`] voxels to find that out.
+fn asking(near: &Near<Held<'_, Rgba>>, new: &Bits) -> Option<Bits> {
+    let bare = |brick: usize, line: usize| {
+        let held = near.all()[brick];
+        row_of(held, line, bare_in, is_bare(held))
+    };
+    let mut asking = *new;
+    let mut count = 0;
+    for (line, bits) in asking.iter_mut().enumerate().filter(|(_, bits)| **bits != 0) {
+        *bits &= bare(MIDDLE, line);
+        count += bits.count_ones();
+    }
+    if count < REACH_FROM {
+        return (count != 0).then_some(asking);
+    }
+    let mut far = NO_BITS;
+    worn(REACH as usize, &mut far, bare);
+    let mut any = 0;
+    for (bits, far) in asking.iter_mut().zip(&far) {
+        *bits &= !far;
+        any |= *bits;
+    }
+    (any != 0).then_some(asking)
+}
+
+/// The voxels of a row that hold no paint.
+#[inline]
+fn bare_in(row: &[Rgba; BRICK_DIM]) -> u32 {
+    row.iter().enumerate().fold(0, |bits, (x, rgba)| bits | u32::from(rgba[3] == 0) << x)
 }
 
 /// Which way is out at `voxel`, of unit length; nought where the field is
@@ -212,15 +276,8 @@ fn way_out(field: &Near<Held<'_>>, voxel: IVec3) -> Vec3 {
     gradient(|voxel| field.distance(voxel), voxel).normalize_or_zero()
 }
 
-#[inline]
-fn paint_at(near: &Near<Option<&PaintBrick>>, voxel: IVec3) -> Rgba {
-    let (brick, index) = near.of(voxel);
-    brick.map_or(BARE, |brick| brick.rgba_at(index))
-}
-
-/// The paint of the nearest painted voxel along the normal through `voxel`,
-/// the nearer side first at each step, inward before outward at the same
-/// distance.
+/// The voxels a new one looks for paint in, along the normal both ways: the
+/// nearer side first at each step, inward before outward at the same distance.
 ///
 /// Each way it stops at the first voxel of a surface turned away from this
 /// one, by the rule a stamp's side goes by ([`Side::takes`]): that is the far
@@ -231,31 +288,70 @@ fn paint_at(near: &Near<Option<&PaintBrick>>, voxel: IVec3) -> Rgba {
 /// Until issue 773 it went on: a hundred stamps of Smooth on the bare face of
 /// a painted wall of 9 voxels left 166 of its 1,211 voxels painted, and Draw
 /// 50 of 4,025, where now there are none (measured).
-fn paint_along(
-    near: &Near<Option<&PaintBrick>>,
-    field: &Near<Held<'_>>,
-    voxel: IVec3,
-    out: Vec3,
-) -> Option<Rgba> {
-    let own = Side::at(out);
-    let mut ways = [Some(-1.0_f32), Some(1.0)];
-    (1..=REACH).find_map(|step| {
-        ways.iter_mut().find_map(|way| {
-            let at = (voxel.as_vec3() + out * ((*way)? * step as f32)).round().as_ivec3();
-            if own.takes(gradient(|voxel| field.distance(voxel), at)) <= 0.0 {
-                *way = None;
-                return None;
-            }
-            let held = paint_at(near, at);
-            (held[3] != 0).then_some(held)
+///
+/// Which way a surface faces is asked last, of no voxel past the paint that
+/// was found, and once for every layer. Most searches find none, and asked at
+/// every step it was most of what a stamp cost (issue 935).
+struct Ways {
+    own: Side,
+    /// Each voxel, a step inward and then one outward, and where it is.
+    at: [(IVec3, Place); 2 * REACH as usize],
+    /// How many steps of each way are known to be on this side.
+    clear: [usize; 2],
+    /// Whether the step after those is known not to be.
+    stopped: [bool; 2],
+}
+
+impl Ways {
+    fn from<T: Copy>(near: &Near<T>, voxel: IVec3, out: Vec3) -> Self {
+        let at = std::array::from_fn(|nth| {
+            let step = (nth / 2 + 1) as f32;
+            let step = if nth % 2 == 0 { -step } else { step };
+            let at = nearest(voxel.as_vec3() + out * step);
+            (at, near.place(at))
+        });
+        Ways { own: Side::at(out), at, clear: [0; 2], stopped: [false; 2] }
+    }
+
+    /// The paint of the nearest painted voxel of a layer on this side.
+    fn paint(&mut self, near: &Near<Held<'_, Rgba>>, field: &Near<Held<'_>>) -> Option<Rgba> {
+        (0..self.at.len()).find_map(|nth| {
+            let held = near.held(self.at[nth].1);
+            (held[3] != 0 && self.is_on_this_side(nth, field)).then_some(held)
         })
-    })
+    }
+
+    /// Whether voxel `nth` and every one before it on its way are.
+    fn is_on_this_side(&mut self, nth: usize, field: &Near<Held<'_>>) -> bool {
+        let (step, way) = (nth / 2, nth % 2);
+        while self.clear[way] <= step && !self.stopped[way] {
+            let (at, _) = self.at[2 * self.clear[way] + way];
+            if self.own.takes(gradient(|voxel| field.distance(voxel), at)) <= 0.0 {
+                self.stopped[way] = true;
+            } else {
+                self.clear[way] += 1;
+            }
+        }
+        self.clear[way] > step
+    }
+}
+
+/// The voxel nearest to a place given in voxels: `at.round().as_ivec3()`, a
+/// half away from nought as there, without the call for each number that
+/// `round` is on a processor taken to be no newer than x86-64 began.
+#[inline]
+fn nearest(at: Vec3) -> IVec3 {
+    /// The number before a half: a half itself would take the number before
+    /// it up to one.
+    const ALMOST_HALF: f32 = 0.5_f32.next_down();
+    (at + Vec3::splat(ALMOST_HALF).copysign(at)).as_ivec3()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::brick::{INSIDE, OUTSIDE};
+    use crate::brick::{BRICK_VOXELS, INSIDE, OUTSIDE};
+    use crate::paint::field::BARE;
 
     const VOXEL: f32 = 0.5;
 
@@ -480,5 +576,77 @@ mod tests {
             crate::testing::painted_cells(&small, small.paint()),
             crate::testing::painted_cells(&large, large.paint())
         );
+    }
+
+    /// One painted voxel, a step from the brick it is searched from: of that
+    /// brick's voxels only those it is within reach of look for paint, and
+    /// none that holds some. Of a few voxels the reach is not worked out.
+    #[test]
+    fn only_a_bare_voxel_with_paint_in_reach_looks_for_it() {
+        let coord = BrickCoord::new(0, 0, 0);
+        let asked_of = |new: &Bits, painted: &[IVec3]| {
+            let mut field = PaintField::default();
+            for voxel in painted {
+                field.write(*voxel, RED);
+            }
+            let near = Near::round(coord, |coord| field.held(coord));
+            asking(&near, new)
+        };
+        let asked = |painted: &[IVec3]| asked_of(&[u32::MAX; _], painted);
+        let (beside, held) = (IVec3::new(-1, 20, 31), IVec3::new(2, 20, 30));
+        let found = asked(&[beside, held]).expect("some are in reach");
+        for index in 0..BRICK_VOXELS {
+            let voxel = local_of(index);
+            let near = |at: IVec3| (voxel - at).abs().max_element() <= REACH;
+            let asks = found[index / BRICK_DIM] >> (index % BRICK_DIM) & 1 != 0;
+            assert_eq!(asks, voxel != held && (near(beside) || near(held)), "at {voxel}");
+        }
+        let past = IVec3::new(-1 - REACH, 20, 31);
+        assert!(asked(&[past]).is_none(), "a step out of reach");
+        let mut few = NO_BITS;
+        few[3] = 1;
+        assert_eq!(asked_of(&few, &[past]), Some(few), "one voxel finds out for itself");
+    }
+
+    /// Which way the surface faces is asked of no voxel until a layer has
+    /// paint to give, then only as far as that paint, and not again for the
+    /// next layer. To ask it at every step was most of what a stamp cost
+    /// (issue 935).
+    #[test]
+    fn a_search_that_finds_no_paint_asks_no_slope() {
+        let volume = slab(0.0);
+        let voxel = on_top(0.0, 0.0, 1.0);
+        let field = volume.field_near(BrickCoord::containing(voxel));
+        let layer = |painted: Option<IVec3>| {
+            let mut field = PaintField::default();
+            painted.into_iter().for_each(|at| field.write(at, RED));
+            field
+        };
+        let layers = [None, Some(3), Some(2)].map(|down| layer(down.map(|n| voxel - IVec3::Z * n)));
+        let mut ways = Ways::from(&field, voxel, Vec3::Z);
+        let asked = layers.each_ref().map(|layer| {
+            let near = Near::round(BrickCoord::containing(voxel), |coord| layer.held(coord));
+            (ways.paint(&near, &field), ways.clear, ways.stopped)
+        });
+        let none = [false; 2];
+        assert_eq!(
+            asked,
+            [(None, [0, 0], none), (Some(RED), [3, 0], none), (Some(RED), [3, 0], none)]
+        );
+    }
+
+    proptest::proptest! {
+        /// The quick rounding is the one it stands for.
+        #[test]
+        fn the_nearest_voxel_is_the_one_round_says(
+            whole in -70_000_i32..70_000,
+            bits in 0_u32..40,
+            part in -1.0_f32..1.0,
+        ) {
+            // A half and the numbers on either side of it, and any other.
+            let half = f32::from_bits((whole as f32 + 0.5).to_bits() - 20 + bits);
+            let at = Vec3::new(half, whole as f32 + part, part);
+            proptest::prop_assert_eq!(nearest(at), at.round().as_ivec3());
+        }
     }
 }
