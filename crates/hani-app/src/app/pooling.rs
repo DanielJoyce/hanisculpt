@@ -44,8 +44,9 @@ const POOLING_REACH_SPEC: Spec = Spec::millimetres(POOLING_REACH_RANGE);
 const SPARKLE_SPEC: Spec = Spec::millimetres(FLAKE_SIZE_RANGE).step(0.01, 2);
 
 impl Hani {
-    /// A new pooling from the slider: on every body now, and the bricks
-    /// that pool put together again.
+    /// A new pooling from the slider: on every body now. The bricks that pool
+    /// are drawn as they are until the next frames have put them together
+    /// again, some in each (`app/shape_reading.rs`).
     pub(super) fn pool(&mut self, pooling: f32) {
         self.settings.set(&FILM_POOLING, pooling);
         self.keep_pooling();

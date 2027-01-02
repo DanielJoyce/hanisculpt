@@ -121,9 +121,9 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use contracts::debug_ensures;
+use contracts::{debug_ensures, debug_requires};
 use glam::{IVec3, Vec3};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use web_time::{Duration, Instant};
 
 use crate::brick::{BRICK_DIM, BrickCoord};
@@ -408,16 +408,16 @@ impl Relief {
 
     /// Every chunk whose nodes can have changed with a change to the field
     /// in `changed` is stale: read until worked out again. Of the closings
-    /// held, the pooling's ball's and the two read last besides it are
-    /// kept, so that a session of many brush sizes does not keep a closing
-    /// for every one.
-    fn invalidate(&mut self, changed: &[Region], pooling_mm: f32) {
-        let pooling = quantised(pooling_mm);
-        let others = self.closings.iter().filter(|(radius, _)| *radius != pooling).count();
+    /// held, the films' balls' (`films`) and the two read last besides them
+    /// are kept, so that a session of many brush sizes does not keep a
+    /// closing for every one.
+    fn invalidate(&mut self, changed: &[Region], films: [f32; 2]) {
+        let films = films.map(quantised);
+        let others = self.closings.iter().filter(|(radius, _)| !films.contains(radius)).count();
         let mut dropped = 0;
         self.closings.retain(|(radius, _)| {
-            let keep = *radius == pooling || dropped + 2 >= others;
-            dropped += usize::from(*radius != pooling && !keep);
+            let keep = films.contains(radius) || dropped + 2 >= others;
+            dropped += usize::from(!keep);
             keep
         });
         self.changes += 1;
@@ -426,12 +426,12 @@ impl Relief {
         }
     }
 
-    /// Let go the closings of balls that are neither the pooling's nor among
-    /// `balls`: a sweep of the brush size over a body whose shape does not
-    /// change would keep one for each size otherwise.
-    fn keep_only(relief: &mut Arc<Self>, balls: &[f32], pooling_mm: f32) {
-        let pooling = quantised(pooling_mm);
-        let keep = |radius: f32| radius == pooling || balls.contains(&radius);
+    /// Let go the closings of balls that are neither the films' (`films`) nor
+    /// among `balls`: a sweep of the brush size over a body whose shape does
+    /// not change would keep one for each size otherwise.
+    fn keep_only(relief: &mut Arc<Self>, balls: &[f32], films: [f32; 2]) {
+        let films = films.map(quantised);
+        let keep = |radius: f32| films.contains(&radius) || balls.contains(&radius);
         // Looked at first: one that someone reads is copied to be changed.
         if relief.closings.iter().any(|(radius, _)| !keep(*radius)) {
             Arc::make_mut(relief).closings.retain(|(radius, _)| keep(*radius));
@@ -569,7 +569,35 @@ pub struct ReliefNews {
     /// Something is asked for or being worked out, or a film waits to be
     /// put together again.
     pub waiting: bool,
+    /// How many bricks with a film were marked to be put together again.
+    pub films: usize,
 }
+
+/// The films of a body on their way from one *Pooling reach* to another: they
+/// go on being drawn by the ball `from` until what the ball `to` reads is
+/// worked out under every one of them ([`Volume::pool_by_another_ball`]).
+#[derive(Debug, Clone, Copy)]
+struct Moving {
+    from: f32,
+    to: f32,
+}
+
+/// When a brick that waits to be put together again has its turn: in this
+/// order, and the lowest number of each first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Turn {
+    /// A stroke has changed the shape under it: it shows the shape as it was,
+    /// where someone is looking.
+    Stroke(u64),
+    /// An open, a slider or a relief not worked out yet left it.
+    Film(u64),
+}
+
+/// How many of a stroke's bricks go ahead of the others before one of those
+/// has its turn: more than a stroke brings as a rule (2 to 7 on a painted
+/// figure, measured), and still strokes that never stop hold up no other brick
+/// for ever.
+pub(super) const STROKES_AHEAD: usize = 8;
 
 /// Chunks of one ball asked for and not yet sent off.
 struct Asked {
@@ -637,12 +665,47 @@ struct Work {
     /// The balls paint has asked for on this body, most lately last: what
     /// is worked out ahead of need.
     balls: Vec<f32>,
-    /// Bricks put together before the relief under them was worked out:
-    /// put together again when it is.
-    waiting_bricks: FxHashSet<BrickCoord>,
+    /// Bricks with a film that is not as it will stay, its relief not worked
+    /// out when it was put together or the pooling changed since: to be put
+    /// together again once its relief is there. Each with the turn it was
+    /// first marked in, and the oldest turn goes first, so that none waits for
+    /// ever however often the others are marked anew.
+    waiting_bricks: FxHashMap<BrickCoord, Turn>,
+    /// How many of a stroke's bricks were put right while others waited, since
+    /// one of those was.
+    strokes_ahead: usize,
+    /// How many times bricks were marked as waiting.
+    turns: u64,
+    /// Set while the films are drawn by another ball than the setting's.
+    moving: Option<Moving>,
 }
 
 impl Work {
+    /// `bricks` wait to be put together again, behind all that do already.
+    /// One that does keeps its turn.
+    fn wait(&mut self, bricks: impl IntoIterator<Item = BrickCoord>) {
+        self.turns += 1;
+        for coord in bricks {
+            self.waiting_bricks.entry(coord).or_insert(Turn::Film(self.turns));
+        }
+    }
+
+    /// The same of `bricks` a stroke has changed the shape under, ahead of all
+    /// that wait for another reason.
+    fn wait_for_a_stroke(&mut self, bricks: impl IntoIterator<Item = BrickCoord>) {
+        self.turns += 1;
+        for coord in bricks {
+            let turn = self.waiting_bricks.entry(coord).or_insert(Turn::Stroke(self.turns));
+            *turn = (*turn).min(Turn::Stroke(self.turns));
+        }
+    }
+
+    /// The balls the films of a body are read by, where its *Pooling reach* is
+    /// `setting`: the one they are drawn by, and the one they go to.
+    fn film_balls(&self, setting: f32) -> [f32; 2] {
+        self.moving.map_or([setting; 2], |moving| [moving.from, moving.to])
+    }
+
     fn ask(&mut self, radius: f32, chunks: impl IntoIterator<Item = IVec3>, urgent: bool) {
         let running: Option<&FxHashSet<IVec3>> =
             self.running.iter().find(|(held, _)| *held == radius).map(|(_, chunks)| chunks);
@@ -747,6 +810,12 @@ impl Work {
         }
     }
 
+    /// Whether chunks of this ball are asked for now or being worked out.
+    fn is_coming(&self, radius: f32) -> bool {
+        self.asked.iter().any(|asked| asked.radius == radius && asked.urgent)
+            || self.running.iter().any(|(held, _)| *held == radius)
+    }
+
     fn is_busy(&self) -> bool {
         !self.asked.is_empty() || !self.running.is_empty() || self.copying.is_some()
     }
@@ -786,15 +855,15 @@ impl ReliefCache {
     pub(crate) fn for_a_copy(&self, pooling_mm: f32) -> ReliefCache {
         let copy = ReliefCache::default();
         copy.keep(self.take().map(|mut relief| {
-            Relief::keep_only(&mut relief, &[], pooling_mm);
+            Relief::keep_only(&mut relief, &[], [pooling_mm; 2]);
             relief
         }));
         copy
     }
 
-    /// The bricks with a film that waits for its relief.
-    pub(crate) fn films_waiting(&self) -> Vec<BrickCoord> {
-        self.work().waiting_bricks.iter().copied().collect()
+    /// The films are drawn by the setting's ball from here on.
+    pub(crate) fn pool_by_the_setting(&self) {
+        self.work().moving = None;
     }
 }
 
@@ -828,13 +897,21 @@ fn next_batch(done: usize, took: Duration, left: Duration) -> usize {
     ((left.min(A_BATCH).as_secs_f64() / each) as usize).clamp(1, done * 2)
 }
 
-/// How many bricks a film waited in a frame marks to be put together
-/// again once their relief arrives. One fills what a frame has: over two
-/// washes and a glaze it took a median 7 ms across 12 threads and two
-/// took 19, measured on a busy machine (the example `films_at_open`).
-/// So a whole model is not left to this
-/// ([`Volume::read_the_shape_for_films`]).
-const RESTACK_A_FRAME: usize = 1;
+/// How many bricks with a film a frame may put right ([`Volume::pump_relief`]),
+/// where the last `done` of them took `took`, put together and meshed, and a
+/// frame has `room`: for the application, which has the clock.
+///
+/// At the pace of the last ([`next_batch`]) where they took longer than that.
+/// Where they did not, one more: bricks side by side cost less each than one
+/// alone, whose neighbours are meshed for it too, so that by its pace one of 7
+/// ms in a frame of 12 would be followed by one for ever. And no more than one
+/// more, however quick they were: what one costs goes by how much film is in
+/// it, and after eight of a millisecond each ten took 63, measured.
+#[debug_requires(!room.is_zero(), "a frame with no room would put none right for ever")]
+#[debug_ensures(ret >= 1 && ret <= done + 1)]
+pub fn films_next(done: usize, took: Duration, room: Duration) -> usize {
+    if took < room { done + 1 } else { next_batch(done, took, room).min(done) }
+}
 
 /// How long a frame may spend copying the field for work sent off: at 2
 /// ms, the frame that asked for a drybrush's first stamp took up to 6.7 ms
@@ -902,7 +979,7 @@ impl Volume {
         let mut work = cache.work();
         work.worked_out(quantised(radius_mm), &now);
         work.note_ball(quantised(radius_mm));
-        Relief::keep_only(relief, &work.balls, self.pooling_reach());
+        Relief::keep_only(relief, &work.balls, work.film_balls(self.pooling_reach()));
         relief.clone()
     }
 
@@ -986,7 +1063,7 @@ impl Volume {
         let cache = self.relief_cache();
         let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let relief = Arc::make_mut(self.kept_relief(&mut kept));
-        relief.cover_until(self, self.pooling_reach(), &regions, until)
+        relief.cover_until(self, self.film_ball(), &regions, until)
     }
 
     /// The relief of the pooling's ball over the whole body, worked out here
@@ -1008,10 +1085,91 @@ impl Volume {
         steps.goes_on().then(|| relief.clone())
     }
 
-    /// Whether a film was put together before the relief under it was
-    /// worked out, and waits to be put together again.
+    /// Whether a film is not yet as it will stay: put together before the
+    /// relief under it was worked out, or since the pooling or its reach was
+    /// changed.
     pub fn films_wait_for_relief(&self) -> bool {
-        !self.relief_cache().work().waiting_bricks.is_empty()
+        let work = self.relief_cache().work();
+        work.moving.is_some() || !work.waiting_bricks.is_empty()
+    }
+
+    /// The bricks with a film that is not yet as it will stay.
+    pub(crate) fn films_to_put_right(&self) -> Vec<BrickCoord> {
+        let work = self.relief_cache().work();
+        if work.moving.is_some() {
+            return self.layers().pooled_bricks(self.paint()).into_iter().collect();
+        }
+        work.waiting_bricks.keys().copied().collect()
+    }
+
+    /// The radius of the ball the films are drawn by: the *Pooling reach*, or
+    /// the one it was before until the new one is read.
+    pub(crate) fn film_ball(&self) -> f32 {
+        self.relief_cache().work().film_balls(self.pooling_reach())[0]
+    }
+
+    /// Every brick with a film waits to be put together again, and is drawn as
+    /// it is until its turn comes: what a step of *Pooling* does where the
+    /// relief is worked out in the background. All of them in the step's own
+    /// message took half a second on a model of 287, measured.
+    pub(crate) fn films_wait_their_turn(&self) {
+        let pooled = self.layers().pooled_bricks(self.paint());
+        self.relief_cache().work().wait(pooled);
+    }
+
+    /// The *Pooling reach* was `was`, and is another now: the films go on being
+    /// drawn by the ball they are drawn by until the new one is read.
+    ///
+    /// The next one is read to its end though the setting moves on meanwhile,
+    /// and the setting's after it: begun afresh at each step, a slider dragged
+    /// without a stop would show none of them.
+    pub(crate) fn pool_by_another_ball(&self, was: f32) {
+        let setting = self.pooling_reach();
+        let mut work = self.relief_cache().work();
+        let [from, next] = work.film_balls(was);
+        let to = if work.moving.is_some() { next } else { setting };
+        work.moving = (quantised(from) != quantised(setting)).then_some(Moving { from, to });
+    }
+
+    /// Ask for what the ball the films go to reads, and where that is worked
+    /// out under every film, draw them by it: each waits its turn to be put
+    /// together again.
+    fn go_on_to_the_next_ball(&mut self) {
+        let setting = self.pooling_reach();
+        loop {
+            let (to, coming) = {
+                let work = self.relief_cache().work();
+                let Some(Moving { to, .. }) = work.moving else {
+                    return;
+                };
+                (to, work.is_coming(quantised(to)))
+            };
+            if coming {
+                return;
+            }
+            let pooled = self.layers().pooled_bricks(self.paint());
+            let missing = self.missing_under(to, pooled.iter().copied());
+            let mut work = self.relief_cache().work();
+            if !missing.is_empty() {
+                work.note_ball(quantised(to));
+                work.ask(quantised(to), missing, true);
+                return;
+            }
+            work.moving =
+                (quantised(to) != quantised(setting)).then_some(Moving { from: to, to: setting });
+            work.wait(pooled);
+        }
+    }
+
+    /// The chunks a ball of `radius_mm` still misses under `bricks`.
+    fn missing_under(
+        &self,
+        radius_mm: f32,
+        bricks: impl Iterator<Item = BrickCoord>,
+    ) -> Vec<IVec3> {
+        let regions: Vec<Region> =
+            bricks.map(|coord| region_of(coord, self.voxel_size())).collect();
+        self.relief_as_kept().missing(radius_mm, &regions)
     }
 
     /// Whether anything about the relief is asked for or being worked out.
@@ -1073,15 +1231,41 @@ impl Volume {
     /// sent off. Takes no time to speak of: the work is done elsewhere
     /// (on a machine with no threads, a couple of chunks a frame). Does
     /// nothing unless the relief is worked out in the background.
-    pub fn pump_relief(&mut self) -> ReliefNews {
+    ///
+    /// `most` bricks are marked at the most, by what the caller has room for
+    /// in the frame: they are put together and meshed when the dirty bricks
+    /// are next taken ([`films_next`]).
+    #[debug_ensures(ret.films <= most)]
+    pub fn pump_relief(&mut self, most: usize) -> ReliefNews {
         if !relief_in_background() {
             return ReliefNews::default();
         }
         let arrived = self.bring_the_relief_up_to_date();
-        self.restack_ready(self.relief_cache().films_waiting(), RESTACK_A_FRAME);
+        self.go_on_to_the_next_ball();
+        let films = self.restack_ready(most, |_| true);
+        if films < most {
+            self.ask_for_the_waiting();
+        }
         self.ask_stale();
         self.send_off();
-        ReliefNews { arrived, waiting: self.relief_busy() || self.films_wait_for_relief() }
+        ReliefNews { arrived, waiting: self.relief_busy() || self.films_wait_for_relief(), films }
+    }
+
+    /// Ask for what is missing under the bricks that wait, if nothing is asked
+    /// for or being worked out: a brick put together by a relief that was let
+    /// go since is marked by a step of *Pooling* with no one having asked for
+    /// it.
+    fn ask_for_the_waiting(&self) {
+        let waiting: Vec<BrickCoord> = {
+            let work = self.relief_cache().work();
+            if work.is_busy() || work.waiting_bricks.is_empty() {
+                return;
+            }
+            work.waiting_bricks.keys().copied().collect()
+        };
+        let ball = self.film_ball();
+        let missing = self.missing_under(ball, waiting.into_iter());
+        self.relief_cache().work().ask(quantised(ball), missing, true);
     }
 
     /// What came back from the background filed, and what the field has
@@ -1108,7 +1292,16 @@ impl Volume {
     /// bakes the colours. What the brushes' balls ask for goes on in the
     /// background.
     pub fn finish_films(&mut self) {
+        self.go_to_the_setting();
         self.finish_films_where(|_| true);
+    }
+
+    /// The films are drawn by the setting's ball from here on, and wait to be
+    /// put together by it if they were drawn by another.
+    fn go_to_the_setting(&self) {
+        if self.relief_cache().work().moving.take().is_some() {
+            self.films_wait_their_turn();
+        }
     }
 
     /// The same of the films in `regions`, and no other.
@@ -1119,19 +1312,14 @@ impl Volume {
     fn finish_films_where(&mut self, wanted: impl Fn(Region) -> bool) {
         self.bring_the_relief_up_to_date();
         let voxel = self.voxel_size();
-        let mut films: Vec<BrickCoord> =
-            self.layers().pooled_bricks(self.paint()).into_iter().collect();
+        let mut films = self.layers().pooled_bricks(self.paint());
         films.retain(|coord| wanted(region_of(*coord, voxel)));
         if films.is_empty() {
             return;
         }
         let regions: Vec<Region> = films.iter().map(|coord| region_of(*coord, voxel)).collect();
-        drop(self.relief_over(self.pooling_reach(), &regions));
-        {
-            let work = self.relief_cache().work();
-            films.retain(|coord| work.waiting_bricks.contains(coord));
-        }
-        self.restack_ready(films, usize::MAX);
+        drop(self.relief_over(self.film_ball(), &regions));
+        self.restack_ready(usize::MAX, |coord| films.contains(&coord));
     }
 
     /// Work out here and now everything asked for or being worked out, for
@@ -1171,9 +1359,10 @@ impl Volume {
             }
             relief.rebuild_stale(self);
             let work = cache.work();
-            Relief::keep_only(self.kept_relief(&mut kept), &work.balls, self.pooling_reach());
+            let films = work.film_balls(self.pooling_reach());
+            Relief::keep_only(self.kept_relief(&mut kept), &work.balls, films);
         }
-        self.restack_ready(self.relief_cache().films_waiting(), usize::MAX);
+        self.finish_films();
     }
 
     /// File what was worked out in the background into the kept relief:
@@ -1202,7 +1391,7 @@ impl Volume {
                 relief.closing_mut(radius).file(chunks, since);
             }
         }
-        Relief::keep_only(kept, &work.balls, self.pooling_reach());
+        Relief::keep_only(kept, &work.balls, work.film_balls(self.pooling_reach()));
         work.running.retain(|(_, chunks)| !chunks.is_empty());
         true
     }
@@ -1386,60 +1575,111 @@ impl Volume {
             self.forget_field_touched();
             return;
         }
+        let balls = self.relief_cache().work().film_balls(self.pooling_reach());
         let freshened = match self.field_touched_region() {
             Some(changed) => {
                 self.relief_cache().keep(None);
                 let mut relief = Arc::unwrap_or_clone(kept);
-                relief.invalidate(&changed, self.pooling_reach());
+                relief.invalidate(&changed, balls);
                 relief.generation = self.field_generation();
                 relief
             }
             None => Relief::new(self),
         };
         self.relief_cache().keep(Some(Arc::new(freshened)));
-        let reach_mm = restack_reach(self.voxel_size(), self.pooling_reach());
-        let near = self.films_near_touched(reach_mm);
-        self.relief_cache().work().waiting_bricks.extend(near);
+        let near = self.films_near_touched(restack_reach(self.voxel_size(), balls[0]));
+        self.relief_cache().work().wait_for_a_stroke(near);
     }
 
     /// Let every waiting brick go that no film lies in any more, hidden,
     /// merged or taken away while it waited: nobody asks for the relief
-    /// under it again (issue 812). One a film still lies in needs no such
-    /// look: it is stacked again at a new reach, and asks as it is.
+    /// under it again (issue 812). And with no film left, the ball they were
+    /// to be drawn by.
     fn let_the_filmless_go(&self) {
         let mut work = self.relief_cache().work();
-        work.waiting_bricks.retain(|coord| self.layers().pools_in(*coord, self.paint()));
+        work.waiting_bricks.retain(|coord, _| self.layers().pools_in(*coord, self.paint()));
+        if !self.layers_read_the_shape() {
+            work.moving = None;
+        }
     }
 
-    /// Mark for putting together again those of `waiting`, bricks a film was
-    /// put together on before the relief under it was worked out, under which
-    /// it now is. `most` of them at a time: a frame puts one together again
-    /// and meshes the bricks round it, as a wash over a local stroke's
-    /// bricks put together at once took 94 ms of one frame, measured, and
-    /// one brick of a wash takes about 6 ms to put together on its own.
-    fn restack_ready(&mut self, mut waiting: Vec<BrickCoord>, most: usize) {
-        waiting.sort_unstable();
-        if waiting.is_empty() {
-            return;
+    /// Mark for putting together again those of the waiting bricks that are
+    /// `wanted` and have their relief worked out under them, `most` of them at
+    /// a time: how many it was.
+    ///
+    /// A stroke's before the others, but for one of those after each
+    /// [`STROKES_AHEAD`]. Of each the oldest turn first, and of one turn the
+    /// bricks of one block of 4 x 4 x 4 together: a brick put together has the
+    /// 26 round it meshed for its colours at their shared faces, and two side
+    /// by side share 18 of their 27, so that neighbours cost a frame least.
+    #[debug_ensures(ret <= most)]
+    fn restack_ready(&mut self, most: usize, wanted: impl Fn(BrickCoord) -> bool) -> usize {
+        let mut waiting: Vec<(Turn, BrickCoord)> = {
+            let work = self.relief_cache().work();
+            let all = work.waiting_bricks.iter().map(|(coord, turn)| (*turn, *coord));
+            all.filter(|(_, coord)| wanted(*coord)).collect()
+        };
+        if waiting.is_empty() || most == 0 {
+            return 0;
         }
+        waiting.sort_unstable_by_key(|(turn, coord)| {
+            let by_z = |at: IVec3| [at.z, at.y, at.x];
+            (*turn, by_z(coord.0 >> 2), by_z(coord.0))
+        });
         let relief = self.relief_as_kept();
-        let radius = self.pooling_reach();
-        let ready: Vec<BrickCoord> = waiting
-            .into_iter()
-            .filter(|coord| {
-                let (lo, hi) = brick_region(*coord, self.voxel_size());
-                relief.covers(radius, lo, hi)
-            })
-            .take(most)
-            .collect();
+        let radius = self.film_ball();
+        let covered = |(_, coord): &(Turn, BrickCoord)| {
+            let (lo, hi) = brick_region(*coord, self.voxel_size());
+            relief.covers(radius, lo, hi)
+        };
+        let others = waiting.partition_point(|(turn, _)| matches!(turn, Turn::Stroke(_)));
+        let others = waiting.split_off(others);
+        let others_wait = !others.is_empty();
+        let mut others = others.into_iter().filter(covered);
+        let mut strokes = waiting.into_iter().filter(covered);
+        let mut ready: Vec<BrickCoord> = Vec::new();
         {
             let mut work = self.relief_cache().work();
-            for coord in &ready {
-                work.waiting_bricks.remove(coord);
+            while ready.len() < most {
+                let next = if work.strokes_ahead < STROKES_AHEAD {
+                    strokes.next().or_else(|| others.next())
+                } else {
+                    others.next().or_else(|| strokes.next())
+                };
+                let Some((turn, coord)) = next else {
+                    break;
+                };
+                work.strokes_ahead = match turn {
+                    Turn::Stroke(_) if others_wait => work.strokes_ahead + 1,
+                    _ => 0,
+                };
+                work.waiting_bricks.remove(&coord);
+                ready.push(coord);
             }
         }
-        for coord in ready {
-            self.restack_brick(coord);
+        for coord in &ready {
+            self.restack_brick(*coord);
+        }
+        ready.len()
+    }
+
+    /// `bricks` are put together from end to end from `relief`: those it is
+    /// worked out under wait no more, as they would come out the same.
+    pub(crate) fn films_put_together(
+        &self,
+        relief: &Relief,
+        bricks: impl Iterator<Item = BrickCoord>,
+    ) {
+        let ball = self.film_ball();
+        let mut work = self.relief_cache().work();
+        if work.waiting_bricks.is_empty() {
+            return;
+        }
+        for coord in bricks {
+            let (lo, hi) = brick_region(coord, self.voxel_size());
+            if work.waiting_bricks.contains_key(&coord) && relief.covers(ball, lo, hi) {
+                work.waiting_bricks.remove(&coord);
+            }
         }
     }
 
@@ -1449,7 +1689,7 @@ impl Volume {
     /// and the bricks noted to be put together again when it arrives.
     pub(crate) fn relief_for_film(&self, mut wanted: Vec<BrickCoord>) -> Arc<Relief> {
         wanted.sort_unstable_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
-        let radius = self.pooling_reach();
+        let radius = self.film_ball();
         let regions: Vec<Region> =
             wanted.iter().map(|coord| region_of(*coord, self.voxel_size())).collect();
         if !relief_in_background() {
@@ -1463,11 +1703,11 @@ impl Volume {
         let mut work = self.relief_cache().work();
         work.note_ball(quantised(radius));
         if !missing.is_empty() {
-            for (coord, region) in wanted.iter().zip(&regions) {
-                if !relief.covers(radius, region.lo, region.hi) {
-                    work.waiting_bricks.insert(*coord);
-                }
-            }
+            let not_read = wanted
+                .iter()
+                .zip(&regions)
+                .filter(|(_, region)| !relief.covers(radius, region.lo, region.hi));
+            work.wait(not_read.map(|(coord, _)| *coord));
             work.ask(quantised(radius), missing, true);
         }
         relief
@@ -1509,7 +1749,7 @@ impl Volume {
                 self.relief_cache().keep(None);
                 // Held by no one else now, so that it is worked on in place.
                 let mut relief = Arc::unwrap_or_clone(kept);
-                relief.invalidate(&changed, self.pooling_reach());
+                relief.invalidate(&changed, [self.film_ball(); 2]);
                 relief.rebuild_stale(self);
                 relief.generation = self.field_generation();
                 relief
@@ -1517,7 +1757,7 @@ impl Volume {
             None => Relief::new(self),
         };
         self.relief_cache().keep(Some(Arc::new(rebuilt)));
-        let reach_mm = restack_reach(self.voxel_size(), self.pooling_reach());
+        let reach_mm = restack_reach(self.voxel_size(), self.film_ball());
         self.restack_near_touched(reach_mm);
     }
 }
@@ -1615,6 +1855,22 @@ mod tests {
         assert_eq!(next_batch(1000, ms(100), ms(50)), 500, "and no more than there is time for");
         assert_eq!(next_batch(64, ms(1), Duration::ZERO), 0, "nothing with no time left");
         assert_eq!(next_batch(1, ms(400), ms(900)), 1, "but always one while there is");
+    }
+
+    /// The films of a frame go by the last frame's pace where that was too
+    /// long, and up by one where it was not.
+    #[test]
+    fn the_films_of_a_frame_go_up_by_one_and_down_by_their_pace() {
+        let ms = Duration::from_millis;
+        assert_eq!(films_next(0, Duration::ZERO, ms(12)), 1, "the first frame of all");
+        assert_eq!(films_next(1, ms(7), ms(12)), 2, "one of 7 ms is not followed by one for ever");
+        assert_eq!(films_next(8, ms(1), ms(12)), 9, "nor eight cheap ones by sixteen");
+        assert_eq!(
+            films_next(4, ms(24), ms(12)),
+            2,
+            "too many are followed by what there is room for"
+        );
+        assert_eq!(films_next(3, ms(400), ms(12)), 1, "and always by one");
     }
 
     /// What lets the tests here read a relief worked out round their points
@@ -2270,7 +2526,7 @@ mod tests {
         });
         let changed = Region { lo, hi };
         let mut patched = before;
-        patched.invalidate(&[changed], radius);
+        patched.invalidate(&[changed], [radius; 2]);
         patched.rebuild_stale(&volume);
         let whole = Relief::build(&volume, radius);
         let mut worst: f32 = 0.0;

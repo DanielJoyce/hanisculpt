@@ -43,7 +43,7 @@
 use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
 
-use crate::paint::ball::{Relief, Rolled};
+use crate::paint::ball::{Relief, Rolled, relief_in_background};
 use crate::volume::Volume;
 
 /// How strongly a glaze, a wash or a contrast pools, unless it is told
@@ -158,13 +158,14 @@ impl Volume {
     #[cfg(test)]
     pub(crate) fn crease_at(&self, voxel: IVec3) -> f32 {
         let relief = self.relief(self.pooling_reach());
-        self.crease_with(&relief, voxel)
+        self.crease_with(&relief, self.pooling_reach(), voxel)
     }
 
-    /// How much of a crease the surface is at `voxel`, from the relief in hand,
-    /// as a brick of the stack is put together.
-    pub(crate) fn crease_with(&self, relief: &Relief, voxel: IVec3) -> f32 {
-        crease_of(self.rolled_at(relief, voxel, self.pooling_reach()), self.pooling())
+    /// How much of a crease the surface is at `voxel`, from the relief in hand
+    /// and under a ball of `radius_mm` ([`Volume::film_ball`]), as a brick of
+    /// the stack is put together.
+    pub(crate) fn crease_with(&self, relief: &Relief, radius_mm: f32, voxel: IVec3) -> f32 {
+        crease_of(self.rolled_at(relief, voxel, radius_mm), self.pooling())
     }
 
     /// How strongly a wash or a contrast pools on this body.
@@ -179,28 +180,44 @@ impl Volume {
     }
 
     /// A ball this large, within [`POOLING_REACH_RANGE`]: every brick a
-    /// pooling layer has paint in is put together again.
+    /// pooling layer has paint in is put together again. At the next picture,
+    /// or, where the relief is worked out in the background and films are
+    /// drawn already, some at each [`Volume::pump_relief`] once it is read by
+    /// the new ball, and each is drawn as it was until then.
     pub fn set_pooling_reach(&mut self, reach: f32) {
         let reach = if reach.is_nan() { POOLING_REACH } else { reach };
         let reach = reach.clamp(*POOLING_REACH_RANGE.start(), *POOLING_REACH_RANGE.end());
         if reach == self.pooling_reach {
             return;
         }
-        self.pooling_reach = reach;
-        if self.layers_read_the_shape() {
+        let was = std::mem::replace(&mut self.pooling_reach, reach);
+        if !self.layers_read_the_shape() {
+            return;
+        }
+        // A film that was put together left a relief behind, be it empty.
+        if relief_in_background() && self.relief_cache().is_held() {
+            self.pool_by_another_ball(was);
+        } else {
+            self.relief_cache().pool_by_the_setting();
             self.restack();
         }
     }
 
     /// Pool a wash or a contrast this strongly, within [`POOLING_RANGE`]:
-    /// every brick a pooling layer has paint in is put together again.
+    /// every brick a pooling layer has paint in is put together again, when
+    /// [`Volume::set_pooling_reach`] says.
     pub fn set_pooling(&mut self, pooling: f32) {
         let pooling = pooling.clamp(*POOLING_RANGE.start(), *POOLING_RANGE.end());
         if pooling == self.pooling {
             return;
         }
         self.pooling = pooling;
-        if self.layers_read_the_shape() {
+        if !self.layers_read_the_shape() {
+            return;
+        }
+        if relief_in_background() {
+            self.films_wait_their_turn();
+        } else {
             self.restack();
         }
     }

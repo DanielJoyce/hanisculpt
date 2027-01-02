@@ -89,7 +89,7 @@ fn entered(volume: &mut Volume, what: &str) {
         volume.ask_relief_ahead();
         loop {
             let frame = Instant::now();
-            let news = volume.pump_relief();
+            let news = volume.pump_relief(1);
             longest = longest.max(frame.elapsed().as_secs_f64() * 1000.0);
             if !news.waiting {
                 break;

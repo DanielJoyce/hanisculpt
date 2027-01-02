@@ -78,7 +78,7 @@ fn settle(volume: &mut Volume) {
     let mut dirty = Vec::new();
     let patience = Patience::with("the relief");
     loop {
-        let news = volume.pump_relief();
+        let news = volume.pump_relief(1);
         volume.take_dirty(&mut dirty);
         if !news.waiting {
             return;
@@ -103,7 +103,7 @@ fn stroke(volume: &mut Volume, catch: Catch) {
         let patience = Patience::with("the relief under a stamp");
         let next = WaitingStamp { brush, stamp, lay, symmetry: Symmetry::OFF, centre: Vec3::ZERO };
         while !stroke.ready_to_lay(volume, &next) {
-            volume.pump_relief();
+            volume.pump_relief(1);
             patience.wait();
         }
         stroke.lay(volume, &next);
@@ -133,7 +133,7 @@ fn a_mirrored_stroke_waits_for_no_relief_between_its_sides() {
         };
         let patience = Patience::with("the relief under a stamp and its mirror");
         while !(ready_at(&volume, 15.0) & ready_at(&volume, -15.0)) {
-            volume.pump_relief();
+            volume.pump_relief(1);
             patience.wait();
         }
         let stroke = PaintStroke::new();
@@ -400,7 +400,7 @@ const MIDDLE: (Vec3, Vec3) = (Vec3::splat(-0.2), Vec3::splat(0.2));
 fn wait_for(volume: &mut Volume, radius: f32) {
     let patience = Patience::with("the relief of one ball");
     while !volume.relief_ready(radius, MIDDLE.0, MIDDLE.1) {
-        volume.pump_relief();
+        volume.pump_relief(1);
         patience.wait();
     }
 }
