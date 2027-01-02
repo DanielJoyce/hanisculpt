@@ -9,7 +9,9 @@ use glam::Vec3;
 use proptest::prelude::*;
 
 use super::background_tests::{HIGH, LOW, VOXEL, in_background, rods, shown};
+use crate::brick::BrickCoord;
 use crate::paint::far_field::Region;
+use crate::paint::field::PaintBrick;
 use crate::paint::layers::Blend;
 use crate::testing::{Patience, float_in};
 use crate::undo::StrokeEdit;
@@ -118,7 +120,7 @@ impl Step {
 
 /// One frame: the relief's turn, and the films put together.
 fn frame(volume: &mut Volume) {
-    volume.pump_relief();
+    volume.pump_relief(1);
     volume.take_dirty(&mut Vec::new());
 }
 
@@ -129,7 +131,7 @@ fn send_off(volume: &mut Volume) {
     volume.take_dirty(&mut Vec::new());
     let patience = Patience::with("the relief sent off");
     while volume.relief_busy() && !volume.relief_all_sent_off() {
-        volume.pump_relief();
+        volume.pump_relief(1);
         volume.take_dirty(&mut Vec::new());
         patience.wait();
     }
@@ -154,20 +156,20 @@ fn show(volume: &mut Volume, layer: usize, shown: bool) {
 }
 
 /// Frames until nothing waits; `false` if a film waits and nobody works
-/// anything out for it. Decided by what a frame leaves and not by a clock:
-/// with nothing asked for or being worked out, every frame puts a brick
-/// together again or none ever will.
+/// anything out for it. Decided by what a frame does and not by a clock: with
+/// nothing asked for or being worked out, before it or after, every frame puts
+/// a brick together again or none ever will.
 fn settles(volume: &mut Volume) -> bool {
     volume.take_dirty(&mut Vec::new());
     let patience = Patience::with("the relief");
     loop {
-        let (idle, before) = (!volume.relief_busy(), volume.films_waiting());
-        let news = volume.pump_relief();
+        let idle = !volume.relief_busy();
+        let news = volume.pump_relief(1);
         volume.take_dirty(&mut Vec::new());
         if !news.waiting && !volume.relief_busy() && !volume.films_wait_for_relief() {
             return true;
         }
-        if idle && !volume.relief_busy() && volume.films_waiting() >= before {
+        if idle && !volume.relief_busy() && news.films == 0 {
             return false;
         }
         patience.wait();
@@ -263,6 +265,89 @@ fn a_stroke_undone_and_a_brush_that_asks_leave_no_film_waiting() {
     assert_eq!(differ(&steps), Some((0, 0)));
 }
 
+/// The bricks of `volume`, and what each shows.
+fn bricks_shown(volume: &Volume) -> Vec<(BrickCoord, Option<PaintBrick>)> {
+    let seen = volume.display_paint();
+    volume.brick_coords().map(|coord| (coord, seen.brick(coord).cloned())).collect()
+}
+
+/// *Pooling* moved in every frame, and no frame between two of its steps, puts
+/// every film right in turn: a brick marked anew keeps the turn it had.
+#[test]
+fn a_slider_dragged_without_a_stop_starves_no_film() {
+    let drag = |volume: &mut Volume, step: f32| volume.set_pooling(0.3 + step * 0.01);
+    // Which bricks a drag changes at all: those with a crease in them.
+    let mut volume = washed();
+    drag(&mut volume, 0.0);
+    volume.take_dirty(&mut Vec::new());
+    let first = bricks_shown(&volume);
+    drag(&mut volume, 30.0);
+    volume.take_dirty(&mut Vec::new());
+    let changed = bricks_shown(&volume).into_iter().zip(&first).filter(|(now, was)| now != *was);
+    let mut left: Vec<BrickCoord> = changed.map(|((coord, _), _)| coord).collect();
+    assert!(left.len() > 2, "{} bricks, too few to starve one", left.len());
+
+    drag(&mut volume, 0.0);
+    volume.take_dirty(&mut Vec::new());
+    in_background(|| {
+        let patience = Patience::with("every film of a drag");
+        for step in 0.. {
+            drag(&mut volume, 15.0 + (step % 16) as f32);
+            frame(&mut volume);
+            let now = bricks_shown(&volume);
+            let same = |coord: &BrickCoord| {
+                let at = now.iter().position(|(other, _)| other == coord).expect("a brick");
+                now[at] == first[at]
+            };
+            left.retain(same);
+            if left.is_empty() {
+                break;
+            }
+            patience.wait();
+        }
+    });
+}
+
+/// A reach that is being read for the films is read to its end though the
+/// setting has moved on, and the films go by it before they go by the setting:
+/// begun afresh at each step, a drag would show none of them until it stopped.
+#[test]
+fn a_reach_is_read_to_its_end_though_the_setting_moves_on() {
+    let mut volume = washed();
+    volume.set_pooling_reach(1.0);
+    volume.take_dirty(&mut Vec::new());
+    in_background(|| {
+        volume.set_pooling_reach(0.7);
+        frame(&mut volume);
+        volume.set_pooling_reach(0.5);
+        let mut drawn_by = vec![volume.film_ball()];
+        let patience = Patience::with("the films by the setting");
+        while drawn_by.last() != Some(&0.5) {
+            frame(&mut volume);
+            drawn_by.push(volume.film_ball());
+            patience.wait();
+        }
+        drawn_by.dedup();
+        assert_eq!(drawn_by, [1.0, 0.7, 0.5]);
+    });
+}
+
+/// Films that wait for their turn and are put together whole for another
+/// reason, as all of a body just opened are, wait no more: nothing is put
+/// together again that is right.
+#[test]
+fn a_film_put_together_meanwhile_waits_no_more() {
+    let mut volume = washed();
+    volume.take_dirty(&mut Vec::new());
+    in_background(|| {
+        volume.set_pooling(0.5);
+        assert!(volume.films_waiting() > 0, "a step of Pooling put them all together at once");
+        volume.restack();
+        volume.take_dirty(&mut Vec::new());
+        assert_eq!(volume.films_waiting(), 0);
+    });
+}
+
 /// A film hidden while it waits, and the pooling's reach changed: nobody
 /// asks for the relief at the new reach, and nothing waits for it (issue
 /// 812). Shown again, it pools at the new reach.
@@ -284,7 +369,7 @@ fn a_hidden_film_is_let_go_by_the_next_frame() {
         volume.take_dirty(&mut Vec::new());
         assert!(volume.films_wait_for_relief(), "nothing to let go");
         show(&mut volume, 1, false);
-        volume.pump_relief();
+        volume.pump_relief(1);
         assert_eq!(volume.films_waiting(), 0, "bricks wait for a film nobody sees");
     });
 }

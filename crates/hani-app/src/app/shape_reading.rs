@@ -7,8 +7,9 @@
 //! performant".
 //!
 //! - **Once a frame** each body's relief is pumped: what was worked out is
-//!   filed, a film put together before its relief arrived is put together
-//!   again, and what is asked for is sent off.
+//!   filed, films put together before their relief arrived, or before the
+//!   pooling was changed, are put together again, as many as the frame has
+//!   room for ([`FilmPace`]), and what is asked for is sent off.
 //! - **A drybrush or a sponge stamp** whose relief is not ready is kept,
 //!   with everything it needs, and laid when it is, in order, inside the
 //!   same undo step as its stroke. A stroke released with stamps waiting
@@ -33,8 +34,9 @@
 
 use std::collections::VecDeque;
 
-use hani_core::paint::ball::relief_in_background;
+use hani_core::paint::ball::{films_next, relief_in_background};
 use hani_core::paint::stroke::WaitingStamp;
+use web_time::{Duration, Instant};
 
 use super::Hani;
 use super::status::Status;
@@ -48,7 +50,32 @@ pub(crate) const READING: &str = "reading the shape";
 /// some 0.4 s on a quiet machine; a ball of 80 mm at 0.1 mm with a wash all
 /// over it wants three to four, which would look like a window that hangs.
 #[cfg(not(target_arch = "wasm32"))]
-const SHAPE_AT_AN_OPEN: std::time::Duration = std::time::Duration::from_secs(1);
+const SHAPE_AT_AN_OPEN: Duration = Duration::from_secs(1);
+
+/// What of a frame films may take that are put right, put together and meshed:
+/// most of one at 60 a second while nothing else is asked of it, and a small
+/// part while a stroke is down, whose stamps come first.
+const FILMS_AT_REST: Duration = Duration::from_millis(12);
+const FILMS_UNDER_A_STROKE: Duration = Duration::from_millis(3);
+
+/// How many films are put right in a frame, by what the last of them took.
+#[derive(Debug, Default)]
+pub(super) struct FilmPace {
+    /// How many bricks were put right in the last frame that put any right,
+    /// and what putting them together and meshing them took.
+    last: (usize, Duration),
+    /// The body whose turn it is to go first: the second of two would wait
+    /// for all of the first's otherwise.
+    first: usize,
+}
+
+impl FilmPace {
+    /// How many bricks may be put right in this frame, one at the least.
+    fn most(&self, stroke_down: bool) -> usize {
+        let room = if stroke_down { FILMS_UNDER_A_STROKE } else { FILMS_AT_REST };
+        films_next(self.last.0, self.last.1, room)
+    }
+}
 
 /// The stamps waiting for the shape, and whether their stroke has been
 /// released.
@@ -62,6 +89,7 @@ pub(super) struct Waiting {
     /// said before. Kept until nothing waits, though the line may say
     /// something else by then: one wait says it once.
     said: Option<(Status, Status)>,
+    pace: FilmPace,
 }
 
 impl Waiting {
@@ -109,13 +137,22 @@ impl Hani {
     /// together again where its relief did.
     pub(super) fn relief_frame(&mut self) {
         let mut arrived = false;
-        let mut films_waited = false;
         let mut films_wait = false;
-        for (_, volume) in self.doc.bodies_mut() {
-            films_waited |= volume.films_wait_for_relief();
-            let news = volume.pump_relief();
+        // A film waits for the shape, and not for its turn alone.
+        let mut for_the_shape = false;
+        let most = self.painting.waiting.pace.most(self.stroke_under_way());
+        let mut films = 0;
+        let mut bodies: Vec<_> = self.doc.bodies_mut().map(|(_, volume)| volume).collect();
+        let first = self.painting.waiting.pace.first % bodies.len().max(1);
+        bodies.rotate_left(first);
+        self.painting.waiting.pace.first = first + 1;
+        for volume in bodies {
+            let news = volume.pump_relief(most - films);
+            films += news.films;
             arrived |= news.arrived;
-            films_wait |= volume.films_wait_for_relief();
+            let waits = volume.films_wait_for_relief();
+            films_wait |= waits;
+            for_the_shape |= waits && volume.relief_busy();
         }
         if arrived {
             self.lay_waiting_stamps();
@@ -125,16 +162,18 @@ impl Hani {
                 self.refresh_overlay();
             }
         }
-        // A film is put together again a few bricks a frame as its relief
-        // arrives.
-        if arrived || films_waited {
+        if arrived || films > 0 {
+            let began = Instant::now();
             self.remesh_dirty();
+            if films > 0 {
+                self.painting.waiting.pace.last = (films, began.elapsed());
+            }
         }
-        if films_wait {
+        if for_the_shape {
             if self.painting.waiting.said.is_none() {
                 self.say_the_shape_is_read();
             }
-        } else if self.painting.waiting.stamps.is_empty() {
+        } else if !films_wait && self.painting.waiting.stamps.is_empty() {
             self.done_reading_the_shape();
         }
     }
@@ -224,7 +263,7 @@ impl Hani {
     pub(super) fn read_the_shape_for_films(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let until = web_time::Instant::now() + SHAPE_AT_AN_OPEN;
+            let until = Instant::now() + SHAPE_AT_AN_OPEN;
             for (_, volume) in self.doc.bodies() {
                 if !volume.read_the_shape_for_films(until) {
                     break;

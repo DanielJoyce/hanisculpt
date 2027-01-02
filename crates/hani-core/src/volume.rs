@@ -1058,16 +1058,23 @@ impl Volume {
                 (coord, voxels, left, self.layers.take_composed(coord))
             })
             .collect();
+        if let Some(relief) = &relief {
+            let whole = bricks
+                .iter()
+                .filter(|(coord, voxels, left, _)| !left && *voxels == Altered::whole(*coord));
+            self.films_put_together(relief, whole.map(|(coord, ..)| *coord));
+        }
         // Across every core, the bricks and the rows of each: a stamp's few
-        // bricks are fewer than the cores, and a film come back a brick a
-        // frame (`paint/ball.rs`) is one.
+        // bricks are fewer than the cores, and so are the films put right in a
+        // frame (`films_next` of `paint/ball.rs`).
         {
             let this = &*self;
+            let ball = self.film_ball();
             bricks.par_iter_mut().for_each(|(coord, voxels, left, composed)| {
                 // How much of a crease each voxel is, by the rolling ball.
                 // See `paint/ball.rs`.
                 let crease = |voxel: IVec3| {
-                    relief.as_ref().map_or(0.0, |relief| this.crease_with(relief, voxel))
+                    relief.as_ref().map_or(0.0, |relief| this.crease_with(relief, ball, voxel))
                 };
                 let read = left.then(|| this.lines_read(*coord, *voxels)).flatten();
                 let (paint, read) = (&this.paint, read.as_ref());
@@ -1695,7 +1702,7 @@ impl Volume {
             copy.field_generation = self.field_generation;
             copy.field_touched = self.field_touched.clone();
             copy.relief = self.relief.for_a_copy(self.pooling_reach);
-            for coord in self.relief.films_waiting() {
+            for coord in self.films_to_put_right() {
                 copy.dirty.brick_alone(coord);
             }
         }

@@ -107,7 +107,7 @@ fn waiting(
         Before::Running => {
             let patience = Patience::with("the relief sent off");
             while volume.relief_busy() && !volume.relief_all_sent_off() {
-                volume.pump_relief();
+                volume.pump_relief(1);
                 patience.wait();
             }
         }
@@ -125,7 +125,7 @@ fn waiting(
 /// Frames until nothing waits.
 fn settle(volume: &mut Volume) {
     let patience = Patience::with("the relief");
-    while volume.pump_relief().waiting {
+    while volume.pump_relief(1).waiting {
         volume.take_dirty(&mut Vec::new());
         patience.wait();
     }

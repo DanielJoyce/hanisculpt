@@ -392,7 +392,7 @@ fn round_three() {
         let mut worst: f64 = 0.0;
         loop {
             let pumped = Instant::now();
-            let news = volume.pump_relief();
+            let news = volume.pump_relief(1);
             worst = worst.max(pumped.elapsed().as_secs_f64() * 1000.0);
             if !news.waiting {
                 break;
@@ -418,7 +418,7 @@ fn round_three() {
         let mut dirty = Vec::new();
         volume.take_dirty(&mut dirty);
         loop {
-            let news = volume.pump_relief();
+            let news = volume.pump_relief(1);
             volume.take_dirty(&mut dirty);
             if !news.waiting {
                 break;
@@ -448,7 +448,7 @@ fn round_three() {
         let mut ready = f64::INFINITY;
         loop {
             let pumped = Instant::now();
-            let news = volume.pump_relief();
+            let news = volume.pump_relief(1);
             worst = worst.max(pumped.elapsed().as_secs_f64() * 1000.0);
             if ready.is_infinite() && !volume.relief_busy() {
                 ready = began.elapsed().as_secs_f64() * 1000.0;
@@ -480,7 +480,7 @@ fn round_three() {
             let mut volume = washed_figure(voxel);
             let mut dirty = Vec::new();
             volume.take_dirty(&mut dirty);
-            volume.pump_relief();
+            volume.pump_relief(1);
             volume.begin_stroke();
             for step in 0..40 {
                 let turn = step as f32 / 40.0 * std::f32::consts::TAU;
@@ -493,7 +493,7 @@ fn round_three() {
                 volume.take_dirty(&mut dirty);
                 let stamped = began.elapsed().as_secs_f64() * 1000.0;
                 let pumped = Instant::now();
-                volume.pump_relief();
+                volume.pump_relief(1);
                 let framed = pumped.elapsed().as_secs_f64() * 1000.0;
                 stamps += stamped;
                 frames += framed;
@@ -528,7 +528,7 @@ fn round_three() {
             ask_worst = ask_worst.max(asked.elapsed().as_secs_f64() * 1000.0);
             while !ready {
                 let pumped = Instant::now();
-                volume.pump_relief();
+                volume.pump_relief(1);
                 ask_worst = ask_worst.max(pumped.elapsed().as_secs_f64() * 1000.0);
                 std::thread::sleep(frame);
                 let asked = Instant::now();
@@ -602,7 +602,7 @@ fn hover() {
                     waited = true;
                     loop {
                         let pumped = Instant::now();
-                        let news = volume.pump_relief();
+                        let news = volume.pump_relief(1);
                         held = held.max(pumped.elapsed().as_secs_f64() * 1000.0);
                         if news.arrived {
                             break;
