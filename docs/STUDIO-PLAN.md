@@ -56,7 +56,7 @@ open names its ticket, here and under "What the open stages still need".
 | Extract and peel: smoother faces | **Done**, 2026-11-28 | the shell's inner wall, built the same way, was not smoothed; the side wall still follows the mask's threshold seed by seed |
 | Touch gestures | **Done**, 2026-11-28 | a two-finger twist does not roll the view; no one has tried it on a real tablet yet |
 | Extract and peel: feathered by the mask | **Done**, 2026-11-28 | no paint is carried onto the plate; the threshold of one voxel was chosen on the screen and not measured |
-| Sponge preview of what it will catch | **Done**, 2026-11-28 | its cost was not measured; it walks the same voxels as the drybrush's, which `what_the_catch_costs` measured at 5.7 ms for a 10 mm brush |
+| Sponge preview of what it will catch | **Done**, 2026-11-28 | its cost was not measured; it walks the same voxels as the drybrush's, which `what_the_catch_costs` (removed 2027-01-01, issue 934) measured at 5.7 ms for a 10 mm brush |
 | About: the graphics adapter, and Updates | **Done**, 2026-11-28; the window's own adapter, 2026-12-16 (issue 507) | in the browser wgpu names no adapter, so the line says only that it is WebGPU's |
 | About: the licence, and a link to the third-party notices (issue 494) | **Done**, 2026-12-30 | the crates' own licence texts are not in the program, at the maintainer's word; in the browser the text is in Inter, which has no fixed width, so its centred headings sit a little off |
 | Tooltips on every button, held by a test | **Done**, 2026-11-28; replaced by the row below | |

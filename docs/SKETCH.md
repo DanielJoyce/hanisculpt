@@ -788,8 +788,9 @@ As built (`app/sketch_stroke.rs`):
   the line's button is down is ignored.
 - Edit is kept (`stroke.edit`), off to begin with. The
   strip is not kept: Drawn at each start.
-- What it costs is in `docs/PERFORMANCE.md` (`what_a_sketched_stroke_costs`):
-  the drawn stroke's cost, over the frames after Apply.
+- What it costs is in `docs/PERFORMANCE.md` (`what_a_sketched_stroke_costs`,
+  removed 2027-01-01, issue 934): the drawn stroke's cost, over the frames
+  after Apply.
 
 Not done: pressure or taper along the line; a preview of the brush's width along the line;
 a rectangle or an ellipse; Freehand, which is the drawn stroke; a sketch

@@ -694,8 +694,7 @@ mod tests {
     use super::super::phases::Phase;
     use super::*;
     use crate::app::{
-        AddMessage, LayersMessage, NavigationMessage, PaintingMessage, ViewMessage,
-        WorkspaceMessage,
+        LayersMessage, NavigationMessage, PaintingMessage, ViewMessage, WorkspaceMessage,
     };
     use crate::tablet::Tablet;
     use hani_core::testing::tally;
@@ -1086,33 +1085,6 @@ mod tests {
         assert_eq!(app.brush.strength, 0.25);
     }
 
-    /// What setting a shape down by a drag costs, with a move to a frame and
-    /// with eight. Printed, not asserted.
-    ///
-    /// ```text
-    /// cargo test --release -p hani-app -- --ignored --nocapture what_setting_a_shape_down_costs
-    /// ```
-    #[test]
-    #[ignore = "a measurement, not a test"]
-    fn what_setting_a_shape_down_costs() {
-        use super::super::adding::Insert;
-        let points: Vec<[f32; 2]> = (0..=48)
-            .map(|step| [SIZE[0] / 2.0 + step as f32 * 2.5, SIZE[1] / 2.0 + step as f32 * 0.5])
-            .collect();
-        for per_frame in [1, 8] {
-            let mut app = app();
-            crate::app::test_support::resampled_to(&mut app, super::super::VOXEL_SIZE_MM / 2.0);
-            let ball = Insert::Shape(hani_core::solid::Form::Ball);
-            drop(app.update(Message::Add(AddMessage::Chosen(Some(ball)))));
-            drop(app.update(Message::Frame));
-            let frames = app.replay_now(Recording::drag(&points, SIZE, per_frame));
-            println!(
-                "\n== a ball set down by a drag of 48 moves, {per_frame} to a frame ==\n{}",
-                phases::table(&frames)
-            );
-        }
-    }
-
     /// What a stroke costs by phase, on a model of a size worth asking
     /// about. Printed, not asserted: run it before and after a change.
     ///
@@ -1183,8 +1155,7 @@ mod tests {
     }
 
     /// A mask over every brick of `volume` that is partial everywhere and
-    /// changes smoothly, as `paint_a_mask` of the core's budget bench lays
-    /// it: no brick of it is uniform, so a stroke reads a byte a voxel, and
+    /// changes smoothly: no brick of it is uniform, so a stroke reads a byte a voxel, and
     /// none is wholly protected, so no brick is skipped.
     fn feather_a_mask(volume: &mut hani_core::Volume) {
         let voxel = volume.voxel_size();
@@ -1439,63 +1410,5 @@ mod tests {
             }
         }
         set_relief_in_background(false);
-    }
-
-    /// Take a brush of the palette up by its name, at `times` its own size.
-    fn take_up(app: &mut Hani, name: &str, times: f32) {
-        let index = app
-            .studio
-            .presets
-            .palette()
-            .iter()
-            .position(|(preset, _)| preset.name == name)
-            .expect("a brush of that name on the palette");
-        drop(app.update(Message::Studio(StudioMessage::PresetChosen(index))));
-        let radius = app.brush.radius * times;
-        drop(app.update(Message::Brush(BrushMessage::Radius(radius))));
-    }
-
-    /// What a row of stamps costs (issue 279): "Rivet row" round the ball,
-    /// by pointer events a frame at a time as the application takes them,
-    /// at the voxel the application opens with and at a quarter of it, at
-    /// the brush's own size and at four times it, two moves to a frame and
-    /// twenty-four; and "Stitches" beside it, which also repeats along a
-    /// stroke and keeps up. Printed, not asserted: run it before and after
-    /// a change.
-    ///
-    /// ```text
-    /// cargo test --release -p hani-app -- --ignored --nocapture what_a_row_of_stamps_costs
-    /// ```
-    #[test]
-    #[ignore = "a measurement, not a test"]
-    fn what_a_row_of_stamps_costs() {
-        let own = super::super::VOXEL_SIZE_MM;
-        for voxel in [own, own / 4.0] {
-            for (name, times, per_frame) in [
-                ("Rivet row", 1.0, 2),
-                ("Rivet row", 4.0, 2),
-                ("Rivet row", 1.0, 24),
-                ("Rivet row", 4.0, 24),
-                ("Stitches", 1.0, 2),
-                ("Stitches", 4.0, 2),
-            ] {
-                let mut app = app();
-                if voxel != own {
-                    crate::app::test_support::resampled_to(&mut app, voxel);
-                }
-                take_up(&mut app, name, times);
-                drop(app.update(Message::Frame));
-                let stats = app.doc.totals();
-                let radius = app.brush.radius;
-                let frames = costed(&mut app, &Recording::drag(&ring(240, 120.0), SIZE, per_frame));
-                println!(
-                    "\n== {name}, a brush of {radius} mm ({:.0} voxels), voxel {voxel} mm, \
-                     {per_frame} moves a frame: {} dense bricks ==\n{}",
-                    radius / voxel,
-                    stats.dense_bricks,
-                    costed_table(&frames)
-                );
-            }
-        }
     }
 }

@@ -215,7 +215,7 @@ fn relief_for(map: MapOf, wanted: Wanted) -> Result<Arc<Relief>, String> {
 /// A map taken up: made a shape if it was not, and the finer sizes of it,
 /// which only a large stamp reads, built beside the window. So a drag that
 /// comes to one finds it, or waits for what is left of it; found by the drag
-/// alone it was a quarter of a second of it (measured). In a
+/// alone it was a quarter of a second of it (`docs/PERFORMANCE.md`). In a
 /// browser, which has no thread for it, they are built here.
 pub(super) fn take_up(map: MapOf) -> Result<Arc<Relief>, String> {
     let relief = relief_for(map, Wanted::InHand)?;

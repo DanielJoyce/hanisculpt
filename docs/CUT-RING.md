@@ -120,17 +120,17 @@ with no seed is *misses*, and the walk that runs out first is the piece.
 `Document::take_apart` (`cut/apart.rs`) puts the piece and the rest in the source's place as
 *A* and *B*, the piece active, one undo entry.
 
-**The walk, made fast enough.** The first walk took a voxel at a time
-through the map and took 1.5 s to sever the ball the application opens
-with through its middle (the worst case: two equal halves), 76 s at a
-quarter of the voxel. A brick solid throughout and away from the disc is
-now walked whole, and a brick with surface in it is flooded through its
-own array, with the disc tested only in bricks near it. Through the
-application, `what_a_split_costs` (release, ignored), the ball split in
-half: 0.55 s at 0.25 mm (564 bricks), 9.3 s at 0.0625 mm (18 250
-bricks), of which about a third is building the two bodies, each a copy
-of the source as a parting's halves are. A limb, the case the ring is for,
-is a small side, and its walk stops when the limb is done.
+**The walk, made fast enough.** The first walk took a voxel at a time through
+the map and took 1.5 s to sever the ball the application opens with through
+its middle (the worst case: two equal halves), 76 s at a quarter of the voxel.
+A brick solid throughout and away from the disc is now walked whole, and a
+brick with surface in it is flooded through its own array, with the disc
+tested only in bricks near it. Through the application, `what_a_split_costs`
+(removed 2027-01-01, issue 934, release), the ball split in half: 0.55 s at
+0.25 mm (564 bricks), 9.3 s at 0.0625 mm (18 250 bricks), of which about a
+third is building the two bodies, each a copy of the source as a parting's
+halves are. A limb, the case the ring is for, is a small side, and its walk
+stops when the limb is done.
 
 **The application** (`app/ring_cut.rs`). *Ring* and *Line* on the cut
 tool's bar, Ring first. Press and drag a ring, drawn square to the camera
