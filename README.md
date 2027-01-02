@@ -345,7 +345,7 @@ mask brush has no Stroke strip: its shapes are these.
 
 Where each stage stands, and what is still open, is in
 [docs/STUDIO-PLAN.md](docs/STUDIO-PLAN.md). The tests pass, clippy is at zero
-warnings, and the performance budgets are benched on every pull request, for
+warnings, and each operation is timed on every pull request, for
 information ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
 
 **Not there yet:** signed installers. On the list rather than ruled out.
@@ -864,10 +864,11 @@ trilinear interpolation, which is honest work rather than waste.
 | render, all 5435 bricks drawn | 1.13 ms | 16 ms |
 | volume plus mesh | 1027 MB | well under 3 GB |
 
-`cargo bench -p hani-core` is a **gate, not a report**, when it is run
-here: it exits non-zero when a budget is blown. CI runs it for information, its
-machines being shared. Measure on an idle machine: the
-fast-drag row sits close enough to its budget that a busy desktop decides it.
+These tables are from benches since removed (2027-01-01, issue 934). What is measured now
+is each simple operation by itself, on a small sample:
+`cargo bench -p hani-core --features test-support --bench operations`. CI runs it for
+information, its machines being shared. What each operation visits, copies and marks
+does not hang on the machine, and is held by a test.
 
 There is more to measure with, and a record of what was
 measured: phase timings behind the Info toggle, a stroke that can be recorded
@@ -1096,7 +1097,7 @@ canvas paths costs 6.
 
 ```fish
 cargo nextest run --workspace # each test a process of its own
-cargo bench -p hani-core # budget gate; exits non-zero when one is blown
+cargo bench -p hani-core --features test-support --bench operations # what each operation takes
 ```
 
 The tests run under [cargo-nextest](https://nexte.st)
@@ -1178,7 +1179,8 @@ I build this with AI assistance. Code, tests, docs.
 
 I direct it and review what comes out. Every change passes the same gates
 whatever wrote it: `cargo fmt`, `cargo clippy` with `-D warnings`, the full
-test suite. No exceptions. A performance benchmark says when a budget is blown.
+test suite. No exceptions. A test holds what each operation visits, copies and
+marks.
 
 The reasoning lives in the repo rather than in my head. Commit messages record
 what was tried and rejected, and [`docs/`](docs/) carries the design documents.

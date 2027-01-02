@@ -7,9 +7,9 @@
 //! The maintainer asked whether a gesture could be tried against something
 //! coarser and applied to the real thing. For an insert it can: a move of
 //! the drag used to put the body back as it was and join the shape again,
-//! fifty milliseconds a move for a ball 80 voxels across, measured by
-//! `what_a_move_of_an_insert_costs` in release on the build machine, and
-//! then the meshing of every brick it touched. Now a move samples the
+//! fifty milliseconds a move for a ball 80 voxels across, measured in
+//! release on the build machine (the join is `join/shape` of
+//! `benches/operations.rs` in the core), and then the meshing of every brick it touched. Now a move samples the
 //! shape's own distance on a grid and meshes that, and the join is done
 //! once, when the button comes up.
 //!

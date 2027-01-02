@@ -1577,7 +1577,6 @@ mod tests {
     use crate::app::test_support::{same_field, solid_voxels};
     use crate::app::{BrushMessage, StudioMessage, TurnMessage, Workspace, WorkspaceMessage};
     use crate::message::{PointerButton, PointerEvent};
-    use hani_core::testing::tally;
     use hani_core::{BrushKind, BrushScratch};
 
     const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
@@ -1731,119 +1730,6 @@ mod tests {
         assert!(!solid_at(&app, point + out * (top * 1.1)), "what was set down is too big");
         update(&mut app, Message::Undo);
         assert!(!solid_at(&app, point + out * (top * 0.5)), "the shape is still there");
-    }
-
-    /// What one move of a drag costs, by the shape's size. A measurement,
-    /// run by hand in release: `cargo test --release -p hani-app --
-    /// --ignored what_a_move_of_an_insert_costs --nocapture`.
-    #[test]
-    #[ignore = "a measurement, not a claim: run by hand, in release"]
-    fn what_a_move_of_an_insert_costs() {
-        for form in [Form::Ball, Form::Box] {
-            for pixels in [40.0, 120.0, 240.0] {
-                let mut app = app();
-                choose(&mut app, Insert::Shape(form));
-                press(&mut app, MIDDLE);
-                move_to(&mut app, MIDDLE + Vec2::new(pixels * 0.5, 0.0));
-                let started = web_time::Instant::now();
-                let moves = 6;
-                for step in 0..moves {
-                    move_to(&mut app, MIDDLE + Vec2::new(pixels + step as f32, 0.0));
-                }
-                let each = started.elapsed().as_secs_f64() * 1000.0 / moves as f64;
-                let half = match app.inserts.pieces.first() {
-                    Some(Piece::Placed(seat)) => seat.half / app.doc.voxel_size(),
-                    _ => 0.0,
-                };
-                eprintln!("{form:?} {half:.0} voxels: {each:.1} ms a move");
-                release(&mut app);
-            }
-        }
-    }
-
-    /// The engine's account of `moves` moves, a move's worth, for the
-    /// measurements below ([`tally::clock`]).
-    fn parts_of_a_move(moves: i32) -> String {
-        let spent = tally::spent();
-        let each = |time: std::time::Duration| time.as_secs_f64() * 1000.0 / f64::from(moves);
-        format!(
-            "planning {:.1}, copying {:.1}, visiting {:.1}, scanning {:.1}, marking {:.1}",
-            each(spent.planning),
-            each(spent.copying),
-            each(spent.visiting.iter().sum()),
-            each(spent.scanning),
-            each(spent.marking),
-        )
-    }
-
-    /// What one move of a drag of a map costs, at 64 voxels across and
-    /// dragged far off the model, where it is held at its largest, and what
-    /// the release then costs, in Sculpt and in Transform. A measurement,
-    /// run by hand in release: `cargo test --release -p hani-app --
-    /// --ignored what_a_move_of_a_map_costs --nocapture`.
-    #[test]
-    #[ignore = "a measurement, not a claim: run by hand, in release"]
-    fn what_a_move_of_a_map_costs() {
-        for kind in BuiltInMap::ALL {
-            for workspace in [Workspace::Sculpt, Workspace::Transform] {
-                for far in [false, true] {
-                    let mut app = app();
-                    update(&mut app, Message::Workspace(WorkspaceMessage::Chosen(workspace)));
-                    choose(&mut app, Insert::Map(MapOf::BuiltIn(kind)));
-                    press(&mut app, MIDDLE);
-                    // Far off the model, or as many pixels as come to 32
-                    // voxels from the middle to the edge.
-                    let mut pixels = if far { 3400.0 } else { 60.0 };
-                    for _ in 0..4 {
-                        move_to(&mut app, MIDDLE - Vec2::new(pixels, 0.0));
-                        if !far {
-                            pixels *= 32.0 / map_half(&app);
-                        }
-                    }
-                    tally::clock(true);
-                    let started = web_time::Instant::now();
-                    let moves = 6;
-                    let mut remesh = 0.0;
-                    for step in 0..moves {
-                        let nudge = if far { step as f32 } else { 0.01 * (step % 2) as f32 };
-                        move_to(&mut app, MIDDLE - Vec2::new(pixels + nudge, 0.0));
-                        remesh += f64::from(app.perf.remesh_ms) / f64::from(moves);
-                    }
-                    let each = started.elapsed().as_secs_f64() * 1000.0 / f64::from(moves);
-                    let parts = parts_of_a_move(moves);
-                    let half = map_half(&app);
-                    let held = app.insert_prompt() == Some(AT_ITS_LARGEST);
-                    // How much of a move is finding the largest that fits:
-                    // the same search again, for the size the drag asks for.
-                    let search = {
-                        let relief = maps::relief(MapOf::BuiltIn(kind)).expect("a shape");
-                        let seat = match app.inserts.pieces.first() {
-                            Some(Piece::Map { seat }) => *seat,
-                            _ => panic!("a map is being dragged out"),
-                        };
-                        let asked = if far { app.largest_insert_mm() } else { seat.half };
-                        let started = web_time::Instant::now();
-                        std::hint::black_box(
-                            app.fit(&relief, Placed { half: asked, ..seat }).held(),
-                        );
-                        started.elapsed().as_secs_f64() * 1000.0
-                    };
-                    let started = web_time::Instant::now();
-                    update(
-                        &mut app,
-                        Message::Pointer(PointerEvent::Released { button: PointerButton::Left }),
-                    );
-                    let released = started.elapsed().as_secs_f64() * 1000.0;
-                    eprintln!(
-                        "{kind:?} in {workspace:?}, {:.0} voxels across{}: {each:.1} ms a move, \
-                         {search:.1} ms of it the surface under it and whether it fits, \
-                         {parts}, the remesh {remesh:.1}; {released:.1} ms the release",
-                        half * 2.0,
-                        if held { ", held at its largest" } else { "" },
-                    );
-                }
-            }
-        }
     }
 
     /// A shape being dragged is previewed and the body in hand is not
@@ -2507,77 +2393,6 @@ mod tests {
                 "{said}: the fixture's twin is not the larger stamp: {stamps:?}"
             );
             assert!(half < plain - 1.0, "{said}: held at {half} voxels, {plain} on the ball");
-        }
-    }
-
-    /// What a move of a map held at its largest costs with symmetry on,
-    /// and how much of it is finding the size. A measurement, run by hand
-    /// in release: `cargo test --release -p hani-app -- --ignored
-    /// what_a_held_map_costs_with_symmetry --nocapture --test-threads=1`.
-    #[test]
-    #[ignore = "a measurement, not a claim: run by hand, in release"]
-    fn what_a_held_map_costs_with_symmetry() {
-        use crate::app::RadialMessage;
-        use hani_core::MirrorAxis;
-        let setups: [(&str, &[MirrorAxis], f32); 6] = [
-            ("no mirror", &[], 1.0),
-            ("mirror X", &[MirrorAxis::X], 1.0),
-            ("mirrors X Y Z", &[MirrorAxis::X, MirrorAxis::Y, MirrorAxis::Z], 1.0),
-            ("radial 8", &[], 8.0),
-            ("radial 16", &[], 16.0),
-            ("radial 16 and mirrors X Y Z", &[MirrorAxis::X, MirrorAxis::Y, MirrorAxis::Z], 16.0),
-        ];
-        for kind in BuiltInMap::ALL {
-            for (name, axes, copies) in setups {
-                let mut app = app();
-                for axis in axes {
-                    update(&mut app, Message::SymmetryAxisToggled(*axis));
-                }
-                if copies > 1.0 {
-                    update(&mut app, Message::Radial(RadialMessage::Copies(copies)));
-                    update(&mut app, Message::Radial(RadialMessage::CopiesDone));
-                }
-                choose(&mut app, Insert::Map(MapOf::BuiltIn(kind)));
-                press(&mut app, Vec2::new(550.0, 330.0));
-                let started = web_time::Instant::now();
-                move_to(&mut app, Vec2::new(-3000.0, 330.0));
-                let first = started.elapsed().as_secs_f64() * 1000.0;
-                tally::clock(true);
-                let started = web_time::Instant::now();
-                let moves = 3;
-                let mut remesh = 0.0;
-                for step in 0..moves {
-                    move_to(&mut app, Vec2::new(-3000.0 - step as f32, 330.0));
-                    remesh += f64::from(app.perf.remesh_ms) / f64::from(moves);
-                }
-                let each = started.elapsed().as_secs_f64() * 1000.0 / f64::from(moves);
-                let parts = parts_of_a_move(moves);
-                let half = map_half(&app);
-                let held = app.insert_prompt() == Some(AT_ITS_LARGEST);
-                let stamps = stamps_at(&app, kind, 1.0).expect("what was set down fits");
-                let search = {
-                    let relief = maps::relief(MapOf::BuiltIn(kind)).expect("a shape");
-                    let asked = Placed { half: app.largest_insert_mm(), ..map_seat(&app) };
-                    let started = web_time::Instant::now();
-                    std::hint::black_box(app.fit(&relief, asked).held());
-                    started.elapsed().as_secs_f64() * 1000.0
-                };
-                let started = web_time::Instant::now();
-                update(
-                    &mut app,
-                    Message::Pointer(PointerEvent::Released { button: PointerButton::Left }),
-                );
-                let released = started.elapsed().as_secs_f64() * 1000.0;
-                eprintln!(
-                    "{kind:?}, {name} ({} stamps, {} samples together): held {held} at {:.0} \
-                     voxels across: the first move {first:.0} ms, then {each:.0} ms a move, \
-                     {search:.0} ms of it finding the size, {parts}, the remesh {remesh:.0}; \
-                     {released:.0} ms the release",
-                    stamps.len(),
-                    stamps.iter().sum::<i64>(),
-                    half * 2.0
-                );
-            }
         }
     }
 

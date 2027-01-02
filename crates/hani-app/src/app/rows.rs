@@ -9,8 +9,7 @@
 //!
 //! # What was wrong, measured
 //!
-//! `what_a_row_of_stamps_costs` (`app/replay.rs`), and `docs/PERFORMANCE.md`
-//! for the tables.
+//! The tables are in `docs/PERFORMANCE.md`, "A row of stamps that keeps up".
 //!
 //! - **A stamp laid by a move that was not the last of its frame was not
 //!   meshed.** The moves that arrive between two frames are handled

@@ -274,8 +274,8 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::PaintTouchMessage;
     use crate::app::test_support::coverage;
-    use crate::app::{CoatsMessage, PaintTouchMessage};
     use crate::message::{PointerButton, PointerEvent};
     use iced::Vector;
 
@@ -465,70 +465,6 @@ mod tests {
         let spread = app.spray_spread(at);
         assert!(spread < 0.95, "the fixture: {spread}");
         assert!((spot / brush - spread).abs() < 0.03, "{spot} of {brush}, at {spread}");
-    }
-
-    /// What a frame of the airbrush and a move of a loaded brush cost, by
-    /// the brush's size. A measurement, run by hand in release: `cargo test
-    /// --release -p hani-app -- --ignored what_painting_costs --nocapture`.
-    #[test]
-    #[ignore = "a measurement, not a claim: run by hand, in release"]
-    fn what_painting_costs() {
-        for radius in [2.0, 5.0, 10.0] {
-            let mut app = app();
-            update(&mut app, Message::Brush(BrushMessage::Radius(radius)));
-            press(&mut app);
-            let started = web_time::Instant::now();
-            for _ in 0..10 {
-                app.spray_for(0.016);
-            }
-            let spray = started.elapsed().as_secs_f64() * 100.0;
-            release(&mut app);
-
-            let mut app = app;
-            if std::env::var_os("HANI_LAYERED").is_some() {
-                update(&mut app, Message::Coats(crate::app::CoatsMessage::Spongechop));
-                crate::app::test_support::settle_long_work(&mut app);
-            }
-            // A gloss varnish over all of it as well, so that the stack puts
-            // a finish together beside the colour at every stamp.
-            if std::env::var_os("HANI_VARNISHED").is_some() {
-                update(
-                    &mut app,
-                    Message::Coats(CoatsMessage::Varnish(hani_core::paint::Finish::Gloss)),
-                );
-                update(&mut app, Message::Coats(CoatsMessage::VarnishCoat));
-                update(&mut app, Message::Frame);
-            }
-            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Loaded)));
-            press(&mut app);
-            let started = web_time::Instant::now();
-            for step in 1..=10 {
-                let to = Vector { x: CENTRE.x + step as f32 * 25.0, y: CENTRE.y };
-                update(
-                    &mut app,
-                    Message::Pointer(PointerEvent::Moved { position: to, size: SIZE }),
-                );
-                // Moves are held until the next frame. See `pointer_in`.
-                update(&mut app, Message::Frame);
-            }
-            let stroke = started.elapsed().as_secs_f64() * 100.0;
-            release(&mut app);
-            // And a quick sweep of the airbrush, mirrored, by its moves.
-            update(&mut app, Message::PaintTouch(PaintTouchMessage::Chosen(PaintTouch::Airbrush)));
-            let body = app.doc.active();
-            let _ = app.doc.set_symmetry_settings(body, hani_core::Symmetry::X);
-            press(&mut app);
-            let started = web_time::Instant::now();
-            for step in 1..=10 {
-                move_to(&mut app, Vector { x: CENTRE.x + step as f32 * 25.0, y: CENTRE.y });
-            }
-            let sweep = started.elapsed().as_secs_f64() * 100.0;
-            release(&mut app);
-            eprintln!(
-                "radius {radius} mm: airbrush {spray:.1} ms a frame, brush {stroke:.1} ms a \
-                 move, airbrush mirrored {sweep:.1} ms a move"
-            );
-        }
     }
 
     /// The sizes set the radius and light the one it is.
